@@ -102,8 +102,7 @@ iit3: Mapping[str, Any] = _ReadOnlyMapping(
         "iit": IITConfig(
             version="IIT_3_0",
             # Distribution-distance measures used at the mechanism and CES
-            # levels. The 2015 EMD-fix in ``_emd`` enforces inter-constellation-
-            # only mass flow; see ``pyphi/measures/ces.py:194-213``.
+            # levels.
             mechanism_phi_measure="EMD",
             ces_measure="EMD",
             # IIT 3.0's system Φ is the CES-distance, not a 4.0 system

@@ -559,6 +559,7 @@ def _scaled_cause_probability(
 
 
 @_memoize
+@np.errstate(under="ignore")
 def _cause_repertoire_inner(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> Any:
@@ -570,7 +571,9 @@ def _cause_repertoire_inner(
     -----
     The mechanism's state can be possible and yet so improbable, given every state of the
     purview, that the product is too small for a float. The product is then rescaled by
-    a power of two before it is normalized, so that the repertoire is still correct.
+    a power of two before it is normalized, so that the repertoire is still correct. For
+    this reason NumPy doesn't report the underflow, even if the caller asks for it with
+    ``np.errstate(under="raise")``.
     """
     purview_set: frozenset[int] = frozenset(purview)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes

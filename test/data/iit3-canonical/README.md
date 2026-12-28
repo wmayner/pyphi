@@ -45,9 +45,8 @@ to the null concept, never within. The theoretical motivation: concepts in a
 constellation are not interchangeable. The numerical effect: `Φ` increases
 from `1.917` (paper) to `2.312` (post-fix).
 
-The current `_emd` implementation in `pyphi/metrics/ces.py:194-213`
-preserves this 2015 refinement. PyPhi's canonical IIT 3.0 answer is
-therefore `2.3125`, not the paper's `1.917`.
+`emd` in `pyphi/measures/ces.py` preserves this 2015 refinement. PyPhi's
+canonical IIT 3.0 answer is therefore `2.3125`, not the paper's `1.917`.
 
 ## Open question
 

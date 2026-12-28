@@ -292,15 +292,20 @@ class OptionalEMD:
         """
         first = np.ascontiguousarray(first_histogram, dtype=float)
         second = np.ascontiguousarray(second_histogram, dtype=float)
+        # The native solver consumes C doubles, including for precomputed
+        # ground metrics read from a machine of another byte order.
+        distance_matrix = np.ascontiguousarray(distance_matrix, dtype=float)
+        # Everything moves from or to a single point.
+        if first.size == 1:
+            return float(distance_matrix[0] @ second)
+        if second.size == 1:
+            return float(first @ distance_matrix[:, 0])
         # POT's network simplex normalizes by total mass and returns NaN (with a
         # divide-by-zero warning) when both signatures are empty; pyemd returned
         # 0, and the EMD between two zero-mass distributions is 0 by definition
         # (e.g. the CES-distance between two empty constellations).
         if not first.any() and not second.any():
             return 0.0
-        # The native solver consumes C doubles, including for precomputed
-        # ground metrics read from a machine of another byte order.
-        distance_matrix = np.ascontiguousarray(distance_matrix, dtype=float)
         # ``ot.emd2`` returns the exact EMD *cost* (the unique optimal-transport
         # objective). ``check_marginals=False`` skips POT's mass-balance warning:
         # callers pass equal-mass distributions (normalized repertoires, or the
@@ -394,6 +399,40 @@ _cache_registry.register(
 )
 
 
+@functools.cache
+def _cube_potentials(n: int) -> np.ndarray:
+    """Return the functions of the states of binary units that give their EMD.
+
+    The distance between two distributions ``p`` and ``q`` is the largest value of
+    ``f @ (p - q)`` over all functions ``f`` of the states that differ between two
+    states by at most their distance (Kantorovich-Rubinstein duality). The largest
+    value is reached at a corner of this set. For binary units, the corners are the
+    functions that change by exactly 1 whenever one unit changes its state.
+
+    Parameters
+    ----------
+    n : int
+        The number of units.
+
+    Returns
+    -------
+    numpy.ndarray
+        One function per row, with a value for each state. Its negative is left out,
+        and so is adding a constant. There are 3, 19 and 495 rows for 2, 3 and 4 units.
+    """
+    functions = [[0]]
+    for state in range(1, 2**n):
+        # The states with one unit less ON have their values already.
+        lower = [state & ~(1 << unit) for unit in range(n) if state >> unit & 1]
+        functions = [
+            [*f, value]
+            for f in functions
+            for value in (f[lower[0]] - 1, f[lower[0]] + 1)
+            if all(abs(value - f[other]) == 1 for other in lower)
+        ]
+    return np.array([f for f in functions if f[1] == 1], dtype=float)
+
+
 def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
     """Return the earth mover's distance between two distributions over states.
 
@@ -441,18 +480,10 @@ def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
             if p_flat.size == 2:
                 return float(abs(diff[0]))
             return float(0.5 * np.abs(diff).sum())
-    elif alphabet_sizes == (2, 2):
+    elif len(alphabet_sizes) <= 4 and set(alphabet_sizes) == {2}:
         diff = p_flat - q_flat
         if abs(float(diff.sum())) <= 1e-12:
-            # Exact Kantorovich-Rubinstein dual on the 2-cube C_4 (little-endian
-            # indices 0=00, 1=10, 2=01, 3=11; antipodal pairs (0, 3) and (1, 2)).
-            return float(
-                max(
-                    0.5 * float(np.abs(diff).sum()),
-                    abs(float(diff[0] - diff[3])),
-                    abs(float(diff[1] - diff[2])),
-                )
-            )
+            return float(np.abs(_cube_potentials(len(alphabet_sizes)) @ diff).max())
     # A larger matrix takes over 8 MB, and is quickly computed compared with the EMD.
     distances = _cached_hamming_matrix if p_flat.size < 1024 else _hamming_matrix
     return EMD.compute(p_flat, q_flat, distances(alphabet_sizes))

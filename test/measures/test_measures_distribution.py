@@ -1,3 +1,5 @@
+import sys
+
 import numpy as np
 import pytest
 
@@ -122,7 +124,7 @@ def test_hamming_matrix_counts_the_units_that_differ(sizes):
 @skip_if_no_emd_backend
 @pytest.mark.parametrize("dtype", ["<f8", ">f8"])
 def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
-    """Three binary units require the transport solver even for balanced mass."""
+    """Five binary units require the transport solver."""
     backend = distribution.EMD.ot
     solve = backend.emd2
     calls = []
@@ -134,12 +136,21 @@ def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
         return solve(first, second, matrix, **kwargs)
 
     monkeypatch.setattr(backend, "emd2", checked)
-    p, q = np.zeros((2, 2, 2, 2), dtype=dtype)
-    p[0, 0, 0] = 1
-    q[0, 0, 0], q[1, 1, 1] = 0.25, 0.75
-    # Three quarters of the mass moves a Hamming distance of three.
-    assert distribution.hamming_emd(p, q) == 2.25
-    assert calls == [(8, 8)]
+    p, q = np.zeros((2, *[2] * 5), dtype=dtype)
+    p[0, 0, 0, 0, 0] = 1
+    q[0, 0, 0, 0, 0], q[1, 1, 1, 1, 1] = 0.25, 0.75
+    # Three quarters of the mass moves a Hamming distance of five.
+    assert distribution.hamming_emd(p, q) == 3.75
+    assert calls == [(32, 32)]
+
+
+def test_emd_from_or_to_a_single_point_needs_no_solver(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ot", None)
+    solver = distribution.OptionalEMD()
+    assert solver.compute([3], [1, 2], [[0.5, 2]]) == 4.5
+    assert solver.compute([1, 2], [3], [[0.5], [2]]) == 4.5
+    with pytest.raises(ModuleNotFoundError):
+        solver.compute([1, 2], [2, 1], [[0, 1], [1, 0]])
 
 
 @pytest.mark.emd
@@ -751,11 +762,11 @@ def test_barbosa_2020_fig4_neuron_fanout(n, expected):
 
 
 def test_hamming_emd_closed_forms_match_lp_solver():
-    """1-unit (binary/k-ary) and 2-unit binary closed forms match EMD.compute."""
+    """The formulas for one unit, and for up to four binary units, match EMD.compute."""
     from pyphi.distribution import flatten
 
     rng = np.random.default_rng(2026)
-    for shape in ((2,), (3,), (5,), (2, 2)):
+    for shape in ((2,), (3,), (5,), (2, 2), (2, 2, 2), (2, 2, 2, 2)):
         n_states = int(np.prod(shape))
         metric = distribution._hamming_matrix(shape)
         for _ in range(50):

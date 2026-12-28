@@ -22,9 +22,6 @@ from . import actual_causation as actual_causation
 from .actual_causation import AC2019Formalism
 from .base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from .base import FORMALISM_REGISTRY
-from .base import ApproximateFormalism
-from .base import ErrorInfo
-from .base import ExactFormalism
 from .base import FormalismRegistry
 from .base import MeasureNotCompatibleError
 from .base import PhiFormalism
@@ -58,9 +55,6 @@ __all__ = [
     "ACTUAL_CAUSATION_FORMALISM_REGISTRY",
     "FORMALISM_REGISTRY",
     "AC2019Formalism",
-    "ApproximateFormalism",
-    "ErrorInfo",
-    "ExactFormalism",
     "FormalismRegistry",
     "IIT3Formalism",
     "IIT4_2023Formalism",

@@ -16,20 +16,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
 from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
-
-if TYPE_CHECKING:
-    from pyphi.direction import Direction
 
 __all__ = [
     "PUBLIC_SYSTEM_ATTRS",
     "DistanceMetric",
     "MechanismPartition",
     "MechanismPartitionScheme",
-    "RepertoireProvider",
     "SystemInternalInterface",
     "SystemPartitionLike",
     "SystemPartitionScheme",
@@ -267,37 +262,6 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
 """The names of the public attributes and methods of :class:`~pyphi.system.System`.
 
 ``test/test_system_surface.py`` fails if this set and the class differ."""
-
-
-@runtime_checkable
-class RepertoireProvider(Protocol):
-    """An object that can compute repertoires, such as a system.
-
-    This is all that a rule for partitioned repertoires in actual causation needs (see
-    :mod:`pyphi.formalism.actual_causation.compute`). It is given a
-    :class:`~pyphi.actual.TransitionSystem`.
-    """
-
-    def repertoire(
-        self, direction: Direction, mechanism: tuple[int, ...], purview: tuple[int, ...]
-    ) -> Any:
-        """Return the repertoire of a mechanism over a purview.
-
-        Parameters
-        ----------
-        direction : Direction
-            ``Direction.CAUSE`` or ``Direction.EFFECT``.
-        mechanism : tuple[int, ...]
-            The unit indices of the mechanism.
-        purview : tuple[int, ...]
-            The unit indices of the purview.
-
-        Returns
-        -------
-        numpy.ndarray
-            The distribution over the states of the purview.
-        """
-        ...
 
 
 @runtime_checkable

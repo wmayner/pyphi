@@ -50,6 +50,7 @@ from typing import Any
 
 import numpy as np
 
+from . import connectivity
 from . import exceptions
 from . import resolve_ties
 from . import utils
@@ -61,6 +62,7 @@ from ._units import read_once
 from ._units import unit_groups
 from ._units import unit_pair
 from .conf import config
+from .core import repertoire_algebra
 from .direction import Direction
 from .models import Event
 from .models import NullCut
@@ -70,8 +72,6 @@ from .models.partitions import DirectedBipartition
 from .serializable import Serializable
 from .substrate import Substrate
 from .substrate import _coerce_state_to_indices
-from .substrate import _StateIndices
-from .system import _RENAMED_ATTRIBUTES
 from .system import System
 
 if TYPE_CHECKING:
@@ -92,519 +92,6 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
-
-
-# The System surface that TransitionSystem delegates to its underlying
-# System. This is an explicit allow-list: ``__getattr__`` (which fires only
-# on attribute-lookup misses) delegates a name iff it appears here, and
-# raises AttributeError otherwise. Names handled locally (dataclass fields,
-# cached properties, AC-specific methods, IIT-formalism stubs) are found by
-# normal attribute resolution before ``__getattr__`` is ever consulted, so
-# they do not appear here.
-#
-# Allow-list rather than block-list by design: a new method added to
-# ``System`` does NOT silently leak through TransitionSystem. In particular
-# the IIT-formalism methods (sia, ces, find_mip, ...) are deliberately
-# absent — they are stubbed locally to raise NotImplementedError, and any
-# future IIT method is unsupported-by-default rather than silently returning
-# a meaningless result computed over the background-conditioned system.
-_DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
-    {
-        # TPM / structural surface:
-        "cause_marginal",
-        "effect_marginal",
-        "background_conditioning",
-        "_resolved_background_conditioning",
-        "proper_cause_marginal",
-        "proper_effect_marginal",
-        "cm",
-        "proper_cm",
-        "connectivity_matrix",
-        "fingerprint",
-        "unit_labels",
-        "units",
-        "_index2unit",
-        "proper_state",
-        "size",
-        "tpm_size",
-        "null_distinction",
-        # Repertoire algebra:
-        "cause_repertoire",
-        "effect_repertoire",
-        "unconstrained_cause_repertoire",
-        "unconstrained_effect_repertoire",
-        "unconstrained_repertoire",
-        "expand_cause_repertoire",
-        "expand_effect_repertoire",
-        "expand_repertoire",
-        "forward_cause_repertoire",
-        "forward_effect_repertoire",
-        "forward_repertoire",
-        "forward_cause_probability",
-        "forward_effect_probability",
-        "forward_probability",
-        "unconstrained_forward_cause_repertoire",
-        "unconstrained_forward_effect_repertoire",
-        "unconstrained_forward_repertoire",
-        "cause_info",
-        "effect_info",
-        "cause_effect_info",
-        "intrinsic_specification",
-        "potential_purviews",
-        "indices2units",
-        "cache_info",
-        "clear_caches",
-        "to_networkx",
-        # Labeled export (ToPandasMixin on System):
-        "to_pandas",
-    }
-)
-
-
-@dataclass(frozen=True, eq=False)
-class TransitionSystem(Serializable):
-    """A transition seen in one direction, toward its causes or toward its effects.
-
-    Each :class:`Transition` has two of these, ``cause_system`` and
-    ``effect_system``. Use the methods of :class:`Transition` to analyze causes
-    and effects, and this class to inspect what they are computed from, such as
-    the TPMs (``cause_marginal`` and ``effect_marginal``) and the connectivity
-    matrix (``cm``).
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate the transition is defined over.
-    before_state : tuple[int, ...]
-        The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
-        The state of the substrate at time t.
-    cause_indices : tuple of int or str
-        The units at t−1 considered as causes, as indices or labels.
-    effect_indices : tuple of int or str
-        The units at t considered as effects, as indices or labels.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    partition : DirectedBipartition, optional
-        The partition applied to the system. By default nothing is cut.
-    noise_background : bool, optional
-        Whether to average over the states of the background units with equal
-        weight. By default they are held at their state in ``before_state``.
-
-    Notes
-    -----
-    The background units are those outside ``cause_indices``. They are held at
-    their state at t−1 in both directions, as the background variables of the
-    paper's causal model are (Albantakis et al. 2019, Sections 2.1 and 3.3). The
-    option ``config.formalism.iit.background_conditioning`` has no effect here.
-
-    The methods of :class:`~pyphi.system.System` that belong to the IIT analysis
-    of a system, such as ``sia``, ``ces`` and ``find_mip``, raise
-    ``NotImplementedError``.
-    """
-
-    substrate: Substrate
-    before_state: tuple[int, ...]
-    after_state: tuple[int, ...]
-    cause_indices: tuple[int, ...]
-    effect_indices: tuple[int, ...]
-    direction: Direction
-    # ``None`` is replaced by the null cut in ``__post_init__``.
-    partition: DirectedBipartition = field(default=None)  # pyright: ignore[reportAssignmentType]
-    noise_background: bool = False
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "direction", validate._coerce_direction(self.direction))
-        validate.state_length(self.before_state, self.substrate.size)
-        validate.state_length(self.after_state, self.substrate.size)
-        alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
-        validate.unit_states(self.before_state, alphabet_sizes)
-        validate.unit_states(self.after_state, alphabet_sizes)
-        # A directional view takes positional states, including when decoded.
-        # System interprets an untagged tuple as labels.
-        object.__setattr__(self, "before_state", _StateIndices(self.before_state))
-        object.__setattr__(self, "after_state", _StateIndices(self.after_state))
-        cause, effect = unit_pair(
-            self.substrate.unit_labels.coerce_to_indices,
-            self.cause_indices,
-            self.effect_indices,
-        )
-        object.__setattr__(self, "cause_indices", cause)
-        object.__setattr__(self, "effect_indices", effect)
-        if self.partition is None:
-            object.__setattr__(
-                self, "partition", NullCut(self.unit_indices, self.substrate.unit_labels)
-            )
-        # The paper (Albantakis et al. 2019, Section 2.4) imposes only the
-        # Realization axiom on a transition: p_u(after | before) > 0 over
-        # the full system TPM. Subsystem forward-reachability on the
-        # causally marginalized TPM (Eq. 2-4) has no paper basis — the
-        # marginalized TPM is a tool for computing repertoires, not a
-        # dynamical TPM with reachability semantics.
-
-    @cached_property
-    def unit_indices(self) -> tuple[int, ...]:
-        """The transition's units, the sorted union of its cause and effect units."""
-        return tuple(sorted(set(self.cause_indices) | set(self.effect_indices)))
-
-    @property
-    def subset(self) -> tuple[int, ...]:
-        """The units of the transition, equal to :attr:`unit_indices`."""
-        return self.unit_indices
-
-    @cached_property
-    def state(self) -> tuple[int, ...]:
-        """The observed state of the substrate that the repertoires are conditioned on.
-
-        This is ``after_state`` in the cause direction and ``before_state`` in the
-        effect direction.
-        """
-        return (
-            self.after_state if self.direction == Direction.CAUSE else self.before_state
-        )
-
-    @cached_property
-    def external_indices(self) -> tuple[int, ...]:
-        """The background units, held at their state in ``before_state``.
-
-        These are the units outside ``cause_indices``, so a unit considered only as
-        an effect is one of them. Empty when ``noise_background`` is true.
-        """
-        if self.noise_background:
-            return ()
-        all_indices = set(self.substrate.unit_indices)
-        return tuple(sorted(all_indices - set(self.cause_indices)))
-
-    @cached_property
-    def background_state(self) -> tuple[int, ...]:
-        """The state the background units are held at, equal to ``before_state``."""
-        return self.before_state
-
-    @cached_property
-    def unit_labels(self) -> Any:
-        """The labels of the substrate's units."""
-        return self.substrate.unit_labels
-
-    @cached_property
-    def proper_state(self) -> Any:
-        """The states of the units in :attr:`unit_indices`, taken from :attr:`state`."""
-        return utils.state_of(self.unit_indices, self.state)
-
-    @cached_property
-    def _underlying_system(self) -> System:
-        with config.override(validate_system_states=False):
-            return System(
-                substrate=self.substrate,
-                state=self.state,
-                subset=self.unit_indices,
-                partition=self.partition,
-                external_indices=self.external_indices,
-                background_conditioning="CONDITION_CURRENT_STATE",
-                background_state=self.background_state,
-            )
-
-    @cached_property
-    def partition_indices(self) -> tuple[int, ...]:
-        """The units that a partition divides, equal to :attr:`unit_indices`."""
-        return self.unit_indices
-
-    @cached_property
-    def partition_unit_labels(self) -> Any:
-        """The labels used to display a partition, equal to :attr:`unit_labels`."""
-        return self.unit_labels
-
-    @cached_property
-    def is_partitioned(self) -> bool:
-        """Whether a partition has been applied to the transition."""
-        return not isinstance(self.partition, NullCut)
-
-    @cached_property
-    def partitioned_mechanisms(self) -> tuple[tuple[int, ...], ...]:
-        """The sets of units that the partition divides between its parts."""
-        return tuple(self.partition.all_cut_mechanisms())
-
-    def apply_partition(self, partition: DirectedBipartition) -> "TransitionSystem":
-        """A copy of this system with a partition applied.
-
-        Parameters
-        ----------
-        partition : DirectedBipartition
-            The partition to apply, in place of the current one.
-
-        Returns
-        -------
-        TransitionSystem
-            A system equal to this one except for its partition.
-        """
-        return replace(self, partition=partition)
-
-    def repertoire(
-        self, direction: Direction, mechanism: Any, purview: Any, **kwargs: Any
-    ) -> Any:
-        """The cause or effect repertoire of a purview, given the state of a mechanism.
-
-        Prefer :meth:`Transition.repertoire`, which also checks that the mechanism
-        and the purview are on the right sides of the transition.
-
-        Parameters
-        ----------
-        direction : Direction
-            ``CAUSE`` or ``EFFECT``.
-        mechanism : tuple of int or str
-            The mechanism's units, as indices or labels.
-        purview : tuple of int or str
-            The purview's units, as indices or labels.
-        **kwargs
-            Passed to :meth:`pyphi.system.System.repertoire`.
-
-        Returns
-        -------
-        numpy.ndarray
-            The distribution over the purview's states, with one axis per substrate
-            unit. The axes of units outside the purview have length 1.
-        """
-        direction = validate._coerce_direction(direction)
-        # A cause likelihood can underflow before normalization restores
-        # its scale. Let the kernel complete that recovery under any caller
-        # setting, including np.errstate(under="raise").
-        with np.errstate(under="ignore" if direction is Direction.CAUSE else None):
-            return self._underlying_system.repertoire(
-                direction, mechanism, purview, **kwargs
-            )
-
-    def partitioned_repertoire(
-        self,
-        direction: Direction,
-        partition: Any,
-        *,
-        partitioned_repertoire_scheme: Any,
-        **kw: Any,
-    ) -> Any:
-        """The repertoire of a purview when it and the mechanism are partitioned.
-
-        Prefer :meth:`Transition.partitioned_repertoire`, which takes the scheme from
-        the configuration.
-
-        Parameters
-        ----------
-        direction : Direction
-            ``CAUSE`` or ``EFFECT``.
-        partition : JointPartition
-            The partition of the mechanism and the purview.
-        partitioned_repertoire_scheme : callable
-            The rule that combines the parts, called with this system, the direction
-            and the partition. The paper multiplies the repertoires of the parts
-            (Albantakis et al. 2019, Eq. 10 for causes and Eq. 8 for effects).
-        **kw
-            Passed to the scheme.
-
-        Returns
-        -------
-        numpy.ndarray
-            The distribution over the purview's states.
-        """
-        return partitioned_repertoire_scheme(
-            self, validate._coerce_direction(direction), partition, **kw
-        )
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, TransitionSystem):
-            return NotImplemented
-        return (
-            self.substrate == other.substrate
-            and self.before_state == other.before_state
-            and self.after_state == other.after_state
-            and self.cause_indices == other.cause_indices
-            and self.effect_indices == other.effect_indices
-            and self.direction == other.direction
-            and self.partition == other.partition
-            and self.noise_background == other.noise_background
-        )
-
-    def __hash__(self) -> int:
-        return hash(
-            (
-                self.substrate,
-                self.before_state,
-                self.after_state,
-                self.cause_indices,
-                self.effect_indices,
-                self.direction,
-                self.partition,
-                self.noise_background,
-            )
-        )
-
-    def __len__(self) -> int:
-        return len(self.unit_indices)
-
-    def __str__(self) -> str:
-        units = fmt.fmt_units(self.unit_indices, self.unit_labels)
-        return f"TransitionSystem({self.direction}, {units})"
-
-    def __getattr__(self, name: str) -> Any:
-        """Read an attribute of the underlying system.
-
-        Only the names in :data:`_DELEGATED_TO_SYSTEM` are read from it. Any other
-        name that this class does not define raises ``AttributeError``.
-        """
-        if name in _DELEGATED_TO_SYSTEM:
-            return getattr(self._underlying_system, name)
-        return utils.missing_attribute(self, name, _RENAMED_ATTRIBUTES)
-
-    def sia(self, **kw: Any) -> Any:
-        """Not defined here; use :func:`pyphi.actual.sia` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "TransitionSystem does not support IIT formalism dispatch. "
-            "Use pyphi.actual.sia(transition) for actual-causation analysis."
-        )
-
-    def ces(self, **kw: Any) -> Any:
-        """Not defined here; use :func:`pyphi.actual.account` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "TransitionSystem does not support IIT ces. "
-            "Use pyphi.actual.account(transition, direction) instead."
-        )
-
-    def distinctions(self, **kw: Any) -> Any:
-        """Not defined here; use :func:`pyphi.actual.account` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "TransitionSystem does not support IIT distinctions. "
-            "Use pyphi.actual.account(transition, direction) instead."
-        )
-
-    def find_mip(
-        self, direction: Direction, mechanism: Any, purview: Any, **kw: Any
-    ) -> Any:
-        """Not defined here; use :meth:`Transition.find_mip` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "TransitionSystem does not expose IIT mechanism MIP search. "
-            "Use Transition.find_mip(direction, mechanism, purview) instead."
-        )
-
-    def cause_mip(self, mechanism: Any, purview: Any, **kw: Any) -> Any:
-        """Not defined here; use :meth:`Transition.find_mip` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_mip instead.")
-
-    def effect_mip(self, mechanism: Any, purview: Any, **kw: Any) -> Any:
-        """Not defined here; use :meth:`Transition.find_mip` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_mip instead.")
-
-    def phi_cause_mip(self, mechanism: Any, purview: Any, **kw: Any) -> float:
-        """Not defined here; use :meth:`Transition.find_mip` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_mip instead.")
-
-    def phi_effect_mip(self, mechanism: Any, purview: Any, **kw: Any) -> float:
-        """Not defined here; use :meth:`Transition.find_mip` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_mip instead.")
-
-    def phi(self, mechanism: Any, purview: Any, **kw: Any) -> float:
-        """Not defined for a transition, whose causal strength is α rather than φ.
-
-        :meta private:
-        """
-        raise NotImplementedError("AC has no IIT-style phi. See pyphi.actual.")
-
-    def find_mice(self, direction: Direction, mechanism: Any, **kw: Any) -> Any:
-        """Not defined here; use :meth:`Transition.find_causal_link` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "Use Transition.find_causal_link(direction, mechanism) instead."
-        )
-
-    def mic(self, mechanism: Any, **kw: Any) -> Any:
-        """Not defined here; use :meth:`Transition.find_actual_cause` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_actual_cause instead.")
-
-    def mie(self, mechanism: Any, **kw: Any) -> Any:
-        """Not defined here; use :meth:`Transition.find_actual_effect` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_actual_effect instead.")
-
-    def phi_max(self, mechanism: Any) -> float:
-        """Not defined for a transition, whose causal strength is α rather than φ.
-
-        :meta private:
-        """
-        raise NotImplementedError("AC has no IIT-style phi_max.")
-
-    def distinction(self, mechanism: Any) -> Any:
-        """Not defined for a transition, which has causal links instead of distinctions.
-
-        :meta private:
-        """
-        raise NotImplementedError("AC has no IIT distinctions.")
-
-    def all_distinctions(self, **kw: Any) -> Any:
-        """Not defined for a transition, which has causal links instead of distinctions.
-
-        :meta private:
-        """
-        raise NotImplementedError("AC has no IIT distinctions.")
-
-    def evaluate_partition(
-        self,
-        direction: Direction,
-        mechanism: Any,
-        purview: Any,
-        partition: Any,
-        **kw: Any,
-    ) -> Any:
-        """Not defined here; use :meth:`Transition.find_mip` instead.
-
-        :meta private:
-        """
-        raise NotImplementedError("Use Transition.find_mip / Transition.repertoire.")
-
-    @classmethod
-    def from_indices(cls, *args: Any, **kw: Any) -> Any:
-        """Not defined for a transition; construct it from its two states instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "TransitionSystem is constructed from before_state and after_state."
-        )
-
-    def plot(self, *args: Any, **kw: Any) -> Any:
-        """Not defined for a transition.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "TransitionSystem has no IIT SIA repertoire plot; use Transition methods."
-        )
 
 
 @dataclass(frozen=True, eq=False)
@@ -651,6 +138,13 @@ class Transition(Serializable):
         If the observed state of the effect units is impossible given the state
         at t−1, which the principle of realization excludes (Albantakis et al.
         2019, Section 2.4). Not checked when ``partition`` is given.
+
+    Notes
+    -----
+    A unit that is considered only as an effect is a background unit too. The
+    background units are held at their state at t−1 for causes and for effects, as the
+    background variables of the paper's causal model are (Sections 2.1 and 3.3). The
+    option ``config.formalism.iit.background_conditioning`` has no effect here.
 
     Examples
     --------
@@ -762,36 +256,45 @@ class Transition(Serializable):
         """The labels of the substrate's units."""
         return self.substrate.unit_labels
 
-    @cached_property
-    def cause_system(self) -> "TransitionSystem":
-        """The transition in the cause direction, from which causes are computed."""
-        return TransitionSystem(
-            substrate=self.substrate,
-            before_state=self.before_state,
-            after_state=self.after_state,
-            cause_indices=self.cause_indices,
-            effect_indices=self.effect_indices,
-            direction=Direction.CAUSE,
-            partition=self.partition,
-            noise_background=self.noise_background,
-        )
+    def _directed_system(self, direction: Direction) -> System:
+        background = set(self.substrate.unit_indices) - set(self.cause_indices)
+        # A transition only has to be possible (Albantakis et al. 2019, Section 2.4),
+        # which is checked for the substrate as a whole.
+        with config.override(validate_system_states=False):
+            return System(
+                self.substrate,
+                self.mechanism_state(direction),
+                subset=self.unit_indices,
+                partition=self.partition,
+                external_indices=tuple(
+                    () if self.noise_background else sorted(background)
+                ),
+                background_conditioning="CONDITION_CURRENT_STATE",
+                background_state=self.before_state,
+            )
 
     @cached_property
-    def effect_system(self) -> "TransitionSystem":
-        """The transition in the effect direction, from which effects are computed."""
-        return TransitionSystem(
-            substrate=self.substrate,
-            before_state=self.before_state,
-            after_state=self.after_state,
-            cause_indices=self.cause_indices,
-            effect_indices=self.effect_indices,
-            direction=Direction.EFFECT,
-            partition=self.partition,
-            noise_background=self.noise_background,
-        )
+    def cause_system(self) -> System:
+        """The system that the causes are computed from.
+
+        It has the units of the transition, in ``after_state``, and the background
+        units, held at ``before_state``. Look at it to see, for example, its TPMs
+        (``cause_marginal`` and ``effect_marginal``). Its methods for the IIT
+        analysis of a system, such as ``sia`` and ``ces``, say nothing about the
+        transition.
+        """
+        return self._directed_system(Direction.CAUSE)
 
     @cached_property
-    def system(self) -> Mapping[Direction, "TransitionSystem"]:
+    def effect_system(self) -> System:
+        """The system that the effects are computed from.
+
+        It is like :attr:`cause_system`, but in ``before_state``.
+        """
+        return self._directed_system(Direction.EFFECT)
+
+    @cached_property
+    def system(self) -> Mapping[Direction, System]:
         """The cause and effect systems, keyed by :class:`~pyphi.direction.Direction`."""
         return MappingProxyType(
             {
@@ -1038,7 +541,7 @@ class Transition(Serializable):
             direction, mechanism, purview
         )
         return _probability.observed(
-            self.system[direction]._underlying_system,
+            self.system[direction],
             direction,
             mechanism,
             purview,
@@ -1086,7 +589,11 @@ class Transition(Serializable):
         direction : Direction
             ``CAUSE`` for ``after_state``, ``EFFECT`` for ``before_state``.
         """
-        return self.system[validate._coerce_direction(direction)].state
+        return (
+            self.after_state
+            if validate._coerce_direction(direction) is Direction.CAUSE
+            else self.before_state
+        )
 
     def mechanism_indices(self, direction):
         """The units that a mechanism can be made of.
@@ -1212,11 +719,8 @@ class Transition(Serializable):
         partitioned_repertoire_scheme = _resolve_repertoire_scheme(
             partitioned_repertoire_scheme
         )
-        return self.system[direction].partitioned_repertoire(
-            direction,
-            partition,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-        )
+        system = self.system[direction]
+        return partitioned_repertoire_scheme(system, direction, partition)
 
     def partitioned_probability(
         self,
@@ -1260,7 +764,7 @@ class Transition(Serializable):
         )
         if partitioned_repertoire_scheme is _partitioned_repertoire_product:
             return _probability.partitioned(
-                self.system[direction]._underlying_system,
+                self.system[direction],
                 direction,
                 partition,
                 self.purview_state(direction),
@@ -1324,9 +828,11 @@ class Transition(Serializable):
         """The candidate purviews in the search for an actual cause or effect.
 
         A purview is left out if its connections with the mechanism fall into separate
-        groups, because α is then zero. Without ``purviews``, one with a unit that has no
-        connection with the mechanism is left out too. Its α is no larger than without
-        this unit, and the smaller purview is then the cause or effect.
+        groups, because α is then zero. It can be negative with ``allow_neg``, so
+        :meth:`find_causal_link` considers these purviews too if this option is set.
+        Without ``purviews``, one with a unit that has no connection with the mechanism
+        is left out too. Its α is no larger than without this unit, and the smaller
+        purview is then the cause or effect.
 
         Parameters
         ----------
@@ -1354,17 +860,20 @@ class Transition(Serializable):
         mechanism, purviews = self._link_inputs(mechanism, purviews)
         return list(self._potential_purviews(direction, mechanism, purviews))
 
-    def _potential_purviews(self, direction, mechanism, purviews):
-        from .core import repertoire_algebra
-
+    def _potential_purviews(self, direction, mechanism, purviews, allow_neg=False):
         self._check_mechanism(direction, mechanism)
-        return repertoire_algebra.potential_purviews(
-            self.system[direction]._underlying_system,
-            direction,
-            mechanism,
-            purviews,
-            purview_indices=self.purview_indices(direction),
+        system, units = self.system[direction], self.purview_indices(direction)
+        if not allow_neg:
+            return repertoire_algebra.potential_purviews(
+                system, direction, mechanism, purviews, purview_indices=units
+            )
+        # A partition that cuts no connection gives α = 0, but another can give less.
+        if purviews is not None:
+            return utils.explicit_subsets(units, purviews)
+        units = connectivity.reachable_units(
+            system._effective_cm, direction, mechanism, units
         )
+        return tuple(utils.powerset(units, nonempty=True))
 
     def find_causal_link(self, direction, mechanism, purviews=None, *, allow_neg=False):
         """The actual cause or the actual effect of a mechanism.

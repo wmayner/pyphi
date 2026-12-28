@@ -34,21 +34,13 @@ def test_removed_model_names_give_their_replacement(name, replacement):
         ("proper_cause_tpm", "proper_cause_marginal"),
         ("proper_effect_tpm", "proper_effect_marginal"),
         ("cut", "partition"),
+        ("apply_cut", "apply_partition"),
+        ("network", "substrate"),
     ],
 )
 def test_removed_system_attributes_give_their_replacement(name, replacement):
     with pytest.raises(AttributeError, match=replacement):
         getattr(examples.basic_system(), name)
-
-
-@pytest.mark.parametrize(
-    ("name", "replacement"),
-    [("apply_cut", "apply_partition"), ("cut", "partition"), ("network", "substrate")],
-)
-def test_removed_transition_system_attributes_give_their_replacement(name, replacement):
-    system = examples.prevention_transition().cause_system
-    with pytest.raises(AttributeError, match=f"`{replacement}`"):
-        getattr(system, name)
 
 
 @pytest.mark.parametrize(
@@ -97,7 +89,6 @@ def test_distinctions_hold_no_concepts_attribute():
     "cls",
     [
         pyphi.System,
-        pyphi.actual.TransitionSystem,
         pyphi.actual.Transition,
         pyphi.formalism.iit4.SystemIrreducibilityAnalysis,
         models.IIT3SystemIrreducibilityAnalysis,

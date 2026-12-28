@@ -17,7 +17,6 @@ from pyphi.direction import Direction
 from pyphi.formalism.base import check_measure_compatible
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.protocols import MechanismPartitionScheme
-from pyphi.protocols import RepertoireProvider
 
 from . import compute
 
@@ -27,6 +26,7 @@ if TYPE_CHECKING:
     from pyphi.models import AcRepertoireIrreducibilityAnalysis
     from pyphi.models import AcSystemIrreducibilityAnalysis
     from pyphi.models import CausalLink
+    from pyphi.system import System
 
 
 class _Algorithms(TypedDict):
@@ -34,7 +34,7 @@ class _Algorithms(TypedDict):
 
     alpha_measure: DistributionMeasure
     mechanism_partition_scheme: MechanismPartitionScheme
-    partitioned_repertoire_scheme: Callable[[RepertoireProvider, Direction, Any], Any]
+    partitioned_repertoire_scheme: Callable[[System, Direction, Any], Any]
 
 
 def _resolve_ac_measures(

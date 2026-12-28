@@ -156,9 +156,7 @@ def test_large_sparse_repertoire_recovers_one_rare_cause_cell(p, q, n):
     assert t.probability(Direction.CAUSE, U, units) == expected
     # The compact bundle includes the unnormalized product as well.
     with np.errstate(under="ignore"):
-        _, compact, _ = ra.compact_cause_repertoire_bundle(
-            t.cause_system._underlying_system, U, units
-        )
+        _, compact, _ = ra.compact_cause_repertoire_bundle(t.cause_system, U, units)
     assert compact.flat[0] == expected
 
 

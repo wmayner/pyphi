@@ -19,7 +19,6 @@ from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.formalism.actual_causation import compute
 from pyphi.formalism.actual_causation import formalism
 from pyphi.models.partitions import concise_partition
-from pyphi.protocols import RepertoireProvider
 from pyphi.serialize import convert
 
 from .conftest import IIT_4_CONFIG
@@ -88,7 +87,6 @@ def test_shared_transition_and_query_inputs(transition):
     units = iter(("AND", "OR"))
     t = actual.Transition(transition.substrate, X, X, units, units)
     assert t == transition
-    assert isinstance(t.effect_system, RepertoireProvider)
     for query in (t.probability, t.find_mip, t.repertoire):
         units = iter(UNITS)
         result = query(Direction.CAUSE, units, units)

@@ -10,10 +10,9 @@ from pyphi import partition
 from pyphi import protocols
 
 
-def test_system_satisfies_public_and_repertoire_protocols():
+def test_system_satisfies_public_protocols():
     system = examples.basic_system()
     assert isinstance(system, protocols.SystemPublicInterface)
-    assert isinstance(system, protocols.RepertoireProvider)
     for attr in protocols.SystemInternalInterface.__annotations__:
         assert hasattr(system, attr), f"System missing internal contract attr {attr!r}"
         assert attr in protocols.PUBLIC_SYSTEM_ATTRS

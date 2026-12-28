@@ -24,150 +24,6 @@ def test_actual_partitioned_repertoire_schemes_registry():
     assert "FORWARD_PROBABILITY" not in partitioned_repertoire_schemes
 
 
-def test_transition_system_top_level_export():
-    import pyphi
-
-    assert hasattr(pyphi, "TransitionSystem")
-    from pyphi.actual import TransitionSystem
-
-    assert pyphi.TransitionSystem is TransitionSystem
-
-
-def _ts_substrate():
-    """Helper: build the OR/AND-style 3-node substrate used in TransitionSystem tests."""
-    import numpy as np
-
-    from pyphi import Substrate
-
-    tpm = np.array(
-        [
-            [0, 0.5, 0.5],
-            [0, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-        ]
-    )
-    cm = np.array([[0, 0, 0], [1, 0, 0], [1, 0, 0]])
-    return Substrate(tpm, cm)
-
-
-def test_transition_system_is_frozen():
-    import dataclasses
-
-    import pytest as _pt
-
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    with _pt.raises(dataclasses.FrozenInstanceError):
-        ts.before_state = (1, 1, 1)
-
-
-def test_transition_system_satisfies_protocol():
-    """TransitionSystem exposes every member of the System public surface.
-
-    Uses ``hasattr`` rather than ``isinstance(_, SystemPublicInterface)``
-    because Python's ``@runtime_checkable`` Protocol uses
-    ``inspect.getattr_static``, which bypasses ``__getattr__`` and
-    therefore doesn't see TransitionSystem's delegation through
-    ``_underlying_system``. ``hasattr`` reflects the actual semantics:
-    every protocol member is reachable on a TransitionSystem instance.
-    """
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-    from pyphi.protocols import PUBLIC_SYSTEM_ATTRS
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    for attr in PUBLIC_SYSTEM_ATTRS:
-        assert hasattr(ts, attr), f"TransitionSystem missing attribute: {attr}"
-
-
-def test_transition_system_cause_uses_after_state():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    assert ts.state == (1, 0, 0)
-
-
-def test_transition_system_effect_uses_before_state():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.EFFECT,
-    )
-    assert ts.state == (0, 1, 1)
-
-
-def test_transition_system_external_indices_excludes_cause_indices():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    assert ts.external_indices == (0,)
-
-
-def test_transition_system_apply_partition_returns_new_instance():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-    from pyphi.models.partitions import DirectedBipartition
-    from pyphi.models.partitions import NullCut
-
-    substrate = _ts_substrate()
-    ts = TransitionSystem(
-        substrate=substrate,
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    new_cut = DirectedBipartition(Direction.CAUSE, (0, 1), (2,), substrate.unit_labels)
-    ts2 = ts.apply_partition(new_cut)
-    assert ts2 is not ts
-    assert ts2.partition == new_cut
-    assert isinstance(ts.partition, NullCut)
-
-
 # Fixtures
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -391,6 +247,18 @@ def test_purview_indices(transition):
 def test_system_dict(transition):
     assert transition.system[Direction.CAUSE] == transition.cause_system
     assert transition.system[Direction.EFFECT] == transition.effect_system
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_systems_hold_the_background_at_the_earlier_state(transition, direction):
+    """Every unit that is not considered as a cause is in the background."""
+    system = transition.system[direction]
+    assert system.unit_indices == (0, 1, 2)
+    assert system.external_indices == (0,)
+    assert system.background_state == transition.before_state
+    noised = replace(transition, noise_background=True)
+    assert noised.system[direction].external_indices == ()
+    assert noised.system[direction] != system
 
 
 def test_transition_len(transition, empty_transition):
@@ -1367,45 +1235,6 @@ def test_paper_fig12_probabilistic_alpha(probabilistic_substrate):
     assert effect.alpha == pytest.approx(0.848, abs=1e-2)
 
 
-# __getattr__ delegation tests
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-def test_transition_system_delegates_protocol_surface() -> None:
-    """Every PUBLIC_SYSTEM_ATTRS attribute is accessible on TransitionSystem,
-    either locally or via __getattr__ delegation."""
-    from pyphi.actual import TransitionSystem
-    from pyphi.protocols import PUBLIC_SYSTEM_ATTRS
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    for attr in PUBLIC_SYSTEM_ATTRS:
-        assert hasattr(ts, attr), f"TransitionSystem missing attribute: {attr}"
-
-
-def test_transition_system_delegated_repertoire_matches_underlying() -> None:
-    """Delegated methods return the same values as the underlying System."""
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    rep_ts = ts.cause_repertoire((1,), (1,))
-    rep_us = ts._underlying_system.cause_repertoire((1,), (1,))
-    assert np.array_equal(np.asarray(rep_ts), np.asarray(rep_us))
-
-
 class TestACMechanismPartitionScheme:
     """AC partition enumeration is governed by the AC config field, not IIT."""
 
@@ -1485,23 +1314,6 @@ def test_find_actual_cause_returns_null_link_when_no_positive_alpha():
     assert link.to_pandas().iloc[0]["extended_purview"] is None
     # Comparison works on null links.
     assert isinstance(link == other, bool)
-
-
-def test_transition_system_equality_includes_noise_background():
-    from pyphi.actual import TransitionSystem
-
-    kwargs = {
-        "substrate": _ts_substrate(),
-        "before_state": (0, 1, 1),
-        "after_state": (1, 0, 0),
-        "cause_indices": (1, 2),
-        "effect_indices": (0,),
-        "direction": Direction.CAUSE,
-    }
-    frozen = TransitionSystem(**kwargs)
-    noised = TransitionSystem(**kwargs, noise_background=True)
-    assert frozen != noised
-    assert hash(frozen) != hash(noised)
 
 
 def test_account_equality_is_order_insensitive():
@@ -1701,6 +1513,28 @@ def test_preventive_link_reaches_both_directed_accounts_and_full_account():
     assert list(actual.account(transition)) == []
 
 
+@pytest.mark.parametrize("purviews", [None, [(0,), (1,), (0, 1)]])
+@pytest.mark.parametrize("direction", Direction.both())
+def test_preventive_link_of_a_mechanism_with_an_unconnected_unit(direction, purviews):
+    """A partition that cuts no connection gives 0, but another can give less."""
+    # Each unit copies the other with probability 0.9. Only A copied B's state.
+    substrate = Substrate([[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]])
+    transition = actual.Transition(substrate, (0, 1), (1, 1), (0, 1), (0, 1))
+    alphas = {
+        purview: transition.find_mip(direction, (0, 1), purview, allow_neg=True).alpha
+        for purview in [(0,), (1,), (0, 1)]
+    }
+    copied = (1,) if direction is Direction.CAUSE else (0,)
+    prevented = (0,) if direction is Direction.CAUSE else (1,)
+    assert alphas == pytest.approx(
+        {copied: 0, prevented: np.log2(0.1 / 0.5), (0, 1): np.log2(0.1 / 0.5)}
+    )
+    link = transition.find_causal_link(direction, (0, 1), purviews, allow_neg=True)
+    assert link.purview == prevented
+    assert link.alpha == alphas[prevented]
+    assert transition.find_causal_link(direction, (0, 1), purviews).alpha == 0
+
+
 def test_signed_account_excludes_zero_alpha():
     substrate = Substrate([[0.5], [0.5]], cm=[[1]])
     transition = actual.Transition(substrate, (0,), (1,), (0,), (0,))
@@ -1840,6 +1674,7 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert set(cause.extended_purview) == {(0,), (1,)}
     assert cause.alpha == pytest.approx(np.log2(4 / 3))
     alternatives = f"{inputs[0]} or {inputs[1]}"
+    assert cause.purview_label == alternatives
     for result in (cause, account):
         assert alternatives in repr(result)
         assert alternatives in result._repr_html_()
