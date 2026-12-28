@@ -3419,23 +3419,6 @@ They do not depend on the system's state or transition probabilities.
 """
 
 
-def _purview_fingerprint(cs: Any) -> bytes:
-    """Return a hash of a system's connectivity and units."""
-    fp = getattr(cs, "_purview_fingerprint", None)
-    if fp is not None:
-        return fp
-    import hashlib
-
-    cm = np.asarray(cs.cm)
-    h = hashlib.blake2b(digest_size=24)
-    h.update(str(cm.shape[0]).encode())
-    h.update(b"|")
-    h.update(np.asarray(cs.unit_indices, dtype=np.int64).tobytes())
-    h.update(b"|")
-    h.update((cm != 0).tobytes())
-    return h.digest()
-
-
 def reachable_units(
     cm: Any, direction: Direction, mechanism: tuple[int, ...], units: tuple[int, ...]
 ) -> tuple[int, ...]:
@@ -3573,7 +3556,7 @@ def potential_purviews(
             )
         )
 
-    fingerprint = _purview_fingerprint(cs)
+    fingerprint = cs._purview_fingerprint
     _PURVIEW_CACHE.observe(cs, fingerprint)
     return _PURVIEW_CACHE.get_or_compute(
         fingerprint,

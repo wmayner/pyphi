@@ -37,7 +37,6 @@ from ._substrate_search import maximal_complex
 from ._substrate_search import possible_complexes
 from ._substrate_search import reachable_systems
 from ._substrate_search import systems
-from .cache.content import ContentCache
 from .condensation import _sia_unit_indices  # noqa: F401
 from .core.tpm import _display
 from .core.tpm.factored import MULTIVALUED_FORMS
@@ -63,11 +62,6 @@ from .types import ConnectivityMatrix
 from .types import Mechanism
 from .types import Purview
 from .types import UnitIndices
-
-# Module-level cache for potential purviews, keyed on the substrate connectivity
-# fingerprint. Shared across every substrate with the same ``cm`` (a single
-# registered instance, not per-Substrate, so no registry leak).
-_PURVIEW_CACHE = ContentCache("substrate.potential_purviews")
 
 
 class _StateIndices(tuple[int, ...]):
@@ -520,11 +514,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _cm_fingerprint(self) -> bytes:
-        """A hash of the connectivity matrix.
-
-        Potential purviews depend only on the connections, so substrates with the same
-        connections share the cached result.
-        """
+        """A hash of the connectivity matrix."""
         cm = np.ascontiguousarray(self._cm).astype(np.int8, copy=False)
         h = hashlib.blake2b(digest_size=32)
         h.update(repr(cm.shape).encode())
@@ -618,7 +608,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         direction: Direction,
         mechanism: Mechanism,
         max_order: int | None = None,
-    ) -> list[Purview]:
+    ) -> tuple[Purview, ...]:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
         Purviews are left out if their connections with the mechanism fall into separate
@@ -636,25 +626,12 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Returns
         -------
-        list[tuple[int, ...]]
-            The purviews, as unit indices.
+        tuple[tuple[int, ...], ...]
+            The purviews, as unit indices, ordered by size.
         """
-        from pyphi.conf import config as _config
-
         mechanism = self.unit_labels.coerce_to_indices(mechanism)
-
-        def compute() -> list[Purview]:
-            all_purviews = utils.powerset(self._unit_indices, max_size=max_order)
-            return irreducible_purviews(self.cm, direction, mechanism, all_purviews)
-
-        fp = self._cm_fingerprint
-        _PURVIEW_CACHE.observe(self, fp)
-        return _PURVIEW_CACHE.get_or_compute(
-            fp,
-            (direction, mechanism, max_order),
-            compute,
-            store=_config.infrastructure.cache_potential_purviews,
-        )
+        purviews = utils.powerset(self._unit_indices, max_size=max_order)
+        return tuple(irreducible_purviews(self.cm, direction, mechanism, purviews))
 
     # ---- substrate-level analysis ----
     #

@@ -243,7 +243,7 @@ def test_every_key_in_every_registered_cache_is_declared(monkeypatch):
     for run in WORKLOADS.values():
         run()
     directed_tripartition_indices(3)
-    examples.basic_substrate().potential_purviews(Direction.CAUSE, (0,))
+    examples.basic_system().potential_purviews(Direction.CAUSE, (0,))
     backings = _registered_cache_backings()
     required = _PRODUCTION_CACHES | (backings.keys() - existing.keys())
     missing = {name for name in required if id(backings.get(name)) not in populated}

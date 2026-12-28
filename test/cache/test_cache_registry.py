@@ -206,10 +206,7 @@ def test_registry_clear_resets_content_cache_store_accounting():
         assert c.size == 30
 
 
-def test_substrate_purview_cache_is_a_singleton_registration():
-    """The potential-purview cache is one module-level ``ContentCache``
-    (registered once, at import, as ``substrate.potential_purviews``), not a
-    per-Substrate object — so constructing substrates registers no new keys."""
+def test_constructing_substrates_registers_no_caches():
     from pyphi import cache as cache_module
     from pyphi import examples
 
@@ -217,8 +214,7 @@ def test_substrate_purview_cache_is_a_singleton_registration():
     examples.basic_substrate()
     examples.basic_substrate()
     after = set(cache_module.info().keys())
-    assert not (after - before)  # no per-Substrate registrations
-    assert "substrate.potential_purviews" in before  # the singleton is registered
+    assert after == before
 
 
 def test_kernel_partition_tables_registered_and_cleared():
