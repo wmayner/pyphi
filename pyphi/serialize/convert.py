@@ -63,7 +63,6 @@ from typing import Literal
 import msgspec
 import numpy as np
 
-from pyphi.conf import config
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.factored import _factored_tpm_from_compact
@@ -259,16 +258,12 @@ def _tpm(
 @_made_from(
     "Substrate",
     lambda x: {
-        "factored_tpm": x.factored_tpm,
-        "cm": x.cm,
+        "tpm": x.tpm,
         "unit_labels": x.unit_labels,
     },
 )
-def _substrate(
-    factored_tpm: FactoredTPM, cm: np.ndarray, unit_labels: UnitLabels
-) -> Substrate:
-    with config.override(validate_connectivity=False):  # as for the TPM
-        return Substrate.from_factored(factored_tpm, cm=cm, unit_labels=unit_labels)
+def _substrate(tpm: FactoredTPM, unit_labels: UnitLabels) -> Substrate:
+    return Substrate(tpm, unit_labels=unit_labels)
 
 
 @_made_from(

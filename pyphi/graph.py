@@ -7,12 +7,9 @@ or a pandas table. Others answer questions about it, such as whether it is stron
 connected. :func:`substrate_to_dbn` also exports the transition probabilities, as a
 dynamic Bayesian network.
 
-By default the edges are the connections that the TPM implies: there is an edge from
-unit ``i`` to unit ``j`` if the probabilities of unit ``j``'s next state depend on the
-state of unit ``i``. With ``connectivity="declared"`` they are the connections in the
-substrate's connectivity matrix, which can also contain connections without any effect.
-A substrate that is created without a connectivity matrix has one with every possible
-connection.
+There is an edge from unit ``i`` to unit ``j`` if the probabilities of unit ``j``'s next
+state depend on the state of unit ``i``, as in :attr:`Substrate.cm
+<pyphi.substrate.Substrate.cm>`.
 
 The functions that convert to or from NetworkX, :func:`to_graphml` and
 :func:`simple_cycles` need NetworkX, which ``pip install "pyphi[visualize]"`` installs.
@@ -42,40 +39,19 @@ if TYPE_CHECKING:
     from pyphi.system import System
 
 
-def _edge_matrix(
-    network: Substrate | System, connectivity: str = "inferred"
-) -> np.ndarray:
-    """Return the chosen connectivity matrix as an array of integers.
-
-    ``"inferred"`` is the matrix that the probabilities imply and ``"declared"`` is
-    ``cm``. Those of a system lack the connections that are cut.
-    """
-    if connectivity == "inferred":
-        return np.array(network._effective_cm, dtype=int)
-    if connectivity == "declared":
-        return np.array(network.cm, dtype=int)
-    raise ValueError(
-        f"connectivity must be 'inferred' or 'declared'; got {connectivity!r}"
-    )
-
-
-def _digraph(
-    network: Substrate | System, connectivity: str, nodes: Sequence[Any]
-) -> networkx.DiGraph:
+def _digraph(network: Substrate | System, nodes: Sequence[Any]) -> networkx.DiGraph:
     """Return the connections of a substrate or a system as a graph.
 
     ``nodes`` has the node for each unit of the substrate.
     """
     g = nx.DiGraph()
     g.add_nodes_from(nodes)
-    edges = np.argwhere(_edge_matrix(network, connectivity)).tolist()
+    edges = np.argwhere(network.cm).tolist()
     g.add_edges_from((nodes[i], nodes[j]) for i, j in edges)
     return g
 
 
-def substrate_to_networkx(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> networkx.DiGraph:
+def substrate_to_networkx(substrate: Substrate) -> networkx.DiGraph:
     """Return the connections of a substrate as a NetworkX graph.
 
     :meth:`Substrate.to_networkx <pyphi.substrate.Substrate.to_networkx>` calls this
@@ -85,21 +61,13 @@ def substrate_to_networkx(
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use: those that the TPM implies, which is the default, or
-        those in the substrate's connectivity matrix.
 
     Returns
     -------
     networkx.DiGraph
         A directed graph with the unit labels as nodes.
-
-    Raises
-    ------
-    ValueError
-        If ``connectivity`` has another value.
     """
-    return _digraph(substrate, connectivity, tuple(substrate.unit_labels))
+    return _digraph(substrate, tuple(substrate.unit_labels))
 
 
 def substrate_from_networkx(
@@ -161,9 +129,7 @@ def substrate_from_networkx(
     return Substrate(ftpm, cm=cm, unit_labels=[str(node) for node in nodes])
 
 
-def system_to_networkx(
-    system: System, connectivity: str = "inferred"
-) -> networkx.DiGraph:
+def system_to_networkx(system: System) -> networkx.DiGraph:
     """Return a system's substrate as a NetworkX graph, with the states of the units.
 
     :meth:`System.to_networkx <pyphi.system.System.to_networkx>` calls this function.
@@ -172,8 +138,6 @@ def system_to_networkx(
     ----------
     system : System
         The system.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
@@ -183,7 +147,7 @@ def system_to_networkx(
         state, and ``in_system``, which is ``False`` for a background unit.
     """
     labels = tuple(system.unit_labels)
-    g = _digraph(system, connectivity, labels)
+    g = _digraph(system, labels)
     for index, label in enumerate(labels):
         g.nodes[label]["state"] = int(system.state[index])
         g.nodes[label]["in_system"] = index in system.unit_indices
@@ -193,7 +157,6 @@ def system_to_networkx(
 def to_graphml(
     substrate: Substrate,
     path: str | os.PathLike[str],
-    connectivity: str = "inferred",
 ) -> None:
     """Write the connections of a substrate to a GraphML file.
 
@@ -205,23 +168,17 @@ def to_graphml(
         The substrate.
     path : str or os.PathLike
         The file to write.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
     """
-    nx.write_graphml(substrate_to_networkx(substrate, connectivity), os.fspath(path))
+    nx.write_graphml(substrate_to_networkx(substrate), os.fspath(path))
 
 
-def to_adjacency(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> pandas.DataFrame:
+def to_adjacency(substrate: Substrate) -> pandas.DataFrame:
     """Return the connections of a substrate as a table with unit labels.
 
     Parameters
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
@@ -232,9 +189,7 @@ def to_adjacency(
     import pandas as pd
 
     labels = pd.Index(list(substrate.unit_labels))
-    return pd.DataFrame(
-        _edge_matrix(substrate, connectivity), index=labels, columns=labels
-    )
+    return pd.DataFrame(substrate.cm.copy(), index=labels, columns=labels)
 
 
 def _components(matrix: np.ndarray, connection: str) -> list[tuple[int, ...]]:
@@ -249,7 +204,7 @@ def _components(matrix: np.ndarray, connection: str) -> list[tuple[int, ...]]:
     return [tuple(np.flatnonzero(component == i).tolist()) for i in range(count)]
 
 
-def is_strongly_connected(substrate: Substrate, connectivity: str = "inferred") -> bool:
+def is_strongly_connected(substrate: Substrate) -> bool:
     """Return whether every unit of a substrate can affect every other unit.
 
     The effect can be through other units.
@@ -261,20 +216,16 @@ def is_strongly_connected(substrate: Substrate, connectivity: str = "inferred") 
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
     bool
         Whether there is a path of connections from every unit to every other unit.
     """
-    return _connectivity.is_strong(_edge_matrix(substrate, connectivity))
+    return _connectivity.is_strong(substrate.cm)
 
 
-def strongly_connected_components(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> list[tuple[int, ...]]:
+def strongly_connected_components(substrate: Substrate) -> list[tuple[int, ...]]:
     """Return the largest groups of units that can all affect each other.
 
     Within a group there is a path of connections from every unit to every other. A unit
@@ -284,8 +235,6 @@ def strongly_connected_components(
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
@@ -293,18 +242,16 @@ def strongly_connected_components(
         The unit indices of each group. A group comes after all groups that it has
         connections to.
     """
-    return _components(_edge_matrix(substrate, connectivity), "strong")
+    return _components(substrate.cm, "strong")
 
 
-def is_dag(substrate: Substrate, connectivity: str = "inferred") -> bool:
+def is_dag(substrate: Substrate) -> bool:
     """Return whether a substrate has no cycles, so that no unit can affect itself.
 
     Parameters
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
@@ -312,16 +259,14 @@ def is_dag(substrate: Substrate, connectivity: str = "inferred") -> bool:
         ``True`` if no path of connections leads from a unit back to itself. A
         connection from a unit to itself is such a path.
     """
-    matrix = _edge_matrix(substrate, connectivity)
+    matrix = substrate.cm
     # Any longer cycle joins its units in one strongly connected component.
     return not matrix.diagonal().any() and (
         len(_components(matrix, "strong")) == len(matrix)
     )
 
 
-def simple_cycles(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> list[list[int]]:
+def simple_cycles(substrate: Substrate) -> list[list[int]]:
     """Return every cycle of connections that contains no unit twice.
 
     There can be exponentially many.
@@ -330,53 +275,47 @@ def simple_cycles(
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
     list of list of int
         The unit indices of each cycle, in the order of its connections.
     """
-    g = _digraph(substrate, connectivity, range(substrate.size))
+    g = _digraph(substrate, range(substrate.size))
     return [list(cycle) for cycle in nx.simple_cycles(g)]
 
 
-def in_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:
+def in_degree(substrate: Substrate) -> dict[int, int]:
     """Return the number of connections that each unit receives.
 
     Parameters
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
     dict of int to int
         The number for each unit index. A unit's connection to itself counts.
     """
-    matrix = _edge_matrix(substrate, connectivity)
+    matrix = substrate.cm
     return {i: int(d) for i, d in enumerate(matrix.sum(axis=0))}
 
 
-def out_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:
+def out_degree(substrate: Substrate) -> dict[int, int]:
     """Return the number of connections that each unit sends.
 
     Parameters
     ----------
     substrate : Substrate
         The substrate.
-    connectivity : {"inferred", "declared"}, optional
-        Which connections to use, as for :func:`substrate_to_networkx`.
 
     Returns
     -------
     dict of int to int
         The number for each unit index. A unit's connection to itself counts.
     """
-    matrix = _edge_matrix(substrate, connectivity)
+    matrix = substrate.cm
     return {i: int(d) for i, d in enumerate(matrix.sum(axis=1))}
 
 

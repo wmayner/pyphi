@@ -553,9 +553,7 @@ def _sia(transition, direction, **options):
         log.info("Transition %s is empty; returning null SIA immediately.", transition)
         return _null_ac_sia(transition, direction, reasons=[NullResultReason.NO_SYSTEM])
 
-    if not connectivity.is_weak(
-        transition.substrate._effective_cm, transition.unit_indices
-    ):
+    if not connectivity.is_weak(transition.substrate.cm, transition.unit_indices):
         log.info(
             "%s is not strongly/weakly connected; returning null SIA immediately.",
             transition,

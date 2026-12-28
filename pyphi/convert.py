@@ -420,16 +420,32 @@ def _is_independent(rows, letters, rtol):
     return close & (support == np.count_nonzero(rows, axis=1))
 
 
-def _binary_marginals(tpm, *, tolerance=None):
+def _remove_rounding(factors, rtol):
+    """Make a unit's probabilities equal where they differ only by rounding.
+
+    ``factors`` has the shape that :func:`_binary_marginals` returns and is changed in
+    place. If neither probability of a unit changes by more than a fraction ``rtol`` when
+    another unit goes from state 0 to state 1, whatever the states of the rest, the
+    probabilities for state 1 are replaced by those for state 0.
+    """
+    n = factors.ndim - 2
+    for source in range(n):
+        first, second = np.moveaxis(factors, source, 0)
+        same = relatively_close(second, first, rtol).all(axis=(*range(n - 1), -1))
+        second[..., same, :] = first[..., same, :]
+
+
+def _binary_marginals(tpm, *, check_independence=False):
     """Return each unit's probabilities of OFF and ON next, from a state-by-state TPM.
 
     Parameters
     ----------
     tpm : np.ndarray
         A square state-by-state TPM in little-endian order.
-    tolerance : float, optional
+    check_independence : bool, optional
         Require every row to equal the product of its units' probabilities, within
-        this relative tolerance and with the same entries positive.
+        a fraction :func:`~pyphi.core.tpm.factored.probability_tolerance` and with the
+        same entries positive.
 
     Returns
     -------
@@ -439,10 +455,20 @@ def _binary_marginals(tpm, *, tolerance=None):
     Raises
     ------
     pyphi.exceptions.ConditionallyDependentError
-        If a ``tolerance`` is given and a row fails the comparison.
+        If a row fails this comparison.
+
+    Notes
+    -----
+    A probability is a sum of entries, which are rounded products. Where it is the same
+    for two states of another unit, the two sums can differ in their last digits, and it
+    would seem to depend on that unit. Such differences are removed, within the tolerance
+    of the comparison above. This changes φ by about as little, because the ratio of two
+    probabilities that agree to a fraction ``ε`` has a logarithm of about ``ε``.
     """
     states = tpm.shape[0]
     n = states.bit_length() - 1
+    # The entries are products of n rounded factors, and each sum has n - 1 roundings.
+    tolerance = max(probability_tolerance(), 4 * n * np.finfo(float).eps)
     if n == 0:
         return np.empty((0, 2), dtype=np.float64)
     factors = np.empty((n, states, 2))
@@ -453,11 +479,9 @@ def _binary_marginals(tpm, *, tolerance=None):
         rows = np.ascontiguousarray(tpm[start : start + batch], dtype=np.float64)
         letters = _letter_sums(rows)
         pairs[:, start : start + batch] = letters
-        if tolerance is None:
+        if not check_independence:
             continue
-        independent = _is_independent(
-            rows, letters, max(tolerance, n * np.finfo(float).eps)
-        )
+        independent = _is_independent(rows, letters, tolerance)
         if not independent.all():
             row = start + int(independent.argmin())
             raise ConditionallyDependentError(
@@ -468,7 +492,9 @@ def _binary_marginals(tpm, *, tolerance=None):
                 "or model the common cause explicitly. See "
                 "https://pyphi.readthedocs.io/en/latest/theory/conditional-independence.html"
             )
-    return factors.transpose(1, 0, 2).reshape((2,) * n + (n, 2), order="F")
+    factors = factors.transpose(1, 0, 2).reshape((2,) * n + (n, 2), order="F")
+    _remove_rounding(factors, tolerance)
+    return factors
 
 
 @cache(maxsize=4)

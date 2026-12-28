@@ -17,13 +17,11 @@ from typing import Any
 import numpy as np
 
 from . import exceptions
-from .conf import config
 from .direction import Direction
 
 if TYPE_CHECKING:
     from pyphi.core.tpm.factored import FactoredTPM
     from pyphi.models.partitions import _PartitionBase
-    from pyphi.substrate import Substrate
     from pyphi.system import System
 
 # pylint: disable=redefined-outer-name
@@ -71,13 +69,15 @@ def direction(direction: Direction, allow_bi: bool = False) -> bool:
     return True
 
 
-def connectivity_matrix(cm: np.ndarray) -> bool:
+def connectivity_matrix(cm: np.ndarray, n_units: int | None = None) -> bool:
     """Check that a connectivity matrix is square and that its entries are 0 or 1.
 
     Parameters
     ----------
     cm : numpy.ndarray
-        The matrix. An empty array is accepted.
+        The matrix.
+    n_units : int, optional
+        The number of units that it must describe. By default, any number.
 
     Returns
     -------
@@ -87,13 +87,15 @@ def connectivity_matrix(cm: np.ndarray) -> bool:
     Raises
     ------
     ValueError
-        If the matrix is not square or has other entries.
+        If the matrix is not square, has other entries or has another number of units.
     """
-    # Special case for empty matrices.
-    if cm.size == 0:
-        return True
     if cm.ndim != 2 or cm.shape[0] != cm.shape[1]:
         raise ValueError(f"the connectivity matrix must be square; got shape {cm.shape}")
+    if n_units is not None and len(cm) != n_units:
+        raise ValueError(
+            f"the connectivity matrix has shape {cm.shape}, but the TPM describes "
+            f"{n_units} units, so it needs shape {(n_units, n_units)}"
+        )
     if not np.all((cm == 1) | (cm == 0)):
         raise ValueError("the connectivity matrix must contain only 0 and 1")
     return True
@@ -103,9 +105,8 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
     """Check that a connectivity matrix has every connection that a TPM implies.
 
     The TPM implies a connection from unit ``i`` to unit ``j`` if the probabilities of
-    unit ``j``'s next state depend on the state of unit ``i``. If the matrix lacked such
-    a connection, PyPhi would average over the states of unit ``i``, and φ would be that
-    of another network. The matrix can have connections that the TPM does not use.
+    unit ``j``'s next state depend on the state of unit ``i``. The matrix can have
+    connections that the TPM does not use.
 
     Parameters
     ----------
@@ -177,40 +178,6 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
         raise ValueError(f"unit labels must be unique; got {tuple(unit_labels)}")
     if len(unit_indices) != len(set(unit_indices)):
         raise ValueError(f"unit indices must be unique; got {tuple(unit_indices)}")
-
-
-def substrate(n: Substrate) -> bool:
-    """Check that the connectivity matrix of a substrate fits its TPM.
-
-    The matrix must have the right size. The option
-    ``config.infrastructure.validate_connectivity``, which is on by default, decides
-    whether it must also have every connection that the TPM implies
-    (:func:`connectivity`).
-
-    Parameters
-    ----------
-    n : Substrate
-        The substrate.
-
-    Returns
-    -------
-    bool
-        ``True``.
-
-    Raises
-    ------
-    ValueError
-        If the matrix has the wrong size, or lacks a connection that the TPM implies.
-    """
-    cm, size = n.cm, n.size
-    if cm.shape != (size, size):
-        raise ValueError(
-            f"the connectivity matrix has shape {cm.shape}, but the TPM describes "
-            f"{size} units, so it needs shape {(size, size)}"
-        )
-    if config.infrastructure.validate_connectivity:
-        connectivity(cm, n.tpm)
-    return True
 
 
 def is_substrate(substrate: object) -> None:

@@ -83,9 +83,7 @@ list(graph.edges)
 For Gephi, Cytoscape and similar programs, write the graph to a file with
 `substrate.to_graphml("network.graphml")`.
 
-The graph has a connection wherever one unit changes the probabilities of another. To export the
-connectivity matrix that you gave to {class}`~pyphi.substrate.Substrate` instead, pass
-`"declared"`, as in `substrate.to_networkx("declared")`.
+The graph has a connection wherever one unit changes the probabilities of another.
 
 ### Dynamic Bayesian network
 

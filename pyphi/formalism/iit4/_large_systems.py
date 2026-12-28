@@ -168,7 +168,7 @@ def elimination_entries(substrate: Any, units: Sequence[int]) -> int | None:
     measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
     if not _applies(substrate, units, measure):
         return None
-    tpm = substrate.factored_tpm._essential()
+    tpm = substrate.factored_tpm
     scopes = [[i for i in tpm.parents(unit) if i in units] for unit in units]
     order = _elimination_order(substrate, units, scopes)
     return None if order is None else order.entries

@@ -4,33 +4,19 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import convert
 from pyphi import graph
 from pyphi.direction import Direction
 from pyphi.macro import MacroSystem
 from pyphi.macro import micro_unit
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.substrate import Substrate
+from pyphi.substrate_generator import random_substrate
 
 
-def _phantom_edge_substrate():
-    """2-node binary substrate whose declared cm over-specifies one edge.
-
-    node0' = node1 (copy)  -> real edge 1->0
-    node1' = 0 (constant)  -> no real edge into node1
-    Declared cm adds a phantom edge 0->1 (over-specification, allowed by connectivity validation).
-    """
-    # state-by-unit, LOLI order: (0,0),(1,0),(0,1),(1,1)
-    tpm = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
-    declared_cm = np.array([[0, 1], [1, 0]])
-    sub = Substrate(tpm, cm=declared_cm, unit_labels=["A", "B"])
-    # Precondition: the inferred (real) connectivity is edge 1->0 only.
-    assert np.array_equal(sub.factored_tpm.infer_cm(), np.array([[0, 0], [1, 0]]))
-    return sub
-
-
-def test_to_networkx_inferred_edges_match_infer_cm():
+def test_to_networkx_has_the_connections_of_the_probabilities():
     sub = pyphi.examples.grid3_substrate()
-    g = sub.to_networkx()  # inferred default
+    g = sub.to_networkx()
     inferred = sub.factored_tpm.infer_cm()
     labels = list(sub.unit_labels)
     expected = {
@@ -41,14 +27,6 @@ def test_to_networkx_inferred_edges_match_infer_cm():
     }
     assert set(g.edges()) == expected
     assert set(g.nodes()) == set(labels)
-
-
-def test_to_networkx_inferred_vs_declared_drops_phantom_edge():
-    sub = _phantom_edge_substrate()
-    inferred = sub.to_networkx()
-    declared = sub.to_networkx(connectivity="declared")
-    assert set(inferred.edges()) == {("B", "A")}
-    assert set(declared.edges()) == {("A", "B"), ("B", "A")}
 
 
 def test_to_networkx_preserves_self_loops_and_kary_labels():
@@ -63,20 +41,24 @@ def test_to_networkx_preserves_self_loops_and_kary_labels():
         assert g.has_edge(labels[i], labels[i]) == bool(inferred[i, i])
 
 
-def test_to_networkx_rejects_unknown_connectivity():
-    sub = pyphi.examples.basic_substrate()
-    with pytest.raises(ValueError, match="connectivity"):
-        sub.to_networkx(connectivity="bogus")
-
-
 def test_from_networkx_round_trip():
     sub = pyphi.examples.grid3_substrate()
-    g = sub.to_networkx()  # inferred; grid3's declared cm equals its inferred cm
+    g = sub.to_networkx()
     rebuilt = Substrate.from_networkx(
         g, sub.joint_tpm(), unit_labels=list(sub.unit_labels)
     )
     assert np.array_equal(np.asarray(rebuilt.cm), sub.factored_tpm.infer_cm())
     assert list(rebuilt.unit_labels) == list(sub.unit_labels)
+
+
+def test_from_networkx_accepts_a_state_by_state_table():
+    """The graph has all connections of the network, whatever the form of its TPM."""
+    networkx = pytest.importorskip("networkx")
+    drawn = networkx.DiGraph([("A", "A"), ("B", "A"), ("B", "B")])
+    tpm = np.array([[0.2, 0.2], [0.4, 0.2], [0.8, 0.4], [0.7, 0.4]])
+    table = convert.state_by_unit2state_by_state(tpm)
+    rebuilt = graph.substrate_from_networkx(drawn, table)
+    np.testing.assert_array_equal(rebuilt.cm, [[1, 0], [1, 1]])
 
 
 def test_from_networkx_size_mismatch_raises():
@@ -161,13 +143,12 @@ def test_system_to_networkx_node_attributes():
     assert all("state" in d and "in_system" in d for _, d in g.nodes(data=True))
 
 
-@pytest.mark.parametrize("connectivity", ["inferred", "declared"])
-def test_graph_of_a_partitioned_system_lacks_the_cut_connections(connectivity):
+def test_graph_of_a_partitioned_system_lacks_the_cut_connections():
     system = pyphi.examples.basic_system()
     cut = system.apply_partition(DirectedBipartition(Direction.EFFECT, (0,), (1, 2)))
-    whole = set(system.to_networkx(connectivity).edges)
+    whole = set(system.to_networkx().edges)
     assert ("A", "C") in whole
-    assert set(cut.to_networkx(connectivity).edges) == whole - {("A", "C")}
+    assert set(cut.to_networkx().edges) == whole - {("A", "C")}
 
 
 def test_graph_of_a_macro_system_has_the_connections_of_both_tpms():
@@ -235,16 +216,16 @@ def test_components_and_cycles_agree_with_networkx():
     acyclic = 0
     for density in np.repeat([0.05, 0.1, 0.2, 0.3], 15):
         cm = (rng.random((6, 6)) < density).astype(int)
-        sub = Substrate(np.full((64, 6), 0.5), cm=cm)
+        sub = random_substrate(6, seed=0, cm=cm)
         network = nx.from_numpy_array(cm, create_using=nx.DiGraph)
-        groups = graph.strongly_connected_components(sub, "declared")
+        groups = graph.strongly_connected_components(sub)
         assert {frozenset(group) for group in groups} == {
             frozenset(group) for group in nx.strongly_connected_components(network)
         }
         # A group comes after all groups that it has connections to.
         position = {unit: i for i, group in enumerate(groups) for unit in group}
         assert all(position[a] >= position[b] for a, b in network.edges)
-        is_dag = graph.is_dag(sub, "declared")
+        is_dag = graph.is_dag(sub)
         assert is_dag is nx.is_directed_acyclic_graph(network)
         acyclic += is_dag
     assert 0 < acyclic < 60

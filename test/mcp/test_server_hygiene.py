@@ -77,16 +77,16 @@ def test_building_the_same_substrate_again_returns_the_same_handle():
     tpm = [[0, 0], [0, 1], [1, 0], [1, 1]]
     first = srv.build_substrate(tpm, unit_labels=["A", "B"])
     again = srv.build_substrate(tpm, unit_labels=["A", "B"])
-    assert (first["reused"], again["reused"]) == (False, True)
-    assert again["handle"] == first["handle"]
+    wired = srv.build_substrate(tpm, cm=[[0, 1], [1, 0]], unit_labels=["A", "B"])
+    assert (first["reused"], again["reused"], wired["reused"]) == (False, True, True)
+    assert again["handle"] == wired["handle"] == first["handle"]
     assert again["unit_labels"] == ["A", "B"]
     # Anything that changes the substrate is a different substrate.
     relabeled = srv.build_substrate(tpm, unit_labels=["X", "Y"])
     unlabeled = srv.build_substrate(tpm)
-    wired = srv.build_substrate(tpm, cm=[[0, 1], [1, 0]], unit_labels=["A", "B"])
     changed = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 0]], unit_labels="AB")
-    handles = {out["handle"] for out in (first, relabeled, unlabeled, wired, changed)}
-    assert len(handles) == 5
+    handles = {out["handle"] for out in (first, relabeled, unlabeled, changed)}
+    assert len(handles) == 4
 
 
 def test_a_repeated_analysis_is_reused_without_recomputing(basic_handle, count_analyses):

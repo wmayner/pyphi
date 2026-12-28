@@ -111,17 +111,10 @@ def test_propagation_delay_d_gate_is_xor():
         assert tpm[previous][3][1] == expected, previous
 
 
-def test_basic_substrate_honors_passed_cm():
-    full = np.ones((3, 3), dtype=int)
-    substrate = examples.basic_substrate(cm=full)
-    assert np.array_equal(substrate.cm, full)
-    # The default connectivity is unchanged.
-    default = examples.basic_substrate()
-    assert np.array_equal(default.cm, np.array([[0, 0, 1], [1, 0, 1], [1, 1, 0]]))
-    # An inconsistent matrix is rejected rather than silently replaced.
-    cycle = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]])
-    with pytest.raises(ValueError, match="under-specified"):
-        examples.basic_substrate(cm=cycle)
+def test_connections_of_the_basic_substrate():
+    """A reads B and C, B reads C, and C reads A and B."""
+    cm = examples.basic_substrate().cm
+    assert cm.tolist() == [[0, 0, 1], [1, 0, 1], [1, 1, 0]]
 
 
 def test_fig5b_gates_match_the_2014_paper():
@@ -265,7 +258,10 @@ def test_examples_catalog_info_and_legacy_name_resolution():
 def test_ac_2019_three_candidate_election_compact_factors():
     sub = examples.ac_2019_three_candidate_election_substrate()
     assert sub.size == 8
-    assert np.array_equal(np.asarray(sub.cm), np.ones((8, 8), dtype=int))
+    # The voters keep their votes, and the winner depends on all of them.
+    cm = np.eye(8, dtype=int)
+    cm[:, 7] = [1] * 7 + [0]
+    np.testing.assert_array_equal(sub.cm, cm)
     for i in range(7):
         assert sub.factored_tpm.parents(i) == (i,)
         np.testing.assert_array_equal(sub.factored_tpm.compact_factor(i), np.eye(3))

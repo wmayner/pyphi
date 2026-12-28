@@ -328,7 +328,7 @@ def candidate_purviews(
 def _all_candidates(
     system: Any, direction: Direction, mechanism: tuple[int, ...]
 ) -> tuple[tuple[Purview, ...], bool]:
-    cm = system._effective_cm
+    cm = system.cm
     units: tuple[int, ...] = tuple(system.unit_indices)
     reachable = _connectivity.reachable_units(cm, direction, mechanism, units)
     connected = _connectivity.irreducibility_test(cm, direction, mechanism)

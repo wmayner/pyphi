@@ -145,7 +145,7 @@ def _transition(seed, alphabet=None):
     substrate = random_substrate(seed, 3, alphabet=alphabet, extreme=0.5)
     tpm = substrate.factored_tpm
     before = tuple(int(rng.integers(k)) for k in tpm.alphabet_sizes)
-    after = tuple(int(np.argmax(np.asarray(tpm.factor(j))[before])) for j in range(3))
+    after = tuple(int(np.argmax(tpm._factor_at(j, before))) for j in range(3))
     return actual.Transition(substrate, before, after, (0, 1, 2), (0, 1, 2))
 
 

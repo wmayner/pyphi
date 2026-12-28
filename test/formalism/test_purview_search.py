@@ -119,7 +119,7 @@ def test_matches_the_general_search(name, rule):
     ids=lambda options: "-".join(map(str, next(iter(options.items())))),
 )
 def test_matches_under_other_options(options):
-    substrate = rule_substrate(44, (2, 2, 2, 2), dense=True)
+    substrate = rule_substrate(44, (2, 2, 2, 2))
     with IIT_4_CONFIG, config.override(**QUIET, **options):
         system, reference = (System(substrate, (0,) * 4) for _ in range(2))
         for side in sides(system):
@@ -132,7 +132,7 @@ def test_matches_under_other_options(options):
 def _macro_system():
     grain = MacroUnit((3, 4), 1, coarse_grain(2, on_counts={2}))
     units = (micro_unit(0), micro_unit(1), micro_unit(2), grain)
-    return MacroSystem.from_micro(xor_ring(5, True), units, ((0,) * 5,))
+    return MacroSystem.from_micro(xor_ring(5), units, ((0,) * 5,))
 
 
 def _macro_systems_of_pairs():
@@ -148,15 +148,14 @@ def _macro_systems_of_pairs():
 
 
 LARGER_SYSTEMS = {
-    "binary": lambda: System(rule_substrate(44, (2,) * 4, True), (0,) * 4),
-    "nonbinary": lambda: System(rule_substrate(55, (3, 2, 3), True), (0, 0, 0)),
+    "binary": lambda: System(rule_substrate(44, (2,) * 4), (0,) * 4),
+    "nonbinary": lambda: System(rule_substrate(55, (3, 2, 3)), (0, 0, 0)),
     "background": lambda: System(
-        rule_substrate(44, (2,) * 5, True), (0,) * 5, subset=(0, 1, 3, 4)
+        rule_substrate(44, (2,) * 5), (0,) * 5, subset=(0, 1, 3, 4)
     ),
     "random": lambda: System(random_substrate(SEED, (2,) * 5, 0.6), (0,) * 5),
     "fig6d": examples.iit4_2023_fig6d_system,
-    "xor-ring-dense": lambda: System(xor_ring(6, True), (0,) * 6),
-    "xor-ring-sparse": lambda: System(xor_ring(6, False), (0,) * 6),
+    "xor-ring": lambda: System(xor_ring(6), (0,) * 6),
     "macro": _macro_system,
     "coarse-grained": lambda: _macro_systems_of_pairs()[0],
     "black-boxed": lambda: _macro_systems_of_pairs()[1],
@@ -194,7 +193,7 @@ def test_explicit_purviews(purviews, monkeypatch):
     with IIT_4_CONFIG, config.override(**QUIET):
         assert_finds_the_best(
             monkeypatch,
-            lambda: System(xor_ring(5, True), (0,) * 5),
+            lambda: System(xor_ring(5), (0,) * 5),
             EFFECT,
             (0, 1, 2),
             purviews=purviews,
@@ -240,7 +239,7 @@ def test_reducible_mechanism(monkeypatch):
 
 def test_progress_bar():
     with IIT_4_CONFIG, config.override(progress_bars=True, parallel=False):
-        system = System(xor_ring(5, dense=True), (0,) * 5)
+        system = System(xor_ring(5), (0,) * 5)
         found = system.find_mice(EFFECT, (0, 1, 2))
     assert found.purview == (1,)
     assert found.phi > 0
@@ -282,7 +281,7 @@ def test_phi_over_the_linked_units_bounds_phi(rule):
         ((2, 3, 2, 2), None),
         ((2, 2, 2, 2, 2), (0, 1, 2, 3)),
     ]:
-        substrate = rule_substrate(int(rng.integers(1000)), sizes, dense=True)
+        substrate = rule_substrate(int(rng.integers(1000)), sizes)
         state = tuple(int(rng.integers(size)) for size in sizes)
         with IIT_4_CONFIG, config.override(**QUIET, mip_tie_resolution=rule):
             system = System(substrate, state, subset=subset)
@@ -327,7 +326,7 @@ def test_purviews_with_unlinked_units_are_left_out(
     """In a ring, only purviews with at most one unlinked unit can matter."""
 
     def ring():
-        return System(xor_ring(10, dense=True), (0,) * 10)
+        return System(xor_ring(10), (0,) * 10)
 
     evaluated = []
     minimum_partition = _mechanism_mip.minimum_partition

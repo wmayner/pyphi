@@ -51,15 +51,8 @@ def effect_sizes(substrate):
 
 
 def connections(substrate):
-    """Return the connectivity matrix to draw.
-
-    A substrate that was built without one declares every connection. For those, this is
-    the matrix of the connections that make a difference.
-    """
-    declared = np.array(substrate.cm, dtype=bool)
-    if declared.all():
-        return effect_sizes(substrate) > 1e-9
-    return declared
+    """Return the connectivity matrix to draw, as an array of booleans."""
+    return np.array(substrate.cm, dtype=bool)
 
 
 # --- Positions --------------------------------------------------------------

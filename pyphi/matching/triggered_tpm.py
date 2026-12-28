@@ -353,17 +353,12 @@ def _validate_sensory_interface(substrate, sensory_indices, system_indices) -> N
     depends on must belong to it. The triggered-TPM construction gives every
     environment unit outside the interface the state 0, which is harmless
     only when the system does not read that unit.
-
-    Connections are those the TPM implies (``FactoredTPM.infer_cm``), not
-    the declared connectivity matrix, which may list connections the TPM
-    does not use.
     """
-    inferred = np.asarray(substrate.factored_tpm.infer_cm())
     covered = set(sensory_indices) | set(system_indices)
     uncovered = [
         (int(source), int(target))
         for target in system_indices
-        for source in np.flatnonzero(inferred[:, target])
+        for source in np.flatnonzero(substrate.cm[:, target])
         if int(source) not in covered
     ]
     if uncovered:

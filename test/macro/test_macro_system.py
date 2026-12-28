@@ -68,9 +68,7 @@ class TestConstruction:
         assert constituent_system(substrate, units, history) == expected
         cause, effect = macro_tpms(substrate, units, history)
         np.testing.assert_array_equal(cause.factor(0), expected.cause_marginal.factor(0))
-        np.testing.assert_array_equal(
-            effect.factor(0), expected.substrate.factored_tpm.factor(0)
-        )
+        assert Substrate(effect) == expected.substrate
 
     @pytest.mark.parametrize(
         "construct",

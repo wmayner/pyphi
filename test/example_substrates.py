@@ -30,11 +30,6 @@ def subsys_n1n2():
     return System(net, s_state, subset=(1, 2))
 
 
-def s_complete():
-    net = standard(cm=None)
-    return System(net, s_state, subset=range(net.size))
-
-
 def noised():
     # fmt: off
     tpm = np.array([

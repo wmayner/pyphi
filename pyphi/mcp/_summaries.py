@@ -104,12 +104,11 @@ def substrate_summary(substrate: Any) -> dict[str, Any]:
     if not binary:
         summary["alphabet"] = alphabet
 
-    connected = np.asarray(substrate._effective_cm)
-    connections = np.count_nonzero(connected)
+    connections = np.count_nonzero(substrate.cm)
     if connections <= _LISTED_CONNECTIONS:
         summary["inputs"] = {
             label: [labels[i] for i in np.flatnonzero(column)]
-            for label, column in zip(labels, connected.T, strict=True)
+            for label, column in zip(labels, substrate.cm.T, strict=True)
         }
     else:
         summary["inputs"] = f"not listed: there are {connections:,} connections"

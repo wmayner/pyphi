@@ -51,17 +51,14 @@ QUIET = {"progress_bars": False, "parallel": False}
 # ---- systems ----
 
 
-def xor_ring(n, dense):
+def xor_ring(n):
     """Each unit is the noisy parity of itself and its two neighbors (#161)."""
     bits = (np.arange(2**n)[:, None] >> np.arange(n)) & 1
     parity = bits ^ np.roll(bits, 1, axis=1) ^ np.roll(bits, -1, axis=1)
-    cm = np.zeros((n, n), dtype=int)
-    for i in range(n):
-        cm[[(i - 1) % n, i, (i + 1) % n], i] = 1
-    return Substrate(np.where(parity, 0.9, 0.1), cm=None if dense else cm)
+    return Substrate(np.where(parity, 0.9, 0.1))
 
 
-def rule_substrate(seed, sizes, dense):
+def rule_substrate(seed, sizes):
     """Noisy sums, thresholds and maxima of one to three inputs.
 
     Sums modulo the alphabet lose every dependence once an input is averaged.
@@ -69,11 +66,9 @@ def rule_substrate(seed, sizes, dense):
     rng = np.random.default_rng(seed)
     n = len(sizes)
     grid = np.indices(sizes)
-    cm = np.zeros((n, n), dtype=int)
     factors = []
-    for unit, size in enumerate(sizes):
+    for size in sizes:
         inputs = rng.choice(n, int(rng.integers(1, 4)), replace=False)
-        cm[inputs, unit] = 1
         total = grid[inputs].sum(axis=0)
         level = [
             total % size,
@@ -85,7 +80,7 @@ def rule_substrate(seed, sizes, dense):
             np.arange(size) == level[..., None], 1 - noise * (size - 1), noise
         )
         factors.append(factor)
-    return Substrate(FactoredTPM(factors=factors), cm=np.ones_like(cm) if dense else cm)
+    return Substrate(FactoredTPM(factors=factors))
 
 
 def with_background(likelihood, observed=0.5):
@@ -156,14 +151,13 @@ def exactly_reducible(direction, mechanism, links):
     return len(groups) > 1
 
 
-@pytest.mark.parametrize("dense", [False, True])
 @pytest.mark.parametrize(
     ("seed", "sizes"),
     [(0, (2,) * 4), (1, (2,) * 4), (2, (3, 2, 3)), (3, (3, 3, 2)), (4, (2, 3, 2, 2))],
 )
-def test_rule_matches_exact_averages(seed, sizes, dense):
+def test_rule_matches_exact_averages(seed, sizes):
     with IIT_4_CONFIG:
-        system = System(rule_substrate(seed, sizes, dense), (0,) * len(sizes))
+        system = System(rule_substrate(seed, sizes), (0,) * len(sizes))
         assert _dependence.applies(system)
         purviews = mechanisms(system)
         decided = set()
@@ -208,9 +202,7 @@ def test_a_dependence_in_any_letter_counts():
 def test_skipped_pairs_have_no_phi_in_any_state(seed, sizes, subset):
     """The general partition search gives φ = 0 for every specified state."""
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(
-            rule_substrate(seed, sizes, True), (0,) * len(sizes), subset=subset
-        )
+        system = System(rule_substrate(seed, sizes), (0,) * len(sizes), subset=subset)
         skipped = 0
         for direction, mechanism in itertools.product(
             Direction.both(), mechanisms(system)
@@ -236,7 +228,7 @@ def test_skipped_pairs_have_no_phi_in_any_state(seed, sizes, subset):
 def test_skipped_xor_ring_pairs_have_no_phi_in_any_state():
     """Connected purviews whose averaged likelihoods cancel have φ = 0 in every state."""
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(xor_ring(4, dense=False), (0,) * 4)
+        system = System(xor_ring(4), (0,) * 4)
         skipped = 0
         for direction, mechanism in itertools.product(
             Direction.both(), mechanisms(system)
@@ -322,7 +314,7 @@ def test_oversize_table_does_not_allocate_integer_likelihoods(monkeypatch):
         raise AssertionError("converted a table larger than the working limit")
 
     with IIT_4_CONFIG:
-        system = System(xor_ring(4, dense=True), (0,) * 4)
+        system = System(xor_ring(4), (0,) * 4)
         monkeypatch.setattr(_dependence, "MAX_CELLS", 4)
         monkeypatch.setattr(_dyadic, "integers", unexpected)
         for direction in Direction.both():
@@ -333,7 +325,7 @@ def test_oversize_table_does_not_allocate_integer_likelihoods(monkeypatch):
 
 def test_a_table_too_large_to_transform_depends_on_every_active_input(monkeypatch):
     with IIT_4_CONFIG:
-        substrate = xor_ring(4, dense=True)
+        substrate = xor_ring(4)
         exact = System(substrate, (0,) * 4)
         every = masks(exact, mechanisms(exact))
         monkeypatch.setattr(_dependence, "MAX_CELLS", 4)
@@ -392,27 +384,26 @@ def assert_filter_changes_no_positive_result(build, monkeypatch, choose=None, **
 
 
 SYSTEMS = {
-    "binary": lambda dense: System(rule_substrate(44, (2,) * 4, dense), (0,) * 4),
-    "three-state": lambda dense: System(rule_substrate(55, (3, 2, 3), dense), (0, 0, 0)),
-    "binary-background": lambda dense: System(
-        rule_substrate(44, (2,) * 5, dense), (0,) * 5, subset=(0, 1, 3, 4)
+    "binary": lambda: System(rule_substrate(44, (2,) * 4), (0,) * 4),
+    "three-state": lambda: System(rule_substrate(55, (3, 2, 3)), (0, 0, 0)),
+    "binary-background": lambda: System(
+        rule_substrate(44, (2,) * 5), (0,) * 5, subset=(0, 1, 3, 4)
     ),
-    "three-state-background": lambda dense: System(
-        rule_substrate(39, (2, 3, 3, 2), dense), (0,) * 4, subset=(0, 1, 2)
+    "three-state-background": lambda: System(
+        rule_substrate(39, (2, 3, 3, 2)), (0,) * 4, subset=(0, 1, 2)
     ),
-    "ring": lambda dense: System(xor_ring(5, dense), (0,) * 5),
+    "ring": lambda: System(xor_ring(5), (0,) * 5),
 }
 # The ring looks the same from every unit.
 RING_MECHANISMS = [(0,), (0, 1), (0, 2), (0, 1, 2), (0, 1, 2, 3), (0, 1, 2, 3, 4)]
 
 
-@pytest.mark.parametrize("dense", [False, True], ids=["sparse", "dense"])
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 @pytest.mark.parametrize("name", list(SYSTEMS))
-def test_positive_results_are_unchanged(name, preset, dense, monkeypatch):
+def test_positive_results_are_unchanged(name, preset, monkeypatch):
     with config.override(**getattr(presets, preset), **QUIET):
         seen = assert_filter_changes_no_positive_result(
-            lambda: SYSTEMS[name](dense),
+            SYSTEMS[name],
             monkeypatch,
             choose=RING_MECHANISMS.__contains__ if name == "ring" else None,
         )
@@ -428,7 +419,7 @@ def test_positive_macro_results_are_unchanged(monkeypatch):
     )
     with IIT_4_CONFIG, config.override(**QUIET):
         assert_filter_changes_no_positive_result(
-            lambda: MacroSystem.from_micro(xor_ring(5, True), units, ((0,) * 5,)),
+            lambda: MacroSystem.from_micro(xor_ring(5), units, ((0,) * 5,)),
             monkeypatch,
         )
 
@@ -459,7 +450,7 @@ def test_positive_results_are_unchanged_in_parallel(backend, monkeypatch):
         ),
     ):
         assert_filter_changes_no_positive_result(
-            lambda: System(xor_ring(4, True), (0,) * 4),
+            lambda: System(xor_ring(4), (0,) * 4),
             monkeypatch,
             choose=lambda m: m in ((0,), (0, 1, 2), (0, 1, 2, 3)),
         )
@@ -469,13 +460,10 @@ def test_positive_results_are_unchanged_in_parallel(backend, monkeypatch):
 # ---- margins and reasons ----
 
 
-def copy_ring(dense):
+def copy_ring():
     """Three units, each a noisy copy of the one before it."""
     bits = (np.arange(8)[:, None] >> np.arange(3)) & 1
-    cm = np.roll(np.eye(3, dtype=int), 1, axis=1)
-    return Substrate(
-        np.where(np.roll(bits, 1, axis=1), 0.9, 0.1), cm=None if dense else cm
-    )
+    return Substrate(np.where(np.roll(bits, 1, axis=1), 0.9, 0.1))
 
 
 def test_purviews_ruled_out_by_connectivity_are_not_rivals():
@@ -516,13 +504,9 @@ def test_margin_when_one_purview_remains(parallel):
         },
     }
     with IIT_4_CONFIG, config.override(**options):
-        sparse = System(copy_ring(dense=False), (0, 0, 0))
-        dense = System(copy_ring(dense=True), (0, 0, 0))
-        only = sparse.mie((0,))
+        only = System(copy_ring(), (0, 0, 0)).mie((0,))
         assert only.purview == (1,)
         assert only.purview_margin is None
-        # Effective connectivity makes dense and sparse agree on margin too.
-        assert dense.mie((0,)).purview_margin is None
 
         # Unit 1 copies unit 0; unit 2 is the noisy XOR of units 0 and 2, so
         # 0->2 is an effective edge that averages out when unit 2 is outside
@@ -596,28 +580,22 @@ def test_a_reducible_purview_can_win_under_another_rule():
 
 def test_reasons_for_an_empty_purview():
     with IIT_4_CONFIG, config.override(**QUIET):
-        sparse = System(copy_ring(dense=False), (0, 0, 0))
-        dense = System(copy_ring(dense=True), (0, 0, 0))
-        xor = System(xor_ring(3, dense=False), (0, 0, 0))
+        copies = System(copy_ring(), (0, 0, 0))
+        xor = System(xor_ring(3), (0, 0, 0))
 
         def reason(system, mechanism, **kwargs):
             mice = system.mie(mechanism, **kwargs)
             assert (mice.phi, mice.purview, mice.purview_margin) == (0.0, (), None)
             return mice.reasons
 
-        # Effective connectivity gives the same connectivity reason with or without cm.
-        assert reason(dense, (0, 1)) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
-        assert reason(sparse, (0, 1)) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
-        assert reason(dense, (0,), purviews=[(2,)]) == (
-            NullResultReason.CONNECTIVITY_REDUCIBLE,
-        )
-        assert reason(sparse, (0,), purviews=[(2,)]) == (
+        assert reason(copies, (0, 1)) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
+        assert reason(copies, (0,), purviews=[(2,)]) == (
             NullResultReason.CONNECTIVITY_REDUCIBLE,
         )
         # Connected edges whose averaged likelihood cancels report TPM_REDUCIBLE.
         assert reason(xor, (0,)) == (NullResultReason.TPM_REDUCIBLE,)
-        assert reason(dense, (0,), purviews=[]) == (NullResultReason.NO_PURVIEWS,)
-        assert reason(dense, ()) == (NullResultReason.NO_PURVIEWS,)
+        assert reason(copies, (0,), purviews=[]) == (NullResultReason.NO_PURVIEWS,)
+        assert reason(copies, ()) == (NullResultReason.NO_PURVIEWS,)
 
 
 @pytest.mark.parametrize("shortcircuit", [True, False])
@@ -662,7 +640,7 @@ def test_distinction_without_an_effect_purview(shortcircuit):
 )
 def test_filter_is_off_for_other_settings(options):
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(copy_ring(dense=True), (0, 0, 0))
+        system = System(copy_ring(), (0, 0, 0))
         assert _dependence.applies(system)
         with config.override(**options):
             assert not _dependence.applies(system)
@@ -673,7 +651,7 @@ def test_filter_is_off_for_other_settings(options):
 
 def test_filter_is_off_outside_the_factor_tables():
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(xor_ring(3, dense=False), (0, 0, 0))
+        system = System(xor_ring(3), (0, 0, 0))
         every = ra.potential_purviews(system, EFFECT, (0,)), False
         assert every[0]
         assert _queries._candidate_purviews(system, EFFECT, (0,))[:2] == ((), True)
@@ -719,7 +697,7 @@ def test_dependence_tables_are_computed_once_per_unit(monkeypatch):
     monkeypatch.setattr(_dependence, "_compute_reads", counted_reads)
     monkeypatch.setattr(_dependence, "_all_candidates", counted_candidates)
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(xor_ring(4, dense=True), (0,) * 4)
+        system = System(xor_ring(4), (0,) * 4)
         for mechanism in mechanisms(system):
             system.distinction(mechanism)
     assert set(built) == set(itertools.product(Direction.both(), range(4)))
@@ -729,7 +707,7 @@ def test_dependence_tables_are_computed_once_per_unit(monkeypatch):
 
 
 def test_inputs_without_an_effect_are_left_out_of_the_exact_arithmetic(monkeypatch):
-    """A ring needs small tables of integers even if its connections aren't given."""
+    """A ring needs small tables of integers although its table lists every state."""
     sizes = []
     integers = _dyadic.integers
 
@@ -739,7 +717,7 @@ def test_inputs_without_an_effect_are_left_out_of_the_exact_arithmetic(monkeypat
 
     monkeypatch.setattr(_dyadic, "integers", recorded)
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(xor_ring(8, dense=True), (0,) * 8)
+        system = System(xor_ring(8), (0,) * 8)
         for direction in Direction.both():
             _queries._candidate_purviews(system, direction, (0, 1))
     assert max(sizes) == 2**3

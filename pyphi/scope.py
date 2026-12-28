@@ -228,9 +228,7 @@ class AxisScope:
         if self.unconstrained:
             return system.potential_purviews(direction, mechanism)
         units = system.unit_indices
-        connected = _connectivity.reachable_units(
-            system._effective_cm, direction, mechanism, units
-        )
+        connected = _connectivity.reachable_units(system.cm, direction, mechanism, units)
         return system.potential_purviews(
             direction, mechanism, purviews=tuple(self._purviews(units, connected))
         )
@@ -875,7 +873,7 @@ def enumerate_scoped_mechanisms(
         The unit indices of each mechanism, ordered by size and then by index.
     """
     return enumerate_scoped_mechanisms_from_cm(
-        system._effective_cm,
+        system.cm,
         system.unit_indices,
         scope,
         directions=directions,

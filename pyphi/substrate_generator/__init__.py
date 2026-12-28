@@ -369,13 +369,15 @@ def build_substrate(
     Returns
     -------
     Substrate
-        The substrate. Its connectivity matrix is 1 wherever ``weights`` is not 0.
+        The substrate. Its connections are the weights other than 0 that make a
+        difference to a unit's probabilities.
 
     Raises
     ------
     ValueError
         If ``weights`` is not a square matrix of finite numbers, a name is unknown,
-        or the number of unit functions is not ``N``.
+        the number of unit functions is not ``N``, or a unit's probabilities depend on
+        a unit whose weight is 0.
     TypeError
         If a keyword is not a parameter of any of the unit functions, or if its value is
         an iterator, such as a generator.
@@ -691,14 +693,14 @@ def random_substrate(
     rng = np.random.default_rng(seed)
     if cm is None:
         tpm = rng.uniform(epsilon, 1.0 - epsilon, size=(2**n, n))
-        return Substrate(tpm, cm=None)
+        return Substrate(tpm)
     cm_arr = np.asarray(cm)
     if cm_arr.ndim != 2 or cm_arr.shape != (n, n):
         raise ValueError(f"cm must have shape ({n}, {n}); got {cm_arr.shape}")
     cm_bin = (cm_arr != 0).astype(int)
     if cm_bin.all():
         tpm = rng.uniform(epsilon, 1.0 - epsilon, size=(2**n, n))
-        return Substrate(tpm, cm=cm_bin)
+        return Substrate(tpm)
 
     tables: list[NDArray[np.float64]] = []
     parents_list: list[tuple[int, ...]] = []
@@ -707,4 +709,4 @@ def random_substrate(
         p_on = rng.uniform(epsilon, 1.0 - epsilon, size=(2,) * len(parents))
         tables.append(np.stack((1.0 - p_on, p_on), axis=-1))
         parents_list.append(parents)
-    return Substrate.from_factors(tables, parents_list, cm=cm_bin)
+    return Substrate.from_factors(tables, parents_list)

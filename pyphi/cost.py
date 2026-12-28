@@ -313,7 +313,7 @@ def _specified_state_work(
     if entries is None and not _large_systems.too_large(substrate, units):
         # The effect is compared with the average over all states of the system. Inputs
         # that only one unit has are averaged over beforehand.
-        connected = substrate._effective_cm[np.ix_(units, units)] != 0
+        connected = substrate.cm[np.ix_(units, units)] != 0
         connected &= connected.sum(axis=1, keepdims=True) > 1
         inputs = [tuple(np.flatnonzero(column).tolist()) for column in connected.T]
         products = multiplications(inputs, sizes, dict(enumerate(sizes)))
@@ -338,7 +338,7 @@ def _system_search_seconds(
     if solver == "enumerated":
         return _seconds(partitions or 0, SECONDS_PER_SYSTEM_PARTITION)
     # The faster search needs a unit's probabilities for every set of its inputs.
-    connected = substrate._effective_cm[np.ix_(units, units)] != 0
+    connected = substrate.cm[np.ix_(units, units)]
     entries = np.exp2(connected.sum(axis=0)).sum()
     return 0.3 + 1e-4 * len(units) ** 2 + _seconds(entries, 2.5e-7)
 
@@ -723,7 +723,7 @@ def _walk(
 
     One step is charged for every mechanism and every purview visited.
     """
-    cm = substrate._effective_cm
+    cm = substrate.cm
     scope = scope or CESScope()
     for direction in Direction.both():
         for mechanism in _iter_scoped_mechanisms(
@@ -830,7 +830,7 @@ def _count_distinctions(
     capped = False
     try:
         if scope is None and formula is not None:
-            cm = substrate._effective_cm[np.ix_(indices, indices)]
+            cm = substrate.cm[np.ix_(indices, indices)]
             groups.update(_linked_groups(cm, counter))
         else:
             for mechanism, direction, purview in _walk(
@@ -878,7 +878,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
 
     # For some systems, φₛ is zero because of their connections, without a search.
     compares_partitions = request.needs_system_search and (
-        reason_for_zero_phi(substrate._effective_cm, indices) is None
+        reason_for_zero_phi(substrate.cm, indices) is None
     )
     counts_distinctions = request.needs_distinctions
 

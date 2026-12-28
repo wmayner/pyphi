@@ -548,10 +548,7 @@ def test_build_rejects_interface_missing_an_input_to_the_system():
 
 
 def test_build_accepts_environment_units_the_system_does_not_read():
-    # The substrate declares every connection (no cm is given), but the TPM
-    # does not depend on unit 3, and the check follows the TPM.
     substrate = _substrate_with_hidden_input(hidden_input_used=False)
-    assert substrate.cm[3, 1] == 1
     ttpm = build_triggered_tpm(
         substrate, sensory_indices=(0,), system_indices=(1, 2), tau=1, tau_clamp=1
     )
