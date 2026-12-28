@@ -580,24 +580,16 @@ def remove_claude_import(path: Path) -> bool:
     """
     if not path.exists() or path.is_symlink():
         return False
-    text = _read(path)
-    if text == _ADDED_IMPORT:
-        path.unlink()
-        return True
-    if text.startswith(f"{_ADDED_IMPORT}\n"):
-        # As written in front of a file that was already there: what follows
-        # the separating blank line is that file, unchanged.
-        _write_text(path, text[len(_ADDED_IMPORT) + 1 :])
-        return True
-    # The lines were moved or reworded. Remove the marker line, and the import
-    # if it is still directly above it.
-    lines = text.splitlines(keepends=True)
+    lines = _read(path).splitlines(keepends=True)
     for index, line in enumerate(lines):
         if _IMPORT_MARKER.fullmatch(line.strip()):
             above = index > 0 and lines[index - 1].strip() == CLAUDE_IMPORT
-            kept = lines[: index - 1 if above else index] + lines[index + 1 :]
-            if "".join(kept).strip():
-                _write_text(path, "".join(kept))
+            before, after = lines[: index - above], lines[index + 1 :]
+            # The import was put in front of a file, with a blank line between them.
+            in_front = not before and bool(after) and not after[0].strip()
+            text = "".join(before + after[in_front:])
+            if in_front or text.strip():
+                _write_text(path, text)
             else:
                 path.unlink()
             return True
