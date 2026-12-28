@@ -991,6 +991,40 @@ def test_named_states_of_the_system_and_the_background():
     )
 
 
+CAUSE, EFFECT = Direction.CAUSE, Direction.EFFECT
+
+
+@pytest.mark.parametrize("units", [(2,), ("A", "C")])
+@pytest.mark.parametrize(
+    "query",
+    [
+        lambda s, units: s.cause_repertoire(units, (0,)),
+        lambda s, units: s.cause_repertoire((0,), units),
+        lambda s, units: s.effect_repertoire(units, (0,)),
+        lambda s, units: s.effect_repertoire((0,), units),
+        lambda s, units: s.unconstrained_repertoire(CAUSE, units),
+        lambda s, units: s.forward_repertoire(CAUSE, (0,), units),
+        lambda s, units: s.forward_probability(CAUSE, (0,), units, (0,) * len(units)),
+        lambda s, units: s.unconstrained_forward_repertoire(EFFECT, units, (0,)),
+        lambda s, units: s.potential_purviews(CAUSE, units),
+        lambda s, units: s.potential_purviews(CAUSE, (0,), purviews=[units]),
+        lambda s, units: s.find_mip(CAUSE, units, (0,)),
+        lambda s, units: s.find_mip(CAUSE, (0,), units),
+        lambda s, units: s.evaluate_partition(CAUSE, (0,), units, None),
+        lambda s, units: s.mic(units),
+        lambda s, units: s.mie((0,), purviews=[(0,), units]),
+        lambda s, units: s.distinction(units),
+        lambda s, units: s.distinction((0,), cause_purviews=[units]),
+    ],
+)
+def test_units_outside_the_system_are_rejected(query, units):
+    """They belong to the background, so a mechanism or purview cannot have them."""
+    with config.override(**presets.iit4_2026):
+        system = System(examples.basic_substrate(), (1, 0, 0), subset=(0, 1))
+        with pytest.raises(ValueError, match=r"\['C'\] are outside the system"):
+            query(system, units)
+
+
 def test_mixed_units_across_system_queries():
     from pyphi import examples
     from test.conftest import IIT_4_CONFIG

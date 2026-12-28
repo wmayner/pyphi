@@ -168,7 +168,8 @@ class System(Displayable, ToPandasMixin, Serializable):
     one mechanism, or to evaluate your own partitions.
 
     Units can be given as indices or labels in every method, and mechanisms and purviews
-    as tuples of them.
+    as tuples of them. A mechanism or purview with a unit outside the system raises a
+    ``ValueError``.
 
     Parameters
     ----------
@@ -1660,12 +1661,21 @@ class System(Displayable, ToPandasMixin, Serializable):
         return find_mip(self, direction, mechanism, purview, **kwargs)
 
     def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
-        """Return the sorted indices of units given by index or label.
+        """Return the sorted indices of units of the system given by index or label.
 
         Raises ``TypeError`` for ``None``, and ``ValueError`` for a unit that does not
-        exist or occurs twice.
+        exist, is outside the system or occurs twice.
         """
-        return coerce_units(self.substrate, nodes)
+        units = coerce_units(self.substrate, nodes)
+        own = self.unit_indices
+        if not set(own).issuperset(units):
+            labels = self.substrate.unit_labels.coerce_to_labels
+            outside = [unit for unit in units if unit not in own]
+            raise ValueError(
+                f"units {list(labels(outside))} are outside the system, whose units "
+                f"are {list(labels(own))}"
+            )
+        return units
 
     def _coerce_pair(
         self, mechanism: Any, purview: Any, *states: Any
@@ -1756,7 +1766,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         Raises
         ------
         ValueError
-            If a unit does not exist or is given twice.
+            If a unit does not exist, is outside the system or is given twice.
         """
         return self.find_mice(Direction.CAUSE, mechanism, purviews=purviews)
 
@@ -1782,7 +1792,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         Raises
         ------
         ValueError
-            If a unit does not exist or is given twice.
+            If a unit does not exist, is outside the system or is given twice.
         """
         return self.find_mice(Direction.EFFECT, mechanism, purviews=purviews)
 
