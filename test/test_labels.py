@@ -1,6 +1,7 @@
 import pytest
 
 from pyphi.labels import UnitLabels
+from pyphi.labels import label_with_state
 
 
 @pytest.fixture
@@ -102,3 +103,13 @@ def test_mixed_units_resolve_in_sparse_label_frame():
     assert labels.coerce_to_labels(None) == ("X", "Y")
     with pytest.raises(ValueError, match="out of range"):
         labels.coerce_to_indices((0,))
+
+
+@pytest.mark.parametrize("label", ["7", "神", "+"])
+def test_labels_without_letter_case_still_show_the_state(label):
+    shown = [label_with_state(label, state) for state in (0, 1, 2)]
+    assert shown == [f"{label}₀", f"{label}₁", f"{label}₂"]
+
+
+def test_labels_with_letters_show_states_0_and_1_by_case():
+    assert [label_with_state("V1", state) for state in (0, 1, 2)] == ["v1", "V1", "V1₂"]

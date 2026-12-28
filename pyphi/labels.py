@@ -37,14 +37,19 @@ def label_with_state(label: str | int, state: int) -> str:
     str
         The label in lower case for state 0 and in upper case for state 1. For
         higher states, the label in upper case followed by the state as a
-        subscript.
+        subscript. A label without letters that have a case, such as ``"7"``, is
+        followed by the state in every case.
 
     Examples
     --------
     >>> [label_with_state("A", state) for state in (0, 1, 2)]
     ['a', 'A', 'A₂']
+    >>> [label_with_state("7", state) for state in (0, 1, 2)]
+    ['7₀', '7₁', '7₂']
     """
     text = str(label)
+    if text.lower() == text.upper():
+        return text + subscript(state)
     if state == 0:
         return text.lower()
     if state == 1:
@@ -319,8 +324,8 @@ class UnitLabels(Sequence[str]):
         """Return the labels of several units as one string that shows their state.
 
         A label is in lower case if the unit's state is 0 (OFF) and in upper case
-        if it is 1 (ON). For higher states it is in upper case, with the state as
-        a subscript.
+        if it is 1 (ON). For higher states, and for a label without letters, the
+        state follows as a subscript.
 
         Parameters
         ----------
