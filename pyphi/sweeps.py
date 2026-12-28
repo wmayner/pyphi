@@ -65,8 +65,6 @@ from pyphi.system import System
 class _Skipped:
     """Marks a combination that was skipped because its state is unreachable."""
 
-    cell: tuple[Any, Any, Any]
-
 
 _AXIS_NAMES = ("substrate", "formalism", "subset", "state")
 
@@ -444,25 +442,24 @@ def _enumerate_cells(
 def _run_cell(
     cell: tuple[Any, Any, Any],
     *,
-    substrates: dict,
     compute: Any,
     skip: bool,
     scope: Any = None,
     congruent: bool = True,
 ) -> Any:
-    """Analyze the system of one ``(label, subset, state)`` cell.
+    """Analyze the system of one ``(substrate, subset, state)`` cell.
 
     The active formalism comes from the configuration of the process it runs in.
     When ``skip`` is true, an unreachable state gives a :class:`_Skipped` instead
     of an error.
     """
-    label, subset, state = cell
+    substrate, subset, state = cell
     try:
-        system = System.from_indices(substrates[label], state, subset=subset)
+        system = System.from_indices(substrate, state, subset=subset)
         return _run_compute(system, compute, scope=scope, congruent=congruent)
     except _UNREACHABLE:
         if skip:
-            return _Skipped(cell)
+            return _Skipped()
         raise
 
 
@@ -583,7 +580,6 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
 
 
 def _run_cells(
-    substrates: dict,
     formalism: str | None,
     cells: list[Any],
     compute: Any,
@@ -598,7 +594,6 @@ def _run_cells(
     """Analyze ``cells`` under one version of IIT, in order."""
     cell_fn = partial(
         _run_cell,
-        substrates=substrates,
         compute=compute,
         skip=skip,
         scope=scope,
@@ -790,9 +785,8 @@ def sweep(
             if f == formalism
         ]
         results = _run_cells(
-            substrate_map,
             formalism,
-            cells,
+            [(substrate_map[label], subset, state) for label, subset, state in cells],
             compute,
             skip_uncomputable,
             parallel=parallel_flag,

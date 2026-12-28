@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import pickle
 
 import numpy as np
 import pytest
@@ -97,6 +98,21 @@ def test_parallel_equals_sequential():
     pd.testing.assert_frame_equal(seq.df, par.df)
     assert len(par.results) == len(seq.results) == 6
     assert len(par.skipped) == len(seq.skipped) == 2
+
+
+def test_each_process_receives_only_the_substrate_that_it_analyzes(monkeypatch):
+    """What is sent for one cell doesn't grow with the number of substrates."""
+    sent = []
+
+    def run_batch(worker, items, **_kwargs):
+        sent.append(len(pickle.dumps((worker, items[0]))))
+        return [worker(item) for item in items]
+
+    monkeypatch.setattr("pyphi.sweeps.run_batch", run_batch)
+    for number in (1, 20):
+        substrates = [examples.basic_substrate() for _ in range(number)]
+        sweep(substrates, states=[(1, 0, 0)], compute=len)
+    assert sent[0] == sent[1]
 
 
 def test_sweep_on_unreachable_overrides_default():

@@ -887,12 +887,11 @@ def analyze_trajectory(
         path_list.append(coerced)
     path = tuple(path_list)
     distinct = dict.fromkeys(path)
-    cells = [(0, units, state) for state in distinct]
+    cells = [(substrate, units, state) for state in distinct]
     with config.override(**formalism_preset(formalism)):
         resolved_config = config.snapshot()
     label = formalism if formalism is not None else "active config"
     results = _run_cells(
-        {0: substrate},
         formalism,
         cells,
         compute,
