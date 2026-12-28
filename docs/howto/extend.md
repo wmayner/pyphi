@@ -180,9 +180,11 @@ with pyphi.config.override(purview_tie_resolution=["PHI", "INCLUDES_A"]):
   function does what you intend.
 - **Expect it to be slower.** The {doc}`fast methods <../theory/algorithms>` apply to the standard
   measures and partitions. Everything else goes through all partitions one by one.
-- **Don't use it in a {doc}`campaign <campaigns>`.** The jobs start Python anew, and the new
-  name doesn't exist there. Several cores work, because PyPhi sends your function to its worker
-  processes.
+- **A {doc}`campaign <campaigns>` can't use it** and raises an error, because its jobs start
+  Python anew. Instead, write a module that registers your function, and give
+  {meth}`Campaign.map <pyphi.campaign.Campaign.map>` a function of this module that sets the
+  option and runs the analysis. Several cores work as usual, because PyPhi sends your function
+  to its worker processes.
 - **Keep the code with your results.** A saved result records the name that you
   registered, not the function.
 

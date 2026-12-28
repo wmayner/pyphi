@@ -30,6 +30,9 @@ from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import TaskRecord
 from pyphi.conf import config
+from pyphi.conf.registered import is_part_of_pyphi
+from pyphi.conf.registered import registered_entries
+from pyphi.exceptions import ConfigurationError
 
 __all__ = [
     "FULL_COMPUTE",
@@ -178,10 +181,23 @@ def config_digests(
     -------
     dict
         The checksums by version, with None written as ``"ambient"``.
+
+    Raises
+    ------
+    ConfigurationError
+        If an option names a function that the user has registered.
     """
     digests: dict[str, str] = {}
     for formalism in dict.fromkeys(formalisms):
         with config.override(**execution_overrides(overrides, formalism)):
+            for option, _, name, entry in registered_entries(config.formalism):
+                if not is_part_of_pyphi(entry):
+                    raise ConfigurationError(
+                        f"the function {name!r} for {option} is not part of PyPhi. A "
+                        "campaign can't use it, because its tasks start Python anew. "
+                        "Use parallel=True instead, or give Campaign.map a function "
+                        "from a module that registers yours, and set the option there"
+                    )
             digests[formalism or "ambient"] = active_config_digest()
     return digests
 

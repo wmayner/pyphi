@@ -8,6 +8,10 @@ import pytest
 from pyphi import Substrate
 from pyphi import examples
 from pyphi.campaign import Campaign
+from pyphi.conf import config
+from pyphi.exceptions import ConfigurationError
+from pyphi.partition import directed_bipartitions
+from pyphi.partition import system_partition_types
 from pyphi.serialize import load
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
@@ -224,3 +228,18 @@ def test_packing_options_are_range_checked(tmp_path, packing, match):
             tmp_path / "camp"
         )
     assert not (tmp_path / "camp").exists()
+
+
+@pytest.mark.parametrize("name", ["DIRECTED_BIPARTITION", "MY_SCHEME"])
+def test_a_users_own_scheme_is_refused(name, monkeypatch):
+    """The tasks would use the scheme of PyPhi with this name, or find none."""
+
+    def scheme(units, unit_labels=None):
+        return list(directed_bipartitions(units, unit_labels=unit_labels))[:1]
+
+    monkeypatch.setitem(system_partition_types.store, name, scheme)
+    with (
+        config.override(system_partition_scheme=name),
+        pytest.raises(ConfigurationError, match=f"{name}.* is not part of PyPhi"),
+    ):
+        Campaign.sweep(examples.basic_substrate(), states=(1, 0, 0))
