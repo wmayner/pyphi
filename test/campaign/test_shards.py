@@ -40,7 +40,7 @@ def _plan_sia(system, seconds_per_job, **kwargs):
     estimate = estimate_analysis(
         system.substrate, subset=system.unit_indices, compute="sia"
     )
-    return plan_sia_shards(system, estimate, seconds_per_job, **kwargs)
+    return plan_sia_shards(estimate, seconds_per_job, **kwargs)
 
 
 def _assert_covered(ranges, count):

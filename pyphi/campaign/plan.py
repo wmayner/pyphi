@@ -936,7 +936,7 @@ def plan_ces(
                 else None
             )
             sia_specs = (
-                plan_sia_shards(system, sia_est, time_limit, memory_floor)
+                plan_sia_shards(sia_est, time_limit, memory_floor)
                 if sia_est is not None
                 else []
             )

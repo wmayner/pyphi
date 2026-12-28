@@ -305,12 +305,12 @@ def _pair_seconds(
 
 def _specified_state_work(
     substrate: Substrate, units: tuple[int, ...]
-) -> tuple[int, float, bool]:
+) -> tuple[int, float]:
     """Estimate the work of finding the states that a system specifies.
 
-    Returns the number of states to go through, counted for causes and for effects, the
-    time, and whether there are too many states to list. In that case, the number is that
-    of the table entries to compute instead, if the connections allow this.
+    Returns the number of states to go through, counted for causes and for effects, and
+    the time. If there are too many states to list, the number is that of the table
+    entries to compute instead, if the connections allow this.
     """
     from pyphi.core._mean_product import multiplications
     from pyphi.formalism.iit4 import _large_systems
@@ -328,26 +328,28 @@ def _specified_state_work(
         products = multiplications(inputs, sizes, dict(enumerate(sizes)))
     count = 2 * (states if entries is None else entries)
     seconds = 5e-4 * len(units) + _seconds(count, 3e-7) + _seconds(products or 0, 2e-10)
-    return count, seconds, entries is not None
+    return count, seconds
 
 
 def _system_search_seconds(
-    solver: str, n_units: int, partitions: int | None, states: int
+    solver: str, substrate: Substrate, units: tuple[int, ...], partitions: int | None
 ) -> float:
     """Estimate the time to find the minimum partition of a system under IIT 4.0.
 
-    How long a search takes depends on the probabilities. The value here is typical for
-    sigmoid units with random weights, and others can take a twentieth of it or twenty
-    times as much. ``states`` is the number of states or table entries that the search
-    for the specified state goes through.
+    How long an exact search takes depends on the probabilities. The value here is
+    typical for sigmoid units with random weights, and others can take a twentieth of it
+    or twenty times as much.
     """
     if solver == "searched":
-        return 0.03 + 5e-8 * 3**n_units
+        return 0.03 + 5e-8 * 3 ** len(units)
     if solver == "tabulated":
         return 0.01 + 2e-7 * (partitions or 0)
     if solver == "enumerated":
         return _seconds(partitions or 0, SECONDS_PER_SYSTEM_PARTITION)
-    return 0.05 + _seconds(states, 1e-7)
+    # The faster search needs a unit's probabilities for every set of its inputs.
+    connected = substrate._effective_cm[np.ix_(units, units)] != 0
+    entries = np.exp2(connected.sum(axis=0)).sum()
+    return 0.3 + 1e-4 * len(units) ** 2 + _seconds(entries, 2.5e-7)
 
 
 @dataclass(frozen=True)
@@ -408,8 +410,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
           probabilities (up to 7 units).
         - ``"searched"``: an exact search that leaves most partitions out (8 to 20
           units).
-        - ``"upper_bound"`` and ``"upper_bound_factored"``: the heuristic search
-          chosen with ``mip_search="UPPER_BOUND"``.
+        - ``"upper_bound"``: the faster search chosen with
+          ``mip_search="UPPER_BOUND"``, which can miss the minimum partition.
         - ``"iit3"``: under IIT 3.0, the cause-effect structure is computed again
           for every partition.
         - ``"enumerated"``: the partitions are evaluated one by one.
@@ -521,9 +523,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         elif self.system_solver == "searched":
             rows.append(Row("System solver", "exact search (most partitions left out)"))
         elif self.system_solver == "upper_bound":
-            rows.append(Row("System solver", "upper bound (local search)"))
-        elif self.system_solver == "upper_bound_factored":
-            rows.append(Row("System solver", "upper bound (factored elimination)"))
+            rows.append(Row("System solver", "faster search (can miss the minimum)"))
         elif self.system_solver == "iit3":
             rows.append(Row("System solver", "IIT 3.0 (per-cut CES)"))
         if self.conditional_composition and self.compute in ("sia", "ces", None):
@@ -710,11 +710,8 @@ def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
     return sum(math.comb(extra_pool, k - len(req)) for k in range(lo, hi + 1))
 
 
-def _system_solver(n_units: int, eliminates: bool) -> str:
-    """Name the method that finds the minimum partition under the active configuration.
-
-    ``eliminates`` says whether the system has too many states to list.
-    """
+def _system_solver(n_units: int) -> str:
+    """Name the method that finds the minimum partition, given the configuration."""
     from pyphi.conf import config
     from pyphi.formalism.iit4 import _system_mip
     from pyphi.formalism.iit4 import _upper_bound_mip
@@ -722,7 +719,7 @@ def _system_solver(n_units: int, eliminates: bool) -> str:
     if config.formalism.iit.version == "IIT_3_0":
         return "iit3"
     if _upper_bound_mip.applies(n_units):
-        return "upper_bound_factored" if eliminates else "upper_bound"
+        return "upper_bound"
     return _system_mip.solver(n_units)
 
 
@@ -898,25 +895,21 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
 
     states: int | None = None
     states_seconds: float | None = None
-    eliminates = False
     if iit4 and compute != "all_distinctions":
         states, states_seconds = 0, 0.0
         if compares_partitions or counts_distinctions:
-            states, states_seconds, eliminates = _specified_state_work(
-                substrate, indices
-            )
+            states, states_seconds = _specified_state_work(substrate, indices)
 
     counter = _Counter(limit)
     walk_capped = False
     system_solver: str | None = None
     system_partitions = 0 if request.needs_system_search else None
     if compares_partitions:
-        system_solver = _system_solver(m, eliminates)
-        heuristic = system_solver in ("upper_bound", "upper_bound_factored")
+        system_solver = _system_solver(m)
         try:
             system_partitions = (
                 None
-                if heuristic and m > 64
+                if system_solver == "upper_bound" and m > 64
                 else _system_partition_count(m, counter, indices)
             )
         except _LimitReached as reached:
@@ -951,7 +944,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         )
     elif system_solver is not None:
         partition_seconds = _system_search_seconds(
-            system_solver, m, system_partitions, states or 0
+            system_solver, substrate, indices, system_partitions
         )
 
     capped = walk_capped

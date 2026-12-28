@@ -12,6 +12,7 @@ from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.formalism import _queries
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.models.explanation import NullResultReason
 from pyphi.relabel import relabel_sia
 from pyphi.scope import AxisScope
@@ -237,7 +238,9 @@ def test_scope_report_includes_the_rounded_self_relation():
 
 
 @pytest.mark.parametrize("mip_search", ["EXACT", "UPPER_BOUND"])
-def test_scope_report_written_and_certified(tmp_path, mip_search):
+def test_scope_report_written_and_certified(tmp_path, mip_search, monkeypatch):
+    # By default, systems this small are always searched exactly.
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
     directory = tmp_path / "camp"
     scope = CESScope(mechanisms=AxisScope(containing=(0,)))
     substrate, state = examples.grid3_substrate(), (0, 0, 0)

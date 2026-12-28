@@ -682,24 +682,24 @@ def test_estimate_of_a_search_that_leaves_most_partitions_out():
 
 
 def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
-    """Choose local or factored search and count the scoped walk exactly."""
+    """Count the states or table entries of the faster search, and a scope's purviews."""
     from pyphi.scope import CESScope
 
-    # 14u ring under UPPER_BOUND uses local search (state space <= 2**24).
+    # The states of 14 units are listed.
     ring14 = majority_ring_substrate(14)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est14 = estimate_analysis(ring14, compute="sia")
     assert est14.system_solver == "upper_bound"
-    assert "upper bound (local search)" in str(est14)
+    assert "faster search (can miss the minimum)" in str(est14)
     assert est14.specified_state_evaluations == 2 * (1 << 14)
 
-    # 100u ring under UPPER_BOUND uses factored elimination and exact scoped walk.
+    # Those of 100 units can't be. The connections allow to find the specified ones.
     ring100 = majority_ring_substrate(100)
     scope = CESScope.up_to_order(3)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est100 = estimate_analysis(ring100, compute="full", scope=scope)
-    assert est100.system_solver == "upper_bound_factored"
-    assert "factored elimination" in str(est100)
+    assert est100.system_solver == "upper_bound"
+    assert est100.system_partition_seconds < 5
     assert est100.walk_capped is False
     assert est100.mechanisms == comb(100, 1) + comb(100, 2) + comb(100, 3)
     assert est100.purview_evaluations == 27_000

@@ -278,10 +278,7 @@ def _reserve_shards(
 
 
 def plan_sia_shards(
-    system: Any,
-    estimate: AnalysisEstimate,
-    seconds_per_job: float,
-    memory_floor_bytes: int = 0,
+    estimate: AnalysisEstimate, seconds_per_job: float, memory_floor_bytes: int = 0
 ) -> list[SIAShardSpec]:
     """Plan the tasks that search for φₛ of one system.
 
@@ -291,8 +288,6 @@ def plan_sia_shards(
 
     Parameters
     ----------
-    system : System
-        The system to analyze.
     estimate : AnalysisEstimate
         The estimate for ``compute="sia"``. The work caused by tied states isn't
         included.
@@ -306,12 +301,10 @@ def plan_sia_shards(
     list of SIAShardSpec
         The tasks, with their estimated time and memory.
     """
-    if estimate.system_solver == "upper_bound_factored":
-        # Factored solver never allocates a full joint repertoire array.
-        cells = estimate.specified_state_evaluations or 0
-    else:
-        alphabet = system.substrate.factored_tpm.alphabet_sizes
-        cells = math.prod(int(alphabet[u]) for u in system.unit_indices)
+    # A repertoire has one value for each state, unless there are too many to list.
+    cells = estimate.state_space_size
+    if estimate.specified_state_evaluations is not None:
+        cells = min(cells, estimate.specified_state_evaluations)
     memory = _memory_class(cells, memory_floor_bytes)
     seconds = estimate.estimated_seconds
     count = estimate.system_partitions or 1
