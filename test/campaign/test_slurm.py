@@ -13,6 +13,8 @@ import pytest
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import SlurmBackend
+from pyphi.campaign.backends import slurm as slurm_backend
+from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import requires_slurm_shell
 
 pytestmark = requires_slurm_shell
@@ -20,13 +22,13 @@ pytestmark = requires_slurm_shell
 
 @pytest.fixture
 def slurm(monkeypatch):
-    """Imitate ``sbatch``, running the tasks of an array one after another.
+    """Imitate ``sbatch``. It accepts and refuses what Slurm does by default.
 
-    It accepts and refuses what Slurm does with its default settings. ``jobs``
-    lists the options of the jobs that were submitted.
+    ``jobs`` lists the options of the jobs that were submitted. Their tasks only
+    run, one after another, if ``runs_tasks`` is set.
     """
     run = subprocess.run
-    jobs = []
+    state = SimpleNamespace(jobs=[], runs_tasks=False)
 
     def refuse(command, reason):
         raise subprocess.CalledProcessError(
@@ -57,8 +59,8 @@ def slurm(monkeypatch):
         if memory is None:
             refuse(command, "Invalid --mem specification")
         options["megabytes"] = int(memory[1]) * (1024 if memory[2] == "G" else 1)
-        jobs.append(options)
-        for index in range(first, last + 1):
+        state.jobs.append(options)
+        for index in range(first, last + 1) if state.runs_tasks else ():
             env = {
                 **os.environ,
                 "SLURM_ARRAY_TASK_ID": str(index),
@@ -69,10 +71,11 @@ def slurm(monkeypatch):
 
     monkeypatch.setattr(shutil, "which", lambda name: name)
     monkeypatch.setattr(subprocess, "run", sbatch)
-    return SimpleNamespace(jobs=jobs)
+    return state
 
 
 def test_all_tasks_run_with_the_given_options(slurm, tmp_path):
+    slurm.runs_tasks = True
     camp = Campaign.sweep(
         examples.basic_substrate(),
         states=[(1, 0, 0), (1, 1, 0)],
@@ -100,6 +103,7 @@ def test_all_tasks_run_with_the_given_options(slurm, tmp_path):
 
 
 def test_tasks_run_in_the_container(slurm, tmp_path, monkeypatch):
+    slurm.runs_tasks = True
     apptainer = tmp_path / "bin" / "apptainer"
     apptainer.parent.mkdir()
     apptainer.write_text('#!/bin/sh\necho "$2" > container.txt\nshift 2\nexec "$@"\n')
@@ -111,12 +115,43 @@ def test_tasks_run_in_the_container(slurm, tmp_path, monkeypatch):
     assert camp.collect() == [1]
 
 
+def test_arrays_are_not_larger_than_slurm_allows(slurm, tmp_path):
+    camp = Campaign.map(abs, range(1002), jobs=1002).write(tmp_path / "camp")
+    camp.submit(SlurmBackend())
+    assert [job["array"] for job in slurm.jobs] == ["0-999", "0-1"]
+
+
+def test_commands_for_several_arrays_run_each_task_once(slurm, tmp_path, monkeypatch):
+    slurm.runs_tasks = True
+    monkeypatch.setattr(slurm_backend, "_ARRAY_SIZE", 2)
+    camp = Campaign.map(abs, [-1, -2, -3], jobs=3).write(tmp_path / "camp")
+    with pytest.warns(PyPhiWarning, match="2 job arrays") as warned:
+        camp.stage(SlurmBackend(python_executable=sys.executable))
+    _, *commands = str(warned[0].message).splitlines()
+    for command in commands:
+        subprocess.run(shlex.split(command), cwd=camp.directory, check=True)
+    assert camp.collect() == [1, 2, 3]
+    assert len(list((camp.directory / "outputs").iterdir())) == 3
+
+
+def test_name_of_the_folder_can_have_spaces(slurm, tmp_path):
+    camp = Campaign.map(abs, [-1]).write(tmp_path / "a cat's first try")
+    camp.submit(SlurmBackend())
+    assert slurm.jobs[0]["job-name"] == "pyphi-a cat's first try"
+
+
+def test_error_has_the_reason_that_slurm_gives(slurm, tmp_path):
+    camp = Campaign.map(abs, [-1]).write(tmp_path / "camp")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        camp.submit(SlurmBackend(extra_sbatch={"mem": "lots"}))
+    assert "Invalid --mem specification" in error.value.__notes__[0]
+
+
 @pytest.mark.parametrize("memory", ["1GB", "1.5GB"])
 def test_job_requests_the_given_memory(slurm, tmp_path, memory):
     camp = Campaign.map(abs, [-1]).write(tmp_path / "camp")
-    camp.submit(SlurmBackend(memory=memory, python_executable=sys.executable))
+    camp.submit(SlurmBackend(memory=memory))
     assert slurm.jobs[0]["megabytes"] == float(memory.removesuffix("GB")) * 1024
-    assert camp.collect() == [1]
 
 
 def test_job_requests_the_memory_in_the_edited_task_list(slurm, tmp_path):
@@ -125,6 +160,5 @@ def test_job_requests_the_memory_in_the_edited_task_list(slurm, tmp_path):
     path = camp.directory / "remaining.txt"
     first, second = path.read_text().splitlines()
     path.write_text(f"{first}\n{second.replace('4096MB', '8GB')}\n")
-    camp.submit(SlurmBackend(python_executable=sys.executable))
+    camp.submit(SlurmBackend())
     assert slurm.jobs[0]["megabytes"] == 8 * 1024
-    assert camp.collect() == [1, 2]

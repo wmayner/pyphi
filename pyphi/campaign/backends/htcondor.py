@@ -8,9 +8,7 @@ job receives only what it needs.
 
 from __future__ import annotations
 
-import shutil
 import stat
-import subprocess
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -19,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pyphi.campaign.backends.base import format_env_pairs
+from pyphi.campaign.backends.base import run_submit_command
 from pyphi.campaign.backends.base import stage_extra_files
 from pyphi.campaign.backends.base import warn_unshipped_callables
 from pyphi.campaign.integrity import STAGED_INPUTS
@@ -38,11 +37,7 @@ _TASK_ID_PAD = "$INT(task_id,%04d)"
 _TRANSFER_DEST = "outputs/task-{pad}.$(ClusterId).$(ProcId).json.gz"
 
 
-def _render_run_task_sh(
-    *,
-    has_code_dir: bool,
-    python_executable: str | None,
-) -> str:
+def _render_run_task_sh(*, has_code_dir: bool, python_executable: str) -> str:
     lines = [
         "#!/bin/sh",
         "set -e",
@@ -50,22 +45,10 @@ def _render_run_task_sh(
     if has_code_dir:
         lines.append('PYTHONPATH="code${PYTHONPATH:+:$PYTHONPATH}"')
         lines.append("export PYTHONPATH")
-    if python_executable:
-        lines.append(f'PY="{python_executable}"')
-    else:
-        lines.extend(
-            [
-                "if command -v python3 >/dev/null 2>&1; then",
-                "    PY=python3",
-                "else",
-                "    PY=python",
-                "fi",
-            ]
-        )
     # HTCondor needs to know the name of the file that it transfers.
     lines.extend(
         [
-            '"$PY" -m pyphi.campaign run "tasks/task-$1.json.gz" '
+            f'"{python_executable}" -m pyphi.campaign run "tasks/task-$1.json.gz" '
             "--substrates substrates --outputs outputs || failed=$?",
             'mv outputs/task-"$1".*.json.gz "task-$1.json.gz"',
             'exit "${failed:-0}"',
@@ -120,8 +103,7 @@ class HTCondorBackend:
     batch_name : str, optional
         The name to show in ``condor_q``.
     python_executable : str, optional
-        The Python to use in the container. By default, ``python3`` if there is
-        one, and otherwise ``python``.
+        The Python to use in the container. Default ``"python3"``.
 
     Raises
     ------
@@ -139,7 +121,7 @@ class HTCondorBackend:
     auto_memory_retry: bool = False
     max_retries: int | None = None
     batch_name: str | None = None
-    python_executable: str | None = None
+    python_executable: str = "python3"
     name: str = field(default="htcondor", init=False)
 
     def __post_init__(self) -> None:
@@ -285,17 +267,4 @@ class HTCondorBackend:
         )
         if not remaining_text.strip():
             return "No remaining tasks to submit."
-        executable = shutil.which("condor_submit")
-        if executable is None:
-            raise FileNotFoundError(
-                "condor_submit not found on PATH; copy the campaign directory "
-                "to an HTCondor submit host or run locally with LocalBackend"
-            )
-        proc = subprocess.run(
-            [executable, "pyphi.sub"],
-            cwd=campaign.directory,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return proc.stdout
+        return run_submit_command(campaign.directory, "condor_submit", "pyphi.sub")

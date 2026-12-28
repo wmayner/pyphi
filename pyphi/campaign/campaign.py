@@ -519,9 +519,10 @@ class Campaign(Displayable, ToPandasMixin):
         """Write the job files for running the remaining tasks on a cluster.
 
         Submit the campaign afterwards by running ``condor_submit pyphi.sub`` or
-        ``sbatch pyphi.sbatch`` in the campaign directory. :meth:`submit` does
-        both steps if you are on the submitting machine. Call this again after
-        failures to write job files for the tasks that are left.
+        ``sbatch pyphi.sbatch`` in the campaign directory. For more than 1,000
+        tasks on Slurm, a warning gives the commands to run instead.
+        :meth:`submit` does both steps if you are on the submitting machine. Call
+        this again after failures to write job files for the tasks that are left.
 
         Parameters
         ----------
@@ -534,7 +535,7 @@ class Campaign(Displayable, ToPandasMixin):
         Returns
         -------
         list of Path
-            The files to submit and the task list they read. Empty for
+            The job file, and the list of tasks with their memory. Empty for
             ``"local"`` and ``"dask"``, which need no files.
 
         Raises

@@ -149,7 +149,7 @@ def test_sync_keeps_submitted_slurm_indices_stable(tmp_path):
     # Slurm retains the submitted script. Reproduce delayed starts of its tasks.
     script = tmp_path / "submitted.sh"
     shutil.copyfile(campaign.directory / "pyphi.sbatch", script)
-    for index in (1, 2, 3):
+    for index in (0, 1, 2):
         subprocess.run(
             ["bash", str(script)],
             cwd=campaign.directory,
@@ -325,7 +325,7 @@ def test_changed_code_does_not_mix_results_on_resume(tmp_path, monkeypatch, requ
         subprocess.run(
             ["bash", "pyphi.sbatch"],
             cwd=camp.directory,
-            env={**os.environ, "SLURM_ARRAY_TASK_ID": "1"},
+            env={**os.environ, "SLURM_ARRAY_TASK_ID": "0"},
             check=True,
         )
         camp.sync()
@@ -338,7 +338,7 @@ def test_changed_code_does_not_mix_results_on_resume(tmp_path, monkeypatch, requ
     subprocess.run(
         ["bash", "pyphi.sbatch"],
         cwd=camp.directory,
-        env={**os.environ, "SLURM_ARRAY_TASK_ID": "2"},
+        env={**os.environ, "SLURM_ARRAY_TASK_ID": "1"},
         check=True,
     )
     assert camp.collect() == [6, 6]
@@ -445,7 +445,7 @@ def test_worker_detects_staged_input_changed_after_submission(tmp_path):
     proc = subprocess.run(
         ["bash", "pyphi.sbatch"],
         cwd=camp.directory,
-        env={**os.environ, "SLURM_ARRAY_TASK_ID": "1"},
+        env={**os.environ, "SLURM_ARRAY_TASK_ID": "0"},
         check=False,
     )
     assert proc.returncode == 1
