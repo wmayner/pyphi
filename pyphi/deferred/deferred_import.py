@@ -1,5 +1,4 @@
 # pyright: strict
-# deferred_import.py
 """Optional packages, which are imported when they are first used.
 
 ``plotly`` and ``networkx`` in this module can be used like the packages

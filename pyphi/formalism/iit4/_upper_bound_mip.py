@@ -1770,7 +1770,7 @@ def factored_sia(
         ):
             reasons.append(NullResultReason.NO_EFFECT)
         if reasons:
-            null_sia = NullSystemIrreducibilityAnalysis(
+            return NullSystemIrreducibilityAnalysis(
                 system_state=system_state,
                 current_state=system.proper_state,
                 unit_indices=units,
@@ -1778,7 +1778,6 @@ def factored_sia(
                 reasons=reasons,
                 specified_state_certified=all_certified,
             )
-            return null_sia
 
     specified_states = {d: tuple(specs[d].state) for d in directions}
     ev = _SparseSystemEvaluator(
@@ -1868,7 +1867,7 @@ def _factored_cut_result(
         )
 
     raw_sys_val = min(raw_dir_vals)
-    sia_result = SystemIrreducibilityAnalysis(
+    return SystemIrreducibilityAnalysis(
         phi=raw_sys_val,
         normalized_phi=raw_sys_val * norm,
         partition_score=float(utils.positive_part(raw_sys_val * norm)),
@@ -1882,7 +1881,6 @@ def _factored_cut_result(
         unit_labels=unit_labels,
         intrinsic_differentiation=i_diff,
     )
-    return sia_result
 
 
 # ============================================================================

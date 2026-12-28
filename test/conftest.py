@@ -161,14 +161,6 @@ def pytest_addoption(parser):
     )
 
 
-def pytest_configure(config):
-    """Register the golden marker."""
-    config.addinivalue_line(
-        "markers",
-        "golden: Golden reference test comparing full structure against JSON fixture",
-    )
-
-
 def pytest_assertrepr_compare(op, left, right):
     """Show the attributes in which two system analyses differ."""
     if op != "==" or not all(

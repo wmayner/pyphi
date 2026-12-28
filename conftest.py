@@ -3,7 +3,6 @@
 import importlib.util
 import os
 import re
-from pathlib import Path
 
 import pytest
 from hypothesis import settings
@@ -15,15 +14,9 @@ settings.register_profile(
     "nightly", max_examples=1000, deadline=None, derandomize=False, print_blob=True
 )
 
-collect_ignore = ["setup.py", ".pythonrc.py"]
-# Also ignore everything that git ignores.
-with open(Path(__file__).parent / ".gitignore") as f:
-    collect_ignore += list(filter(None, f.read().split("\n")))
-
 # The MCP server package imports the optional ``mcp`` dependency at module
 # level, so exclude it from doctest-module collection when that extra is absent.
-if importlib.util.find_spec("mcp") is None:
-    collect_ignore.append("pyphi/mcp")
+collect_ignore = [] if importlib.util.find_spec("mcp") else ["pyphi/mcp"]
 
 
 # Run slow tests separately with command-line option, filter tests

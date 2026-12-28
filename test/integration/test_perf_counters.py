@@ -97,9 +97,7 @@ def _count(key):
 
 
 @pytest.mark.parametrize("key", CALLS)
-def test_total_pyphi_calls(key, caplog):
-    # Formatting a log message can visit a whole system.
-    caplog.set_level("WARNING", logger="pyphi")
+def test_total_pyphi_calls(key):
     count = _count(key)
     # The number varies a little between platforms and versions of Python.
     assert 0 < count <= 1.05 * CALLS[key], f"{count} calls instead of {CALLS[key]}"

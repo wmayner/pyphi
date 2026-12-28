@@ -254,6 +254,8 @@ class CoverageReport(Displayable, ToPandasMixin, Serializable):
             and np.array_equal(self.counts, other.counts)
         )
 
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
+
     @property
     def n_states(self) -> int:
         """The number of possible states of the substrate."""
@@ -457,6 +459,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             and self.coverage == other.coverage
             and _labels(self.unit_labels) == _labels(other.unit_labels)
         )
+
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     @property
     def alphabet(self) -> tuple[int, ...]:
