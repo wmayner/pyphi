@@ -1,93 +1,101 @@
+---
+jupytext:
+  text_representation:
+    extension: .md
+    format_name: myst
+kernelspec:
+  display_name: Python 3
+  language: python
+  name: python3
+---
+
 # Citing PyPhi
 
-If you use PyPhi in your research, please cite the software paper and the
-papers that describe the theory.
+If PyPhi contributed to your work, please cite the software and the papers behind
+the analysis you ran. {download}`Download all the references as BibTeX <pyphi.bib>`,
+or copy the ones you need from the bottom of this page.
 
-## The software
+## What to cite
 
-Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G. (2018).
-PyPhi: A toolbox for integrated information theory. *PLOS Computational
-Biology* 14(7): e1006343. <https://doi.org/10.1371/journal.pcbi.1006343>
+Always
+: [Mayner et al. (2018)](https://doi.org/10.1371/journal.pcbi.1006343), the PyPhi
+  paper.
 
-```bibtex
-@article{mayner2018pyphi,
-  title={PyPhi: A toolbox for integrated information theory},
-  author={Mayner, William GP and Marshall, William and Albantakis, Larissa and Findlay, Graham and Marchman, Robert and Tononi, Giulio},
-  journal={PLoS Computational Biology},
-  volume={14},
-  number={7},
-  pages={e1006343},
-  year={2018},
-  publisher={Public Library of Science},
-  doi={10.1371/journal.pcbi.1006343},
-  url={https://doi.org/10.1371/journal.pcbi.1006343}
-}
+$\varphi_s$, $\Phi$, distinctions, relations or complexes
+: The two papers that define IIT 4.0:
+  [Albantakis et al. (2023)](https://doi.org/10.1371/journal.pcbi.1011465) and
+  [Mayner, Marshall & Tononi (2026)](https://doi.org/10.3390/e28040410). If you
+  used `formalism="IIT_4_0_2023"`, the first is enough.
+
+Macro units or a search across grains
+: [Marshall et al. (2026)](https://doi.org/10.1093/nc/niag013).
+
+Matching or perception
+: [Mayner, Juel & Tononi (2024)](https://arxiv.org/abs/2412.21111).
+
+Actual causation
+: [Albantakis et al. (2019)](https://doi.org/10.3390/e21050459).
+
+Upper bounds
+: [Zaeemzadeh & Tononi (2024)](https://doi.org/10.1371/journal.pcbi.1012323).
+
+IIT 3.0
+: [Oizumi, Albantakis & Tononi (2014)](https://doi.org/10.1371/journal.pcbi.1003588).
+
+The papers on particular parts of the theory are listed in
+{doc}`reference/papers`.
+
+## What to report with a result
+
+$\varphi$ depends on more than the network, so a reader needs the following to
+repeat your calculation:
+
+- the transition probabilities, and how you got them
+- the state, and which units were in the system
+- the version of PyPhi and the version of IIT
+- any setting that you changed from its default
+- any {doc}`tie <theory/ties>` that affected the result
+- any approximation, such as a
+  {doc}`search that doesn't check every partition <howto/large-systems>`.
+
+A result records all of this except where the probabilities came from. Save it
+with {doc}`analysis.save() <howto/save-load>` and share the file, or print the parts
+that go into a methods section:
+
+```{code-cell} python
+import pyphi
+
+pyphi.config.progress_bars = False
+
+substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+analysis = pyphi.analyze(
+    substrate, (0, 1, 1), subset=("A", "B"), formalism="IIT_4_0_2023"
+)
+
+print("PyPhi version:", pyphi.__version__)
+print("IIT version:  ", analysis.config.formalism.iit.version)
+print("Tied choices: ", analysis.sia.tied_selections)
 ```
 
-## IIT 4.0
+To list the settings that a result used and your session doesn't, compare the two.
+In a session where you haven't changed anything, these are the settings that differ
+from the defaults:
 
-IIT 4.0 is described in two papers; cite both.
-
-Albantakis L, Barbosa L, Findlay G, Grasso M, Haun AM, Marshall W, Mayner WGP,
-Zaeemzadeh A, Boly M, Juel BE, Sasai S, Fujii K, David I, Hendren J, Lang JP,
-Tononi G. (2023). Integrated information theory (IIT) 4.0: Formulating the
-properties of phenomenal existence in physical terms. *PLOS Computational
-Biology* 19(10): e1011465. <https://doi.org/10.1371/journal.pcbi.1011465>
-
-```bibtex
-@article{albantakis2023iit4,
-  title={Integrated information theory (IIT) 4.0: Formulating the properties of phenomenal existence in physical terms},
-  author={Albantakis, Larissa and Barbosa, Leonardo and Findlay, Graham and Grasso, Matteo and Haun, Andrew M and Marshall, William and Mayner, William GP and Zaeemzadeh, Alireza and Boly, Melanie and Juel, Bj{\o}rn E and Sasai, Shuntaro and Fujii, Keiko and David, Isaac and Hendren, Jeremiah and Lang, Jonathan P and Tononi, Giulio},
-  journal={PLoS Computational Biology},
-  volume={19},
-  number={10},
-  pages={e1011465},
-  year={2023},
-  publisher={Public Library of Science},
-  doi={10.1371/journal.pcbi.1011465},
-  url={https://doi.org/10.1371/journal.pcbi.1011465}
-}
+```{code-cell} python
+analysis.config.diff(pyphi.config.snapshot())
 ```
 
-Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause–effect power: the
-tradeoff between differentiation and specification. *Entropy* 28(4): 410.
-<https://doi.org/10.3390/e28040410>
+In a methods section this could read:
 
-```bibtex
-@article{mayner2026intrinsic,
-  title={Intrinsic cause--effect power: the tradeoff between differentiation and specification},
-  author={Mayner, William GP and Marshall, William and Tononi, Giulio},
-  journal={Entropy},
-  volume={28},
-  number={4},
-  pages={410},
-  year={2026},
-  publisher={MDPI},
-  doi={10.3390/e28040410},
-  url={https://doi.org/10.3390/e28040410}
-}
-```
+> $\varphi_s$ and $\Phi$ were computed with PyPhi 2.0.0 (Mayner et al., 2018)
+> according to IIT 4.0 (Albantakis et al., 2023; Mayner, Marshall & Tononi, 2026),
+> with default settings.
 
-## Earlier versions
+A development version has a longer version number that ends with the commit, such as
+`2.0.0rc5.dev338+gbffcf18e`. Give it in full.
 
-For results computed under IIT 3.0, cite:
+## BibTeX
 
-Oizumi M, Albantakis L, Tononi G. (2014). From the phenomenology to the
-mechanisms of consciousness: Integrated Information Theory 3.0. *PLOS
-Computational Biology* 10(5): e1003588.
-<https://doi.org/10.1371/journal.pcbi.1003588>
-
-```bibtex
-@article{oizumi2014iit3,
-  title={From the phenomenology to the mechanisms of consciousness: Integrated Information Theory 3.0},
-  author={Oizumi, Masafumi and Albantakis, Larissa and Tononi, Giulio},
-  journal={PLoS Computational Biology},
-  volume={10},
-  number={5},
-  pages={e1003588},
-  year={2014},
-  publisher={Public Library of Science},
-  doi={10.1371/journal.pcbi.1003588},
-  url={https://doi.org/10.1371/journal.pcbi.1003588}
-}
+```{literalinclude} pyphi.bib
+:language: bibtex
 ```

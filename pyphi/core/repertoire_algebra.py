@@ -57,7 +57,7 @@ variables that its axes range over: ``("m", i)`` for the state of mechanism unit
 Examples
 --------
 Unit 0 of this system is an OR gate with units 1 and 2 as inputs. It is ON, so they
-cannot both have been off:
+cannot both have been OFF:
 
 >>> import pyphi
 >>> system = pyphi.examples.basic_system()

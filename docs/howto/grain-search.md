@@ -11,235 +11,217 @@ kernelspec:
 
 # Search across grains
 
-A substrate's cause-effect power need not be maximal at the grain of its
-smallest parts. The intrinsic-units search asks which units — at which spatial
-grouping and over which temporal window — are the ones that actually exist for
-a substrate in a given state. The search is combinatorial: it builds candidate
-macro units, assembles them into candidate systems, and compares those systems
-in an exclusion cascade. Because the number of candidates grows quickly, the
-first step of any real analysis is to pre-flight its cost. For the theory
-behind macro units and grains, see
-{doc}`../theory/macro-units`; for a guided walkthrough, see the
-{doc}`intrinsic-units tutorial <../tutorials/macro>`.
+A system can have a higher $\varphi_s$ if its units are taken in groups, or over longer time
+steps, than if each one is taken separately. With `grains=True`, {func}`pyphi.analyze`
+also considers such larger units, and finds the complexes among all the systems that they
+can form. {doc}`../theory/macro-units` explains the idea, and the
+{doc}`tutorial <../tutorials/macro>` shows step by step how PyPhi decides between the systems.
 
-The examples reproduce values from Marshall et al. (2026), which were computed
-before the system's intrinsic information became part of the definition of
-$\varphi_s$, so this page pins the version of IIT that paper used (see
-{doc}`earlier-versions`).
+## Run a search
 
-The search is defined for IIT 4.0 with the background outside each candidate
-system causally marginalized, the default value of
-`config.formalism.iit.background_conditioning`. The macro cause TPM weights the
-micro background before the update window by its posterior (Marshall et al.
-2026, Eq. 34), and the paper defines no version of it that conditions the
-background on its current state. The search, and
-{meth}`MacroSystem.from_micro <pyphi.macro.system.MacroSystem.from_micro>`, raise
-`ValueError` under the IIT 3.0 preset or under
-`background_conditioning="CONDITION_CURRENT_STATE"`.
+The example has four units in two pairs: A and B, and C and D. The units of a pair are
+likely to turn ON when both units of the other pair are ON:
 
 ```{code-cell} python
 import numpy as np
-
 import pyphi
-from pyphi import config
-from pyphi.conf import presets
-from pyphi.macro.search import SearchBounds
-from pyphi.substrate import Substrate
 
 pyphi.config.progress_bars = False
 
-# Reproduce the paper's values under the version of IIT it used.
-config.iit = presets.iit4_2023["iit"]
-```
 
-The demos use a two-unit substrate. Each unit is nearly silent on its own and
-strongly ON only when both are already ON. The rows are the little-endian
-states `00, 10, 01, 11`; the columns give each unit's probability of being ON
-at the next update:
-
-```{code-cell} python
-tpm = np.array(
-    [
-        [0.05, 0.05],
-        [0.05, 0.06],
-        [0.06, 0.05],
-        [0.95, 0.95],
+def probability_on(state):
+    a, b, c, d = state
+    return [
+        0.05 + 0.10 * b + 0.80 * (c and d),  # A
+        0.05 + 0.05 * a + 0.80 * (c and d),  # B
+        0.05 + 0.10 * d + 0.80 * (a and b),  # C
+        0.05 + 0.05 * c + 0.80 * (a and b),  # D
     ]
-)
-substrate = Substrate(tpm, unit_labels=("A", "B"))
+
+
+p_on = np.array([probability_on(state) for state in pyphi.utils.all_states(4)])
+substrate = pyphi.Substrate(p_on, unit_labels=("A", "B", "C", "D"))
+state = (0, 0, 0, 0)
+
+result = pyphi.analyze(substrate, state, grains=True)
+result
 ```
 
-## Pre-flight the cost
+PyPhi compared 80 systems and found one complex. It contains all four units, grouped into
+two **macro units**, one for each pair.
 
-{meth}`SearchBounds.estimate <pyphi.macro.search.SearchBounds.estimate>`
-counts the candidate systems a set of bounds would visit, without constructing
-a single macro TPM or computing any φₛ. Run it before the search itself:
-
-```{code-cell} python
-bounds = SearchBounds()
-estimate = bounds.estimate(substrate)
-estimate.distinct_systems_upper_bound
-```
-
-The number of distinct candidate systems is the count to compare against the
-search's own record of what it evaluated. Three flags qualify it:
-
-- `is_exact` is `True` only when the enumeration is not an upper bound but the
-  exact number of candidates. That happens only at `max_depth=0`, where no
-  macro grains are built and the count is a plain enumeration. With any macro
-  levels the count is a worst case, so `is_exact` is `False`.
-- `truncated` is `True` if the counting itself hit its internal `limit` and
-  stopped early, in which case the reported counts are lower bounds of the true
-  bound.
-- `partitions_capped` is `True` if some candidate has more macro units than the
-  partition-count cap, so the partition-sweep total covers only the counted
-  candidates.
+Taken separately, the four units form two complexes, and their $\varphi_s$ is almost
+thirty times lower:
 
 ```{code-cell} python
-estimate.is_exact, estimate.truncated, estimate.partitions_capped
-```
-
-Every count is a worst case that assumes each candidate decomposition passes
-the intrinsic-unit criteria. The search can only do less work than the
-estimate, never more.
-
-## Run the search
-
-Pass `grains=True` to {func}`pyphi.analyze <pyphi.analyze>` to run the search
-with the default bounds:
-
-```{code-cell} python
-result = pyphi.analyze(substrate, (0, 0), grains=True)
-round(result.maximal_complex.phi, 6)
-```
-
-`grains=True` is shorthand for `grains=SearchBounds()`. To control the search,
-pass a configured `SearchBounds` instead of `True`. The underlying driver is
-{func}`pyphi.macro.complexes <pyphi.macro.search.complexes>`, which
-`analyze` calls with the substrate, state, and bounds; call it directly when
-you want the driver without the rest of the `analyze` interface.
-
-## Supply a micro history for temporal grains
-
-A macro unit at update grain τ reads its constituents over τ micro updates, so
-its state is defined by a window of past states, not a single one. As soon as
-the bounds admit any grain above 1, the search needs a micro history rather
-than a bare state. Passing a bare state raises:
-
-```{code-cell} python
-try:
-    pyphi.analyze(substrate, (0, 0), grains=SearchBounds(max_update_grain=2))
-except ValueError as error:
-    print(error)
-```
-
-Supply the history as a sequence of universe states, oldest first. Its
-required length is `max_update_grain ** max_depth` — here `2 ** 1 == 2`:
-
-```{code-cell} python
-temporal = pyphi.analyze(
-    substrate, [(0, 0), (0, 0)], grains=SearchBounds(max_update_grain=2)
-)
-len(temporal.complexes)
+for complex_ in substrate.complexes(state):
+    print(complex_.unit_indices, round(float(complex_.phi), 4))
 ```
 
 ## Read the result
 
-{func}`pyphi.analyze <pyphi.analyze>` with `grains` returns a
-`ComplexesResult`. Its `complexes` are the winners of the exclusion cascade,
-each a `Complex` with its micro footprint (`unit_indices`), its φₛ, and its
-macro units. Iterate them to see which units won and at which grain (each
-unit's `update_grain` is its temporal window):
+The result is a sequence of complexes, from the highest $\varphi_s$ to the lowest.
+`macro_units` tells you what a complex is made of:
 
 ```{code-cell} python
-for complex_ in result.complexes:
-    grains = tuple(unit.update_grain for unit in complex_.macro_units)
-    print(complex_.unit_indices, round(complex_.phi, 6), grains)
+best = result.maximal_complex
+
+for unit in best.macro_units:
+    print(unit.constituents, unit.update_grain, unit.mapping)
 ```
 
-Every winner reports its `exclusion_margin` — how far it finished ahead of the
-best rival it beat, in φₛ — and whether that margin is small enough to
-count as an effective tie at the configured precision:
+`constituents`
+: The units that the macro unit is made of, by their position in the network. 0 and 1 are A
+  and B.
+
+`update_grain`
+: How many time steps make up one step of the macro unit.
+
+`mapping`
+: The state of the macro unit for each state of its constituents, in the order 00, 10, 01,
+  11. `(0, 1, 0, 1)` is ON whenever the first constituent is ON.
+
+To see how clear the outcome is, compare the complex with the systems that it excluded.
+`exclusion_margin` is the difference in $\varphi_s$ to the best of them:
 
 ```{code-cell} python
-winner = result.maximal_complex
-round(winner.exclusion_margin, 6), winner.effectively_tied
+print("Margin:", round(best.exclusion_margin, 4))
+
+others = [system for system in best.excluded if not system.gated]
+for system in sorted(others, key=lambda system: system.phi, reverse=True)[:3]:
+    units = [(unit.constituents, unit.mapping) for unit in system.macro_units]
+    print(round(float(system.phi), 4), units)
 ```
 
-Each winner also records the candidates it excluded, in `excluded` (including
-any gated candidates with `gated=True` and `phi=None`, whose partition sweep
-was skipped because a certified upper bound already fell below the winner).
-Here the winner is a coarse-graining of both units, and its strongest
-evaluated rival is a *blackboxing* of the same two units:
+The next best systems consist of the same two groups, but with other mappings.
+
+Two rows on the card of the result need an explanation:
+
+Gated
+: Systems that PyPhi could rule out without computing their $\varphi_s$, because it can't
+  be higher than that of the complex.
+
+Tied cliques
+: Groups of overlapping systems that have the same $\varphi_s$ and also the same $\Phi$.
+  None of them is a complex, even if their $\varphi_s$ is the highest. They are listed in
+  `result.ties`.
+
+## Get the structure of a complex
+
+The search only computes $\varphi_s$. For everything else, build the system from its macro
+units. You can use it like any other {class}`pyphi.System`:
 
 ```{code-cell} python
-evaluated = [c for c in winner.excluded if not c.gated]
-rival = max(evaluated, key=lambda candidate: candidate.phi)
-rival.unit_indices, round(rival.phi, 6)
+system = pyphi.macro.MacroSystem.from_micro(substrate, best.macro_units, state)
+system.ces()
 ```
 
-In a condensation with several complexes, `excluded` can also hold candidates
-whose own φₛ is *higher* than the complex they appear under, kept out not by
-that complex but by a different one that overlapped their footprint. There is a
-single complex here, so that does not arise. Exclusion is recursive: an excluded
-candidate cannot in turn exclude anything. For how the cascade resolves
-overlapping candidates, see the
-{doc}`recursive-exclusion tutorial <../tutorials/recursive-exclusion>`.
+Each macro unit is named after its constituents.
 
-If a candidate's state is unreachable, the search drops that candidate
-and emits one `PyPhiWarning` at the end of the search. The warning counts
-distinct dropped candidates by their longest micro grain. For example, if
-the first state in a two-step history has no possible predecessor, all
-two-step candidates can drop out even when the observed transition is
-valid. Check the warning before comparing temporal grains.
+## Choose what to search
 
-`records` includes the remaining candidates, even when a certified upper
-bound lets the search skip a partition sweep. Both IIT 4.0 presets use the
-single-sender effect-perturbation chord bound. The 2026 preset can also use
-the system's intrinsic information. A skipped sweep leaves a record with
-`gated=True` and an upper bound (`ii_ceiling`) in place of an exact φₛ.
-Pass `prune="off"` to evaluate every reachable candidate. Here the search
-reached all eight candidates in the estimate and gated one of them.
+By default, a search considers groups of up to four units over a single time step. Pass
+{class}`pyphi.macro.SearchBounds` to change that:
 
-```{code-cell} python
-len(result.records), estimate.distinct_systems_upper_bound
-```
-
-`ties` holds cliques of overlapping candidates that stayed tied even through Φ
-escalation and so failed exclusion — none of them is a complex. It is empty
-here:
-
-```{code-cell} python
-result.ties
-```
-
-## Parallelize
-
-The search evaluates candidate systems independently, so it parallelizes over
-them. Pass `parallel=True` to `analyze` and the candidate systems are
-evaluated across worker processes:
-
-```python
-result = pyphi.analyze(substrate, (0, 0), grains=True, parallel=True)
-```
-
-To tune that level, such as its chunk size, set the
-`parallel_macro_system_evaluation` option with `pyphi.config.override`. For
-the parallel backend and its options, see {doc}`parallel`.
-
-## Bound the search
-
-`SearchBounds` exposes the parameters that set the size of the search space.
-Each tightens one axis of the combinatorial cost:
-
-| Bound | Limits | Cost it controls |
+| To consider | Set | Default |
 | --- | --- | --- |
-| `max_constituents` | units per candidate macro unit | how large a group may be coarse-grained or blackboxed |
-| `max_update_grain` | largest temporal grain τ per level | the temporal window, and the required micro-history length |
-| `max_depth` | macro levels above the micro grain | how far the hierarchy is built; `0` disables macroing |
-| `mappings` | `"FAMILIES"` or `"EXHAUSTIVE"` | which candidate state mappings are enumerated per unit shape |
-| `exhaustive_cap` | sequence-state count allowed under `"EXHAUSTIVE"` | guards the doubly-exponential mapping count |
-| `apportionment` / `max_background` | assigning background micro units to derived candidates | extra candidates per derived unit when enumerating |
+| Larger groups, or only small ones | `max_constituents`, the most units in one group | 4 |
+| Units over several time steps | `max_update_grain`, the most steps | 1 |
+| Macro units that are made of macro units | `max_depth=2` | 1 |
+| Every possible mapping | `mappings="EXHAUSTIVE"`, for groups of up to three units | Only {func}`coarse-grainings <pyphi.macro.coarse_grain>` and {func}`black boxes <pyphi.macro.blackbox>` |
 
-For how these axes combine into the overall cost, and how to read a pre-flight
-estimate against it, see {doc}`../theory/computational-complexity`.
+```{code-cell} python
+bounds = pyphi.macro.SearchBounds(max_constituents=2, mappings="EXHAUSTIVE")
+exhaustive = pyphi.analyze(substrate, state, grains=bounds).maximal_complex
+exhaustive.macro_units == best.macro_units
+```
+
+A complex is the best system *within these limits*. Wider limits can lead to another one,
+so report them together with your result.
+
+### Estimate the cost first
+
+The number of possible systems grows extremely fast with the size of the network. Count
+them before you start:
+
+```{code-cell} python
+pyphi.macro.SearchBounds().estimate(substrate).distinct_systems_upper_bound
+```
+
+| Units in the network | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- |
+| Systems, at most | 50 | 343 | 2,641 | 23,123 | 222,167 |
+
+These are upper limits. A group only counts as a unit if it holds together, so most
+searches compare far fewer systems, 80 in the example above. In ten random networks that we
+tried, a search on one core took 2 to 6 seconds with six units and 2 to 75 seconds with
+seven. {doc}`Several cores <parallel>` made little difference. A smaller
+`max_constituents` didn't help either, because few of the larger groups held together
+anyway.
+
+### Include longer time steps
+
+The state of a unit with an update grain of 2 depends on the last two states of its
+constituents, so the search needs both of them. Give the earliest one first and the current
+one last:
+
+```{code-cell} python
+history = [(0, 0, 0, 0), (0, 0, 0, 0)]
+bounds = pyphi.macro.SearchBounds(max_update_grain=2)
+
+longer = pyphi.analyze(substrate, history, grains=bounds)
+print(len(longer.records), "systems compared")
+print([unit.update_grain for unit in longer.maximal_complex.macro_units])
+```
+
+Here the best units still take a single step. The units of one system can also take different
+numbers of steps. `bounds.max_micro_grain` is the number of states that a search needs.
+
+## Test a grouping of your own
+
+Perhaps you already have an idea of what the units are, for example that the neurons of a
+minicolumn act as one. Describe the group as a macro unit and check it:
+
+```{code-cell} python
+from pyphi.macro import MacroUnit, coarse_grain, is_intrinsic_unit
+
+pair = MacroUnit(
+    constituents=(0, 1),
+    update_grain=1,
+    mapping=coarse_grain(2, on_counts={1, 2}),  # ON if one or both are ON
+)
+is_intrinsic_unit(substrate, pair, state).valid
+```
+
+A and B can be one unit: as a system, they are integrated, and more so than anything else
+that can be built from them. Whether they are one is up to the search, which compares all
+systems. A and C can't be, and `reason` says why:
+
+```{code-cell} python
+mixed = MacroUnit((0, 2), update_grain=1, mapping=pair.mapping)
+is_intrinsic_unit(substrate, mixed, state).reason.name
+```
+
+`MacroSystem.from_micro` also accepts groups that don't count as a unit, so check yours
+before you interpret the system that they form.
+
+## If something goes wrong
+
+A warning says that systems "were dropped from the search"
+: No earlier state could have led to the current state of these systems, so they have no
+  $\varphi_s$. If all of them have longer update grains, the search only compared the
+  shorter ones.
+
+There are no complexes
+: In a network {ref}`without any noise <deterministic-systems>`, $\varphi_s$ is zero for
+  every group of units, so no group counts as a unit and there is no complex at any grain.
+
+A `ValueError` says that the search isn't defined
+: It needs units with two states and IIT 4.0, with the default treatment of the units
+  outside a system (`background_conditioning="CAUSAL_MARGINALIZATION"`).
+
+## References
+
+- Marshall W, Findlay G, Albantakis L, Tononi G (2026). Intrinsic units: identifying a
+  system's causal grain. *Neuroscience of Consciousness* 2026(1): niag013.
+  <https://doi.org/10.1093/nc/niag013>

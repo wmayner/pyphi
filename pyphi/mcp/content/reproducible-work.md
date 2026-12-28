@@ -1,33 +1,43 @@
 # Reproducible work
 
-The MCP server holds its substrates and results in memory, and they are gone
-when the session ends. Only two kinds of tool write files: `plot` writes each
-figure under the system's temporary directory, in a `pyphi-mcp` folder, and the
-campaign tools write the campaign directory they are given. Anything that has
-to survive the session, be rerun, or be cited belongs in a script. These are
-the conventions that make such a script reproducible.
+The server keeps its networks and results in memory, and they are gone when it stops. Only `plot`
+and the campaign tools write files. Anything that has to be kept, repeated or cited belongs in a
+script. This page is about how to write one.
 
-## Seeding
+## Say which version of IIT you use
 
-Any computation that draws randomness takes a `seed` argument and uses an
-isolated generator built from it:
+A script shouldn't depend on settings that it doesn't make. A `pyphi_config.yml` in the working
+directory, or a later change of PyPhi's defaults, would change its numbers. So apply a complete
+preset:
+
+```python
+with pyphi.config.override(**pyphi.iit4_2026):
+    analysis = pyphi.analyze(substrate, state)
+```
+
+An analysis records its settings in `analysis.config`. In a text, call the theory IIT. Mention a
+version only if the result was computed with an earlier one
+(`get_iit_reference("configuration")`).
+
+## Use a seed
+
+Give every function that draws random numbers a `seed` argument, and let it make its own
+generator:
 
 ```python
 rng = np.random.default_rng(seed)
 ```
 
-Never call `np.random.seed()` or `random.seed()`. Those mutate global state,
-which makes the function non-reentrant and silently couples callers that were
-meant to be independent.
+Don't call `np.random.seed()` or `random.seed()`. They change the state of the whole program, so
+functions that should be independent influence each other. Save the seed with the results, not only
+in the log.
 
-Save the seed alongside the output, not just to the log. A seed that exists
-only in a terminal scrollback has not been recorded.
+## Save the results
 
-## Saving results
+`pyphi.save(result, "result.json.gz")` saves a PyPhi object, such as an analysis or a sweep, with
+all its parts, and `pyphi.load` reads it back. It overwrites a file with the same name.
 
-`pyphi.provenance` has three writers — `save_json`, `save_npz` and
-`save_dataframe` — which take the same arguments and differ only in what they
-write:
+For your own data, `pyphi.provenance` has `save_json`, `save_npz` and `save_dataframe`:
 
 ```python
 from pyphi.provenance import save_json
@@ -40,56 +50,23 @@ path = save_json(
 )
 ```
 
-Each writer does three things a bare `open()` does not:
+They do three things that a plain `open()` doesn't:
 
-- **The parameters go into the filename.** `params` becomes one
-  `{key}{value}` segment per entry, so `phi-sweep_seed42_n60.json`
-  says what it holds without being opened.
-- **An existing file is never overwritten.** A colliding name gets a `_v2`,
-  then `_v3`, and so on. Replacing a result stays the user's decision, made by
-  deleting the old file first.
-- **The file describes itself.** A JSON file holds
-  `{"provenance": …, "params": …, "data": …}`; an NPZ holds the same two
-  records under the reserved `_provenance` and `_params` keys. The provenance
-  record carries the PyPhi version, the git revision and whether the tree was
-  dirty, the timestamp, the Python, numpy and scipy versions, the platform, and
-  the seed — taken from `seed=` or from `params["seed"]`.
+- **They put the parameters into the file name:** `phi-sweep_seed42_n60.json`.
+- **They never overwrite a file.** If the name exists, the new file gets the ending `_v2`, then
+  `_v3`, and so on.
+- **They store where the data comes from:** the parameters, the seed, the time, the platform, the
+  git commit, and the versions of PyPhi, Python, NumPy and SciPy. `read_metadata(path)` returns
+  this record without reading the data.
 
-`pyphi.provenance.read_metadata(path)` returns those two records without
-loading the payload, so a directory of results can be inventoried cheaply.
+## Save the values behind a summary
 
-`pyphi.save` and `pyphi.load` serialize PyPhi objects themselves — an
-`Analysis`, a `CauseEffectStructure` — where you want the object back rather
-than a summary.
+If a script computes a mean, a correlation or a rate, save the values that it was computed from
+too, in the same file. Otherwise nobody can compute the summary in another way without running
+everything again.
 
-## Save the raw values, not only the summary
+## Before a long run
 
-Where a script computes a summary — a mean, a correlation, a rate — the
-per-trial or per-element values behind it go to disk too, in the same NPZ or
-JSON. Without them a reviewer cannot recompute the summary a different way, and
-re-running the experiment becomes the only way to answer a follow-up question.
-
-If a script computes a correlation between two quantities, the paired
-observations are part of the output.
-
-## Pin the formalism
-
-A script should not depend on a configuration it does not set: a
-`pyphi_config.yml` in the working directory, or a later change to PyPhi's
-defaults, would otherwise change its numbers. Apply the complete preset for
-IIT, and record `analysis.formalism` in the output:
-
-```python
-with pyphi.config.override(**pyphi.iit4_2026):
-    analysis = pyphi.analyze(substrate, state)
-```
-
-In prose, call the result's theory IIT. Name the version only when the result
-was computed under an earlier one (see `get_iit_reference("configuration")`).
-
-## Long runs
-
-`pyphi.estimate_analysis` counts the work of an analysis in seconds, without
-computing any φ; call it before committing to a run. The
-`performance` topic covers the disk cache and checkpointing, and the
-`campaigns` topic covers distributing a sweep across a cluster.
+`pyphi.estimate_analysis` takes a few seconds to count the work, without computing any φ. The topic
+`performance` explains how to keep what is finished if a run is interrupted, and the topic
+`campaigns` how to divide a computation into jobs.

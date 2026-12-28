@@ -162,7 +162,7 @@ In the last two draws, a 1% perturbation flips the specified effect or cause
 state and drops $\varphi_s$ to zero. To measure exact distances to selection
 boundaries in parameter space, see {doc}`Explore substrate parameter landscapes <landscape>`.
 
-(tie-early-stop)=
+(missing-margins)=
 ## Missing margins and when a cut counts as zero
 
 `partition_margin` is `None` when only one partition existed or when the

@@ -1,188 +1,202 @@
-# Run PyPhi on a cluster (CHTC)
+# Run PyPhi at CHTC
 
-This guide covers running PyPhi on UW–Madison's Center for High-Throughput
-Computing (CHTC), and applies with minor changes to any HTCondor pool. It
-assumes a CHTC account and basic familiarity with submitting jobs; see the
-[CHTC getting-started roadmap](https://chtc.cs.wisc.edu/uw-research-computing/htc-roadmap)
-for that groundwork.
+This guide is for the HTC system of UW–Madison's
+[Center for High Throughput Computing](https://chtc.cs.wisc.edu) (CHTC), which runs jobs with
+HTCondor. You need a CHTC account with a folder in `/staging`, and PyPhi on your own computer
+({doc}`/getting-started/index`). If you haven't submitted jobs at CHTC before, begin with
+[CHTC's introduction](https://chtc.cs.wisc.edu/uw-research-computing/htc-roadmap).
 
-## Which CHTC system?
+There are two ways to compute there:
 
-CHTC operates two systems. The **HTC system** (HTCondor) runs many
-independent single-node jobs; the **HPC cluster** (Slurm) is for MPI-style
-computations that internally span multiple nodes. PyPhi computations are
-single-node by construction — parallelism spreads within one machine, or
-across machines only via the Dask backend below — and CHTC directs
-single-node work to the HTC system. Use HTC.
+- **A campaign** divides the work into many jobs. Use it for many analyses, or for one that
+  takes longer than three days.
+- **One job with several cores** is simpler, if the analysis finishes within three days.
 
-Three deployment patterns follow, ordered by how well CHTC supports them
-today.
+Both need a container image with PyPhi, which you build once. In the commands below, replace
+`netid` with your NetID, `n` with its first letter, and `ap2001` with your access point.
 
-## Build the PyPhi container
+## Build the container image
 
-All three patterns deliver PyPhi to execute nodes as an Apptainer
-container. Build a wheel, then the image (on the access point or any Linux
-machine with Apptainer):
-
-```bash
-# In your PyPhi checkout:
-uv build                        # writes dist/pyphi-<version>-py3-none-any.whl
-```
-
-Keep a single PyPhi wheel in `dist/`. This `pyphi.def` installs the
-`cluster` extra for the Dask pilot. Patterns A and B can omit `[cluster]`.
+Save this as `pyphi.def` on the access point:
 
 ```
 Bootstrap: docker
-From: python:3.13-bookworm
-
-%files
-    dist/pyphi-*.whl /opt/
+From: python:3.13-trixie
 
 %post
-    set -- /opt/pyphi-*.whl
-    test "$#" -eq 1 || exit 1
-    python -m pip install --no-cache-dir "$1[cluster]"
-
-%runscript
-    exec python "$@"
+    python -m pip install --no-cache-dir "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
 ```
+
+Install the same version on your own computer. A campaign only accepts results from the version
+that planned it.
+
+CHTC asks you to build images in a special job, not on the access point. Save this as
+`build.sub`:
+
+```
+log = build.log
+transfer_input_files = pyphi.def
++IsBuildJob = True
+request_cpus = 4
+request_memory = 8GB
+request_disk = 20GB
+queue
+```
+
+Start the job with `condor_submit -i build.sub`. When it gives you a prompt, build the image,
+test it and move it to `/staging`:
 
 ```bash
 apptainer build pyphi.sif pyphi.def
+apptainer exec -e pyphi.sif python -c "import pyphi; print(pyphi.__version__)"
+mv pyphi.sif /staging/n/netid/
+exit
 ```
 
-To install a published release instead of a local checkout, drop the
-`%files` section and install the same pinned PyPhi wheel in `%post`.
-
-## Pattern A — many independent runs (fully supported)
-
-The canonical HTC workload: each condor job runs one self-contained PyPhi
-computation (one substrate/state/configuration cell), and you collect the
-saved results afterwards.
-
-**The supported workflow for this pattern is a campaign** — see
-{doc}`campaigns`. `Campaign.sweep` / `pyphi.campaign.prepare` materializes a
-sweep into a ready-to-submit directory (task files, substrates, per-task
-substrate transfer list, submit file, cost-balanced packing), `Campaign.ces` /
-`prepare_ces` shards scoped cause-effect or distinctions analyses, and
-`Campaign.map` / `prepare_map` distributes general Python functions over
-arbitrary items (with `code_files` staging onto `PYTHONPATH`). `status`
-(read-only), `sync`, `errors`, `metrics`, `calibrate`, and `collect` handle
-monitoring, resubmission, hardware calibration, and exact reassembly — and the
-same directory also runs on Slurm (`SlurmBackend`), Dask (`DaskBackend`), or
-locally (`LocalBackend`). For sparse scoped systems of moderate size, one fat
-node per state can beat sharding; see the crossover criteria in
-{doc}`campaigns`.
-
-For workloads campaigns don't express — complex DAGMan pipelines or non-Python
-stages — write your own submit file following the
-[CHTC HTC guides](https://chtc.cs.wisc.edu/uw-research-computing/htc-roadmap),
-run it in the PyPhi container, and write results with
-`pyphi.provenance.save_json` (or `.save()` on result objects) so each output
-is self-describing. Jobs have a 72-hour default runtime limit; keep per-job
-inputs and outputs under CHTC's file-transfer guidance (~100 MB per file) or
-arrange staging with CHTC.
-
-## Pattern B — one big analysis on a fat node (fully supported)
-
-For a single analysis too large for a lab machine, request one many-core,
-high-memory slot and let PyPhi's default process backend saturate it:
+:::{dropdown} Use a version of PyPhi that you changed
+In your copy of the repository, run `uv build --wheel`. Copy the file that this writes to
+`dist/` next to `pyphi.def`, and add its name to `transfer_input_files`. Change the definition
+file like this, with the name of your file under `%files`:
 
 ```
-universe = container
-container_image = pyphi.sif
+Bootstrap: docker
+From: python:3.13-trixie
 
-executable = analyze.py
-transfer_executable = false
+%files
+    pyphi-2.0.0-py3-none-any.whl /opt/
 
+%post
+    python -m pip install --no-cache-dir /opt/pyphi-*.whl
+```
+
+Install the same file on your own computer.
+:::
+
+## Run a campaign
+
+**1. Plan it on your own computer.** This example computes the cause-effect structure of a
+network of six units in each of its 64 states, in at most 20 jobs ({doc}`campaigns` explains
+the options):
+
+```python
+from pyphi import examples
+from pyphi.campaign import Campaign, HTCondorBackend
+
+# Replace this example with your network
+substrate = examples.iit4_2023_fig6c_substrate()
+
+plan = Campaign.sweep(substrate, states="all", compute=None, jobs=20)
+print(plan)
+
+chtc = HTCondorBackend(
+    container_image="osdf:///chtc/staging/n/netid/pyphi.sif",
+    request_disk="10GB",
+    auto_memory_retry=True,
+    extra_submit={"requirements": "(HasCHTCStaging == true)"},
+)
+camp = plan.write("all-states")
+camp.stage(chtc)
+```
+
+**2. Copy the folder to CHTC and submit it.**
+
+```bash
+scp -r all-states netid@ap2001.chtc.wisc.edu:
+ssh netid@ap2001.chtc.wisc.edu
+cd all-states
+condor_submit pyphi.sub
+```
+
+`condor_watch_q` shows the progress.
+
+**3. Copy the folder back and collect the results.**
+
+```bash
+rsync -a netid@ap2001.chtc.wisc.edu:all-states .
+```
+
+```python
+camp = Campaign.open("all-states")
+results = camp.collect()
+```
+
+If results are missing, `collect()` says which tasks they belong to. `camp.errors()` returns the
+errors that PyPhi recorded, and the files in `logs/` show why HTCondor held or stopped a job. To
+repeat these tasks, call `camp.stage(chtc)` again, which writes job files for them alone. Then
+copy the folder to CHTC with `rsync -a` and submit it again.
+
+### Choose the size of the jobs
+
+- CHTC puts jobs on hold after 72 hours.
+- If you submit more than 1,000 jobs, they should take at least five minutes each on average.
+- Jobs that request little memory start sooner. Each task requests 4 GB unless you set
+  `request_memory` in `Campaign.sweep`.
+
+Begin with a small campaign, for example with two states. It shows whether the container works,
+and `camp.calibrate()` then tells you how fast CHTC's machines were ({doc}`campaigns`).
+
+## Use one job with several cores
+
+This suits a single large structure. Save three files on the access point. `analyze.py` runs
+the analysis and saves the result:
+
+```python
+import pyphi
+
+# Replace this example with your network
+substrate = pyphi.examples.iit4_2023_fig6c_substrate()
+analysis = pyphi.analyze(substrate, (1, 0, 0, 0, 0, 0), parallel=True)
+analysis.save("analysis.json.gz")
+```
+
+`analyze.sh` starts it:
+
+```bash
+#!/bin/bash
+python analyze.py
+```
+
+`analyze.sub` describes the job:
+
+```
+container_image = osdf:///chtc/staging/n/netid/pyphi.sif
+requirements = (HasCHTCStaging == true)
+
+executable = analyze.sh
 transfer_input_files = analyze.py
-should_transfer_files = YES
-when_to_transfer_output = ON_EXIT
 
-request_cpus = 32
-request_memory = 200GB
-request_disk = 20GB
+request_cpus = 3
+request_memory = 16GB
+request_disk = 10GB
 
 log = analyze.log
 error = analyze.err
 output = analyze.out
-
 queue
 ```
 
-In `analyze.py`, enable parallelism (`pyphi.config.parallel = True`); the
-process backend uses every requested core. See CHTC's high-memory-job
-guide for current per-slot limits, and `pyphi.estimate_analysis` for
-sizing the workload before submitting.
+Submit it with `condor_submit analyze.sub`. PyPhi uses the cores that the job requested. When
+the job is done, HTCondor copies `analysis.json.gz` back to the folder from which you submitted
+it, and `pyphi.load("analysis.json.gz")` opens it.
 
-## Pattern C — distributing one analysis across machines (pilot)
+The more cores and memory you request, the longer the job waits. CHTC
+[recommends](https://chtc.cs.wisc.edu/uw-research-computing/high-memory-jobs/) fewer than 4 cores
+for jobs with up to 100 GB of memory, and fewer than 8 for jobs with up to 500 GB. {doc}`parallel`
+shows where more cores help.
 
-The `dask` backend spreads a single computation's parallel levels
-(distinctions, purviews, partitions) across a Dask worker pool. On an
-HTCondor pool, [dask-jobqueue](https://jobqueue.dask.org) launches workers
-as ordinary condor jobs that connect back to a scheduler in your session
-on the access point.
+:::{note}
+PyPhi can also use a Dask cluster ({doc}`parallel`), but we don't recommend it at CHTC. The jobs
+would need network connections to each other, and CHTC's documentation doesn't cover Dask.
+:::
 
-Install the same PyPhi build with the `cluster` extra in the submitting
-environment for `dask_jobqueue` and `distributed`. Set `python` to the
-worker interpreter inside the image. The submitting machine's virtual
-environment path may be absent there.
+## On another HTCondor pool
 
-```python
-from dask_jobqueue import HTCondorCluster
-from distributed import Client
+The same steps work with small changes. Ask your administrators where to build the image and
+where to store it. `container_image` can be a file in the campaign's folder or a URL. Leave out
+`extra_submit`, which is specific to CHTC.
 
-cluster = HTCondorCluster(
-    python="/usr/local/bin/python",
-    cores=1,
-    processes=1,
-    memory="4GB",
-    disk="4GB",
-    job_extra_directives={
-        "universe": "container",
-        "container_image": "pyphi.sif",
-    },
-)
-cluster.scale(jobs=32)          # 32 single-core workers
-client = Client(cluster)
+## Where to go next
 
-import pyphi
-
-pyphi.config.parallel = True
-pyphi.config.parallel_backend = "dask"
-
-substrate = pyphi.examples.basic_substrate()
-sia = pyphi.System(substrate, (1, 0, 0)).sia()
-```
-
-Notes:
-
-- **Single-threaded workers** (`cores=1, processes=1`): PyPhi's work is
-  CPU-bound Python, so extra worker threads do not help.
-- **Nesting**: only the outermost parallel level distributes; levels
-  reached inside a worker task run within that task.
-- **Preemption**: HTC slots can be preempted; Dask reschedules lost tasks
-  automatically, at the cost of recomputing them.
-- **Dashboard**: forward it over SSH
-  (`ssh -L 8787:localhost:8787 <access point>`), then open
-  `http://localhost:8787`.
-
-**Support status — read before relying on this pattern.** CHTC does not
-currently document or support Dask on the HTC system, and most ports on
-CHTC submit and execute nodes are closed. A Dask cluster needs
-bidirectional TCP between the scheduler (your access point session) and
-the workers (execute nodes). Whether that traffic is permitted from your
-access point is a site question. Before adopting this pattern, ask CHTC
-facilitation (chtc@cs.wisc.edu):
-
-1. Are inbound connections from execute nodes to a high port on my access
-   point permitted (a `dask.distributed` scheduler listening in a user
-   session)? If not, is there a designated machine where this is allowed?
-2. Is there a policy on long-lived coordinator processes running on access
-   points for the duration of a workload?
-3. What wall-time and sizing guidance applies to held worker jobs (e.g.
-   32 single-core workers held for a few hours)?
-
-If the answers rule this pattern out, Patterns A and B cover sweeps and
-single big analyses with fully supported mechanics.
+- {doc}`campaigns`: other kinds of campaigns, and running your own functions.
+- {doc}`estimate-cost`: find out how long an analysis takes before you submit it.
+- {doc}`save-load`: save results and open them again.

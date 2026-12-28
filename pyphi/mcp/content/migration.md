@@ -7,10 +7,12 @@ change every occurrence — a partial rename will not run.
 If the code was written against a 2.0 release candidate (rc1–rc4), go to
 section 8 first: some of its calls now return different numbers without an error.
 
-(The full guide is at
-https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html, with its
-markdown source at `_sources/migration/migration-2.0.md.txt` under the same
-site root; this is the condensed agent-facing copy. Keep the two in sync.)
+(This is a condensed copy of two pages of the documentation:
+https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html for code
+written for PyPhi 1.x, and
+https://pyphi.readthedocs.io/en/latest/migration/from-release-candidates.html
+for the 2.0 release candidates. Their markdown sources are under
+`_sources/migration/` at the same site root.)
 
 ## 1. Renames at a glance
 
@@ -52,9 +54,11 @@ including the release candidates' unprefixed 2014 names (`fig4_substrate()`).
 Imported (`from pyphi import Network`), they raise a plain `ImportError`,
 because the import statement drops that message. A few give no replacement and
 raise a plain `AttributeError` (or `ImportError` when imported): the
-`pyphi.tpm` module, the 4.0-branch modules `new_big_phi`, `network_generator`
-and `metrics`, `purview_state` and `intrinsic_information` on a result or a
-system, and most names that existed only in a release candidate (section 8).
+`pyphi.tpm` module, `node_indices` and `node_labels` on a substrate or a
+result, `subsystem` on a result, the 4.0-branch modules `new_big_phi`,
+`network_generator` and `metrics`, `purview_state` and `intrinsic_information`
+on a result or a system, and most names that existed only in a release
+candidate (section 8).
 
 Two traps in that table:
 
@@ -117,7 +121,7 @@ paper's networks are new: `iit4_2023_fig1a_substrate()` and the other
 | `DISTINCTION_PHI_NORMALIZATION`, `RELATION_COMPUTATION`, `SHORTCIRCUIT_SIA`, `ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS`, `SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI` | the same names, lowercase, under `formalism.iit` (`assume_partitions_cannot_create_new_concepts`, `single_micro_units_with_selfloops_have_phi`) |
 | `NUMBER_OF_CORES` | `infrastructure.parallel_workers`. Set `parallel=True` to enable parallelism. Use `-1` for all available cores or a positive worker limit. |
 | `CACHE_SIAS` | `infrastructure.disk_cache_results` persists both system analyses and cause-effect structures. |
-| `CACHING_BACKEND`, `MONGODB_CONFIG`, `FS_CACHE_DIRECTORY`, `FS_CACHE_VERBOSITY` | Removed. The disk result cache uses `__pyphi_cache__` in the working directory. Recompute old cache entries. |
+| `CACHING_BACKEND`, `MONGODB_CONFIG`, `FS_CACHE_DIRECTORY`, `FS_CACHE_VERBOSITY` | removed. The disk result cache uses `__pyphi_cache__` in the working directory. Recompute old cache entries. |
 | `PRECISION` | `numerics.precision` |
 | `PARALLEL*`, `CACHE_*`, `PROGRESS_BARS`, `WELCOME_OFF`, `REPR_VERBOSITY`, `PRINT_FRACTIONS`, `LABEL_SEPARATOR`, `VALIDATE_*` | the same names, lowercase, under `infrastructure` (`PARALLEL_CUT_EVALUATION` → `parallel_partition_evaluation`, `PARALLEL_CONCEPT_EVALUATION` → `parallel_distinction_evaluation`, `VALIDATE_SUBSYSTEM_STATES` → `validate_system_states`, `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` → `clear_system_caches_after_computing_sia`) |
 | `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` |
@@ -133,6 +137,9 @@ lists the registered scheme names.
 | `PARTITION_TYPE = "BI"` / `"TRI"` / `"ALL"` | `mechanism_partition_scheme = "JOINT_BIPARTITION"` / `"WEDGE_TRIPARTITION"` / `"JOINT_PARTITION_ALL"` |
 | `PICK_SMALLEST_PURVIEW = False` (the 1.x default) | `purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]`, which keeps the largest tied purview |
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
+| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names; the values are 1.44 times as large, because the logarithm now has base 2 |
+| `MEASURE = "KLM"`, `"BLD"` | not available for IIT 3.0 |
+| `PARALLEL_CUT_EVALUATION = False` and the like | delete the line; PyPhi uses one core unless asked for more |
 | `PARALLEL_*_EVALUATION = True` (a boolean) | `pyphi.config.parallel = True` (the five recommended levels already default to `{"parallel": True}`; set `parallel_*_evaluation = {"parallel": False}` only to opt a level out or tune its other keys) |
 
 ### The quantities
@@ -163,6 +170,9 @@ preset's precision of 6 (for example a cause information of 0.214284 in 1.x and
 | --- | --- |
 | `subsystem.concept(mechanism)` | `system.distinction(mechanism)` |
 | `subsystem.network` | `system.substrate` |
+| `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `partition_indices`, `partition_unit_labels`, `partitioned_mechanisms` |
+| `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_cause_repertoire(distinction.cause_repertoire)`, `system.expand_effect_repertoire(distinction.effect_repertoire)` |
+| `concept.subsystem`, `sia.subsystem` | removed; keep the `System`, or use `analysis.system` |
 | `sia.cut` (IIT 3.0, IIT 4.0 and actual-causation results) | `sia.partition` |
 | `sia.ces`, `sia.partitioned_ces` | `sia.distinctions`, `sia.partitioned_distinctions` |
 | `major_complex.subsystem`, `.subsystem.nodes` | `complex.sia`, `complex.unit_indices` |
@@ -170,7 +180,9 @@ preset's precision of 6 (for example a cause information of 0.214284 in 1.x and
 | `pyphi.models.Cut(from_nodes, to_nodes)` with `Subsystem(..., cut=)` | `pyphi.models.DirectedBipartition(direction, from_units, to_units)` with `System(..., partition=)` |
 | `pyphi.compute.conceptual_info` | `pyphi.formalism.iit3.conceptual_info` |
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
-| `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed with the `pyphi.tpm` module; a substrate's TPM is a `FactoredTPM` |
+| `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`; the values of `psq2` and `mp2q` are 1.44 times as large |
+| `pyphi.partition.mip_partitions`, `mip_bipartitions`, `wedge_partitions`, `all_partitions` | `mechanism_partitions`, `joint_bipartitions`, `wedge_tripartitions`, `all_joint_partitions` |
+| `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed; a substrate's TPM is a `FactoredTPM` |
 
 ## 2. Building and analyzing
 
@@ -254,6 +266,25 @@ with pyphi.config.override(**pyphi.iit3):
 
 The available formalisms are `"IIT_3_0"`, `"IIT_4_0_2023"`, and
 `"IIT_4_0_2026"`.
+
+**Many methods have no `formalism=` and follow the active settings:**
+`system.cause_mip`, `effect_mip`, `find_mip`, `find_mice`, `mic`, `mie`,
+`phi_max` and `distinction`, for example. In a ported 1.x script they compute
+IIT 4.0 without an error, even if every call of `analyze` asks for IIT 3.0.
+Apply the preset at the start of such a script:
+
+```python
+for name, value in pyphi.iit3.items():
+    setattr(pyphi.config, name, value)
+```
+
+**Actual causation gives other values than 1.x by default.** The default
+partitions of 1.x include some that leave the occurrence whole and only cut off
+a part of its purview. Albantakis et al. (2019, Fig. 3B) exclude these, and so
+does 2.0, so α is often higher.
+`pyphi.config["actual_causation.mechanism_partition_scheme"] = "JOINT_BIPARTITION"`
+gives the α of 1.x. If a purview has the same α as a part of it, 2.0 reports the
+part and 1.x the larger one.
 
 ## 4. Configuration
 
@@ -478,8 +509,8 @@ read this section before anything else.
   `unit_indices`; `Analysis.to_pandas()` starts with `formalism`, `subset`,
   `state` (the substrate's state, as in sweep rows) and `current_state` (the
   subset's); the `partition` column of landscape and optimization tables uses
-  the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition),
-  and tables saved by a release candidate get it when they load. The `Complex`
+  the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition).
+  Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
   longer counts candidates excluded without computing φₛ, which a "Gated
   candidates (φₛ not computed)" row counts when there are any. `PhiPosterior` compares by

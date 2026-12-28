@@ -12,22 +12,21 @@ kernelspec:
   name: python3
 ---
 
-# Actual causation
+# Actual causation: what caused what
 
 {download}`Download this page as a Jupyter notebook <actual-causation.ipynb>`
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/tutorials/actual-causation.ipynb)
 
-This tutorial follows a single observed transition from its cause and effect
-repertoires to individual causal links, the complete account and the causal
-nexus. Actual causation asks which occurrences in this transition caused
-which others. The paper that defines the formalism is
+A network was in one state, and a moment later in the next. Which part of the first state
+caused which part of the second? The two states alone can't tell you, because the same
+change can have different causes in different networks.
 
-> Albantakis L, Marshall W, Hoel E, Tononi G (2019). What Caused What? A
-> Quantitative Account of Actual Causation Using Dynamical Causal Networks.
-> *Entropy*, 21 (5), 459. <https://doi.org/10.3390/e21050459>
-
-The tools are in {mod}`pyphi.actual`. We turn off progress bars to keep the
-output readable.
+*Actual causation* answers the question from the network's transition probabilities, and
+measures how strong each cause and each effect was. The method was developed by Albantakis
+et al. (2019) from the principles of IIT, but you don't need the rest of the theory, or the
+other tutorials, to use it. It works for any network whose transition probabilities you know.
+For example, it can tell you which units of a simulated agent caused its last movement. This
+page applies it to the paper's four logic gates, and then to a network with feedback.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -47,268 +46,334 @@ if not hasattr(pyphi, "Unit"):
     raise RuntimeError("This notebook needs the PyPhi 2.0 preview. Use a fresh kernel with the installation above.")
 ```
 
+## The same states, different causes
+
+Two inputs, A and B, are ON. A moment later, a gate that reads both of them turns ON. What
+caused it to be ON? Here are four gates to compare:
+
 ```{code-cell} python
+import numpy as np
 import pyphi
+from pyphi import actual
 
 pyphi.config.progress_bars = False
 
-from pyphi import actual, Direction
+
+def probability_on(state):
+    a, b, *_ = state
+    return [
+        0.5,  # A has no inputs
+        0.5,  # B has no inputs
+        a or b,  # OR
+        a and b,  # AND
+        a == b,  # XNOR
+        b or not a,  # IMPLY
+    ]
+
+
+gates = ("OR", "AND", "XNOR", "IMPLY")
+p_on = np.array([probability_on(state) for state in pyphi.utils.all_states(6)])
+substrate = pyphi.Substrate(p_on, unit_labels=("A", "B", *gates))
 ```
 
-PyPhi uses the 2019 actual causation formalism by default.
+A {class}`~pyphi.actual.Transition` says what happened and what you want to know about it.
+It takes the state of the network before and after, the units to consider as causes, and
+the units to consider as effects. {func}`~pyphi.actual.account` then finds the causes and
+the effects:
 
-## The example network
+```{code-cell} python
+before = (1, 1, 0, 0, 0, 0)  # A and B are ON, and the gates are still OFF
+after = (1, 1, 1, 1, 1, 1)  # now the gates are ON too
+inputs = ("A", "B")
 
-We work through the basic OR-AND network from Figure 1 of the paper. It is a
-two-unit substrate with an `OR` gate (unit `0`) and an `AND` gate (unit `1`).
-Each receives input from both units.
+transitions = {
+    gate: actual.Transition(substrate, before, after, inputs, (gate,))
+    for gate in gates
+}
+accounts = {gate: actual.account(transitions[gate]) for gate in gates}
+```
+
+```{code-cell} python
+---
+mystnb:
+  image:
+    alt: 'Four gates that read A and B, with the cause of each gate being ON. OR:
+      A or B, 0.415 bits. AND: A and B together, 2 bits. XNOR: A and B together, 1
+      bit. IMPLY: B, 0.415 bits.'
+tags: [remove-input]
+---
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+
+GREY, CAUSE = "#80858c", "#D55C00"
+place = {"A": (-0.62, 0.7), "B": (0.62, 0.7)}
+
+fig, axes = plt.subplots(1, 4, figsize=(7.5, 2.5))
+for ax, gate in zip(axes, gates):
+    link = accounts[gate][pyphi.Direction.CAUSE, gate]
+    candidates = ["".join("AB"[i] for i in units) for units in link.extended_purview]
+    pair = candidates == ["AB"]
+    for unit, (x, y) in place.items():
+        is_cause = any(unit in candidate for candidate in candidates)
+        color = CAUSE if is_cause else GREY
+        ax.plot(x, y, "o", ms=23, color=color)
+        ax.text(x, y - 0.01, unit, color="white", ha="center", va="center_baseline")
+        if pair:
+            continue
+        ax.add_patch(FancyArrowPatch(
+            (x, y), (0, -0.7), shrinkA=14, shrinkB=15, mutation_scale=12, color=color,
+            arrowstyle="-|>" if is_cause else "-", lw=2 if is_cause else 0.8,
+            linestyle=(0, (3, 1.5)) if len(candidates) > 1 else "-",
+        ))
+    if pair:
+        ax.add_patch(FancyBboxPatch(
+            (-0.8, 0.52), 1.6, 0.36, boxstyle="round,pad=0.2", fill=False, color=CAUSE, lw=2
+        ))
+        ax.add_patch(FancyArrowPatch(
+            (0, 0.32), (0, -0.7), shrinkA=1, shrinkB=12, mutation_scale=12, color=CAUSE,
+            arrowstyle="-|>", lw=2,
+        ))
+    ax.text(0, -0.7, gate, color="white", ha="center", va="center", fontsize=9,
+            bbox=dict(boxstyle="round,pad=0.45", facecolor=GREY, edgecolor="none"))
+    ax.text(0, -1.3, " or ".join(" and ".join(units) for units in candidates),
+            color=CAUSE, ha="center", va="center", weight="bold", fontsize=10)
+    ax.text(0, -1.62, f"{link.alpha:.3g} bits".replace("1 bits", "1 bit"), color=GREY,
+            ha="center", va="center", fontsize=9)
+    ax.set(xlim=(-1.15, 1.15), ylim=(-1.8, 1.15), aspect="equal")
+    ax.axis("off")
+fig.tight_layout(w_pad=0.5)
+plt.show()
+```
+
+The cause of each gate being ON is shown in orange, above its strength. ({ref}`A later section
+<strength-of-a-link>` explains where the numbers come from.)
+
+- **OR:** either input would have been enough, so the cause is A *or* B. Which of the two it
+  was is undetermined, because nothing in the network favors one of them.
+- **AND** needs both inputs. Its cause is the pair.
+- **XNOR** is ON when its inputs agree. Knowing one input says nothing about whether they do,
+  so again only the pair is a cause.
+- **IMPLY** is OFF only if A is ON and B is OFF. Here B is the cause. That A was ON made it
+  *less* likely that the gate would be ON, and only what makes a state more likely counts as
+  its cause. The paper retells a well-known story about this
+  case: A is an assassin who poisons the king's tea, B is a bodyguard who adds an antidote,
+  and the gate is the king's survival.
+
+## Read an account
+
+An account has all the causes and effects that were found. This is the account of the AND
+gate:
+
+```{code-cell} python
+accounts["AND"]
+```
+
+Each row is a **causal link** between two sets of units in the states they were observed in:
+
+- A `CAUSE` row looks back in time. The mechanism is what happened, and the purview is what
+  caused it. The AND gate was ON because A and B were both ON.
+- An `EFFECT` row looks forward. The mechanism is what happened first, and the purview is its
+  effect. A, B and the pair each had an effect on the gate.
+- α is the strength of the link, in bits. Σα, above the table, is the sum over all links.
+
+The two directions don't mirror each other. A had an effect on the gate, but it isn't the
+gate's cause. The reason is that whatever happened has at most one cause, the candidate with
+the highest α, and at most one effect, chosen in the same way. For the gate, the pair is a
+stronger candidate than A. If a set of units is only as strong as a smaller set inside it,
+the smaller one counts. That is why the cause of the OR gate isn't the pair.
+
+An account is a sequence of links. You can also look up one link by its direction and its
+mechanism:
+
+```{code-cell} python
+link = accounts["OR"][pyphi.Direction.CAUSE, "OR"]
+link
+```
+
+`link.alpha` is the strength. If several candidates tie, `link.extended_purview` lists all of
+them. `link.purview` holds only the first, which doesn't make it more of a cause than the
+others. `to_pandas()` turns an account into a table.
+
+(strength-of-a-link)=
+## Where the numbers come from
+
+The strength of a link compares probabilities. Take the effect of A on the AND gate. If
+nothing is known about the inputs, the gate turns ON with probability 1/4. If A is known to
+be ON, it turns ON with probability 1/2:
+
+```{code-cell} python
+transition = transitions["AND"]
+EFFECT = pyphi.Direction.EFFECT
+
+print(transition.unconstrained_probability(EFFECT, ("AND",)))
+print(transition.probability(EFFECT, ("A",), ("AND",)))
+```
+
+That is twice as likely, or log₂ 2 = 1 bit. A and B together raise the probability from 1/4
+to 1, which is log₂ 4 = 2 bits:
+
+```{code-cell} python
+print(transition.effect_ratio(("A",), ("AND",)))
+print(transition.effect_ratio(("A", "B"), ("AND",)))
+```
+
+The logarithm of such a ratio is called the *pointwise mutual information*. In PyPhi's settings,
+this measure is `PMI`, and it is the default.
+
+The account gives this pair only 1 bit, because a set of units counts only for what it adds
+to its parts. PyPhi divides the pair in every possible way and keeps the division that loses
+the least, the **minimum information partition**. Here it disconnects one of the inputs from
+the gate. The other still makes the gate as likely as 1/2, so the loss is log₂(1 ÷ 1/2) = 1
+bit. This loss is α:
+
+```{code-cell} python
+transition.find_mip(EFFECT, ("A", "B"), ("AND",))
+```
+
+`A/AND × B/∅ × ∅/∅` is the division: A stays connected to AND, and B is connected to nothing
+(∅). The last part is empty.
+
+Causes are measured in the same way, backward in time. Given that the AND gate is ON, both
+inputs were ON with probability 1, and without knowing about the gate the probability is
+1/4. That makes 2 bits, and all of them count. Only the gate is divided, not the inputs, because
+the question is what the *gate* says about its past, and a single unit can only be cut off
+completely.
+
+For the other gates, count the input states that turn them ON:
+
+- **XNOR:** two of the four do, and in one of these two both inputs are ON. So if the gate is ON,
+  both were ON with probability 1/2 instead of 1/4, which makes 1 bit.
+- **OR:** three of the four do, and A is ON in two of these three. So if the gate is ON, A was ON
+  with probability 2/3 instead of 1/2, which makes log₂(2/3 ÷ 1/2) = 0.415 bits. The same is true
+  of B, and of B in the IMPLY gate.
+
+"Nothing is known" means that every state of the inputs is equally likely. The probabilities
+describe what would happen if you set the inputs yourself, not how often they are ON in
+practice. The values of 0.5 for A and B in the network above therefore make no difference
+here.
+
+If you know IIT's φ, don't confuse it with α. Both measure what is lost by a division, but φ
+is also weighted by a probability, so its unit is the *ibit* and not the bit. And $\varphi_s$
+requires that a system have alternatives, which makes it {ref}`zero <no-noise>` in any network
+without noise. α has no such requirement, so these four gates can have causes although nothing
+about them is random.
+
+## A network with feedback
+
+The paper's main example has only two units, an OR gate and an AND gate. Each of them reads
+both gates, so it also reads itself. OR is ON and AND is OFF, and the network stays in that
+state. Both units can be causes and effects:
 
 ```{code-cell} python
 substrate = pyphi.examples.actual_causation_substrate()
-substrate
-```
+units = ("OR", "AND")
+state = (1, 0)
 
-The transition probability matrix gives the probability that each unit
-turns on for each current state of the system.
-
-```{code-cell} python
-substrate.tpm
-```
-
-We use the names `OR` and `AND` for the two unit indices.
-
-```{code-cell} python
-OR, AND = 0, 1
-```
-
-## The transition of interest
-
-We observe the whole substrate at time $t-1$ and again at time $t$, with `OR`
-on and `AND` off in both observations.
-
-```{code-cell} python
-X = Y = (OR, AND)
-X_state = Y_state = (1, 0)
-```
-
-A {class}`~pyphi.actual.Transition` takes the substrate, both observed
-states and two sets of units. The cause set belongs to $t-1$ and the effect
-set to $t$. Supply the state of the entire substrate at each time, even
-when analyzing a subset. By default, units outside the cause set are fixed at
-their observed values at $t-1$.
-
-The *realization* requirement rules out an impossible observation. If an
-effect unit has zero probability of taking its observed value given the
-before-state, construction raises
-{class}`~pyphi.exceptions.TransitionUnreachableError`.
-
-```{code-cell} python
-transition = actual.Transition(substrate, X_state, Y_state, X, Y)
-transition
-```
-
-## Cause and effect repertoires
-
-Cause and effect repertoires can be read off the transition. For example, the
-right side of Figure 2A shows how the occurrence $\{OR = 1\}$ at $t-1$
-constrains the probability distribution over the purview $\{OR, AND\}$ at $t$.
-
-```{code-cell} python
-transition.effect_repertoire((OR,), (OR, AND))
-```
-
-Similarly, the right side of Figure 2B shows how the occurrence $\{OR, AND = 10\}$ at $t$
-constrains the purview $\{OR\}$ at $t-1$.
-
-```{code-cell} python
-transition.cause_repertoire((OR, AND), (OR,))
-```
-
-```{note}
-In all {class}`~pyphi.actual.Transition` methods the constraining occurrence is
-passed as the `mechanism` argument and the constrained occurrence is the
-`purview` argument, mirroring the terminology used elsewhere in PyPhi.
-```
-
-## Cause and effect ratios
-
-Cause and effect ratios measure how much an occurrence raises or lowers
-the probability of an observed purview state. The units are bits. In
-Figure 5A, fixing $OR = 1$ at $t-1$ raises the probability that $OR = 1$
-at $t$ from $3/4$ to $1$. The effect ratio is $\log_2(4/3)$.
-
-```{code-cell} python
-round(transition.effect_ratio((OR,), (OR,)), 6)
-```
-
-The same occurrence makes the observed $AND = 0$ less likely. Its
-probability falls from $3/4$ to $1/2$, giving a negative effect ratio
-of $\log_2(2/3)$.
-
-```{code-cell} python
-round(transition.effect_ratio((OR,), (AND,)), 6)
-```
-
-Looking back in time, $OR = 1$ at $t$ raises the probability of the
-observed pair $(OR, AND) = (1, 0)$ at $t-1$ from $1/4$ to $1/3$.
-The cause ratio in Figure 5B is also $\log_2(4/3)$.
-
-```{code-cell} python
-round(transition.cause_ratio((OR,), (OR, AND)), 6)
-```
-
-## Finding the minimum information partition
-
-To find the irreducible cause or effect ratio $\alpha$ of a particular pair of
-occurrences (Figure 5C), use {meth}`~pyphi.actual.Transition.find_mip`. Consider
-the candidate effect link $\{OR, AND\} \rightarrow \{OR, AND\}$.
-
-```{code-cell} python
-link = transition.find_mip(Direction.EFFECT, (OR, AND), (OR, AND))
-```
-
-The returned analysis describes the minimum information partition.
-This candidate is reducible because its $\alpha$ is zero.
-
-```{code-cell} python
-round(link.alpha, 6)
-```
-
-Inspect `partition` to see which cut makes this link reducible.
-
-```{code-cell} python
-link.partition
-```
-
-The candidate *cause* link $\{OR, AND\} \leftarrow \{OR, AND\}$ (Figure 5D)
-is irreducible and has positive $\alpha$.
-
-```{code-cell} python
-cause_link = transition.find_mip(Direction.CAUSE, (OR, AND), (OR, AND))
-round(cause_link.alpha, 6)
-```
-
-To find the maximally irreducible link for an occurrence, use
-{meth}`~pyphi.actual.Transition.find_actual_cause` or
-{meth}`~pyphi.actual.Transition.find_actual_effect`.
-
-```{code-cell} python
-transition.find_actual_cause((OR, AND))
-```
-
-## Accounts
-
-{func}`~pyphi.actual.account` collects the irreducible cause and effect
-links of this transition.
-
-```{code-cell} python
+transition = actual.Transition(substrate, state, state, units, units)
 account = actual.account(transition)
 account
 ```
 
-Figure 6 shows the same five links. Each direction and mechanism contributes
-at most one link to the account, even when several purviews tie. The
-`extended_purview` attribute lists those alternatives.
+These are the five links of the paper's Figure 6. The state of each gate caused its own next
+state, with 0.415 bits. The third cause belongs to the *pair* of gates. It is there because
+the two gates together say more about the state before than they do separately:
+
+- If OR is ON, it was ON before with probability 2/3. If AND is OFF, it was OFF before with
+  probability 2/3. Separately, they give the observed state a probability of 4/9.
+- If OR is ON *and* AND is OFF, then exactly one of the gates was ON before. Two states fit,
+  so the observed one has a probability of 1/2.
+
+The pair's own contribution is log₂(1/2 ÷ 4/9) = 0.17 bits. In the forward direction the pair
+adds nothing. OR stays ON because it was ON, and AND stays OFF because it was OFF, so each
+gate's effect can be explained without the other.
+
+## Is it one transition or several?
+
+Could you describe what happened as two separate transitions, one for each gate? The *system
+irreducibility analysis*, {func}`~pyphi.actual.sia`, answers this. It divides the network in
+every possible way, and adds up what is left of the links. The smallest loss of the total
+strength Σα is the **irreducibility** of the transition, $\mathcal{A}$. In the code, it is called
+`alpha` too:
 
 ```{code-cell} python
-len(account)
+round(actual.sia(transition).alpha, 3)
 ```
 
-The `mechanisms` and `purviews` filters accept groups of labels or indices.
-Each bare label or index in a filter denotes one singleton. For example,
-`["OR", "AND"]` asks for two singletons and `[("OR", "AND")]` asks for one
-pair. The same `purviews` filter works for a single link. Omitting a filter
-searches all eligible candidates. An empty filter selects none.
+So it is one transition. The division that loses the least cuts the connections between the two
+gates, and it still loses 0.17 bits, the pair's cause. If $\mathcal{A}$ were 0, nothing would be
+lost by the separate descriptions. Among the four gates from above, there is a case in which it
+*is* 0:
 
 ```{code-cell} python
-singletons = ["OR", "AND"]
-restricted = actual.account(transition, mechanisms=singletons, purviews=singletons)
-effect = transition.find_actual_effect(("OR",), purviews=singletons)
-assert effect == restricted[Direction.EFFECT, ("OR",)]
-len(restricted)
+{gate: round(actual.sia(transitions[gate]).alpha, 3) for gate in gates}
 ```
 
-## Irreducible accounts
+IMPLY was ON because of B alone. A was not its cause and had no effect on it, so A can be left
+out of the description. In the other three, both inputs matter.
 
-{func}`~pyphi.actual.sia` evaluates how much of the account's total
-strength is lost when the transition is partitioned. The minimum loss
-over eligible cuts gives the system irreducibility $\mathcal{A}$.
+## Which units belong together?
 
-```{code-cell} python
-sia = actual.sia(transition)
-round(sia.alpha, 6)
-```
-
-The complete account loses $\log_2(9/8) \approx 0.169925$ bits under its
-minimum partition. Figure A1B shows the four remaining first-order links.
-The second-order cause link has disappeared.
-
-```{code-cell} python
-sia.partitioned_account
-```
-
-The `partition` attribute gives the selected cut. The `partition_ties`
-attribute includes every minimum, even when the score is zero.
-
-```{code-cell} python
-sia.partition
-```
-
-## The causal nexus
-
-The analysis so far fixed one transition of interest. To search over all
-possible transitions between the observed states and keep the irreducible ones,
-use {func}`~pyphi.actual.nexus`. Each result is a system irreducibility analysis
-whose cause and effect units identify the transition it describes.
+In a larger network, you may not know which units to look at together.
+{func}`~pyphi.actual.nexus` computes $\mathcal{A}$ for every choice of causes and effects. It
+returns those for which $\mathcal{A}$ isn't 0, the highest first:
 
 ```{code-cell} python
 labels = substrate.unit_labels
-for candidate in actual.nexus(substrate, X_state, Y_state):
-    cause = ",".join(labels[i] for i in candidate.cause_indices)
-    effect = ",".join(labels[i] for i in candidate.effect_indices)
-    print(f"[{cause}] -> [{effect}]   big_alpha = {round(candidate.alpha, 6)}")
+for candidate in actual.nexus(substrate, state, state):
+    causes = labels.coerce_to_labels(candidate.cause_indices)
+    effects = labels.coerce_to_labels(candidate.effect_indices)
+    print(causes, "→", effects, round(candidate.alpha, 3))
 ```
 
-{func}`~pyphi.actual.causal_nexus` selects a transition with maximal
-$\mathcal{A}$ and keeps every transition tied at that score.
+Each gate on its own has an $\mathcal{A}$ of 2 bits, 1 for its cause and 1 for its effect. That is
+more than the two have together. It is also more than the 0.415 bits that each gate's own state
+had in the account above, because this is a different question. A unit that isn't among the
+causes is held in the state that it was in. With AND held OFF, the OR gate simply copies its own
+state. In the account of both gates, AND could also have been ON, so OR's own state says less.
+
+Neither answer is wrong. For what happened in the whole network, report the account of both gates.
+For one gate, given what the other one did, report its own. Always say which units you
+considered, because the strengths depend on it.
+
+The transition with the highest $\mathcal{A}$ is called the *causal nexus*. Here two of them tie.
+{func}`~pyphi.actual.causal_nexus` returns one, and lists both in `nexus_ties`.
+
+## Analyze a transition of your own
+
+- Give the state of the **whole network** at both times, even if you ask about only a few
+  units.
+- Choose the causes with care, because the choice can change the strength of every link. For a
+  unit among the causes, α takes into account that it could have been in another state. A unit
+  that you leave out is held in the state that it was in. So include every unit whose
+  alternatives matter, and leave out only what your question takes for granted, such as an
+  input that stayed ON during the whole experiment.
+- The change has to be possible. If the network can't go from the first state to the second,
+  creating the transition raises {class}`~pyphi.exceptions.TransitionUnreachableError`.
+- The time grows quickly with the number of causes and effects. If all units are both, an
+  account takes about half a minute for five units and a quarter of an hour for six (see
+  {doc}`../theory/computational-complexity`). To shorten it, say which links you need:
 
 ```{code-cell} python
-cn = actual.causal_nexus(substrate, X_state, Y_state)
-round(cn.alpha, 6)
+actual.account(transition, mechanisms=[("OR", "AND")])
 ```
 
-Both $OR \rightarrow OR$ and $AND \rightarrow AND$ reach 2 bits. PyPhi
-selects a representative by preferring the larger transition and then the
-lexicographically smallest pair of cause and effect index tuples. Here the
-sizes agree and `OR` has index 0, so `cn` represents $OR \rightarrow OR$.
-The two transitions have equal causal standing.
+`mechanisms` says whose causes and effects to look for, and `purviews` says which candidates
+to consider. Both take a list, in which a label stands for one unit and a tuple for a set of
+units.
 
-```{code-cell} python
-for candidate in cn.nexus_ties:
-    cause = labels.coerce_to_labels(candidate.cause_indices)
-    effect = labels.coerce_to_labels(candidate.effect_indices)
-    print(cause, "->", effect, candidate.alpha, "bits")
-    for minimum in candidate.partition_ties:
-        print("  Cut edges", sorted(minimum.partition.removed_edges()))
-```
+## Next steps
 
-For an ordinary `sia`, `nexus_ties` is `None`. For a winning nexus it includes
-the winner even when unique. The older `ties` attribute reports the tied
-transitions if several maximize $\mathcal{A}$ and the minimum partitions
-otherwise. Using the explicit names makes the two comparisons clear.
+- {doc}`causal-reductionism` asks whether the causes of single neurons are the whole story, in
+  the brain of a simulated frog.
+- {doc}`../howto/build-substrate` describes how to turn your own model into a substrate.
+- {mod}`pyphi.examples` has two more networks from the paper: a disjunction of conjunctions
+  (`disjunction_conjunction_substrate`) and an election with three candidates
+  (`ac_2019_three_candidate_election_substrate`).
+- {mod}`pyphi.actual` documents all the functions.
 
-```{note}
-For very rare observations, a joint probability can fall below the normal
-floating-point range even though every receiver has positive probability.
-Direct calls to `probability` or `partitioned_probability` then raise
-`FloatingPointError`. The built-in PMI and weighted PMI calculations keep
-the scale through the ratio. In these cases the analysis records the tiny
-probabilities as `decimal.Decimal` values.
-```
+## Reference
 
-## Where to go next
-
-- {doc}`causal-reductionism` applies actual causation to the question of
-  which level of description carries the causal power.
-- {doc}`../howto/build-substrate` builds the substrates these transitions run
-  over.
+Albantakis L, Marshall W, Hoel E, Tononi G (2019). What caused what? A quantitative account
+of actual causation using dynamical causal networks. *Entropy*, 21 (5), 459.
+<https://doi.org/10.3390/e21050459>. The four gates are in Figure 7, and the network with
+feedback is in Figures 1, 5, 6 and A1.

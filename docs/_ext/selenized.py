@@ -37,12 +37,17 @@ def _styles(fg, dim, green, yellow, blue, magenta, cyan, orange, violet):
 
 
 class SelenizedLightStyle(Style):
-    """Selenized light: cream ground, muted ink."""
+    """Selenized light: cream ground, muted ink.
+
+    The examples give results in comments, and the palette's dim tone is too pale to
+    read there (contrast 2.6). So comments have its ordinary text tone, and code has
+    its emphasized one.
+    """
 
     background_color = "#fbf3db"
     styles = _styles(
-        fg="#53676d",
-        dim="#909995",
+        fg="#3a4d53",
+        dim="#53676d",
         green="#489100",
         yellow="#ad8900",
         blue="#0072d4",

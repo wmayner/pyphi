@@ -15,11 +15,11 @@ your GitHub username. These commands work in PowerShell and Bash.
 git clone https://github.com/YOUR_USERNAME/pyphi.git
 cd pyphi
 uv sync --locked --all-extras
-uv run --no-sync python -c "import pyphi as p; print(p.analyze(p.examples.iit4_2023_fig1a_substrate(), (0,1,1), subset=(0,1)).phi)"
+uv run --no-sync python -c "import pyphi; print(pyphi.examples.iit4_2023_fig1a_system().sia().phi)"
 uv run --no-sync pytest pyphi/convert.py -k state2le_index
 ```
 
-The calculation gives about 0.0405. Each worktree needs its own environment.
+The calculation gives about 0.134. Each worktree needs its own environment.
 Use a full clone with tags for research or packaging. The build derives its
 version from Git and a shallow clone may report a misleading version.
 
@@ -32,24 +32,47 @@ Use `uv run --no-sync` after syncing so the selected extras stay installed.
 ## Where to work
 
 Start with `pyphi.analyze` in `pyphi/analysis.py`. It builds a `System`
-for the requested subset. Use a substrate search to compare candidate
-systems or a grain search to compare macro systems. The following checks
-isolate individual steps. Run one with `uv run --no-sync pytest` followed
-by the path and test name in the last column.
+from the requested units and computes $\varphi_s$, the distinctions and the
+relations in turn. [Algorithms](theory/algorithms.md) explains the methods.
+For each step, this list gives its source under `pyphi/`, a property that has to
+hold, and a quick test of it. Run the test with `uv run --no-sync pytest`
+followed by its path and name.
 
-| Step and source under `pyphi/` | Invariant | Focused check |
-| --- | --- | --- |
-| Formalism in `conf/presets.py` | A result records the effective settings. | `test/test_analysis_settings.py::test_raw_and_registered_calls_record_effective_settings` |
-| Candidates in `_substrate_search.py` | Every nonempty subset is eligible in the reachable IIT 4.0 example. | `test/formalism/test_complexes.py::test_possible_complexes` |
-| Repertoires in `core/repertoire_algebra.py` | Marginalization agrees with the independent reference. | `test/core/test_repertoire_reference.py::test_reference_matches_hand_computed_swap` |
-| Partitions in `formalism/iit4/_partition_scores.py` | Early stopping and label order preserve eligibility. | `test/formalism/test_partition_scores.py::test_eligibility_survives_early_stop_and_relabeling` |
-| Distinctions in `models/_composition.py` | Joint reading selection agrees with direct enumeration. | `test/models/test_composition.py::test_matches_direct_enumeration` |
-| Relations in `relations.py` | Analytical totals match enumerated faces. | `test/relations/test_generated_relations.py::test_analytical_relations_match_every_face` |
-| Results in `analysis.py` | System φₛ and structure Φ remain distinct. | `test/test_analysis.py::test_analysis_inspection_keeps_system_and_structure_phi_distinct` |
-| Saving in `serialize/` | Configuration and provenance survive a round trip. | `test/serialize/test_serialize_relations_ces.py::test_ces_preserves_config_and_provenance` |
+Version of IIT, `conf/presets.py`
+: A result records the settings that it was computed with.\
+  `test/test_analysis_settings.py::test_raw_and_registered_calls_record_effective_settings`
 
-Read the relevant paper in `papers/` alongside a reproduction in
-`test/integration/`. Cite the equation when changing a mathematical rule.
+Candidate systems, `_substrate_search.py`
+: Every nonempty set of units is a candidate.\
+  `test/formalism/test_complexes.py::test_possible_complexes`
+
+Repertoires, `core/repertoire_algebra.py`
+: They agree with an independent calculation.\
+  `test/core/test_repertoire_reference.py::test_reference_matches_hand_computed_swap`
+
+Partitions of a system, `formalism/iit4/_partition_scores.py`
+: Stopping early or relabeling the units doesn't change which partitions qualify.\
+  `test/formalism/test_partition_scores.py::test_eligibility_survives_early_stop_and_relabeling`
+
+Distinctions, `models/_composition.py`
+: The best combination of tied distinctions is the one found by trying them all.\
+  `test/models/test_composition.py::test_matches_direct_enumeration`
+
+Relations, `relations.py`
+: Totals from the formulas agree with those of all relations, listed one by one.\
+  `test/relations/test_generated_relations.py::test_analytical_relations_match_every_face`
+
+Results, `analysis.py`
+: $\varphi_s$ and $\Phi$ stay separate.\
+  `test/test_analysis.py::test_analysis_inspection_keeps_system_and_structure_phi_distinct`
+
+Saving, `serialize/`
+: A loaded result has the same settings and provenance.\
+  `test/serialize/test_serialize_relations_ces.py::test_ces_preserves_config_and_provenance`
+
+Before you change a mathematical rule, read the paper in `papers/` and the
+tests in `test/integration/` that reproduce its values. Cite the equation in
+the code.
 
 For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
 then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
@@ -114,21 +137,49 @@ uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
 uv run --no-sync python scripts/check_docs_html.py
 ```
 
-Open `docs/_build/html/index.html` to review the result. In each indexed
-module, public classes and functions in `__all__` need an API entry under
-the exported name or the defining name. The HTML check follows local
-links, verifies fragment IDs and catches Python references that render
-as unlinked code in the guides. Use executable MyST cells for examples.
-For ordinary Python blocks in tabs or before-and-after comparisons,
-add a test in `test/docs/test_guides.py` that runs the published snippet.
-Check links to published pages, including those in notebook Markdown,
-with `uv run --no-sync python scripts/check_docs_links.py`.
+Open `docs/_build/html/index.html` to review the result. The last command
+follows local links and finds references to Python names that don't lead
+anywhere. `uv run --no-sync python scripts/check_docs_links.py` checks the
+links to other sites.
+
+Each section of the site has its own purpose:
+
+| Section | What belongs there |
+| --- | --- |
+| Tutorials | A question, an example that answers it, and an explanation along the way |
+| How-to guides | One task and the shortest way to do it |
+| Theory | What PyPhi computes and why, with the equation numbers of the papers |
+| Reference | Facts to look up, generated from the code where possible |
+| Migration | What changed since PyPhi 1.x |
+
+- The list of all arguments of a function belongs in its docstring, not in a
+  guide. The API pages are made from the docstrings. Only a new module needs an
+  entry in `docs/reference/api.md`, or in `docs/_ext/api_reference.py` if it is
+  internal.
+- `docs/reference/configuration.md` and `docs/reference/examples.md` are filled
+  from the docstrings in `pyphi/conf/` and `pyphi/examples.py`. Edit those.
+- Write examples as `{code-cell}` blocks, so that the build runs them. If that
+  isn't possible, for example inside a dropdown, add a test to
+  `test/docs/test_guides.py` that runs the published code.
+- Keep lines of code to 80 characters. Longer ones don't fit in the column.
+- Use the terms of the [glossary](reference/glossary.md), and write the states of a
+  unit as ON and OFF, as the papers do.
+- Give every figure a text alternative. In a code cell, it goes in the
+  metadata, under `mystnb`, `image`, `alt`.
 
 ## Style
 
-Code is formatted and linted with ruff and type-checked with pyright
-through the pre-commit hooks (`uv run --no-sync pre-commit run --all-files`). Docstrings
-follow the NumPy style. New code carries type hints.
+Code is formatted and linted with Ruff through the pre-commit hooks and
+type-checked with Pyright. Docstrings follow the NumPy style. New code carries
+type hints. To run the same checks as CI:
+
+```bash
+SKIP=pyright uv run --no-sync pre-commit run --all-files
+uv run --no-sync pyright pyphi
+```
+
+The Pyright hook can't see the optional packages and reports errors for the
+modules that import them, so CI skips it.
 
 Update the Jupytext, Pyright, Ruff and Towncrier hook revisions in
 `.pre-commit-config.yaml` together with the corresponding `uv.lock`

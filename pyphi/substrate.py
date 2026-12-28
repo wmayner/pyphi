@@ -1224,8 +1224,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         Notes
         -----
         An *inactivated* unit is not the same as an *inactive* one. An inactive unit is
-        off, but could have been on, so it can still contribute distinctions and
+        OFF, but could have been ON, so it can still contribute distinctions and
         relations. Albantakis et al. (2023), Fig. 7, compare the two.
+
+        The inactivated unit keeps its own probabilities and the connections to it.
+        They make no difference to the other units.
 
         Examples
         --------

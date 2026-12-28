@@ -19,6 +19,7 @@ axes.spines.right: False
 xtick.color: 80858c
 ytick.color: 80858c
 axes.grid: True
+axes.axisbelow: True
 grid.color: 80858c
 grid.alpha: 0.25
 grid.linewidth: 0.6

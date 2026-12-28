@@ -63,6 +63,77 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 })();
 
+// A name in code can be longer than the line, above all on a phone. Let it
+// break between its parts. Only then does the stylesheet break it inside a word.
+document.addEventListener("DOMContentLoaded", () => {
+  const all = (selector) => Array.from(document.querySelectorAll(selector));
+  const gap = () => document.createElement("wbr");
+  const places = new RegExp([
+    /(?<=[\w)\]]\.)(?=[A-Za-z_])/, // after a dot
+    /(?<=[A-Za-z\d]_)(?=[A-Za-z\d])/, // after an underscore
+    /(?<=\/|::)(?=\w)/, // after a slash or a double colon
+    /(?<=[([=])(?=[^)\].,\s])/, // after a bracket or an equals sign
+    /(?<=[a-z\d])(?=[A-Z])/, // before a capital
+  ].map((place) => place.source).join("|"));
+  const split = (name) => name.replaceChildren(
+    ...name.textContent.split(places).flatMap((part, i) => (i ? [gap(), part] : [part])));
+  // The title of an API page, at its top and in the links between pages: after
+  // each dot.
+  all(".bd-article h1, .prev-next-title").forEach((title) => {
+    const name = title.firstChild;
+    if (name?.nodeType !== Node.TEXT_NODE || !/^\w+(\.\w+)+$/.test(name.data.trim())) return;
+    name.replaceWith(...name.data.trim().split(/(?<=\.)/).flatMap((word) => {
+      const part = document.createElement("span");
+      part.className = "pre";
+      part.textContent = word;
+      return [part, gap()];
+    }));
+  });
+  // Between the parts of a signature.
+  all(".sig-prename, .sig-name + .sig-paren").forEach((part) => part.after(gap()));
+  all(".sig .default_value").forEach((value) => value.before(gap()));
+  all(".bd-toc .pre").forEach(split);
+  // Elsewhere, only inside a name that is longer than a whole line, or in a
+  // table that is wider than the page.
+  const names = ".bd-article :is(code, .sig, h1) .pre, .prev-next-title .pre, .field-list :is(strong, em)";
+  const tooWide = (name) => {
+    const table = name.closest("table");
+    if (table) return table.offsetWidth > table.parentElement.clientWidth;
+    const line = name.closest("p, dt, dd, li, h1, h2, h3, h4");
+    return line && name.offsetWidth > line.clientWidth - 16;
+  };
+  // Long names first: the shorter ones in the same table can often stay whole then.
+  const fit = () => [30, 0].forEach((length) => all(names)
+    .filter((name) => !name.children.length && name.textContent.length > length && tooWide(name))
+    .forEach(split));
+  // The widths are right only once the fonts have loaded.
+  window.addEventListener("load", () => document.fonts.ready.then(fit));
+  window.addEventListener("resize", fit);
+  document.addEventListener("toggle", fit, true);
+});
+
+// Keep a short piece of code, such as the state (0, 1, 1), on one line.
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".bd-article code.literal").forEach((code) => {
+    if (code.textContent.length <= 20 && !code.closest("table")) code.style.whiteSpace = "nowrap";
+  });
+});
+
+// Keep a comma or period, and the rest of "Φ-structure", on the line of the
+// formula before it.
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".bd-article span.math").forEach((formula) => {
+    const text = formula.nextSibling;
+    const mark = text?.nodeType === Node.TEXT_NODE && text.data.match(/^(?:-\p{L}+)?[,.;:!?)\]’”]*/u)?.[0];
+    if (!mark) return;
+    const both = document.createElement("span");
+    both.style.whiteSpace = "nowrap";
+    formula.before(both);
+    text.data = text.data.slice(mark.length);
+    both.append(formula, mark);
+  });
+});
+
 // Colab opens in its own tab; the notebook page stays where the reader was.
 document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('a[href*="colab.research.google.com"]').forEach((link) => {

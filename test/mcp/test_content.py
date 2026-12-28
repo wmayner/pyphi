@@ -4,6 +4,10 @@ These exercise :mod:`pyphi.mcp.content`, which does not import the optional
 ``mcp`` dependency, so they run on a base install.
 """
 
+import pydoc
+import re
+from pathlib import Path
+
 from pyphi.mcp import content
 
 
@@ -21,11 +25,11 @@ def test_reproducible_work_loads():
 def test_gotchas_do_not_rule_out_the_earth_movers_distance_for_kary_units():
     """IIT 3.0, whose measure is the earth mover's distance, runs on units
     with more than two states (see the analysis test below)."""
-    text = content.load("gotchas")
+    text = " ".join(content.load("gotchas").split())
     assert "unavailable for k-ary" not in text
     assert (
-        "Both the earth mover's\ndistance (IIT 3.0) and the intrinsic-difference "
-        "measures (IIT 4.0) are defined\nfor multi-valued units."
+        "Both the earth mover's distance (IIT 3.0) and the intrinsic-difference "
+        "measures (IIT 4.0) are defined for multi-valued units."
     ) in text
 
 
@@ -54,9 +58,9 @@ def test_gotchas_describe_what_a_connectivity_matrix_can_get_wrong():
     assert "## 7. The connectivity matrix must include every real connection" in text
     assert "A matrix with extra connections is harmless." in text
     assert "`validate_connectivity=False`" in text
-    building = content.load("building-systems")
+    building = " ".join(content.load("building-systems").split())
     assert "a wrong one gives a wrong" not in building
-    assert "raises a\n`ValueError` naming the missing connections" in building
+    assert "raises a `ValueError` naming the missing connections" in building
 
 
 def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
@@ -124,6 +128,23 @@ def test_documentation_topic_counts_the_files_it_lists():
     assert "five kinds of file" in text.replace("\n", " ")
 
 
+def test_the_pages_that_the_topics_mention_exist():
+    docs = Path(__file__).parents[2] / "docs"
+    sections = "getting-started|tutorials|howto|theory|reference|migration"
+    for topic in ("workflows", "documentation"):
+        pages = re.findall(rf"`((?:{sections})/[\w.-]+)`", content.load(topic))
+        assert pages, topic
+        for page in pages:
+            assert (docs / f"{page}.md").is_file(), f"{topic} mentions {page}"
+
+
+def test_the_functions_that_the_workflows_topic_mentions_exist():
+    names = set(re.findall(r"`(pyphi(?:\.\w+)+)", content.load("workflows")))
+    assert len(names) > 10
+    for name in names:
+        assert pydoc.locate(name) is not None, name
+
+
 def test_the_estimate_is_not_said_to_count_in_seconds():
     from importlib import resources
 
@@ -132,7 +153,7 @@ def test_the_estimate_is_not_said_to_count_in_seconds():
     )
     for text in (skill, content.load("primer"), content.load("gotchas")):
         assert "counts the work in seconds" not in text
-    assert "takes a few seconds to count the work" in skill
+    assert "takes a few seconds to count the work" in " ".join(skill.split())
 
 
 def test_visualization_topic_says_which_view_the_relation_limit_applies_to():

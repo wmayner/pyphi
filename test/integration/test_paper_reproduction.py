@@ -46,6 +46,14 @@ Currently covered
   (``iit4_2023_fig7_inactivated_substrate``), the complex shrinking to {A,B,C,D}
   (phi_s=0.11, 14 distinctions, 363 relations, Phi=3.35). Inactivation is a
   lesion, distinct from holding a unit as a background condition.
+* **IIT 4.0 (2023), Fig 8C -- "Functionally equivalent networks".** Three
+  3-unit counters in state Abc, built from the state labels in the figure. The
+  first two are complexes with phi_s=2.0. With the purviews that the figure lists
+  they give the published Phi (21.01 with 60 relations; 3.64 with 9 relations),
+  but in each of them one mechanism has another purview with the same phi_d, and
+  PyPhi takes the combination with the larger Phi (24.40; 3.75). The third is
+  reducible (phi_s=0) and splits into the complexes {A}, {B} and {C}, with
+  Phi = 2, 1 and 2.
 * **IIT 3.0 (2014), Oizumi et al., Fig 12 -- "Assessing the integrated
   conceptual information".** The paper's main worked example: a 3-unit logic-gate
   network (A = OR, B = AND, C = XOR, fully connected; ``pyphi.examples.
@@ -111,6 +119,8 @@ from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.models.distinction import Distinction
+from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import relations as concrete_relations
 from pyphi.substrate import Substrate
@@ -642,6 +652,92 @@ def test_iit4_2023_fig7C_inactivated(_iit4_2023):
     sum_phi_d = sum(float(d.phi) for d in distinctions)
     sum_phi_r = float(AnalyticalRelations(distinctions).sum_phi())
     assert float(sum_phi_d + sum_phi_r) == pytest.approx(3.35, abs=0.02)
+
+
+# Fig 8C: three counters that go through eight states while their input is on. The
+# figure gives the states of units A, B, C in the order in which each network
+# visits them.
+_FIG8_STATE_ORDERS = {
+    "first": ("000", "100", "010", "011", "101", "111", "110", "001"),
+    "second": ("000", "100", "010", "111", "101", "110", "011", "001"),
+    "third": ("000", "100", "010", "110", "001", "101", "011", "111"),
+}
+_FIG8_STATE = (1, 0, 0)
+
+
+def _fig8_counter(name):
+    """The network that moves from each state of its order to the next."""
+    order = [tuple(map(int, state)) for state in _FIG8_STATE_ORDERS[name]]
+    tpm = np.zeros((2, 2, 2, 3))
+    for i, state in enumerate(order):
+        tpm[state] = order[(i + 1) % len(order)]
+    return Substrate(tpm, unit_labels=("A", "B", "C"))
+
+
+def _big_phi_and_num_relations(distinctions):
+    relations = concrete_relations(distinctions)
+    big_phi = sum(float(d.phi) for d in distinctions) + float(relations.sum_phi())
+    return big_phi, relations.num_relations()
+
+
+# For the network's tied mechanism: which side is tied, the purview in the paper's
+# table and the one that PyPhi selects. Then the published Phi and number of
+# relations, and those of PyPhi.
+_FIG8_TIES = [
+    ("first", 6, (2,), "cause", (0, 1), (1, 2), (21.01, 60), (24.40, 59)),
+    ("second", 4, (0, 1), "effect", (1,), (1, 2), (3.64, 9), (3.75, 10)),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "n_d", "mechanism", "side", "paper_purview", "purview", "paper", "pyphi"),
+    _FIG8_TIES,
+)
+def test_iit4_2023_fig8c_tied_purviews(
+    _iit4_2023, name, n_d, mechanism, side, paper_purview, purview, paper, pyphi
+):
+    """Fig 8C, first and second network: Phi depends on how a tie is resolved.
+
+    One mechanism of each network has two purviews with the same phi_d. The
+    published Phi and number of relations follow from the purview in the paper's
+    table. The S1 supplement selects the purview that maximizes Phi, which is the
+    other one.
+    """
+    ces = System(_fig8_counter(name), _FIG8_STATE).ces()
+    assert float(ces.sia.phi) == pytest.approx(2.0)
+    assert len(ces.distinctions) == n_d
+
+    as_published = []
+    for distinction in ces.distinctions:
+        sides = {"cause": distinction.cause, "effect": distinction.effect}
+        if tuple(distinction.mechanism) == mechanism:
+            tied = {tuple(m.purview): m for m in sides[side].purview_ties}
+            assert set(tied) == {paper_purview, purview}
+            assert tuple(sides[side].purview) == purview
+            sides[side] = tied[paper_purview]
+        as_published.append(Distinction(distinction.mechanism, **sides))
+
+    big_phi, num_relations = _big_phi_and_num_relations(
+        ResolvedDistinctions(as_published)
+    )
+    assert round(big_phi, 2) == paper[0]
+    assert num_relations == paper[1]
+
+    assert round(float(ces.big_phi), 2) == pyphi[0]
+    assert ces.relations.num_relations() == pyphi[1]
+
+
+def test_iit4_2023_fig8c_reducible_network(_iit4_2023):
+    """Fig 8C, third network: reducible, with three complexes of one unit each."""
+    substrate = _fig8_counter("third")
+    assert float(System(substrate, _FIG8_STATE).sia().phi) == 0.0
+
+    complexes = {tuple(c.unit_indices): c for c in substrate.complexes(_FIG8_STATE)}
+    assert set(complexes) == {(0,), (1,), (2,)}
+    for units, big_phi in {(0,): 2.0, (1,): 1.0, (2,): 2.0}.items():
+        assert float(complexes[units].phi) == pytest.approx(1.0)
+        ces = System(substrate, _FIG8_STATE, subset=units).ces()
+        assert float(ces.big_phi) == pytest.approx(big_phi)
 
 
 def test_ac_2019_fig8b_background_conditions(_iit3):

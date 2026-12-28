@@ -11,151 +11,138 @@ kernelspec:
 
 # Estimate the cost before you run
 
-Analyses grow faster than exponentially with the number of units. Count the
-work first; it is far cheaper than discovering the answer by waiting.
+PyPhi computes exact values, and the work this takes grows faster than exponentially with
+the number of units. One more unit can turn minutes into hours, and three more can put an
+analysis out of reach. An estimate takes a moment and tells you which of these applies.
+
+## How large can a system be?
+
+One processor core usually finishes these within a few minutes, with the default settings.
+{doc}`/theory/computational-complexity` has the measured times, and shows how much they vary.
+
+| Analysis | Practical size |
+| --- | --- |
+| $\varphi_s$ of one system (`compute="sia"`) | 16 units |
+| Φ-structure of one system (distinctions, relations and Φ) | 8 units |
+| All complexes of a network ({meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>`) | 12 units |
+
+What counts is the number of units in the *system*. The network around it can be much
+larger. For systems beyond these sizes, see {doc}`large-systems`.
+
+## Estimate an analysis
+
+Give {func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` the same arguments as
+{func}`pyphi.analyze`. It counts the work without computing any $\varphi$, and it needs no
+state.
 
 ```{code-cell} python
 import pyphi
 
 pyphi.config.progress_bars = False
-```
 
-## The practical ceilings
-
-| What | About |
-| --- | --- |
-| system integrated information $\varphi_s$ | 18 units (fast kernel up to 20) |
-| distinctions and relations (the Φ-structure) | 8 units |
-
-These are what one core finishes within a few minutes on a densely
-connected substrate under the default settings (12-unit $\varphi_s$ takes
-~1.4 s for 3.78B cuts, 16 units take ~20 s for 54.3T cuts, 17 units take
-~100 s for 650T cuts, and 18 units take ~4.5 min for 8.05Q cuts; an 8-unit
-ring cause–effect structure takes ~20 s, a 9-unit ring takes ~71 s, and a
-7-unit fully connected one takes ~14 s).
-From 9 to 20 units (`uint32` masks), system $\varphi_s$ uses an exact
-$O(4^n)$ Dinkelbach–DP solver with certified per-unit lower-bound pruning
-(and flat-memory row-budgeted streaming as fallback), eliminating the
-super-exponential $B_n(3)$ enumeration barrier. Sparser connectivity raises the
-Φ-structure ceiling further, since absent connections shrink every search over
-purviews. {doc}`/theory/computational-complexity` has the measurements.
-(Under the earlier IIT 3.0, the cause–effect structure and its Φ reach about
-10–12 units.)
-
-## Count the work
-
-{func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` counts candidate
-mechanisms, purviews and partitions without computing any φ. It needs no state.
-It uses connectivity to filter purviews. An IIT 4.0 analysis can skip many more
-when the {ref}`transition probabilities rule them out <complexity-dependence>`.
-
-```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig6d_substrate()
-pyphi.estimate_analysis(substrate)
+estimate = pyphi.estimate_analysis(substrate)
+estimate
 ```
 
-On a fully connected substrate every count has a closed form, and the
-estimate takes milliseconds at any size. On a sparsely connected substrate
-the estimate walks the purview sets that the connectivity leaves, and that
-walk has its own budget, `limit` (one million steps by default). When the
-count would exceed the budget, as it does for a ring of ten units, the
-estimate returns at once (in milliseconds) with `capped=True`. Those counts
-are lower bounds on the candidate set before pruning by transition
-probabilities. This six-unit example uses a small budget to show the cap.
+`estimated_seconds` turns the counts into a running time on one core. `walk_capped` says
+whether PyPhi gave up counting. Always look at both, because the time is worthless if this is
+`True` ({ref}`what to do then <capped-estimate>`):
 
 ```{code-cell} python
-estimate = pyphi.estimate_analysis(substrate, limit=1_000)
-estimate.capped, estimate.mechanism_partition_sweeps
+estimate.estimated_seconds, estimate.walk_capped
 ```
 
-Raise the budget for an exact count when you need one. For the ten-unit ring
-an uncapped exact walk takes about five seconds:
+The time is for one state. For several states or systems, multiply it by their number.
+
+Use it to tell seconds from days, not to predict when a run will finish. In our
+measurements, the estimate for $\varphi_s$ was right within a factor of about three. The one
+for a Φ-structure was almost always too high, often by a factor of ten or more, because
+PyPhi can skip many purviews that the estimate includes. This example takes about 5 seconds.
+
+Now compare the Φ-structure with $\varphi_s$ alone:
 
 ```{code-cell} python
-estimate = pyphi.estimate_analysis(substrate, limit=10_000_000)
-estimate.capped, estimate.mechanism_partition_sweeps
+round(pyphi.estimate_analysis(substrate, compute="sia").estimated_seconds, 3)
 ```
 
-Under IIT 4.0, `compute="sia"` counts the system search, including the
-specified state and the partitions. `compute="distinctions"` skips system
-partitions but still finds the system's specified state to check congruence.
-Restricting mechanisms cannot reduce that search. To price and compute
-unfiltered distinctions, pass `congruent=False` with `compute="distinctions"`
-to both `estimate_analysis` and `analyze`. The default counts the full
-analysis. Passing `scope=` (a {class}`~pyphi.scope.CESScope`)
-prices a scoped partial $\Phi$-structure, and running under
-`pyphi.config.override(mip_search="UPPER_BOUND")` prices the upper-bound search
-including its factored elimination width:
+### Plan for a network that you haven't built yet
+
+The counts depend on the connections and not on the probabilities, so any probabilities
+will do. This table is for fully connected networks:
 
 ```{code-cell} python
-pyphi.estimate_analysis(substrate, compute="sia").system_partitions
+import numpy as np
+import pandas as pd
+
+
+def fully_connected(n):
+    return pyphi.Substrate(np.full((2**n, n), 0.5))
+
+
+pd.DataFrame(
+    [
+        {
+            "units": n,
+            "φₛ (s)": pyphi.estimate_analysis(
+                fully_connected(n), compute="sia"
+            ).estimated_seconds,
+            "Φ-structure (s)": pyphi.estimate_analysis(
+                fully_connected(n)
+            ).estimated_seconds,
+        }
+        for n in range(4, 11, 2)
+    ]
+).round(1).set_index("units")
 ```
+
+(capped-estimate)=
+## If the count is incomplete
+
+For a network with missing connections, PyPhi has to go through the mechanisms and
+purviews to count them. It stops after `limit` steps, one million by default. The card
+then says `Capped: True`, and `estimate.walk_capped` is `True`. The counts and the time are
+based on what PyPhi had seen until then, and can be far too low. Raise `limit` to get the
+full count. Take a ring of ten units, each connected to its two neighbors and to itself:
+
+```{code-cell} python
+ring = np.eye(10) + np.roll(np.eye(10), 1, axis=1) + np.roll(np.eye(10), -1, axis=1)
+network = pyphi.Substrate(np.full((2**10, 10), 0.5), cm=ring)
+
+for limit in (1_000_000, 10_000_000):
+    estimate = pyphi.estimate_analysis(network, limit=limit)
+    print(estimate.walk_capped, round(estimate.estimated_seconds), "s")
+```
+
+## Reduce the work
+
+- **Compute less.** `compute="sia"` gives $\varphi_s$ without the Φ-structure, and
+  `compute="distinctions"` gives the distinctions alone.
+- **Analyze fewer units.** Choose a system with `subset=`. The rest of the network stays
+  in its current state as background conditions.
+- **Declare the connections.** Without `cm=`, PyPhi has to treat every unit as a possible
+  input to every other.
+- **Use more cores**, on one computer ({doc}`parallel`) or on a cluster ({doc}`campaigns`).
+- **Settle for part of the answer.** A scope restricts the mechanisms and purviews, and a
+  faster search finds $\varphi_s$ of a larger system without a guarantee that it is exact.
+  {doc}`large-systems` explains both.
+
+Keep the default partition schemes. The restricted ones are slower, and they compute a
+different quantity.
 
 (estimate-state-tie)=
-## When a state tie adds work
+## What the estimate leaves out
 
-The estimate describes one system search. Under IIT 4.0,
-`conditional_composition` flags a possible appeal to the structure.
-If multiple states maximize intrinsic specification, each competing
-cause–effect pair needs its own partition search. A positive tie at
-Integration can require a single unrestricted sweep over mechanisms,
-even for `compute="sia"` or a scoped structure. Estimate both the ordinary
-request and this possible additional sweep before scheduling a large run.
-
-```{code-cell} python
-ordinary = pyphi.estimate_analysis(substrate, compute="sia")
-extra = pyphi.estimate_analysis(substrate, compute="distinctions", congruent=False)
-ordinary.conditional_composition, extra.distinction_units, extra.capped
-```
-
-A larger system can finish sooner when it has a unique specified state.
-For example, in an all-OFF noisy ring where each unit copies the XOR of
-itself and its two neighbors with probability 0.9, four cause states survive
-Integration at 12 units. The upper-bound partition search still needs
-Composition. The 11- and 13-unit rings avoid this sweep.
-
-When setting `mip_search="UPPER_BOUND"` with `config.override`, leave
-`formalism` unset in both `estimate_analysis` and `analyze`. An explicit
-version reapplies its complete preset, including `mip_search="EXACT"`.
-See {doc}`cache` for memory settings when using several worker processes.
-
-A full unscoped structure can reuse the unrestricted sweep. A scoped
-structure still needs its own sweep. Under IIT 3.0 the per-cut concept
-work belongs to the ordinary estimate even if only the SIA is requested.
-
-Campaigns check the actual specified states for cells with at most 4,096
-states. For tied specifications their task weights include the competing
-partition searches and reserve the possible sweep before the winner is
-known. A strided campaign resolves the tie at collection, so its plan
-reports that extra work separately. Larger state spaces carry a partial
-estimate. This planning probe computes no integrated information.
-
-The MCP server checks a shared allowance before repeated searches,
-unrestricted Composition and concrete relation expansion. Its concrete
-relation limit uses a planning estimate of 2 KiB per relation and at
-most one quarter of the process memory allowance, capped at 250,000
-relations. Actual memory use varies. A refusal can be retried with
-`confirm_large=true` when adequate resources are available. The exact
-Composition solver's own limits still apply.
-
-## What to reduce
-
-- **Connectivity.** Pass the real connectivity matrix if you know it.
-- **The candidate system.** Analyze a subset (`subset=`) rather than the
-  whole substrate; `substrate.complexes(state)` still has to consider every
-  subset.
-- **What you compute.** `compute="sia"` for $\varphi_s$ alone.
-- **Settings.** The cost-reduction table in
-  {doc}`../theory/computational-complexity` lists the partition schemes and
-  short-circuit options and what each gives up.
-- **Scope and upper bounds.** Pass `scope=pyphi.CESScope.up_to_order(k)` to
-  restrict the mechanisms or opt into `mip_search="UPPER_BOUND"` to restrict
-  the partition search. See {doc}`large-systems` for the guarantees.
-- **Cores and clusters.** {doc}`parallel` divides the constants;
-  {doc}`campaigns` shards one analysis across machines.
+- **Ties between specified states.** If a system specifies several states equally well,
+  PyPhi searches for a minimum partition for each. If they also have the same positive
+  $\varphi_s$, it compares their Φ, and this takes the distinctions of the system even with
+  `compute="sia"`. To see how much work that could be, estimate `compute="distinctions"`
+  with `congruent=False`. Ties are common in symmetric networks ({doc}`/theory/ties`).
+- **Memory.** {doc}`cache` explains how to limit it, which matters most when several
+  processes run at once.
 
 ## Where to go next
 
-- {doc}`large-systems` for upper-bound MIP search, `CESScope`, and >63-unit sparse substrates.
-- {doc}`../theory/computational-complexity` derives the scaling.
-- {doc}`grain-search` has its own pre-flight estimate.
+- {doc}`large-systems` for what to do when the estimate is too high.
+- {doc}`grain-search` for the estimate of a search over grains (`grains=True`).
+- {doc}`/theory/computational-complexity` for the reasons behind the growth.
