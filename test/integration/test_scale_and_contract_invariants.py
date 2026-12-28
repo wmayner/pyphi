@@ -1,6 +1,6 @@
-"""Cross-cutting scale, numerical, input, bound, and parity contract tests.
+"""Large systems, unusual input and certified bounds, in every part of PyPhi.
 
-Codifies the recurring bug classes caught during the 2.0 hardening pass:
+The tests cover:
 
 1. Large-N numerical accumulation and extreme-scale underflow (N = 14-16 at
    precision = 13), where strided summation or subnormal products fail past

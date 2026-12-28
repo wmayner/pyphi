@@ -1,4 +1,4 @@
-"""Substrate cutover to FactoredTPM canonical storage."""
+"""A substrate stores its TPM as one factor for each unit."""
 
 from __future__ import annotations
 

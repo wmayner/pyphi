@@ -1,4 +1,4 @@
-"""Tests for Campaign.map, sweep/CES parity, and all overhaul bug regressions."""
+"""Campaigns of functions, sweeps and structures, from the plan to the results."""
 
 from __future__ import annotations
 

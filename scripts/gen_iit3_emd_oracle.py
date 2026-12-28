@@ -3,7 +3,7 @@
 This script is the *reproducer* for the canonical references
 ``test/data/iit3-canonical/rule110_sia_phi_canonical.json`` and
 ``test/data/iit3-canonical/grid3_sia_phi_canonical.json``, consumed by
-``test/test_golden_regression.py::test_iit3_emd_sia_phi_matches_pyphi_1x_reference``.
+``test/integration/test_golden_regression.py::test_iit3_emd_sia_phi_matches_pyphi_1x_reference``.
 
 Why this exists: the ``rule110_iit3_emd`` and ``grid3_iit3_emd`` golden fixtures
 are not published worked examples (unlike ``basic``), so the only independent

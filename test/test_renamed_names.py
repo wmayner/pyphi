@@ -1,5 +1,4 @@
-"""Names removed in 2.0 raise errors that give their replacement, and the
-arguments renamed for one vocabulary keep their meaning."""
+"""Names removed in 2.0 raise errors that give their replacement."""
 
 import pkgutil
 import re

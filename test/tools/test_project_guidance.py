@@ -11,7 +11,7 @@ import yaml
 from pyphi.mcp import install
 from scripts import graphify_bridge as bridge
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("folder", [".", "pyphi", "pyphi/conf", "test"])
