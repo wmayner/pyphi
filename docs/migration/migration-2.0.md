@@ -166,6 +166,8 @@ message.
 | `pyphi.partition.mip_partitions`, `mip_bipartitions`, `wedge_partitions`, `all_partitions` | `mechanism_partitions`, `joint_bipartitions`, `wedge_tripartitions`, `all_joint_partitions` |
 | `pyphi.tpm.infer_cm(tpm)` | `pyphi.Substrate(tpm).tpm.infer_cm()` |
 | `pyphi.actual.events(network, previous_state, current_state, next_state, nodes)`; `indices=` on `true_events` and `extrinsic_events` | `pyphi.actual.events(substrate, previous_state, current_state, next_state, subset=nodes)`; `subset=` on all three |
+| `pyphi.actual.directed_account(transition, direction)` | `pyphi.actual.account(transition, direction)` |
+| `transition.find_mice(direction, mechanism)` | `transition.find_causal_link(direction, mechanism)` |
 
 ## Macro systems
 

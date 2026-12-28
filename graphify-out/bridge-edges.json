@@ -1613,15 +1613,6 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_actual_directed_account",
-      "source_file": "pyphi/actual.py",
-      "target": "papers_actual_causation",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
       "source": "pyphi_actual_events",
       "source_file": "pyphi/actual.py",
       "target": "papers_actual_causation",
@@ -4432,15 +4423,6 @@
       "id": "pyphi_actual_causal_nexus",
       "label": "causal_nexus()",
       "norm_label": "causal_nexus()",
-      "source_file": "pyphi/actual.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 1,
-      "file_type": "code",
-      "id": "pyphi_actual_directed_account",
-      "label": "directed_account()",
-      "norm_label": "directed_account()",
       "source_file": "pyphi/actual.py"
     },
     {

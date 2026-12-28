@@ -1354,10 +1354,9 @@ def test_account_honors_allow_neg():
         return sum(float(link.alpha) for link in account)
 
     assert sum_alpha(base) != sum_alpha(neg)
-    directed = actual.directed_account(
-        transition, Direction.CAUSE, allow_neg=True
-    ) + actual.directed_account(transition, Direction.EFFECT, allow_neg=True)
-    assert neg == models.Account(tuple(directed))
+    causes = actual.account(transition, Direction.CAUSE, allow_neg=True)
+    effects = actual.account(transition, Direction.EFFECT, allow_neg=True)
+    assert neg == causes + effects
 
 
 def test_find_mip_resolves_equal_edge_cut_partition_ties():
@@ -1439,19 +1438,15 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
 
 @pytest.mark.parametrize("parallel", [False, True])
 def test_account_takes_parallel_and_progress(parallel):
-    """account and directed_account take the parallel and progress options
-    sia takes, and give the same links."""
+    """account takes the parallel and progress options sia takes, and gives the
+    same links."""
     forced = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     transition = examples.prevention_transition()
     reference = actual.account(transition)
     assert len(reference) > 0
     with config.override(parallel_distinction_evaluation=forced):
         got = actual.account(transition, parallel=parallel, progress=False)
-        directed = actual.directed_account(
-            transition, Direction.CAUSE, parallel=parallel, progress=False
-        )
     assert got == reference
-    assert directed == actual.directed_account(transition, Direction.CAUSE)
 
 
 def test_sia_shows_no_progress_bars_for_its_inner_accounts(monkeypatch, capsys):
@@ -1473,8 +1468,8 @@ def test_bidirectional_account_accepts_labeled_restrictions(
     transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
     keys = ("mechanisms", "purviews") if restriction == "both" else (restriction,)
     indexed = {key: [(0,)] for key in keys}
-    cause = actual.directed_account(transition, Direction.CAUSE, **indexed)
-    effect = actual.directed_account(transition, Direction.EFFECT, **indexed)
+    cause = actual.account(transition, Direction.CAUSE, **indexed)
+    effect = actual.account(transition, Direction.EFFECT, **indexed)
     labeled = {key: ["OR"] for key in keys}
 
     account = actual.account(transition, **labeled)
@@ -1501,11 +1496,9 @@ def test_preventive_link_reaches_both_directed_accounts_and_full_account():
         assert mip.alpha == pytest.approx(np.log2(0.1 / 0.5))
         link = transition.find_causal_link(direction, (0,), allow_neg=True)
         assert link.alpha == pytest.approx(mip.alpha)
-        assert list(actual.directed_account(transition, direction, allow_neg=True)) == [
-            link
-        ]
+        assert list(actual.account(transition, direction, allow_neg=True)) == [link]
         assert transition.find_causal_link(direction, (0,)).alpha == 0
-        assert list(actual.directed_account(transition, direction)) == []
+        assert list(actual.account(transition, direction)) == []
 
     assert [link.alpha for link in actual.account(transition, allow_neg=True)] == (
         pytest.approx([np.log2(0.1 / 0.5)] * 2)

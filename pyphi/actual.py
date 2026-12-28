@@ -77,7 +77,6 @@ __all__ = [
     "Transition",
     "account",
     "causal_nexus",
-    "directed_account",
     "events",
     "extrinsic_events",
     "nexus",
@@ -957,10 +956,6 @@ class Transition(Serializable):
             Direction.EFFECT, mechanism, purviews, allow_neg=allow_neg
         )
 
-    def find_mice(self, *args, **kwargs):
-        """The same as :meth:`find_causal_link`, with the same arguments."""
-        return self.find_causal_link(*args, **kwargs)
-
 
 # =============================================================================
 # Accounts
@@ -984,47 +979,6 @@ def _sweep_formalism() -> "ActualCausationFormalism":
     formalism = _active_ac_formalism()
     bind = getattr(formalism, "_for_request", None)
     return formalism if bind is None else bind()
-
-
-def directed_account(
-    transition,
-    direction,
-    *,
-    mechanisms=None,
-    purviews=None,
-    allow_neg=False,
-    parallel=None,
-    progress=None,
-):
-    """The causal links of a transition in one direction.
-
-    This is :func:`account` with ``direction`` required.
-
-    Parameters
-    ----------
-    transition : Transition
-        The transition to analyze.
-    direction : Direction
-        ``CAUSE`` for the actual causes, ``EFFECT`` for the actual effects.
-        ``BIDIRECTIONAL`` gives the whole account.
-    mechanisms, purviews, allow_neg, parallel, progress
-        As in :func:`account`.
-
-    Returns
-    -------
-    DirectedAccount or Account
-        A :class:`~pyphi.models.DirectedAccount`, or an
-        :class:`~pyphi.models.Account` when ``direction`` is ``BIDIRECTIONAL``.
-    """
-    return account(
-        transition,
-        direction,
-        mechanisms=mechanisms,
-        purviews=purviews,
-        allow_neg=allow_neg,
-        parallel=parallel,
-        progress=progress,
-    )
 
 
 def account(

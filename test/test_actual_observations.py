@@ -151,7 +151,7 @@ def test_unrestricted_account_supplies_total_without_materializing(monkeypatch):
         return []
 
     monkeypatch.setattr(compute, "map_reduce", inspect)
-    actual.directed_account(t, Direction.EFFECT)
+    actual.account(t, Direction.EFFECT)
 
 
 def test_single_link_and_account_accept_the_same_singleton_filters(transition):
@@ -159,7 +159,7 @@ def test_single_link_and_account_accept_the_same_singleton_filters(transition):
     assert expected
     for filters in (["OR"], [0], [("OR",)], [(0,)]):
         assert transition.find_actual_effect((0,), purviews=filters) == expected
-        account = actual.directed_account(
+        account = actual.account(
             transition, Direction.EFFECT, mechanisms=["OR"], purviews=filters
         )
         assert account["OR"] == expected
@@ -167,7 +167,7 @@ def test_single_link_and_account_accept_the_same_singleton_filters(transition):
 
 @pytest.mark.parametrize("invalid", [True, None, "cause", 3, []])
 def test_invalid_directions_fail_at_the_public_boundary(transition, invalid):
-    for query in (actual.account, actual.directed_account, actual.sia):
+    for query in (actual.account, actual.sia):
         with pytest.raises(ValueError, match="direction"):
             query(transition, invalid)
     for query in (actual.nexus, actual.causal_nexus):
@@ -204,8 +204,8 @@ def test_duplicate_filters_are_removed_before_dispatch(transition, monkeypatch):
 
 
 def test_account_identity_on_construction_addition_and_decoding(transition):
-    causes = actual.directed_account(transition, Direction.CAUSE, mechanisms=[0])
-    effects = actual.directed_account(transition, Direction.EFFECT, mechanisms=[0])
+    causes = actual.account(transition, Direction.CAUSE, mechanisms=[0])
+    effects = actual.account(transition, Direction.EFFECT, mechanisms=[0])
     merged = causes + effects
     assert type(merged) is models.Account
     assert (effects + effects).get("OR") is effects[0]
