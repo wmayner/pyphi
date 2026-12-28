@@ -45,7 +45,6 @@ import functools
 import importlib
 import inspect
 import math
-import threading
 import types
 import typing
 import warnings
@@ -381,15 +380,13 @@ def _table(
 # ---- What is known about each class ----
 
 
-_importing = threading.RLock()
-
-
 def _class(name: str) -> Any:
     """Import a class, given its name in files."""
-    # Without the lock, a thread that imports a package and one that imports a module of
-    # the same package can wait for each other.
-    with _importing:
-        return getattr(importlib.import_module(_MODULES[name]), name)
+    module = _MODULES[name]
+    # A thread that imports a package and one that begins with a module of the same
+    # package can wait for each other. So this one begins with the package, too.
+    importlib.import_module(module.rpartition(".")[0] or module)
+    return getattr(importlib.import_module(module), name)
 
 
 def _declared_types(obj: Any, **names: Any) -> dict[str, Any]:
