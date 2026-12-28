@@ -45,6 +45,8 @@ These keep the result exact:
   to every other.
 - **Use several cores** (`get_iit_reference("parallelization")`), or a cluster
   (`get_iit_reference("campaigns")`). Ten times as many cores allow one or two more units.
+- **Call `analyze` several times at once** for several states or systems. The server runs up
+  to four analyses at the same time.
 
 Keep the default settings for partitions and relations. The other ones are slower, and other
 partitions define a different quantity.

@@ -17,16 +17,20 @@ from __future__ import annotations
 
 import atexit
 import difflib
+import functools
+from collections.abc import Callable
 from dataclasses import asdict
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 import numpy as np
 from mcp.server.fastmcp import FastMCP
 
 import pyphi
+from pyphi import _work
 from pyphi import examples
 from pyphi import serialize
 from pyphi.conf._helpers import PARALLEL_LEVELS
@@ -40,6 +44,7 @@ from . import _campaign
 from . import _guard
 from . import _inspect
 from . import _plot
+from . import _worker
 from . import content
 from ._state import DEFAULT_MAX_RESULTS
 from ._state import DEFAULT_MAX_SUBSTRATES
@@ -130,10 +135,27 @@ def _plot_directory() -> Path:
 mcp = FastMCP("pyphi", instructions=content.load("primer"))
 
 
+def _tool[F: Callable[..., Any]](fn: F) -> F:
+    """Register a tool that runs in a thread.
+
+    FastMCP would call the function on its event loop. The server could then not answer
+    any other request, or cancel this one, before the function returns.
+    """
+
+    @functools.wraps(fn)
+    async def call(**arguments: Any) -> Any:
+        return await anyio.to_thread.run_sync(
+            functools.partial(fn, **arguments), abandon_on_cancel=True
+        )
+
+    mcp.add_tool(call)
+    return fn
+
+
 # --- Substrates -----------------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def list_examples() -> dict[str, str]:
     """List the built-in example substrates, with a short description of each.
 
@@ -201,7 +223,7 @@ def _example_state(name: str, substrate: Any) -> dict[str, Any]:
     return out
 
 
-@mcp.tool()
+@_tool
 def load_example(name: str) -> dict[str, Any]:
     """Load a built-in example substrate and return its handle.
 
@@ -239,7 +261,7 @@ def load_example(name: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@_tool
 def build_substrate(
     tpm: list[Any],
     cm: list[Any] | None = None,
@@ -313,7 +335,7 @@ def build_substrate(
     return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
 
 
-@mcp.tool()
+@_tool
 def build_sparse_substrate(
     factors: list[Any],
     parents: list[list[UnitIndex]],
@@ -391,7 +413,7 @@ def build_sparse_substrate(
     return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
 
 
-@mcp.tool()
+@_tool
 def generate_substrate(
     unit_functions: str | list[str],
     weights: list[list[float]],
@@ -487,7 +509,7 @@ def generate_substrate(
     return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
 
 
-@mcp.tool()
+@_tool
 def describe_substrate(handle: str) -> dict[str, Any]:
     """Return the units, the connectivity matrix and the TPM of a substrate.
 
@@ -526,7 +548,93 @@ def describe_substrate(handle: str) -> dict[str, Any]:
 # --- Analysis & cost estimation -------------------------------------------
 
 
-@mcp.tool()
+def _run_analysis(
+    substrate: Any,
+    state: tuple[int, ...],
+    subset: tuple[int, ...] | None,
+    compute: str,
+    scope: Any,
+    congruent: bool,
+    confirm_large: bool,
+) -> Any:
+    """Analyze a system, or raise an error if that needs too much work.
+
+    ``confirm_large`` lifts the limits.
+    """
+    compute_arg = _compute_arg(compute)
+    budget = None
+    fallback_rows = None
+    check_composition: Callable[[], None] | None = None
+    if not confirm_large:
+        estimate = estimate_analysis(
+            substrate,
+            subset=subset,
+            compute=compute_arg,
+            scope=scope,
+            congruent=congruent,
+            limit=_GUARD_COUNT_BUDGET,
+        )
+        _refuse_if_large(
+            estimate, compute, substrate.size if subset is None else len(subset)
+        )
+        budget = _guard.runtime_budget(
+            estimate,
+            partition_limit=_SIA_PARTITION_LIMIT,
+            solver_limit=_SIA_DP_UNIT_LIMIT,
+        )
+        if estimate.system_solver == "dp":
+            fallback_rows = _SIA_PARTITION_LIMIT
+
+        def check_full_structure() -> None:
+            # Scope governs the requested output. The preceding state
+            # selection always compares full candidate structures.
+            if compute in ("full", "ces") and scope is None:
+                return  # Already priced, with the same unrestricted sweep.
+            full = estimate_analysis(
+                substrate, subset=subset, compute="ces", limit=_GUARD_COUNT_BUDGET
+            )
+            if scope is not None:
+                # The scoped sweep is independent of the full sweep.
+                full = replace(
+                    full,
+                    mechanism_partition_sweeps=(full.mechanism_partition_sweeps or 0)
+                    + (estimate.mechanism_partition_sweeps or 0),
+                    solver_distinction_units=(full.distinction_units or 0)
+                    + (estimate.distinction_units or 0),
+                )
+            try:
+                _refuse_if_large(full, "sia", full.n_units)
+            except ValueError as exc:
+                raise ValueError(
+                    f"A specified-state tie requires unrestricted Composition. {exc}"
+                ) from exc
+
+        check_composition = check_full_structure
+
+    try:
+        with (
+            _system_mip.fallback_limit(fallback_rows),
+            _work.using(budget),
+            _escalation.guard(check_composition),
+        ):
+            return pyphi.analyze(
+                substrate,
+                state,
+                subset=subset,
+                compute=compute_arg,
+                scope=scope,
+                congruent=congruent,
+            )
+    except _system_mip.FallbackLimitReached as exc:
+        raise ValueError(
+            "Dynamic programming fell back to enumerating system partitions. "
+            f"This exceeds the soft limit of {_SIA_PARTITION_LIMIT:,} "
+            "fallback rows. Pass confirm_large=true to allow the additional "
+            "work, which may take a long time and exhaust memory."
+        ) from exc
+
+
+@_tool
 def analyze(
     handle: str,
     state: list[StateValue],
@@ -652,78 +760,16 @@ def analyze(
         ref = _results.find(key)
         reused = ref is not None
         if ref is None:
-
-            def check_composition() -> None:
-                # Scope governs the requested output. The preceding state
-                # selection always compares full candidate structures.
-                if request.compute in (None, "ces") and resolved_scope is None:
-                    return  # Already priced, with the same unrestricted sweep.
-                full = estimate_analysis(
-                    substrate, subset=indices, compute="ces", limit=_GUARD_COUNT_BUDGET
-                )
-                if resolved_scope is not None:
-                    # The scoped sweep is independent of the full sweep.
-                    full = replace(
-                        full,
-                        mechanism_partition_sweeps=(full.mechanism_partition_sweeps or 0)
-                        + (estimate.mechanism_partition_sweeps or 0),
-                        solver_distinction_units=(full.distinction_units or 0)
-                        + (estimate.distinction_units or 0),
-                    )
-                try:
-                    _refuse_if_large(full, "sia", full.n_units)
-                except ValueError as exc:
-                    raise ValueError(
-                        f"A specified-state tie requires unrestricted Composition. {exc}"
-                    ) from exc
-
-            from pyphi import _work
-
-            budget = None
-            fallback_rows: int | None = None
-            if not confirm_large:
-                estimate = estimate_analysis(
-                    substrate,
-                    subset=indices,
-                    compute=compute_arg,
-                    scope=resolved_scope,
-                    congruent=congruent,
-                    limit=_GUARD_COUNT_BUDGET,
-                )
-                _refuse_if_large(
-                    estimate,
-                    compute,
-                    substrate.size if indices is None else len(indices),
-                )
-                budget = _guard.runtime_budget(
-                    estimate,
-                    partition_limit=_SIA_PARTITION_LIMIT,
-                    solver_limit=_SIA_DP_UNIT_LIMIT,
-                )
-                if estimate.system_solver == "dp":
-                    fallback_rows = _SIA_PARTITION_LIMIT
-
-            try:
-                with (
-                    _system_mip.fallback_limit(fallback_rows),
-                    _work.using(budget),
-                    _escalation.guard(None if confirm_large else check_composition),
-                ):
-                    result = pyphi.analyze(
-                        substrate,
-                        tuple(coerced_state),
-                        subset=indices,
-                        compute=compute_arg,
-                        scope=resolved_scope,
-                        congruent=congruent,
-                    )
-            except _system_mip.FallbackLimitReached as exc:
-                raise ValueError(
-                    "Dynamic programming fell back to enumerating system partitions. "
-                    f"This exceeds the soft limit of {_SIA_PARTITION_LIMIT:,} "
-                    "fallback rows. Pass confirm_large=true to allow the additional "
-                    "work, which may take a long time and exhaust memory."
-                ) from exc
+            result = _worker.run(
+                _run_analysis,
+                substrate,
+                tuple(coerced_state),
+                indices,
+                compute,
+                resolved_scope,
+                congruent,
+                confirm_large,
+            )
             summary = _result_summary(
                 result,
                 canonical_formalism or pyphi.config.formalism.iit.version,
@@ -760,7 +806,7 @@ def analyze(
     return out
 
 
-@mcp.tool()
+@_tool
 def estimate_cost(
     handle: str,
     subset: list[UnitIndex | str] | None = None,
@@ -832,7 +878,7 @@ def estimate_cost(
 # --- Inspection, explanation, and comparison ------------------------------
 
 
-@mcp.tool()
+@_tool
 def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
     """Read one part of a stored result, or list the parts that it has.
 
@@ -861,7 +907,7 @@ def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
     return _inspect.inspect_result(result_ref, path, max_chars=_INSPECT_MAX_CHARS)
 
 
-@mcp.tool()
+@_tool
 def explain(result_ref: str, path: str = "") -> dict[str, Any]:
     """Explain what determined the φ of a result, or of one part of it.
 
@@ -889,7 +935,7 @@ def explain(result_ref: str, path: str = "") -> dict[str, Any]:
     return _explain_payload(obj, path)
 
 
-@mcp.tool()
+@_tool
 def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
     """Compare two stored results and return what changes from the first to the second.
 
@@ -940,7 +986,7 @@ def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
 # --- Campaigns ------------------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def prepare_ces_campaign(
     handle: str,
     state: list[StateValue],
@@ -1007,7 +1053,7 @@ def prepare_ces_campaign(
     )
 
 
-@mcp.tool()
+@_tool
 def prepare_campaign(
     handles: list[str],
     directory: str,
@@ -1069,7 +1115,7 @@ def prepare_campaign(
     )
 
 
-@mcp.tool()
+@_tool
 def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     """Report which tasks of a campaign are done, failed or pending.
 
@@ -1092,7 +1138,7 @@ def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     return _campaign.run_campaign_status(directory=directory, sync=sync)
 
 
-@mcp.tool()
+@_tool
 def campaign_errors(directory: str) -> dict[str, Any]:
     """Return the traceback of each failed analysis in a campaign.
 
@@ -1111,7 +1157,7 @@ def campaign_errors(directory: str) -> dict[str, Any]:
     return _campaign.run_campaign_errors(directory=directory)
 
 
-@mcp.tool()
+@_tool
 def campaign_metrics(directory: str) -> dict[str, Any]:
     """Return the running time, estimated work and cache use of a campaign's tasks.
 
@@ -1134,7 +1180,7 @@ def campaign_metrics(directory: str) -> dict[str, Any]:
     return _campaign.run_campaign_metrics(directory=directory)
 
 
-@mcp.tool()
+@_tool
 def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
     """Combine the outputs of a campaign's tasks into one result.
 
@@ -1166,7 +1212,7 @@ def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
 # --- Parallelism & visualization ------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def configure_parallel(
     enable: bool | None = None,
     levels: list[str] | None = None,
@@ -1233,6 +1279,7 @@ def configure_parallel(
     return _parallel_state()
 
 
+# Matplotlib can't draw in several threads at a time.
 @mcp.tool()
 def plot(
     target: str,
@@ -1295,7 +1342,7 @@ def plot(
 # --- Registry management --------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def list_results() -> dict[str, Any]:
     """List the results and substrates that the server holds.
 
@@ -1332,7 +1379,7 @@ def list_results() -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@_tool
 def forget(refs: list[str] | None = None, all_results: bool = False) -> dict[str, Any]:
     """Drop stored results or substrates to free memory.
 

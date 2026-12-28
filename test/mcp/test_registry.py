@@ -1,5 +1,9 @@
 """The bounded registries behind the server's handles."""
 
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from pyphi.mcp import registry
@@ -171,6 +175,28 @@ def test_reset_empties_and_restarts_the_numbering():
     assert held.add("c", "call(c)") == "res1"
     with pytest.raises(UnknownHandle, match="Unknown result_ref 'res2'"):
         held.entry("res2")
+
+
+def test_several_threads_can_use_a_registry_at_the_same_time():
+    held = _registry(limit=2)
+    end = time.monotonic() + 0.5
+
+    def use(_):
+        while time.monotonic() < end:
+            for key in range(4):
+                if held.find(key) is None:
+                    held.add(key, f"call({key})", key)
+            held.items()
+            held.handles()
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with ThreadPoolExecutor(4) as threads:
+            list(threads.map(use, range(4)))
+    finally:
+        sys.setswitchinterval(interval)
+    assert len(held) == 2
 
 
 def test_limit_from_environment(monkeypatch):
