@@ -15,6 +15,7 @@ from scipy.special import expit
 from pyphi import numerics
 
 from .mechanisms import MECHANISMS
+from .mechanisms import look_up
 
 
 def selective(probs, **kwargs):
@@ -193,31 +194,28 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
         If a dict has an unknown key, or if a parameter is not one that its mechanism
         or the combination rule takes. The parameters of a callable that accepts any
         keyword are not checked.
-    KeyError
-        If the name of a mechanism or combination rule is unknown.
     ValueError
-        If ``input_weights`` does not have one weight for each input.
+        If there are no mechanisms, if the name of a mechanism or combination rule is
+        unknown, or if ``input_weights`` does not have one weight for each input.
     """
     # Imported here: the package imports this module.
     from . import _check_spec
     from . import _named_options
     from . import _reject_unknown
 
-    if isinstance(combination, str):
-        combine = MECHANISM_COMBINATIONS[combination]
-    else:
-        combine = combination
+    combine = look_up(combination, MECHANISM_COMBINATIONS, "combination rule")
     options = _named_options(combine, 1)
     if options is not None:
         _reject_unknown(combination_kwargs, options, "the combination's options")
     sub_specs = list(sub_specs)
+    if not sub_specs:
+        raise ValueError("a composite unit needs at least one mechanism")
     for k, spec in enumerate(sub_specs):
         _check_spec(spec, f"sub-spec {k}")
 
     resolved = []
     for spec in sub_specs:
-        mech = spec["mechanism"]
-        func = MECHANISMS[mech] if isinstance(mech, str) else mech
+        func = look_up(spec["mechanism"], MECHANISMS, "mechanism")
         inputs = spec.get("inputs")
         inputs = tuple(inputs) if inputs is not None else None
         resolved.append((func, inputs, dict(spec.get("params", {}))))

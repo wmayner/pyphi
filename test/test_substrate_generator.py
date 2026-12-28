@@ -131,6 +131,17 @@ def test_build_tpm_rejects_non_square_weights():
         build_tpm("or", np.array([[0, 1, 1], [1, 0, 1]]))
 
 
+def test_builders_take_nested_lists_of_finite_weights():
+    ring = [[0.0, 0.5], [2.0, 0.0]]
+    expected = build_tpm("sigmoid", np.array(ring))
+    assert np.array_equal(build_tpm("sigmoid", ring), expected)
+    assert build_substrate("sigmoid", ring) == build_substrate("sigmoid", np.array(ring))
+    for build in (build_tpm, build_substrate):
+        for weight in (np.nan, np.inf):
+            with pytest.raises(ValueError, match="finite"):
+                build("ising", [[0.0, weight], [1.0, 0.0]])
+
+
 def test_build_tpm_rejects_mismatched_unit_function_count():
     with pytest.raises(ValueError, match="match"):
         build_tpm(["or", "and", "or"], W2)  # 3 funcs for a 2-node weight matrix

@@ -339,6 +339,21 @@ def test_sor_gate_is_exactly_off_outside_its_patterns_whatever_the_floor():
     assert sor((0, 0)) == 0.0
 
 
+@pytest.mark.parametrize("patterns", [[(1,)], [(1, 0), (1, 0, 1)], [(1, -1)]])
+@pytest.mark.parametrize(
+    ("mechanism", "parameter"),
+    [
+        (M.sor_gate, "pattern_selection"),
+        (M.mismatch_pattern_detector, "pattern_selection"),
+        (M.gabor_gate, "preferred_states"),
+    ],
+)
+def test_patterns_give_one_state_for_each_input(mechanism, parameter, patterns):
+    """Any other pattern could never occur, so the unit would never respond."""
+    with pytest.raises(ValueError, match="0 or 1, for each of the 2 inputs"):
+        mechanism(0, _PAIR, (0, 0), inputs=(0, 1), **{parameter: patterns})
+
+
 def test_state_dependent_set_matches_the_mechanisms_that_read_their_own_state():
     """A mechanism is state-dependent exactly when flipping the unit's own
     state, with the unit absent from its inputs, can change its output."""
