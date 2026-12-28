@@ -349,6 +349,11 @@ def test_repertoires_are_shown_before_and_after_the_partition(named_sia):
         assert (panel.get_title(), panel.get_xlabel()) == title
         assert panel.get_ylabel() == y_title
         assert names(panel.xaxis) == ["00", "10", "20", "01", "11", "21"]
+        legend = panel.get_legend()
+        shown_names = [text.get_text() for text in legend.get_texts()]
+        assert shown_names == ["unpartitioned", "partitioned"]
+        colors = [key.get_facecolor() for key in legend.legend_handles]
+        assert colors == [bars[0].get_facecolor() for bars in panel.containers]
         for bars, shown in zip(panel.containers, (system, partitioned), strict=True):
             repertoire = shown.forward_repertoire(direction, (1, 2), (1, 2))
             np.testing.assert_allclose(heights(bars), np.ravel(repertoire, order="F"))

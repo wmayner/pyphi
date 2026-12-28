@@ -738,6 +738,8 @@ def test_analyze_summary_carries_mip_and_requirement_terms(basic_handle):
     out = srv.analyze(basic_handle, BASIC_STATE, formalism="IIT_4_0_2026")
     summary = out["summary"]
     assert summary["mip"]
+    assert summary["cause_phi"] == pytest.approx(BASIC_PHI_S)
+    assert summary["effect_phi"] == pytest.approx(2 * BASIC_PHI_S)
     assert summary["intrinsic_information"] == 0.0
     assert summary["requirement_binding"] == {
         "term": "differentiation",
