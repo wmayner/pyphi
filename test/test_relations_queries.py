@@ -50,11 +50,6 @@ def structures(request):
 # --- Base (iterating) implementations, exercised via ConcreteRelations ---
 
 
-def test_concrete_sum_phi_moment_first_moment_is_sum_phi(structures):
-    _, _, concrete, _ = structures
-    assert concrete.sum_phi_moment(1) == pytest.approx(concrete.sum_phi())
-
-
 def test_concrete_phi_mean_std_matches_manual(structures):
     _, _, concrete, _ = structures
     if concrete.num_relations() == 0:
@@ -149,7 +144,6 @@ def test_base_sample_not_implemented(structures):
 
 def test_null_relations_query_defaults():
     nr = relations.NullRelations()
-    assert nr.sum_phi_moment(2) == 0.0
     assert nr.degree_spectrum() == {}
     assert nr.num_relations_of_degree(2) == 0
     assert nr.sum_phi_of_degree(2) == 0.0
@@ -164,12 +158,6 @@ def test_null_relations_query_defaults():
 
 
 # --- Analytical closed forms: parity with concrete enumeration ---
-
-
-@pytest.mark.parametrize("k", [1, 2, 3])
-def test_analytical_moments_match_concrete(structures, k):
-    _, _, concrete, analytical = structures
-    assert analytical.sum_phi_moment(k) == pytest.approx(concrete.sum_phi_moment(k))
 
 
 def test_analytical_phi_mean_std_matches_concrete(structures):
@@ -388,7 +376,7 @@ def test_too_many_relations_are_not_listed():
     analytical = relations.AnalyticalRelations(distinctions)
     for list_all in (
         analytical.materialize,
-        relations.AnalyticalFoldRelations(distinctions, distinctions[:1]).materialize,
+        relations.AnalyticalFoldRelations(analytical, distinctions[:1]).materialize,
         lambda: relations.concrete_relations(distinctions),
     ):
         with pytest.raises(WorkLimitExceeded, match=r"relations \(limit 10,000,000\)"):
@@ -428,13 +416,6 @@ def test_degree_guard_parity(structures):
         )
 
 
-def test_sum_phi_moment_zero_raises(structures):
-    _, _, concrete, analytical = structures
-    for backend in (concrete, analytical):
-        with pytest.raises(ValueError):
-            backend.sum_phi_moment(0)
-
-
 def test_strongest_k_zero_yields_nothing(structures):
     _, _, concrete, analytical = structures
     for backend in (concrete, analytical):
@@ -446,21 +427,15 @@ def test_strongest_k_zero_yields_nothing(structures):
 
 @pytest.fixture(scope="module", params=[1, 2])
 def fold_structures(structures, request):
-    name, distinctions, concrete, _ = structures
+    name, distinctions, concrete, analytical = structures
     all_distinctions = list(distinctions)
     seeds = all_distinctions[: min(request.param, len(all_distinctions))]
     seed_set = set(seeds)
-    fold = relations.AnalyticalFoldRelations(distinctions, seeds)
+    fold = relations.AnalyticalFoldRelations(analytical, seeds)
     incident_concrete = relations.ConcreteRelations(
         r for r in concrete if not seed_set.isdisjoint(r)
     )
     return name, seeds, fold, incident_concrete
-
-
-def test_fold_moments_match_incident_concrete(fold_structures):
-    _, _, fold, incident = fold_structures
-    for k in (1, 2):
-        assert fold.sum_phi_moment(k) == pytest.approx(incident.sum_phi_moment(k))
 
 
 def test_fold_phi_mean_std_matches_incident_concrete(fold_structures):
@@ -501,11 +476,9 @@ def test_fold_binding_matrix_matches_incident_concrete(fold_structures):
     _, _, fold, incident = fold_structures
     fold_matrix = fold.binding_matrix()
     incident_matrix = incident.binding_matrix()
-    assert set(incident_matrix.index) <= set(fold_matrix.index)
-    aligned = incident_matrix.reindex(
-        index=fold_matrix.index, columns=fold_matrix.columns, fill_value=0.0
-    )
-    assert np.allclose(fold_matrix.to_numpy(), aligned.to_numpy(), atol=1e-10)
+    assert list(fold_matrix.index) == list(incident_matrix.index)
+    assert list(fold_matrix.columns) == list(incident_matrix.columns)
+    assert np.allclose(fold_matrix.to_numpy(), incident_matrix.to_numpy(), atol=1e-10)
 
 
 def test_fold_strongest_matches_incident_concrete(fold_structures):
@@ -709,17 +682,6 @@ def test_maximal_faces_match_brute_force(structures):
         assert float(face.phi) == pytest.approx(expected_phi[frozenset(face)])
 
 
-def test_maximal_relations_by_distinction(structures):
-    _, distinctions, concrete, analytical = structures
-    dlist = list(distinctions)
-    facets = set(analytical.maximal_relations())
-    membership = analytical.maximal_relations_by_distinction(dlist)
-    assert len(membership) == len(dlist)
-    for d, facets_of_d in zip(dlist, membership, strict=True):
-        assert set(facets_of_d) == {f for f in facets if d in f}
-    assert membership == concrete.maximal_relations_by_distinction(dlist)
-
-
 def test_fold_maximal_relations_match_incident_brute_force(fold_structures):
     _, _, fold, incident = fold_structures
     assert set(fold.maximal_relations()) == _brute_force_maximal_relations(incident)
@@ -734,7 +696,6 @@ def test_null_relations_maximal_queries_empty():
     null = relations.NullRelations()
     assert set(null.maximal_relations()) == set()
     assert null.maximal_faces() == frozenset()
-    assert null.maximal_relations_by_distinction([]) == ()
 
 
 @pytest.mark.parametrize(
@@ -789,14 +750,8 @@ def test_analytical_relations_equal_concrete_ones_and_satisfy_eq59(
         )
 
 
-def test_sum_phi_moment_and_sample_input_validation(structures):
-    _, _, concrete, analytical = structures
-    for bad_k in (0, -1, True, 1.5):
-        with pytest.raises(ValueError, match="positive integer"):
-            concrete.sum_phi_moment(bad_k)
-        with pytest.raises(ValueError, match="positive integer"):
-            analytical.sum_phi_moment(bad_k)
-    # Nothing can be estimated from a sample without draws.
+def test_sample_needs_at_least_one_draw(structures):
+    _, _, _, analytical = structures
     for bad_n in (0, -1, True, 2.5):
         with pytest.raises(ValueError, match="positive integer"):
             analytical.sample(bad_n, seed=0)
@@ -812,10 +767,8 @@ def test_sample_is_exact_if_no_two_distinctions_are_related():
     assert sample.sum_phi() == (0.75, 0)
 
 
-def test_analytical_higher_moments_and_weak_fold_exact_parity():
-    """Verify multinomial moment folding (k=1..4) and direct incident-only
-    AnalyticalFoldRelations.strongest/materialize on a multi-density structure
-    whose weak seed sits below stronger non-seed relations."""
+def test_relations_of_the_weakest_distinction():
+    """Its Φ-fold lists only its own relations, although others are stronger."""
     import random
 
     from pyphi.models.distinctions import ResolvedDistinctions
@@ -829,11 +782,8 @@ def test_analytical_higher_moments_and_weak_fold_exact_parity():
     rd = ResolvedDistinctions(ds)
     ar = relations.AnalyticalRelations(rd)
     cr = ar.materialize()
-    for k in (1, 2, 3, 4):
-        assert ar.sum_phi_moment(k) == pytest.approx(cr.sum_phi_moment(k), rel=1e-11)
-
     weak = [min(ds, key=lambda d: d.phi / len(d.purview_union))]
-    fold = relations.AnalyticalFoldRelations(rd, weak)
+    fold = relations.AnalyticalFoldRelations(ar, weak)
     incident = relations.ConcreteRelations(r for r in cr if weak[0] in r)
     assert fold.materialize() == incident
     assert fold.materialize(max_degree=0) == relations.ConcreteRelations()

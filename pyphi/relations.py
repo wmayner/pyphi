@@ -575,13 +575,13 @@ def _cluster_histogram(raw: Mapping[float, int]) -> dict[float, int]:
 
 
 def _scale_by_count(value: float, count: int) -> float:
-    """Return ``value × count`` for an integer ``count`` of any size,
-    saturating to ``±inf`` beyond float64 range."""
+    """Return ``value × count`` for an integer ``count`` of any size.
+
+    It is ``inf`` if the product is too large for a float.
+    """
     if not math.isfinite(value):
         return value
-    total = combinatorics.ScaledSum()
-    total.add([value], coefficients=[count])
-    return combinatorics.scaled_to_float(*total.result())
+    return combinatorics.to_float(combinatorics.to_integer(value) * count)
 
 
 def _maximal_sets(sets):
@@ -698,12 +698,6 @@ class Relations(Displayable, ToPandasMixin, Serializable):
       :meth:`materialize`.
     """
 
-    def __init__(self, *args, **kwargs):
-        self._num_relations_cached = None
-        self._sum_phi_cached = None
-        self._sum_phi_scaled_cached = None
-        self._apportioned_sum_phi_cached = None
-
     def _to_pandas(self):
         rows = [
             r._pandas_record()
@@ -719,9 +713,15 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         information. A sum too large for a float is returned as ``inf``; use
         :meth:`log2_sum_phi` for such structures.
         """
-        if self._sum_phi_cached is None:
-            self._sum_phi_cached = self._sum_phi()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
-        return self._sum_phi_cached
+        return combinatorics.to_float(self._exact_sum)
+
+    @cached_property
+    def _exact_sum(self) -> int:
+        """Σφ_r before rounding, as an integer (:func:`.combinatorics.to_integer`)."""
+        return sum(
+            number * combinatorics.to_integer(phi)
+            for phi, number in self._raw_phi_histogram.items()
+        )
 
     def sum_phi_scaled(self) -> tuple[float, int]:
         """Return Σφ_r as a mantissa and a base-2 exponent.
@@ -742,9 +742,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         ``math.ldexp(mantissa, exponent)`` equals :meth:`sum_phi` whenever that is
         finite.
         """
-        if self._sum_phi_scaled_cached is None:
-            self._sum_phi_scaled_cached = self._sum_phi_moment_scaled(1)
-        return self._sum_phi_scaled_cached
+        return combinatorics.to_scaled(self._exact_sum)
 
     def log2_sum_phi(self) -> float:
         """Return log₂ Σφ_r, or ``-inf`` when there are no relations.
@@ -753,55 +751,19 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         large sums precisely, use :meth:`sum_phi_scaled`: the logarithm of a large sum
         has fewer correct digits than the sum itself.
         """
-        return combinatorics.scaled_log2(*self.sum_phi_scaled())
+        total = self.sum_phi()
+        if 0 < total < math.inf:
+            return math.log2(total)
+        mantissa, exponent = self.sum_phi_scaled()
+        return exponent + math.log2(mantissa) if mantissa else -math.inf
 
-    def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
-        """Return the sum of φ_r to the power ``k``, as a mantissa and an exponent."""
-        total = combinatorics.ScaledSum()
-        total.add([float(relation.phi) ** k for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
-        return total.result()
-
-    def apportioned_sum_phi(self):
-        """Return the sum over all relations of φ_r divided by the relation's degree.
-
-        The degree of a relation is its number of distinctions. If the φ_r of each
-        relation is divided equally among its distinctions, this is the sum of one
-        share from each relation.
-        """
-        if self._apportioned_sum_phi_cached is None:
-            self._apportioned_sum_phi_cached = self._apportioned_sum_phi()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
-        return self._apportioned_sum_phi_cached
-
-    def num_relations(self):
+    def num_relations(self) -> int:
         """Return the number of relations, including self-relations."""
-        if self._num_relations_cached is None:
-            self._num_relations_cached = self._num_relations()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
-        return self._num_relations_cached
+        return self._number
 
-    def sum_phi_moment(self, k: int = 2) -> float:
-        """Return the sum of φ_r raised to a power, over all relations.
-
-        Self-relations are included.
-
-        Parameters
-        ----------
-        k : int, optional
-            The power. The default is the sum of squares.
-
-        Raises
-        ------
-        ValueError
-            If ``k`` is not a positive integer.
-
-        Notes
-        -----
-        For :class:`AnalyticalRelations`, the cost grows as the ``k``-th power of the
-        number of units that the distinctions specify, counting a unit once for each of
-        its states.
-        """
-        if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
-            raise ValueError(f"moment order must be a positive integer: {k}")
-        return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(int(k)))
+    @cached_property
+    def _number(self) -> int:
+        return len(self)  # pyright: ignore[reportArgumentType]  # a set in subclasses
 
     def phi_mean_std(self) -> tuple[float, float]:
         """Return the mean and the standard deviation of φ_r over all relations.
@@ -820,7 +782,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         ValueError
             If there are no relations.
         """
-        histogram = self._raw_phi_histogram()
+        histogram = self._raw_phi_histogram
         number = histogram.total()
         if not number:
             raise ValueError("no relations to summarize")
@@ -843,7 +805,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             The number of distinctions in each relation. Degree 1 counts the
             self-relations.
         """
-        return sum(1 for relation in self if len(relation) == degree)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
+        return self.degree_spectrum().get(degree, (0, 0.0))[0]
 
     def sum_phi_of_degree(self, degree: int) -> float:
         """Return Σφ_r over the relations among exactly ``degree`` distinctions.
@@ -854,11 +816,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             The number of distinctions in each relation. Degree 1 is the
             self-relations.
         """
-        return math.fsum(
-            float(relation.phi)
-            for relation in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
-            if len(relation) == degree
-        )
+        return self.degree_spectrum().get(degree, (0, 0.0))[1]
 
     def degree_spectrum(self) -> dict[int, tuple[int, float]]:
         """Return the number of relations and their Σφ_r for each degree.
@@ -935,7 +893,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """Return each distinction's share of Σφ_r as an integer, and a divisor.
 
         ``keys`` are the mechanisms of the distinctions. The φ_r of each relation is
-        divided equally among its distinctions. ``combinatorics._rounded_total`` turns an
+        divided equally among its distinctions. ``combinatorics.to_float`` turns an
         integer and the divisor into a float.
         """
         raise NotImplementedError
@@ -947,14 +905,13 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """
         totals, divisor = self._share_totals(keys)
         return {
-            key: combinatorics._rounded_total(value, divisor)
-            for key, value in totals.items()
+            key: combinatorics.to_float(value, divisor) for key, value in totals.items()
         }
 
     def _sum_shares(self, keys):
         """Return the sum of the shares of some distinctions, rounded once."""
         totals, divisor = self._share_totals(keys)
-        return combinatorics._rounded_total(sum(totals.values()), divisor)
+        return combinatorics.to_float(sum(totals.values()), divisor)
 
     def max_phi(self) -> float:
         """Return the largest φ_r of any relation, or ``0.0`` if there are none."""
@@ -974,8 +931,9 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             are counted together; the key is the smallest of them, rounded to that
             precision. The counts add up to :meth:`num_relations`.
         """
-        return _cluster_histogram(self._raw_phi_histogram())
+        return _cluster_histogram(self._raw_phi_histogram)
 
+    @cached_property
     def _raw_phi_histogram(self) -> Counter[float]:
         """Return ``{φ_r: count}`` keyed by the exact float values of φ_r."""
         return Counter(
@@ -1132,29 +1090,6 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         distinctions, atoms = self._facet_context()
         return maximal_faces(distinctions, atoms=atoms)
 
-    def maximal_relations_by_distinction(self, distinctions) -> tuple:
-        """Return, for each distinction, the maximal relations that contain it.
-
-        Parameters
-        ----------
-        distinctions : Iterable[Distinction]
-            The distinctions to report on.
-
-        Returns
-        -------
-        tuple[tuple[Relation, ...], ...]
-            One tuple for each of ``distinctions``, in the same order. It is empty for
-            a distinction that is related to no other.
-        """
-        facets = sorted(
-            self.maximal_relations(),
-            key=lambda r: tuple(sorted(tuple(d.mechanism) for d in r)),
-        )
-        return tuple(
-            tuple(facet for facet in facets if distinction in facet)
-            for distinction in distinctions
-        )
-
     def sample(self, n: int, *, seed: int) -> RelationSample:
         """Return a random sample of relations, if this form of the relations allows it.
 
@@ -1205,20 +1140,8 @@ class NullRelations(Relations):
     IIT 3.0 does not define relations.
     """
 
-    def __init__(self, *args, **kwargs):
-        super().__init__()
-
     def __iter__(self):
         return iter(())
-
-    def _sum_phi(self):
-        return 0
-
-    def _apportioned_sum_phi(self):
-        return 0
-
-    def _num_relations(self):
-        return 0
 
     def _share_totals(self, keys):
         return dict.fromkeys(keys, 0), 1
@@ -1272,11 +1195,6 @@ class ConcreteRelations(frozenset, Relations):
         )
         return (Section(label=f"{label}, strongest first", body=(table,)),)
 
-    # ``math.fsum`` returns the exact sum rounded once, so the totals do not
-    # depend on the iteration order of the set.
-    def _sum_phi(self):
-        return math.fsum(float(relation.phi) for relation in self)
-
     def _degree_denominator(self):
         return math.lcm(*{len(r) for r in self})
 
@@ -1292,13 +1210,8 @@ class ConcreteRelations(frozenset, Relations):
             phi = float(relation.phi)
             units = weights.get(phi)
             if units is None:
-                units = weights[phi] = combinatorics._density_units(phi)
+                units = weights[phi] = combinatorics.to_integer(phi)
             yield relation, units * (divisor // len(relation))
-
-    def _apportioned_sum_phi(self):
-        divisor = self._degree_denominator()
-        total = sum(value for _, value in self._apportioned_terms(divisor))
-        return combinatorics._rounded_total(total, divisor)
 
     def _share_totals(self, keys):
         totals = dict.fromkeys(keys, 0)
@@ -1309,9 +1222,6 @@ class ConcreteRelations(frozenset, Relations):
                 if key in totals:
                     totals[key] += value
         return totals, divisor
-
-    def _num_relations(self):
-        return len(self)
 
     @property
     def self_relations(self) -> tuple:
@@ -1668,7 +1578,6 @@ class AnalyticalRelations(Relations):
 
     def __init__(self, distinctions):
         self.distinctions = distinctions
-        super().__init__()
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):
@@ -1703,19 +1612,6 @@ class AnalyticalRelations(Relations):
         """
         return tuple(_self_relations(self.distinctions))
 
-    @cached_property
-    def _atom_index(self):
-        """Map each unit in a specified state to the distinctions that specify it in
-        their cause or effect purview, ordered by mechanism.
-
-        The sums below are computed from this map and each distinction's φ_d per
-        purview unit (Albantakis et al. 2023, S3 Text).
-        """
-        return {
-            atom: sorted(group, key=lambda d: tuple(d.mechanism))
-            for atom, group in _atom_groups(self.distinctions).items()
-        }
-
     @staticmethod
     def _density(distinction) -> float:
         """φ_d divided by the number of units in the union of the distinction's cause and
@@ -1723,18 +1619,51 @@ class AnalyticalRelations(Relations):
         """
         return float(distinction.phi) / len(distinction.purview_union)
 
-    def _group_values(self, group, power: int = 1) -> tuple[list, list | None]:
-        """Return the ``power``-th powers of the densities of ``group`` and
-        the flags marking its seed distinctions (None when the sums run
-        over all relations)."""
-        group = tuple(group)
-        values = [self._density(distinction) ** power for distinction in group]
+    @cached_property
+    def _densities(self) -> dict[Any, dict[tuple[int, ...], int]]:
+        """Map each unit in a specified state to the density of every distinction that
+        specifies it in its cause or effect purview.
+
+        The densities are integers (:func:`.combinatorics.to_integer`), by mechanism. The
+        sums below are computed from them (Albantakis et al. 2023, S3 Text).
+        """
+        densities = defaultdict(dict)
+        for distinction in self.distinctions:
+            density = combinatorics.to_integer(self._density(distinction))
+            for atom in distinction.purview_union:
+                densities[atom][tuple(distinction.mechanism)] = density
+        return dict(densities)
+
+    def _without_seeds(self, densities: dict[tuple[int, ...], int]) -> list[int]:
+        """Return the densities of the distinctions that are not in the Φ-fold.
+
+        Relations among only these are not part of it. If this isn't a Φ-fold, there are
+        none.
+        """
         if self._seed_mechanisms is None:
-            return values, None
-        return values, [
-            tuple(distinction.mechanism) in self._seed_mechanisms
-            for distinction in group
-        ]
+            return []
+        return [q for m, q in densities.items() if m not in self._seed_mechanisms]
+
+    def _sum_of_minima(self, densities: dict[tuple[int, ...], int]) -> int:
+        """Sum the lowest density in each set of two or more of these distinctions."""
+        total = combinatorics.sum_of_minima(densities.values())
+        return total - combinatorics.sum_of_minima(self._without_seeds(densities))
+
+    @cached_property
+    def _exact_sum(self) -> int:
+        alone = sum(combinatorics.to_integer(r.phi) for r in self.self_relations)
+        return alone + sum(map(self._sum_of_minima, self._densities.values()))
+
+    @cached_property
+    def _exact_sums_by_degree(self) -> Counter[int]:
+        """Σφ_r for each degree, before rounding."""
+        alone = sum(combinatorics.to_integer(r.phi) for r in self.self_relations)
+        sums = Counter({1: alone})
+        by_size = combinatorics.sums_of_minima_by_size
+        for densities in self._densities.values():
+            sums.update(by_size(densities.values()))
+            sums.subtract(by_size(self._without_seeds(densities)))
+        return sums
 
     def _seeds_first(self) -> tuple[list, int]:
         """Return the distinctions with the seeds first, and the number of seeds.
@@ -1783,7 +1712,10 @@ class AnalyticalRelations(Relations):
             raise ValueError(f"n must be a positive integer; got {n!r}")
         draws = int(n)
         rng = random.Random(seed)
-        index = self._atom_index
+        index = {
+            atom: sorted(group, key=lambda d: tuple(d.mechanism))
+            for atom, group in _atom_groups(self.distinctions).items()
+        }
         atoms = sorted(index)
         weights = [2 ** len(index[a]) - len(index[a]) - 1 for a in atoms]
         cumulative = list(itertools.accumulate(weights))
@@ -1815,24 +1747,6 @@ class AnalyticalRelations(Relations):
             ),
         )
 
-    def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
-        # φ_r is the smallest density of the distinctions times the number of units in
-        # the overlap. Its k-th power is therefore a sum over all k-tuples of these
-        # units. Tuples that differ only in their order contribute the same.
-        groups = {unit: set(group) for unit, group in self._atom_index.items()}
-        total = combinatorics.ScaledSum()
-        for units in itertools.combinations_with_replacement(groups, k):
-            group = set.intersection(*(groups[unit] for unit in units))
-            if len(group) >= 2:
-                repeats = map(math.factorial, Counter(units).values())
-                combinatorics.accumulate_minimum_among_subsets(
-                    total,
-                    *self._group_values(group, power=k),
-                    multiplicity=math.factorial(k) // math.prod(repeats),
-                )
-        total.add([float(relation.phi) ** k for relation in self.self_relations])
-        return total.result()
-
     @cached_property
     def _counts_by_degree(self) -> dict[int, int]:
         """Map each degree that a relation has to the number of relations."""
@@ -1844,37 +1758,6 @@ class AnalyticalRelations(Relations):
             counts = {1: len(self.self_relations), **counts}
         return counts
 
-    def num_relations_of_degree(self, degree: int) -> int:
-        """Return the number of relations among exactly ``degree`` distinctions.
-
-        Parameters
-        ----------
-        degree : int
-            The number of distinctions in each relation. Degree 1 counts the
-            self-relations.
-        """
-        return self._counts_by_degree.get(degree, 0)
-
-    def sum_phi_of_degree(self, degree: int) -> float:
-        """Return Σφ_r over the relations among exactly ``degree`` distinctions.
-
-        Parameters
-        ----------
-        degree : int
-            The number of distinctions in each relation. Degree 1 is the
-            self-relations.
-        """
-        total = combinatorics.ScaledSum()
-        if degree == 1:
-            total.add([float(r.phi) for r in self.self_relations])
-        elif degree > 1:
-            for group in self._atom_index.values():
-                values, seeds = self._group_values(group)
-                combinatorics.accumulate_minimum_of_size_among_subsets(
-                    total, values, degree, seeds
-                )
-        return combinatorics.scaled_to_float(*total.result())
-
     def degree_spectrum(self) -> dict[int, tuple[int, float]]:
         """Return the number of relations and their Σφ_r for each degree.
 
@@ -1885,32 +1768,10 @@ class AnalyticalRelations(Relations):
         dict[int, tuple[int, float]]
             ``{degree: (count, Σφ_r)}``. Degrees with no relations are left out.
         """
-        counts = self._counts_by_degree
-        if not counts:
-            return {}
-        spectrum: dict[int, tuple[int, float]] = {}
-        if 1 in counts:
-            total_1 = combinatorics.ScaledSum()
-            total_1.add([float(r.phi) for r in self.self_relations])
-            spectrum[1] = (
-                counts[1],
-                combinatorics.scaled_to_float(*total_1.result()),
-            )
-        top_degree = max(counts)
-        if top_degree >= 2:
-            totals = [combinatorics.ScaledSum() for _ in range(top_degree + 1)]
-            for group in self._atom_index.values():
-                values, seeds = self._group_values(group)
-                combinatorics.accumulate_minimum_by_size_among_subsets(
-                    totals, values, seeds
-                )
-            for degree, count in counts.items():
-                if degree >= 2:
-                    spectrum[degree] = (
-                        count,
-                        combinatorics.scaled_to_float(*totals[degree].result()),
-                    )
-        return spectrum
+        return {
+            degree: (number, combinatorics.to_float(self._exact_sums_by_degree[degree]))
+            for degree, number in self._counts_by_degree.items()
+        }
 
     def _to_pandas(self) -> pd.DataFrame:
         """Return a table with the number of relations and Σφ_r for each degree.
@@ -1950,7 +1811,7 @@ class AnalyticalRelations(Relations):
         if not keys:
             return ()
         totals, divisor = self._distinction_totals(keys, apportioned=False)
-        return tuple(combinatorics._rounded_total(totals[key], divisor) for key in keys)
+        return tuple(combinatorics.to_float(totals[key], divisor) for key in keys)
 
     def _share_totals(self, keys):
         # Every relation containing a seed is incident, even in a fold.
@@ -1971,9 +1832,13 @@ class AnalyticalRelations(Relations):
             if self._seed_mechanisms is None or key in self._seed_mechanisms:
                 # A self-relation uses the intersection of the two purviews.
                 phi = self._density(d) * len(d.purview_intersection)
-                totals[key] = combinatorics._density_units(phi)
+                totals[key] = combinatorics.to_integer(phi)
 
-        groups = [(self._atom_index[a], count) for a, count in requested.items()]
+        groups = [
+            (self._densities[atom], count)
+            for atom, count in requested.items()
+            if atom in self._densities
+        ]
         denominator = None
         if apportioned:
             denominator = combinatorics._share_denominator(
@@ -1984,16 +1849,16 @@ class AnalyticalRelations(Relations):
         for group, count in groups:
             if len(group) < 2:
                 continue
-            values = [self._density(d) for d in group]
+            mechanisms = list(group)
             marked = None
             if not apportioned and self._seed_mechanisms is not None:
-                marked = [tuple(d.mechanism) in self._seed_mechanisms for d in group]
+                marked = [m in self._seed_mechanisms for m in mechanisms]
             contributions = combinatorics._subset_totals(
-                values, marked, denominator=denominator
+                list(group.values()), marked, denominator=denominator
             )
             pending = count
             for i, contribution in contributions:
-                key = tuple(group[i].mechanism)
+                key = mechanisms[i]
                 if key in totals:
                     totals[key] += contribution
                     pending -= 1
@@ -2093,33 +1958,19 @@ class AnalyticalRelations(Relations):
             A symmetric table. Rows and columns are units with their specified states,
             limited to those that two or more distinctions specify.
         """
-        index = self._atom_index
-        atoms = sorted(a for a in index if len(index[a]) >= 2)
-        m = len(atoms)
-        arr = np.zeros((m, m), dtype=np.float64)
-        atom_sets = [set(index[a]) for a in atoms]
-        for i in range(m):
-            gi = index[atoms[i]]
-            total = combinatorics.ScaledSum()
-            combinatorics.accumulate_minimum_among_subsets(
-                total, *self._group_values(gi)
-            )
-            arr[i, i] = combinatorics.scaled_to_float(*total.result())
-            si = atom_sets[i]
-            for j in range(i + 1, m):
-                group = [d for d in index[atoms[j]] if d in si]
-                if len(group) >= 2:
-                    total = combinatorics.ScaledSum()
-                    combinatorics.accumulate_minimum_among_subsets(
-                        total, *self._group_values(group)
-                    )
-                    val = combinatorics.scaled_to_float(*total.result())
-                    arr[i, j] = val
-                    arr[j, i] = val
+        specified = {a: d for a, d in self._densities.items() if len(d) > 1}
+        atoms = sorted(specified)
+        arr = np.zeros((len(atoms), len(atoms)))
+        for i, a in enumerate(atoms):
+            for j, b in enumerate(atoms[: i + 1]):
+                both = specified[a].keys() & specified[b].keys()
+                total = self._sum_of_minima({m: specified[a][m] for m in both})
+                arr[i, j] = arr[j, i] = combinatorics.to_float(total)
         import pandas as pd
 
         return pd.DataFrame(arr, index=pd.Index(atoms), columns=pd.Index(atoms))
 
+    @cached_property
     def _raw_phi_histogram(self) -> Counter[float]:
         histogram = Counter(float(relation.phi) for relation in self.self_relations)
         # The distinction with the smallest φ_d per purview unit determines φ_r.
@@ -2133,21 +1984,8 @@ class AnalyticalRelations(Relations):
                     histogram[size * density] += number
         return histogram
 
-    def _sum_phi(self):
-        return combinatorics.scaled_to_float(*self.sum_phi_scaled())
-
-    def _apportioned_sum_phi(self):
-        total = combinatorics.ScaledSum()
-        # Apportioned sum (Σ φ_r / |r|) excluding self-relations
-        for group in self._atom_index.values():
-            combinatorics.accumulate_minimum_over_size_among_subsets(
-                total, *self._group_values(group)
-            )
-        # Self-relations have |r| = 1, so they enter at full phi
-        total.add([float(relation.phi) for relation in self.self_relations])
-        return combinatorics.scaled_to_float(*total.result())
-
-    def _num_relations(self):
+    @cached_property
+    def _number(self) -> int:
         distinctions, num_seeds = self._seeds_first()
         return len(self.self_relations) + combinatorics.num_intersecting_combinations(
             (d.purview_union for d in distinctions), required_prefix=num_seeds
@@ -2187,29 +2025,25 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     :meth:`strongest` and :meth:`materialize` give individual relations;
     :meth:`sample` and :meth:`save` are not available.
 
-    :meth:`sum_phi_by_distinction` and :meth:`binding_matrix` have an entry for every
-    distinction and every unit of the structure. For a distinction outside the Φ-fold,
-    the sum is over the relations that it shares with the Φ-fold. An entry of the matrix
-    is zero if no relation of the Φ-fold contains its units.
+    :meth:`sum_phi_by_distinction` has a value for every distinction of the structure.
+    For one outside the Φ-fold, it is the sum over the relations that it shares with the
+    Φ-fold.
 
     Parameters
     ----------
-    parent_distinctions : Distinctions
-        All the distinctions of the cause-effect structure.
+    relations : AnalyticalRelations
+        All the relations of the cause-effect structure.
     seeds : Iterable[Distinction]
         The distinctions of the Φ-fold.
 
     Notes
     -----
-    Sums of φ_r are computed as in :class:`AnalyticalRelations`, counting for each
-    unit only the sets of distinctions that contain a seed. If a unit is specified
-    by distinctions with values v₁ ≤ v₂ ≤ … of φ_d per purview unit, and s of the
-    ``a`` distinctions after the i-th are seeds, then v_i is counted ``2**a − 1``
-    times when the i-th distinction is a seed and ``2**(a − s) · (2**s − 1)`` times
-    otherwise.
+    A sum is computed as in :class:`AnalyticalRelations`, minus the same sum over the
+    distinctions outside the Φ-fold, whose relations with each other are not part of it.
+    Both are exact, so the difference is as well, however small it is.
 
-    Two instances are equal when both their parent distinctions and their seeds
-    are equal.
+    Two instances are equal when the distinctions of their structures and those of the
+    Φ-folds are equal.
     """
 
     def save(self, target, **kwargs):
@@ -2226,11 +2060,14 @@ class AnalyticalFoldRelations(AnalyticalRelations):
             "CauseEffectStructure (or its AnalyticalRelations) instead"
         )
 
-    def __init__(self, parent_distinctions, seeds):
-        super().__init__(parent_distinctions)
+    def __init__(self, relations, seeds):
+        super().__init__(relations.distinctions)
+        # The Φ-fold of some distinctions in a Φ-fold is the one in the whole structure.
+        while isinstance(relations, AnalyticalFoldRelations):
+            relations = relations._relations
+        self._relations: AnalyticalRelations = relations
         self._seeds = tuple(sorted(seeds, key=_concept_sort_key))
         self._seed_mechanisms = frozenset(tuple(d.mechanism) for d in self._seeds)
-        self._share_weighted_cached = None
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):
@@ -2246,31 +2083,23 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         return tuple(_self_relations(self._seeds))
 
     def _facet_context(self) -> tuple[Iterable, frozenset | None]:
-        """Return the parent distinctions and the units that the seeds specify.
+        """Return the parent distinctions and the units that the seeds specify."""
+        return (self.distinctions, frozenset(self._densities))
 
-        Every relation that contains a seed has one of those units in its purview.
-        """
+    @cached_property
+    def _densities(self) -> dict[Any, dict[tuple[int, ...], int]]:
+        # Every relation with a seed has one of the seed's units in its purview.
         atoms = frozenset().union(*(seed.purview_union for seed in self._seeds))
-        return (self.distinctions, atoms)
+        densities = self._relations._densities
+        return {atom: densities[atom] for atom in atoms}
 
-    def share_weighted_sum_phi(self):
-        """Return the Φ-fold's share of Σφ_r.
-
-        The φ_r of each relation is divided equally among its distinctions, and this is
-        the sum of the shares of the Φ-fold's distinctions. Together with their φ_d, it
-        is the Φ-fold's contribution to Φ
-        (:attr:`~pyphi.models.ces.PhiFold.big_phi_contribution`).
-        """
-        if self._share_weighted_cached is None:
-            self._share_weighted_cached = self._sum_shares(self._seed_mechanisms)
-        return self._share_weighted_cached
-
+    @cached_property
     def _raw_phi_histogram(self) -> Counter[float]:
         # All relations of the structure, without those that contain no seed.
         distinctions, num_seeds = self._seeds_first()
-        histogram = AnalyticalRelations(distinctions)._raw_phi_histogram()
         others = AnalyticalRelations(distinctions[num_seeds:])
-        histogram.subtract(others._raw_phi_histogram())
+        histogram = Counter(self._relations._raw_phi_histogram)
+        histogram.subtract(others._raw_phi_histogram)
         return histogram
 
     def sample(self, n: int, *, seed: int) -> RelationSample:

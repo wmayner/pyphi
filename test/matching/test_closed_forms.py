@@ -388,11 +388,9 @@ def test_union_relation_sum_matches_enumeration(n_structures):
             for subset in _subsets(n_distinctions)
             if _common(masks, subset)
         )
-        total = combinatorics.ScaledSum()
-        _overlap.accumulate_union_relation_sum(
-            total, densities, masks, 2**n_structures - 1
+        result = combinatorics.to_float(
+            _overlap.union_relation_sum(densities, masks, 2**n_structures - 1)
         )
-        result = combinatorics.scaled_to_float(*total.result())
         assert result == pytest.approx(expected, rel=1e-14, abs=1e-15)
 
 

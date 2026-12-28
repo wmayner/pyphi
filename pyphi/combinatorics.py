@@ -6,9 +6,9 @@ listing the relations (:mod:`pyphi.relations`). The numbers of partitions help t
 predict how long an analysis will take.
 
 The number of subsets grows as a power of two, and soon becomes too large for a float.
-The sums are therefore computed with exact integers and rounded only once, at the end
-(:class:`ScaledSum`). A sum that is itself too large for a float is given as a
-*mantissa* ``m`` and an *exponent* ``e``, which stand for ``m × 2**e``, or as ``inf``.
+The sums are therefore computed with exact integers (:func:`to_integer`) and rounded only
+once, at the end. A sum that is itself too large for a float is given as a *mantissa*
+``m`` and an *exponent* ``e``, which stand for ``m × 2**e``, or as ``inf``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import math
 import operator
 import sys
 from collections import Counter
-from collections import defaultdict
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -175,263 +174,58 @@ def num_subsets_larger_than_one_element(n: int) -> int:
     return (1 << n) - n - 1
 
 
-#: Width of the first pass before checking whether tails can affect rounding.
-_SCALED_SUM_GUARD_BITS = 256
+# Every finite float is an integer multiple of 2**-1074, the smallest positive float.
+_BINARY_SCALE = sys.float_info.mant_dig - sys.float_info.min_exp
 
 
-def _round_scaled(total: int, low: int) -> tuple[float, int]:
-    """Return ``total × 2**low`` as a mantissa and an exponent, rounded once."""
-    if total == 0:
-        return 0.0, 0
-    magnitude = abs(total)
-    excess = max(magnitude.bit_length() - 64, 0)
-    if excess:
-        sticky = (magnitude & ((1 << excess) - 1)) != 0
-        magnitude = (magnitude >> excess) | sticky
-    mantissa, exponent = math.frexp(float(magnitude))
-    return (mantissa if total > 0 else -mantissa), exponent + excess + low
+def to_integer(value: float) -> int:
+    """Return a float as an integer multiple of 2⁻¹⁰⁷⁴, without rounding.
 
-
-def _round_sparse(terms: Iterable[tuple[int, int]]) -> tuple[float, int]:
-    """Return a sum of integers times powers of two, rounded once.
-
-    Exponents that are far apart do not need a long integer, because the sum is computed
-    in separate blocks of 128 bits.
-    """
-    width = 128
-    half = 1 << (width - 1)
-    blocks: dict[int, int] = defaultdict(int)
-    for significand, exponent in terms:
-        if significand:
-            index, offset = divmod(exponent, width)
-            blocks[index] += significand << offset
-
-    # Balanced digits in [-half, half) let either sign carry across a
-    # block boundary without sign-extending through a long empty gap.
-    digits = {}
-    for start in sorted(blocks):
-        index = start
-        value = blocks[index]
-        while value:
-            carry = (value + half) >> width
-            digit = value - (carry << width)
-            if digit:
-                digits[index] = digit
-            index += 1
-            if index in blocks:
-                blocks[index] += carry
-                break
-            value = carry
-    if not digits:
-        return 0.0, 0
-
-    # Each nonzero digit dominates all lower ones combined. The leading
-    # two blocks therefore retain at least 128 significant bits. The tail
-    # is smaller than one low block unit, so only its sign can decide
-    # which side of a 53-bit rounding midpoint the sum lies on.
-    top = max(digits)
-    head = (digits.pop(top) << width) + digits.pop(top - 1, 0)
-    tail = digits[max(digits)] if digits else 0
-    sticky = (tail > 0) - (tail < 0)
-    return _round_scaled((head << 1) + sticky, (top - 1) * width - 1)
-
-
-def _scaled_shifts(shifts: Any, size: int) -> np.ndarray:
-    """Return exponents as an array of integers that can be added to without overflow."""
-    if isinstance(shifts, int):
-        if shifts == 0:
-            return np.zeros(size, dtype=np.int64)
-        dtype = np.int64 if -(2**62) <= shifts < 2**62 else object
-        return np.full(size, shifts, dtype=dtype)
-    array = np.asarray(shifts)
-    if array.dtype.kind == "i" and (
-        array.dtype.itemsize < 8 or (array.min() >= -(2**62) and array.max() < 2**62)
-    ):
-        array = array.astype(np.int64, copy=False)
-        return array if array.shape == (size,) else np.broadcast_to(array, (size,))
-    # Read the original input. NumPy can infer float64 for a mix of large
-    # positive and negative integers, losing low bits before addition.
-    exact = np.empty(size, dtype=object)
-    exact[:] = shifts
-    return np.fromiter(map(int, exact), dtype=object, count=size)
-
-
-class ScaledSum:
-    """A sum of terms ``value × coefficient × 2**shift`` that is rounded only once.
-
-    A sum over subsets multiplies floats by numbers of subsets, such as ``2**k − 1`` or a
-    binomial coefficient, which can be too large for a float even if the sum is not. This
-    class keeps each term as an exact integer times a power of two and adds the integers.
-    Its result is the float nearest to the true sum, with an exponent of any size.
-
-    Notes
-    -----
-    The terms are first added to 256 bits, counted from the largest term. If the
-    neglected bits could change the rounded result, the sum is computed again with all
-    bits, so small terms are not lost when large ones cancel.
+    Every finite float is such a multiple. Sums of these integers, also times numbers of
+    subsets that are too large for a float, are therefore exact. :func:`to_float` rounds
+    the result once.
 
     Examples
     --------
-    >>> total = ScaledSum()
-    >>> total.add([0.75], shifts=2000)
-    >>> total.add([-0.75])
-    >>> total.result()
-    (0.75, 2000)
-    >>> total = ScaledSum()
-    >>> total.add([0.5, 0.25], coefficients=[2**70, 3])
-    >>> total.result()
-    (0.5, 70)
+    >>> to_float(sum(map(to_integer, [0.1] * 10)))
+    1.0
+    >>> sum([0.1] * 10)
+    0.9999999999999999
     """
-
-    def __init__(self) -> None:
-        self._values: list[np.ndarray] = []
-        self._shifts: list[np.ndarray] = []
-        self._integer_terms: list[tuple[float, int, int]] = []
-
-    def add(
-        self,
-        values: Any,
-        shifts: Any = 0,
-        coefficients: Iterable[int] | None = None,
-    ) -> None:
-        """Add the terms ``values[i] × coefficients[i] × 2**shifts[i]`` to the sum.
-
-        Parameters
-        ----------
-        values : array_like of float
-            The first factor of each term, which must be finite.
-        shifts : int or array_like of int, optional
-            The exponent of each term's power of two, either one for all terms or one for
-            each. The default is 0.
-        coefficients : iterable of int, optional
-            An integer factor of any size for each term. By default they are all 1.
-
-        Raises
-        ------
-        ValueError
-            If ``coefficients`` is given and a value is not finite, or if there are more
-            coefficients than values or fewer. No term is added then. Without
-            ``coefficients``, :meth:`result` checks that the values are finite.
-        """
-        array = np.asarray(values, dtype=float)
-        if array.ndim != 1:
-            array = array.reshape(-1)
-        if array.size == 0:
-            return
-        if coefficients is None:
-            self._shifts.append(_scaled_shifts(shifts, array.size))
-            self._values.append(array)
-            return
-        if not np.isfinite(array).all():
-            raise ValueError("a scaled sum requires finite values")
-        # Built in full first, so that a length mismatch adds nothing.
-        powers = (
-            itertools.repeat(shifts, array.size)
-            if isinstance(shifts, int)
-            else _scaled_shifts(shifts, array.size).tolist()
-        )
-        terms = list(zip(array.tolist(), map(int, coefficients), powers, strict=True))
-        self._integer_terms.extend(terms)
-
-    def result(self) -> tuple[float, int]:
-        """Return the sum as a mantissa and an exponent.
-
-        Returns
-        -------
-        tuple of (float, int)
-            ``(m, e)``, where the sum is ``m × 2**e`` and ``0.5 ≤ |m| < 1``. It is
-            ``(0.0, 0)`` if the sum is 0.
-
-        Raises
-        ------
-        ValueError
-            If a value is not finite.
-        """
-        top: int | None = None
-        mantissas = exponents = nonzero = None
-        if self._values:
-            values = np.concatenate(self._values)
-            if not np.isfinite(values).all():
-                raise ValueError("a scaled sum requires finite values")
-            exponents = np.concatenate(self._shifts)
-            mantissas, binary_exponents = np.frexp(values)
-            exponents += binary_exponents
-            nonzero = mantissas != 0.0
-            if nonzero.any():
-                top = int(exponents[nonzero].max())
-        integer_terms = []
-        for value, coefficient, shift in self._integer_terms:
-            if not value or not coefficient:
-                continue
-            mantissa, exponent = math.frexp(value)
-            significand = int(math.ldexp(mantissa, 53)) * coefficient
-            exponent += shift - 53
-            integer_terms.append((significand, exponent))
-            bound = exponent + significand.bit_length()
-            top = bound if top is None else max(top, bound)
-        if top is None:
-            return 0.0, 0
-        low = top - _SCALED_SUM_GUARD_BITS
-        total = 0
-        discarded = 0
-        if mantissas is not None and exponents is not None and nonzero is not None:
-            # A term below 2**low is discarded whole; the rest are truncated
-            # there. Only the retained terms reach the Python-level loop.
-            keep = np.flatnonzero(nonzero & (exponents > low))
-            if keep.size != nonzero.size:
-                discarded = int(np.count_nonzero(nonzero)) - keep.size
-            significands = np.ldexp(mantissas[keep], 53).astype(np.int64).tolist()
-            base = 53 + low
-            for significand, exponent in zip(
-                significands, exponents[keep].tolist(), strict=True
-            ):
-                offset = exponent - base
-                if offset >= 0:
-                    total += significand << offset
-                else:
-                    total += significand >> -offset
-                    discarded += 1
-        for significand, exponent in integer_terms:
-            offset = exponent - low
-            if offset >= 0:
-                total += significand << offset
-            else:
-                discarded += 1
-                if exponent + significand.bit_length() > low:
-                    total += significand >> -offset
-        if discarded:
-            # Each omitted or truncated term contributes less than one
-            # unit of 2**low in absolute error. Rounding is monotone.
-            lower = _round_scaled(total - discarded, low)
-            if lower == _round_scaled(total + discarded, low):
-                return lower
-            if mantissas is None or exponents is None:
-                return _round_sparse(integer_terms)
-            significands = np.ldexp(mantissas, 53).astype(np.int64).tolist()
-            terms = zip(significands, (e - 53 for e in exponents.tolist()), strict=True)
-            return _round_sparse(itertools.chain(terms, integer_terms))
-        return _round_scaled(total, low)
+    numerator, denominator = float(value).as_integer_ratio()
+    return numerator << _BINARY_SCALE + 1 - denominator.bit_length()
 
 
-def scaled_to_float(mantissa: float, exponent: int) -> float:
-    """Return ``mantissa × 2**exponent`` as a float.
+def to_float(total: int, divisor: int = 1) -> float:
+    """Return the float nearest to a sum from :func:`to_integer`, divided by an integer.
+
+    It is ``inf`` if the sum is too large for a float.
+    """
+    try:
+        return total / (divisor << _BINARY_SCALE)
+    except OverflowError:
+        return math.inf
+
+
+def to_scaled(total: int) -> tuple[float, int]:
+    """Return a sum from :func:`to_integer` as a mantissa and an exponent.
 
     Parameters
     ----------
-    mantissa : float
-        The mantissa.
-    exponent : int
-        The exponent.
+    total : int
+        The sum, which must not be negative.
 
     Returns
     -------
-    float
-        The product, or positive or negative infinity if it is too large for a float.
+    tuple of (float, int)
+        ``(m, e)``, where ``m × 2**e`` is the sum rounded to 53 bits and
+        ``0.5 ≤ m < 1``. It is ``(0.0, 0)`` if the sum is 0.
     """
-    try:
-        return math.ldexp(mantissa, exponent)
-    except OverflowError:
-        return math.copysign(math.inf, mantissa)
+    if not total:
+        return 0.0, 0
+    size = total.bit_length()
+    mantissa, exponent = math.frexp(total / (1 << size))
+    return mantissa, exponent + size - _BINARY_SCALE
 
 
 type Score = float | tuple[float, int]
@@ -444,7 +238,7 @@ def comparable_scores(scores: Iterable[Score]) -> list[float]:
     ----------
     scores : iterable of float or tuple of (float, int)
         The scores, which must not be negative. Each is a number, or a mantissa and an
-        exponent as :meth:`ScaledSum.result` returns them.
+        exponent as :func:`to_scaled` returns them.
 
     Returns
     -------
@@ -473,283 +267,59 @@ def comparable_scores(scores: Iterable[Score]) -> list[float]:
     return [math.ldexp(m, e - shift) for m, e in parts]
 
 
-def scaled_log2(mantissa: float, exponent: int) -> float:
-    """Return the base-2 logarithm of ``mantissa × 2**exponent``.
+def sum_of_minima(values: Iterable[int]) -> int:
+    """Return the sum of the smallest value of every subset with more than one element.
 
     Parameters
     ----------
-    mantissa : float
-        The mantissa, which must not be negative.
-    exponent : int
-        The exponent.
+    values : iterable of int
+        The values. For floats, use :func:`to_integer`.
+
+    Notes
+    -----
+    In ascending order v₁ ≤ … ≤ vₙ, the value vᵢ is the smallest in each subset that
+    consists of it and at least one of the n − i values after it. The sum is therefore
+    Σᵢ vᵢ · (2ⁿ⁻ⁱ − 1).
+    """
+    ordered = sorted(values)
+    total = 0
+    # Adding to a very large integer takes long, so do it once for every 1,000 values.
+    for block in itertools.batched(ordered, 1000, strict=False):
+        part = 0
+        for value in block:
+            part = 2 * part + value
+        total = (total << len(block)) + part
+    return total - sum(ordered)
+
+
+def sums_of_minima_by_size(values: Iterable[int]) -> dict[int, int]:
+    """Return the sum of the smallest value of every subset, for each subset size.
+
+    Parameters
+    ----------
+    values : iterable of int
+        The values. For floats, use :func:`to_integer`.
 
     Returns
     -------
-    float
-        The logarithm, which is ``-inf`` if the mantissa is 0.
-    """
-    if mantissa == 0.0:
-        return -math.inf
-    if -1000 < exponent < 1000:
-        return math.log2(math.ldexp(mantissa, exponent))
-    return exponent + math.log2(mantissa)
-
-
-def _ascending(
-    values: Any, marked: Any = None
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
-    """Sort values in ascending order, and count the values after each one.
-
-    Returns
-    -------
-    tuple
-        ``(ordered, above, is_marked, marked_above)``: the sorted values, the number of
-        values after each one, whether each one is marked, and the number of marked
-        values after it. The third and fourth are ``None`` if ``marked`` is. Equal values
-        stay in their original order.
-    """
-    array = np.asarray(values, dtype=float)
-    if array.ndim != 1:
-        array = array.reshape(-1)
-    order = np.argsort(array, kind="stable")
-    above = np.arange(array.size - 1, -1, -1, dtype=np.int64)
-    if marked is None:
-        return array[order], above, None, None
-    is_marked = np.asarray(marked, dtype=bool).reshape(-1)[order]
-    marked_above = np.cumsum(is_marked[::-1])[::-1] - is_marked
-    return array[order], above, is_marked, marked_above
-
-
-def accumulate_minimum_among_subsets(
-    total: ScaledSum, values: Any, marked: Any = None, *, multiplicity: int = 1
-) -> None:
-    """Add the smallest value of every subset with more than one element to a sum.
-
-    The added amount is the sum of ``min(S)`` over all subsets ``S`` of the values with
-    ``|S| > 1``. If ``marked`` is given, only the subsets with at least one marked value
-    count.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    marked : array_like of bool, optional
-        Whether each value is marked.
-    multiplicity : int, optional
-        A positive integer to multiply the added amount by. The default is 1.
-
-    Raises
-    ------
-    ValueError
-        If ``multiplicity`` is less than 1.
+    dict of int to int
+        The sum for each number of elements from 2.
 
     Notes
     -----
-    Sort the values in ascending order, ``v₁ ≤ … ≤ vₙ``, and let ``aᵢ = n − i`` be the
-    number of values after position ``i``. The minimum of a subset is ``vᵢ`` if the
-    subset consists of ``i`` and a nonempty set ``U`` of later positions, of which there
-    are ``2^aᵢ − 1``. The sum over all subsets is therefore ``Σᵢ vᵢ · (2^aᵢ − 1)``.
-
-    Let ``sᵢ`` be the number of marked values after position ``i``. The subset contains a
-    marked value if ``i`` is marked or ``U`` contains one, which holds for
-    ``2^aᵢ − 2^(aᵢ − sᵢ)`` of the sets ``U``. The sum over these subsets is therefore
-    ``Σᵢ vᵢ · cᵢ``, where ``cᵢ = 2^aᵢ − 1`` if ``i`` is marked and
-    ``cᵢ = 2^(aᵢ − sᵢ) · (2^sᵢ − 1)`` if not. No coefficient is negative, so the sum is
-    not a difference between two larger ones.
+    In the notation of :func:`sum_of_minima`, the value vᵢ is the smallest in C(n − i,
+    size − 1) subsets of each size.
     """
-    if multiplicity < 1:
-        raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
-    ordered, above, is_marked, marked_above = _ascending(values, marked)
-    if ordered.size < 2:
-        return
-    if is_marked is None or marked_above is None:
-        pos_vals = ordered[:-1]
-        hi_shifts = above[:-1]
-        lo_shifts: Any = 0
-    else:
-        active = (above > 0) & (is_marked | (marked_above > 0))
-        pos_vals = ordered[active]
-        if pos_vals.size == 0:
-            return
-        hi_shifts = above[active]
-        lo_shifts = np.where(is_marked, 0, above - marked_above)[active]
-    neg_vals = -pos_vals
-    m = multiplicity
-    while m:
-        bit = (m & -m).bit_length() - 1
-        total.add(pos_vals, shifts=hi_shifts + bit if bit else hi_shifts)
-        total.add(neg_vals, shifts=lo_shifts + bit if bit else lo_shifts)
-        m &= m - 1
+    ordered = sorted(values, reverse=True)
+    sums = dict.fromkeys(range(2, len(ordered) + 1), 0)
+    for above, value in enumerate(ordered):
+        term = value
+        for others in range(1, above + 1):
+            term = term * (above - others + 1) // others
+            sums[others + 1] += term
+    return sums
 
 
-def accumulate_minimum_of_size_among_subsets(
-    total: ScaledSum, values: Any, size: int, marked: Any = None
-) -> None:
-    """Add the smallest value of every subset of a given size to a sum.
-
-    If ``marked`` is given, only the subsets with at least one marked value count.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    size : int
-        The number of elements in each subset.
-    marked : array_like of bool, optional
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, the value at position
-    ``i`` is the minimum of ``C(aᵢ, size − 1)`` subsets of this size. If ``i`` is not
-    marked, ``C(aᵢ − sᵢ, size − 1)`` of these contain no marked value.
-    """
-    ordered, above, is_marked, marked_above = _ascending(values, marked)
-    if size < 1 or size > ordered.size:
-        return
-    terms = []
-    coefficients = []
-    for position, value in enumerate(ordered.tolist()):
-        count = math.comb(int(above[position]), size - 1)
-        if (
-            is_marked is not None
-            and marked_above is not None
-            and not is_marked[position]
-        ):
-            unmarked_above = int(above[position] - marked_above[position])
-            count -= math.comb(unmarked_above, size - 1)
-        if count and value:
-            terms.append(value)
-            coefficients.append(count)
-    total.add(terms, coefficients=coefficients)
-
-
-def accumulate_minimum_by_size_among_subsets(
-    totals: Sequence[ScaledSum], values: Any, marked: Any = None
-) -> None:
-    """Add the smallest value of every subset to a separate sum for each subset size.
-
-    This gives the same results as :func:`accumulate_minimum_of_size_among_subsets` for
-    each size from 2, but sorts the values only once.
-
-    Parameters
-    ----------
-    totals : sequence of ScaledSum
-        The sums to add to. ``totals[size]`` receives the subsets of that size. Larger
-        subsets are left out.
-    values : array_like of float
-        The values, which must not be negative.
-    marked : array_like of bool, optional
-        Whether each value is marked. If given, only the subsets with at least one marked
-        value count.
-    """
-    ordered, above, is_marked, marked_above = _ascending(values, marked)
-    n_vals = ordered.size
-    max_size = min(n_vals, len(totals) - 1)
-    if max_size < 2:
-        return
-    terms_by_size: list[list[float]] = [[] for _ in range(max_size + 1)]
-    coeffs_by_size: list[list[int]] = [[] for _ in range(max_size + 1)]
-    for position, value in enumerate(ordered.tolist()):
-        if not value:
-            continue
-        a = int(above[position])
-        if a < 1:
-            continue
-        limit = min(a, max_size - 1)
-        unmarked_a = (
-            int(a - marked_above[position])
-            if is_marked is not None
-            and marked_above is not None
-            and not is_marked[position]
-            else -1
-        )
-        c_all = 1
-        c_unmarked = 1
-        for k in range(1, limit + 1):
-            c_all = c_all * (a - k + 1) // k
-            count = c_all
-            if unmarked_a >= 0:
-                if k <= unmarked_a:
-                    c_unmarked = c_unmarked * (unmarked_a - k + 1) // k
-                    count -= c_unmarked
-                else:
-                    c_unmarked = 0
-            if count:
-                size = k + 1
-                terms_by_size[size].append(value)
-                coeffs_by_size[size].append(count)
-    for size in range(2, max_size + 1):
-        if terms_by_size[size]:
-            totals[size].add(terms_by_size[size], coefficients=coeffs_by_size[size])
-
-
-def _accumulate_inverse_size_weights(
-    total: ScaledSum, values: np.ndarray, above: np.ndarray, sign: int = 1
-) -> None:
-    """Add a weighted sum of ``values`` to a total, as part of a sum over subsets.
-
-    It is ``sign × Σᵢ valuesᵢ · K(aboveᵢ)``, where ``K(a) = Σⱼ C(a, j) / (j + 1)`` and
-    ``j`` goes from 1 to ``a``. This equals ``(2^(a+1) − a − 2) / (a + 1)``, because
-    ``C(a, j) / (j + 1) = C(a + 1, j + 1) / (a + 1)``. The division is rounded, but the
-    multiplication by the integer numerator is exact.
-    """
-    positive = above > 0
-    if not positive.any():
-        return
-    count = above[positive]
-    # Dividing a subnormal density before multiplying by the count can
-    # erase a representable sum. Divide the mantissa and carry the scale.
-    mantissas, exponents = np.frexp(values[positive])
-    weights = sign * mantissas / (count + 1)
-    total.add(weights, shifts=exponents + count + 1)
-    total.add(weights, shifts=exponents, coefficients=(-(count + 2)).tolist())
-
-
-def accumulate_minimum_over_size_among_subsets(
-    total: ScaledSum, values: Any, marked: Any = None
-) -> None:
-    """Add ``min(S) / |S|`` for every subset ``S`` with more than one element to a sum.
-
-    If ``marked`` is given, only the subsets with at least one marked value count.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    marked : array_like of bool, optional
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, the sum of ``1 / |S|``
-    over the subsets whose minimum is at position ``i`` is
-    ``K(aᵢ) = (2^(aᵢ+1) − aᵢ − 2) / (aᵢ + 1)``. If only the subsets with a marked value
-    count, the coefficient of ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked and
-    ``K(aᵢ) − K(aᵢ − sᵢ)`` if not.
-    """
-    ordered, above, is_marked, marked_above = _ascending(values, marked)
-    if ordered.size < 2:
-        return
-    if is_marked is None or marked_above is None:
-        _accumulate_inverse_size_weights(total, ordered, above)
-        return
-    active = is_marked | (marked_above > 0)
-    _accumulate_inverse_size_weights(total, ordered[active], above[active])
-    unmarked = active & ~is_marked
-    _accumulate_inverse_size_weights(
-        total, ordered[unmarked], (above - marked_above)[unmarked], sign=-1
-    )
-
-
-# Every finite binary64 density is an integer multiple of 2**-1074.
-_BINARY_SCALE = sys.float_info.mant_dig - sys.float_info.min_exp
 # For larger suffixes, the least nonzero increment times 2**(t-2)
 # overflows even after division by sys.maxsize. All terms are nonnegative.
 _MAX_SUFFIX = _BINARY_SCALE + sys.float_info.max_exp + sys.maxsize.bit_length() + 2
@@ -760,32 +330,8 @@ def _share_denominator(size: int) -> int:
     return math.lcm(*range(2, min(size, _MAX_SUFFIX) + 1))
 
 
-def _density_units(value: float) -> int:
-    """Return a float as an exact integer multiple of 2⁻¹⁰⁷⁴.
-
-    This is the smallest positive float.
-    """
-    if not math.isfinite(value):
-        raise ValueError("a scaled sum requires finite values")
-    mantissa, exponent = math.frexp(value)
-    # Shift the significand in integer arithmetic. A subnormal needs
-    # fewer than 53 bits to reach the same binary scale.
-    shift = exponent - sys.float_info.min_exp
-    if shift < 0:
-        return int(math.ldexp(value, _BINARY_SCALE))
-    return int(math.ldexp(mantissa, sys.float_info.mant_dig)) << shift
-
-
-def _rounded_total(units: int, divisor: int) -> float:
-    """Return an exact total from :func:`_subset_totals`, divided and rounded once."""
-    try:
-        return units / (divisor << _BINARY_SCALE)
-    except OverflowError:
-        return math.inf
-
-
 def _subset_totals(
-    values: Sequence[float],
+    values: Sequence[int],
     marked: Sequence[bool] | None = None,
     *,
     denominator: int | None = None,
@@ -798,8 +344,8 @@ def _subset_totals(
     multiple of every subset size (:func:`_share_denominator`), and the sums are
     multiplied by it.
 
-    The sums are exact integer multiples of 2⁻¹⁰⁷⁴, so equal values have equal sums
-    whatever their order.
+    The values are integers from :func:`to_integer`, and so are the sums. Equal values
+    have equal sums whatever their order.
 
     Notes
     -----
@@ -816,11 +362,10 @@ def _subset_totals(
     overflow = (denominator or 1) << (_BINARY_SCALE + sys.float_info.max_exp)
     order = sorted(range(n), key=values.__getitem__)
     for pos, i in enumerate(order):
-        # Group only identical binary64 densities.
-        if pos == 0 or values[i] != values[order[pos - 1]]:
-            current = _density_units(values[i])
-            delta = current - previous
-            previous = current
+        # Equal values are treated as one group.
+        if pos == 0 or values[i] != previous:
+            delta = values[i] - previous
+            previous = values[i]
             t = min(n - pos, _MAX_SUFFIX)
             if denominator is not None:
                 share = delta * (denominator // t)

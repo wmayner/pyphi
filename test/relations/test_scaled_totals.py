@@ -130,7 +130,9 @@ def test_fold_sum_phi_scaled_matches_enumeration():
         oracle = Oracle(distinctions)
         for _ in range(4):
             seeds = rng.sample(range(len(listed)), rng.randint(1, len(listed)))
-            fold = R.AnalyticalFoldRelations(distinctions, [listed[i] for i in seeds])
+            fold = R.AnalyticalFoldRelations(
+                R.AnalyticalRelations(distinctions), [listed[i] for i in seeds]
+            )
             exact = oracle.incident(seeds).sum_phi()
             scaled = fold.sum_phi_scaled()
             assert_scaled(scaled)
@@ -153,12 +155,9 @@ def test_null_and_empty_relations():
         assert empty.sum_phi() == 0.0
 
 
-def test_scaled_sum_is_cached_and_consistent_with_sum_phi():
-    distinctions = one_atom(12)
-    analytical = R.AnalyticalRelations(distinctions)
-    first = analytical.sum_phi_scaled()
-    assert analytical.sum_phi_scaled() is first
-    assert first == (0.5 * (2**12 - 1) / 2**11, 11)
+def test_mantissa_and_exponent_of_a_known_sum():
+    analytical = R.AnalyticalRelations(one_atom(12))
+    assert analytical.sum_phi_scaled() == (0.5 * (2**12 - 1) / 2**11, 11)
     assert analytical.sum_phi() == 0.5 * (2**12 - 1)
 
 

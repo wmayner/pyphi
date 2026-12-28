@@ -93,7 +93,7 @@ def test_values_straddling_a_rounding_boundary_share_a_bucket():
         (first, {numerics.round_to_precision(2 * a): 4}),
         (third, {numerics.round_to_precision(2 * a): 3, 1.8: 1}),
     ):
-        fold = R.AnalyticalFoldRelations(distinctions, [seed])
+        fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), [seed])
         assert fold.phi_histogram() == expected_fold
         assert incident(enumerated, [seed]).phi_histogram() == expected_fold
 
@@ -135,7 +135,7 @@ def test_histograms_agree_across_backends():
             continue
         for _ in range(3):
             seeds = rng.sample(listed, rng.randint(1, len(listed)))
-            fold = R.AnalyticalFoldRelations(distinctions, seeds)
+            fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), seeds)
             held = incident(enumerated, seeds)
             assert fold.phi_histogram() == held.phi_histogram()
             assert sum(fold.phi_histogram().values()) == fold.num_relations()
@@ -239,8 +239,6 @@ def test_concrete_fold_reports_only_incident_maximal_relations():
         folds[name] = structure.fold([a]).relations
         assert folds[name].num_relations() == 2
         assert as_sets(folds[name].maximal_relations()) == expected
-        by_distinction = folds[name].maximal_relations_by_distinction([a, b, c])
-        assert [len(facets) for facets in by_distinction] == [2, 1, 1]
     assert isinstance(folds["concrete"], R.ConcreteRelations)
     assert isinstance(folds["analytical"], R.AnalyticalFoldRelations)
     assert as_sets(folds["concrete"].maximal_faces()) == as_sets(
@@ -280,7 +278,7 @@ def test_maximal_relations_and_faces_match_enumeration():
             seeds = rng.sample(listed, rng.randint(1, len(listed)))
             held = incident(enumerated, seeds)
             fold_maximal, fold_faces = maximal_by_enumeration(held)
-            fold = R.AnalyticalFoldRelations(distinctions, seeds)
+            fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), seeds)
             for backend in (held, fold):
                 assert as_sets(backend.maximal_relations()) == fold_maximal
                 assert as_sets(backend.maximal_faces()) == fold_faces

@@ -1,4 +1,4 @@
-"""Tests for Φ-folds and apportioned relation sums."""
+"""Tests for Φ-folds and their share of the relations."""
 
 import pytest
 
@@ -13,34 +13,11 @@ from pyphi.relations import NullRelations
 @pytest.fixture(scope="module")
 def xor_ces():
     """Concrete relations: most tests here enumerate/index relations to check
-    fold membership and manual apportioned sums, which the analytical
-    backend does not support. ``xor_ces_analytical`` below covers the
+    fold membership and the shares, which the analytical backend does not
+    support. ``xor_ces_analytical`` below covers the
     analytical-specific comparisons."""
     with config.override(relation_computation="CONCRETE"):
         return examples.xor_system().ces()
-
-
-def test_concrete_apportioned_sum_phi_matches_manual(xor_ces):
-    relations = xor_ces.relations
-    expected = sum(r.phi / len(r) for r in relations)
-    assert relations.apportioned_sum_phi() == pytest.approx(expected)
-
-
-def test_concrete_apportioned_sum_phi_at_most_sum_phi(xor_ces):
-    relations = xor_ces.relations
-    # dividing each term by |r| >= 1 cannot increase the total
-    assert relations.apportioned_sum_phi() <= relations.sum_phi() + 1e-12
-
-
-def test_null_relations_apportioned_sum_phi_is_zero():
-    assert NullRelations().apportioned_sum_phi() == 0.0
-
-
-def test_analytical_apportioned_matches_concrete(xor_ces):
-    analytical = AnalyticalRelations(xor_ces.distinctions)
-    assert analytical.apportioned_sum_phi() == pytest.approx(
-        xor_ces.relations.apportioned_sum_phi()
-    )
 
 
 def test_fold_is_phi_fold_with_parent(xor_ces):
@@ -123,8 +100,8 @@ def test_analytical_fold_sum_matches_concrete_fold(xor_ces, xor_ces_analytical):
         assert analytical_fold.relations.num_relations() == (
             concrete_fold.relations.num_relations()
         )
-        assert analytical_fold.relations.apportioned_sum_phi() == pytest.approx(
-            concrete_fold.relations.apportioned_sum_phi()
+        assert analytical_fold.sum_phi_relations_contribution == pytest.approx(
+            concrete_fold.sum_phi_relations_contribution
         )
 
 

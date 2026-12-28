@@ -35,8 +35,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pyphi import numerics
-from pyphi.combinatorics import ScaledSum
-from pyphi.combinatorics import scaled_to_float
+from pyphi.combinatorics import to_float
+from pyphi.combinatorics import to_integer
 from pyphi.exceptions import WorkLimitExceeded
 
 if TYPE_CHECKING:
@@ -64,10 +64,10 @@ MAX_ROWS = 2**30
 type ValueBlock = tuple[np.ndarray, np.ndarray, int]
 
 
-def accumulate_union_relation_sum(
-    total: ScaledSum, densities: Sequence[float], masks: Sequence[int], full: int
-) -> None:
-    """Add Σ ``min q(S)`` over the subsets S held whole by some structure.
+def union_relation_sum(
+    densities: Sequence[float], masks: Sequence[int], full: int
+) -> int:
+    """Return Σ ``min q(S)`` over the subsets S held whole by some structure.
 
     The subsets are those of two or more of the given distinctions (the
     distinctions on one purview unit) whose presence masks have a structure
@@ -75,8 +75,6 @@ def accumulate_union_relation_sum(
 
     Parameters
     ----------
-    total : pyphi.combinatorics.ScaledSum
-        The accumulator that receives the terms.
     densities : Sequence[float]
         The density of each distinction.
     masks : Sequence[int]
@@ -101,14 +99,11 @@ def accumulate_union_relation_sum(
     """
     order = sorted(range(len(densities)), key=lambda i: -densities[i])
     table: dict[int, int] = {full: 1}
-    values = []
-    counts = []
+    total = 0
     for index in order:
         mask = masks[index]
         count = sum(number for other, number in table.items() if other & mask) - 1
-        if count:
-            values.append(densities[index])
-            counts.append(count)
+        total += count * to_integer(densities[index])
         gained: dict[int, int] = {}
         for other, number in table.items():
             common = other & mask
@@ -116,7 +111,7 @@ def accumulate_union_relation_sum(
                 gained[common] = gained.get(common, 0) + number
         for common, number in gained.items():
             table[common] = table.get(common, 0) + number
-    total.add(values, coefficients=counts)
+    return total
 
 
 def relation_value_blocks(
@@ -410,13 +405,12 @@ class PooledStructures:
             mask = sum(1 << structure for structure in holders)
             for atom in instance.atoms:
                 on_unit.setdefault(atom, []).append((instance.density, mask))
-        total = ScaledSum()
-        total.add(phis)
+        total = sum(map(to_integer, phis))
         full = (1 << len(self._structures)) - 1
         for members in on_unit.values():
             densities, masks = zip(*members, strict=True)
-            accumulate_union_relation_sum(total, densities, masks, full)
-        return scaled_to_float(*total.result())
+            total += union_relation_sum(densities, masks, full)
+        return to_float(total)
 
     def distinction_blocks(self) -> Iterator[ValueBlock]:
         """Yield the values of the shared distinctions and self-relations."""

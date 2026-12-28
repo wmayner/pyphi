@@ -621,7 +621,7 @@ class CauseEffectStructure(
         elif isinstance(self.relations, AnalyticalRelations):
             # A fold stores only its seeds in self.distinctions. Its
             # relations still refer to the entire source structure.
-            incident = AnalyticalFoldRelations(self.relations.distinctions, seeds)
+            incident = AnalyticalFoldRelations(self.relations, seeds)
         else:
             raise TypeError(
                 f"cannot fold a structure with {type(self.relations).__name__} relations"
@@ -1101,8 +1101,6 @@ class PhiFold(StructureView):
         of its distinctions.
         """
 
-        if isinstance(self.relations, AnalyticalFoldRelations):
-            return self.relations.share_weighted_sum_phi()
         return self.relations._sum_shares(self.distinctions.mechanisms)
 
     @property

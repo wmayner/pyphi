@@ -29,9 +29,6 @@ _ATOMS = (type(None), bool, int, str, bytes, complex, Decimal, Enum, np.generic)
 _LAZY = {
     "_canonical_hash",
     "_inferred_cm",
-    "_num_relations_cached",
-    "_sum_phi_cached",
-    "_sum_phi_scaled_cached",
     "_views",
 }.union(*convert._CACHES.values())
 
