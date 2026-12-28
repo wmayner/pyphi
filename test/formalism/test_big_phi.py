@@ -1,7 +1,8 @@
-"""Full SIA references for IIT 3.0 and 4.0, including tied partitions.
+"""System irreducibility analyses under IIT 3.0 and 4.0.
 
-The 2023 cases compare the entire result. The symmetric IIT 3.0 XOR and
-Rule 152 examples allow any member of the stored set of co-optimal MIPs.
+:mod:`test.integration.test_iit4_reference` compares φₛ and Φ of IIT 4.0 with an
+independent implementation, and :mod:`test.integration.test_golden_regression` compares Φ
+of IIT 3.0 with PyPhi 1.2.0.
 """
 
 from pathlib import Path
@@ -124,23 +125,6 @@ def test_sia_single_micro_node_selfloops_dont_have_phi(noisy_selfloop_single, pr
 
 def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
     assert s_single.sia().phi == 0.0
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "s",
-        "s_noised",
-        "micro_s",
-        "macro_s",
-        "big_subsys_all_complete",
-        "big_subsys_0_thru_3",
-    ],
-)
-def test_iit4_sia_matches_golden(fixture, request):
-    system = request.getfixturevalue(fixture)
-    with config.override(parallel=False):
-        assert system.sia() == _expected(fixture)
 
 
 @pytest.mark.emd

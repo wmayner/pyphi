@@ -1,18 +1,8 @@
-"""
-Component-level tests for System Irreducibility Analysis (SIA).
+"""Parts of a system irreducibility analysis under IIT 4.0.
 
-These tests complement the golden tests in test_big_phi.py by providing:
-1. Serialization-independent phi value checks
-2. Component-level validation (partitions, repertoires)
-3. Better failure diagnostics
-4. Fast-running regression tests
-
-Unlike the golden tests which compare entire SIA objects against JSON
-fixtures, these tests check individual components, so a data-model change
-does not break them.
-
-Expected values are extracted from the same JSON fixtures used by golden
-tests, ensuring consistency.
+:mod:`test.integration.test_iit4_reference` compares the values with an independent
+implementation. Here are the cases without a value to compare: no partition, one
+direction, given partitions, and no cause or effect.
 """
 
 import math
@@ -36,30 +26,6 @@ from pyphi.models.partitions import NullCut
 from pyphi.models.state_specification import StateSpecification
 from pyphi.partition import system_partition_types
 from test.conftest import IIT_4_CONFIG
-
-# Expected phi values extracted from JSON fixtures in test/data/sia/
-# These values serve as golden references, extracted once to avoid
-# repeated JSON parsing in tests.
-EXPECTED_PHI_VALUES = {
-    "s": 0.41503749927884376,
-    "s_noised": 1.5232604640011718,
-    "micro_s": 1.3317633845170522,
-    "macro_s": 1.6562000000000006,
-    "big_subsys_0_thru_3": 0.0,
-    "big_subsys_all_complete": 0.0,
-    "rule152_s": 0.8300749985576875,
-}
-
-
-@pytest.mark.parametrize("fixture,expected", EXPECTED_PHI_VALUES.items())
-def test_phi_value(fixture, expected, request):
-    """Keep a scalar oracle independent of the SIA serialization format."""
-    with IIT_4_CONFIG:
-        result = request.getfixturevalue(fixture).sia()
-        assert float(result.phi) == pytest.approx(expected, rel=1e-13, abs=1e-13)
-        if expected > 0:
-            assert result.partition is not None
-            assert not isinstance(result.partition, NullCut)
 
 
 @pytest.mark.parametrize("fixture", ["s_empty", "reducible"])
