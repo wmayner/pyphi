@@ -1,8 +1,11 @@
 """Tests for pyphi.models.diff (result.diff())."""
 
+import pytest
+
 import pyphi
 from pyphi import Direction
 from pyphi.conf import presets
+from pyphi.models import Distinction
 from pyphi.partition import mechanism_partitions
 
 
@@ -64,6 +67,57 @@ def test_two_reducible_results_have_no_changed_mip():
         assert c.diff(a).mip_changed
 
 
+def _changes(a, b):
+    return {(c.kind, c.key, c.a_value, c.b_value) for c in a.diff(b).changes}
+
+
+@pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
+def test_opposite_specified_states_are_changes(preset):
+    # Each unit copies the other, with noise. In states (0, 0) and (1, 1) every φ and
+    # every purview is the same, but all that is specified is the other way around.
+    tpm = [[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]
+    with pyphi.config.override(**getattr(presets, preset)):
+        a, b = (
+            pyphi.System(pyphi.Substrate(tpm), state).ces() for state in [(0, 0), (1, 1)]
+        )
+        one, other = a.distinctions[0], b.distinctions[0]
+        phi = one.phi
+        assert phi == pytest.approx(other.phi)
+        assert (one.cause.purview, one.effect.purview) == ((1,), (1,))
+
+        changed = {("distinction_changed", (unit,), phi, phi) for unit in (0, 1)}
+        if preset == "iit3":
+            kind, states, system = "repertoire_changed", (None, None), set()
+        else:
+            kind, states = "specified_state_changed", ((0,), (1,))
+            system = {(kind, side, (0, 0), (1, 1)) for side in ("CAUSE", "EFFECT")}
+
+        assert _changes(one.cause.ria, other.cause.ria) == {(kind, "CAUSE", *states)}
+        assert _changes(one.effect, other.effect) == {(kind, "EFFECT", *states)}
+        assert _changes(one, other) == {
+            (kind, "CAUSE", *states),
+            (kind, "EFFECT", *states),
+        }
+        assert _changes(a.sia, b.sia) == (changed if preset == "iit3" else system)
+        assert _changes(a, b) == changed | system
+
+        for result in (one.cause.ria, one.effect, one, a.sia, a):
+            assert result.diff(result).changes == ()
+
+
+def test_distinction_diff_names_the_changed_purview():
+    # Both units have the same probabilities, so φ is the same over either.
+    tpm = [[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]
+    with pyphi.config.override(**presets.iit4_2023):
+        system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
+        a, b = (
+            Distinction((0,), system.mic((0,)), system.mie((0,), purviews=[purview]))
+            for purview in [(0,), (1,)]
+        )
+    assert a.phi == b.phi
+    assert _changes(a, b) == {("purview_changed", "EFFECT", (0,), (1,))}
+
+
 def test_config_diff_surfaces_precision_change(s):
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.models.diff import _diff_common
@@ -89,8 +143,6 @@ def test_iit4_sia_diff(s):
 
 
 def test_diff_type_mismatch_raises(s):
-    import pytest
-
     from pyphi.formalism import FORMALISM_REGISTRY
 
     a = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)

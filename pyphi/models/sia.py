@@ -27,6 +27,7 @@ from pyphi.utils import NO_DEFAULT
 from . import cmp
 from .diff import ResultDiff
 from .diff import _diff_common
+from .diff import _distinction_changes
 from .distinctions import Distinctions
 from .distinctions import _null_ces
 from .explanation import Explanation
@@ -251,7 +252,8 @@ class IIT3SystemIrreducibilityAnalysis(
         -------
         ResultDiff
             The change in Φ from this analysis to ``other`` (``delta_phi``),
-            whether the partition changed, and the settings that differ.
+            whether the partition changed, the distinctions gained, lost or
+            changed, and the settings that differ.
 
         Raises
         ------
@@ -268,6 +270,9 @@ class IIT3SystemIrreducibilityAnalysis(
             level="system",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
+            changes=()
+            if self.distinctions is None or other.distinctions is None
+            else tuple(_distinction_changes(self.distinctions, other.distinctions)),
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
             delta_phi_label="ΔΦ",

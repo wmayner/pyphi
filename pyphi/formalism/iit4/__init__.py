@@ -74,6 +74,7 @@ from pyphi.models import cmp
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import ResultDiff
 from pyphi.models.diff import _diff_common
+from pyphi.models.diff import _system_state_changes
 from pyphi.models.distinctions import Distinctions
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.explanation import Explanation
@@ -1064,7 +1065,8 @@ class SystemIrreducibilityAnalysis(
         -------
         ResultDiff
             The φₛ of ``other`` minus this one, whether the minimum partition and the
-            direction with the smaller φ differ, and which settings differ.
+            direction with the smaller φ differ, whether the system specifies another
+            cause or effect state, and which settings differ.
 
         Raises
         ------
@@ -1082,7 +1084,7 @@ class SystemIrreducibilityAnalysis(
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
             binding_direction_changed=self._binding_direction_changed(other),
-            changes=(),
+            changes=_system_state_changes(self, other),
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
         )

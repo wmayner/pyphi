@@ -44,9 +44,9 @@ from pyphi.serializable import Serializable
 
 from . import cmp
 from . import fmt
-from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
+from .diff import _purview_changes
 from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
 from .state_specification import StateSpecification
@@ -501,9 +501,11 @@ class RepertoireIrreducibilityAnalysis(
         Returns
         -------
         ResultDiff
-            The change in φ from this analysis to ``other`` (``delta_phi``), and
-            whether the purview and the partition changed. It lists no
-            differences in settings, because this object does not record its own.
+            The change in φ from this analysis to ``other`` (``delta_phi``),
+            whether the partition changed (``mip_changed``), and in ``changes``
+            whether the purview changed or, if not, its specified state or its
+            repertoire. It lists no differences in settings, because this object
+            does not record its own.
 
         Raises
         ------
@@ -515,17 +517,12 @@ class RepertoireIrreducibilityAnalysis(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
             )
         common = _diff_common(self, other)
-        changes = []
-        if self.purview != other.purview:
-            changes.append(
-                Change("purview_changed", self.mechanism, self.purview, other.purview)
-            )
         return ResultDiff(
             subject=f"Δφ = {format_value(common['delta_phi'])}",
             level="mechanism",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
-            changes=tuple(changes),
+            changes=_purview_changes(self, other),
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
         )

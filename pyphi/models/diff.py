@@ -15,11 +15,15 @@ from typing import Any
 
 from pyphi import numerics
 from pyphi.data_structures import FrozenMap
+from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import Table
+from pyphi.display import tone_of
+
+from . import cmp
 
 
 @dataclass(frozen=True)
@@ -32,21 +36,25 @@ class Change:
         What changed. For distinctions, relations and causal links:
         ``"distinction_gained"``, ``"distinction_lost"``,
         ``"distinction_changed"``, ``"relation_gained"``, ``"relation_lost"``,
-        ``"link_gained"``, ``"link_lost"`` or ``"link_changed"``. For a single
-        mechanism: ``"purview_changed"``. For totals: ``"big_phi"`` (Φ),
-        ``"relation_count"`` (the number of relations), ``"relation_sum_phi"``
-        (the sum of their φ_r) or ``"relation_degree"`` (the number and summed
-        φ_r of the relations of one degree).
+        ``"link_gained"``, ``"link_lost"`` or ``"link_changed"``. For the cause
+        or effect of a mechanism: ``"purview_changed"``,
+        ``"specified_state_changed"`` (another state of the same purview) or
+        ``"repertoire_changed"`` (other probabilities of the same purview and
+        state). For a system: ``"specified_state_changed"``. For totals:
+        ``"big_phi"`` (Φ), ``"relation_count"`` (the number of relations),
+        ``"relation_sum_phi"`` (the sum of their φ_r) or ``"relation_degree"``
+        (the number and summed φ_r of the relations of one degree).
     key : Any
         Which item it is: the mechanism of a distinction, the mechanisms of a
-        relation, the direction, mechanism and purview of a causal link, or a
-        degree. ``None`` for the other totals of relations.
+        relation, the direction, mechanism and purview of a causal link, a
+        degree, or ``"CAUSE"`` or ``"EFFECT"`` for a purview, specified state or
+        repertoire. ``None`` for the other totals of relations.
     a_value : Any
-        Its value in the first result, usually φ or α, or ``None`` if the first
-        result does not have it.
+        Its value in the first result: usually φ or α, a purview or a state.
+        ``None`` if the first result does not have it, and for a repertoire.
     b_value : Any
         Its value in the second result, or ``None`` if the second does not have
-        it.
+        it, and for a repertoire.
     tone : str or None
         ``"cause"`` or ``"effect"``, to color it when it is shown in a notebook.
     """
@@ -285,3 +293,71 @@ def _diff_common(a: Any, b: Any) -> dict[str, Any]:
         "config_diff": _config_diff(a, b),
         "substrate_note": _substrate_note(a, b),
     }
+
+
+def _state_changes(a: Any, b: Any) -> tuple[Change, ...]:
+    """Return the change between two specified states of the same purview, if any."""
+    if a is None or b is None or a.purview != b.purview or a.state == b.state:
+        return ()
+    return (
+        Change(
+            "specified_state_changed",
+            str(a.direction),
+            a.state,
+            b.state,
+            tone_of(a.direction),
+        ),
+    )
+
+
+def _system_state_changes(a: Any, b: Any) -> tuple[Change, ...]:
+    """Return the changes in the cause and effect states of two system analyses."""
+    mine, theirs = getattr(a, "system_state", None), getattr(b, "system_state", None)
+    if mine is None or theirs is None:
+        return ()
+    return tuple(
+        change
+        for direction in Direction.both()
+        for change in _state_changes(mine[direction], theirs[direction])
+    )
+
+
+def _purview_changes(a: Any, b: Any) -> tuple[Change, ...]:
+    """Return what differs between two causes, or two effects, of a mechanism.
+
+    This is the purview, its specified state or its repertoire: only the first that
+    differs, because the others depend on it.
+    """
+    key, tone = str(a.direction), tone_of(a.direction)
+    if a.purview != b.purview:
+        return (Change("purview_changed", key, a.purview, b.purview, tone),)
+    if states := _state_changes(a.specified_state, b.specified_state):
+        return states
+    if a.repertoire is None or b.repertoire is None:
+        # Not computed, because φ was known to be 0 without it.
+        return ()
+    if cmp.numpy_aware_eq(a.repertoire, b.repertoire):
+        return ()
+    return (Change("repertoire_changed", key, tone=tone),)
+
+
+def _distinction_changes(a: Any, b: Any) -> list[Change]:
+    """Return the distinctions of ``a`` and ``b`` that were lost, gained or changed."""
+    mine, theirs = ({d.mechanism: d for d in group} for group in (a, b))
+    changes = [
+        Change("distinction_lost", mechanism, a_value=mine[mechanism].phi)
+        for mechanism in mine.keys() - theirs.keys()
+    ]
+    changes += [
+        Change("distinction_gained", mechanism, b_value=theirs[mechanism].phi)
+        for mechanism in theirs.keys() - mine.keys()
+    ]
+    for mechanism in mine.keys() & theirs.keys():
+        x, y = mine[mechanism], theirs[mechanism]
+        if (
+            not numerics.eq(float(x.phi), float(y.phi))
+            or _purview_changes(x.cause, y.cause)
+            or _purview_changes(x.effect, y.effect)
+        ):
+            changes.append(Change("distinction_changed", mechanism, x.phi, y.phi))
+    return changes
