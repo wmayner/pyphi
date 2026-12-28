@@ -824,7 +824,9 @@ def minimum_partitions(
         return _up_to_runner_up(partitions, values, floor, largest, limit), True
     except _StopError as stop:
         (rows,) = stop.args
-    if lowest and floor is None and values.phi(rows).min() <= 0:
+    # If φ isn't positive over one of them, it isn't over any. A sum of floats can be
+    # slightly larger than zero although φ is zero.
+    if lowest and floor is None and values.exact_phi(rows[:1])[0] <= 0:
         row = _lowest(partitions, values, rows[0])
         rows = np.stack([row, rows[0] if (rows[0] != row).any() else rows[1]])
     return rows, False
