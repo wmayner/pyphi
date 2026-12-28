@@ -544,6 +544,54 @@ def cause_marginal(
     )
 
 
+def averaging_entries(tpm: FactoredTPM, unit_indices: Collection[int]) -> int:
+    """Count the table entries that :func:`cause_marginal` goes through to average.
+
+    The number is 0 if no unit of the system has an input from the background. It does
+    not depend on the state.
+
+    Parameters
+    ----------
+    tpm : FactoredTPM
+        The TPM of the substrate.
+    unit_indices : collection of int
+        The units of the system.
+
+    Raises
+    ------
+    pyphi.exceptions.IntractableCauseInversionError
+        If :func:`cause_marginal` would raise it.
+    """
+    system = frozenset(unit_indices)
+    sizes = dict(enumerate(tpm.alphabet_sizes))
+    parents = {i: tpm.parents(i) for i in sizes}
+    background = {i: tuple(p for p in parents[i] if p not in system) for i in system}
+    affected = [i for i in sorted(system) if background[i]]
+    total = 0
+
+    def entries(units: Iterable[int]) -> int:
+        return math.prod(sizes[u] for u in units)
+
+    def eliminate(
+        scopes: list[tuple[int, ...]], keep: Collection[int]
+    ) -> list[tuple[int, ...]]:
+        """Do with the tables' units what :func:`_eliminate` does with the tables."""
+        nonlocal total
+        for unit in _order_of_sums(scopes, sizes, keep):
+            joined = {u for scope in scopes if unit in scope for u in scope}
+            total += entries(joined)
+            scopes = [scope for scope in scopes if unit not in scope]
+            scopes.append(tuple(joined - {unit}))
+        return scopes
+
+    # The same steps as in :func:`_weighted_sums`.
+    observed = [parents[k] for k in _observed(parents, affected, system)]
+    weights = eliminate(observed, {p for i in affected for p in background[i]})
+    for own in {background[i] for i in affected}:
+        eliminate([weights[k] for k in _dyadic.connected_outputs(weights, own)], own)
+    return total + sum(entries(parents[i]) * sizes[i] for i in affected)
+
+
 def cause_conditioned(
     tpm: FactoredTPM,
     unit_indices: tuple[int, ...],

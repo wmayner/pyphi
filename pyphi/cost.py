@@ -36,6 +36,7 @@ from pyphi.combinatorics import joint_partition_count as _joint_partitions
 from pyphi.combinatorics import wedge_tripartition_count as _wedges
 from pyphi.conf import config
 from pyphi.core._mean_product import multiplications
+from pyphi.core.tpm.marginalization import averaging_entries
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -414,6 +415,11 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         (``system_solver``) and need not be proportional to the number of partitions.
     specified_state_seconds : float or None
         The time to find the specified state of the system.
+    background_seconds : float or None
+        The time to average over the previous states of the units outside the system,
+        which the probabilities of causes under IIT 4.0 take. It is small if each unit
+        has few inputs, also in a large network. ``None`` if these units are held in
+        their current states, as in IIT 3.0.
     distinction_seconds : float or None
         The time to evaluate the mechanisms.
 
@@ -445,6 +451,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     mechanism_solver: str | None = None
     system_partition_seconds: float | None = None
     specified_state_seconds: float | None = None
+    background_seconds: float | None = None
     distinction_seconds: float | None = None
 
     @property
@@ -469,6 +476,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         return (
             (self.system_partition_seconds or 0.0)
             + (self.specified_state_seconds or 0.0)
+            + (self.background_seconds or 0.0)
             + (self.distinction_seconds or 0.0)
         )
 
@@ -493,6 +501,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "possible_relations": self.possible_relations,
             "system_partition_seconds": self.system_partition_seconds,
             "specified_state_seconds": self.specified_state_seconds,
+            "background_seconds": self.background_seconds,
             "distinction_seconds": self.distinction_seconds,
             "estimated_seconds": self.estimated_seconds,
             "capped": self.capped,
@@ -632,6 +641,9 @@ def estimate_analysis(
         If ``compute`` or ``formalism`` is unknown, ``compute`` is a function,
         arguments that exclude each other are combined, or ``state`` or ``subset``
         does not fit the substrate.
+    IntractableCauseInversionError
+        If the analysis would raise it, because the units outside the system are too
+        densely connected.
 
     Notes
     -----
@@ -890,6 +902,13 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         if compares_partitions or counts_distinctions:
             states, states_seconds = _specified_state_work(substrate, indices)
 
+    background_seconds: float | None = None
+    if config.formalism.iit.background_conditioning != "CONDITION_CURRENT_STATE":
+        background_seconds = 0.0
+        if compares_partitions or counts_distinctions:
+            entries = averaging_entries(substrate.tpm, indices)
+            background_seconds = _seconds(entries, 2.5e-8)
+
     counter = _Counter(limit)
     walk_capped = False
     system_solver: str | None = None
@@ -984,6 +1003,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         ),
         system_partition_seconds=partition_seconds,
         specified_state_seconds=states_seconds,
+        background_seconds=background_seconds,
         distinction_seconds=distinction_seconds,
     )
 

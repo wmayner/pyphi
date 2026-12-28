@@ -215,10 +215,10 @@ class IntractableMacroTransitionError(ValueError):
 
 
 class IntractableCauseInversionError(ValueError):
-    """The causes cannot be computed, because an intermediate array would be too large.
+    """The causes cannot be computed, because an intermediate table would be too large.
 
     The substrate is too densely connected for its size. Use fewer units or
-    fewer connections. See :doc:`/howto/large-systems`.
+    fewer connections. See :ref:`many-inputs`.
 
     It is also raised if a probability is close to the smallest number that a
     float can hold and the exact calculation that PyPhi then attempts would be

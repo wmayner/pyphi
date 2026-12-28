@@ -169,8 +169,8 @@ size of its units and the length of its steps) at which its $\varphi_s$ is highe
 ### Can I analyze a part of a larger network?
 
 Yes, with `subset=`. The cost depends on the number of units in the set that you analyze, and
-the network around it can have a hundred ({doc}`large-systems`). The other units are then
-*background units*. They influence the set from outside, in the state that they are in.
+the network around it can have a hundred if each has few inputs ({doc}`large-systems`). The
+other units are then {term}`background units`, which influence the set from outside.
 
 The result tells you how strong a candidate this set of units is, and what structure it has.
 It doesn't tell you whether the set is a complex. For that, you would have to compare it with

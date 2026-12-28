@@ -82,6 +82,7 @@ def refuse_if_long(estimate: AnalysisEstimate) -> None:
 def _shorter_analyses(estimate: AnalysisEstimate) -> list[str]:
     """Describe the analyses of the same system that would stay within the limit."""
     structure = estimate.compute in (None, "ces")
+    background = estimate.background_seconds or 0
     state = estimate.specified_state_seconds or 0
     distinctions = estimate.distinction_seconds
     without_partitions = state + (distinctions or 0)
@@ -102,9 +103,9 @@ def _shorter_analyses(estimate: AnalysisEstimate) -> list[str]:
                 "specifies"
             ] = distinctions
     return [
-        f"{text}, and takes about {format_duration(seconds)}."
+        f"{text}, and takes about {format_duration(background + seconds)}."
         for text, seconds in times.items()
-        if seconds <= LIMIT_SECONDS
+        if background + seconds <= LIMIT_SECONDS
     ]
 
 

@@ -11,6 +11,7 @@ from pyphi.core.tpm import _support
 from pyphi.core.tpm import marginalization
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import CauseMarginals
+from pyphi.core.tpm.marginalization import averaging_entries
 from pyphi.core.tpm.marginalization import cause_marginal
 from pyphi.macro import macro_tpms
 from pyphi.macro import micro_unit
@@ -276,16 +277,34 @@ def test_a_state_with_a_probability_below_the_smallest_float_is_reachable(bit):
     np.testing.assert_array_equal(cause.factor(0), table)
 
 
-def test_intractable_contraction_raises(monkeypatch):
-    """All-to-all coupling with a tiny cap: every elimination step exceeds it."""
-    rng = np.random.default_rng(11)
-    n = 6
-    factors = [_normalized(rng.random(((2,) * n) + (2,)) + 1e-3) for _ in range(n)]
-    factored = FactoredTPM(factors=factors)
-    monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 1)
-    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 8)
-    with pytest.raises(exceptions.IntractableCauseInversionError, match=r"\d+"):
-        cause_marginal(factored, state=(0,) * n, unit_indices=(0, 1))
+@pytest.mark.parametrize("seed", range(4))
+def test_the_averages_go_through_as_many_entries_as_counted(seed, monkeypatch):
+    """The products that are summed over a unit, and the tables of the system's units."""
+    rng = np.random.default_rng(seed)
+    sizes = [2, 3, 2, 2, 3, 2, 2, 4, 2]
+    parents = [tuple(sorted(rng.choice(9, size=3, replace=False))) for _ in sizes]
+    tables = [
+        _normalized(rng.random([*(sizes[p] for p in own), size]) + 1e-3)
+        for own, size in zip(parents, sizes, strict=True)
+    ]
+    tpm = FactoredTPM.from_factors(tables, parents)
+    entries = []
+
+    def counted(function):
+        def wrapper(table, *args):
+            entries.append(table.size)
+            return function(table, *args)
+
+        return wrapper
+
+    for name in ("_sum_out", "_sum_background"):
+        monkeypatch.setattr(
+            marginalization, name, counted(getattr(marginalization, name))
+        )
+    monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 0)
+    cause_marginal(tpm, state=(0,) * 9, unit_indices=(0, 1, 2))
+    assert averaging_entries(tpm, (0, 1, 2)) == sum(entries) > 0
+    assert averaging_entries(tpm, range(9)) == 0
 
 
 def test_intractable_contraction_is_refused_before_it_starts(monkeypatch):

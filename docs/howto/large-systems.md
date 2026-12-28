@@ -53,7 +53,8 @@ state = (1,) * 100
 
 ## Analyze a small system in it
 
-The size of the network hardly matters. What counts is the size of the system:
+If each unit has few inputs, the size of the network hardly matters. What counts is the
+size of the system:
 
 ```{code-cell} python
 local = pyphi.analyze(network, state, subset=(0, 1, 2, 3))
@@ -71,6 +72,35 @@ pyphi.analyze(smaller, state[:4], formalism="IIT_3_0")
 
 Don't do this for IIT 4.0. It would change the causes, for which IIT 4.0 averages over the
 previous states of the other units.
+
+(many-inputs)=
+### If the units have many inputs
+
+This average can take longer than everything else. PyPhi sums over one unit after another,
+and the more units are connected, the larger the tables get. In our tests with 12 networks of
+each kind, in which every unit had the same number of randomly chosen inputs, the average was
+always possible up to these numbers, and took up to 15 seconds:
+
+| Units in the network | Inputs per unit |
+| --- | --- |
+| 30 | 9 |
+| 40 | 5 |
+| 50 | 4 |
+| 100 | 3 |
+
+It is easier if units are connected only with others nearby. Rings and chains can have any
+length. {func}`pyphi.estimate_analysis` includes the average in its time, as
+`background_seconds`. If a table would take more than 1 GiB, both the estimate and the
+analysis raise an {class}`~pyphi.exceptions.IntractableCauseInversionError`.
+
+You then need a simpler model of what surrounds the system:
+
+- **Fewer units.** Leave out those that have the least influence on the system.
+- **Fewer inputs per unit.** To leave out a weak input, average the unit's table over the
+  states of this input, and remove it from `parents`.
+
+Either changes $\varphi$. Try different choices to see by how much, and say what you left out
+when you report the result.
 
 ## Compute part of a structure
 
