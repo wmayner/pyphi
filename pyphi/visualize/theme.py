@@ -49,8 +49,6 @@ class Theme:
         Color of what needs attention, such as states that cannot be reached.
     neutral_color : str, optional
         Color of what is in the background, such as candidates that were not selected.
-    face_colorscale : str, optional
-        Color scale of the bars in the spectrum view.
     face_opacity : float, optional
         Opacity of relation faces drawn as triangles, from 0 to 1. Default 0.2.
     text_size : int, optional
@@ -92,7 +90,6 @@ class Theme:
     highlight_color: str = "#e6b422"
     warning_color: str = "#d85a46"
     neutral_color: str = "#b0b0b0"
-    face_colorscale: str = "Blues"
     face_opacity: float = 0.2
     text_size: int = 12
     spoke_width: float = 1.5

@@ -341,7 +341,6 @@ def highlight_phi_fold(
     dimmed = dataclasses.replace(
         theme,
         colorscale="Greys",
-        face_colorscale="Greys",
         cause_color="#999999",
         effect_color="#999999",
         edge_color="rgba(150, 150, 150, 0.2)",

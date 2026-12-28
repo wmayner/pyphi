@@ -1,57 +1,43 @@
-from collections import Counter
+"""The spectrum view: Σφ_r of the relations of each degree."""
 
 import pytest
 
-
-@pytest.fixture(scope="module")
-def xor_projection():
-    from pyphi import examples
-    from pyphi.visualize.projection import project_ces
-
-    return project_ces(examples.xor_system().ces())
+from pyphi.visualize import plot_ces
+from test.relations.oracle import Oracle
+from test.relations.oracle import mechanisms
+from test.visualize.structures import chosen_structure
+from test.visualize.structures import example_structure
 
 
-def test_spectrum_aggregates_count_and_sum_phi(xor_projection):
-    import plotly.graph_objects as go
-
-    from pyphi.visualize.render.spectrum import render_relation_spectrum
-    from pyphi.visualize.theme import DEFAULT_THEME
-
-    fig = render_relation_spectrum(xor_projection, DEFAULT_THEME)
-    assert isinstance(fig, go.Figure)
-    (bar,) = fig.data
-    assert isinstance(bar, go.Bar)
-    # Degrees on the x-axis, Σφ as bar height, count in customdata.
-    degrees = list(bar.x)
-    expected_count = Counter(e.degree for e in xor_projection.edges)
-    assert degrees == sorted(expected_count)
-    for degree, height, count in zip(bar.x, bar.y, bar.customdata, strict=True):
-        relevant = [e.phi for e in xor_projection.edges if e.degree == degree]
-        assert height == pytest.approx(sum(relevant))
-        assert count[0] == len(relevant)
+@pytest.mark.parametrize("limit", [None, 1])
+@pytest.mark.parametrize("relations", ["ANALYTICAL", "CONCRETE"])
+def test_each_bar_covers_every_relation_of_the_degree(relations, limit):
+    ces = example_structure("iit4_2023_fig1a", relations)
+    fig = plot_ces(ces, view="spectrum", max_relations=limit)
+    (bars,) = fig.data
+    oracle = Oracle(ces.distinctions)
+    degrees = sorted({len(members) for members in oracle.relations})
+    assert list(bars.x) == degrees == [1, 2, 3, 4, 5]
+    sums = [float(oracle.sum_phi_of_degree(degree)) for degree in degrees]
+    assert list(bars.y) == pytest.approx(sums, rel=1e-12)
+    numbers = [oracle.num_relations_of_degree(degree) for degree in degrees]
+    names = [f"{n} relation{'s' if n > 1 else ''}" for n in numbers]
+    assert list(bars.text) == list(bars.customdata) == names
+    assert fig.layout.title.text == "6 distinctions, 45 relations"
 
 
-def test_plot_ces_spectrum_view_runs():
-    import plotly.graph_objects as go
+def test_many_bars_have_their_numbers_only_when_pointed_at():
+    # Ten distinctions with the same purviews: a relation for each set of them.
+    ces = chosen_structure([(m, 0.5, {0: 1}, {0: 1}) for m in mechanisms(10)])
+    fig = plot_ces(ces, view="spectrum")
+    (bars,) = fig.data
+    assert bars.text is None
+    assert bars.customdata[4] == "252 relations"
+    assert list(bars.x) == list(range(1, 11))
 
-    from pyphi import examples
-    from pyphi.visualize import plot_ces
 
-    fig = plot_ces(examples.xor_system().ces(), view="spectrum")
-    assert isinstance(fig, go.Figure)
-    assert any(isinstance(t, go.Bar) for t in fig.data)
-
-
-def test_spectrum_is_cap_independent_on_analytical():
-    import pyphi
-    from pyphi import examples
-    from pyphi.visualize import plot_ces
-
-    with pyphi.config.override(relation_computation="ANALYTICAL"):
-        ces = examples.xor_system().ces()
-        spectrum = ces.relations.degree_spectrum()
-        fig = plot_ces(ces, view="spectrum", max_relations=1)
-    # Bars reflect the full closed-form spectrum, not the single rendered edge.
-    (bar,) = fig.data
-    assert list(bar.x) == sorted(spectrum)
-    assert list(bar.y) == pytest.approx([spectrum[d][1] for d in sorted(spectrum)])
+def test_a_structure_without_relations_says_so():
+    ces = chosen_structure([((0,), 0.5, {0: 1}, {1: 1})])
+    fig = plot_ces(ces, view="spectrum")
+    assert fig.layout.annotations[0].text == "No relations"
+    assert fig.layout.title.text == "1 distinction"
