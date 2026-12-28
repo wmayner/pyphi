@@ -892,12 +892,14 @@ def test_analyze_surfaces_pre_specificity_phi_on_nonunique_state():
     assert "Pre-specificity φ_s" in out["card"]
 
 
-def test_estimate_cost_states_what_the_seconds_cover(basic_handle):
-    full = srv.estimate_cost(basic_handle, compute="full")
-    sia = srv.estimate_cost(basic_handle, compute="sia")
-    assert "system-partition" in full["estimated_cpu_seconds_covers"]
-    assert sia["estimated_cpu_seconds"] is None
-    assert "system-partition" in sia["estimated_cpu_seconds_covers"]
+@pytest.mark.parametrize("compute", ["full", "sia", "distinctions"])
+def test_estimate_cost_gives_the_time_of_the_whole_analysis(basic_handle, compute):
+    out = srv.estimate_cost(basic_handle, compute=compute)
+    estimate = pyphi.estimate_analysis(
+        pyphi.examples.basic_substrate(), compute=None if compute == "full" else compute
+    )
+    assert out["estimated_seconds"] == estimate.estimated_seconds > 0
+    assert [key for key in out if "seconds" in key] == ["estimated_seconds"]
 
 
 def test_substrate_summary_carries_the_tpm_as_rows(basic_handle):
@@ -1214,9 +1216,8 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     assert partial["summary"]["certified_lower_bound"] is False
 
 
-def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
-    """UPPER_BOUND admits dense 7u CES (refused under EXACT), refuses dense 9u,
-    and estimate_cost exposes total_estimated_cpu_seconds."""
+def test_guard_upper_bound_distinction_axis():
+    """UPPER_BOUND admits dense 7u CES (refused under EXACT) and refuses dense 9u."""
     import pyphi
 
     dense7 = pyphi.Substrate(np.full((2**7, 7), 0.5), cm=np.ones((7, 7), dtype=int))
@@ -1231,10 +1232,6 @@ def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
         est9_ub = pyphi.estimate_analysis(dense9, compute="full")
         with pytest.raises(ValueError, match="upper-bound distinction work units"):
             srv._refuse_if_large(est9_ub, "full", 9)
-
-    sia_cost = srv.estimate_cost(basic_handle, compute="sia")
-    assert sia_cost["estimated_cpu_seconds"] is None
-    assert sia_cost["total_estimated_cpu_seconds"] > 0.0
 
 
 def test_workflows_topic_covers_2_0_ecosystems():

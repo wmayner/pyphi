@@ -22,10 +22,9 @@ additional unit makes an analysis two to four times longer, and under IIT 3.0 ab
 Use `estimate_cost`, or `pyphi.estimate_analysis` in Python, with the same arguments as the
 analysis. It takes a few seconds and computes no φ. Then tell the user what to expect.
 
-- `total_estimated_cpu_seconds` (in Python, `estimated_seconds`) is the time on one core. For
-  φₛ it is usually right within a factor of three. For a structure it is usually too high,
-  often by a factor of ten or more, because PyPhi can skip many purviews that the estimate
-  counts. Use it to tell seconds from days.
+- `estimated_seconds` is the time on one core. For φₛ it is usually right within a factor of
+  three. For a structure it is usually too high, often by a factor of ten or more, because
+  PyPhi can skip many purviews that the estimate counts. Use it to tell seconds from days.
 - If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
   can be far too low. In Python, raise `limit`.
 - Ties are not included. If a symmetric system specifies several states equally well, even

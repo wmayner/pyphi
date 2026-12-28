@@ -33,7 +33,6 @@ from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.cost import estimate_analysis
 from pyphi.cost import format_count
-from pyphi.cost import runtime_seconds
 from pyphi.formalism.iit4 import _escalation
 from pyphi.formalism.iit4 import _system_mip
 
@@ -812,10 +811,9 @@ def estimate_cost(
         ``mechanism_partition_sweeps``. If ``walk_capped`` in it is true, counting
         stopped early, and the counts are lower bounds that can be far too low.
 
-        ``total_estimated_cpu_seconds`` is the approximate time on one core. The part of
-        it for the distinctions is ``estimated_cpu_seconds``, or null if there is none.
-        Use these numbers to tell seconds from days. They describe the tasks of large
-        campaigns, and a system of a few units can take much less time.
+        ``estimated_seconds`` is the approximate time of the whole analysis on one core.
+        Use it to tell seconds from days. For a cause-effect structure it is usually too
+        high, often by a factor of ten or more.
     """
     compute_arg = _compute_arg(compute)
     substrate = _get_substrate(handle)
@@ -828,7 +826,6 @@ def estimate_cost(
             congruent=congruent,
             scope=_guard.scope_from_json(scope, substrate),
         )
-    units = estimate.distinction_units
     return {
         "card": str(estimate),
         # The tool's own spelling of the full analysis, as its argument takes it.
@@ -838,18 +835,7 @@ def estimate_cost(
             "conditional_composition": estimate.conditional_composition,
             "system_partition_units": estimate.system_partition_units,
         },
-        "estimated_cpu_seconds": (None if units is None else runtime_seconds(units)),
-        "total_estimated_cpu_seconds": estimate.estimated_seconds,
-        "estimated_cpu_seconds_covers": (
-            "the distinction axis only (mechanisms, purviews, mechanism "
-            "partitions); the system-partition axis is not calibrated to "
-            "seconds and is excluded, so a 'sia' estimate has no seconds and "
-            "a 'full' estimate leaves that axis out. The conversion to "
-            "seconds is calibrated on campaign shards over 16- and 21-unit "
-            "substrates; analyze on a system of a few units can finish far "
-            "sooner, so this is a figure for planning a campaign, not the "
-            "running time of analyze"
-        ),
+        "estimated_seconds": estimate.estimated_seconds,
     }
 
 
