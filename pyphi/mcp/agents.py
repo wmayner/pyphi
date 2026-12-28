@@ -16,12 +16,10 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from importlib import resources
-from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from pyphi.mcp import content
@@ -37,18 +35,13 @@ AGENTS: dict[str, tuple[str, str]] = {
 #: Environment variables that move an agent's directory out of the home directory.
 MOVED_BY: dict[str, str] = {"claude-code": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 
-#: Written inside every installed skill directory, holding the PyPhi version
-#: that wrote it. Removal touches only directories containing this file, so a
-#: hand-written skill that shares a name is left alone.
+#: The name of PyPhi's skill, and of the directory that it gets.
+SKILL = "pyphi"
+
+#: Written inside the installed skill, holding the PyPhi version that wrote it. Removal
+#: touches only a directory with this file, so a skill of the same name that the user
+#: wrote is left alone.
 SENTINEL = ".pyphi-skill"
-
-#: Skills whose ``references/`` is filled from the reference topics at install
-#: time.
-REFERENCED: frozenset[str] = frozenset({"pyphi"})
-
-#: Skills earlier versions of PyPhi installed and this one no longer ships.
-#: Installing and uninstalling both delete a copy PyPhi wrote.
-RETIRED: frozenset[str] = frozenset({"iit"})
 
 #: Agents whose skills directory Cursor also reads, so writing to Cursor's own
 #: directory as well would load every skill twice there.
@@ -122,138 +115,59 @@ class Target:
     path: Path
 
 
-def _directory(name: str, home: Path | None) -> Path:
+def _directory(name: str) -> Path:
     """Return the directory in which an agent keeps its settings and skills."""
-    if home is None and (moved := os.environ.get(MOVED_BY.get(name, ""))):
-        return Path(moved)
-    return (home or Path.home()) / AGENTS[name][0]
+    moved = os.environ.get(MOVED_BY.get(name, ""))
+    return Path(moved) if moved else Path.home() / AGENTS[name][0]
 
 
-def detect(home: Path | None = None) -> list[Target]:
-    """Return the coding agents that are installed on this computer.
+def resolve(names: list[str], paths: list[Path]) -> list[Target]:
+    """Return the agents that the user named, or all installed ones if none were named.
 
     An agent counts as installed if its directory exists, such as ``~/.claude``.
 
     Parameters
     ----------
-    home : Path, optional
-        Where to look for these directories. By default, in the user's home directory, or
-        where the variables in :data:`MOVED_BY` say.
-
-    Returns
-    -------
-    list of Target
-        The agents, in the order of :data:`AGENTS`.
-    """
-    return [
-        Target(name, display, directory / "skills")
-        for name, (_, display) in AGENTS.items()
-        if (directory := _directory(name, home)).is_dir()
-    ]
-
-
-def chosen(
-    names: list[str], paths: list[Path], home: Path | None = None
-) -> list[Target]:
-    """Return the agents with the given names, and the given skills directories.
-
-    Parameters
-    ----------
     names : list of str
-        Agents, as keys of :data:`AGENTS`. They do not have to be installed.
+        Agents that the user named, as keys of :data:`AGENTS`. They do not have to be
+        installed.
     paths : list of Path
-        Skills directories of other agents.
-    home : Path, optional
-        The directory that contains the directories of the named agents. By default, the
-        user's home directory.
+        Skills directories of other agents that the user named.
 
     Returns
     -------
     list of Target
-        The named agents, followed by the directories.
+        The agents, followed by one for each directory.
     """
+    if not names and not paths:
+        names = [name for name in AGENTS if _directory(name).is_dir()]
     return [
-        *(
-            Target(name, AGENTS[name][1], _directory(name, home) / "skills")
-            for name in names
-        ),
-        *(Target(str(path), str(path), Path(path)) for path in paths),
+        *(Target(name, AGENTS[name][1], _directory(name) / "skills") for name in names),
+        *(Target(str(path), str(path), path) for path in paths),
     ]
-
-
-def resolve(
-    names: list[str], paths: list[Path], home: Path | None = None
-) -> list[Target]:
-    """Return the agents that the user named, or all installed ones if none were named.
-
-    Parameters
-    ----------
-    names : list of str
-        Agents that the user named, as keys of :data:`AGENTS`.
-    paths : list of Path
-        Skills directories that the user named.
-    home : Path, optional
-        The directory that contains the agents' directories. By default, the user's home
-        directory.
-
-    Returns
-    -------
-    list of Target
-        From :func:`chosen` if there is any name or path, and otherwise from
-        :func:`detect`.
-    """
-    if names or paths:
-        return chosen(names, paths, home=home)
-    return detect(home=home)
 
 
 def _split_cursor(
-    targets: list[Target], explicit: bool, home: Path | None = None
+    targets: list[Target], explicit: bool
 ) -> tuple[list[Target], Target | None]:
-    """Leave out Cursor if it finds the skills in another agent's directory.
+    """Leave out Cursor if it finds the skill in another agent's directory.
 
-    Cursor also reads the skills of Claude Code and Codex, and would otherwise have each
+    Cursor also reads the skills of Claude Code and Codex, and would otherwise have the
     skill twice. If the user named Cursor (``explicit``), it is not left out.
 
     Returns
     -------
     tuple of list and (Target or None)
-        The agents to write to, and Cursor if an earlier copy in its own directory should
-        be removed. That is also the case if Cursor is installed and the user named only
-        the other agents.
+        The agents to write to, and Cursor if it is installed and reads the skill of
+        another one. An earlier copy in its own directory should then be removed.
     """
-    names = {target.name for target in targets}
-    if not names & CURSOR_READS:
+    if not {target.name for target in targets} & CURSOR_READS:
         return targets, None
-    if not explicit and "cursor" in names:
-        cursor = next(target for target in targets if target.name == "cursor")
-        return [target for target in targets if target is not cursor], cursor
-    if explicit and "cursor" not in names:
-        (cursor,) = chosen(["cursor"], [], home=home)
-        if cursor.path.parent.is_dir():
-            return targets, cursor
-    return targets, None
-
-
-def _source() -> Traversable:
-    return resources.files(__package__) / "skills"
-
-
-def skill_names() -> list[str]:
-    """Return the names of the skills that come with PyPhi."""
-    return sorted(entry.name for entry in _source().iterdir() if entry.is_dir())
-
-
-def _skills(names: list[str]) -> str:
-    """Return ``"the pyphi skill"``, or ``"the a, b skills"`` for several names."""
-    return f"the {', '.join(names)} skill{'s' if len(names) > 1 else ''}"
-
-
-def _version() -> str:
-    try:
-        return metadata.version("pyphi")
-    except metadata.PackageNotFoundError:
-        return "unknown"
+    if not explicit:
+        targets = [target for target in targets if target.name != "cursor"]
+    (cursor,) = resolve(["cursor"], [])
+    left_out = cursor not in targets and cursor.path.parent.is_dir()
+    return targets, cursor if left_out else None
 
 
 def _written_by_pyphi(skill: Path) -> bool:
@@ -261,25 +175,14 @@ def _written_by_pyphi(skill: Path) -> bool:
     return (skill / SENTINEL).is_file() and not skill.is_symlink()
 
 
-def _remove_marked(path: Path, names: Iterable[str]) -> list[str]:
-    """Delete the named skills if PyPhi wrote them, and return the names of those."""
-    removed: list[str] = []
-    for name in names:
-        destination = path / name
-        if _written_by_pyphi(destination):
-            shutil.rmtree(destination)
-            removed.append(name)
-    return removed
-
-
 def deliver(target: Target) -> None:
-    """Copy PyPhi's skills to the skills directory of an agent.
+    """Copy PyPhi's skill to the skills directory of an agent.
 
     An earlier copy is replaced. A skill of the same name that PyPhi did not write is
     kept, and so is a link of that name, wherever it leads.
 
-    The ``pyphi`` skill comes with the reference documents of :mod:`pyphi.mcp.content`. A
-    file named ``.pyphi-skill`` in each copy marks it as written by PyPhi, so that
+    The skill comes with the reference documents of :mod:`pyphi.mcp.content`. A file
+    named ``.pyphi-skill`` in the copy marks it as written by PyPhi, so that
     :func:`remove` can recognize it.
 
     Parameters
@@ -294,34 +197,28 @@ def deliver(target: Target) -> None:
     OSError
         If the directory cannot be written.
     """
-    _remove_marked(target.path, sorted(RETIRED))
-    for name in skill_names():
-        destination = target.path / name
-        if os.path.lexists(destination) and not _written_by_pyphi(destination):
-            raise FileExistsError(
-                f"{destination} is not from PyPhi and was left as it is; rename it "
-                "and run the command again"
-            )
-        with resources.as_file(_source() / name) as source:
-            shutil.copytree(source, destination, dirs_exist_ok=True)
-        (destination / SENTINEL).write_text(_version() + "\n", encoding="utf-8")
-        if name in REFERENCED:
-            references = destination / "references"
-            # Rebuilt rather than merged, so a topic that was renamed or
-            # dropped does not leave its old document behind on re-install.
-            shutil.rmtree(references, ignore_errors=True)
-            references.mkdir()
-            for topic in content.topics():
-                (references / f"{topic}.md").write_text(
-                    content.load(topic), encoding="utf-8"
-                )
+    destination = target.path / SKILL
+    if os.path.lexists(destination) and not _written_by_pyphi(destination):
+        raise FileExistsError(
+            f"{destination} is not from PyPhi and was left as it is; rename it "
+            "and run the command again"
+        )
+    # A document that was renamed or dropped does not stay behind.
+    remove(target)
+    with resources.as_file(resources.files(__package__) / "skills" / SKILL) as source:
+        shutil.copytree(source, destination)
+    version = metadata.version("pyphi")
+    (destination / SENTINEL).write_text(f"{version}\n", encoding="utf-8")
+    references = destination / "references"
+    references.mkdir()
+    for topic in content.topics():
+        (references / f"{topic}.md").write_text(content.load(topic), encoding="utf-8")
 
 
-def remove(target: Target) -> list[str]:
-    """Delete PyPhi's skills from the skills directory of an agent.
+def remove(target: Target) -> bool:
+    """Delete PyPhi's skill from the skills directory of an agent.
 
-    This includes skills that only earlier versions of PyPhi installed. A skill of the
-    same name that PyPhi did not write is kept.
+    A skill of the same name that PyPhi did not write is kept.
 
     Parameters
     ----------
@@ -330,12 +227,14 @@ def remove(target: Target) -> list[str]:
 
     Returns
     -------
-    list of str
-        The names of the skills that were deleted.
+    bool
+        Whether there was a skill to delete.
     """
-    if not target.path.is_dir():
-        return []
-    return _remove_marked(target.path, [*skill_names(), *sorted(RETIRED)])
+    skill = target.path / SKILL
+    if not _written_by_pyphi(skill):
+        return False
+    shutil.rmtree(skill)
+    return True
 
 
 def interactive() -> bool:
@@ -416,30 +315,20 @@ def execute(command: Sequence[str], directory: Path | None = None) -> str:
 
 
 def install_step(
-    *,
-    skills: bool | None,
-    names: list[str],
-    paths: list[Path],
-    home: Path | None = None,
+    *, skills: bool | None, names: list[str], paths: list[Path]
 ) -> list[str]:
-    """Offer PyPhi's skills to the user, and install them if the answer is yes.
+    """Offer PyPhi's skill to the user, and install it if the answer is yes.
 
-    If Claude Code or Codex gets the skills, Cursor does not, because it reads those of
-    the other two. This also deletes skills that only earlier versions of PyPhi
-    installed, whatever the answer.
+    If Claude Code or Codex gets the skill, Cursor does not, because it reads those of
+    the other two.
 
     Parameters
     ----------
     skills : bool or None
-        True installs the skills without asking, and False does not install them.
-        ``None`` asks, and does not install them if there is nobody to ask.
-    names : list of str
-        Agents that the user named, as for :func:`resolve`.
-    paths : list of Path
-        Skills directories that the user named.
-    home : Path, optional
-        The directory that contains the agents' directories. By default, the user's home
-        directory.
+        True installs the skill without asking, and False does not install it. ``None``
+        asks, and does not install it if there is nobody to ask.
+    names, paths : list
+        The agents, as for :func:`resolve`.
 
     Returns
     -------
@@ -449,118 +338,84 @@ def install_step(
     Raises
     ------
     RuntimeError
-        If the skills could not be written everywhere, or if there is nobody to install
-        them for although ``skills`` is True. The message also has what was done.
+        If the skill could not be written everywhere, or if there is nobody to install
+        it for although ``skills`` is True. The message also has what was done.
     """
-    resolved = resolve(names, paths, home=home)
-    # A retired skill goes whether or not new skills are accepted, so an
-    # upgrade never leaves it beside the skill that replaced it.
-    retired = [
-        f"removed the retired {', '.join(removed)} skill from {target.path}"
-        for target in resolved
-        if (removed := _remove_marked(target.path, sorted(RETIRED)))
-    ]
-    targets, covered = _split_cursor(resolved, explicit=bool(names or paths), home=home)
+    targets, cursor = _split_cursor(resolve(names, paths), bool(names or paths))
     if skills and not targets:
-        raise RuntimeError(f"did not install {_skills(skill_names())}: {_NOBODY}")
+        raise RuntimeError(f"did not install the {SKILL} skill: {_NOBODY}")
     if not targets or skills is False:
-        return retired
+        return []
     if skills is None:
         if not interactive():
-            return [
-                *retired,
-                "skipped the skills; run `pyphi-mcp install --skills` to add them",
-            ]
+            return ["skipped the skill; run `pyphi-mcp install --skills` to add it"]
         displayed = ", ".join(target.display for target in targets)
-        if not confirm(f"Install {_skills(skill_names())} for {displayed}?"):
-            return retired
-    installed = _skills(skill_names())
-    actions = retired
+        if not confirm(f"Install the {SKILL} skill for {displayed}?"):
+            return []
+    actions: list[str] = []
     delivered = failed = False
     for target in targets:
         try:
             deliver(target)
         except OSError as error:
             failed = True
-            actions.append(f"could not write skills to {target.path}: {error}")
+            actions.append(f"could not write the skill to {target.path}: {error}")
         else:
             delivered = delivered or target.name in CURSOR_READS
-            actions.append(f"installed {installed} in {target.path}")
+            actions.append(f"installed the {SKILL} skill in {target.path}")
     # Cursor's own copy goes only once Cursor can read one elsewhere.
-    if covered is not None and delivered and (remove(covered) or covered in resolved):
-        actions.append(
-            f"left {covered.display} out: it reads the skills written for "
-            "the other agents"
-        )
+    if cursor is not None and delivered:
+        remove(cursor)
+        actions.append("left Cursor out: it reads the skill of the other agents")
     if failed:
         raise RuntimeError("\n".join(actions))
     return actions
 
 
-def remove_step(
-    *, names: list[str], paths: list[Path], home: Path | None = None
-) -> list[str]:
-    """Delete PyPhi's skills from the skills directory of each agent.
+def remove_step(*, names: list[str], paths: list[Path]) -> list[str]:
+    """Delete PyPhi's skill from the skills directory of each agent.
 
     Parameters
     ----------
     names, paths : list
         The agents, as for :func:`resolve`.
-    home : Path, optional
-        As for :func:`resolve`.
 
     Returns
     -------
     list of str
         What was deleted, one line for each agent.
     """
-    actions: list[str] = []
-    for target in resolve(names, paths, home=home):
-        removed = remove(target)
-        if removed:
-            actions.append(f"removed {_skills(removed)} from {target.path}")
-    return actions
+    return [
+        f"removed the {SKILL} skill from {target.path}"
+        for target in resolve(names, paths)
+        if remove(target)
+    ]
 
 
-def describe(
-    *, names: list[str], paths: list[Path], home: Path | None = None
-) -> list[str]:
+def describe(*, names: list[str], paths: list[Path]) -> list[str]:
     """Return what :func:`install_step` would install, without installing it.
 
     Parameters
     ----------
     names, paths : list
         The agents, as for :func:`resolve`.
-    home : Path, optional
-        As for :func:`resolve`.
 
     Returns
     -------
     list of str
         One line for each skills directory.
     """
-    installed = _skills(skill_names())
-    return [
-        f"{target.path}: {installed}"
-        for target in _split_cursor(
-            resolve(names, paths, home=home), explicit=bool(names or paths), home=home
-        )[0]
-    ]
+    targets, _ = _split_cursor(resolve(names, paths), bool(names or paths))
+    return [f"{target.path}: the {SKILL} skill" for target in targets]
 
 
-def _agents(names: list[str], paths: list[Path], home: Path | None) -> list[Target]:
+def _agents(names: list[str], paths: list[Path]) -> list[Target]:
     """Return the agents of :func:`resolve` without the directories in ``paths``."""
-    return [
-        target for target in resolve(names, paths, home=home) if target.name in AGENTS
-    ]
+    return [target for target in resolve(names, paths) if target.name in AGENTS]
 
 
 def plugin_step(
-    *,
-    plugin: bool | None,
-    names: list[str],
-    paths: list[Path],
-    home: Path | None = None,
+    *, plugin: bool | None, names: list[str], paths: list[Path]
 ) -> list[str]:
     """Offer the IIT Expert plugin to the user, and install it if the answer is yes.
 
@@ -577,9 +432,6 @@ def plugin_step(
     paths : list of Path
         Skills directories that the user named. They are ignored, because the commands of
         their agents are not known.
-    home : Path, optional
-        The directory that contains the agents' directories. By default, the user's home
-        directory.
 
     Returns
     -------
@@ -593,7 +445,7 @@ def plugin_step(
         ``plugin`` is True. The message has the commands for the user to run, and what
         was done for the other agents.
     """
-    targets = _agents(names, paths, home)
+    targets = _agents(names, paths)
     if plugin and not targets:
         raise RuntimeError(
             f"did not install the IIT Expert plugin: {_NOBODY}, or see {INSTALL_PAGE}"
@@ -640,17 +492,13 @@ def plugin_step(
     return actions + manual
 
 
-def describe_plugin(
-    *, names: list[str], paths: list[Path], home: Path | None = None
-) -> list[str]:
+def describe_plugin(*, names: list[str], paths: list[Path]) -> list[str]:
     """Return the commands that :func:`plugin_step` would run, without running them.
 
     Parameters
     ----------
     names, paths : list
         The agents, as for :func:`resolve`.
-    home : Path, optional
-        As for :func:`resolve`.
 
     Returns
     -------
@@ -659,7 +507,7 @@ def describe_plugin(
         settings.
     """
     lines: list[str] = []
-    for target in _agents(names, paths, home):
+    for target in _agents(names, paths):
         commands = PLUGIN_COMMANDS.get(target.name)
         how = _shown(commands) if commands is not None else CURSOR_STEPS
         lines.append(f"IIT Expert plugin for {target.display}: {how}")
@@ -676,9 +524,7 @@ def _has_plugin(target: Target) -> bool:
         return False
 
 
-def plugin_removal_hint(
-    *, names: list[str], paths: list[Path], home: Path | None = None
-) -> list[str]:
+def plugin_removal_hint(*, names: list[str], paths: list[Path]) -> list[str]:
     """Return how to remove the IIT Expert plugin from the agents that have it.
 
     ``pyphi-mcp uninstall`` does not remove the plugin.
@@ -687,8 +533,6 @@ def plugin_removal_hint(
     ----------
     names, paths : list
         The agents, as for :func:`resolve`.
-    home : Path, optional
-        As for :func:`resolve`.
 
     Returns
     -------
@@ -699,6 +543,6 @@ def plugin_removal_hint(
     return [
         f"the IIT Expert plugin stays installed in {target.display}; "
         f"remove it with: {' '.join(PLUGIN_REMOVAL[target.name])}"
-        for target in _agents(names, paths, home)
+        for target in _agents(names, paths)
         if target.name in PLUGIN_REMOVAL and _has_plugin(target)
     ]
