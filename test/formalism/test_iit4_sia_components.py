@@ -21,6 +21,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from pyphi import Substrate
+from pyphi import System
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
@@ -29,8 +31,10 @@ from pyphi.formalism.iit4 import _has_no_cause_or_effect
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import NullCut
 from pyphi.models.state_specification import StateSpecification
+from pyphi.partition import system_partition_types
 from test.conftest import IIT_4_CONFIG
 
 # Expected phi values extracted from JSON fixtures in test/data/sia/
@@ -160,6 +164,27 @@ def test_sia_single_direction_with_shortcircuit():
         )
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_given_partitions_are_evaluated_whatever_the_connections(preset):
+    # A and B are both noisy copies of A, so nothing connects B to A.
+    substrate = Substrate([[0.1, 0.2], [0.9, 0.8], [0.1, 0.2], [0.9, 0.8]])
+    # Without the connection from A to B, B is ON with probability 1/2 and not 0.8. The
+    # cause is the smaller side: state (1, 1) has probability 0.72 after two of the four
+    # states, and 0.02 after the others.
+    phi = 0.72 / (2 * 0.72 + 2 * 0.02) * math.log2(0.8 / 0.5)
+    with config.override(**preset):
+        system = System(substrate, (1, 1))
+        a_to_b = DirectedBipartition(Direction.EFFECT, (0,), (1,))
+        b_to_a = DirectedBipartition(Direction.EFFECT, (1,), (0,))
+        found = system.sia(partitions=[a_to_b])
+        assert found.partition == a_to_b
+        assert found.phi == pytest.approx(phi, abs=1e-12)
+        assert system.sia(partitions=[a_to_b, b_to_a]).phi == 0
+        # φₛ of the system itself is 0 with every scheme.
+        for scheme in system_partition_types.all():
+            assert system.sia(partition_scheme=scheme).phi == 0
+
+
 class TestNullSIAIntrinsicInformation:
     """Null SIAs must not fabricate a zero intrinsic differentiation.
 
@@ -173,11 +198,6 @@ class TestNullSIAIntrinsicInformation:
     def _reducible_system():
         """A 2-unit substrate that is not strongly connected (A→A, A→B, B→B)
         with noisy dynamics, so ii(s) is well-defined and nonzero."""
-        import numpy as np
-
-        from pyphi import Substrate
-        from pyphi import System
-
         tpm = np.array(
             [
                 [0.2, 0.1],
