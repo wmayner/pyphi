@@ -33,7 +33,9 @@ was used to build the substrates in Mayner, Juel & Tononi (2024).
 import numpy as np
 from scipy.special import expit
 
+from .utils import _logistic
 from .utils import _number_for_one_state
+from .utils import _probability_of_on
 from .utils import map_to_floor_and_ceil
 
 # Default state-dependent coupling for ``resonator``, keyed by
@@ -190,7 +192,7 @@ def _modulated_input(
     )
 
 
-@_number_for_one_state
+@_probability_of_on
 def sigmoid(
     element,
     weights,
@@ -249,12 +251,10 @@ def sigmoid(
     indices, s = _inputs(element, weights, state, inputs)
     w = _input_weights("sigmoid", element, weights, indices, input_weights)
     x = 2 * s - 1 if ising else s
-    return map_to_floor_and_ceil(
-        expit(determinism * (x @ w - threshold)), floor, ceiling
-    )
+    return _logistic(determinism * (x @ w - threshold), floor, ceiling)
 
 
-@_number_for_one_state
+@_probability_of_on
 def resonator(
     element,
     weights,
@@ -328,9 +328,7 @@ def resonator(
     own = _own_state(element, state)
     factors = np.array([g[unit, i] for unit in (0, 1) for i in (0, 1)], dtype=float)
     support = (2 * own - 1) * (factors[2 * own[..., np.newaxis] + s] @ w)
-    return map_to_floor_and_ceil(
-        expit(determinism * (support - threshold)), floor, ceiling
-    )
+    return _logistic(determinism * (support - threshold), floor, ceiling)
 
 
 @_number_for_one_state

@@ -245,8 +245,9 @@ def _probability_tables(
             units = tuple(sorted(read))
             states = _states(units, n)
         base, parameters = _unwrap(function)
-        if base is ising.probability:
-            off, on = ising._probabilities(element, weights, states, **parameters)
+        off_and_on = getattr(base, "off_and_on", None) if built_in else None
+        if off_and_on is not None:
+            off, on = off_and_on(element, weights, states, **parameters)
         else:
             if built_in:
                 on = function(element, weights, states)

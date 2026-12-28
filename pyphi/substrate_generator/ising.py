@@ -8,7 +8,6 @@
 import math
 
 import numpy as np
-from scipy.special import expit
 
 from pyphi.core.tpm import _dyadic
 
@@ -51,26 +50,7 @@ def energy(element, weights, state):
     return np.ldexp(total.astype(float), 1 - divisor.bit_length())
 
 
-def _probabilities(
-    element,
-    weights,
-    state,
-    temperature=1.0,
-    field=0.0,
-    constant_log_odds=False,
-    **_kwargs,
-):
-    """Return the probabilities of OFF and ON, computing the smaller one directly."""
-    if temperature == 0:
-        raise ValueError("temperature must be nonzero")
-    if constant_log_odds:
-        temperature *= math.fsum(weights[:, element]) or 1
-    logits = (energy(element, weights, utils.binary2spin(state)) - field) / temperature
-    tail = expit(-np.abs(logits))
-    return np.where(logits > 0, tail, 1 - tail), np.where(logits > 0, 1 - tail, tail)
-
-
-@utils._number_for_one_state
+@utils._probability_of_on
 def probability(
     element,
     weights,
@@ -115,6 +95,9 @@ def probability(
     ValueError
         If ``temperature`` is 0.
     """
-    return _probabilities(
-        element, weights, state, temperature, field, constant_log_odds
-    )[1]
+    if temperature == 0:
+        raise ValueError("temperature must be nonzero")
+    if constant_log_odds:
+        temperature *= math.fsum(weights[:, element]) or 1
+    local_field = energy(element, weights, utils.binary2spin(state))
+    return utils._logistic((local_field - field) / temperature)
