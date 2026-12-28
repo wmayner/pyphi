@@ -728,7 +728,7 @@ def test_the_plot_folders_of_servers_that_were_killed_are_removed(tmp_path, monk
 def test_summary_records_joint_reading_selection(method, basic_handle, monkeypatch):
     out = srv.analyze(basic_handle, BASIC_STATE)
     result = _state.get_result(out["result_ref"])
-    monkeypatch.setattr(result.distinctions, "_resolution_method", method)
+    monkeypatch.setitem(vars(result.distinctions), "_resolution_method", method)
     for value in (result, result.ces, result.distinctions):
         assert srv.result_summary(value)["reading_selection"] == method
 
