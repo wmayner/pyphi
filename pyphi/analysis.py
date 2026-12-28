@@ -25,6 +25,8 @@ from typing import get_args
 
 from pyphi import validate
 from pyphi._workflow import run_batch
+from pyphi._workflow import same_table
+from pyphi._workflow import same_value
 from pyphi._workflow import scientific_config
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -717,15 +719,11 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, TrajectoryAnalysis):
             return NotImplemented
-        if len(self._frame) or len(other._frame):
-            same_frame = self._frame.equals(other._frame)
-        else:
-            same_frame = list(self._frame.columns) == list(other._frame.columns)
         return (
             self.states == other.states
-            and dict(self.unique_results) == dict(other.unique_results)
+            and same_value(self.unique_results, other.unique_results)
             and self.skipped == other.skipped
-            and same_frame
+            and same_table(self._frame, other._frame)
             and scientific_config(self.config) == scientific_config(other.config)
         )
 

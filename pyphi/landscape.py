@@ -65,7 +65,7 @@ from numpy.typing import NDArray
 from pyphi import numerics
 from pyphi._workflow import WeightAxis as _WeightAxis
 from pyphi._workflow import formalism_preset
-from pyphi._workflow import same_mapping as _same_dict
+from pyphi._workflow import same_table
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
 from pyphi._workflow import validate_weight_index as _weight_index
@@ -242,18 +242,10 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
-        # ``==`` on DataFrames is elementwise, so compare ``df`` with
-        # ``equals``. That also compares column types, which carry no data
-        # in a table without rows and do not survive saving, so two such
-        # tables are equal when their columns are.
         if not isinstance(other, LandscapeSection):
             return NotImplemented
-        if len(self.df) or len(other.df):
-            same_table = self.df.equals(other.df)
-        else:
-            same_table = list(self.df.columns) == list(other.df.columns)
         return (
-            same_table
+            same_table(self.df, other.df)
             and self.sias == other.sias
             and self.skipped == other.skipped
             and scientific_config(self.config) == scientific_config(other.config)
@@ -537,8 +529,8 @@ class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
             self.quantity == other.quantity
             and self.same_regime == other.same_regime
             and all(_same(getattr(self, k), getattr(other, k)) for k in scalars)
-            and _same_dict(self.margins, other.margins)
-            and _same_dict(self.margin_derivatives, other.margin_derivatives)
+            and _same(self.margins, other.margins)
+            and _same(self.margin_derivatives, other.margin_derivatives)
             and self.sias == other.sias
             and scientific_config(self.config) == scientific_config(other.config)
         )
@@ -644,7 +636,9 @@ def perturb(
     theta : float
         The parameter value.
     h : float, optional
-        The step to each side of ``theta``.
+        The step to each side of ``theta``. A step that is much smaller than the
+        default makes the derivative inaccurate, because the rounding errors of φ,
+        about 10⁻¹⁶, are divided by it.
     quantity : str, optional
         What to differentiate. The default, ``"signed_phi"``, is φₛ before a
         negative value is replaced by 0. The others are ``"phi"``,
@@ -668,7 +662,7 @@ def perturb(
     ------
     ValueError
         If ``quantity`` is unknown or not defined in this version of IIT, or ``h``
-        is not positive and finite.
+        is not positive and finite, or too small to change ``theta``.
     StateUnreachableError
         If the state cannot be reached at one of the three values.
 
@@ -686,6 +680,10 @@ def perturb(
     theta, h = float(theta), float(h)
     if not (math.isfinite(h) and h > 0):
         raise ValueError(f"h must be a positive finite step; got {h!r}")
+    if theta in (theta - h, theta + h):
+        raise ValueError(
+            f"h={h!r} is too small: theta={theta!r} plus or minus h is the same number"
+        )
     section = landscape_section(
         builder,
         state,

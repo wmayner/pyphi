@@ -571,6 +571,15 @@ def test_perturb_rejects_a_step_that_is_not_positive_and_finite(axis, h):
     assert calls == []
 
 
+@pytest.mark.parametrize("theta, h", [(0.6, 1e-17), (1e13, 1e-4)])
+def test_perturb_rejects_a_step_that_does_not_change_the_parameter(axis, theta, h):
+    """The derivative would be 0, or twice as large as it is."""
+    builder, calls = _counting(axis)
+    with pytest.raises(ValueError, match="is the same number"):
+        perturb(builder, STATE, theta, h=h)
+    assert calls == []
+
+
 @skip_if_no_emd_backend
 def test_perturb_under_iit3_rejects_a_quantity_iit3_lacks(axis):
     """IIT 3.0 has no signed value, so the default quantity raises before any analysis."""

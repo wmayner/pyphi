@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import pickle
+from copy import deepcopy
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import pyphi
@@ -127,8 +129,6 @@ def test_sweep_custom_callable():
 
 
 def test_parallel_equals_sequential():
-    import pandas as pd
-
     substrate = examples.basic_substrate()
     with config.override(**presets.iit4_2023):
         seq = sweep(substrate, states="all", parallel=False)
@@ -392,19 +392,40 @@ def test_sweep_default_formalism_honors_ambient_customizations():
         assert result.df["formalism"].iloc[0] == "IIT_3_0"
 
 
-def test_sweep_result_equality_does_not_raise():
-    """The generated dataclass ``__eq__`` compared DataFrames with ``==``,
-    whose elementwise result has no truth value; equality must be usable."""
-    import pandas as pd
+@pytest.mark.parametrize(
+    "value",
+    [
+        1.5,
+        np.array([1.5, np.nan]),
+        {"x": [np.arange(3), math.nan]},
+        pd.DataFrame({"x": [1, 2]}),
+    ],
+    ids=["number", "array", "dictionary", "table"],
+)
+def test_sweeps_are_equal_if_their_results_are(value):
+    def run(value, **kwargs):
+        given = {"states": [(0, 0, 0), (1, 0, 0)], **kwargs}
+        return sweep(_fig1a(), **given, compute=lambda _: value)
 
-    from pyphi.sweeps import SweepResult
+    result = run(value)
+    assert result == run(deepcopy(value))
+    assert result != run("another value")
+    assert result != run(value, states=[(0, 0, 0)])
+    assert result != object()
 
-    a = SweepResult(df=pd.DataFrame({"x": [1, 2]}), results=[1], skipped=[])
-    b = SweepResult(df=pd.DataFrame({"x": [1, 2]}), results=[1], skipped=[])
-    c = SweepResult(df=pd.DataFrame({"x": [1, 3]}), results=[1], skipped=[])
-    assert a == b
-    assert a != c
-    assert a != object()
+
+def test_a_sweep_records_its_settings():
+    """Two results with different settings are different, also if the values are equal."""
+    options = {"states": [(1, 0, 0)], "compute": len}
+    with config.override(precision=6):
+        rough = sweep(_fig1a(), **options)
+        one = sweep(_fig1a(), **options, formalisms="IIT_3_0")
+        two = sweep(_fig1a(), **options, formalisms=["IIT_3_0", "IIT_4_0_2023"])
+    assert rough.config.numerics.precision == 6
+    assert rough != sweep(_fig1a(), **options)
+    assert one.config.formalism.iit.version == "IIT_3_0"
+    # The preset of each version is applied to the active configuration.
+    assert two.config == rough.config
 
 
 def test_flat_label_subset_is_one_subset_like_indices():

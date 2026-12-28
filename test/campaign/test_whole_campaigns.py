@@ -203,7 +203,7 @@ def test_callable_compute_scalar_roundtrip(tmp_path):
         progress=False,
     )
     pd.testing.assert_frame_equal(got.df, ref.df)
-    assert got.results == ref.results
+    assert got == ref
 
 
 @pytest.mark.usefixtures("parquet")
