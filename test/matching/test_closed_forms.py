@@ -15,6 +15,7 @@ import pytest
 
 import pyphi
 from pyphi import combinatorics
+from pyphi import examples
 from pyphi.conf import presets
 from pyphi.display.numbers import format_value
 from pyphi.exceptions import WorkLimitExceeded
@@ -29,6 +30,7 @@ from pyphi.matching.perception import Perception
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.relations import AnalyticalRelations
+from test.conftest import skip_if_no_emd_backend
 
 from ._structures import hierarchy_substrate
 from ._structures import triggered_perceptions
@@ -133,6 +135,22 @@ def test_richness_of_an_enumerated_structure_uses_its_own_relations(enumerated):
     )
     assert filtered.richness == pytest.approx(expected, rel=1e-13)
     assert filtered.richness < perception.richness
+
+
+@skip_if_no_emd_backend
+def test_richness_without_relations_is_that_of_the_distinctions():
+    """IIT 3.0 has no relations. A perception can still be shown and plotted."""
+    with pyphi.config.override(**presets.iit3):
+        system = PerceptualSystem(
+            examples.grid3_substrate(), system_indices=("B", "C"), sensory_indices=("A",)
+        )
+        perception = system.perceptions(tau=2, tau_clamp=1, parallel=False)[(1,)]
+    distinctions = perception.ces.distinctions
+    assert len(distinctions) == 3
+    expected = math.fsum(map(perception.distinction_perception, distinctions))
+    assert perception.richness == pytest.approx(expected, rel=1e-13)
+    assert "Perceptual richness P" in str(perception)
+    assert perception.plot().data
 
 
 # --- Perceptual differentiation (Eq. 19) ----------------------------------------

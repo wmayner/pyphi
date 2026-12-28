@@ -220,14 +220,17 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         (:meth:`~pyphi.models.ces.CauseEffectStructure.distinction_importance`), each
         times the triggering coefficient. If ``ces`` was computed with
         ``relation_computation="ANALYTICAL"``, the default, these contributions have a
-        closed form, and no relation is enumerated.
+        closed form, and no relation is enumerated. Under IIT 3.0, which has no
+        relations, a distinction contributes only its own φ.
         """
+        distinctions = self.ces.distinctions
+        shares = self.ces.relations._shares_by_distinction(distinctions.mechanisms)
         terms = []
-        for distinction, contribution in self.ces.distinction_importance():
+        for distinction in distinctions:
             t = self.triggering_coefficients[distinction.mechanism].value
             # An infinite contribution counts only if it was triggered.
             if t:
-                terms.append(t * contribution)
+                terms.append(t * (distinction.phi + shares[distinction.mechanism]))
         try:
             return math.fsum(terms)
         except OverflowError:
