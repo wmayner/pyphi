@@ -42,7 +42,7 @@ def _execute_dask_task(
     shared: dict[str, Any] | None,
     labels: tuple[str | int, ...],
     *substrates: Any,
-) -> tuple[CampaignTaskOutput, bool]:
+) -> CampaignTaskOutput:
     substrate_map = dict(zip(labels, substrates, strict=True))
     return execute_task_in_memory(
         task,
@@ -209,7 +209,7 @@ class DaskBackend:
             for fut in distributed.as_completed(list(future_to_tid)):
                 tid = future_to_tid[fut]
                 try:
-                    output, _failed = fut.result()
+                    output = fut.result()
                 except Exception as exc:
                     reason = "".join(_traceback.format_exception(exc))
                     output = CampaignTaskOutput.from_error(tid, reason)

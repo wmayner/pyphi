@@ -727,10 +727,11 @@ class Campaign(Displayable, ToPandasMixin):
 
         Notes
         -----
-        In a partial result, a sweep leaves out the cells of unfinished tasks,
-        and a map has ``pyphi.campaign.MISSING`` in the place of each missing
-        value. A cause-effect structure has only the mechanisms that were
-        completed, and its :meth:`scope_report` lists what is missing.
+        A partial result has everything that was computed, also by tasks in which
+        something else failed. A sweep leaves out the other cells, and a map has
+        ``pyphi.campaign.MISSING`` in the place of each missing value. A
+        cause-effect structure has only the mechanisms that were completed, and
+        its :meth:`scope_report` lists what is missing.
         """
         return _collect(
             self._directory,

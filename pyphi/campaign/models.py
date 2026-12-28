@@ -526,8 +526,8 @@ class ScopeReport(Displayable, ToPandasMixin):
     mechanisms_possible : int
         All the mechanisms of the system, 2ⁿ − 1 for *n* units.
     missing_groups : tuple of str
-        The work that was not completed. Empty unless the collection was
-        partial.
+        What was not completed: ``"mechanism:(0, 1)"`` for the mechanism of units
+        0 and 1, and ``"sia"`` for φₛ. Empty unless the collection was partial.
     sum_phi_r_lower : float or None
         A lower bound on Σφ_r of the full structure in the same specified state.
         None if what was computed doesn't establish one.
