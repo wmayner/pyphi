@@ -450,13 +450,19 @@ def test_duplicate_formalisms_run_once():
     assert len(result.df) == 1
 
 
-def test_repeated_states_give_one_row_each():
-    # States sampled with replacement must keep their duplicates, so an
-    # average over the rows is an average over the draws.
+def test_repeated_states_are_analyzed_once_and_have_one_row_each():
+    """An average over the rows is then an average over the states that were drawn."""
+    analyzed = []
+
+    def number(system):
+        analyzed.append(system.state)
+        return len(analyzed)
+
     states = [(1, 0, 0), (0, 0, 0), (1, 0, 0)]
-    result = sweep(_fig1a(), states=states, progress=False)
+    result = sweep(_fig1a(), states=states, compute=number, parallel=False)
+    assert analyzed == states[:2]
     assert list(result.df.state) == states
-    assert len(result.results) == 3
+    assert list(result.df.value) == result.results == [1, 2, 1]
 
 
 def test_campaign_merges_subset_spellings_and_keeps_repeated_states(tmp_path):
