@@ -1407,7 +1407,7 @@ def test_crowded_sweep_handles_a_real_overflow(monkeypatch):
 
     monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
     with IIT_4_CONFIG, config.override(parallel=False):
-        mip = System(Substrate(on), (0,) * 6).effect_mip(m, z)
+        mip = System(Substrate(on), (0,) * 6).find_mip(Direction.EFFECT, m, z)
     assert replay.calls == 1 and not replay.declined
     assert mip.partition.num_connections_cut() == 30
     assert len(mip.partition_ties) == 1 and mip.partition_margin == 0

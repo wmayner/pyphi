@@ -289,17 +289,20 @@ def test_one_shot_iterators_match_tuples_across_public_queries(
         expected_phi = formalism.phi(sys_basic, mech, purv)
         assert expected_phi > 0
         assert formalism.phi(sys_basic, iter(mech), iter(purv)) == expected_phi
-        assert sys_basic.phi(iter(mech_lbls), iter(purv_lbls)) == expected_phi
+        for direction in Direction.both():
+            expected_mip = sys_basic.find_mip(direction, mech, purv)
+            one_shot = (iter(mech_lbls), iter(purv_lbls))
+            assert sys_basic.find_mip(direction, *one_shot) == expected_mip
 
         expected_max = formalism.phi_max(sys_basic, mech)
         assert expected_max > 0
         assert formalism.phi_max(sys_basic, iter(mech)) == expected_max
-        assert sys_basic.phi_max(iter(mech_lbls)) == expected_max
+        assert sys_basic.distinction(iter(mech_lbls)).phi == expected_max
 
         # Shared iterator passed as both mechanism and purview.
-        expected_shared = sys_basic.phi((0, 1, 2), (0, 1, 2))
+        expected_shared = formalism.phi(sys_basic, (0, 1, 2), (0, 1, 2))
         shared = iter((0, 1, 2))
-        assert sys_basic.phi(shared, shared) == expected_shared
+        assert formalism.phi(sys_basic, shared, shared) == expected_shared
 
         # Direction iterator in IIT 4.0 sia() and purview iterator in distinction().
         if preset is IIT_4_CONFIG:

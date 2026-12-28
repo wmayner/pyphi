@@ -1,12 +1,15 @@
 """Names removed in 2.0 raise errors that give their replacement, and the
 arguments renamed for one vocabulary keep their meaning."""
 
+import re
+
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi import examples
 from pyphi import models
+from pyphi.system import _REPLACEMENTS
 
 
 @pytest.mark.parametrize(
@@ -36,11 +39,24 @@ def test_removed_model_names_give_their_replacement(name, replacement):
         ("cut", "partition"),
         ("apply_cut", "apply_partition"),
         ("network", "substrate"),
+        ("phi", "sia().phi"),
+        ("big_phi", "ces().big_phi"),
+        ("phi_max", "distinction(...).phi"),
+        ("cause_mip", "find_mip(Direction.CAUSE, ...)"),
+        ("tpm_size", "substrate.size"),
     ],
 )
 def test_removed_system_attributes_give_their_replacement(name, replacement):
-    with pytest.raises(AttributeError, match=replacement):
+    with pytest.raises(AttributeError, match=re.escape(f"`{replacement}`")):
         getattr(examples.basic_system(), name)
+
+
+def test_every_replacement_of_a_system_attribute_exists():
+    system = examples.basic_system()
+    for name, replacement in _REPLACEMENTS.items():
+        assert not hasattr(system, name)
+        with pytest.raises(AttributeError, match=re.escape(f"`{replacement}`")):
+            getattr(system, name)
 
 
 @pytest.mark.parametrize(

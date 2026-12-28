@@ -418,7 +418,7 @@ class TestScopedAnalyzeAPI:
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
             axis = AxisScope(max_order=1)
             scope = CESScope(cause_purviews=axis)
-            bag = system.all_distinctions(scope=scope)
+            bag = system.distinctions(scope=scope)
             assert len(bag) > 1
             assert bag[:].scope == scope
             for part in (bag[:1], bag.filter(lambda d: d == bag[0]), bag[:0]):
@@ -426,7 +426,7 @@ class TestScopedAnalyzeAPI:
                     mechanisms=AxisScope(explicit=part.mechanisms), cause_purviews=axis
                 )
                 assert system.ces(distinctions=part).scope == expected
-            assert system.all_distinctions(scope=CESScope()).scope is None
+            assert system.distinctions(scope=CESScope()).scope is None
 
     def test_view_members_retain_their_selection_on_reuse(self):
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
@@ -494,7 +494,7 @@ class TestScopedAnalyzeAPI:
         )
         with IIT_4_CONFIG:
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
-            expected = system.all_distinctions(scope=scope)
+            expected = system.distinctions(scope=scope)
             assert expected.mechanisms == ((0, 1),)
             assert all(side.purview == (2,) for side in expected.flat)
             assert (

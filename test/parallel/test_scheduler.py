@@ -410,7 +410,7 @@ def test_all_distinctions_respects_parallel_distinction_evaluation(monkeypatch):
 
     system = pyphi.examples.basic_system()
     with pyphi.config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
-        seq = system.all_distinctions()
+        seq = system.distinctions()
 
     parallel_calls = []
     real_run_parallel = LocalMapReduce._run_parallel
@@ -434,7 +434,7 @@ def test_all_distinctions_respects_parallel_distinction_evaluation(monkeypatch):
         },
         progress_bars=False,
     ):
-        par = system.all_distinctions()
+        par = system.distinctions()
 
     assert parallel_calls == [7]
     assert par == seq

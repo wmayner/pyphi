@@ -4,7 +4,9 @@ import pytest
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import config
+from pyphi import examples
 from pyphi import exceptions
+from pyphi.conf import presets
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -203,7 +205,7 @@ def test_specify_elements_with_labels(standard):
 def test_null_concept(s):
     cause = MaximallyIrreducibleCause(
         RepertoireIrreducibilityAnalysis(
-            repertoire=s.unconstrained_cause_repertoire(()),
+            repertoire=s.unconstrained_repertoire(Direction.CAUSE, ()),
             phi=0,
             direction=Direction.CAUSE,
             mechanism=(),
@@ -214,7 +216,7 @@ def test_null_concept(s):
     )
     effect = MaximallyIrreducibleEffect(
         RepertoireIrreducibilityAnalysis(
-            repertoire=s.unconstrained_effect_repertoire(()),
+            repertoire=s.unconstrained_repertoire(Direction.EFFECT, ()),
             phi=0,
             direction=Direction.EFFECT,
             mechanism=(),
@@ -638,7 +640,7 @@ def test_iit3_ces_holds_resolved_distinctions():
     assert len(ces.distinctions) == 4
 
 
-@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions"])
 def test_formalism_argument_checks_the_state_under_that_formalism(method):
     """A System built under the default formalism and computed with
     formalism="IIT_3_0" must reject a state IIT 3.0 cannot analyze, as
@@ -714,16 +716,33 @@ def test_mic_rejects_unknown_units_with_a_clear_message(mechanism, purviews, mat
         system.mic(mechanism, purviews=purviews)
 
 
+def test_distinction_considers_only_the_given_purviews():
+    with config.override(**presets.iit4_2023):
+        system = examples.basic_system()
+        assert system.distinction(("C",)).phi == 0.5
+        both = system.distinction(("C",), purviews=[("A", "B")])
+        assert (both.cause.purview, both.effect.purview) == ((0, 1), (0, 1))
+        # A list for one direction applies in place of the common one.
+        for options in ({}, {"purviews": [("A", "B")]}):
+            one = system.distinction(("C",), effect_purviews=[("A",)], **options)
+            assert (one.cause.purview, one.effect.purview) == ((0, 1), (0,))
+            one = system.distinction(("C",), cause_purviews=[("A",)], **options)
+            assert one.cause.phi == one.phi == 0
+
+
 def test_mip_queries_accept_a_measure_name():
     import pyphi
     from pyphi import examples
 
     with config.override(**pyphi.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
-        named = system.cause_mip(
-            (0,), (1,), mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE"
+        named = system.find_mip(
+            Direction.CAUSE,
+            (0,),
+            (1,),
+            mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
         )
-        assert named.phi == system.cause_mip((0,), (1,)).phi
+        assert named.phi == system.find_mip(Direction.CAUSE, (0,), (1,)).phi
 
 
 def test_a_given_measure_replaces_the_configured_one_under_iit3():
@@ -733,8 +752,8 @@ def test_a_given_measure_replaces_the_configured_one_under_iit3():
     units = (0, 1, 2)
     with config.override(**pyphi.iit3):
         system = System(examples.basic_noisy_selfloop_substrate(), (1, 0, 0))
-        configured = system.cause_mip(units, units)
-        mip = system.cause_mip(units, units, mechanism_measure="L1")
+        configured = system.find_mip(Direction.CAUSE, units, units)
+        mip = system.find_mip(Direction.CAUSE, units, units, mechanism_measure="L1")
         partition = system.evaluate_partition(
             Direction.CAUSE,
             units,
@@ -743,9 +762,9 @@ def test_a_given_measure_replaces_the_configured_one_under_iit3():
             mechanism_measure=resolve_mechanism_measure("L1"),
         )
         with pytest.raises(ValueError, match="specification_measure"):
-            system.cause_mip(units, units, specification_measure="L1")
+            system.find_mip(Direction.CAUSE, units, units, specification_measure="L1")
         with config.override(mechanism_phi_measure="L1"):
-            expected = system.cause_mip(units, units)
+            expected = system.find_mip(Direction.CAUSE, units, units)
     assert mip.phi == partition.phi == expected.phi != configured.phi
 
 
@@ -753,7 +772,7 @@ def test_a_given_measure_replaces_the_configured_one_under_iit3():
     ("query", "error", "match"),
     [
         (
-            lambda s: s.cause_mip((0,), (1,), mechanism_measure="KLD"),
+            lambda s: s.find_mip(Direction.CAUSE, (0,), (1,), mechanism_measure="KLD"),
             "MeasureNotCompatibleError",
             "not compatible",
         ),
@@ -810,7 +829,7 @@ def test_a_direction_other_than_cause_or_effect_is_rejected(value):
             system.find_mip(value, (0,), (1,))
 
 
-@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions"])
 def test_an_active_override_checks_the_state_under_that_formalism(method):
     """Computing under config.override(**iit3) a System built under IIT 4.0
     must reject a state IIT 3.0 cannot analyze, as formalism= does."""

@@ -182,10 +182,10 @@ def test_a_measure_given_to_a_call_is_checked(preset, given):
         config.override(**getattr(presets, preset)),
         pytest.raises(MeasureNotCompatibleError, match=f"{argument}='{name}'"),
     ):
-        system.cause_mip(units, units, **given)
+        system.find_mip(Direction.CAUSE, units, units, **given)
     if preset == "iit4_2026":
         with config.override(**presets.iit4_2026, validate_config=False):
-            system.cause_mip(units, units, **given)
+            system.find_mip(Direction.CAUSE, units, units, **given)
 
 
 @pytest.mark.parametrize(

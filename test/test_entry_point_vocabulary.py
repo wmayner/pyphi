@@ -455,22 +455,14 @@ def test_mechanism_queries_do_not_depend_on_unit_order(formalism):
 
     system = examples.basic_system()
     with config.override(**pyphi.conf.presets.by_name[formalism]):
-        for method in ("cause_mip", "effect_mip", "phi_cause_mip", "phi_effect_mip"):
-            query = getattr(system, method)
-            sorted_value = query((0, 2), (0, 1, 2))
-            shuffled_value = query((2, 0), (2, 1, 0))
-            assert getattr(shuffled_value, "phi", shuffled_value) == getattr(
-                sorted_value, "phi", sorted_value
-            )
-        assert system.cause_mip((0, 2), (2, 1, 0)).phi > 0
-        assert system.phi((0, 2), (2, 1, 0)) == system.phi((0, 2), (0, 1, 2))
-        assert system.find_mip(Direction.EFFECT, (0,), (1, 0)) == system.find_mip(
-            Direction.EFFECT, (0,), (0, 1)
-        )
+        for direction in Direction.both():
+            in_order = system.find_mip(direction, (0, 2), (0, 1, 2))
+            assert system.find_mip(direction, (2, 0), (2, 1, 0)) == in_order
+        assert system.find_mip(Direction.CAUSE, (2, 0), (2, 1, 0)).phi > 0
         with pytest.raises(TypeError, match="got None"):
-            system.phi((0,), None)
+            system.find_mip(Direction.CAUSE, (0,), None)
         with pytest.raises(TypeError, match="got None"):
-            system.cause_mip(None, (0,))
+            system.find_mip(Direction.CAUSE, None, (0,))
 
 
 def test_transition_queries_do_not_depend_on_unit_order():

@@ -3,6 +3,7 @@
 """General-purpose functions for states, subsets and arrays."""
 
 import hashlib
+import re
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -398,12 +399,12 @@ def iter_with_default(seq: Iterable[Any], default: object) -> Generator[Any]:
 
 
 def missing_attribute(
-    obj: object, name: str, renamed: Mapping[str, str] | None = None
+    obj: object, name: str, replacements: Mapping[str, str] | None = None
 ) -> Any:
     """Raise the error of an attribute that an object does not have.
 
     This is for the ``__getattr__`` method of a class with attributes that PyPhi 2.0
-    renamed. Python calls that method also when a property raises
+    renamed or removed. Python calls that method also when a property raises
     :exc:`AttributeError`. The property is then read again, so that the error says
     what the property itself was missing.
 
@@ -413,9 +414,10 @@ def missing_attribute(
         The object.
     name : str
         The attribute.
-    renamed : Mapping[str, str], optional
-        The new name of each renamed attribute. The message gives it if ``obj`` has
-        an attribute of that name.
+    replacements : Mapping[str, str], optional
+        What to use instead of an attribute: the name of another one, or an expression
+        that starts with it, such as ``"sia().phi"``. The message gives it if ``obj``
+        has that other attribute.
 
     Raises
     ------
@@ -425,9 +427,9 @@ def missing_attribute(
     if hasattr(type(obj), name):
         return object.__getattribute__(obj, name)
     message = f"{type(obj).__name__!r} object has no attribute {name!r}"
-    new = (renamed or {}).get(name)
-    if new is not None and hasattr(obj, new):
-        message += f". PyPhi 2.0 renamed it `{new}`"
+    new = (replacements or {}).get(name)
+    if new is not None and hasattr(obj, re.split(r"\W", new)[0]):
+        message += f". Use `{new}` instead"
     raise AttributeError(message)
 
 

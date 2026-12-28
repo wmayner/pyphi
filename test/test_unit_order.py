@@ -67,17 +67,23 @@ def test_forward_cause_probability_follows_the_given_order():
         system = _fig1a_system()
         mechanism, purview, purview_state = (0, 2), (0, 1, 2), (1, 0, 1)
         mechanism_state = (FIG1A_STATE[0], FIG1A_STATE[2])
-        ref = system.forward_cause_probability(mechanism, purview, purview_state)
+        ref = system.forward_probability(
+            Direction.CAUSE, mechanism, purview, purview_state
+        )
         assert ref > 0
-        assert system.forward_cause_probability(
-            (2, 0), purview, purview_state
+        assert system.forward_probability(
+            Direction.CAUSE, (2, 0), purview, purview_state
         ) == pytest.approx(ref)
-        assert system.forward_cause_probability(
-            (2, 0), (2, 1, 0), purview_state[::-1], mechanism_state[::-1]
+        assert system.forward_probability(
+            Direction.CAUSE,
+            (2, 0),
+            (2, 1, 0),
+            purview_state[::-1],
+            mechanism_state=mechanism_state[::-1],
         ) == pytest.approx(ref)
         assert np.allclose(
-            system.forward_cause_repertoire((2, 0), purview),
-            system.forward_cause_repertoire(mechanism, purview),
+            system.forward_repertoire(Direction.CAUSE, (2, 0), purview),
+            system.forward_repertoire(Direction.CAUSE, mechanism, purview),
         )
 
 
@@ -248,12 +254,11 @@ def test_repertoire_methods_accept_any_spelling(spell):
             np.testing.assert_allclose(
                 query(spell(mechanism), spell(purview)), query(mechanism, purview)
             )
-        for method in (
-            "unconstrained_cause_repertoire",
-            "unconstrained_effect_repertoire",
-        ):
-            query = getattr(system, method)
-            np.testing.assert_allclose(query(spell(purview)), query(purview))
+        for direction in Direction.both():
+            np.testing.assert_allclose(
+                system.unconstrained_repertoire(direction, spell(purview)),
+                system.unconstrained_repertoire(direction, purview),
+            )
         np.testing.assert_allclose(
             system.repertoire(Direction.CAUSE, spell(mechanism), spell(purview)),
             system.repertoire(Direction.CAUSE, mechanism, purview),
@@ -268,7 +273,7 @@ def test_a_state_of_the_wrong_length_is_rejected_in_any_spelling():
                 system.effect_repertoire(mechanism, (1,), mechanism_state=(1, 0, 1))
         for purview in [(1, 2), (2, 1)]:
             with pytest.raises(ValueError, match="one entry per unit"):
-                system.forward_cause_probability((0,), purview, (1, 0, 1))
+                system.forward_probability(Direction.CAUSE, (0,), purview, (1, 0, 1))
         assert np.allclose(
             system.effect_repertoire(iter((2, 0)), (1,), mechanism_state=(1, 0)),
             system.effect_repertoire((0, 2), (1,), mechanism_state=(0, 1)),

@@ -34,7 +34,6 @@ def test_substrate_sia_takes_subset_like_analyze():
         lambda s: pyphi.System(s, (0, 1, 1)).distinctions(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mic((0,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mie((0,), bogus=1),
-        lambda s: pyphi.System(s, (0, 1, 1)).phi((0,), (1,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1), unit_indices=(0, 1)),
     ],
 )
@@ -155,11 +154,6 @@ def test_misspelt_and_old_keywords_name_the_called_method(call, message):
     [
         lambda s: s.find_mice(pyphi.Direction.CAUSE, (0,), bogus=1),
         lambda s: s.find_mip(pyphi.Direction.CAUSE, (0,), (0,), bogus=1),
-        lambda s: s.cause_mip((0,), (0,), bogus=1),
-        lambda s: s.effect_mip((0,), (0,), bogus=1),
-        lambda s: s.phi_cause_mip((0,), (0,), bogus=1),
-        lambda s: s.phi_effect_mip((0,), (0,), bogus=1),
-        lambda s: s.all_distinctions(bogus=1),
     ],
 )
 def test_system_mechanism_queries_reject_unknown_keywords(call):
@@ -303,7 +297,7 @@ def test_actual_sia_rejects_internal_parallel_hooks():
 def test_system_mip_queries_reject_internal_parallel_hooks(hook):
     system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))
     with pytest.raises(TypeError, match=hook):
-        system.cause_mip((0,), (0,), **{hook: None})
+        system.find_mip(pyphi.Direction.CAUSE, (0,), (0,), **{hook: None})
 
 
 def test_actual_causation_options_are_keyword_only():

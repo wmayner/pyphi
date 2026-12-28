@@ -264,19 +264,19 @@ class TestTpmSystemMatchingGeneratorParity:
             d_congruent = sys.distinctions(
                 congruent=True, scope=scope, parallel=False, progress=False
             )
-            d_all = sys.all_distinctions(scope=scope, parallel=False, progress=False)
+            d_all = sys.distinctions(scope=scope, parallel=False, progress=False)
             assert len(d_congruent) <= len(d_all)
 
-            # Positional new_purview on expand_cause/effect_repertoire
+            # Positional new_purview on expand_repertoire
             rep_c = sys.cause_repertoire((0,), (1,))
             rep_e = sys.effect_repertoire((0,), (1,))
             assert np.allclose(
-                sys.expand_cause_repertoire(rep_c, (1, 2)),
-                sys.expand_cause_repertoire(rep_c, new_purview=(1, 2)),
+                sys.expand_repertoire(Direction.CAUSE, rep_c, (1, 2)),
+                sys.expand_repertoire(Direction.CAUSE, rep_c, new_purview=(1, 2)),
             )
             assert np.allclose(
-                sys.expand_effect_repertoire(rep_e, (1, 2)),
-                sys.expand_effect_repertoire(rep_e, new_purview=(1, 2)),
+                sys.expand_repertoire(Direction.EFFECT, rep_e, (1, 2)),
+                sys.expand_repertoire(Direction.EFFECT, rep_e, new_purview=(1, 2)),
             )
 
     def test_create_substrate_accepts_node_labels_and_legacy_labels(self):

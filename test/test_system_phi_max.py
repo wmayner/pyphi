@@ -216,7 +216,7 @@ def test_phi_reuses_inputs_in_both_directions(argument):
             "purview": ("C", "A"),
             "partitions": tuple(mechanism_partitions((1,), (0, 2))),
         }
-        expected = system.phi((1,), (0, 2))
+        expected = phi(system, (1,), (0, 2))
         assert expected > 0
         args[argument] = iter(args[argument])
         assert phi(system, **args) == expected
@@ -229,11 +229,11 @@ def test_mechanism_and_purview_can_share_an_iterator():
     with IIT_4_CONFIG:
         system = System(examples.xor_substrate(), (0, 0, 0))
         units = (0, 1, 2)
-        for query in (system.phi, system.phi_cause_mip, system.phi_effect_mip):
-            expected = query(units, units)
-            assert expected > 0
+        for direction in Direction.both():
+            expected = system.find_mip(direction, units, units)
+            assert expected.phi > 0
             shared = iter(units)
-            assert query(shared, shared) == expected
+            assert system.find_mip(direction, shared, shared) == expected
 
 
 def test_phi_max_reuses_the_mechanism_in_both_directions():
@@ -242,7 +242,7 @@ def test_phi_max_reuses_the_mechanism_in_both_directions():
 
     with IIT_3_CONFIG:
         system = System(examples.basic_substrate(), (1, 1, 0))
-        expected = system.phi_max((1,))
+        expected = system.distinction((1,)).phi
         assert expected > 0
         assert phi_max(system, iter(("B",))) == expected
 

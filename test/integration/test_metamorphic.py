@@ -449,10 +449,6 @@ def test_system_queries_are_invariant_under_unit_permutation(formalism, name):
                         assert _assignment(
                             sa.purview, tuple(sa.state), identity
                         ) == _assignment(sb.purview, tuple(sb.state), p), where
-                assert close(a.phi(mechanism, purview), b.phi(pmechanism, ppurview)), (
-                    mechanism,
-                    purview,
-                )
             for query in ("mic", "mie"):
                 x = mice_form(getattr(a, query)(mechanism), identity)
                 y = mice_form(getattr(b, query)(pmechanism), p)

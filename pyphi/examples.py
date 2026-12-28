@@ -522,7 +522,7 @@ def residue_substrate():
     It shows how a pair of units can have an irreducible cause of its own when its
     members have an input in common.
 
-    Compare the causes of A, B and AB with :meth:`~pyphi.system.System.cause_mip`. No
+    Compare the causes of A, B and AB with :meth:`~pyphi.system.System.find_mip`. No
     unit has both inputs and outputs, so the network has no distinctions.
 
     Diagram::
