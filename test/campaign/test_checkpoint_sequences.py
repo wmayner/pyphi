@@ -1,5 +1,6 @@
-"""Compare campaign checkpoint and retry sequences to an in-memory model."""
+"""Compare sequences of attempts at a campaign's tasks to an in-memory model."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,56 +10,103 @@ from hypothesis.stateful import RuleBasedStateMachine
 from hypothesis.stateful import invariant
 from hypothesis.stateful import rule
 
-from pyphi import serialize
+from pyphi.campaign import CampaignManifest
 from pyphi.campaign import CampaignTaskOutput
 from pyphi.campaign import CellOutput
+from pyphi.campaign import TaskRecord
 from pyphi.campaign.store import checkpoint_output
-from pyphi.campaign.store import task_filename
+from pyphi.campaign.store import read_outputs
 from test.hypothesis_utils import example_budget
 
+PARTS = 3
+MANIFEST = CampaignManifest(
+    kind="map",
+    pyphi_version="test",
+    created="",
+    active_version="",
+    config_overrides={},
+    config_digests={"ambient": "settings"},
+    tasks=tuple(
+        TaskRecord(
+            task_id=task,
+            kind="map_items",
+            units=1.0,
+            memory_bytes=0,
+            digest="inputs",
+            item_indices=tuple(range(PARTS)),
+        )
+        for task in range(2)
+    ),
+)
+METRICS = {"task_digest": "inputs", "config_digests": {"ambient": "settings"}}
+STATUSES = st.sampled_from(["ok", "skipped", "error"])
 
-@settings(max_examples=example_budget(15), stateful_step_count=8, deadline=None)
-class TaskRetries(RuleBasedStateMachine):
-    """A failed retry must never displace a success or lose an earlier attempt."""
+
+@settings(max_examples=example_budget(25), stateful_step_count=8, deadline=None)
+class TaskAttempts(RuleBasedStateMachine):
+    """No sequence of attempts may lose a result of an earlier one."""
 
     def __init__(self):
         super().__init__()
         self.temp = TemporaryDirectory()
         self.directory = Path(self.temp.name)
-        self.current = {}
-        self.attempts = []
+        self.outputs = self.directory / "outputs"
+        self.attempts = {record.task_id: [] for record in MANIFEST.tasks}
+        self.count = 0
 
-    @rule(task=st.integers(0, 2), status=st.sampled_from(["ok", "skipped", "error"]))
-    def report(self, task, status):
-        attempt = CampaignTaskOutput(
-            task_id=task,
-            pyphi_version="test",
-            entries=(CellOutput(status=status),),
-            metrics={"sequence": len(self.attempts)},
-        )
-        self.attempts.append(attempt)
-        assert checkpoint_output(attempt, self.directory) == (status != "error")
-        if (
-            task not in self.current
-            or self.current[task].entries[0].status == "error"
-            or status != "error"
-        ):
-            self.current[task] = attempt
+    def write(self, task, entries):
+        output = CampaignTaskOutput(task, entries, METRICS)
+        before = set(self.outputs.glob("*"))
+        succeeded = checkpoint_output(output, self.outputs)
+        assert succeeded == all(entry.status != "error" for entry in entries)
+        # Attempts can be closer together than the times of files can tell apart.
+        self.count += 1
+        (path,) = set(self.outputs.glob("*")) - before
+        os.utime(path, (self.count, self.count))
+
+    @rule(task=st.integers(0, 1), statuses=st.tuples(*[STATUSES] * PARTS))
+    def attempt(self, task, statuses):
+        entries = tuple(CellOutput(status, result=self.count) for status in statuses)
+        self.write(task, entries)
+        self.attempts[task].append(entries)
+
+    @rule(task=st.integers(0, 1))
+    def failure_of_the_whole_task(self, task):
+        entry = CellOutput("error", traceback=str(self.count))
+        self.write(task, (entry,))
+        self.attempts[task].append((entry,) * PARTS)
+
+    def expected(self, task):
+        attempts = self.attempts[task][::-1]
+        if not attempts:
+            return None
+        for entries in attempts:
+            if all(entry.status != "error" for entry in entries):
+                return entries
+        by_part = [
+            [entries[part] for entries in attempts if entries[part].status != "error"]
+            or [attempts[0][part]]
+            for part in range(PARTS)
+        ]
+        return tuple(newest for newest, *_ in by_part)
 
     @invariant()
-    def canonical_results(self):
-        for task, expected in self.current.items():
-            assert serialize.load(self.directory / task_filename(task)) == expected
+    def outputs_have_the_newest_results(self):
+        for record, output in read_outputs(self.directory, MANIFEST):
+            expected = self.expected(record.task_id)
+            if output is None or expected is None:
+                assert output is expected
+            elif len(output.entries) == 1:
+                assert output.entries * PARTS == expected
+            else:
+                assert output.entries == expected
 
     def teardown(self):
         try:
-            outputs = [serialize.load(path) for path in self.directory.glob("*.json.gz")]
-            assert (
-                sorted(outputs, key=lambda item: item.metrics["sequence"])
-                == self.attempts
-            )
+            written = len(list(self.outputs.glob("task-*.json.gz")))
+            assert written == sum(map(len, self.attempts.values()))
         finally:
             self.temp.cleanup()
 
 
-TestTaskRetries = TaskRetries.TestCase
+TestTaskAttempts = TaskAttempts.TestCase

@@ -138,7 +138,7 @@ class SlurmBackend:
         """
         directory = campaign.directory
         manifest = campaign.manifest
-        st = campaign.sync(write_remaining_file=False)
+        st = campaign.status()
         (directory / "outputs").mkdir(exist_ok=True)
         (directory / "logs").mkdir(exist_ok=True)
 

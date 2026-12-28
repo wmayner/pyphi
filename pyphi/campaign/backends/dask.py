@@ -7,7 +7,6 @@ campaign directory.
 
 from __future__ import annotations
 
-import importlib.metadata
 import traceback as _traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -16,23 +15,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 
+from pyphi._progress import tqdm
 from pyphi.campaign.backends.base import resolve_task_ids
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.integrity import validate_output
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
-from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
-from pyphi.campaign.models import SweepTask
 from pyphi.campaign.runner import _task_labels
 from pyphi.campaign.runner import execute_task_in_memory
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
-from pyphi.parallel.backends.progress import LocalProgressBar
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
@@ -46,39 +42,13 @@ def _execute_dask_task(
     shared: dict[str, Any] | None,
     labels: tuple[str | int, ...],
     *substrates: Any,
-) -> tuple[CampaignTaskOutput, bool]:
+) -> CampaignTaskOutput:
     substrate_map = dict(zip(labels, substrates, strict=True))
     return execute_task_in_memory(
         task,
         substrates=substrate_map,
         shared=shared,
         task_digest=task_digest,
-    )
-
-
-def _worker_crash_output(task: Any, exc: BaseException) -> CampaignTaskOutput:
-    tb = "".join(_traceback.format_exception(type(exc), exc, exc.__traceback__))
-    err = CellOutput(status="error", traceback=tb)
-    if isinstance(task, SweepTask):
-        entries = (err,) * len(task.cells)
-    elif isinstance(task, MapTask):
-        entries = (err,) * len(task.items)
-    else:
-        entries = (err,)
-    return CampaignTaskOutput(
-        task_id=task.task_id,
-        pyphi_version=importlib.metadata.version("pyphi"),
-        entries=entries,
-        metrics={
-            "task_digest": None,
-            "config_digests": None,
-            "wall_s": 0.0,
-            "cpu_s": 0.0,
-            "cache_hits": 0,
-            "cache_misses": 0,
-            "cache_evictions": 0,
-            "payload_kind": getattr(task, "kind", "unknown"),
-        },
     )
 
 
@@ -234,24 +204,16 @@ class DaskBackend:
             )
             future_to_tid[fut] = tid
 
-        pbar = (
-            LocalProgressBar(total=len(ids), desc=f"Campaign Dask ({campaign.kind})")
-            if self.progress
-            else None
-        )
-        try:
+        label = f"Campaign Dask ({campaign.kind})"
+        with tqdm(total=len(ids), desc=label, disable=not self.progress) as progress_bar:
             for fut in distributed.as_completed(list(future_to_tid)):
                 tid = future_to_tid[fut]
                 try:
-                    output, _failed = fut.result()
+                    output = fut.result()
                 except Exception as exc:
-                    output = _worker_crash_output(tasks_by_id[tid], exc)
-                validate_output(output, tid, manifest)
+                    reason = "".join(_traceback.format_exception(exc))
+                    output = CampaignTaskOutput.from_error(tid, reason)
                 checkpoint_output(output, outputs_dir)
-                if pbar is not None:
-                    pbar.update(1)
-        finally:
-            if pbar is not None:
-                pbar.close()
+                progress_bar.update()
 
         return campaign.sync()

@@ -34,7 +34,7 @@ def _system():
 
 
 def _round_trip(cells):
-    output = CampaignTaskOutput(task_id=0, pyphi_version="test", entries=tuple(cells))
+    output = CampaignTaskOutput(task_id=0, entries=tuple(cells))
     return serialize.loads(serialize.dumps(output)).entries
 
 

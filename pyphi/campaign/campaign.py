@@ -12,7 +12,6 @@ from typing import Literal
 import pandas as pd
 
 from pyphi.campaign.backends import CampaignBackend
-from pyphi.campaign.backends import LocalBackend
 from pyphi.campaign.backends import resolve_backend
 from pyphi.campaign.collector import calibrate_metrics
 from pyphi.campaign.collector import collect as _collect
@@ -496,50 +495,25 @@ class Campaign(Displayable, ToPandasMixin):
         -------
         CampaignStatus
             The task numbers in each state.
-
-        Raises
-        ------
-        RuntimeError
-            If an output file doesn't belong to this campaign, for example
-            because the task ran under another version of PyPhi.
         """
         return inspect_status(self._directory, manifest=self._manifest)
 
-    def sync(self, *, write_remaining_file: bool = True) -> CampaignStatus:
-        """Take in the outputs that HTCondor jobs have returned.
+    def sync(self) -> CampaignStatus:
+        """Report the state of each task, and list those that are left for new jobs.
 
-        HTCondor puts returned outputs in ``outputs/incoming/``. This moves the
-        complete ones to ``outputs/``, where they count as results. If the
-        campaign has job files, it also rewrites ``remaining.txt``, the list of
-        tasks that the next submission runs, and keeps any memory requests you
-        edited there.
+        If the campaign has job files, this rewrites ``remaining.txt``, the list
+        of tasks that the next HTCondor submission runs. Memory requests that
+        you edited there are kept.
 
         :meth:`run`, :meth:`stage` and :meth:`collect` do this too. Call it
         yourself before you submit the existing job file again.
 
-        Parameters
-        ----------
-        write_remaining_file : bool, optional
-            False leaves ``remaining.txt`` as it is. Default True.
-
         Returns
         -------
         CampaignStatus
-            The task numbers in each state afterwards.
-
-        Raises
-        ------
-        RuntimeError
-            If an output file doesn't belong to this campaign, for example
-            because the task ran under another version of PyPhi.
+            The task numbers in each state.
         """
-        result = sync_directory(
-            self._directory,
-            manifest=self._manifest,
-            write_remaining_file=write_remaining_file,
-        )
-        assert isinstance(result, CampaignStatus)
-        return result
+        return sync_directory(self._directory, manifest=self._manifest)
 
     def stage(self, backend: CampaignBackend | str) -> list[Path]:
         """Write the job files for running the remaining tasks on a cluster.
@@ -579,8 +553,8 @@ class Campaign(Displayable, ToPandasMixin):
         *,
         task_ids: Sequence[int] | None = None,
         workers: int | None = None,
-        mode: Literal["process", "thread", "sequential"] = "process",
-        progress: bool = True,
+        mode: Literal["process", "thread", "sequential"] | None = None,
+        progress: bool | None = None,
     ) -> CampaignStatus:
         """Run the tasks that are not done, locally or with Dask.
 
@@ -598,13 +572,11 @@ class Campaign(Displayable, ToPandasMixin):
             The tasks to run, counting from 0. Tasks that are done run again. By
             default, all failed and pending tasks run.
         workers : int, optional
-            The number of tasks to run at once, up to the number of CPUs
-            available. By default, as many as possible. ``workers``, ``mode``
-            and ``progress`` are used only when ``backend`` is None or
-            ``"local"``.
+            For a local run, the number of tasks to run at once, up to the
+            number of CPUs available. By default, as many as possible.
         mode : {"process", "thread", "sequential"}, optional
-            Whether to run the tasks in separate processes (the default), in
-            threads, or one after another in this process.
+            For a local run, whether to run the tasks in separate processes (the
+            default), in threads, or one after another in this process.
         progress : bool, optional
             Whether to show a progress bar. Default True.
 
@@ -617,14 +589,14 @@ class Campaign(Displayable, ToPandasMixin):
         Raises
         ------
         TypeError
-            If ``backend`` is HTCondor or Slurm.
+            If ``backend`` is HTCondor or Slurm, or if ``workers``, ``mode`` or
+            ``progress`` is combined with a backend object, which has its own.
         """
-        if backend is None or (
-            isinstance(backend, str) and backend.strip().lower() == "local"
-        ):
-            resolved: Any = LocalBackend(workers=workers, mode=mode, progress=progress)
-        else:
-            resolved = resolve_backend(backend)
+        options = {"workers": workers, "mode": mode, "progress": progress}
+        resolved = resolve_backend(
+            "local" if backend is None else backend,
+            **{name: value for name, value in options.items() if value is not None},
+        )
         run_fn = getattr(resolved, "run", None)
         if run_fn is None:
             raise TypeError(
@@ -673,13 +645,14 @@ class Campaign(Displayable, ToPandasMixin):
     # ---- inspection & collection ----
 
     def errors(self) -> list[TaskError]:
-        """Return the traceback of each cell or item that failed.
+        """Return why tasks failed.
 
         Returns
         -------
         list of TaskError
-            One entry for each failure, in the order of the tasks. Empty if
-            nothing has failed so far.
+            One entry for each cell or item with an error, or for each task that
+            failed as a whole, in the order of the tasks. Empty if nothing has
+            failed so far.
         """
         return collect_errors(self._directory)
 
@@ -748,17 +721,17 @@ class Campaign(Displayable, ToPandasMixin):
         Raises
         ------
         RuntimeError
-            If some tasks have failed or are pending and ``partial`` is False,
-            or if an output file doesn't belong to this campaign.
+            If some tasks have failed or are pending and ``partial`` is False.
         ValueError
             If ``sia`` or ``resolution_state`` doesn't apply to this campaign.
 
         Notes
         -----
-        In a partial result, a sweep leaves out the cells of unfinished tasks,
-        and a map has ``pyphi.campaign.MISSING`` in the place of each missing
-        value. A cause-effect structure has only the mechanisms that were
-        completed, and its :meth:`scope_report` lists what is missing.
+        A partial result has everything that was computed, also by tasks in which
+        something else failed. A sweep leaves out the other cells, and a map has
+        ``pyphi.campaign.MISSING`` in the place of each missing value. A
+        cause-effect structure has only the mechanisms that were completed, and
+        its :meth:`scope_report` lists what is missing.
         """
         return _collect(
             self._directory,
@@ -850,10 +823,8 @@ class Campaign(Displayable, ToPandasMixin):
             Row("Items / Cells", str(self.n_cells)),
             Row("Failed", str(len(st.failed))),
             Row("Pending", str(len(st.pending))),
+            Row("Total work units", f"{st.total_units:.3g}"),
         ]
-        if st.incoming:
-            rows.append(Row("Incoming (unsynced)", str(len(st.incoming))))
-        rows.append(Row("Total work units", f"{st.total_units:.3g}"))
         return Description(
             title="Campaign",
             subtitle=f"{self.kind} ({len(st.done)}/{st.n_tasks} tasks done)",

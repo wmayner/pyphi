@@ -8,7 +8,6 @@ campaign directory. They are the same as :meth:`.Campaign.sweep`,
 
 from __future__ import annotations
 
-import importlib.metadata
 import math
 import re
 import warnings
@@ -65,6 +64,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.parallel.chunking import cost_balanced_partition
+from pyphi.provenance import _pyphi_version
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.scope import resolve_scope
@@ -598,7 +598,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
 
         manifest = CampaignManifest(
             kind=self.kind,
-            pyphi_version=importlib.metadata.version("pyphi"),
+            pyphi_version=_pyphi_version(),
             created=datetime.now(UTC).isoformat(),
             active_version=self._active_version,
             config_overrides=self._overrides,
@@ -724,6 +724,7 @@ def plan_sweep(
         task_formalisms = tuple(dict.fromkeys(c[1] for c in task_cells))
         task = SweepTask(
             task_id=task_id,
+            pyphi_version=_pyphi_version(),
             compute=compute_name,
             compute_ref=compute_ref,
             config_overrides=overrides,
@@ -1021,6 +1022,7 @@ def plan_ces(
         for spec in data["ces_specs"]:
             task = CESShardTask(
                 task_id=task_id,
+                pyphi_version=_pyphi_version(),
                 substrate_label=label,
                 state=tuple(state),
                 subset=data["subset"],
@@ -1057,6 +1059,7 @@ def plan_ces(
                 has_whole_sia = True
             sia_task = SIAShardTask(
                 task_id=task_id,
+                pyphi_version=_pyphi_version(),
                 substrate_label=label,
                 state=tuple(state),
                 subset=data["subset"],
@@ -1211,6 +1214,7 @@ def plan_map(
     for task_id, indices in enumerate(bins):
         task = MapTask(
             task_id=task_id,
+            pyphi_version=_pyphi_version(),
             fn_ref=fn_ref,
             config_overrides=overrides,
             item_indices=tuple(indices),

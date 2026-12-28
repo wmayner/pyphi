@@ -12,12 +12,13 @@ import dataclasses
 import json
 import statistics
 import warnings
+from collections.abc import Iterable
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from pyphi import serialize
 from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
@@ -32,17 +33,17 @@ from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import MechanismsShardSpec
-from pyphi.campaign.models import PartitionStrideShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ScopeReport
-from pyphi.campaign.models import StrideSummary
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
 from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import load_manifest
+from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
@@ -82,17 +83,14 @@ def _manifest_cells(manifest: CampaignManifest) -> list[tuple[Any, ...]]:
     return [_cell_key(cell) for cell in manifest.cells]
 
 
-def _group_name(task: Any) -> str:
-    if getattr(task, "kind", None) == "sia_shard":
-        return "sia"
-    spec = task.spec
-    if isinstance(spec, MechanismsShardSpec):
-        return f"mechanisms:{spec.mechanisms}"
-    if isinstance(spec, PurviewRangeShardSpec):
-        return f"range:{tuple(spec.mechanism)}:{spec.direction}"
-    if isinstance(spec, PartitionStrideShardSpec):
-        return f"stride:{tuple(spec.mechanism)}:{spec.direction}:{tuple(spec.purview)}"
-    return f"shard:{spec.payload_kind}"
+def _results(
+    output: CampaignTaskOutput | None, parts: Iterable[Any]
+) -> Iterator[tuple[Any, CellOutput]]:
+    """Yield the parts of a task that have a result, each with its outcome."""
+    # A task that failed as a whole has a single error for all its parts.
+    for part, outcome in zip(parts, output.entries if output else (), strict=False):
+        if outcome.status != "error":
+            yield part, outcome
 
 
 def _load_verified_task(
@@ -257,88 +255,6 @@ def _build_scope_report(
     )
 
 
-def _collect_cell_shard_entries(
-    directory: Path,
-    manifest: CampaignManifest,
-    group: CESGroupRecord,
-    records: list[TaskRecord],
-    outputs_by_id: dict[int, CampaignTaskOutput],
-    incomplete: set[int],
-    *,
-    sia_superseded: bool,
-) -> tuple[
-    dict[tuple[int, ...], Any],
-    dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]],
-    dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[tuple[Any, StrideSummary]]],
-    list[tuple[Any, StrideSummary]],
-    int,
-    set[str],
-    float,
-]:
-    """Group one cell's outputs by what they evaluated.
-
-    The groups are whole mechanisms, purviews, parts of a purview's partitions,
-    and the system search.
-    """
-    whole_distinctions: dict[tuple[int, ...], Any] = {}
-    purview_rias: dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]] = {}
-    stride_entries: dict[
-        tuple[tuple[int, ...], str, tuple[int, ...]], list[tuple[Any, StrideSummary]]
-    ] = {}
-    sia_entries: list[tuple[Any, StrideSummary]] = []
-    n_sia_outputs = 0
-    missing_groups: set[str] = set()
-    total_wall_s = 0.0
-    expected_schemes = {
-        "sia_shard": group.partition_scheme,
-        "ces_shard": group.mechanism_partition_scheme,
-    }
-
-    for record in records:
-        task_id = record.task_id
-        if record.kind == "sia_shard" and sia_superseded:
-            continue
-        task = _load_verified_task(directory, manifest, record)
-        if task_id in incomplete:
-            missing_groups.add(_group_name(task))
-            continue
-        output = outputs_by_id[task_id]
-        _check_entry_schemes(output, record, expected_schemes)
-        if output.metrics and output.metrics.get("wall_s") is not None:
-            total_wall_s += float(output.metrics["wall_s"])
-        if record.kind == "sia_shard":
-            n_sia_outputs += 1
-            for entry in output.entries:
-                assert entry.summary is not None
-                sia_entries.append((entry.result, entry.summary))
-            continue
-        spec = task.spec
-        if isinstance(spec, MechanismsShardSpec):
-            for mechanism, entry in zip(spec.mechanisms, output.entries, strict=True):
-                whole_distinctions[tuple(mechanism)] = entry.result
-        elif isinstance(spec, PurviewRangeShardSpec):
-            bucket = purview_rias.setdefault((tuple(spec.mechanism), spec.direction), {})
-            for purview, entry in zip(spec.purviews, output.entries, strict=True):
-                bucket[tuple(purview)] = entry.result
-        elif isinstance(spec, PartitionStrideShardSpec):
-            bucket_s = stride_entries.setdefault(
-                (tuple(spec.mechanism), spec.direction, tuple(spec.purview)), []
-            )
-            for entry in output.entries:
-                assert entry.summary is not None
-                bucket_s.append((entry.result, entry.summary))
-
-    return (
-        whole_distinctions,
-        purview_rias,
-        stride_entries,
-        sia_entries,
-        n_sia_outputs,
-        missing_groups,
-        total_wall_s,
-    )
-
-
 def _load_collection_input(
     directory: Path, manifest: CampaignManifest, name: str
 ) -> Any:
@@ -350,80 +266,116 @@ def _load_collection_input(
     return value
 
 
+def _merge_distinctions(
+    tasks: Iterable[tuple[Any, CampaignTaskOutput | None]], system: Any, scope: Any
+) -> tuple[dict[tuple[int, ...], Any], set[tuple[int, ...]]]:
+    """Put the distinctions of a cell together from what its tasks computed.
+
+    Parameters
+    ----------
+    tasks : iterable of (CESShardSpec, CampaignTaskOutput or None)
+        What each task had to compute, and its output if it has one.
+    system : System
+        The candidate system.
+    scope : CESScope
+        The mechanisms and purviews that the campaign covers.
+
+    Returns
+    -------
+    tuple of (dict, set)
+        The distinctions by mechanism, with None for a reducible mechanism, and
+        the mechanisms that were not completely evaluated.
+    """
+    from pyphi.direction import Direction
+
+    computed: dict[tuple[int, ...], Any] = {}
+    rias: dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]] = {}
+    strides: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
+    missing: set[tuple[int, ...]] = set()
+    for spec, output in tasks:
+        if isinstance(spec, MechanismsShardSpec):
+            found = {m: entry.result for m, entry in _results(output, spec.mechanisms)}
+            computed.update(found)
+            missing.update(set(spec.mechanisms) - set(found))
+            continue
+        if output is None or not output.succeeded:
+            missing.add(spec.mechanism)
+        elif isinstance(spec, PurviewRangeShardSpec):
+            rias.setdefault((spec.mechanism, spec.direction), {}).update(
+                (purview, entry.result)
+                for purview, entry in _results(output, spec.purviews)
+            )
+        else:
+            key = spec.mechanism, spec.direction, spec.purview
+            strides.setdefault(key, []).extend(
+                (entry.result, entry.summary) for entry in output.entries
+            )
+
+    for (mechanism, direction, purview), entries in strides.items():
+        if mechanism not in missing:
+            merged = merge_stride_rias(entries, system=system)
+            rias.setdefault((mechanism, direction), {})[purview] = merged
+
+    for mechanism in dict.fromkeys(mechanism for mechanism, _ in rias):
+        if mechanism in missing:
+            continue
+        maxima = []
+        for direction in Direction.both():
+            axis = scope.purview_axis(direction, mechanism)
+            purviews = list(axis.potential_purviews(system, direction, mechanism))
+            if purviews:
+                evaluated = rias[mechanism, direction.name]
+                maxima.append(
+                    merge_purview_rias(
+                        direction,
+                        [evaluated[purview] for purview in purviews],
+                        purviews,
+                        system=system,
+                        mechanism=mechanism,
+                    )
+                )
+        computed[mechanism] = (
+            build_distinction(mechanism, *maxima) if len(maxima) == 2 else None
+        )
+    return computed, missing
+
+
 def _merge_cell(
     directory: Path,
     manifest: CampaignManifest,
     group: CESGroupRecord,
     records: list[TaskRecord],
     outputs_by_id: dict[int, CampaignTaskOutput],
-    incomplete: set[int],
     system: Any,
     scope: Any,
     sia_override: Any,
     resolution_state_override: Any,
 ) -> tuple[Any, ScopeReport, float]:
     """Combine one cell's outputs into its structure or distinctions, with a report."""
-    from pyphi.direction import Direction
     from pyphi.models.distinctions import UnresolvedDistinctions
 
-    sia_superseded = sia_override is not None or resolution_state_override is not None
-    (
-        whole_distinctions,
-        purview_rias,
-        stride_entries,
-        sia_entries,
-        n_sia_outputs,
-        missing_groups,
-        total_wall_s,
-    ) = _collect_cell_shard_entries(
-        directory,
-        manifest,
-        group,
-        records,
-        outputs_by_id,
-        incomplete,
-        sia_superseded=sia_superseded,
+    if sia_override is not None or resolution_state_override is not None:
+        records = [record for record in records if record.kind != "sia_shard"]
+    outputs = [outputs_by_id.get(record.task_id) for record in records]
+    schemes = {
+        "sia_shard": group.partition_scheme,
+        "ces_shard": group.mechanism_partition_scheme,
+    }
+    total_wall_s = 0.0
+    for record, output in zip(records, outputs, strict=True):
+        if output is not None:
+            _check_entry_schemes(output, record, schemes)
+            total_wall_s += float((output.metrics or {}).get("wall_s") or 0.0)
+    computed, missing = _merge_distinctions(
+        [
+            (_load_verified_task(directory, manifest, record).spec, output)
+            for record, output in zip(records, outputs, strict=True)
+            if record.kind == "ces_shard"
+        ],
+        system,
+        scope,
     )
-
-    # Bottom-up: strides -> per-purview RIAs.
-    for (mechanism, direction, purview), entries in stride_entries.items():
-        if f"stride:{mechanism}:{direction}:{purview}" in missing_groups:
-            continue
-        merged = merge_stride_rias(entries, system=system)
-        purview_rias.setdefault((mechanism, direction), {})[purview] = merged
-
-    # Per-purview RIAs -> MICE -> distinctions for split mechanisms.
-    split_mechanisms: dict[tuple[int, ...], dict[str, Any]] = {}
-    for (mechanism, direction), by_purview in purview_rias.items():
-        if f"range:{mechanism}:{direction}" in missing_groups:
-            continue
-        dir_ = Direction[direction]
-        axis = scope.purview_axis(dir_, tuple(mechanism))
-        canonical = list(axis.potential_purviews(system, dir_, mechanism))
-        if set(map(tuple, canonical)) - set(by_purview):
-            missing_groups.add(f"range:{mechanism}:{direction}")
-            continue
-        mice = merge_purview_rias(
-            dir_,
-            [by_purview[tuple(p)] for p in canonical],
-            canonical,
-            system=system,
-            mechanism=mechanism,
-        )
-        split_mechanisms.setdefault(mechanism, {})[direction] = mice
-
-    for mechanism, mice_by_dir in split_mechanisms.items():
-        if "CAUSE" in mice_by_dir and "EFFECT" in mice_by_dir:
-            whole_distinctions[mechanism] = build_distinction(
-                mechanism, mice_by_dir["CAUSE"], mice_by_dir["EFFECT"]
-            )
-        else:
-            absent = Direction.EFFECT if "CAUSE" in mice_by_dir else Direction.CAUSE
-            axis = scope.purview_axis(absent, mechanism)
-            if not axis.potential_purviews(system, absent, mechanism):
-                whole_distinctions[mechanism] = None
-            else:
-                missing_groups.add(f"mechanism:{mechanism}")
+    missing_groups = {f"mechanism:{mechanism}" for mechanism in missing}
 
     # Effective SIA mode accounting for collect-time overrides.
     if sia_override is not None:
@@ -439,22 +391,32 @@ def _merge_cell(
     system._check_precomputed(sia=sia)
 
     resolution_state = resolution_state_override
-    if sia is None and effective_sia_mode in ("shards", "whole"):
-        n_sia_tasks = sum(1 for r in records if r.kind == "sia_shard")
-        if sia_entries and n_sia_outputs == n_sia_tasks:
-            sia = merge_sia_strides(sia_entries, system=system)
+    sia_outputs = [
+        output
+        for record, output in zip(records, outputs, strict=True)
+        if record.kind == "sia_shard"
+    ]
+    if sia_outputs:
+        done = [output for output in sia_outputs if output and output.succeeded]
+        if len(done) == len(sia_outputs):
+            strides: list[Any] = [
+                (entry.result, entry.summary)
+                for output in done
+                for entry in output.entries
+            ]
+            sia = merge_sia_strides(strides, system=system)
         else:
             missing_groups.add("sia")
 
     effective_scope = scope
     if missing_groups:
-        completed = tuple(sorted(whole_distinctions, key=lambda m: (len(m), m)))
+        completed = tuple(sorted(computed, key=lambda m: (len(m), m)))
         effective_scope = dataclasses.replace(
             scope, mechanisms=AxisScope(explicit=completed)
         )
 
     distinctions = UnresolvedDistinctions(
-        (d for d in whole_distinctions.values() if d),
+        (d for d in computed.values() if d),
         scope=effective_scope,
         system_fingerprint=system.fingerprint,
         config=config.snapshot(),
@@ -495,7 +457,7 @@ def _merge_cell(
         result,
         missing_groups,
         effective_sia_mode,
-        len(whole_distinctions),
+        len(computed),
     )
     return result, report, total_wall_s
 
@@ -510,7 +472,7 @@ def _warn_or_raise_incomplete(
     summary = (
         f"{len(incomplete)} of {st.n_tasks} tasks incomplete "
         f"(failed: {failed}, pending: {pending}); "
-        "run remaining tasks or resubmit"
+        "run or resubmit them. errors() says why tasks failed"
     )
     if not partial:
         raise RuntimeError(summary)
@@ -523,33 +485,28 @@ def _collect_sweep(
     outputs_by_id: dict[int, CampaignTaskOutput],
     partial: bool,
 ) -> SweepResult:
-    incomplete = sorted(set(st.failed) | set(st.pending))
-    _warn_or_raise_incomplete(st, incomplete, partial)
-    incomplete_set = set(incomplete)
+    _warn_or_raise_incomplete(st, sorted({*st.failed, *st.pending}), partial)
 
     cells = _manifest_cells(manifest)
     compute = (
         compute_arg(manifest.compute) if manifest.compute is not None else "callable"
     )
-    by_index: dict[int, tuple[str, Any]] = {}
-    for record in manifest.tasks:
-        if record.task_id in incomplete_set:
-            continue
-        output = outputs_by_id[record.task_id]
-        for cell_index, entry in zip(record.cell_indices, output.entries, strict=True):
-            by_index[cell_index] = (entry.status, entry.result)
-
+    outcomes = {
+        cell_index: outcome
+        for record in manifest.tasks
+        for cell_index, outcome in _results(
+            outputs_by_id.get(record.task_id), record.cell_indices
+        )
+    }
     keys: list[tuple[Any, ...]] = []
     raw: list[Any] = []
     skipped: list[tuple[Any, ...]] = []
-    for cell_index in sorted(by_index):
-        cell = cells[cell_index]
-        entry_status, result = by_index[cell_index]
-        if entry_status == "skipped":
-            skipped.append(cell)
+    for cell_index, outcome in sorted(outcomes.items()):
+        if outcome.status == "skipped":
+            skipped.append(cells[cell_index])
         else:
-            keys.append(cell)
-            raw.append(result)
+            keys.append(cells[cell_index])
+            raw.append(outcome.result)
 
     rows = []
     for cell, result in zip(keys, raw, strict=True):
@@ -565,19 +522,15 @@ def _collect_map(
     outputs_by_id: dict[int, CampaignTaskOutput],
     partial: bool,
 ) -> list[Any]:
-    incomplete = sorted(set(st.failed) | set(st.pending))
-    _warn_or_raise_incomplete(st, incomplete, partial)
-    incomplete_set = set(incomplete)
-
-    by_index: dict[int, Any] = {}
-    for record in manifest.tasks:
-        if record.task_id in incomplete_set:
-            continue
-        output = outputs_by_id[record.task_id]
-        for item_index, entry in zip(record.item_indices, output.entries, strict=True):
-            by_index[item_index] = entry.result
-
-    return [by_index.get(idx, MISSING) for idx in range(manifest.n_items)]
+    _warn_or_raise_incomplete(st, sorted({*st.failed, *st.pending}), partial)
+    results = {
+        item_index: outcome.result
+        for record in manifest.tasks
+        for item_index, outcome in _results(
+            outputs_by_id.get(record.task_id), record.item_indices
+        )
+    }
+    return [results.get(index, MISSING) for index in range(manifest.n_items)]
 
 
 def _collect_ces(
@@ -626,7 +579,6 @@ def _collect_ces(
     )
     incomplete = sorted((set(st.failed) | set(st.pending)) - superseded_ids)
     _warn_or_raise_incomplete(st, incomplete, partial)
-    incomplete_set = set(incomplete)
 
     groups = {(g.label, g.formalism, tuple(g.subset)): g for g in manifest.groups}
     records_by_cell: dict[int, list[TaskRecord]] = {}
@@ -664,7 +616,6 @@ def _collect_ces(
                 group,
                 cell_records,
                 outputs_by_id,
-                incomplete_set,
                 system,
                 scope,
                 sia_override,
@@ -746,16 +697,16 @@ def collect(
     Raises
     ------
     RuntimeError
-        If some tasks have failed or are pending and ``partial`` is False, or if
-        an output file doesn't belong to this campaign.
+        If some tasks have failed or are pending and ``partial`` is False.
     ValueError
         If ``sia`` or ``resolution_state`` doesn't apply to this campaign.
 
     Notes
     -----
-    In a partial result, a sweep leaves out the cells of unfinished tasks, and a
-    map has ``pyphi.campaign.MISSING`` in the place of each missing value. A
-    cause-effect structure has only the mechanisms that were completed, and its
+    A partial result has everything that was computed, also by tasks in which
+    something else failed. A sweep leaves out the other cells, and a map has
+    ``pyphi.campaign.MISSING`` in the place of each missing value. A cause-effect
+    structure has only the mechanisms that were completed, and its
     :func:`scope_report` lists what is missing.
     """
     directory = Path(directory)
@@ -771,9 +722,11 @@ def _collect(
 ) -> SweepResult | list[Any]:
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
-    synced = sync_directory(directory, manifest=manifest, return_outputs=True)
-    assert isinstance(synced, tuple)
-    st, outputs_by_id = synced
+    outputs = list(read_outputs(directory, manifest))
+    st = sync_directory(directory, manifest=manifest, outputs=outputs)
+    outputs_by_id = {
+        record.task_id: output for record, output in outputs if output is not None
+    }
     if manifest.kind == "sweep":
         return _collect_sweep(manifest, st, outputs_by_id, partial)
     if manifest.kind == "map":
@@ -914,36 +867,18 @@ def collect_errors(directory: Path | str) -> list[TaskError]:
         has failed so far.
     """
     directory = Path(directory)
-    manifest = load_manifest(directory)
-    outputs_dir = directory / "outputs"
-    errors: list[TaskError] = []
-    for record in manifest.tasks:
-        path = outputs_dir / task_filename(record.task_id)
-        if not path.is_file():
-            continue
-        try:
-            output = serialize.load(path)
-        except Exception as exc:
-            errors.append(
-                TaskError(
-                    task_id=record.task_id,
-                    entry_index=0,
-                    kind=record.kind,
-                    traceback=f"Failed to load {path.name}: {type(exc).__name__}: {exc}",
-                )
-            )
-            continue
-        for idx, entry in enumerate(output.entries):
-            if entry.status == "error":
-                errors.append(
-                    TaskError(
-                        task_id=record.task_id,
-                        entry_index=idx,
-                        kind=record.kind,
-                        traceback=entry.traceback or "(no traceback recorded)",
-                    )
-                )
-    return errors
+    return [
+        TaskError(
+            task_id=record.task_id,
+            entry_index=index,
+            kind=record.kind,
+            traceback=entry.traceback or "(no traceback recorded)",
+        )
+        for record, output in read_outputs(directory, load_manifest(directory))
+        if output is not None
+        for index, entry in enumerate(output.entries)
+        if entry.status == "error"
+    ]
 
 
 def collect_metrics(directory: Path | str) -> pd.DataFrame:
@@ -964,30 +899,20 @@ def collect_metrics(directory: Path | str) -> pd.DataFrame:
         threads, which share their caches.
     """
     directory = Path(directory)
-    manifest = load_manifest(directory)
-    outputs_dir = directory / "outputs"
     rows: list[dict[str, Any]] = []
-    for record in manifest.tasks:
-        path = outputs_dir / task_filename(record.task_id)
-        if not path.is_file():
-            continue
-        try:
-            output = serialize.load(path)
-        except Exception:
+    for record, output in read_outputs(directory, load_manifest(directory)):
+        if output is None:
             continue
         metrics = output.metrics or {}
         cpu_s = metrics.get("cpu_s")
         wall_s = metrics.get("wall_s")
         units = float(metrics.get("units", record.units))
-        status_str = (
-            "error" if any(e.status == "error" for e in output.entries) else "ok"
-        )
         rows.append(
             {
                 "task_id": record.task_id,
                 "kind": record.kind,
                 "payload_kind": metrics.get("payload_kind", record.kind),
-                "status": status_str,
+                "status": "ok" if output.succeeded else "error",
                 "units": units,
                 "memory_bytes": int(metrics.get("memory_bytes", record.memory_bytes)),
                 "wall_s": None if wall_s is None else float(wall_s),

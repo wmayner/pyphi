@@ -3,6 +3,7 @@ import json
 import pytest
 
 from pyphi import examples
+from pyphi.campaign import Campaign
 from pyphi.campaign import CESGroupRecord
 from pyphi.campaign import collect
 from pyphi.campaign import collect_one
@@ -21,6 +22,7 @@ from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
 from test.campaign.helpers import _run_all
+from test.campaign.helpers import output_path
 
 PIN = {"parallel": False, "progress_bars": False}
 
@@ -246,7 +248,7 @@ def test_scope_report_written_and_certified(tmp_path):
     victim = next(
         row["task_id"] for row in manifest["tasks"] if row["kind"] == "ces_shard"
     )
-    (directory / "outputs" / f"task-{victim:04d}.json.gz").unlink()
+    output_path(directory, victim).unlink()
     with pytest.warns(PyPhiWarning):
         partial = collect_one(directory, partial=True)
     report = scope_report(directory)
@@ -288,33 +290,62 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
     assert len(result.distinctions) >= 1
 
 
-def test_version_guard_refuses_mismatched_outputs(tmp_path):
-    directory = _campaign(tmp_path, "IIT_4_0_2026")
-    manifest = json.loads((directory / "manifest.json").read_text())
-    manifest["pyphi_version"] = "0.0.0.invalid.test"
-    (directory / "manifest.json").write_text(json.dumps(manifest))
-    with pytest.raises(RuntimeError, match="prepared under"):
-        collect(directory)
-
-
 def test_partial_collect_reports_missing_groups(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
     assert {d.mechanism for d in collect_one(directory).distinctions} == {(1,), (2,)}
     (victim,) = (
-        path.name
+        task.task_id
         for path in (directory / "tasks").glob("task-*.json.gz")
         if (task := load(path)).kind == "ces_shard"
         and getattr(task.spec, "mechanism", None) == (1,)
         and getattr(task.spec, "direction", None) == "CAUSE"
     )
-    (directory / "outputs" / victim).unlink()
+    output_path(directory, victim).unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
         collect(directory)
     with pytest.warns(PyPhiWarning):
         partial = collect_one(directory, partial=True)
     report = scope_report(directory)
-    assert "range:(1,):CAUSE" in report.missing_groups
+    assert report.missing_groups == ("mechanism:(1,)",)
     assert {d.mechanism for d in partial.distinctions} == {(2,)}
+
+
+def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkeypatch):
+    """One mechanism that fails doesn't stop the others of its task."""
+    from pyphi.formalism import queries
+
+    distinction = queries.distinction
+
+    def fail_for_one(system, mechanism, **kwargs):
+        if mechanism == (1,):
+            raise MemoryError("the repertoire is too large")
+        return distinction(system, mechanism, **kwargs)
+
+    plan = Campaign.ces(
+        examples.basic_substrate(),
+        states=BASIC_STATE,
+        formalisms="IIT_4_0_2026",
+        units_per_job=1e9,
+    )
+    camp = plan.write(tmp_path / "camp")
+    with monkeypatch.context() as patch:
+        patch.setattr(queries, "distinction", fail_for_one)
+        (failed,) = camp.run(mode="sequential", progress=False).failed
+    (error,) = camp.errors()
+    assert error.task_id == failed
+    assert "too large" in error.traceback
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        partial = camp.collect_one(partial=True)
+    report = camp.scope_report()
+    assert report.missing_groups == ("mechanism:(1,)",)
+    assert report.mechanisms_computed == report.mechanisms_admitted - 1
+    assert {d.mechanism for d in partial.distinctions} == {(2,)}
+    assert (1,) not in partial.scope.mechanisms.explicit
+
+    assert camp.run(mode="sequential", progress=False).complete
+    complete = camp.collect_one()
+    assert {d.mechanism for d in complete.distinctions} == {(1,), (2,)}
+    assert not camp.scope_report().missing_groups
 
 
 def test_multi_state_collect_returns_sweep_result(tmp_path):

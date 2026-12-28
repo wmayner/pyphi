@@ -574,23 +574,16 @@ def status(directory: Path | str) -> CampaignStatus:
     -------
     CampaignStatus
         The task numbers in each state.
-
-    Raises
-    ------
-    RuntimeError
-        If an output file doesn't belong to this campaign, for example because
-        the task ran under another version of PyPhi.
     """
     return inspect_status(directory)
 
 
-def sync(directory: Path | str, *, write_remaining_file: bool = True) -> CampaignStatus:
-    """Take in the outputs that HTCondor jobs have returned.
+def sync(directory: Path | str) -> CampaignStatus:
+    """Report the state of each task, and list those that are left for new jobs.
 
-    HTCondor puts returned outputs in ``outputs/incoming/``. This moves the
-    complete ones to ``outputs/``, where they count as results. If the campaign
-    has job files, it also rewrites ``remaining.txt``, the list of tasks that
-    the next submission runs, and keeps any memory requests you edited there.
+    If the campaign has job files, this rewrites ``remaining.txt``, the list of
+    tasks that the next HTCondor submission runs. Memory requests that you
+    edited there are kept.
 
     Running, staging and collecting a campaign do this too. Call it yourself
     before you submit the existing job file again.
@@ -599,23 +592,13 @@ def sync(directory: Path | str, *, write_remaining_file: bool = True) -> Campaig
     ----------
     directory : Path or str
         The campaign directory.
-    write_remaining_file : bool, optional
-        False leaves ``remaining.txt`` as it is. Default True.
 
     Returns
     -------
     CampaignStatus
-        The task numbers in each state afterwards.
-
-    Raises
-    ------
-    RuntimeError
-        If an output file doesn't belong to this campaign, for example because
-        the task ran under another version of PyPhi.
+        The task numbers in each state.
     """
-    result = sync_directory(directory, write_remaining_file=write_remaining_file)
-    assert isinstance(result, CampaignStatus)
-    return result
+    return sync_directory(directory)
 
 
 def run(
@@ -624,8 +607,8 @@ def run(
     *,
     task_ids: Sequence[int] | None = None,
     workers: int | None = None,
-    mode: Literal["process", "thread", "sequential"] = "process",
-    progress: bool = True,
+    mode: Literal["process", "thread", "sequential"] | None = None,
+    progress: bool | None = None,
 ) -> CampaignStatus:
     """Run the tasks of a campaign that are not done, locally or with Dask.
 
@@ -643,12 +626,11 @@ def run(
         The tasks to run, counting from 0. Tasks that are done run again. By
         default, all failed and pending tasks run.
     workers : int, optional
-        The number of tasks to run at once, up to the number of CPUs available.
-        By default, as many as possible. ``workers``, ``mode`` and ``progress``
-        are used only when ``backend`` is None or ``"local"``.
+        For a local run, the number of tasks to run at once, up to the number of
+        CPUs available. By default, as many as possible.
     mode : {"process", "thread", "sequential"}, optional
-        Whether to run the tasks in separate processes (the default), in
-        threads, or one after another in this process.
+        For a local run, whether to run the tasks in separate processes (the
+        default), in threads, or one after another in this process.
     progress : bool, optional
         Whether to show a progress bar. Default True.
 
@@ -662,7 +644,8 @@ def run(
     ------
     TypeError
         If ``backend`` is HTCondor or Slurm. Use :meth:`.Campaign.stage` or
-        :meth:`.Campaign.submit` with those.
+        :meth:`.Campaign.submit` with those. Also if ``workers``, ``mode`` or
+        ``progress`` is combined with a backend object, which has its own.
     """
     return Campaign.open(directory).run(
         backend=backend,

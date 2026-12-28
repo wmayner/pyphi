@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 __all__ = ["HTCondorBackend"]
 
 _TASK_ID_PAD = "$INT(task_id,%04d)"
-_TRANSFER_DEST = "outputs/incoming/task-{pad}.$(ClusterId).$(ProcId).json.gz"
+_TRANSFER_DEST = "outputs/task-{pad}.$(ClusterId).$(ProcId).json.gz"
 
 
 def _render_run_task_sh(
@@ -62,9 +62,14 @@ def _render_run_task_sh(
                 "fi",
             ]
         )
-    lines.append(
-        'exec "$PY" -m pyphi.campaign run "tasks/task-$1.json.gz" '
-        "--substrates substrates --outputs ."
+    # HTCondor needs to know the name of the file that it transfers.
+    lines.extend(
+        [
+            '"$PY" -m pyphi.campaign run "tasks/task-$1.json.gz" '
+            "--substrates substrates --outputs outputs || failed=$?",
+            'mv outputs/task-"$1".*.json.gz "task-$1.json.gz"',
+            'exit "${failed:-0}"',
+        ]
     )
     return "\n".join(lines) + "\n"
 
@@ -164,8 +169,8 @@ class HTCondorBackend:
         """
         directory = campaign.directory
         manifest = campaign.manifest
-        st = campaign.sync(write_remaining_file=False)
-        (directory / "outputs" / "incoming").mkdir(parents=True, exist_ok=True)
+        st = campaign.status()
+        (directory / "outputs").mkdir(exist_ok=True)
         (directory / "logs").mkdir(exist_ok=True)
 
         code_relpaths, extra_relpaths = stage_extra_files(
