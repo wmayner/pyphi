@@ -26,6 +26,10 @@ from numbers import Integral
 from typing import Any
 
 import numpy as np
+
+# Before scipy.special, which the modules of this package import. In the other order,
+# SciPy 1.18 and 2.0 raise an error if another thread is importing scipy.linalg.
+import scipy.linalg  # noqa: F401
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 

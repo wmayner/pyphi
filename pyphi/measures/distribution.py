@@ -95,6 +95,18 @@ _LN_OF_2 = math.log(2.0)
 _LOG2_NORMAL_BOUND = 1022.0
 
 
+def _scipy_special() -> Any:
+    """Return the module ``scipy.special``, imported when it is first needed.
+
+    ``scipy.linalg`` is imported before it. In the other order, SciPy 1.18 and 2.0 raise
+    an error if another thread is importing ``scipy.linalg``, as :func:`emd` does.
+    """
+    import scipy.linalg
+    import scipy.special
+
+    return scipy.special
+
+
 def _log2_ratio_by_exponent(p: Any, q: Any) -> Any:
     """Return log₂(p / q) for each pair, computed without the quotient p / q.
 
@@ -595,7 +607,7 @@ def entropy_difference(p: ArrayLike, q: ArrayLike) -> float:
     DistanceResult
         The difference.
     """
-    from scipy.special import entr
+    entr = _scipy_special().entr
 
     hp = entr(p).sum() / _LN_OF_2
     hq = entr(q).sum() / _LN_OF_2
@@ -623,7 +635,7 @@ def psq2(p: ArrayLike, q: ArrayLike) -> float:
     DistanceResult
         The difference.
     """
-    from scipy.special import entr
+    entr = _scipy_special().entr
 
     p = np.asarray(p)
     q = np.asarray(q)
@@ -695,7 +707,7 @@ def information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
     quotient pᵢ / qᵢ is too large or too small for a float. Those entries are
     computed from the binary exponents of pᵢ and qᵢ.
     """
-    from scipy.special import rel_entr
+    rel_entr = _scipy_special().rel_entr
 
     density = rel_entr(p, q) / _LN_OF_2
     if not np.all(np.isfinite(density)):

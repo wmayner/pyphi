@@ -34,6 +34,7 @@ jobs = [
     lambda: pyphi.macro.complexes(pyphi.Substrate(TPM), STATE),
     lambda: pyphi.serialize.dumps(pyphi.Direction.CAUSE),
     lambda: pyphi.examples.basic_system().ces(),
+    lambda: pyphi.measures.distribution.kld([0.5, 0.5], [0.1, 0.9]),
 ]
 start = threading.Barrier(len(jobs))
 
