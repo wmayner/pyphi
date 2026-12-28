@@ -15,6 +15,7 @@ from pyphi.formalism._ranking import ties
 from pyphi.formalism.iit4 import _search as search
 from pyphi.formalism.iit4._phi_terms import PartitionPhi
 from pyphi.formalism.iit4._phi_terms import PhiTerms
+from pyphi.formalism.iit4._phi_terms import severed_weight
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from test.hypothesis_utils import example_budget
@@ -258,6 +259,28 @@ def test_small_values_keep_their_sign_and_order(case, scale):
     assert irreducible
 
 
+@pytest.mark.parametrize("reducible", [False, True])
+def test_positive_sum_that_rounds_to_zero(reducible):
+    """A partition ends the search only if φ isn't positive over it without rounding."""
+    # Without its input from the third unit, the state of the first unit gets more
+    # probable by one unit in the last place, and that of the second less by two.
+    factors = np.full((3, 8), 0.1)
+    factors[:, 0b111] = 0.3, 0.45 + 2.0**-53, 0.3
+    factors[:, 0b011] = 0.3 + 2.0**-54, 0.45, 0.1
+    if reducible:
+        factors[2, 0b100] = 0.3  # the third unit doesn't depend on the others
+    phi = PartitionPhi([_terms(factors)], _weight(3))
+    cut = np.array([[0b011, 0b011, 0b111]])
+    assert phi.phi(cut) <= 0 < phi.exact_phi(cut) < 1e-15
+    rows, complete = search.minimum_partitions(search.SystemPartitions(3), phi)
+    if reducible:
+        assert not complete
+        assert rows.tolist() == [[0b111, 0b111, 0b100]]
+    else:
+        assert complete
+        assert cut.tolist()[0] in rows.tolist()
+
+
 @pytest.mark.parametrize("case", CASES[4:], ids=_name)
 def test_ties_that_rounding_would_break(case):
     """Values that differ by about the width of a tie are compared exactly."""
@@ -365,6 +388,60 @@ def test_largest_or_smallest_of_too_many_ties(case, smallest):
             _assert_agrees(
                 partitions, expected, phi, values, 0.0, smallest=smallest, limit=limit
             )
+
+
+class _Recorded:
+    """Partitions that keep what they listed last."""
+
+    def __init__(self, partitions):
+        self._partitions = partitions
+        self.listed = []
+
+    def __getattr__(self, name):
+        return getattr(self._partitions, name)
+
+    def below(self, terms, threshold):
+        self.listed = []
+        for rows in self._partitions.below(terms, threshold):
+            self.listed.extend(rows.tolist())
+            yield rows
+
+
+@pytest.mark.parametrize("loss", [2.0**-12, 4.0])
+@pytest.mark.parametrize(("smallest", "maximum"), [(False, 11), (True, 3)])
+def test_only_the_best_of_too_many_ties_are_listed_again(loss, smallest, maximum):
+    """The last list has only partitions with the largest φ, or with the smallest.
+
+    If φ is small, rounding makes it hard to tell the others apart. If a probability is
+    small, the width of a tie does.
+    """
+    partitions, weight = _Recorded(search.SystemPartitions(4)), _weight(4)
+    # Every severed connection costs the same, but all inputs of the first unit
+    # together cost more. So the partition that severs everything doesn't tie.
+    factors = np.tile(2.0 ** (-loss * weight), (4, 1))
+    factors[0, 0b0001] *= 2.0**-loss
+    phi = PartitionPhi([_terms(factors)], weight)
+    _, complete = search.minimum_partitions(partitions, phi, smallest=smallest, limit=1)
+    assert not complete
+    assert set(phi.maximum(np.array(partitions.listed))) == {maximum}
+
+
+def test_equal_phi_of_units_with_different_numbers_of_states():
+    """φ can tie although the largest possible values differ in the last digit."""
+    sizes = (2, 2, 5, 5, 2)
+    partitions, weight = (
+        search.MechanismPartitions(1, 5, cause=False),
+        severed_weight(sizes),
+    )
+    # Keeping one of the units with two states leaves the same to lose on paper.
+    kept = np.array([[1 << i] for i, size in enumerate(sizes) if size == 2])
+    assert len(set(weight[kept.ravel()])) == 2
+    factors = 2.0 ** -weight[None]
+    factors[0, 0] /= 2  # so that the partition that severs everything doesn't tie
+    phi = PartitionPhi([_terms(factors)], weight)
+    rows, complete = search.minimum_partitions(partitions, phi, limit=3)
+    assert not complete
+    assert set(kept.ravel()) <= set(rows.ravel())
 
 
 def test_unique_minimum_below_too_many_ties():
