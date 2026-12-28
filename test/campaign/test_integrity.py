@@ -7,6 +7,7 @@ from pyphi import examples
 from pyphi import serialize
 from pyphi.campaign import Campaign
 from pyphi.campaign.runner import run_task
+from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.system import System
@@ -142,8 +143,8 @@ def test_status_is_readonly_and_sync_preserves_edited_remaining_request(tmp_path
     assert _run(directory, 0) == 0
     remaining = directory / "remaining.txt"
     edited = (
-        "0, 3GB, tasks/task-0000.json.gz, substrates/substrate-0.msgpack.gz\n"
-        "1, 16384MB, tasks/task-0001.json.gz, substrates/substrate-0.msgpack.gz\n"
+        f"0, 3GB, tasks/task-0000.json.gz, substrates/{substrate_filename(0)}\n"
+        f"1, 16384MB, tasks/task-0001.json.gz, substrates/{substrate_filename(0)}\n"
     )
     remaining.write_text(edited)
 
@@ -156,7 +157,7 @@ def test_status_is_readonly_and_sync_preserves_edited_remaining_request(tmp_path
     st_sync = Campaign.open(directory).sync()
     assert st_sync.pending == (1,)
     expected_remaining = (
-        "1, 16384MB, tasks/task-0001.json.gz, substrates/substrate-0.msgpack.gz\n"
+        f"1, 16384MB, tasks/task-0001.json.gz, substrates/{substrate_filename(0)}\n"
     )
     assert remaining.read_text() == expected_remaining
 

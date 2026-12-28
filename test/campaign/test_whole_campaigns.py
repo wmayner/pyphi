@@ -14,6 +14,7 @@ from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import runner
 from pyphi.campaign.runner import run_task
+from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import mechanism_workloads
@@ -286,7 +287,7 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
     ).write(tmp_path / "broken")
 
     # Simulate a missing substrate transfer on an execute node.
-    (camp.directory / "substrates" / "substrate-0.msgpack.gz").unlink()
+    (camp.directory / "substrates" / substrate_filename(0)).unlink()
     rc = run_task(
         camp.directory / "tasks" / "task-0000.json.gz",
     )

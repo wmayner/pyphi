@@ -20,6 +20,7 @@ from pyphi.campaign import DaskBackend
 from pyphi.campaign import HTCondorBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign.__main__ import main as cli_main
+from pyphi.campaign.store import substrate_filename
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
@@ -184,10 +185,10 @@ def test_htcondor_backend_per_task_inputs_directives_and_code_files(tmp_path):
     ).write(tmp_path / "multi-sub", backend="htcondor")
     rem_lines = (multi.directory / "remaining.txt").read_text().splitlines()
     assert len(rem_lines) == 2
-    assert "substrates/substrate-a.msgpack.gz" in rem_lines[0]
-    assert "substrates/substrate-b.msgpack.gz" not in rem_lines[0]
-    assert "substrates/substrate-b.msgpack.gz" in rem_lines[1]
-    assert "substrates/substrate-a.msgpack.gz" not in rem_lines[1]
+    assert f"substrates/{substrate_filename('a')}" in rem_lines[0]
+    assert f"substrates/{substrate_filename('b')}" not in rem_lines[0]
+    assert f"substrates/{substrate_filename('b')}" in rem_lines[1]
+    assert f"substrates/{substrate_filename('a')}" not in rem_lines[1]
 
 
 def test_htcondor_submit_mocked_and_empty_shortcircuit(tmp_path, monkeypatch):
@@ -365,6 +366,29 @@ def test_cli_says_that_a_folder_has_no_campaign(tmp_path, capsys):
         cli_main(["status", str(tmp_path)])
     assert stopped.value.code == 2
     assert f"no campaign manifest found at {tmp_path}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        (["collect"], "1 of 1 tasks incomplete"),
+        (["calibrate"], "no completed task has"),
+        (
+            ["stage", "--backend", "htcondor", "--memory", "64GB"],
+            "--memory is not an option for htcondor",
+        ),
+        (
+            ["stage", "--backend", "slurm", "--auto-memory-retry"],
+            "--auto-memory-retry is not an option for slurm",
+        ),
+    ],
+)
+def test_cli_says_what_is_wrong(tmp_path, capsys, command, message):
+    Campaign.map(abs, [-1]).write(tmp_path / "camp")
+    with pytest.raises(SystemExit) as stopped:
+        cli_main([command[0], str(tmp_path / "camp"), *command[1:]])
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
 
 
 def test_mcp_campaign_errors_metrics_and_multicell_scope_reports(tmp_path):

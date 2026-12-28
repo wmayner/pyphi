@@ -37,6 +37,7 @@ __all__ = [
     "CampaignTaskOutput",
     "Cell",
     "CellOutput",
+    "Label",
     "MapSharedPayload",
     "MapTask",
     "MechanismsShardSpec",
@@ -49,7 +50,10 @@ __all__ = [
     "TaskRecord",
 ]
 
-Cell = tuple[str | int | float, str | None, tuple[int, ...], tuple[int, ...]]
+Label = str | bool | int | float
+"""The label of a substrate."""
+
+Cell = tuple[Label, str | None, tuple[int, ...], tuple[int, ...]]
 """One row of a table: the label of the substrate, the version of IIT or None for the
 active configuration, the candidate system and the state, as indices."""
 
@@ -177,7 +181,7 @@ class CESShardTask:
 
     task_id: int
     pyphi_version: str
-    substrate_label: str | int | float
+    substrate_label: Label
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
     scope: CESScope
@@ -274,7 +278,7 @@ class TaskRecord(msgspec.Struct, frozen=True):
 class CESGroupRecord(msgspec.Struct, frozen=True):
     """What planning found for one substrate, version of IIT and candidate system."""
 
-    label: str | int | float
+    label: Label
     formalism: str | None
     subset: tuple[int, ...]
     mechanisms_admitted: int

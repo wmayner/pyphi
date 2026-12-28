@@ -46,6 +46,7 @@ from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import Cell
 from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import CESShardTask
+from pyphi.campaign.models import Label
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import SweepTask
@@ -79,11 +80,13 @@ from pyphi.scope import resolve_scope
 from pyphi.sweeps import _UNREACHABLE
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _combinations
+from pyphi.sweeps import _normalize_substrates
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
+    from pyphi.substrate import Substrate
 
 __all__ = [
     "CampaignPlan",
@@ -183,6 +186,20 @@ def _cell_times(
                     seconds += reserve.extra_seconds(est)
             times.append(max(seconds, _LEAST_CELL_SECONDS))
     return times, uncounted
+
+
+def _labeled(substrates: Any) -> dict[Label, Substrate]:
+    """Return the substrates by label. The manifest can store all these labels."""
+    labeled = dict(_normalize_substrates(substrates))
+    for label in labeled:
+        if not isinstance(label, (str, int)) and not (
+            isinstance(label, float) and math.isfinite(label)
+        ):
+            raise ValueError(
+                f"the label {label!r} of a substrate can't be stored in a campaign. "
+                "Use text or a finite number instead"
+            )
+    return labeled
 
 
 def _split_computable_cells(
@@ -573,7 +590,7 @@ def plan_sweep(
     memory_bytes = parse_memory(request_memory)
 
     substrate_map, cells, skip_uncomputable = _combinations(
-        substrates, states, subsets, formalisms, on_unreachable
+        _labeled(substrates), states, subsets, formalisms, on_unreachable
     )
     times, uncounted = _cell_times(cells, substrate_map, compute_name, scope)
     notices: list[str] = []
@@ -843,7 +860,7 @@ def plan_ces(
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
     substrate_map, raw_cells, skip_uncomputable = _combinations(
-        substrates, states, subsets, formalisms, on_unreachable
+        _labeled(substrates), states, subsets, formalisms, on_unreachable
     )
     cells, skipped_cells = _split_computable_cells(
         raw_cells, substrate_map, skip_uncomputable=skip_uncomputable

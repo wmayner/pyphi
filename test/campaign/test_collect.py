@@ -8,6 +8,7 @@ import pytest
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign.runner import run_task
+from pyphi.campaign.store import substrate_filename
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import _run_all
@@ -74,7 +75,7 @@ def test_missing_output_is_pending_and_resubmittable(tmp_path):
     st = Campaign.open(directory).sync()
     assert st.pending == (1,)
     assert (directory / "remaining.txt").read_text() == (
-        "1, 4096MB, tasks/task-0001.json.gz, substrates/substrate-0.msgpack.gz\n"
+        f"1, 4096MB, tasks/task-0001.json.gz, substrates/{substrate_filename(0)}\n"
     )
     with pytest.raises(RuntimeError, match="incomplete"):
         Campaign.open(directory).collect()
@@ -123,7 +124,7 @@ def test_failed_task_listed_for_resubmission(tmp_path):
     st = Campaign.open(directory).sync()
     assert st.failed == (0,)
     assert (directory / "remaining.txt").read_text() == (
-        "0, 4096MB, tasks/task-0000.json.gz, substrates/substrate-0.msgpack.gz\n"
+        f"0, 4096MB, tasks/task-0000.json.gz, substrates/{substrate_filename(0)}\n"
     )
     assert Campaign.open(directory).status().failed == (0,)
 

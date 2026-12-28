@@ -6,6 +6,7 @@ import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
+from pyphi.campaign.store import substrate_filename
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
@@ -129,7 +130,7 @@ def test_scaffold_requests_memory_and_inputs_per_task(tmp_path):
         assert int(task_id) == row["task_id"]
         assert memory == f"{row['memory_bytes'] // 1024**2}MB"
         assert f"tasks/task-{row['task_id']:04d}.json.gz" in inputs
-        assert "substrates/substrate-0.msgpack.gz" in inputs
+        assert f"substrates/{substrate_filename(0)}" in inputs
     # default 4GB floor: no task requests less
     assert all(row["memory_bytes"] >= 4 * 1024**3 for row in manifest["tasks"])
 
