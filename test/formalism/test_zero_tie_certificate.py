@@ -28,13 +28,31 @@ from test.formalism.search_results import mip_summary
 # ---- helpers ----
 
 
-def _drivers(sources: int, targets: int) -> Substrate:
+def _driver_table(sources: int, targets: int) -> np.ndarray:
     """Give each target one source, with the sources used in turn."""
     n = max(sources, targets)
     table = np.full((1 << n, n), 0.5)
     x = (np.arange(1 << n)[:, None] >> (np.arange(targets)[None, :] % sources)) & 1
     table[:, :targets] = np.where(x, 0.625, 0.125)
-    return Substrate(table)
+    return table
+
+
+def _drivers(sources: int, targets: int) -> Substrate:
+    """Give each target one source."""
+    return Substrate(_driver_table(sources, targets))
+
+
+def _gated_drivers(sources: int, targets: int) -> Substrate:
+    """Give each target one source, or every source while one more unit is on.
+
+    That unit is the last one, and it copies itself.
+    """
+    off = _driver_table(sources, targets)
+    on = off.copy()
+    odd = np.bitwise_count(np.arange(len(on))) % 2
+    on[:, :targets] += 0.0625 * odd[:, None]
+    gate = np.repeat([0.0, 1.0], len(off))
+    return Substrate(np.column_stack([np.concatenate([off, on]), gate]))
 
 
 def _flat(n: int, on: float) -> Substrate:
@@ -303,7 +321,7 @@ def test_states_with_the_same_probabilities_share_one_search(monkeypatch, stop):
     monkeypatch.setattr(_dependence, "applies", lambda _: False)
     with IIT_4_CONFIG, config.override(shortcircuit_sia=stop, parallel=False):
         m, z = _pair(Direction.CAUSE, 11, 4)
-        system = System(_drivers(11, 4), (0,) * 11)
+        system = System(_gated_drivers(11, 4), (0,) * 12, subset=z)
         result = system.find_mice(Direction.CAUSE, m, purviews=[z])
         assert searches == 1
         reference = system.find_mip(Direction.CAUSE, m, z)
