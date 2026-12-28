@@ -1277,7 +1277,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism: Any,
         purview: Any,
         *,
-        specification_measure: Any,
+        specification_measure: Any = None,
         **kwargs: Any,
     ) -> Any:
         """Return the state that a mechanism specifies over a purview.
@@ -1293,9 +1293,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        specification_measure : str or measure
-            The quantity to maximize over the purview's states. The configured one is
-            ``config.formalism.iit.specification_measure``.
+        specification_measure : str or measure, optional
+            The quantity to maximize over the purview's states. By default, it is
+            ``config.formalism.iit.specification_measure``. IIT 3.0 has no such quantity,
+            so under that version a measure is required.
         **kwargs : Any
             ``states``: the states of the purview to consider, in the order of
             ``purview``. By default, all of them.
@@ -1306,6 +1307,15 @@ class System(Displayable, ToPandasMixin, Serializable):
             The state and its value. If other states have the same value, to within
             ``config.numerics.precision``, its ``ties`` list them all.
         """
+        if specification_measure is None:
+            iit = config.formalism.iit
+            if iit.version == "IIT_3_0":
+                raise TypeError(
+                    "a mechanism specifies a state of its purview only under IIT 4.0; "
+                    "under IIT 3.0, pass specification_measure= to choose a measure, "
+                    f"such as {iit.specification_measure!r}"
+                )
+            specification_measure = iit.specification_measure
         specification_measure = _resolve_measure(
             "specification_measure", specification_measure, resolve_mechanism_measure
         )
