@@ -53,10 +53,9 @@ systems = pyphi.sweep(substrate, states=(0, 1, 1), subsets="all")
 systems.df[["subset", "phi"]].sort_values("phi", ascending=False).round(4)
 ```
 
-The table gives units as numbers, starting from 0. The system with the largest $\varphi_s$,
-C on its own, is a complex. A system that shares a unit with it can't be one, even with the
-second largest value. {meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>`
-applies this rule for you.
+The system with the largest $\varphi_s$, C on its own, is a complex. A system that shares a
+unit with it can't be one, even with the second largest value.
+{meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` applies this rule for you.
 
 To choose the systems yourself, give a list, such as `subsets=[("A", "B"), ("B", "C")]`.
 
