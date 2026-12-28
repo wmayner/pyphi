@@ -879,10 +879,10 @@ class StructureSignature:
     ----------
     records : tuple
         The mechanism of each distinction, its state, and its cause and effect
-        purviews with their specified states. Then the mechanisms that each relation
-        binds, or the number of relations if they cannot be listed.
+        purviews with their specified states. Then the number of relations.
     phis : tuple of float
-        The φ values that belong to ``records``, in the same order.
+        The φ of each distinction, of its cause and of its effect, in the same order.
+        Then Σφ_r.
 
     Notes
     -----
@@ -979,48 +979,22 @@ def structure_signature(ces, mapping=None, *, state_mapping=None) -> StructureSi
     Returns
     -------
     StructureSignature
-        The structure's distinctions and relations, with their φ values.
-        Repertoires and partitions are not included. For relations that are
-        computed analytically and cannot be listed, only their number and Σφ_r are.
+        The structure's distinctions with their φ values, and the number of relations
+        and Σφ_r. Repertoires and partitions are not included.
+
+    Notes
+    -----
+    The relations are not listed, because the distinctions determine them.
     """
     if mapping is None:
         mapping = {i: i for i in _structure_unit_indices(ces)}
-    distinction_entries = sorted(
+    entries = sorted(
         _distinction_record(d, mapping, state_mapping) for d in ces.distinctions
     )
-    try:
-        # Canonicalizes relation records for the structure signature; φ only
-        # orders relations with identical relata and is not selected on.
-        # numerics: exact — canonical ordering, not a selection.
-        relation_entries = sorted(
-            (
-                tuple(
-                    sorted(
-                        tuple(sorted(mapping[i] for i in mechanism))
-                        for mechanism in relation.mechanisms
-                    )
-                ),
-                (float(relation.phi),),
-            )
-            for relation in ces.relations
-        )
-    except TypeError:  # analytical relations are not enumerable
-        relation_entries = [
-            (
-                ("analytical", ces.relations.num_relations()),
-                (float(ces.relations.sum_phi()),),
-            )
-        ]
-    records = (
-        tuple(record for record, _ in distinction_entries),
-        tuple(record for record, _ in relation_entries),
-    )
-    phis = tuple(
-        phi
-        for entries in (distinction_entries, relation_entries)
-        for _, entry_phis in entries
-        for phi in entry_phis
-    )
+    relations = ces.relations
+    records = (tuple(record for record, _ in entries), relations.num_relations())
+    phis = [phi for _, entry_phis in entries for phi in entry_phis]
+    phis = (*phis, float(relations.sum_phi()))
     return StructureSignature(records, phis)
 
 
