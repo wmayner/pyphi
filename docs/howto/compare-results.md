@@ -61,10 +61,11 @@ You can also compare two distinctions, causes or effects. The changes are then
 "purview changed", "specified state changed" (another state of the same purview)
 or "repertoire changed" (other probabilities for the same purview and state).
 
-Mechanisms are matched by unit index, and shown by their labels if these are the same in
-both results. For the values in code, use `delta.delta_phi` ($\varphi_s$),
-`delta.delta_big_phi` ($\Phi$), and `delta.to_pandas()` for the whole list. In code, the
-changes are called `distinction_lost` and so on, and mechanisms have their unit indices.
+Mechanisms are matched by unit index. They are shown by their labels, unless a unit has
+different labels in the two results. For the values in code, use `delta.delta_phi`
+($\varphi_s$), `delta.delta_big_phi` ($\Phi$), and `delta.to_pandas()` for the whole list. In
+code, the changes are called `distinction_lost` and so on, and mechanisms have their unit
+indices.
 
 ## Change the network
 
