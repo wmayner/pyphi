@@ -470,7 +470,6 @@ def _sia_map_reduce(
     options = conf.parallel_kwargs(
         config.infrastructure.parallel_partition_evaluation, **kwargs
     )
-    options.pop("ordered", None)
     # The concepts are computed again for every partition, so one partition is
     # enough work for a process, and a few of them are worth distributing.
     options["chunksize"] = 1
@@ -498,7 +497,6 @@ def _sia_map_reduce(
             "unpartitioned_ces": unpartitioned_ces,
             "parallel": kwargs.get("parallel"),
         },
-        ordered=True,
         total=total,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",

@@ -602,9 +602,6 @@ def _run_cells(
         parallel=parallel,
         progress=progress,
         desc=f"sweep[{label}]" if desc is None else desc,
-        # Cells are whole SIA/CES computations: cost-sampling would run
-        # several inline in the parent and discard their results.
-        chunksize=1,
     )
 
 

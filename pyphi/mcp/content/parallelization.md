@@ -73,9 +73,9 @@ with pyphi.config.override(
 
 ## Your own functions
 
-`pyphi.parallel.map_reduce(function, items, ordered=True)` calls a function for each item and
-returns the list of results. `pyphi.parallel.map_fold` combines the results as they arrive, for
-when they are too many to keep. For states and subsets, use `pyphi.sweep`.
+`pyphi.parallel.map_reduce(function, items)` calls a function for each item and returns the
+list of results in the same order. `pyphi.parallel.map_fold` combines the results as they
+arrive, for when they are too many to keep. For states and subsets, use `pyphi.sweep`.
 
 ## Several computers
 

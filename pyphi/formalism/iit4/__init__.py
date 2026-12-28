@@ -97,7 +97,6 @@ from pyphi.models.partitions import concise_partition
 from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
-from pyphi.parallel import false as _false
 from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
@@ -2489,7 +2488,6 @@ def _find_mip_for_fixed_state(
         default=default_sia,
         lex_key=lex_key,
     )
-    fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
     selection = search_partitions(
         "system",
         evaluate_partition,
@@ -2497,11 +2495,10 @@ def _find_mip_for_fixed_state(
         folder=inner_fold,
         keep=keep,
         map_kwargs=eval_map_kwargs,
-        ordered=True,
         total=total,
-        shortcircuit_func=utils.is_falsy if shortcircuit else _false,
+        shortcircuit_func=utils.is_falsy if shortcircuit else None,
         desc="Evaluating partitions",
-        **fold_kwargs,
+        **parallel_kwargs,
     )
 
     ties = selection.ties

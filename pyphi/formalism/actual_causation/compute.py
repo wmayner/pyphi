@@ -428,7 +428,6 @@ def _directed_account(
         _evaluate_causal_link,
         mechanisms,
         total=mechanisms.total if isinstance(mechanisms, NonemptySubsets) else None,
-        ordered=True,
         map_kwargs={
             "transition": transition,
             "direction": direction,
@@ -591,7 +590,6 @@ def _sia(transition, direction, **options):
             "direction": direction,
             "unpartitioned_account": unpartitioned_account,
         },
-        ordered=True,
         desc="Evaluating transition partitions",
         **options,
     )

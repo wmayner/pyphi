@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from pyphi._cgroup import cgroup_hierarchy_dirs
+from pyphi.conf import config
 
 _DEFAULT_CGROUP_ROOT = Path("/sys/fs/cgroup")
 _DEFAULT_SELF_CGROUP = Path("/proc/self/cgroup")
@@ -133,3 +134,35 @@ def job_memory_bytes() -> int | None:
         or _condor_machine_ad("memory")
     )
     return megabytes * 1024**2 if megabytes else None
+
+
+def get_num_processes() -> int:
+    """Return how many worker processes or threads PyPhi uses.
+
+    This is ``pyphi.config.parallel_workers``, but at most the number of
+    available cores, and at most the environment variable
+    ``PYPHI_PARALLEL_WORKERS`` if that is set. A negative value counts down from
+    the available cores: ``-1`` is all of them, ``-2`` is all but one, and so
+    on. A cluster job, a container or CPU affinity can make fewer cores
+    available than the computer has.
+
+    Returns
+    -------
+    int
+        The number of workers, at least 1.
+
+    Raises
+    ------
+    ValueError
+        If ``parallel_workers`` is negative and leaves no cores.
+    """
+    available = cpu_budget()
+    requested = config.infrastructure.parallel_workers
+    count = available + requested + 1 if requested < 0 else requested
+    if count <= 0:
+        raise ValueError(
+            "Invalid parallel_workers; negative value is too negative: "
+            f"requesting {count} workers, {available} CPUs available."
+        )
+    cap = _positive_int(os.environ.get("PYPHI_PARALLEL_WORKERS"))
+    return min(count, available, cap if cap is not None else available)

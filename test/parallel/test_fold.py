@@ -18,6 +18,12 @@ from pyphi.parallel import map_fold
 from test.hypothesis_utils import example_budget
 
 
+@pytest.fixture(autouse=True)
+def two_workers():
+    with config.override(parallel_workers=2):
+        yield
+
+
 @pytest.fixture(params=["sequential", "thread", "local", "dask"])
 def backend(request):
     if request.param == "dask":
@@ -73,17 +79,16 @@ def test_items_of_unknown_number_are_shared_among_the_workers() -> None:
             two_at_once.wait()
         return i + 1
 
-    with config.override(parallel_workers=2):
-        kept = map_fold(
-            evaluate,
-            iter(range(10)),
-            folder=FilterFold(),
-            sequential_threshold=threshold,
-            chunksize=1000,
-            progress=False,
-            backend="thread",
-        )
-    assert sorted(kept) == list(range(1, 11))
+    kept = map_fold(
+        evaluate,
+        iter(range(10)),
+        folder=FilterFold(),
+        sequential_threshold=threshold,
+        chunksize=1000,
+        progress=False,
+        backend="thread",
+    )
+    assert kept == list(range(1, 11))
 
 
 def _add_pair(x: int, y: int) -> int:
@@ -117,7 +122,6 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
         "sequential_threshold": 1,
         "chunksize": 2,
         "progress": False,
-        "ordered": True,
     }
     if is_par:
         kwargs["backend"] = backend
@@ -179,7 +183,6 @@ def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers, combin
             iter(values),
             folder=_SumFold(combine=combine),
             backend="thread",
-            ordered=True,
             chunksize=chunksize,
             shortcircuit_func=_is_stop_10,
             progress=False,
@@ -208,7 +211,6 @@ def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
         "sequential_threshold": 2,
         "chunksize": 4,
         "progress": False,
-        "ordered": True,
     }
     if is_par:
         kwargs["backend"] = backend
@@ -260,7 +262,6 @@ def test_filter_fold_discards_falsy_and_preserves_order(backend: str) -> None:
         "parallel": is_par,
         "sequential_threshold": 1,
         "chunksize": 3,
-        "ordered": True,
         "progress": False,
     }
     if is_par:

@@ -1,7 +1,7 @@
 """Wall time for cost-balanced chunking of heterogeneous relations.
 
-``RelationsParallel`` exercises size-based packing and the ``num_workers``
-minimum chunk count. Compare revisions with ``asv continuous BASE HEAD``.
+``RelationsParallel`` divides relations among the workers by their estimated
+cost. Compare revisions with ``asv continuous BASE HEAD``.
 The worker must be importable in loky processes, so this benchmark uses
 PyPhi's relation worker.
 """

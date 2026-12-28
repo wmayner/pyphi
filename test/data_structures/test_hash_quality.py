@@ -260,7 +260,7 @@ def _functools_workload():
     from pyphi.measures.distribution import _cached_hamming_matrix
     from pyphi.measures.distribution import intrinsic_differentiation
     from pyphi.measures.protocols import satisfies_state_aware_measure
-    from pyphi.parallel.backends._common import _loads
+    from pyphi.parallel._workers import _loads
     from pyphi.serialize.arrays import array_to_bytes
     from pyphi.serialize.arrays import bytes_to_array
 

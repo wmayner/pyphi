@@ -36,6 +36,7 @@ from pyphi.cache.disk import maybe_disk_cached
 from pyphi.conf import config
 from pyphi.conf import reject_unknown_kwargs
 from pyphi.conf._analysis import analysis_context
+from pyphi.conf._helpers import PARALLEL_KWARGS
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
@@ -83,19 +84,13 @@ def _given(**options: Any) -> dict[str, Any]:
     return {name: value for name, value in options.items() if value is not None}
 
 
-# The options the mechanism-level MIP queries accept, besides the parallel
-# options below.
+# The options the mechanism-level MIP queries accept, besides the parallel options.
 _MIP_OPTIONS = ("partitions", "state", "mechanism_measure", "specification_measure")
-
-# The parallel options the mechanism-level queries accept. The other options
-# of :func:`pyphi.parallel.map_reduce` (reduce and short-circuit hooks) can
-# change the result, so they are not part of the public signature.
-_PARALLEL_OPTIONS = ("parallel", "progress", "chunksize", "sequential_threshold")
 
 
 def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
     """Raise an error for an option that the method does not have."""
-    reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *_PARALLEL_OPTIONS])
+    reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *PARALLEL_KWARGS])
 
 
 def _resolve_measure(argument: str, measure: Any, resolve: Any) -> Any:

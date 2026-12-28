@@ -15,8 +15,7 @@ import pyphi
 from pyphi import actual
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.parallel.backends import local_process
-from pyphi.parallel.backends import local_thread
+from pyphi.parallel import _workers
 from test.conftest import skip_if_no_emd_backend
 from test.hypothesis_utils import random_substrate
 from test.integration.test_metamorphic import TOL
@@ -209,24 +208,14 @@ def test_forced_configuration_dispatches_to_workers(backend, monkeypatch):
     """The forced configuration used above really sends work to workers, for
     the CES, for complexes and for actual causation."""
     dispatched = []
-    if backend == "local":
-        run_parallel = local_process.LocalMapReduce._run_parallel
+    workers = {"local": _workers.ProcessWorkers, "thread": _workers.ThreadWorkers}
+    submit = workers[backend].submit
 
-        def counting_run_parallel(self):
-            dispatched.append(self.total)
-            return run_parallel(self)
+    def counting_submit(self, chunk):
+        dispatched.append(1)
+        return submit(self, chunk)
 
-        monkeypatch.setattr(
-            local_process.LocalMapReduce, "_run_parallel", counting_run_parallel
-        )
-    else:
-        submit = local_thread.ThreadPoolExecutor.submit
-
-        def counting_submit(self, fn, *args, **kwargs):
-            dispatched.append(1)
-            return submit(self, fn, *args, **kwargs)
-
-        monkeypatch.setattr(local_thread.ThreadPoolExecutor, "submit", counting_submit)
+    monkeypatch.setattr(workers[backend], "submit", counting_submit)
 
     kwargs, state = CES_CASES["binary-52"]
     substrate = random_substrate(**kwargs)

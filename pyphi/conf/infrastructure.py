@@ -12,13 +12,14 @@ from typing import Any
 
 import numpy as np
 
+from pyphi.conf._helpers import PARALLEL_KWARGS
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
 from pyphi.data_structures import FrozenMap
 
 _VALID_REPR_VERBOSITY = frozenset({0, 1, 2, 3, 4})
 
-# The backend names pyphi.parallel.scheduler.default_scheduler accepts.
+# The backends that pyphi.parallel has.
 _PARALLEL_BACKENDS = frozenset({"auto", "local", "process", "thread", "dask"})
 
 _PARALLEL_LEVEL_FIELDS = (
@@ -31,11 +32,7 @@ _PARALLEL_LEVEL_FIELDS = (
     "parallel_macro_system_evaluation",
 )
 
-# The complete key set of every per-level parallel dict (the keys of
-# ``_default_parallel_map``).
-_PARALLEL_LEVEL_KEYS = frozenset(
-    {"parallel", "sequential_threshold", "chunksize", "progress"}
-)
+_PARALLEL_LEVEL_KEYS = frozenset(PARALLEL_KWARGS)
 
 _NUMPY_SCALAR = (np.bool_, np.integer)
 
@@ -164,27 +161,24 @@ class InfrastructureConfig:
     ``parallel_*_evaluation`` option allows it. Many functions also have a
     ``parallel`` argument, which takes the place of this option for one call.
     See :doc:`the guide to parallel computation </howto/parallel>`."""
-    # Each level's sequential_threshold is the dispatch gate (workloads
-    # below it run sequentially) and encodes that level's typical per-item
-    # cost: parallel dispatch amortizes at roughly 0.5-1 s of total work.
-    # (With 11 workers, purviews that take 0.7 s in one process took 0.2 s,
-    # and mechanism partitions that take 0.16 s took longer.) System partitions,
-    # purviews, distinctions, complexes, and macro systems cost ~1 ms - 10 s
-    # per item, so they default to parallel=True (gated by the master switch).
-    # Mechanism partitions (~50 µs) showed no parallel benefit below 8192
-    # items, and lazy relation construction (~µs, cost dominated by pickling
-    # results back) none at any measured size; those two default to
-    # parallel=False. Workers always run with nested parallelism disabled so
-    # outer levels never oversubscribe cores. The chunksize governs chunk
-    # granularity only.
+    # Below its sequential_threshold, a level runs in the calling process, because it
+    # would take longer to send the work to other processes. System partitions, purviews,
+    # distinctions, complexes and macro systems take about 1 ms to 10 s each, so these
+    # levels are on if ``parallel`` is. The other two are off. A relation takes a few µs,
+    # less than it takes to send it back. A partition of a mechanism takes about 10 µs
+    # (0.3 ms under IIT 3.0, where workers help with 5 units or more), and there are
+    # usually many mechanisms, which are divided instead. Workers do not start parallel
+    # work of their own, so there are never more of them than cores. The chunksize is
+    # only an upper limit: there are about 16 chunks for each worker if there are enough
+    # items.
     parallel_complex_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_complex_evaluation"
     ]
     """Parallel evaluation of the candidate systems in a search for complexes. The
     value is a mapping with four keys: ``parallel`` allows this level to run in
     parallel; ``sequential_threshold`` is the number of items below which it
-    runs sequentially anyway; ``chunksize`` is the number of items that a worker
-    receives at a time; and ``progress`` shows a progress bar, if
+    runs sequentially anyway; ``chunksize`` is the largest number of items that a
+    worker receives at a time; and ``progress`` shows a progress bar, if
     ``progress_bars`` is also on. Keys that are left out keep their default
     values. The level runs in parallel only if the ``parallel`` option is also
     ``True``. See :doc:`the guide to parallel computation </howto/parallel>`."""

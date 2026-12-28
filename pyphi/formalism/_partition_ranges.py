@@ -193,6 +193,7 @@ def combine_ranges(
         options: dict[str, Any],
     ) -> Any:
         accumulator = folder.create()
+        stop = options["shortcircuit_func"]
         ranges = iter(next(searches))
         evaluated, complete = 0, True
         for kept, count, whole in ranges:
@@ -201,7 +202,7 @@ def combine_ranges(
                 analysis = fn(partition, **options["map_kwargs"])
                 accumulator.add(analysis, evaluated + position)
                 # This can happen at the last partition of the range.
-                stopped = stopped or options["shortcircuit_func"](analysis)
+                stopped = stopped or (stop is not None and stop(analysis))
             evaluated += count
             if stopped:
                 # The undivided search doesn't get to the later ranges.

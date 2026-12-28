@@ -336,9 +336,7 @@ def _find_mip_iit4(
         known: dict[Any, Any] | None = {} if len(specified_states) > 1 else None
         find_single_state = partial(_find_mip_single_state_from_tables, known=known)
 
-    # Specified-state ties are resolved positionally downstream, so
-    # results must arrive in input order, not completion order.
-    state_parallel_kwargs: dict[str, Any] = {**parallel_kwargs, "ordered": True}
+    state_parallel_kwargs = dict(parallel_kwargs)
     if is_divided("mechanism"):
         state_parallel_kwargs["parallel"] = False
     strategy = config.formalism.iit.state_tie_resolution

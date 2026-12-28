@@ -79,12 +79,9 @@ def transition():
 
 
 class TestIIT3SIASnapshot:
-    """The IIT 3.0 SIA path must propagate the parent's snapshot to workers.
+    """Workers must compute with the caller's settings, and results must record them.
 
-    Previously, the process scheduler dispatched ``map_func`` to
-    loky workers without wrapping it in ``_make_worker_fn``. Workers
-    computed under their default config (IIT 4.0) and the result's
-    ``.config`` recorded that default instead of the parent's IIT 3.0.
+    With the settings of a new process, a worker would use IIT 4.0.
     """
 
     def test_iit3_sia_records_parent_iit3_version_sequential(self, cs):
@@ -99,10 +96,8 @@ class TestIIT3SIASnapshot:
         with IIT_3_CONFIG, forced_dispatch():
             r = iit3.sia(cs)
         assert r.config.formalism.iit.version == "IIT_3_0", (
-            "Parallel IIT 3.0 SIA must record parent's iit.version. "
-            "If this fails, the process scheduler isn't wrapping "
-            "map_func with _make_worker_fn before dispatching. Got "
-            f"{r.config.formalism.iit.version!r}."
+            "Parallel IIT 3.0 SIA must record parent's iit.version; "
+            f"got {r.config.formalism.iit.version!r}."
         )
 
     def test_iit3_sia_recompute_under_recorded_snapshot_matches(self, cs):

@@ -1,461 +1,396 @@
-"""Tests for the parallel computation module."""
+"""Tests of :mod:`pyphi.parallel` that do not depend on the theory."""
 
-from decimal import Decimal
-from unittest.mock import Mock
+import itertools
+import operator
+import os
+import sys
+import threading
+import time
+import warnings
 
 import pytest
-from hypothesis import HealthCheck
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
-from hypothesis.strategies import composite
 
-from pyphi import parallel
-from test.hypothesis_utils import anything
-from test.hypothesis_utils import anything_comparable
+import pyphi.parallel
+from pyphi import config
+from pyphi.conf import parallel_kwargs
+from pyphi.conf import presets
+from pyphi.parallel import FilterFold
+from pyphi.parallel import _resources
+from pyphi.parallel import _workers
+from pyphi.parallel import get_num_processes
+from pyphi.parallel import map_fold
+from pyphi.parallel import map_reduce
 from test.hypothesis_utils import anything_pickleable_and_hashable
-from test.hypothesis_utils import everything_except
-from test.hypothesis_utils import iterable_or_list
-from test.hypothesis_utils import list_and_index
-from test.hypothesis_utils import teed
+from test.hypothesis_utils import example_budget
 
 
-def shortcircuit_tester(func, list_and_index, ordered=True):
-    items, idx = list_and_index
+@pytest.fixture(autouse=True)
+def two_workers():
+    with config.override(parallel_workers=2, progress_bars=False):
+        yield
 
-    # No shortcircuiting
-    expected = list(items)
-    actual = list(func(items))
-    if ordered:
-        assert expected == actual
-    else:
-        assert set(expected) == set(actual)
 
-    # Skip if list is empty
-    if not items:
-        return
+def _pair(x, y):
+    return x, y
 
-    # Get first index of item and define shortcircuit func as checking for that
-    # item
-    idx = items.index(items[idx])
 
-    def shortcircuit_func(x):
-        return x == items[idx]
+@settings(max_examples=example_budget(100), deadline=None)
+@given(
+    first=st.lists(anything_pickleable_and_hashable(), max_size=40),
+    second=st.lists(st.integers(-3, 3), max_size=40),
+    generators=st.booleans(),
+    backend=st.sampled_from(["process", "thread"]),
+    parallel=st.booleans(),
+    chunksize=st.none() | st.integers(1, 20),
+    sequential_threshold=st.integers(0, 30),
+    how=st.sampled_from(["all", "stop", "size"]),
+)
+def test_map_reduce_equals_the_builtin_map(first, second, generators, how, **options):
+    """The options of parallel computation do not change the results or their order."""
+    expected = list(map(_pair, first, second))
+    if how == "stop":
+        options["shortcircuit_func"] = lambda pair: pair[1] == 0
+        stop = next((i for i, (_, y) in enumerate(expected) if y == 0), len(expected))
+        expected = expected[: stop + 1]
+    elif how == "size":
+        options["size_func"] = lambda item: hash(item) % 5
+    inputs = map(iter, (first, second)) if generators else (first, second)
+    assert map_reduce(_pair, *inputs, **options) == expected
 
-    # With shortcircuiting
-    expected = list(items)
-    actual = list(func(items, shortcircuit_func=shortcircuit_func))
-    if ordered:
-        assert expected[: idx + 1] == actual
 
-        # Check callback was called
-        mock = Mock()
-        actual = list(
-            func(
-                items,
-                shortcircuit_func=shortcircuit_func,
-                shortcircuit_callback=mock,
-            )
+def _max(values, least):
+    return max([*values, least])
+
+
+def test_reduce_func():
+    assert map_reduce(abs, [-3, 2, 1], reduce_func=sum) == 6
+    options = {"reduce_func": _max, "reduce_kwargs": {"least": 5}}
+    assert map_reduce(abs, [-3, -7], **options) == 7
+    assert map_reduce(abs, [-3, -4], **options) == 5
+    assert map_reduce(abs, [], **options) == 5
+
+
+def test_map_kwargs():
+    assert map_reduce(int, ["10", "11"], map_kwargs={"base": 2}) == [2, 3]
+
+
+@pytest.mark.parametrize("name", ["chunksize", "shortcircuit_func", "backend"])
+def test_unusable_options_raise_an_error(name):
+    options = {
+        "chunksize": {"chunksize": 0},
+        "shortcircuit_func": {"shortcircuit_func": bool, "size_func": abs},
+        "backend": {"backend": "invalid"},
+    }[name]
+    with pytest.raises(ValueError, match=name):
+        map_reduce(abs, iter([1, 2, 3]), **options)
+
+
+def test_the_backend_of_a_call_takes_precedence():
+    here = os.getpid()
+    with config.override(parallel_backend="thread"):
+        assert map_reduce(_process, [1, 2]) == [here, here]
+        assert here not in map_reduce(_process, [1, 2], backend="process")
+        if getattr(sys, "_is_gil_enabled", lambda: True)():
+            assert here not in map_reduce(_process, [1, 2], backend="auto")
+
+
+def _process(_item):
+    return os.getpid()
+
+
+def _thread(_item):
+    return threading.get_ident()
+
+
+@pytest.mark.parametrize("number_is", ["known", "given", "unknown"])
+def test_which_items_are_evaluated_in_the_calling_thread(number_is):
+    """If the number of items is unknown, the first ones show whether there are enough."""
+
+    def threads(number, threshold):
+        items = range(number)
+        return map_reduce(
+            _thread,
+            items if number_is == "known" else iter(items),
+            total=number if number_is == "given" else None,
+            backend="thread",
+            sequential_threshold=threshold,
         )
-        mock.assert_called()
-        assert expected[: idx + 1] == actual
-    else:
-        assert items[idx] in actual
+
+    here = threading.get_ident()
+    assert threads(1, 1) == [here]
+    assert threads(7, 8) == [here] * 7
+    in_this_thread = [thread == here for thread in threads(20, 8)]
+    assert in_this_thread == [number_is == "unknown" and i < 8 for i in range(20)]
+    with config.override(parallel_workers=1):
+        assert threads(20, 8) == [here] * 20
 
 
-@settings(suppress_health_check=[HealthCheck.too_slow])
-@given(
-    list_and_index=list_and_index(anything_comparable()),
-)
-def test_shortcircuit(list_and_index):
-    shortcircuit_tester(parallel.shortcircuit, list_and_index)
+def _slow_after_20(item):
+    if item > 20:
+        time.sleep(0.02)
+    return item
 
 
-@settings(suppress_health_check=[HealthCheck.too_slow])
-@given(st.lists(everything_except(Decimal)))
-def test_get_local(items):
-    expected = list(items)
-    actual = list(parallel.get(items))
-    assert expected == actual
-
-
-def test_parallel_exception_handling():
-    """Test that exceptions in parallel computation are properly propagated."""
-
-    def raise_error(x):
-        raise Exception("I don't wanna!")
-
-    with pytest.raises(Exception, match=r"I don't wanna!"):
-        parallel.map_reduce(raise_error, [1], parallel=True, chunksize=1)
-
-
-def test_map_with_no_args():
-    with pytest.raises(TypeError):
-        parallel.map_reduce(lambda x: x)
-
-
-def test_map_with_iterator_no_chunksize():
-    # An unknown-length iterable with no explicit chunksize is now handled by
-    # cost-sampling rather than raising; it runs and returns all results.
-    result = parallel.map_reduce(
-        lambda x: x, iter([1, 2, 3]), parallel=True, chunksize=None
+@pytest.mark.parametrize("parallel", [True, False])
+def test_an_endless_input_is_read_as_far_as_needed(parallel):
+    items = itertools.count()
+    options = {"parallel": parallel, "backend": "thread", "chunksize": 4}
+    result = map_reduce(
+        _slow_after_20, items, shortcircuit_func=lambda x: x == 20, **options
     )
-    assert sorted(result) == [1, 2, 3]
+    assert result == list(range(21))
+    assert next(items) < 200
 
 
-def arglists(elements):
-    return st.lists(teed(iterable_or_list(elements), n=2), min_size=1).map(
-        lambda _: list(zip(*_, strict=False))
-    )
+@pytest.mark.parametrize("can_stop", [True, False])
+def test_a_slow_item_does_not_hold_up_the_others(can_stop):
+    last_item = threading.Event()
+
+    def evaluate(item):
+        if item == 99:
+            last_item.set()
+        return item > 0 or last_item.wait(20)
+
+    stop = operator.not_ if can_stop else None
+    options = {"backend": "thread", "chunksize": 1, "shortcircuit_func": stop}
+    assert map_reduce(evaluate, range(100), **options) == [True] * 100
 
 
-@pytest.fixture
-def func():
-    def func(*args):
-        if args:
-            return args[0]
-        return args
+def test_chunksize_limits_the_items_of_a_task(monkeypatch):
+    sizes = []
+    submit = _workers.ThreadWorkers.submit
 
-    return func
+    def recording(self, chunk):
+        sizes.append(len(chunk))
+        return submit(self, chunk)
+
+    monkeypatch.setattr(_workers.ThreadWorkers, "submit", recording)
+
+    def sizes_for(items, **options):
+        sizes.clear()
+        map_reduce(abs, items, backend="thread", **options)
+        return sizes
+
+    # Sixteen chunks for each of the two workers, unless they would be too large.
+    assert sizes_for(range(320)) == [10] * 32
+    assert sizes_for(range(320), chunksize=100) == [10] * 32
+    assert sizes_for(range(320), chunksize=4) == [4] * 80
+    assert len(sizes_for(range(320), chunksize=4, size_func=abs)) == 80
+    # The first item was evaluated in the calling thread.
+    assert sizes_for(iter(range(95)), chunksize=3) == [1] * 32 + [2] * 16 + [3] * 10
 
 
-@settings(
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+class _Bar:
+    """A progress bar that remembers what it showed."""
+
+    shown = ()
+
+    def __init__(self, total=None, desc=None):
+        self.total = total
+        self.desc = desc
+        self.count = 0
+        self.closed = False
+        type(self).shown += (self,)
+
+    def update(self, n):
+        self.count += n
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({"parallel": False}, id="serial"),
+        pytest.param({"backend": "thread"}, id="thread"),
+        pytest.param({"backend": "process"}, id="process"),
+    ],
 )
-@given(
-    args=arglists(anything()),
-)
-def test_map_sequential(
-    func,
-    args,
-):
-    iterables1, iterables2 = args
-    expected = list(map(func, *iterables1))
-    actual = list(parallel.map_reduce(func, *iterables2, parallel=False))
-    assert expected == actual
+@pytest.mark.parametrize("known", [True, False])
+def test_the_progress_bar_counts_every_item(known, options, monkeypatch):
+    monkeypatch.setattr(pyphi.parallel, "tqdm", _Bar)
+    monkeypatch.setattr(_Bar, "shown", ())
+    items = range(-10, 10)
+    options = {**options, "desc": "Numbers", "sequential_threshold": 4}
+    map_reduce(abs, items if known else iter(items), progress=True, **options)
+    map_fold(abs, items, folder=FilterFold(), progress=True, **options)
+    map_reduce(abs, items, progress=True, shortcircuit_func=operator.not_, **options)
+    map_reduce(abs, items, progress=False, **options)
+    assert [(bar.total, bar.count) for bar in _Bar.shown] == [
+        (20 if known else None, 20),
+        (20, 20),
+        (20, 11),
+    ]
+    assert all(bar.closed and bar.desc == "Numbers" for bar in _Bar.shown)
 
 
-def _identity(x):
-    """Top-level identity function for pickling compatibility."""
+def _fail_or_wait(x):
+    if x in (3, 5):
+        raise ValueError(f"no {x}")
+    time.sleep(0.01)
     return x
 
 
-def _get_first(*args):
-    """Top-level function that returns first arg (or empty tuple)."""
-    if args:
-        return args[0]
-    return args
+@pytest.mark.parametrize("backend", ["process", "thread"])
+def test_an_error_stops_the_computation(backend, monkeypatch):
+    """The first error in the order of the items is raised, and the rest is cancelled."""
+    futures = []
+    workers = type(_workers.connect(backend))
+    submit = workers.submit
+
+    def recording(self, chunk):
+        futures.append(submit(self, chunk))
+        return futures[-1]
+
+    monkeypatch.setattr(workers, "submit", recording)
+    with pytest.raises(ValueError, match="no 3"):
+        map_reduce(_fail_or_wait, range(1000), backend=backend, chunksize=1)
+    assert len(futures) < 20
+    # A process pool starts the first few chunks in advance.
+    assert futures[-1].cancelled() or backend == "process"
 
 
-def test_map_with_function_parallel():
-    """Test parallel execution with a picklable function.
+def test_the_first_stop_in_the_order_of_the_items_counts():
+    """Later items can be finished earlier."""
 
-    Note: Lambda functions cannot be used with parallel=True because
-    ProcessPoolExecutor requires picklable functions. Use top-level
-    function definitions instead.
-    """
-    expected = {1, 2, 3}
-    actual = set(parallel.map_reduce(_identity, expected, parallel=True, chunksize=1))
-    assert expected == actual
+    def wait(seconds, value):
+        time.sleep(seconds)
+        return value
 
-
-def test_map_with_iterators_and_empty_args():
-    result = parallel.map_reduce(lambda x: x, iter([]), parallel=True, chunksize=100)
-    assert result == []
-
-
-@composite
-def map_reduce_kwargs_common(draw):
-    return {
-        "chunksize": draw(st.integers(min_value=1, max_value=8192)),
-        "sequential_threshold": draw(st.integers(min_value=1, max_value=2048)),
-        "ordered": draw(st.booleans()),
-    }
-
-
-@composite
-def map_reduce_kwargs_iterators(draw):
-    return {
-        **draw(map_reduce_kwargs_common()),
-        "total": None,
-    }
-
-
-@composite
-def map_reduce_kwargs_sequences(draw):
-    return {
-        **draw(map_reduce_kwargs_common()),
-        "total": None,
-    }
-
-
-@settings(
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-    deadline=None,
-)
-@given(
-    args=arglists(anything_pickleable_and_hashable()),
-    kwargs=map_reduce_kwargs_iterators(),
-)
-def test_map_with_iterators_parallel(
-    func,
-    args,
-    kwargs,
-):
-    iterables1, iterables2 = args
-    expected = list(map(func, *iterables1))
-    actual = parallel.map_reduce(
-        func,
-        *iterables2,
-        parallel=True,
-        **kwargs,
-    )
-    if kwargs["ordered"]:
-        assert expected == actual
-    else:
-        assert set(expected) == set(actual)
-
-
-@settings(
-    deadline=None,
-)
-@given(
-    list_and_index=list_and_index(anything_pickleable_and_hashable()),
-    kwargs=map_reduce_kwargs_sequences(),
-)
-def test_map_with_shortcircuit(
-    list_and_index,
-    kwargs,
-):
-    def _func(items, **additional_kwargs):
-        return parallel.map_reduce(
-            _get_first,
-            items,
-            **kwargs,
-            **additional_kwargs,
+    delays = [0.2, 0.15, 0.1, 0.05, 0.0]
+    values = [1, 1, 0, 1, 0]
+    options = {"backend": "thread", "chunksize": 1}
+    with config.override(parallel_workers=5):
+        result = map_reduce(
+            wait, delays, values, shortcircuit_func=operator.not_, **options
         )
-
-    shortcircuit_tester(
-        _func,
-        list_and_index,
-        ordered=kwargs["ordered"],
-    )
+    assert result == [1, 1, 0]
 
 
-def _max_reduce(x, some_kwarg=None):
-    """Top-level reduce function."""
-    assert some_kwarg is not None
-    return max(x, default=None)
+def test_shortcircuit_func_is_called_once_for_each_item():
+    calls = []
+
+    def stop(value):
+        calls.append(value)
+        return value >= 3
+
+    map_reduce(abs, range(6), backend="thread", chunksize=2, shortcircuit_func=stop)
+    assert 3 in calls
+    assert len(calls) == len(set(calls))
 
 
-@settings(
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-    deadline=None,
-)
-@given(
-    args=arglists(st.integers()),
-    kwargs=map_reduce_kwargs_iterators(),
-    _parallel=st.booleans() | st.none(),
-)
-def test_map_reduce(
-    args,
-    kwargs,
-    _parallel,
-):
-    iterables1, iterables2 = args
-
-    expected = _max_reduce(map(_get_first, *iterables1), some_kwarg=1)
-    actual = parallel.map_reduce(
-        _get_first,
-        *iterables2,
-        reduce_func=_max_reduce,
-        reduce_kwargs={"some_kwarg": 1},
-        **kwargs,
-        parallel=_parallel,
-    )
-    assert expected == actual
-
-
-# Tests for the local backend specifically
-# ========================================
-
-
-def _double(x):
-    """Top-level double function for pickling compatibility."""
-    return x * 2
-
-
-def test_local_backend_basic():
-    """Test basic parallel execution with local backend."""
-    result = parallel.map_reduce(
-        _double,
-        [1, 2, 3, 4, 5],
-        parallel=True,
-        chunksize=2,
-    )
-    assert set(result) == {2, 4, 6, 8, 10}
-
-
-def test_local_backend_with_reduce():
-    """Test parallel execution with custom reduce function."""
-    result = parallel.map_reduce(
-        _double,
-        [1, 2, 3, 4, 5],
-        reduce_func=sum,
-        parallel=True,
-        chunksize=2,
-    )
-    assert result == 30  # 2+4+6+8+10
-
-
-def test_local_backend_sequential_fallback():
-    """Test that small workloads run sequentially.
-
-    Note: Lambda can be used here because sequential mode doesn't
-    use multiprocessing.
-    """
-    # With sequential_threshold high enough, should run sequentially
-    result = parallel.map_reduce(
-        lambda x: x * 2,
-        [1, 2, 3],
-        parallel=True,
-        sequential_threshold=100,  # Higher than len(items)
-        chunksize=2,
-    )
-    assert set(result) == {2, 4, 6}
-
-
-def test_backend_selection():
-    """Test backend auto-detection, explicit selection, and rejection."""
-    assert sorted(
-        parallel.map_reduce(_identity, [1, 2, 3], backend="auto", chunksize=1)
-    ) == [1, 2, 3]
-    assert sorted(
-        parallel.map_reduce(_identity, [1, 2, 3], backend="local", chunksize=1)
-    ) == [1, 2, 3]
-
-    with pytest.raises(ValueError, match="unknown parallel_backend"):
-        parallel.map_reduce(_identity, [1, 2, 3], backend="invalid", chunksize=1)
-
-
-# Tests for get_num_processes
-# ============================
+# ---- settings ----
 
 
 class TestGetNumProcesses:
-    """Tests for get_num_processes edge cases."""
-
     @pytest.fixture(autouse=True)
-    def isolate_cpu_budget(self, monkeypatch):
-        monkeypatch.setattr(parallel, "cpu_budget", lambda: 8)
+    def eight_cores(self, monkeypatch):
+        monkeypatch.setattr(_resources, "cpu_budget", lambda: 8)
         monkeypatch.delenv("PYPHI_PARALLEL_WORKERS", raising=False)
 
-    def test_zero_workers_is_rejected_by_the_config(self):
-        """``parallel_workers=0`` is rejected when it is set."""
-        from pyphi import config
+    @pytest.mark.parametrize(
+        ("requested", "count"), [(-1, 8), (-2, 7), (-8, 1), (2, 2), (18, 8)]
+    )
+    def test_count(self, requested, count):
+        with config.override(parallel_workers=requested):
+            assert get_num_processes() == count
 
+    def test_nothing_left(self):
         with (
-            pytest.raises(ValueError, match="must not be 0"),
-            config.override(parallel_workers=0),
-        ):
-            pass
-
-    def test_negative_workers_calculates_correctly(self):
-        """``parallel_workers=-1`` means all CPUs, ``-2`` means all but one."""
-        from pyphi import config
-
-        cpu_count = 8
-        with config.override(parallel_workers=-1):
-            # -1 means cpu_count + (-1) + 1 = cpu_count
-            assert parallel.get_num_processes() == cpu_count
-
-        with config.override(parallel_workers=-2):
-            # -2 means cpu_count + (-2) + 1 = cpu_count - 1
-            assert parallel.get_num_processes() == cpu_count - 1
-
-    def test_negative_workers_too_negative_raises(self):
-        """``parallel_workers`` too negative raises ValueError."""
-        from pyphi import config
-
-        cpu_count = 8
-        # e.g., if cpu_count=8, parallel_workers=-9 would give 0 or negative
-        too_negative = -(cpu_count + 1)
-        with (
-            config.override(parallel_workers=too_negative),
+            config.override(parallel_workers=-9),
             pytest.raises(ValueError, match="too negative"),
         ):
-            parallel.get_num_processes()
-
-    def test_workers_exceeds_available_returns_available(self):
-        """When requesting more workers than CPUs, returns CPU count."""
-        from pyphi import config
-
-        cpu_count = 8
-        with config.override(parallel_workers=cpu_count + 10):
-            result = parallel.get_num_processes()
-            assert result == cpu_count
-
-    def test_positive_workers_returns_value(self):
-        """Positive ``parallel_workers`` returns that value."""
-        from pyphi import config
-
-        with config.override(parallel_workers=2):
-            assert parallel.get_num_processes() == 2
+            get_num_processes()
 
 
-def _scale_kwarg_only(x, *, scale):
-    return x * scale
+def test_parallel_turns_on_the_levels_for_which_it_helps():
+    """Relations and the partitions of a mechanism take too little time."""
+    levels = {
+        name: getattr(config.infrastructure, name)
+        for name in config.infrastructure.__dataclass_fields__
+        if name.startswith("parallel_") and name.endswith("_evaluation")
+    }
+    assert not any(parallel_kwargs(level)["parallel"] for level in levels.values())
+    with config.override(parallel=True):
+        off = {
+            name
+            for name, level in levels.items()
+            if not parallel_kwargs(level)["parallel"]
+        }
+    assert off == {
+        "parallel_mechanism_partition_evaluation",
+        "parallel_relation_evaluation",
+    }
 
 
-def _add_pair(a, b):
-    return a + b
+def test_arguments_of_a_call_take_precedence_unless_they_are_none():
+    level = config.infrastructure.parallel_distinction_evaluation
+    with config.override(parallel=True, progress_bars=False):
+        options = parallel_kwargs(level, parallel=None, progress=None)
+        assert (options["parallel"], options["progress"]) == (True, False)
+        options = parallel_kwargs(level, parallel=False, progress=True, chunksize=3)
+        assert (options["parallel"], options["progress"]) == (False, True)
+        assert options["chunksize"] == 3
 
 
-class TestDefaultChunksizeSampling:
-    """Cost-sampling must honor map_kwargs and more_items (no explicit chunksize)."""
+def test_the_order_of_the_results_does_not_change_which_purview_is_chosen(monkeypatch):
+    """The purviews are not evaluated in their order, and here two of them tie."""
+    from pyphi import examples
+    from pyphi.direction import Direction
+    from pyphi.formalism import queries
 
-    def test_map_kwargs_with_default_chunksize(self):
-        out = parallel.map_reduce(
-            _scale_kwarg_only,
-            [1, 2, 3, 4, 5],
-            map_kwargs={"scale": 10},
-            parallel=True,
-            ordered=True,
-            reduce_func=list,
-            progress=False,
+    def in_reverse(fn, items, *, folder, map_kwargs, **_):
+        accumulator = folder.create()
+        for index, item in reversed(list(enumerate(items))):
+            accumulator.add(fn(item, **map_kwargs), index)
+        return accumulator.finish(complete=True, evaluated=len(items))
+
+    system = examples.iit4_2023_fig6a_system()
+    with config.override(**presets.iit4_2026):
+        expected = queries.find_mice(system, Direction.CAUSE, (0,), parallel=False)
+        monkeypatch.setattr(queries, "map_fold", in_reverse)
+        actual = queries.find_mice(
+            system, Direction.CAUSE, (0,), parallel=True, sequential_threshold=1
         )
-        assert list(out) == [10, 20, 30, 40, 50]
+    assert len(expected.purview_ties) >= 2
+    assert actual.purview == expected.purview
+    assert {mice.purview for mice in actual.purview_ties} == {
+        mice.purview for mice in expected.purview_ties
+    }
 
-    def test_more_items_with_default_chunksize(self):
-        out = parallel.map_reduce(
-            _add_pair,
-            [1, 2, 3, 4, 5],
-            [10, 20, 30, 40, 50],
-            parallel=True,
-            ordered=True,
-            reduce_func=list,
-            progress=False,
-        )
-        assert list(out) == [11, 22, 33, 44, 55]
+
+def test_the_faster_search_is_used_below_the_threshold(monkeypatch):
+    """``parallel=True`` must not make the search for a few purviews slower."""
+    from pyphi import examples
+    from pyphi.direction import Direction
+    from pyphi.formalism.iit4 import _purview_search
+
+    calls = []
+    original = _purview_search.find_mice
+
+    def recording(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_purview_search, "find_mice", recording)
+    with config.override(**presets.iit4_2026, parallel=True):
+        examples.basic_system().find_mice(Direction.CAUSE, (0,))
+    assert calls == [1]
 
 
 def test_loky_worker_timeout_warning_is_not_escalated():
-    """The loky manager-thread warning must stay non-fatal under this suite's
-    warning filters.
+    """The warning of loky's manager thread must not become an error in the tests.
 
-    loky's ``ExecutorManagerThread`` emits this ``UserWarning`` when a
-    worker's idle timeout coincides with pending work
-    (``joblib/externals/loky/process_executor.py::process_result_item``).
-    Under ``filterwarnings = ["error"]`` the escalated warning kills the
-    manager thread *without* flagging the executor as broken; the reusable
-    executor is then reused as a zombie and every subsequent
-    ``future.result()`` blocks forever — a flaky whole-suite deadlock at
-    whatever test next uses the pool. The pyproject filter entry keeps this
-    exact message a warning. (Deliberately not ``pytest.warns``: that swaps
-    in its own filters and would pass even without the exemption.)
+    loky gives this ``UserWarning`` when a worker's idle timeout coincides with
+    pending work. As an error, it would end the manager thread without marking the pool
+    as broken, and every later ``future.result()`` would wait forever. A filter in
+    ``pyproject.toml`` keeps it a warning. ``pytest.warns`` would replace the filters,
+    so it is not used here.
     """
-    import warnings
-
     # Recording keeps the filters, and the warning out of the summary of the run.
     with warnings.catch_warnings(record=True) as caught:
         warnings.warn(
@@ -468,128 +403,8 @@ def test_loky_worker_timeout_warning_is_not_escalated():
     assert len(caught) == 1
 
 
-def test_explicit_backend_auto_not_overwritten_by_config():
-    """Passing backend='auto' explicitly resolves auto instead of reading config."""
-    from pyphi import config
-    from pyphi.parallel.backends.local_thread import LocalThreadScheduler
-    from pyphi.parallel.scheduler import default_scheduler
-
-    with config.override(parallel_backend="thread"):
-        assert isinstance(default_scheduler(None), LocalThreadScheduler)
-        # On GIL CPython, explicit "auto" chooses processes, not the configured "thread".
-        auto_sched = default_scheduler("auto")
-        if getattr(__import__("sys"), "_is_gil_enabled", lambda: True)():
-            assert not isinstance(auto_sched, LocalThreadScheduler)
-
-
-def test_parallel_kwargs_none_preserves_resolved_booleans():
-    """Passing parallel=None or progress=None must not clobber resolved booleans."""
-    from pyphi import config
-    from pyphi.conf._helpers import parallel_kwargs
-
-    with config.override(parallel=True, progress_bars=False):
-        kw = parallel_kwargs(
-            config.infrastructure.parallel_distinction_evaluation,
-            parallel=None,
-            progress=None,
-        )
-        assert kw["parallel"] is True
-        assert kw["progress"] is False
-        kw_override = parallel_kwargs(
-            config.infrastructure.parallel_distinction_evaluation,
-            parallel=False,
-            progress=True,
-        )
-        assert kw_override["parallel"] is False
-        assert kw_override["progress"] is True
-
-
-def test_shortcircuit_func_evaluated_once_per_item():
-    """Chunked execution evaluates shortcircuit_func once per item, not twice."""
-    from pyphi import config
-
-    calls: list[int] = []
-
-    def stop_at_three(val: int) -> bool:
-        calls.append(val)
-        return val >= 3
-
-    with config.override(parallel=True, parallel_workers=2, progress_bars=False):
-        out = parallel.map_reduce(
-            _identity,
-            [1, 2, 3, 4, 5, 6],
-            backend="thread",
-            parallel=True,
-            sequential_threshold=1,
-            chunksize=2,
-            shortcircuit_func=stop_at_three,
-            progress=False,
-        )
-    assert 3 in out
-    # Every evaluated value is tested at most once.
-    assert len(calls) == len(set(calls))
-
-
-def test_thread_scheduler_single_worker_pool_reuse_and_ragged():
-    """LocalThreadScheduler reuses its pool, runs single-worker sequentially, and handles ragged inputs."""
-    from pyphi import config
-    from pyphi.parallel.backends import local_thread
-
-    with config.override(parallel=True, parallel_workers=1, progress_bars=False):
-        res = parallel.map_reduce(
-            _add_pair,
-            [1, 2, 3],
-            [10, 20],
-            backend="thread",
-            parallel=True,
-            sequential_threshold=1,
-            ordered=True,
-            progress=False,
-        )
-        assert list(res) == [11, 22]
-
-    with config.override(parallel=True, parallel_workers=2, progress_bars=False):
-        pool_a = local_thread._reusable_thread_pool(2)
-        pool_b = local_thread._reusable_thread_pool(2)
-        assert pool_a is pool_b
-        res = parallel.map_reduce(
-            _add_pair,
-            [1, 2, 3, 4],
-            [10, 20],
-            backend="thread",
-            parallel=True,
-            sequential_threshold=1,
-            ordered=True,
-            progress=False,
-        )
-        assert list(res) == [11, 22]
-
-
-def test_few_purviews_are_searched_even_if_parallel(monkeypatch):
-    """``parallel=True`` changes the search over purviews only if there are many."""
-    from pyphi import config
-    from pyphi import examples
-    from pyphi.conf import presets
-    from pyphi.direction import Direction
-    from pyphi.formalism.iit4 import _purview_search
-
-    calls = 0
-    orig = _purview_search.find_mice
-
-    def spy(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        return orig(*args, **kwargs)
-
-    monkeypatch.setattr(_purview_search, "find_mice", spy)
-    with config.override(**presets.iit4_2026, parallel=True, progress_bars=False):
-        system = examples.basic_system()
-        system.find_mice(Direction.CAUSE, (0,))
-    assert calls == 1
-
-
 def test_cgroup_hierarchy_rejects_path_traversal(tmp_path):
-    """cgroup_hierarchy_dirs ignores '..' components that would escape cgroup_root."""
+    """A path with ``..`` must not lead out of the folder of the control groups."""
     from pyphi._cgroup import cgroup_hierarchy_dirs
 
     root = tmp_path / "cgroup"

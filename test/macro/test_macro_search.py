@@ -866,12 +866,12 @@ class TestParallelEquivalenceRecursion:
 class TestParallelGating:
     def test_default_config_runs_in_process(self, monkeypatch):
         # With the global switch off (the default), no workers are used.
-        from pyphi.parallel import scheduler
+        from pyphi.parallel import _workers
 
         def _boom(*args, **kwargs):
-            raise AssertionError("no scheduler should be used under parallel=False")
+            raise AssertionError("no workers should be used under parallel=False")
 
-        monkeypatch.setattr(scheduler, "default_scheduler", _boom)
+        monkeypatch.setattr(_workers, "connect", _boom)
         with config.override(**presets.iit4_2023):
             result = complexes(
                 min_substrate(), (0, 0), bounds=SearchBounds(mappings="EXHAUSTIVE")

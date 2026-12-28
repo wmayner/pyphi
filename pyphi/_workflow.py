@@ -13,7 +13,6 @@ import operator
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,7 +20,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import exceptions
-from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf import presets
@@ -30,6 +28,7 @@ from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import PROVENANCE
 from pyphi.display import Section
+from pyphi.parallel import map_reduce
 from pyphi.provenance import Provenance
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
@@ -80,7 +79,7 @@ def run_batch[T, R](
         The function, which takes one item. It must be picklable if the items are
         evaluated in parallel.
     items : Iterable
-        The items. Without parallel processes, they are read one at a time.
+        The items. They are read as they are needed.
     total : int, optional
         The number of items, for the progress bar, if ``items`` has no length.
     formalism : str, optional
@@ -97,56 +96,29 @@ def run_batch[T, R](
     desc : str, optional
         The label of the progress bar.
     chunksize : int, optional
-        The number of items that are sent to a process at a time. None lets
-        :func:`pyphi.parallel.map_reduce` choose.
+        The largest number of items that are sent to a process at a time (default 1).
+        With None, :func:`pyphi.parallel.map_reduce` chooses it.
     """
-    formalism = presets.canonical(formalism)
-    use_parallel = fallback(
-        check_parallel_flag(parallel), config.infrastructure.parallel
-    )
-    show_progress = fallback(
-        check_progress_flag(progress), config.infrastructure.progress_bars
-    )
-    if isinstance(items, Sequence) and not items:
-        return []
-
     overrides: dict[str, Any] = {
-        **formalism_preset(formalism),
-        **(dict(extra_overrides) if extra_overrides else {}),
+        **formalism_preset(presets.canonical(formalism)),
+        **(extra_overrides or {}),
         "parallel": False,
         "progress_bars": False,
     }
-    if use_parallel:
-        materialized = items if isinstance(items, Sequence) else list(items)
-        if not materialized:
-            return []
-        if len(materialized) > 1:
-            import pyphi.parallel
-
-            with config.override(**overrides):
-                results = pyphi.parallel.map_reduce(
-                    worker,
-                    materialized,
-                    parallel=True,
-                    ordered=True,
-                    reduce_func=list,
-                    progress=show_progress,
-                    desc=desc,
-                    chunksize=chunksize,
-                )
-            if len(results) != len(materialized):
-                raise AssertionError(
-                    "map_reduce reducer flattened batch results; expected one per item"
-                )
-            return results
-        items = materialized
-
+    parallel = fallback(check_parallel_flag(parallel), config.infrastructure.parallel)
+    progress = fallback(
+        check_progress_flag(progress), config.infrastructure.progress_bars
+    )
     with config.override(**overrides):
-        if show_progress:
-            iterator: Iterable[T] = tqdm(items, total=total, desc=desc)
-        else:
-            iterator = items
-        return [worker(item) for item in iterator]
+        return map_reduce(
+            worker,
+            items,
+            parallel=parallel,
+            total=total,
+            chunksize=chunksize,
+            progress=progress,
+            desc=desc,
+        )
 
 
 def materialize_state(state: Any) -> tuple[Any, ...]:

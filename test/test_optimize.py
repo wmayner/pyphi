@@ -657,20 +657,10 @@ class _RecordingBar:
 @pytest.mark.parametrize("parallel", [False, True])
 @pytest.mark.parametrize("progress", [True, False])
 def test_progress_is_one_bar_over_generations(monkeypatch, parallel, progress):
-    """The bar advances once per generation in both modes; the population's
-    own bar, drawn once per generation in parallel mode only, is off."""
-    import pyphi.parallel
-
+    """The bar advances once per generation. The candidates of a generation have none."""
     _RecordingBar.instances = []
     monkeypatch.setattr("pyphi.optimization.tqdm", _RecordingBar)
-    population_progress = []
-    map_reduce = pyphi.parallel.map_reduce
-
-    def recording_map_reduce(*args, **kwargs):
-        population_progress.append(kwargs.get("progress"))
-        return map_reduce(*args, **kwargs)
-
-    monkeypatch.setattr(pyphi.parallel, "map_reduce", recording_map_reduce)
+    monkeypatch.setattr("pyphi.parallel.tqdm", _RecordingBar)
     maxiter = 2
     with pyphi.config.override(**pyphi.iit4_2026):
         result = optimize(
@@ -691,7 +681,6 @@ def test_progress_is_one_bar_over_generations(monkeypatch, parallel, progress):
     assert bar.kwargs["disable"] is (not progress)
     assert bar.updates == generations
     assert bar.closed
-    assert population_progress == ([False] * generations if parallel else [])
 
 
 def test_the_progress_bar_is_closed_when_an_evaluation_fails(monkeypatch):

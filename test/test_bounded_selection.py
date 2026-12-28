@@ -596,8 +596,8 @@ def test_search_keeps_only_the_best_partitions(kind, monkeypatch) -> None:
         result = search()
         assert result.phi > 0
         assert len(alive) >= number
-        # The best partition, the next best and the one that is evaluated.
-        assert max(alive) <= 3
+        # The best partition, the next best, the last one and the one that is evaluated.
+        assert max(alive) <= 4
         with config.override(
             parallel=True,
             parallel_backend="thread",

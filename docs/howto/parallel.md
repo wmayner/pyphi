@@ -136,7 +136,7 @@ def phi_without(unit):
     return pyphi.analyze(substrate, state, subset=others, compute="sia").phi
 
 
-map_reduce(phi_without, ["A", "B", "C"], ordered=True)
+map_reduce(phi_without, ["A", "B", "C"])
 ```
 
 For states and subsets, {doc}`sweep` is simpler and gives you a table. If the results are too
