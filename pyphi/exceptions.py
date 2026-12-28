@@ -347,7 +347,9 @@ class WorkLimitExceeded(ValueError):
     - the number of systems in a search across grains (``max_systems`` of
       :class:`~pyphi.macro.SearchBounds`);
     - the relations that several structures have in common, in
-      :attr:`.Differentiation.perceptual_differentiation` and in matching.
+      :attr:`.Differentiation.perceptual_differentiation` and in matching;
+    - the number of relations that are listed one by one, as by
+      :meth:`.Relations.materialize`.
 
     Attributes
     ----------

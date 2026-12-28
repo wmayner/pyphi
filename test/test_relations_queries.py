@@ -14,6 +14,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import numerics
 from pyphi import relations
+from pyphi.exceptions import WorkLimitExceeded
 from test.relations.oracle import make_distinctions
 
 NETWORKS = ["xor", "basic", "rule110", "iit3_2014_fig4", "grid3"]
@@ -374,6 +375,42 @@ def test_materialize_lists_only_the_relations_at_or_above_min_phi():
     assert analytical.num_relations() == 2**60 - 1
     top = analytical.materialize(min_phi=1.0)
     assert sorted(len(relation) for relation in top) == [1, 1, 1, 2, 2, 2, 3]
+
+
+def _same_purview(n):
+    """Return ``n`` distinctions that are all related: they have 2ⁿ − 1 relations."""
+    return make_distinctions([((i,), 1.0, {0: 0}, {0: 0}) for i in range(n)], n_units=n)
+
+
+def test_too_many_relations_are_not_listed():
+    """Two billion relations don't fit into memory. Their number is known at once."""
+    distinctions = _same_purview(31)
+    analytical = relations.AnalyticalRelations(distinctions)
+    for list_all in (
+        analytical.materialize,
+        relations.AnalyticalFoldRelations(distinctions, distinctions[:1]).materialize,
+        lambda: relations.concrete_relations(distinctions),
+    ):
+        with pytest.raises(WorkLimitExceeded, match=r"relations \(limit 10,000,000\)"):
+            list_all()
+    assert len(analytical.materialize(max_degree=1)) == 31
+    assert len(relations.concrete_relations(distinctions, max_degree=1)) == 31
+
+
+def test_as_many_relations_as_the_limit_are_listed(monkeypatch):
+    distinctions = _same_purview(5)
+    analytical = relations.AnalyticalRelations(distinctions)
+    monkeypatch.setattr(relations, "MAX_LISTED_RELATIONS", 31)
+    assert len(analytical.materialize()) == 31
+    assert len(relations.concrete_relations(distinctions)) == 31
+    monkeypatch.setattr(relations, "MAX_LISTED_RELATIONS", 30)
+    for list_all in (
+        analytical.materialize,
+        lambda: relations.concrete_relations(distinctions),
+    ):
+        with pytest.raises(WorkLimitExceeded):
+            list_all()
+    assert len(analytical.materialize(min_phi=0.0)) == 31
 
 
 def test_degree_guard_parity(structures):
