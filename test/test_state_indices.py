@@ -135,7 +135,7 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
             units,
             part,
             state=(1, 0),
-            repertoire_distance=_density_at,
+            mechanism_measure=_density_at,
         )
         expected = _density_at(direct.repertoire, direct.partitioned_repertoire, (1, 0))
         assert direct.phi == pytest.approx(float(expected), abs=1e-6)
@@ -146,7 +146,7 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
             ("C", "A"),
             part,
             state=[False, np.bool_(True)],
-            repertoire_distance=_density_at,
+            mechanism_measure=_density_at,
         )
         assert ordered.phi == direct.phi
         for result in (direct, ordered):
@@ -166,7 +166,7 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
                 units,
                 part,
                 state=(-1, 0),
-                repertoire_distance=_density_at,
+                mechanism_measure=_density_at,
             )
 
 

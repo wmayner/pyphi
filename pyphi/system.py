@@ -2179,7 +2179,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             specifies. ``mechanism_measure`` and ``specification_measure``: measures to
             use instead of the configured ones. ``parallel``, ``progress``,
             ``chunksize`` and ``sequential_threshold``: how to divide the work among
-            processes.
+            processes. IIT 3.0 has no ``state`` and no ``specification_measure``.
 
         Returns
         -------
@@ -2191,7 +2191,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         TypeError
             If an option is unknown, or ``state`` has the wrong type.
         ValueError
-            If ``direction`` is neither cause nor effect, or a measure is unknown.
+            If ``direction`` is neither cause nor effect, a measure is unknown, or IIT
+            3.0 does not have an option.
         ~pyphi.formalism.base.MeasureNotCompatibleError
             If the version of IIT that is used does not define a measure.
         """

@@ -726,6 +726,29 @@ def test_mip_queries_accept_a_measure_name():
         assert named.phi == system.cause_mip((0,), (1,)).phi
 
 
+def test_a_given_measure_replaces_the_configured_one_under_iit3():
+    import pyphi
+    from pyphi import examples
+
+    units = (0, 1, 2)
+    with config.override(**pyphi.iit3):
+        system = System(examples.basic_noisy_selfloop_substrate(), (1, 0, 0))
+        configured = system.cause_mip(units, units)
+        mip = system.cause_mip(units, units, mechanism_measure="L1")
+        partition = system.evaluate_partition(
+            Direction.CAUSE,
+            units,
+            units,
+            mip.partition,
+            mechanism_measure=resolve_mechanism_measure("L1"),
+        )
+        with pytest.raises(ValueError, match="specification_measure"):
+            system.cause_mip(units, units, specification_measure="L1")
+        with config.override(mechanism_phi_measure="L1"):
+            expected = system.cause_mip(units, units)
+    assert mip.phi == partition.phi == expected.phi != configured.phi
+
+
 @pytest.mark.parametrize(
     ("query", "error", "match"),
     [

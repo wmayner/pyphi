@@ -481,8 +481,8 @@ def find_mip(
         The state of the purview for which to evaluate φ. By default, the state
         that the mechanism specifies. Not available under IIT 3.0.
     **kwargs
-        ``mechanism_measure`` and ``specification_measure`` replace the
-        configured measures under IIT 4.0, as objects. ``parallel``, ``progress``
+        ``mechanism_measure`` and, under IIT 4.0, ``specification_measure``
+        replace the configured measures, as objects. ``parallel``, ``progress``
         and the other keys of
         ``config.infrastructure.parallel_mechanism_partition_evaluation``
         override that option.
@@ -500,12 +500,17 @@ def find_mip(
         If ``state`` is not a specified state.
     ValueError
         If ``direction`` is neither cause nor effect, a unit does not exist or is
-        repeated, or ``state`` is given under IIT 3.0.
+        repeated, or ``state`` or ``specification_measure`` is given under IIT 3.0.
     """
     mechanism, purview = _unit_pair(cs, mechanism, purview)
-    if state is not None:
-        if config.formalism.iit.version == "IIT_3_0":
-            raise ValueError("passing `state` is not supported with IIT 3.0")
+    if config.formalism.iit.version == "IIT_3_0":
+        for option, value in (
+            ("state", state),
+            ("specification_measure", kwargs.get("specification_measure")),
+        ):
+            if value is not None:
+                raise ValueError(f"passing `{option}` is not supported with IIT 3.0")
+    elif state is not None:
         _check_state(cs, purview, state)
 
     def null_mip(reason: NullResultReason) -> Any:

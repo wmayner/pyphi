@@ -170,7 +170,7 @@ class IIT3Formalism:
         partition: Any,
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
-        repertoire_distance: Any = None,
+        mechanism_measure: Any = None,
         partitioned_repertoire_kwargs: Any = None,
         **kwargs: Any,
     ) -> Any:
@@ -195,7 +195,7 @@ class IIT3Formalism:
             The repertoire of the mechanism over the purview, if already computed.
         partitioned_repertoire : numpy.ndarray, optional
             The repertoire after the partition, if already computed.
-        repertoire_distance : callable, optional
+        mechanism_measure : callable, optional
             The measure, as a function. Defaults to the one that
             ``config.formalism.iit.mechanism_phi_measure`` names.
         partitioned_repertoire_kwargs : dict, optional
@@ -215,7 +215,7 @@ class IIT3Formalism:
         """
         from pyphi import validate
         from pyphi.measures.distribution import (
-            repertoire_distance as _repertoire_distance,  # pyright: ignore[reportUnknownVariableType]
+            repertoire_distance,  # pyright: ignore[reportUnknownVariableType]
         )
         from pyphi.measures.distribution import resolve_mechanism_measure
         from pyphi.measures.protocols import satisfies_stateful_distribution_measure
@@ -224,13 +224,10 @@ class IIT3Formalism:
         from pyphi.utils import state_of
 
         check_measure_compatible(self, config.formalism.iit.mechanism_phi_measure)
-        if repertoire_distance is None:
-            repertoire_distance = resolve_mechanism_measure(
+        if mechanism_measure is None:
+            mechanism_measure = resolve_mechanism_measure(
                 config.formalism.iit.mechanism_phi_measure
             )
-        # Internal helpers below the formalism boundary require an
-        # explicit ``mechanism_measure``; resolve it here.
-        mechanism_measure = kwargs.pop("mechanism_measure", repertoire_distance)
         if repertoire is None:
             from pyphi.core import repertoire_algebra as ra
 
@@ -248,7 +245,7 @@ class IIT3Formalism:
         # Keep the caller's specification on the analysis when supplied.
         state = kwargs.get("state")
         if state is not None and satisfies_stateful_distribution_measure(
-            repertoire_distance
+            mechanism_measure
         ):
             positions = (
                 state.state
@@ -259,11 +256,11 @@ class IIT3Formalism:
                 positions, system.substrate.factored_tpm.alphabet_sizes, purview
             )
             kwargs["state"] = positions
-        phi = _repertoire_distance(
+        phi = repertoire_distance(
             repertoire,
             partitioned_repertoire,
             direction=direction,
-            repertoire_distance=repertoire_distance,
+            repertoire_distance=mechanism_measure,
             **kwargs,
         )
         return RepertoireIrreducibilityAnalysis(
