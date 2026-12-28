@@ -11,7 +11,6 @@ from typing import Any
 
 import numpy as np
 
-from pyphi import combinatorics
 from pyphi import numerics
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -22,8 +21,8 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
 
-from ._overlap import SharedComponents
-from ._overlap import accumulate_union_relation_sum
+from ._overlap import FEW_ROWS
+from ._overlap import PooledStructures
 from .perception import Perception
 
 if TYPE_CHECKING:
@@ -48,14 +47,6 @@ def _specified_state(side):
     """The state a cause or effect specifies over its purview, or ``None``."""
     specification = getattr(side, "specified_state", None) if side is not None else None
     return getattr(specification, "state", None) if specification is not None else None
-
-
-def _has_specified_states(distinction) -> bool:
-    """Whether both sides of a distinction specify a purview state."""
-    return (
-        _specified_state(distinction.cause) is not None
-        and _specified_state(distinction.effect) is not None
-    )
 
 
 def _structural_key(distinction) -> tuple:
@@ -154,19 +145,20 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
     perceptions: tuple[Perception, ...]
 
     @cached_property
-    def _shared(self) -> SharedComponents | None:
-        """The components two or more structures hold, when the structures
-        allow the closed forms; ``None`` when a structure's relations have
-        to be enumerated."""
+    def _pooled(self) -> PooledStructures | None:
+        """The components of the structures, for the closed forms.
+
+        ``None`` if a structure may lack some of the relations among its
+        distinctions, so that its relations have to be listed.
+        """
         if not all(
             isinstance(perception, Perception) and perception._has_every_relation
             for perception in self.perceptions
         ):
             return None
-        # One entry per structure, in the order of the stimuli.
-        unique = {id(perception): perception for perception in self.perceptions}
-        ordered = sorted(unique.values(), key=lambda perception: perception.stimulus)
-        return SharedComponents(ordered, self._identity.key)
+        # Rounding errors then don't depend on the order of the perceptions.
+        ordered = sorted(self.perceptions, key=lambda perception: perception.stimulus)
+        return PooledStructures(ordered, self._identity.key)
 
     @cached_property
     def _identity(self) -> _DistinctionIdentity:
@@ -242,9 +234,21 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
     def differentiation(self) -> float:
         """D, the sum of φ over the unique distinctions and relations.
 
-        This is Eq. 16 of Mayner, Juel & Tononi (2024). It enumerates every relation;
-        :attr:`analytical_differentiation` gives the same value without doing so.
+        This is Eq. 16 of Mayner, Juel & Tononi (2024). It is ``inf`` if it exceeds
+        the floating-point range.
+
+        Notes
+        -----
+        With ``relation_computation="ANALYTICAL"``, the default, no relation is
+        enumerated. φ_r is a sum over the purview units that the distinctions share,
+        in which each unit contributes the smallest φ_d per purview unit among them.
+        For each unit, the distinctions are taken in decreasing order of that ratio,
+        and each is the smallest in a number of relations that can be counted. The
+        counts are kept for each combination of structures that occurs, of which there
+        are at most 2ᴷ for K structures.
         """
+        if self._pooled is not None:
+            return self._pooled.differentiation()
         return math.fsum(entry[1] for entry in self._components.values())
 
     @cached_property
@@ -255,19 +259,31 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         it has for any of the stimuli (Mayner, Juel & Tononi 2024, Eq. 19). D_p is at
         most D.
 
+        Raises
+        ------
+        WorkLimitExceeded
+            If the structures have more than about a billion relations in common and
+            :attr:`perceptual_differentiation_bounds` are not equal.
+
         Notes
         -----
         With ``relation_computation="ANALYTICAL"``, the default, D_p is the sum of the
         perceptual richness of the structures, less what is counted more than once.
         Only the relations that two or more structures have in common are enumerated
-        for that, so structures without a common distinction cost almost nothing. The
-        number of common relations can double with each distinction that the
-        structures share. :attr:`perceptual_differentiation_bounds` avoids that cost.
+        for that. Structures without a common distinction, or with the same distinctions
+        and triggering coefficients, cost almost nothing. Otherwise the number of common
+        relations can double with each distinction that the structures share. If there
+        are many, the bounds are computed first, and no relation is enumerated if they
+        are equal.
         """
-        shared = self._shared
-        if shared is None:
+        pooled = self._pooled
+        if pooled is None:
             return math.fsum(entry[2] for entry in self._components.values())
-        return math.fsum(shared.richness) - shared.excess()
+        if pooled.n_rows > FEW_ROWS:
+            lower, upper = self.perceptual_differentiation_bounds
+            if numerics.eq(lower, upper):
+                return lower
+        return math.fsum(pooled.richness) - pooled.excess()
 
     @cached_property
     def perceptual_differentiation_bounds(self) -> tuple[float, float]:
@@ -294,15 +310,15 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         relations exceeds the floating-point range, they are the largest richness and
         the total richness of the structures.
         """
-        shared = self._shared
-        if shared is None:
+        pooled = self._pooled
+        if pooled is None:
             value = self.perceptual_differentiation
             return value, value
-        if not shared.richness:
+        if not pooled.richness:
             return 0.0, 0.0
-        total = math.fsum(shared.richness)
-        least, most = max(shared.richness), total
-        excess_lower, excess_upper = shared.excess_bounds()
+        total = math.fsum(pooled.richness)
+        least, most = max(pooled.richness), total
+        excess_lower, excess_upper = pooled.excess_bounds()
         if not (math.isfinite(excess_lower) and math.isfinite(excess_upper)):
             return least, most
         lower = min(max(total - excess_upper, least), most)
@@ -311,23 +327,24 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     def _value_blocks(
         self,
-    ) -> tuple[tuple[Perception, ...], tuple[float, ...], Iterator[ValueBlock]]:
+    ) -> tuple[list[int], tuple[float, ...], Iterator[ValueBlock]]:
         """The structures, their richness, and the shared components' values.
 
         Returns
         -------
         tuple
-            The structures in the order the other two entries index them;
-            the perceptual richness of each; and an iterator over blocks
-            ``(columns, values, multiplicity)`` that together list every
-            component held by two or more structures: ``values[r, c]`` is
+            The structure of each perception, as an index into the other two
+            entries; the perceptual richness of each structure; and an iterator
+            over blocks ``(columns, values, multiplicity)`` that together list
+            every component held by two or more structures: ``values[r, c]`` is
             the perception value of component ``r`` in the structure
             ``columns[c]`` (or ``columns[r, c]``), and each row counts
             ``multiplicity`` times.
         """
-        shared = self._shared
-        if shared is not None:
-            return shared.perceptions, shared.richness, shared.blocks()
+        pooled = self._pooled
+        if pooled is not None:
+            structures = [pooled.column[id(p)] for p in self.perceptions]
+            return structures, pooled.richness, pooled.blocks()
         richness = [[] for _ in self.perceptions]
         rows: dict[int, list[dict[int, float]]] = {}
         for entry in self._components.values():
@@ -345,110 +362,10 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
             for group in rows.values()
         )
         return (
-            self.perceptions,
+            list(range(len(self.perceptions))),
             tuple(math.fsum(values) for values in richness),
             blocks,
         )
-
-    @cached_property
-    def analytical_differentiation(self) -> float:
-        """D, the sum of φ over distinctions and relations, without listing relations.
-
-        This equals :attr:`differentiation` when the structures hold every relation
-        among their distinctions, as they do by default, and is much faster when there
-        are many.
-
-        Returns
-        -------
-        float
-            D, which is ``inf`` if it exceeds the floating-point range. Structures
-            computed under IIT 3.0 have no relations, and D is then the sum over
-            concepts alone.
-
-        Raises
-        ------
-        ValueError
-            If some distinctions specify purview states and others do not, as when
-            structures from IIT 3.0 and IIT 4.0 are combined.
-
-        Notes
-        -----
-        φ_r is a sum over the purview units that the distinctions share, in which
-        each unit contributes the smallest φ_d per purview unit among them. For each
-        unit, the distinctions are taken in decreasing order of that ratio, and each
-        is the smallest in a number of relations that can be counted. The counts are
-        exact integers. They are kept for each combination of structures that occurs,
-        of which there are at most 2ᴷ for K unique structures.
-        """
-        if not self.perceptions:
-            return 0.0
-
-        identity = self._identity
-        # One instance per component; among instances, one of largest φ_d.
-        instances: dict[tuple, Any] = {}
-        structures: set[frozenset] = set()
-        for perception in self.perceptions:
-            keys = []
-            for distinction in perception.ces.distinctions:
-                key = identity.key(distinction)
-                keys.append(key)
-                # The component's φ_d is the largest among its instances, so
-                # an instance attaining it has exactly that value.
-                # numerics: exact — picks the instance holding the maximum
-                if key not in instances and float(distinction.phi) == identity.phi(key):
-                    instances[key] = distinction
-            # Duplicate structures do not change the union.
-            structures.add(frozenset(keys))
-
-        total = combinatorics.ScaledSum()
-        # Distinction union term: Σφ_d over the unique distinctions.
-        total.add([identity.phi(key) for key in instances])
-
-        with_states = [_has_specified_states(d) for d in instances.values()]
-        if not any(with_states):
-            # No specified purview states, so no relations (IIT 3.0).
-            return combinatorics.scaled_to_float(*total.result())
-        if not all(with_states):
-            raise ValueError(
-                "analytical_differentiation needs a specified cause and effect "
-                "state for every distinction (IIT 4.0) or for none (IIT 3.0), "
-                "but these structures mix the two"
-            )
-
-        # Relation union term. The structures are numbered in a canonical
-        # order so that the result does not depend on the order of the
-        # perceptions.
-        ordered = sorted(structures, key=sorted)
-        masks: dict[tuple, int] = dict.fromkeys(instances, 0)
-        for bit, structure in enumerate(ordered):
-            for key in structure:
-                masks[key] |= 1 << bit
-        density = {}
-        on_unit: dict[Any, list[tuple]] = {}
-        self_relations = []
-        for key in sorted(instances):
-            distinction = instances[key]
-            atoms = distinction.purview_union
-            density[key] = identity.phi(key) / len(atoms)
-            for atom in atoms:
-                on_unit.setdefault(atom, []).append(key)
-            # A self-relation's purview is what the cause and effect specify
-            # in a common state.
-            own = frozenset(distinction.cause.purview_units) & frozenset(
-                distinction.effect.purview_units
-            )
-            self_relations.append(len(own) * density[key])
-        total.add(self_relations)
-        full = (1 << len(ordered)) - 1
-        for members in on_unit.values():
-            if len(members) > 1:
-                accumulate_union_relation_sum(
-                    total,
-                    [density[key] for key in members],
-                    [masks[key] for key in members],
-                    full,
-                )
-        return combinatorics.scaled_to_float(*total.result())
 
     def _to_pandas(self, *, by: str = "structure") -> pd.DataFrame:
         """Export per-structure or per-component differentiation data."""
@@ -500,45 +417,26 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         n = len(self.perceptions)
-        rows: list[Row] = [Row("Structures", n)]
-        if n == 0:
-            rows.extend([Row("Differentiation D", 0.0), Row("Perceptual D_p", 0.0)])
-            compact = "Differentiation(0 structures, D=0, D_p=0)"
-        elif self._shared is not None:
-            # Closed-form path: never force relation materialization on repr.
-            d_val = self.analytical_differentiation
-            lo, hi = self.perceptual_differentiation_bounds
-            rows.append(Row("Differentiation D", d_val))
-            if numerics.eq(lo, hi):
-                rows.append(Row("Perceptual D_p", lo))
-                dp_str = format_value(lo)
-            else:
-                rows.append(
-                    Row(
-                        "Perceptual D_p bounds",
-                        f"[{format_value(lo)}, {format_value(hi)}]",
-                    )
-                )
-                dp_str = f"[{format_value(lo)}, {format_value(hi)}]"
-            compact = (
-                f"Differentiation({n} structures, D={format_value(d_val)}, D_p={dp_str})"
-            )
+        differentiation = self.differentiation
+        lower, upper = self.perceptual_differentiation_bounds
+        if numerics.eq(lower, upper):
+            perceptual = Row("Perceptual D_p", lower)
+            dp_str = format_value(lower)
         else:
-            d_val = self.differentiation
-            dp_val = self.perceptual_differentiation
-            rows.extend(
-                [
-                    Row("Differentiation D", d_val),
-                    Row("Perceptual D_p", dp_val),
-                ]
-            )
-            compact = (
-                f"Differentiation({n} structures, D={format_value(d_val)}, "
-                f"D_p={format_value(dp_val)})"
-            )
+            dp_str = f"[{format_value(lower)}, {format_value(upper)}]"
+            perceptual = Row("Perceptual D_p bounds", dp_str)
+        rows = (
+            Row("Structures", n),
+            Row("Differentiation D", differentiation),
+            perceptual,
+        )
+        compact = (
+            f"Differentiation({n} structures, D={format_value(differentiation)}, "
+            f"D_p={dp_str})"
+        )
         return Description(
             title="Differentiation",
-            sections=(Section(rows=tuple(rows)),),
+            sections=(Section(rows=rows),),
             compact=compact,
         )
 

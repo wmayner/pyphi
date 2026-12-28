@@ -25,9 +25,11 @@ from numbers import Integral
 from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 from scipy.special import expit
 
+from pyphi._units import as_integer
 from pyphi.labels import UnitLabels
 from pyphi.substrate import Substrate
 from pyphi.utils import all_states
@@ -42,6 +44,7 @@ from .mechanisms import MECHANISMS
 from .mechanisms import STATE_DEPENDENT
 from .mechanisms import WEIGHTED
 from .mechanisms import input_weight_count
+from .mechanisms import look_up
 
 UNIT_FUNCTIONS = {
     "ising": ising.probability,
@@ -116,11 +119,7 @@ def _check_unit_function_kwargs(
     builtin = list(UNIT_FUNCTIONS.values())
     names: set[str] = set()
     for unit_function in unit_functions:
-        func = (
-            UNIT_FUNCTIONS.get(unit_function, unit_function)
-            if isinstance(unit_function, str)
-            else unit_function
-        )
+        func = look_up(unit_function, UNIT_FUNCTIONS, "unit function")
         try:
             params = list(inspect.signature(func).parameters.values())
         except (TypeError, ValueError):  # not introspectable: accept anything
@@ -147,33 +146,33 @@ def _default_labels(n: int) -> UnitLabels:
     return UnitLabels(None, range(n))
 
 
+def _weight_matrix(weights: ArrayLike) -> NDArray[Any]:
+    """Return ``weights`` as an array, after checking that it is a square matrix."""
+    weights = np.asarray(weights)
+    if weights.ndim != 2 or weights.shape[0] != weights.shape[1]:
+        raise ValueError("weights must be a square matrix")
+    if not np.isfinite(weights).all():
+        raise ValueError("weights must be finite numbers")
+    return weights
+
+
 def _resolve_unit_functions(
     unit_functions: str | Callable | Iterable[str | Callable],
     n: int,
     kwargs: Mapping[str, Any],
 ) -> list[Callable]:
     """Check ``unit_functions`` and return one callable per unit."""
-    if isinstance(unit_functions, str):
-        unit_functions_list: list[str | Callable] = [unit_functions] * n
-    elif callable(unit_functions):
-        unit_functions_list = [unit_functions] * n
+    if isinstance(unit_functions, str) or callable(unit_functions):
+        choices: list[str | Callable] = [unit_functions] * n
     else:
-        unit_functions_list = list(unit_functions)
-        if len(unit_functions_list) != n:
+        choices = list(unit_functions)
+        if len(choices) != n:
             raise ValueError(
                 "Number of unit functions must match number of nodes in weight matrix"
             )
-
-    unknown = sorted(
-        {f for f in unit_functions_list if isinstance(f, str)} - UNIT_FUNCTIONS.keys()
-    )
-    if unknown:
-        raise ValueError(
-            f"unknown unit function(s) {unknown}; the names are "
-            f"{sorted(UNIT_FUNCTIONS)}, or pass a callable"
-        )
-    _check_unit_function_kwargs(unit_functions_list, kwargs)
-    return [UNIT_FUNCTIONS[f] if isinstance(f, str) else f for f in unit_functions_list]
+    functions = [look_up(choice, UNIT_FUNCTIONS, "unit function") for choice in choices]
+    _check_unit_function_kwargs(functions, kwargs)
+    return functions
 
 
 def _unwrap_partial(func: Callable) -> tuple[Callable, dict[str, Any]]:
@@ -188,9 +187,15 @@ def _unwrap_partial(func: Callable) -> tuple[Callable, dict[str, Any]]:
     return curr, bound
 
 
-def _is_local_builtin(func: Callable, element: int, cm: NDArray[np.int_]) -> bool:
-    """Whether ``func`` is a built-in unit function reading only ``cm[:, element]``."""
+def _is_local_builtin(
+    func: Callable, element: int, cm: NDArray[np.int_], kwargs: Mapping[str, Any]
+) -> bool:
+    """Whether ``func`` is a built-in unit function reading only ``cm[:, element]``.
+
+    ``kwargs`` are the parameters that every unit function will be called with.
+    """
     base, bound = _unwrap_partial(func)
+    bound = {**bound, **kwargs}
     if base not in _BUILTIN_UNIT_FUNCS:
         return False
     if base in _STATE_DEPENDENT_FUNCS and not cm[element, element]:
@@ -531,7 +536,7 @@ def _build_factored_tpm(
 
 def build_tpm(
     unit_functions: str | Callable | Iterable[str | Callable],
-    weights: NDArray[Any],
+    weights: ArrayLike,
     **kwargs,
 ):
     """Return the state-by-unit TPM of binary units with the given weights.
@@ -546,7 +551,7 @@ def build_tpm(
     unit_functions : str or Callable or Iterable[str or Callable]
         One function for all units, or an iterable with one per unit. Each is a
         name or a callable, as described in :func:`build_substrate`.
-    weights : numpy.ndarray
+    weights : array_like
         Square ``N × N`` weight matrix; ``weights[i, j]`` is the weight from unit
         ``i`` to unit ``j``.
     **kwargs : Any
@@ -563,8 +568,8 @@ def build_tpm(
     Raises
     ------
     ValueError
-        If ``weights`` is not square, a name is unknown, or the number of unit
-        functions is not ``N``.
+        If ``weights`` is not a square matrix of finite numbers, a name is unknown,
+        or the number of unit functions is not ``N``.
     TypeError
         If a keyword is not a parameter of any of the unit functions.
 
@@ -579,16 +584,14 @@ def build_tpm(
     >>> tpm[1, 0].round(3)
     array([0.119, 0.881])
     """
-    if weights.ndim != 2 or weights.shape[0] != weights.shape[1]:
-        raise ValueError("weights must be a square matrix")
-
+    weights = _weight_matrix(weights)
     N = weights.shape[0]
     resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     cm = (weights != 0).astype(int)
     tpm = np.empty([2] * N + [N], dtype=np.float64)
     scalar_elements: list[tuple[int, Callable]] = []
     for element, unit_func in enumerate(resolved_funcs):
-        if _is_local_builtin(unit_func, element, cm):
+        if _is_local_builtin(unit_func, element, cm, kwargs):
             parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
             p_on = _unit_parent_table(unit_func, element, weights, parents, N, kwargs)
             parent_set = set(parents)
@@ -605,7 +608,7 @@ def build_tpm(
 
 def build_substrate(
     unit_functions: str | Callable | Iterable[str | Callable],
-    weights: NDArray[Any],
+    weights: ArrayLike,
     unit_labels: UnitLabels | None = None,
     **kwargs,
 ):
@@ -625,7 +628,7 @@ def build_substrate(
         ``f(element, weights, state, **kwargs)`` that returns the probability that
         unit ``element`` is ON at the next step when the current state is
         ``state``, a tuple of 0s and 1s.
-    weights : numpy.ndarray
+    weights : array_like
         Square ``N × N`` weight matrix; ``weights[i, j]`` is the weight from unit
         ``i`` to unit ``j``.
     unit_labels : UnitLabels or Sequence[str], optional
@@ -645,8 +648,8 @@ def build_substrate(
     Raises
     ------
     ValueError
-        If ``weights`` is not square, a name is unknown, or the number of unit
-        functions is not ``N``.
+        If ``weights`` is not a square matrix of finite numbers, a name is unknown,
+        or the number of unit functions is not ``N``.
     TypeError
         If a keyword is not a parameter of any of the unit functions.
 
@@ -679,15 +682,16 @@ def build_substrate(
     >>> weights = np.array([[0, 1, 1], [1, 0, 1], [1, 1, 0]])
     >>> gates = build_substrate(["or", "and", "parity"], weights)
     """
-    if weights.ndim != 2 or weights.shape[0] != weights.shape[1]:
-        raise ValueError("weights must be a square matrix")
+    weights = _weight_matrix(weights)
     N = weights.shape[0]
     if unit_labels is None:
         unit_labels = _default_labels(N)
     resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     cm = (weights != 0).astype(int)
     is_sparse = any(int(cm[:, j].sum()) < N for j in range(N))
-    all_local = all(_is_local_builtin(f, j, cm) for j, f in enumerate(resolved_funcs))
+    all_local = all(
+        _is_local_builtin(f, j, cm, kwargs) for j, f in enumerate(resolved_funcs)
+    )
     if all_local and (
         is_sparse
         or any(_unwrap_partial(f)[0] is ising.probability for f in resolved_funcs)
@@ -724,9 +728,12 @@ def _connectivity_indices(spec: Mapping[str, Any]):
 
 
 def _is_state_dependent(spec: Mapping[str, Any]) -> bool:
-    if "composite" in spec:
-        return any(sub["mechanism"] in STATE_DEPENDENT for sub in spec["composite"])
-    return spec.get("mechanism") in STATE_DEPENDENT
+    """Whether a mechanism in a unit's specification reads the unit's own state."""
+    return any(
+        _unwrap_partial(look_up(sub["mechanism"], MECHANISMS, "mechanism"))[0]
+        in _STATE_DEPENDENT_FUNCS
+        for sub in _sub_specs(spec)
+    )
 
 
 _SIMPLE_SPEC_KEYS = ("mechanism", "inputs", "params")
@@ -761,28 +768,39 @@ def _named_options(func: Any, skip: int) -> set[str] | None:
     }
 
 
-def _check_spec(spec: Mapping[str, Any], where: str) -> None:
+def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) -> None:
     """Raise for a unit specification that would silently build a different substrate.
 
     A misspelt key or parameter would otherwise be dropped and the parameter
     left at its default, and ``input_weights`` of the wrong length would be
     paired with the wrong inputs; both change the substrate without warning.
 
+    Parameters
+    ----------
+    spec : Mapping[str, Any]
+        The specification.
+    where : str
+        What the specification is, for the error messages.
+    size : int, optional
+        The number of units in the substrate. If it is given, ``"inputs"`` is
+        required, and each of them must be one of these units.
+
     Raises
     ------
     TypeError
-        If the specification has a key or parameter it does not use.
+        If the specification has a key or parameter it does not use, if ``"inputs"``
+        is required and missing, or if an input is not an integer.
     ValueError
-        If a weighted mechanism's ``input_weights`` does not have one weight
-        for each input it is paired with.
+        If the name of a mechanism or combination rule is unknown, if an input is not
+        a unit of the substrate, or if a weighted mechanism's ``input_weights`` does
+        not have one weight for each input it is paired with.
     """
     if "composite" in spec:
         _reject_unknown(spec, _COMPOSITE_SPEC_KEYS, where)
-        combination = spec.get("mechanism_combination", "selective")
-        combine = (
-            MECHANISM_COMBINATIONS[combination]
-            if isinstance(combination, str)
-            else combination
+        combine = look_up(
+            spec.get("mechanism_combination", "selective"),
+            MECHANISM_COMBINATIONS,
+            "combination rule",
         )
         options = _named_options(combine, 1)
         if options is not None:
@@ -792,20 +810,27 @@ def _check_spec(spec: Mapping[str, Any], where: str) -> None:
                 f"{where}'s combination_params",
             )
         for k, sub in enumerate(spec["composite"]):
-            _check_spec(sub, f"{where}'s composite[{k}]")
+            _check_spec(sub, f"{where}'s composite[{k}]", size)
         return
     _reject_unknown(spec, _SIMPLE_SPEC_KEYS, where)
-    mechanism = spec["mechanism"]
-    func = MECHANISMS[mechanism] if isinstance(mechanism, str) else mechanism
-    options = _named_options(func, 3)
+    inputs = spec.get("inputs")
+    if inputs is not None:
+        for index in inputs:
+            unit = as_integer(f"each of the 'inputs' in {where}", index)
+            if size is not None and not 0 <= unit < size:
+                raise ValueError(
+                    f"{where} has the input {unit}, but the unit indices are 0 to "
+                    f"{size - 1}"
+                )
+    elif size is not None:
+        raise TypeError(f"{where} needs 'inputs', the indices of the units it reads")
+    mechanism = spec.get("mechanism")
+    options = _named_options(look_up(mechanism, MECHANISMS, "mechanism"), 3)
     if options is None:
         return
-    if mechanism in WEIGHTED:
-        options.add("input_weights")
     params = spec.get("params", {})
     _reject_unknown(params, options, f"{where}'s params")
     input_weights = params.get("input_weights")
-    inputs = spec.get("inputs")
     if mechanism in WEIGHTED and input_weights is not None and inputs is not None:
         expected, paired_with = input_weight_count(mechanism, tuple(inputs), params)
         if len(input_weights) != expected:
@@ -818,7 +843,7 @@ def _check_spec(spec: Mapping[str, Any], where: str) -> None:
 def _spec_uses_only_builtins(spec: Mapping[str, Any]) -> bool:
     """Return whether every mechanism in ``spec`` is one of the built-in mechanisms."""
     return all(
-        (m := sub["mechanism"]) in MECHANISMS or m in _BUILTIN_MECHANISM_FUNCS
+        look_up(sub["mechanism"], MECHANISMS, "mechanism") in _BUILTIN_MECHANISM_FUNCS
         for sub in _sub_specs(spec)
     )
 
@@ -831,7 +856,7 @@ def _unit_function(spec: Mapping[str, Any]) -> Callable:
             spec.get("mechanism_combination", "selective"),
             **spec.get("combination_params", {}),
         )
-    base = MECHANISMS[spec["mechanism"]]
+    base = look_up(spec["mechanism"], MECHANISMS, "mechanism")
     return partial(base, inputs=tuple(spec["inputs"]), **spec.get("params", {}))
 
 
@@ -852,13 +877,14 @@ def create_substrate(
     Parameters
     ----------
     unit_params : Sequence[Mapping] or Mapping[int, Mapping]
-        One specification per unit, in unit order. A mapping is read in the order
-        of its integer keys, so number the units from 0 without gaps. Each
-        specification is a dict with the keys
+        One specification per unit, in unit order. The keys of a mapping are the
+        unit indices, from 0 to the number of units minus 1. Each specification is a
+        dict with the keys
 
         - ``"mechanism"`` : a name in
           :data:`~pyphi.substrate_generator.mechanisms.MECHANISMS`, such as
-          ``"copy"``, ``"and"`` or ``"sigmoid"``;
+          ``"copy"``, ``"and"`` or ``"sigmoid"``, or a function like the ones there,
+          ``f(element, weights, state, *, inputs, **params)``;
         - ``"inputs"`` : a tuple with the indices of the units it reads;
         - ``"params"`` : a dict with the mechanism's parameters, such as
           ``input_weights`` and ``determinism``, which
@@ -867,8 +893,7 @@ def create_substrate(
 
         A composite unit has these keys instead:
 
-        - ``"composite"`` : a list of specifications of the form above, in which
-          ``"mechanism"`` can also be a callable;
+        - ``"composite"`` : a list of specifications of the form above;
         - ``"mechanism_combination"`` : how to combine their probabilities, a name
           such as ``"average"`` or a callable (see
           :mod:`pyphi.substrate_generator.mechanism_combinations`). Optional; the
@@ -888,17 +913,15 @@ def create_substrate(
     Raises
     ------
     TypeError
-        If a specification has an unknown key, if ``"params"`` or
+        If a specification has an unknown key or no ``"inputs"``, if ``"params"`` or
         ``"combination_params"`` has a name that the mechanism or combination does
-        not take or lacks one that it requires, if the keys of a mapping are not
-        all integers, or if both ``unit_labels`` and ``labels`` are given.
-    KeyError
-        If the name of a mechanism or combination is unknown, or ``"inputs"`` is
-        missing.
+        not take or lacks one that it requires, if an input is not an integer, or if
+        both ``unit_labels`` and ``labels`` are given.
     ValueError
-        If ``input_weights`` does not have one weight for each input. For
-        ``"modulated_sigmoid"`` and ``"stabilized_sigmoid"``, modulators are not
-        counted as inputs.
+        If the name of a mechanism or combination is unknown, if the keys of a
+        mapping or the inputs are not unit indices, or if ``input_weights`` does not
+        have one weight for each input. For ``"modulated_sigmoid"`` and
+        ``"stabilized_sigmoid"``, modulators are not counted as inputs.
 
     Notes
     -----
@@ -924,18 +947,19 @@ def create_substrate(
     [[0, 1, 1], [1, 0, 1], [1, 1, 0]]
     """
     if isinstance(unit_params, Mapping):
-        if not all(isinstance(k, int) for k in unit_params):
-            raise TypeError(
-                "unit_params mapping must be keyed by integer node index; "
-                "pass an ordered list otherwise"
+        units = range(len(unit_params))
+        if set(unit_params) != set(units):
+            raise ValueError(
+                f"the keys of unit_params must be the unit indices 0 to {units[-1]}; "
+                f"got {list(unit_params)}"
             )
-        specs = [unit_params[k] for k in sorted(unit_params)]
+        specs = [unit_params[j] for j in units]
     else:
         specs = list(unit_params)
-    for j, spec in enumerate(specs):
-        _check_spec(spec, f"the spec of node {j}")
-
     n = len(specs)
+    for j, spec in enumerate(specs):
+        _check_spec(spec, f"the spec of node {j}", n)
+
     cm = np.zeros((n, n), dtype=int)
     functions: list[Callable] = []
     for j, spec in enumerate(specs):

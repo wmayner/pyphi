@@ -8,6 +8,7 @@ natively and assert the state-by-unit TPM is byte-identical.
 """
 
 import warnings
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -321,22 +322,29 @@ def test_floor_and_ceiling_ranges_differ_between_sigmoid_families():
     assert modulated((0, 1)) == pytest.approx(ceiling)
 
 
-def test_sor_gate_is_exactly_off_outside_its_patterns_whatever_the_floor():
+def test_configuration_detector_of_the_perception_paper():
+    """Mayner, Juel & Tononi (2024), Eqs. 27 and 28: 0.99 for the preferred
+    patterns of the inputs and 0.01 for all others."""
     weights = np.array([[0.0, 0.0], [1.0, 0.0]])
+    detector = partial(M.sor_gate, 0, weights, pattern_selection=[(1,)], inputs=(1,))
+    assert detector((0, 1), ceiling=0.99, floor=0.01) == 0.99
+    assert detector((0, 0), ceiling=0.99, floor=0.01) == 0.01
+    assert (detector((0, 1)), detector((0, 0))) == (1.0, 0.0)
 
-    def sor(state):
-        return M.sor_gate(
-            0,
-            weights,
-            state,
-            pattern_selection=[(1,)],
-            ceiling=0.99,
-            floor=0.01,
-            inputs=(1,),
-        )
 
-    assert sor((0, 1)) == 0.99
-    assert sor((0, 0)) == 0.0
+@pytest.mark.parametrize("patterns", [[(1,)], [(1, 0), (1, 0, 1)], [(1, -1)]])
+@pytest.mark.parametrize(
+    ("mechanism", "parameter"),
+    [
+        (M.sor_gate, "pattern_selection"),
+        (M.mismatch_pattern_detector, "pattern_selection"),
+        (M.gabor_gate, "preferred_states"),
+    ],
+)
+def test_patterns_give_one_state_for_each_input(mechanism, parameter, patterns):
+    """Any other pattern could never occur, so the unit would never respond."""
+    with pytest.raises(ValueError, match="0 or 1, for each of the 2 inputs"):
+        mechanism(0, _PAIR, (0, 0), inputs=(0, 1), **{parameter: patterns})
 
 
 def test_state_dependent_set_matches_the_mechanisms_that_read_their_own_state():

@@ -616,6 +616,9 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
         ValueError
             If one of them is too small, or if ``subsequence_max`` is true and ``k``
             is less than 2.
+        WorkLimitExceeded
+            If the structures have too many relations in common, as explained in
+            :attr:`.Differentiation.perceptual_differentiation`.
 
         Notes
         -----
@@ -772,6 +775,8 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
         ValueError
             If ``k`` is less than 1, or if ``subsequence_max`` is true and ``k`` is
             less than 2.
+        WorkLimitExceeded
+            If the structures have more than about a billion relations in common.
 
         Notes
         -----
@@ -790,20 +795,16 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
                 "windows (a, b) with a < b"
             )
         stimuli = sorted(self.perceptions)
-        # A structure listed under several stimuli is one structure, with
-        # their summed probability.
-        unique = {id(self.perceptions[s]): self.perceptions[s] for s in stimuli}
         structures, richness, blocks = Differentiation(
-            tuple(unique.values())
+            tuple(self.perceptions[s] for s in stimuli)
         )._value_blocks()
-        index = {id(structure): i for i, structure in enumerate(structures)}
-        distributions = np.zeros((2, len(structures)))
-        for row, distribution in enumerate(
-            (self.world_distribution, self.noise_distribution)
-        ):
-            probabilities = _sampling_probabilities(distribution, stimuli)
-            for stimulus, probability in zip(stimuli, probabilities, strict=True):
-                distributions[row, index[id(self.perceptions[stimulus])]] += probability
+        # A structure that several stimuli trigger has their summed probability.
+        distributions = [
+            np.bincount(
+                structures, _sampling_probabilities(distribution, stimuli), len(richness)
+            )
+            for distribution in (self.world_distribution, self.noise_distribution)
+        ]
         lengths = list(range(2, k + 1)) if subsequence_max else [k]
         world, noise = expected_differentiation(
             richness, blocks, distributions, lengths

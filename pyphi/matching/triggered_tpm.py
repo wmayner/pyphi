@@ -441,43 +441,12 @@ def _joint_step_matrices(unit_grids: list[np.ndarray]) -> np.ndarray:
         # New unit varies slower than all units already folded into ``joint``,
         # matching ``np.multiply.outer(distribution, joint).ravel()``.
         joint = (grid[..., :, None] * joint[..., None, :]).reshape(*lead_shape, -1)
-    if joint.min() == 0:
-        support = math.prod(np.count_nonzero(grid, axis=-1) for grid in unit_grids)
-        if np.any(np.count_nonzero(joint, axis=-1) != support):
-            raise FloatingPointError("A positive response probability underflowed")
     return joint
 
 
 def _lagged(step: np.ndarray, t: int) -> np.ndarray:
     """The ``t``-step state-by-state TPM of a one-step one."""
-    if t == 0:
-        return np.eye(step.shape[0])
-    result = np.linalg.matrix_power(step, t)
-    if result.min() == 0 and not np.array_equal(
-        result > 0, np.linalg.matrix_power(step > 0, t)
-    ):
-        raise FloatingPointError("A positive lagged response probability underflowed")
-    return result
-
-
-def _propagate(distribution: np.ndarray, transition: np.ndarray) -> np.ndarray:
-    """Apply a transition and verify any zeros by Boolean reachability."""
-    result = distribution @ transition
-    if result.min() == 0 and not np.array_equal(
-        result > 0, (distribution > 0) @ (transition > 0)
-    ):
-        raise FloatingPointError(
-            "A positive propagated response probability underflowed"
-        )
-    return result
-
-
-def _uniform_response(transition: np.ndarray) -> np.ndarray:
-    """Average over initial states, retaining every attainable response."""
-    result = transition.mean(axis=-2)
-    if result.min() == 0 and np.any((result == 0) & np.any(transition, axis=-2)):
-        raise FloatingPointError("A positive mean response probability underflowed")
-    return result
+    return np.linalg.matrix_power(step, t)
 
 
 def _response_rows(
@@ -496,22 +465,22 @@ def _response_rows(
         noised = _lagged(noised, free)
     if not clamp:
         assert noised is not None
-        row = _uniform_response(noised)
+        row = noised.mean(axis=0)
         if direct:
             for _ in range(free - 1):
-                row = _propagate(row, noised)
+                row = row @ noised
         return np.broadcast_to(row, (n_stimuli, n_states))
 
     rows = np.empty((n_stimuli, n_states))
     if direct:
         for stimulus in range(n_stimuli):
             step = _joint_step_matrices([grid[stimulus] for grid in grids])
-            row = _uniform_response(step)
+            row = step.mean(axis=0)
             for _ in range(clamp - 1):
-                row = _propagate(row, step)
+                row = row @ step
             if noised is not None:
                 for _ in range(free):
-                    row = _propagate(row, noised)
+                    row = row @ noised
             rows[stimulus] = row
     else:
         # Batch small matrices to amortize NumPy dispatch. Limit a block
@@ -521,8 +490,8 @@ def _response_rows(
             batch = slice(start, start + block)
             step = _joint_step_matrices([grid[batch] for grid in grids])
             clamped = _lagged(step, clamp)
-            composed = clamped if noised is None else _propagate(clamped, noised)
-            rows[batch] = _uniform_response(composed)
+            composed = clamped if noised is None else clamped @ noised
+            rows[batch] = composed.mean(axis=-2)
     return rows
 
 
@@ -574,6 +543,9 @@ def build_triggered_tpm(
     therefore receive independent noise from it. If the sensory unit itself were
     random they would receive the same noise, and their states would be
     correlated.
+
+    A probability that is too small for a floating-point number, below about
+    1e-308, is returned as 0.
     """
     tau = as_integer("tau", tau, minimum=1)
     tau_clamp = as_integer("tau_clamp", tau_clamp, minimum=0)

@@ -10,10 +10,13 @@ import pyphi
 from pyphi import examples
 from pyphi import utils
 from pyphi.conf import presets
+from pyphi.exceptions import StateUnreachableError
 from pyphi.matching import Differentiation
 from pyphi.matching import MatchingAnalysis
 from pyphi.matching import PerceptualSystem
 from pyphi.substrate import Substrate
+from pyphi.substrate_generator import create_substrate
+from test.conftest import skip_if_no_emd_backend
 
 
 @pytest.fixture(scope="module")
@@ -177,3 +180,135 @@ def test_interface_check_follows_the_tpm_not_the_declared_connectivity():
     substrate = Substrate(sbn)
     assert substrate.cm[2, 1] == 1
     PerceptualSystem(substrate, system_indices=(1,), sensory_indices=(0,))
+
+
+# --- Stimuli that the environment would not produce by itself -----------------
+
+
+def _always(probability):
+    """A mechanism that ignores all units."""
+
+    def mechanism(element, weights, state, *, inputs):
+        return probability
+
+    return mechanism
+
+
+def _fed_back_pair(*environment):
+    """A system whose unit A reads B and the first unit of the environment.
+
+    B reads A. The environment comes first in the substrate.
+    """
+    first = len(environment)
+    noisy = {"input_weights": (1.0, 1.0), "determinism": 2.0}
+    copy = {"input_weights": (1.0,), "determinism": 2.0}
+    labels = [*"XYZ"[:first], "A", "B"]
+    return create_substrate(
+        [
+            *environment,
+            {"mechanism": "sigmoid", "inputs": (0, first + 1), "params": noisy},
+            {"mechanism": "sigmoid", "inputs": (first,), "params": copy},
+        ],
+        unit_labels=labels,
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "sensory", "stimulus", "named"),
+    [
+        # X is always OFF, so it never shows the stimulus (1,).
+        ([{"mechanism": _always(0.0), "inputs": ()}], ("X",), (1,), "of X:"),
+        # Y isn't a sensory unit. It is always ON, but unfolded in state 0.
+        (
+            [
+                {"mechanism": _always(0.5), "inputs": ()},
+                {"mechanism": _always(1.0), "inputs": ()},
+            ],
+            ("X",),
+            (0,),
+            "of Y:",
+        ),
+        # X and Y both copy X, so they are never in different states.
+        (
+            [
+                {"mechanism": "copy", "inputs": (0,)},
+                {"mechanism": "copy", "inputs": (0,)},
+            ],
+            ("X", "Y"),
+            (1, 0),
+            "of X, Y:",
+        ),
+    ],
+    ids=["sensory unit", "other unit", "two sensory units"],
+)
+def test_the_error_for_an_impossible_stimulus_names_the_units(
+    environment, sensory, stimulus, named
+):
+    """Eq. 4 of IIT 4.0 infers the background's past from its present state."""
+    system = PerceptualSystem(
+        _fed_back_pair(*environment),
+        system_indices=("A", "B"),
+        sensory_indices=sensory,
+    )
+    with pytest.raises(StateUnreachableError) as caught:
+        system.perceptions(tau=2, tau_clamp=2, formalism="IIT_4_0_2026", parallel=False)
+    message = str(caught.value)
+    assert f"stimulus {stimulus}" in message
+    assert named in message
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {**presets.iit4_2026, "background_conditioning": "CONDITION_CURRENT_STATE"},
+        pytest.param(presets.iit3, marks=skip_if_no_emd_backend),
+    ],
+    ids=["IIT 4.0 with the background held", "IIT 3.0"],
+)
+def test_rules_of_the_environment_do_not_matter_if_it_is_held(settings):
+    """The rules of X and Y may even exclude the states in which they are held."""
+
+    def unfold(probability_of_x, probability_of_y):
+        system = PerceptualSystem(
+            _fed_back_pair(
+                {"mechanism": _always(probability_of_x), "inputs": ()},
+                {"mechanism": _always(probability_of_y), "inputs": ()},
+            ),
+            system_indices=("A", "B"),
+            sensory_indices=("X",),
+        )
+        return system.perceptions(tau=2, tau_clamp=2, parallel=False)[(1,)].ces
+
+    with pyphi.config.override(**settings, progress_bars=False):
+        coins = unfold(0.5, 0.5)
+        # X is held ON, and Y is put in state 0.
+        excluded = unfold(0.0, 1.0)
+    assert excluded.sia.phi == coins.sia.phi > 0
+    assert [d.phi for d in excluded.distinctions] == [d.phi for d in coins.distinctions]
+    assert len(coins.distinctions) == 2
+
+
+def test_a_response_that_the_stimulus_excludes_has_no_causes():
+    """A copies X. When the clamp ends early, A can be OFF although X is held ON."""
+    system = PerceptualSystem(
+        create_substrate(
+            [
+                {"mechanism": _always(0.5), "inputs": ()},
+                {"mechanism": "copy", "inputs": (0,)},
+                {"mechanism": "copy", "inputs": (1,)},
+            ],
+            unit_labels=("X", "A", "B"),
+        ),
+        system_indices=("A", "B"),
+        sensory_indices=("X",),
+    )
+    assert system.triggered_state((1,), tau=2, tau_clamp=1) == (0, 1)
+    settings = {
+        **presets.iit4_2026,
+        "background_conditioning": "CONDITION_CURRENT_STATE",
+    }
+    with (
+        pyphi.config.override(**settings),
+        pytest.raises(StateUnreachableError, match="tau_clamp"),
+    ):
+        system.perceptions(tau=2, tau_clamp=1, parallel=False)

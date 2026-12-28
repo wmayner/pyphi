@@ -850,6 +850,31 @@ def test_a_system_built_without_state_validation_is_not_rechecked():
         assert system.sia().phi == 0
 
 
+def test_the_partitions_of_a_system_built_without_state_validation_are_not_checked():
+    """The background unit A is always OFF, but the system is analyzed with A ON."""
+    import pyphi
+
+    substrate = Substrate(
+        np.array(
+            [
+                (0.0, 0.1 + 0.4 * a + 0.4 * c, 0.1 + 0.8 * b)
+                for c, b, a in np.ndindex(2, 2, 2)
+            ]
+        )
+    )
+    # With the background held in its state, its past is not needed.
+    settings = {
+        **pyphi.iit4_2026,
+        "background_conditioning": "CONDITION_CURRENT_STATE",
+    }
+    with config.override(**settings, validate_system_states=False):
+        system = System(substrate, (1, 1, 1), subset=(1, 2))
+        phi = system.sia().phi
+    assert phi > 0
+    with config.override(**settings):
+        assert system.sia().phi == phi
+
+
 @pytest.mark.parametrize(
     ("name", "kwargs", "state", "subset"),
     [

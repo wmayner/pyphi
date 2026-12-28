@@ -80,11 +80,43 @@ def _require_input_count(
         raise ValueError(f"{mechanism} requires {relation}{expected} input(s); got {n}")
 
 
-def _pattern_set(patterns) -> frozenset[tuple[int, ...]]:
-    """Normalize an iterable of binary patterns into a ``frozenset`` of tuples."""
-    if isinstance(patterns, frozenset):
-        return patterns
-    return frozenset(tuple(p) for p in patterns)
+def _pattern_set(mechanism, patterns, n_inputs) -> frozenset[tuple[int, ...]]:
+    """Return the patterns as a set, after checking that each of them can occur."""
+    patterns = frozenset(tuple(pattern) for pattern in patterns)
+    for pattern in patterns:
+        if len(pattern) != n_inputs or not set(pattern) <= {0, 1}:
+            raise ValueError(
+                f"{mechanism}: a pattern has one state, 0 or 1, for each of the "
+                f"{n_inputs} inputs; got {pattern}"
+            )
+    return patterns
+
+
+def look_up(choice, functions, kind):
+    """Return the function that a name stands for, or ``choice`` if it is a function.
+
+    Parameters
+    ----------
+    choice : str or Callable
+        The name or function that the user chose.
+    functions : Mapping[str, Callable]
+        The functions by name.
+    kind : str
+        What the function is, for the error message.
+
+    Raises
+    ------
+    ValueError
+        If the name is unknown. The message lists all names.
+    """
+    if callable(choice):
+        return choice
+    if isinstance(choice, str) and choice in functions:
+        return functions[choice]
+    raise ValueError(
+        f"unknown {kind} {choice!r}; pass a function or one of the names "
+        f"{sorted(functions)}"
+    )
 
 
 def _check_weight_count(mechanism, n_expected, input_weights, paired_with="inputs"):
@@ -292,14 +324,13 @@ def sor_gate(
     pattern_selection=(),
     ceiling=1.0,
     floor=0.0,
-    selectivity=2.0,
     inputs=None,
     **kwargs,
 ):
     """Return the probability that a detector of chosen input patterns is ON.
 
     It is ``ceiling`` when the states of the inputs are one of the patterns in
-    ``pattern_selection``, and 0 otherwise. The name, ``"sor"``, is short for
+    ``pattern_selection``, and ``floor`` otherwise. The name, ``"sor"``, is short for
     "selective OR".
 
     Parameters
@@ -313,23 +344,29 @@ def sor_gate(
         Current state of every unit in the substrate, 0 or 1.
     pattern_selection : Iterable[Sequence[int]], optional
         The patterns that turn the unit ON, each with one state (0 or 1) per
-        input, in the order of ``inputs``. With none (the default) the unit is
-        always OFF.
-    ceiling : float, optional
-        Probability of being ON when a pattern is present. Default 1.
-    floor, selectivity : float, optional
-        Accepted but not used: without a pattern the probability is 0, whatever
-        their values.
+        input, in the order of ``inputs``. Default none.
+    ceiling, floor : float, optional
+        Probability of being ON with and without a pattern. Default 1 and 0.
     inputs : Sequence[int], optional
         Indices of the units it reads. By default, those with a nonzero weight to
         it, in index order.
     **kwargs : Any
         Ignored.
+
+    Raises
+    ------
+    ValueError
+        If a pattern does not have one state for each input.
+
+    Notes
+    -----
+    With ``ceiling=0.99`` and ``floor=0.01``, this is the function of the
+    configuration detectors in Mayner, Juel & Tononi (2024), Eqs. 27 and 28.
     """
-    patterns = _pattern_set(pattern_selection)
     ins = _ordered_inputs(element, weights, inputs)
+    patterns = _pattern_set("sor", pattern_selection, len(ins))
     present = tuple(state[i] for i in ins)
-    return ceiling if present in patterns else 0.0
+    return ceiling if present in patterns else floor
 
 
 def mismatch_pattern_detector(
@@ -385,7 +422,8 @@ def mismatch_pattern_detector(
     Raises
     ------
     ValueError
-        If ``selectivity`` is not positive.
+        If ``selectivity`` is not positive, or if a pattern does not have one state
+        for each input.
     """
     if selectivity <= 0:
         raise ValueError(
@@ -393,8 +431,8 @@ def mismatch_pattern_detector(
         )
     if not selectivity > 1:
         selectivity = 1 / selectivity
-    patterns = _pattern_set(pattern_selection)
     ins = _ordered_inputs(element, weights, inputs)
+    patterns = _pattern_set("mismatch_pattern_detector", pattern_selection, len(ins))
     present = tuple(state[i] for i in ins)
     if state[element] == 1:
         p_pattern = 0.5 + (ceiling - 0.5) / selectivity
@@ -443,10 +481,15 @@ def gabor_gate(
         it, in index order.
     **kwargs : Any
         Ignored.
+
+    Raises
+    ------
+    ValueError
+        If a pattern does not have one state for each input.
     """
-    preferred = _pattern_set(preferred_states)
-    anti = frozenset(tuple(int(1 - s) for s in p) for p in preferred)
     ins = _ordered_inputs(element, weights, inputs)
+    preferred = _pattern_set("gabor", preferred_states, len(ins))
+    anti = frozenset(tuple(int(1 - s) for s in p) for p in preferred)
     present = tuple(state[i] for i in ins)
     if present in preferred:
         return ceiling

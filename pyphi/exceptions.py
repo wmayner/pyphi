@@ -271,32 +271,44 @@ class UnresolvedCompositionError(RuntimeError):
 
 
 class WorkLimitExceeded(ValueError):
-    """A request to PyPhi's MCP server needs more work than the server allows.
+    """A calculation needs more work than is allowed.
 
-    It is raised before the work that would exceed the limit starts. Repeat the
-    request with ``confirm_large=true``, or run the analysis from Python, which
-    has no such limit.
+    It is raised before that work starts, and the message says what to do. PyPhi's MCP
+    server limits the work of each request. When PyPhi is used from Python, only the
+    relations that several structures have in common are limited, in
+    :attr:`.Differentiation.perceptual_differentiation` and in matching.
 
     Attributes
     ----------
     axis : str
-        What was counted: ``"specified-state pairs"``,
+        What was counted, such as ``"specified-state pairs"``,
         ``"Composition work units"`` or ``"concrete relations"``.
     required : int
-        How much the request needs, at least.
+        How much the calculation needs, at least.
     limit : int
-        How much the server allows.
+        How much is allowed.
+    advice : str
+        What to do, as part of the message.
     """
 
-    def __init__(self, axis: str, required: int, limit: int) -> None:
+    def __init__(
+        self,
+        axis: str,
+        required: int,
+        limit: int,
+        advice: str = (
+            "Pass confirm_large=true to allow this work or prepare a campaign."
+        ),
+    ) -> None:
         self.axis, self.required, self.limit = axis, required, limit
-        super().__init__(axis, required, limit)
+        self.advice = advice
+        super().__init__(axis, required, limit, advice)
 
     def __str__(self) -> str:
         from pyphi.cost import format_count
 
         return (
-            f"This request requires at least {format_count(self.required)} {self.axis} "
-            f"(soft limit {self.limit:,}). The search stopped before expansion. "
-            "Pass confirm_large=true to allow this work or prepare a campaign."
+            f"This calculation requires at least {format_count(self.required)} "
+            f"{self.axis} (limit {self.limit:,}). It stopped before that work "
+            f"started. {self.advice}"
         )

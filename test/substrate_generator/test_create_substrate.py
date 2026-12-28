@@ -1,6 +1,7 @@
 """Tests for the ``create_substrate`` factory wiring (weights, self-loops, CM)."""
 
 import math
+from functools import partial
 
 import numpy as np
 import pytest
@@ -8,6 +9,7 @@ import pytest
 import pyphi
 from pyphi.substrate import Substrate
 from pyphi.substrate_generator import create_substrate
+from pyphi.substrate_generator import mechanisms
 
 WSM = {(0, 0): 1.0, (1, 0): 0.5, (0, 1): 0.75, (1, 1): 1.5}
 
@@ -132,11 +134,6 @@ def test_list_and_dict_specs_are_equivalent():
     )
 
 
-def test_non_integer_mapping_keys_raise():
-    with pytest.raises(TypeError):
-        create_substrate({"a": {"mechanism": "copy", "inputs": (0,)}})  # type: ignore[dict-item]
-
-
 _SIGMOID = {
     "mechanism": "sigmoid",
     "inputs": (0, 1),
@@ -166,6 +163,66 @@ _COPY = {"mechanism": "copy", "inputs": (0,)}
 def test_create_substrate_rejects_misspelt_keys_and_parameters(spec, message):
     with pytest.raises(TypeError, match=message):
         create_substrate([spec, _COPY])
+
+
+@pytest.mark.parametrize("keys", [(1, 2), (0, 2), ("a", "b")])
+def test_mapping_keys_are_the_unit_indices(keys):
+    """``inputs`` refers to the units by the same numbers, so none may be missing."""
+    with pytest.raises(ValueError, match="the unit indices 0 to 1"):
+        create_substrate(dict.fromkeys(keys, _COPY))
+
+
+@pytest.mark.parametrize(
+    ("spec", "error", "message"),
+    [
+        ({"mechanism": "nope", "inputs": (0,)}, ValueError, "'nope'.*'copy'"),
+        (
+            {"composite": [{"mechanism": "nope", "inputs": (0,)}]},
+            ValueError,
+            "'nope'.*'copy'",
+        ),
+        (
+            {"composite": [_COPY], "mechanism_combination": "nope"},
+            ValueError,
+            "'nope'.*'selective'",
+        ),
+        ({"composite": []}, ValueError, "at least one mechanism"),
+        ({"mechanism": "copy"}, TypeError, "node 1.*'inputs'"),
+        ({"mechanism": "copy", "inputs": ("A",)}, TypeError, "node 1.*integer.*'A'"),
+        ({"mechanism": "copy", "inputs": (2,)}, ValueError, "node 1.*2.*0 to 1"),
+        ({"mechanism": "copy", "inputs": (-1,)}, ValueError, "node 1.*-1.*0 to 1"),
+    ],
+)
+def test_create_substrate_says_what_is_wrong(spec, error, message):
+    with pytest.raises(error, match=message):
+        create_substrate([_COPY, spec])
+
+
+@pytest.mark.parametrize(
+    "mechanism",
+    [
+        "mismatch_corrector",
+        mechanisms.mismatch_corrector,
+        partial(mechanisms.mismatch_corrector, bias=0.0),
+    ],
+    ids=["name", "function", "partial"],
+)
+@pytest.mark.parametrize("composite", [True, False])
+def test_state_dependent_mechanism_by_name_or_function(mechanism, composite):
+    """The unit follows an input that differs from its own state, and is ON with
+    probability 1/2 if they agree, so it must be connected to itself."""
+    simple = {"mechanism": mechanism, "inputs": (0,)}
+    sub = create_substrate([_COPY, {"composite": [simple]} if composite else simple])
+    assert _on(sub)[..., 1].tolist() == [[0.5, 0.0], [1.0, 0.5]]
+    assert np.asarray(sub.cm)[1, 1] == 1
+
+
+def test_mechanism_can_be_a_function_of_your_own():
+    def follow(element, weights, state, *, inputs, strength=0.5):
+        return 0.5 + strength * (state[inputs[0]] - 0.5)
+
+    spec = {"mechanism": follow, "inputs": (0,), "params": {"strength": 0.8}}
+    assert _on(create_substrate([_COPY, spec]))[:, 0, 1] == pytest.approx([0.1, 0.9])
 
 
 # -- Weights are bound per (sub-)mechanism, apart from connectivity -------------

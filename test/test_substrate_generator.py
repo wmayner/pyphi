@@ -1,5 +1,7 @@
 """Value-based tests for pyphi.substrate_generator."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -8,6 +10,7 @@ from pyphi.substrate_generator import UNIT_FUNCTIONS
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import build_tpm
 from pyphi.substrate_generator import ising
+from pyphi.substrate_generator import mechanisms
 from pyphi.substrate_generator import unit_functions
 
 # 3-node all-to-all weights (no self-loops); element 0 has two inputs (nodes 1, 2),
@@ -126,6 +129,17 @@ def test_build_tpm_parity_exact():
 def test_build_tpm_rejects_non_square_weights():
     with pytest.raises(ValueError, match="square"):
         build_tpm("or", np.array([[0, 1, 1], [1, 0, 1]]))
+
+
+def test_builders_take_nested_lists_of_finite_weights():
+    ring = [[0.0, 0.5], [2.0, 0.0]]
+    expected = build_tpm("sigmoid", np.array(ring))
+    assert np.array_equal(build_tpm("sigmoid", ring), expected)
+    assert build_substrate("sigmoid", ring) == build_substrate("sigmoid", np.array(ring))
+    for build in (build_tpm, build_substrate):
+        for weight in (np.nan, np.inf):
+            with pytest.raises(ValueError, match="finite"):
+                build("ising", [[0.0, weight], [1.0, 0.0]])
 
 
 def test_build_tpm_rejects_mismatched_unit_function_count():
@@ -321,8 +335,6 @@ def test_random_substrate_sparse_cm_and_validation():
 
 
 def test_partial_ising_uses_sparse_factored_path_and_matches_dense():
-    from functools import partial
-
     w4 = np.roll(np.eye(4), 1, axis=1) + np.roll(np.eye(4), -1, axis=1)
     units = [partial(ising.probability, temperature=0.8)] * 4
     sub_partial = build_substrate(units, w4)
@@ -335,6 +347,36 @@ def test_partial_ising_uses_sparse_factored_path_and_matches_dense():
     sub14 = build_substrate([partial(ising.probability, temperature=1.0)] * 14, w14)
     assert sub14.size == 14
     assert all(len(sub14.factored_tpm.parents(u)) == 1 for u in range(14))
+
+
+@pytest.mark.parametrize(
+    ("mechanism", "parameters"),
+    [
+        ("xor_gate", {"inputs": (0, 1)}),
+        (
+            "modulated_sigmoid",
+            {
+                "inputs": (0,),
+                "input_weights": (1.0,),
+                "modulation": {"modulator": (2,), "threshold": 0.5, "determinism": 1.0},
+            },
+        ),
+    ],
+)
+def test_parameters_for_all_units_equal_parameters_bound_to_each(mechanism, parameters):
+    """A unit reads its ``inputs`` and modulators whichever way they are passed,
+    also where the weight matrix has no connection from them."""
+    function = getattr(mechanisms, mechanism)
+    bound = partial(function, **parameters)
+    # Every unit reads unit 0 and itself; no other connection is listed.
+    weights = np.array([[1, 1, 1], [0, 1, 0], [0, 0, 1]])
+    expected = np.empty((2, 2, 2, 3))
+    for state in np.ndindex(2, 2, 2):
+        expected[state] = [bound(unit, weights, state) for unit in range(3)]
+    for functions, kwargs in ((bound, {}), (function, parameters)):
+        assert np.array_equal(build_tpm(functions, weights, **kwargs), expected)
+        with pytest.raises(ValueError, match="under-specified"):
+            build_substrate(functions, weights, **kwargs)
 
 
 def test_unit_function_aliases_and_domain_validation():
@@ -358,7 +400,6 @@ def test_unit_function_aliases_and_domain_validation():
 
 
 def test_mechanisms_and_weights_validation_and_vectorized_parity():
-    from pyphi.substrate_generator import mechanisms
     from pyphi.substrate_generator import weights
 
     with pytest.raises(ValueError, match="exactly 1 input"):

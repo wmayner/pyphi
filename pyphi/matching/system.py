@@ -9,10 +9,13 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi._workflow import run_batch
+from pyphi.conf import config
+from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
@@ -32,6 +35,60 @@ if TYPE_CHECKING:
 
     from pyphi.scope import CESScope
     from pyphi.substrate import Substrate
+    from pyphi.system import System
+
+
+def _check_response_has_causes(system: System, sensory_indices: tuple[int, ...]) -> None:
+    """Check that some previous state can have led to the response to a stimulus.
+
+    The sensory units are held at the stimulus, so it doesn't matter by itself whether
+    they could take that state without being held. It does if the background's past is
+    inferred from the current state of the substrate, as in IIT 4.0.
+
+    Raises
+    ------
+    StateUnreachableForwardsError
+        If no previous state can.
+    """
+    state = system.state
+    stimulus = tuple(state[i] for i in sensory_indices)
+    response = system.proper_state
+    if system._resolved_background_conditioning() == "CONDITION_CURRENT_STATE":
+        if not has_predecessor(system.proper_effect_marginal, response):
+            raise StateUnreachableForwardsError(
+                state,
+                f"The response {response} to stimulus {stimulus} cannot occur while the "
+                "sensory units are held at the stimulus, which the configuration "
+                "assumes for the causes. Hold them until the response, with tau_clamp "
+                "equal to tau.",
+            )
+        return
+    tpm = system.substrate.factored_tpm
+    if has_predecessor(tpm, state):
+        return
+    # Name the units that are never in their state. If each of them can be, but not
+    # all of them at once, name them all.
+    outside = system.external_indices
+    never = [i for i in outside if not tpm.compact_factor(i)[..., state[i]].any()]
+    named = never or outside
+    message = (
+        f"No previous state of the substrate leads to stimulus {stimulus} and its "
+        f"response {response}, because of the transition probabilities of "
+        f"{', '.join(system.unit_labels.coerce_to_labels(named))}: they never give the "
+        f"state {tuple(state[i] for i in named)}"
+        f"{'' if never else ' together with this response'}. "
+    )
+    if not set(named) <= set(sensory_indices):
+        message += (
+            "Units that belong neither to the system nor to the sensory interface "
+            "are put in state 0. "
+        )
+    message += (
+        "These probabilities matter although the stimulus is imposed, because the "
+        "causes of the response are inferred from the current state of all units. "
+        "Let each of these units take every state with a positive probability."
+    )
+    raise StateUnreachableForwardsError(state, message)
 
 
 def _unfold_one_perception(
@@ -60,7 +117,11 @@ def _unfold_one_perception(
         triggered_state,
         len(substrate.unit_indices),
     )
-    ces = System.from_indices(substrate, state, subset=system_indices).ces(scope=scope)
+    # The stimulus is imposed, so the usual check of the state doesn't apply.
+    with config.override(validate_system_states=False):
+        system = System.from_indices(substrate, state, subset=system_indices)
+    _check_response_has_causes(system, sensory_indices)
+    ces = system.ces(scope=scope)
     return Perception(ces=ces, triggered_tpm=triggered_tpm, stimulus=stimulus)
 
 
@@ -281,10 +342,25 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         dict[tuple[int, ...], Perception]
             One perception for each stimulus, in little-endian order.
 
+        Raises
+        ------
+        ~pyphi.exceptions.StateUnreachableError
+            If no previous state of the substrate leads to a stimulus and its response,
+            because of the transition probabilities of the units outside the system.
+
         Notes
         -----
         One structure is unfolded for every state of the sensory interface, so the
         cost doubles with each additional binary sensory unit.
+
+        The structures are unfolded as for any system. In IIT 4.0, the previous state
+        of the units outside the system is inferred from the current state of the
+        substrate (Albantakis et al. 2023, Eq. 4). So the transition probabilities of
+        the sensory units affect the system's causes, although a clamped unit does not
+        follow them. The same is true for the units that belong neither to the system
+        nor to the interface, which are put in state 0. Neither matters with
+        ``background_conditioning="CONDITION_CURRENT_STATE"``, which holds all of them
+        in their current state, or under IIT 3.0.
 
         The paper defines perceptual richness P(x, y) for a stimulus x and the
         response y that occurred (Eq. 13). Taking the most probable response for y is

@@ -13,6 +13,7 @@ from pyphi.matching import triggering_coefficient
 from pyphi.matching.triggered_tpm import TriggeredTPM
 from pyphi.matching.triggered_tpm import build_triggered_tpm
 from pyphi.substrate import Substrate
+from pyphi.substrate_generator import build_substrate
 
 
 @pytest.fixture(scope="module")
@@ -547,30 +548,22 @@ def test_response_probabilities_are_valid_for_every_stimulus(row):
         _ttpm_from_rows([[0.25] * 4, row])
 
 
-def test_joint_response_rejects_product_underflow():
-    from pyphi.matching.triggered_tpm import _joint_step_matrices
-
-    grid = np.tile([1.0, 2.0**-600], (4, 1))
-    with pytest.raises(FloatingPointError, match="positive"):
-        _joint_step_matrices([grid, grid])
-
-
 def test_roundoff_scaled_across_the_whole_response_not_the_last_unit():
     tpm = _ttpm_from_rows([[-1e-16, 0.25, 0.5, 0.25], [0.25] * 4])
     np.testing.assert_array_equal(tpm.row((0,)).ravel(order="F"), [0, 0.25, 0.5, 0.25])
 
 
-def test_response_checks_attainability_over_multiple_steps():
-    from pyphi.matching.triggered_tpm import _lagged
-    from pyphi.matching.triggered_tpm import _propagate
-    from pyphi.matching.triggered_tpm import _uniform_response
-
-    tiny = 2.0**-600
-    step = np.array([[tiny, 1.0], [0, 1.0]])
-    with pytest.raises(FloatingPointError, match="positive"):
-        _lagged(step, 2)
-    with pytest.raises(FloatingPointError, match="positive"):
-        _propagate(step[0], step)
-    step[0, 0] = np.nextafter(0.0, 1.0)
-    with pytest.raises(FloatingPointError, match="positive"):
-        _uniform_response(step)
+def test_nearly_deterministic_units_have_a_response():
+    """The stimulus X = OFF makes four units ON with a probability below 1e-500."""
+    weights = np.diag([1.0] * 4, k=1)  # X → A → B → C → D
+    substrate = build_substrate("sigmoid", weights, determinism=300.0)
+    on = float(substrate.factored_tpm.compact_factor(1)[0, 1])
+    assert on > 0
+    assert on**4 == 0
+    ttpm = build_triggered_tpm(
+        substrate, sensory_indices=(0,), system_indices=(1, 2, 3, 4), tau=4, tau_clamp=4
+    )
+    for x in (0, 1):
+        assert ttpm.argmax_state((x,)) == (x,) * 4
+        assert ttpm.row((x,)).sum() == pytest.approx(1, rel=1e-15)
+    assert ttpm.row((0,))[1, 1, 1, 1] == 0
