@@ -1415,6 +1415,24 @@ def test_system_card_embeds_conditioned_tpms():
     assert "pyphi-cause" in h and "pyphi-effect" in h  # cause/effect toned
 
 
+@pytest.mark.parametrize(
+    ("preset", "cause_treatment"),
+    [
+        (pyphi.iit3, "held fixed"),
+        (pyphi.iit4_2026, "averaged over past states, given the current state"),
+    ],
+)
+def test_system_card_says_how_the_background_is_treated(preset, cause_treatment):
+    substrate = pyphi.examples.basic_substrate()
+    with pyphi.config.override(**preset):
+        card = repr(pyphi.System(substrate, (1, 0, 0), subset=(1, 2)))
+        without_background = repr(pyphi.System(substrate, (1, 0, 0)))
+    cause, effect = card.split("├─ Cause TPM")[1].split("├─ Effect TPM")
+    assert f"│ Background units   {cause_treatment} " in cause
+    assert "│ Background units   held fixed " in effect
+    assert "Background units" not in without_background
+
+
 # ---------------------------------------------------------------------------
 # Levels of detail
 # ---------------------------------------------------------------------------

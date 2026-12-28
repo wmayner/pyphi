@@ -9,8 +9,11 @@ import re
 import types
 from collections.abc import Iterator
 from collections.abc import Sized
+from contextlib import contextmanager
 from typing import Any
 
+from pyphi.conf import ConfigSnapshot
+from pyphi.conf import config
 from pyphi.display import Displayable
 
 from ._state import call_text
@@ -128,6 +131,20 @@ def _follow_path(obj: Any, path: str) -> Any:
     return obj
 
 
+@contextmanager
+def _settings_of(result: Any) -> Iterator[None]:
+    """Apply the settings with which a result was computed.
+
+    The probabilities of a system are computed when they are read, and depend on them.
+    """
+    recorded = getattr(result, "config", None)
+    if not isinstance(recorded, ConfigSnapshot):
+        yield
+        return
+    with config.override(formalism=recorded.formalism, numerics=recorded.numerics):
+        yield
+
+
 def _brief(value: Any) -> Any:
     """Return a value as JSON if that is short, and otherwise only what it is."""
     plain = json_value(value)
@@ -173,10 +190,12 @@ def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
         by name. A part that is long is only named by its type there. Add its name to the
         path to read it.
     """
-    obj = resolve_path(get_result(result_ref), path)
-    reply: dict[str, Any] = {"path": path or "(root)", "type": type(obj).__name__}
-    if isinstance(obj, Displayable):
-        return {**reply, "card": str(obj), "parts": _parts(obj)}
+    result = get_result(result_ref)
+    with _settings_of(result):
+        obj = resolve_path(result, path)
+        reply: dict[str, Any] = {"path": path or "(root)", "type": type(obj).__name__}
+        if isinstance(obj, Displayable):
+            return {**reply, "card": str(obj), "parts": _parts(obj)}
     value = json_value(obj)
     length = len(json.dumps(value, ensure_ascii=False))
     if length > _LONGEST_VALUE:

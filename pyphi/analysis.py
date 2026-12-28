@@ -75,7 +75,8 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     Attributes
     ----------
     system : System
-        The system that was analyzed: a set of units in a state.
+        The system that was analyzed: a set of units in a state. Its methods follow the
+        active settings, which can select another version of IIT than ``formalism``.
     sia : SystemIrreducibilityAnalysis
         φₛ and what determines it: the state that the system specifies, its minimum
         partition and its intrinsic information.

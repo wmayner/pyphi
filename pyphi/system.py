@@ -492,8 +492,16 @@ class System(Displayable, ToPandasMixin, Serializable):
             except ValueError:
                 cause = (Inline("undefined for this background"),)
             effect = self.proper_effect_marginal.grid_section().body
-            sections.append(Section(label="Cause TPM", body=cause, tone="cause"))
-            sections.append(Section(label="Effect TPM", body=effect, tone="effect"))
+            held = "held fixed"
+            averaged = "averaged over past states, given the current state"
+            conditioned = self._resolved_background_conditioning()
+            treatment = held if conditioned == "CONDITION_CURRENT_STATE" else averaged
+            for label, body, tone, how in (
+                ("Cause TPM", cause, "cause", treatment),
+                ("Effect TPM", effect, "effect", held),
+            ):
+                rows = (Row("Background units", how),) if self.external_indices else ()
+                sections.append(Section(label=label, rows=rows, body=body, tone=tone))
         return Description(
             title="System",
             subtitle=f"{len(self.unit_indices)} units · {units}",
