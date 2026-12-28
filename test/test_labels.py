@@ -24,6 +24,13 @@ def test_labels_from_a_numpy_array_are_ordinary_strings():
     assert serialize.loads(serialize.dumps(labels)) == labels
 
 
+@pytest.mark.parametrize("name", ["labels", "unit_indices"])
+def test_labels_cannot_be_reassigned(nl, name):
+    """Units are looked up by the labels that the object was created with."""
+    with pytest.raises(AttributeError):
+        setattr(nl, name, ("X", "Y", "Z"))
+
+
 def test_coerce_to_indices(nl):
     assert nl.coerce_to_indices(("B", "A")) == (0, 1)
     assert nl.coerce_to_indices((0, 2, 1)) == (0, 1, 2)

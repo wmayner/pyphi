@@ -17,7 +17,6 @@ for ON if the unit is binary.
 from __future__ import annotations
 
 import functools
-import sys
 from bisect import bisect_right
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -35,6 +34,7 @@ from . import validate
 from ._units import as_integer
 from ._workflow import run_batch
 from .conf._helpers import check_parallel_flag
+from .core.tpm._dataframe import is_dataframe
 from .core.tpm.factored import FactoredTPM
 from .exceptions import NonConvergenceError
 from .substrate import Substrate
@@ -42,15 +42,9 @@ from .substrate import Substrate
 type _State = tuple[int, ...]
 
 
-def _is_dataframe(obj: object) -> bool:
-    """Check for ``pandas.DataFrame`` without importing pandas eagerly."""
-    pd = sys.modules.get("pandas")
-    return pd is not None and isinstance(obj, pd.DataFrame)
-
-
 def _as_substrate(tpm: Any) -> Substrate:
     """Return the dynamics as a substrate, which checks probabilities and states."""
-    if _is_dataframe(tpm):
+    if is_dataframe(tpm):
         raise TypeError(
             "a state-by-state DataFrame can only be given to simulate(); pass a "
             "Substrate, a FactoredTPM or an array of transition probabilities"
@@ -306,7 +300,7 @@ def simulate(
     elif seed is not None:
         raise TypeError("give at most one of rng and seed")
 
-    if _is_dataframe(tpm):
+    if is_dataframe(tpm):
         start, step, fixed_states = _state_by_state_model(tpm, initial_state, rng)
     else:
         substrate = _as_substrate(tpm)

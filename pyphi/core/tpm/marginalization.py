@@ -112,6 +112,17 @@ class CauseMarginals:
         self.roundings = roundings
         self._average = average
         self._averages: Mapping[int, ExactTable] = {}
+        self._make_read_only()
+
+    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
+        for name, value in state[1].items():
+            setattr(self, name, value)
+        self._make_read_only()
+
+    def _make_read_only(self) -> None:
+        """Protect the tables from edits, also in a copy, where arrays are writable."""
+        for table in self._tables.values():
+            table.setflags(write=False)
 
     @property
     def indices(self) -> tuple[int, ...]:

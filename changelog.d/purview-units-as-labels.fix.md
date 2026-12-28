@@ -1,0 +1,1 @@
+`System.potential_purviews(..., purview_indices=("A", "B"))` accepts labels, as every other argument for units does. It returned no purviews, without an error. A unit that doesn't exist is now an error.

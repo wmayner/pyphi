@@ -1,3 +1,6 @@
+import copy
+import pickle
+
 import numpy as np
 import pytest
 
@@ -10,6 +13,8 @@ from pyphi import exceptions
 from pyphi import validate
 from pyphi.conf import presets
 from pyphi.exceptions import StateUnreachableForwardsError
+from pyphi.macro.system import MacroSystem
+from pyphi.macro.units import micro_unit
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -171,12 +176,34 @@ def test_partitioned_mechanisms(s):
     assert partitioned.partitioned_mechanisms == ((0, 2), (1, 2), (0, 1, 2))
 
 
-@pytest.mark.parametrize("name", ["cm", "proper_cm"])
-def test_connectivity_matrices_are_read_only(s, name):
-    """Repertoires are cached by the contents of a system, so editing its matrix
-    would also change φ of every other system with the same contents."""
-    with pytest.raises(ValueError, match="read-only"):
-        getattr(s, name)[0, 2] = 0
+@pytest.mark.parametrize(
+    "copied", [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))]
+)
+def test_the_arrays_of_a_system_are_read_only(copied):
+    """An edited one would change φ of a system that still equals the original."""
+    substrate, state = examples.iit4_2023_fig1a_substrate(), (0, 1, 1)
+    units = (micro_unit(0), micro_unit(1))
+    for system in (
+        System(substrate, state, subset=(0, 1)),
+        MacroSystem.from_micro(substrate, units, (state,)),
+    ):
+        connections = [system.cm.tolist(), system.proper_cm.tolist()]
+        other = copied(system)
+        assert [other.cm.tolist(), other.proper_cm.tolist()] == connections
+        tables = map(other.cause_marginal.compact_factor, other.unit_indices)
+        for array in (other.cm, other.proper_cm, *tables):
+            assert not array.flags.writeable
+
+
+def test_purview_units_can_be_labels(standard):
+    system = System(standard, (1, 0, 0))
+    expected = system.potential_purviews(Direction.CAUSE, (2,), purview_indices=(0, 1))
+    assert expected == ((0,), (1,), (0, 1))
+    labels = system.unit_labels.coerce_to_labels((0, 1))
+    found = system.potential_purviews(Direction.CAUSE, (2,), purview_indices=labels)
+    assert found == expected
+    with pytest.raises(ValueError, match="out of range"):
+        system.potential_purviews(Direction.CAUSE, (2,), purview_indices=(7,))
 
 
 def test_specify_elements_with_labels(standard):
