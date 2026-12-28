@@ -206,8 +206,10 @@ explains how. The results are the same as those of a complete search.
 **What you ask for.** $\varphi_s$ alone is far cheaper than the structure. Use
 `compute="sia"` if you don't need distinctions and relations.
 
-**The size of the system.** The size of the network around it hardly matters. Eight units
-in a network of 100 take about as long as eight units on their own.
+**The size of the system.** The size of the network around it hardly matters if each unit has
+few inputs. Eight units in a ring of 100 take about as long as eight units on their own. With
+many inputs per unit, the average over the previous states of the other units can take longer
+than the rest of the analysis ({ref}`many-inputs`).
 
 **Connections.** If a unit is not an input to another, many purviews can be left out, and
 fewer systems can be complexes. With three inputs per unit, $\varphi_s$ of 16 units and all

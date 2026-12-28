@@ -27,7 +27,8 @@ One processor core usually finishes these within a few minutes, with the default
 | All complexes of a network ({meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>`) | 12 units |
 
 What counts is the number of units in the *system*. The network around it can be much
-larger. For systems beyond these sizes, see {doc}`large-systems`.
+larger, unless its units have many inputs ({ref}`many-inputs`). For systems beyond these
+sizes, see {doc}`large-systems`.
 
 ## Estimate an analysis
 
@@ -128,8 +129,8 @@ for limit in (10_000, 1_000_000):
 
 - **Compute less.** `compute="sia"` gives $\varphi_s$ without the Φ-structure, and
   `compute="distinctions"` gives the distinctions alone.
-- **Analyze fewer units.** Choose a system with `subset=`. The rest of the network stays
-  in its current state as background conditions.
+- **Analyze fewer units.** Choose a system with `subset=`. The other units become
+  {term}`background units`.
 - **Use more cores**, on one computer ({doc}`parallel`) or on a cluster ({doc}`campaigns`).
 - **Settle for part of the answer.** A scope restricts the mechanisms and purviews, and a
   faster search finds $\varphi_s$ of a larger system without a guarantee that it is exact.

@@ -14,8 +14,9 @@ One processor core finishes these within minutes, with the default settings:
 | All complexes of a network (`substrate.complexes(state)`) | 12 |
 | Φ of one system under IIT 3.0 | 5 |
 
-What counts is the size of the *system*. The network around it can be much larger. Each
-additional unit makes an analysis two to five times longer, and under IIT 3.0 about 20 times.
+What counts is the size of the *system*. The network around it can be much larger if its units
+have few inputs. Each additional unit in the system makes an analysis two to five times longer,
+and under IIT 3.0 about 20 times.
 
 ## Estimate first
 
@@ -66,7 +67,10 @@ result.
   Report such a value as an approximation. `sia.phi` is not a bound in either direction.
 - **A large network.** With `build_sparse_substrate`, or `pyphi.Substrate.from_factors` in
   Python, each unit needs a table over its own inputs only. A small system in a network of 100
-  units takes about as long as the same system on its own.
+  units with up to three inputs each takes about as long as the same system on its own. With
+  more connections, the average over the other units' previous states takes longer, and
+  `estimate_cost` includes it. If the network is too densely connected, the estimate and the
+  analysis fail with the same error. The network then has to be simplified, which changes φ.
 
 ## Memory
 

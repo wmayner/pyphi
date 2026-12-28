@@ -11,10 +11,12 @@ import pyphi
 from pyphi import cost
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.core.tpm import marginalization
 from pyphi.cost import _Counter
 from pyphi.cost import _system_partition_count
 from pyphi.cost import estimate_analysis
 from pyphi.cost import partition_sweep_count
+from pyphi.exceptions import IntractableCauseInversionError
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from pyphi.scope import CESScope
@@ -768,6 +770,45 @@ def test_inputs_in_common_take_most_of_the_search_for_the_specified_state():
 
     assert seconds(20, 3) < 2
     assert 10 < seconds(20, 10) < seconds(20, 12)
+
+
+def _random_inputs(n_units, n_inputs):
+    """Units with the same number of inputs, chosen at random. Units 0 to 2 are a ring."""
+    rng = np.random.default_rng(0)
+    parents = []
+    for i in range(n_units):
+        own = [(i + 1) % 3] if i < 3 else []
+        others = [u for u in range(n_units) if u not in own]
+        chosen = rng.choice(others, n_inputs - len(own), replace=False)
+        parents.append(tuple(sorted([*own, *map(int, chosen)])))
+    table = rng.dirichlet((1, 1), size=(2,) * n_inputs)
+    return pyphi.Substrate.from_factors([table] * n_units, parents=parents)
+
+
+def test_the_average_over_the_other_units_is_part_of_the_estimate():
+    """For causes, IIT 4.0 averages over their previous states (Eq. 4)."""
+
+    def estimate(n_inputs, **kwargs):
+        substrate = _random_inputs(30, n_inputs)
+        return estimate_analysis(substrate, subset=(0, 1, 2), compute="sia", **kwargs)
+
+    few, many = estimate(3), estimate(8)
+    assert few.estimated_seconds < 0.1
+    assert many.estimated_seconds > 1
+    assert many.background_seconds == pytest.approx(many.estimated_seconds, rel=0.1)
+    # IIT 3.0 holds the other units in their current states.
+    assert estimate(8, formalism="IIT_3_0").background_seconds is None
+    assert estimate_analysis(_dense3()).background_seconds == 0
+
+
+def test_an_intractable_analysis_has_no_estimate(monkeypatch):
+    """The estimate raises the same error as the analysis."""
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 2**12)
+    substrate = _random_inputs(30, 6)
+    for function in (pyphi.analyze, estimate_analysis):
+        with pytest.raises(IntractableCauseInversionError, match="more than 4,096 num"):
+            function(substrate, (0,) * 30, subset=(0, 1, 2), compute="sia")
+        function(substrate, (0,) * 30, subset=(0, 1, 2), formalism="IIT_3_0")
 
 
 def test_estimates_grow_with_the_system_whatever_the_method():

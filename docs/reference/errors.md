@@ -81,8 +81,9 @@ states, catch `StateUnreachableError`. All of them are of that kind.
   `allow_greedy_composition=True`. See {doc}`../howto/tie-breaking`.
 
 `IntractableCauseInversionError`
-: Computing the causes would need too large an intermediate array. The network is
-  too densely connected for its size. See {doc}`../howto/large-systems`.
+: For the causes, PyPhi averages over the previous states of the units outside the
+  system. In this network, that would take too large a table, because it is too densely
+  connected for its size. See {ref}`many-inputs`.
 
 `IntractableMacroTransitionError`
 : The transition probabilities of a macro unit would need too large a table. Use a unit
