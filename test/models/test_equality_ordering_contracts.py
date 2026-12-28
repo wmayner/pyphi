@@ -29,6 +29,7 @@ from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.relations.oracle import make_distinctions
 
 STATE = (1, 0, 0)
 OTHER_STATE = (0, 0, 0)
@@ -271,6 +272,22 @@ def test_fold_and_induced_views_compare_across_relation_representations(other):
     assert hash(analytical.fold([seed])) == hash(concrete.fold([seed]))
     assert analytical.fold([seed]) != concrete.fold([another])
     assert analytical.induce([seed, another]) == concrete.induce([seed, another])
+
+
+def test_folds_with_relations_to_different_distinctions_are_unequal():
+    """Their relations are as many and as strong, but bind different mechanisms."""
+    a, b, c = (((unit,), 0.5, {0: 1}, {0: 1}) for unit in range(3))
+    one, two = (
+        CauseEffectStructure(None, members, AnalyticalRelations(members))
+        for members in map(make_distinctions, ([a, b], [a, c]))
+    )
+    listed = dataclasses.replace(two, relations=two.relations.materialize())
+    one, two, listed = (structure.fold([(0,)]) for structure in (one, two, listed))
+    assert one.relations.sum_phi() == listed.relations.sum_phi()
+    assert one.relations.num_relations() == listed.relations.num_relations() == 2
+    assert one != listed
+    assert listed != one
+    assert two == listed
 
 
 def test_a_view_is_never_equal_to_a_full_structure(other):

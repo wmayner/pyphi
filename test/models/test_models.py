@@ -1,5 +1,3 @@
-from collections import namedtuple
-
 import numpy as np
 import pytest
 
@@ -195,37 +193,6 @@ def test_sametype_decorator():
     assert Thing().do_it(object()) == NotImplemented
 
 
-nt_attributes = ["this", "that", "phi", "mechanism", "purview"]
-nt = namedtuple("nt", nt_attributes)
-a = nt(
-    this=("consciousness", "is phi"),
-    that=np.arange(3),
-    phi=0.5,
-    mechanism=(0, 1, 2),
-    purview=(2, 4),
-)
-
-
-def test_numpy_aware_eq_noniterable():
-    b = 1
-    assert not models.cmp.numpy_aware_eq(a, b)
-
-
-def test_numpy_aware_eq_nparray():
-    b = np.arange(3)
-    assert not models.cmp.numpy_aware_eq(a, b)
-
-
-def test_numpy_aware_eq_tuple_nparrays():
-    b = (np.arange(3), np.arange(3))
-    assert not models.cmp.numpy_aware_eq(a, b)
-
-
-def test_numpy_aware_eq_identical():
-    b = a
-    assert models.cmp.numpy_aware_eq(a, b)
-
-
 def test_equality_tolerance_constant_exists():
     """``EQUALITY_TOLERANCE`` is exposed at module level and equals 1e-13."""
     from pyphi.models.cmp import EQUALITY_TOLERANCE
@@ -233,95 +200,28 @@ def test_equality_tolerance_constant_exists():
     assert EQUALITY_TOLERANCE == 1e-13
 
 
-def test_numpy_aware_eq_float_within_tolerance():
-    """Float scalars differing by ~1e-15 (op-order noise) compare equal."""
-    assert models.cmp.numpy_aware_eq(1.0, 1.0 + 1e-15)
+def test_same_array_allows_for_rounding_errors():
+    assert models.cmp.same_array(np.ones(3), np.ones(3) + 1e-15)
+    assert not models.cmp.same_array(np.ones(3), np.ones(3) + 1e-12)
+    assert not models.cmp.same_array(np.zeros(3), np.ones(3))
 
 
-def test_numpy_aware_eq_float_outside_tolerance():
-    """Float scalars differing by a real-regression-scale amount compare unequal."""
-    assert not models.cmp.numpy_aware_eq(1.0, 1.001)
+def test_same_array_is_false_for_different_shapes():
+    """``np.allclose`` alone would broadcast, for example ``(1, 3)`` to ``(3,)``."""
+    assert not models.cmp.same_array(np.zeros(3), np.zeros(4))
+    assert not models.cmp.same_array(np.zeros((1, 3)), np.zeros(3))
+    assert not models.cmp.same_array(np.zeros((3, 1)), np.zeros((3, 3)))
+    assert not models.cmp.same_array(np.float64(0.0), np.zeros(3))
 
 
-def test_numpy_aware_eq_sets():
-    """Sets compare by set equality, not by zipping in iteration order.
-
-    Zipping is meaningless for an unordered collection: a set and a sequence
-    with the same elements are not equal (``{1, 2, 3} != [1, 2, 3]``), and two
-    equal sets must compare equal regardless of iteration order.
-    """
-    eq = models.cmp.numpy_aware_eq
-    assert eq({1, 2, 3}, {3, 2, 1})
-    assert eq(frozenset({1, 2}), {1, 2})
-    assert not eq({1, 2, 3}, {1, 2, 4})
-    # A set is not a sequence, even with the same elements.
-    assert not eq({1, 2, 3}, [1, 2, 3])
-    assert not eq({1, 2, 3}, (1, 2, 3))
+def test_same_array_is_false_for_nan():
+    assert not models.cmp.same_array(np.array([np.nan]), np.array([np.nan]))
 
 
-def test_numpy_aware_eq_mappings():
-    """Mappings compare by key set and values, not by zipping keys positionally.
-
-    Iterating a dict yields keys, so the positional-zip branch would compare
-    keys only and never look at values: two dicts with identical keys but
-    different values would compare equal, and two equal dicts with different
-    insertion order would compare unequal.
-    """
-    eq = models.cmp.numpy_aware_eq
-    # Same keys, different values: must be unequal.
-    assert not eq({"x": 1, "y": 2}, {"x": 1, "y": 3})
-    # Equal contents, different insertion order: must be equal.
-    assert eq({"x": 1, "y": 2}, {"y": 2, "x": 1})
-    # Values compared recursively (arrays and tolerant floats).
-    assert eq({"a": np.ones(3), "b": 1.0}, {"a": np.ones(3), "b": 1.0 + 1e-15})
-    assert not eq({"a": np.ones(3)}, {"a": np.zeros(3)})
-    # Different key sets, and mapping vs non-mapping, are unequal.
-    assert not eq({"x": 1}, {"y": 1})
-    assert not eq({"x": 1}, [("x", 1)])
-
-
-def test_numpy_aware_eq_array_within_tolerance():
-    """Arrays differing by ~1e-15 (op-order noise) compare equal."""
-    a_ = np.ones(3)
-    b_ = np.ones(3) + 1e-15
-    assert models.cmp.numpy_aware_eq(a_, b_)
-
-
-def test_numpy_aware_eq_array_outside_tolerance():
-    """Arrays differing by a real-regression-scale amount compare unequal."""
-    a_ = np.zeros(3)
-    b_ = np.ones(3)
-    assert not models.cmp.numpy_aware_eq(a_, b_)
-
-
-def test_numpy_aware_eq_array_shape_mismatch_returns_false():
-    """Shape mismatch on arrays must return False, not raise."""
-    a_ = np.zeros(3)
-    b_ = np.zeros(4)
-    assert not models.cmp.numpy_aware_eq(a_, b_)
-
-
-def test_numpy_aware_eq_broadcastable_shape_mismatch_returns_false():
-    """Broadcastable but unequal shapes must also compare unequal.
-
-    ``np.allclose`` broadcasts, so without an explicit shape check a
-    ``(1, 3)`` array compares equal to a ``(3,)`` array.
-    """
-    assert not models.cmp.numpy_aware_eq(np.zeros((1, 3)), np.zeros(3))
-    assert not models.cmp.numpy_aware_eq(np.zeros((3, 1)), np.zeros((3, 3)))
-    assert not models.cmp.numpy_aware_eq(np.float64(0.0), np.zeros(3))
-
-
-def test_numpy_aware_eq_nan_scalar_not_equal():
-    """NaN ≠ NaN preserved (math.isclose default behavior)."""
-    assert not models.cmp.numpy_aware_eq(float("nan"), float("nan"))
-
-
-def test_numpy_aware_eq_nan_array_not_equal():
-    """NaN array ≠ NaN array preserved (np.allclose equal_nan=False default)."""
-    a_ = np.array([np.nan])
-    b_ = np.array([np.nan])
-    assert not models.cmp.numpy_aware_eq(a_, b_)
+def test_same_array_with_a_missing_array():
+    assert models.cmp.same_array(None, None)
+    assert not models.cmp.same_array(None, np.zeros(3))
+    assert not models.cmp.same_array(np.zeros(3), None)
 
 
 # Test Cut
@@ -1274,18 +1174,6 @@ def test_analyses_that_tie_become_causes_with_the_same_purview_ties():
         assert tie.num_purview_ties == 1
         assert tie.purview_margin == 0.0
     assert cause.state_ties[1].state_ties is cause.state_ties
-
-
-def test_numpy_aware_eq_bytes_nan_and_containers():
-    from pyphi.models import cmp
-
-    assert cmp.numpy_aware_eq(b"ab", [97, 98]) is False
-    assert cmp.numpy_aware_eq(bytearray(b"ab"), [97, 98]) is False
-    assert cmp.numpy_aware_eq(b"ab", b"ab") is True
-    assert cmp.numpy_aware_eq(float("nan"), float("nan")) is False
-    assert cmp.numpy_aware_eq({"a": 1.0, "b": (1, 2.0)}, {"a": 1.0, "b": [1, 2.0]})
-    assert not cmp.numpy_aware_eq({"a": 1.0}, {"a": 1.0, "b": 2.0})
-    assert cmp.numpy_aware_eq(1.0, 1) is True
 
 
 def test_state_specification_to_pandas_uses_node_labels():

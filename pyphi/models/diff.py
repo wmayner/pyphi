@@ -421,7 +421,7 @@ def _purview_changes(a: Any, b: Any) -> tuple[Change, ...]:
     if a.repertoire is None or b.repertoire is None:
         # Not computed, because φ was known to be 0 without it.
         return ()
-    if cmp.numpy_aware_eq(a.repertoire, b.repertoire):
+    if cmp.same_array(a.repertoire, b.repertoire):
         return ()
     return (Change("repertoire_changed", key, tone=tone),)
 

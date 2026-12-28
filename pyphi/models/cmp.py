@@ -30,16 +30,14 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import math
 from collections.abc import Callable
-from collections.abc import Iterable
-from collections.abc import Mapping
 from operator import attrgetter
 from typing import Any
 from typing import ClassVar
 from typing import TypeVar
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from pyphi import numerics
 
@@ -198,86 +196,29 @@ that depends on the order of floating-point operations. It is separate from
 """
 
 
-_EXACT_SCALAR_TYPES = frozenset((int, bool, str, bytes, bytearray, type(None)))
-
-
-def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
-    """Return whether two objects are equal, with a tolerance for floats.
+def same_array(a: ArrayLike | None, b: ArrayLike | None) -> bool:
+    """Return whether two arrays are equal up to rounding error, or both missing.
 
     Parameters
     ----------
-    a : Any
-        The first object. It can be an array, or contain arrays, floats and other
-        containers.
-    b : Any
-        The second object.
+    a, b : ArrayLike or None
+        An array to compare. Arrays of different shapes are not equal, and neither are
+        those that contain NaN.
 
     Returns
     -------
     bool
-        True if both have the same structure and equal values. Floats and arrays
-        are compared within :data:`EQUALITY_TOLERANCE`, sets without a tolerance,
-        and anything else with ``==``. Arrays of different shapes are not equal.
+        True if they have the same shape, and all their values are the same within
+        :data:`EQUALITY_TOLERANCE`.
     """
-    ta = type(a)
-    tb = type(b)
-    if ta is float and tb is float:
-        return math.isclose(a, b, rel_tol=EQUALITY_TOLERANCE, abs_tol=EQUALITY_TOLERANCE)
-    if ta is tb and ta in _EXACT_SCALAR_TYPES:
-        return a == b
-    if ta is dict and tb is dict:
-        if len(a) != len(b) or a.keys() != b.keys():
-            return False
-        return all(numpy_aware_eq(value, b[key]) for key, value in a.items())
-    if (ta is tuple or ta is list) and (tb is tuple or tb is list):
-        if len(a) != len(b):
-            return False
-        return all(numpy_aware_eq(x, y) for x, y in zip(a, b, strict=False))
-    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
-        try:
-            if np.shape(a) != np.shape(b):
-                return False
-            # ``allclose`` is slow, and most arrays that are compared are identical.
-            return np.array_equal(a, b) or np.allclose(
-                a, b, rtol=EQUALITY_TOLERANCE, atol=EQUALITY_TOLERANCE
-            )
-        except (ValueError, TypeError):
-            return False
-    # Sets are unordered, so a positional ``zip`` is meaningless; compare by set
-    # equality (which delegates element comparison to the elements' own ``__eq__``).
-    if isinstance(a, (set, frozenset)) or isinstance(b, (set, frozenset)):
-        return a == b
-    # Mappings iterate over keys, so the positional ``zip`` below would compare
-    # keys only and ignore values entirely; compare keys by set equality and
-    # values recursively.
-    if isinstance(a, Mapping) or isinstance(b, Mapping):
-        if not (isinstance(a, Mapping) and isinstance(b, Mapping)):
-            return False
-        if len(a) != len(b) or a.keys() != b.keys():
-            return False
-        return all(numpy_aware_eq(value, b[key]) for key, value in a.items())
-    if (
-        (isinstance(a, Iterable) and isinstance(b, Iterable))
-        and not isinstance(a, (str, bytes, bytearray))
-        and not isinstance(b, (str, bytes, bytearray))
-    ):
-        # Operands here are sized collections; an unsized iterable raises.
-        if len(a) != len(b):  # pyright: ignore[reportArgumentType]
-            return False
-        return all(numpy_aware_eq(x, y) for x, y in zip(a, b, strict=False))
-    if isinstance(a, (float, np.floating)) or isinstance(b, (float, np.floating)):
-        a_any: Any = a
-        b_any: Any = b
-        try:
-            return math.isclose(
-                float(a_any),
-                float(b_any),
-                rel_tol=EQUALITY_TOLERANCE,
-                abs_tol=EQUALITY_TOLERANCE,
-            )
-        except (TypeError, ValueError):
-            return False
-    return a == b
+    if a is None or b is None:
+        return a is b
+    if np.shape(a) != np.shape(b):
+        return False
+    # ``allclose`` is slow, and most arrays that are compared are identical.
+    return np.array_equal(a, b) or np.allclose(
+        a, b, rtol=EQUALITY_TOLERANCE, atol=EQUALITY_TOLERANCE
+    )
 
 
 @functools.cache
@@ -320,7 +261,7 @@ class EqualByFields:
             return False
         for name in within_tolerance:
             a, b = getattr(self, name), getattr(other, name)
-            same = numerics.same if isinstance(a, float) else numpy_aware_eq
+            same = numerics.same if isinstance(a, float) else same_array
             if not same(a, b):
                 return False
         return True
