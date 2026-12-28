@@ -162,7 +162,10 @@ Check these in order:
 4. **Units outside the system.** Marshall et al. (2023) treat them differently
    ({doc}`/reference/papers`).
 5. **Ties.** For four structures in the 2023 paper, PyPhi chooses other tied states or
-   purviews than the authors did ({ref}`published-values`).
+   purviews than the authors did ({ref}`published-values`). In IIT 3.0, Φ can depend on the
+   order of the units. If purviews of the same size tie for the cause or effect of a mechanism,
+   PyPhi takes the first one in this order, and Φ depends on the purviews of the concepts.
+   `distinction.cause.purview_ties` lists the purviews that tie.
 
 Compare numbers with `pyphi.numerics.eq(a, b)`, which allows for rounding errors. The values of
 PyPhi 1.x for IIT 3.0 agree to about five decimal places, unless

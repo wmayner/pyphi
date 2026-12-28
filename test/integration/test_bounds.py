@@ -408,6 +408,47 @@ class TestByOrder:
                 else:
                     assert bound.value == by_order
 
+    @pytest.mark.parametrize("inputs", [1, 2, 3, 4])
+    def test_the_inequality_for_one_output(self, inputs):
+        """For every Boolean function, the sum of max(0, t) over its inputs is at most 1."""
+        signs = np.array(list(itertools.product((-1, 1), repeat=inputs)))
+        rows = len(signs)
+        # Every output that is not constant, as the states in which it is ON.
+        on = (np.arange(1, 2**rows - 1)[:, None] >> np.arange(rows)) & 1
+        q = on.mean(axis=1, keepdims=True)
+        p = q + on @ signs / rows
+        with np.errstate(divide="ignore"):
+            terms = [
+                np.log2(after / before) + np.log(after)
+                for before, after in ((q, p), (1 - q, 1 - p))
+            ]
+        total = np.maximum(0, np.maximum(*terms)).sum(axis=1)
+        assert total.max() == 1
+        # An output that copies or negates one input.
+        assert np.count_nonzero(total == 1) == 2 * inputs
+
+    def test_the_estimate_for_two_or_more_inputs(self):
+        """The inequality for any number of inputs, as in the derivation of JOINT."""
+        c = 1 + math.log(2)
+        rest = np.linspace(1e-5, 0.5, 5000)
+        u = 1 - rest
+        g = np.maximum(0, c * np.log2(2 * rest) + np.log2(u / rest))
+
+        def estimate(d, mean):
+            return d * (c * np.log2(u + mean) - np.log2(u) + g)
+
+        for d in range(2, 17):
+            # h is 1 for the largest values of the sum of d signs.
+            left, moment = rest, 0
+            for minus in range(d + 1):
+                part = np.minimum(math.comb(d, minus) / 2**d, left)
+                left, moment = left - part, moment + part * (d - 2 * minus)
+            assert estimate(d, moment / d).max() < 0.9
+        for d in (17, 100, 10_000, 1_000_000):
+            values = estimate(d, np.sqrt(rest / (2 * d)))
+            assert values[u >= 0.75].max() < 0.96
+            assert values[u < 0.75].max() < 0
+
     def test_joint_large_distinction_sum(self, monkeypatch):
         def unexpected_relations(*args, **kwargs):
             pytest.fail("The relation count at 77 units is too large to construct")
