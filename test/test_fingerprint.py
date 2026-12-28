@@ -42,6 +42,21 @@ def test_system_fingerprint_ignores_labels_but_tracks_state_and_cut():
     assert s1._fingerprint != s_cut._fingerprint
 
 
+def test_system_fingerprint_tracks_the_background():
+    def fingerprint(**background):
+        return System(
+            examples.basic_substrate(), (1, 0, 0), subset=(0, 1), **background
+        ).fingerprint
+
+    prints = [
+        fingerprint(),
+        fingerprint(external_indices=()),
+        fingerprint(background_state=(1, 0, 1)),
+        fingerprint(background_conditioning="CONDITION_CURRENT_STATE"),
+    ]
+    assert len(set(prints)) == len(prints)
+
+
 def test_equivalent_systems_share_fingerprint_and_phi():
     s1 = examples.basic_system()
     s2 = examples.basic_system()  # re-constructed, distinct object

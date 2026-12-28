@@ -30,6 +30,7 @@ def test_serial_is_one_minus_product_of_complements():
 def test_first_necessary_boosts_only_above_half():
     # Primary <= 0.5: returned unchanged.
     assert C.first_necessary([0.3, 0.9]) == 0.3
+    assert C.first_necessary([0.5, 1.0]) == 0.5
     # Primary > 0.5: boosted toward 1, more the more active the others are.
     boosts = [C.first_necessary([0.8, other]) for other in (0.0, 0.5, 1.0)]
     assert 0.8 < boosts[0] < boosts[1] < boosts[2] <= 1.0

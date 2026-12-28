@@ -91,5 +91,27 @@ second and third row of the state-by-state matrix show it:
 convert.state_by_unit2state_by_state(state_by_unit)
 ```
 
+**Allow for rounding.** A matrix is also rejected if its entries were rounded, for example for
+a table in a paper, because they are then no longer exactly the products of the units' own
+probabilities. The error says how large the differences are. If they are small, lower
+`precision` accordingly:
+
+```{code-cell} python
+import numpy as np
+
+p_on = np.random.default_rng(0).uniform(0.1, 0.9, (8, 3))
+rounded = convert.state_by_unit2state_by_state(p_on).round(6)
+rounded /= rounded.sum(axis=1, keepdims=True)
+
+with pyphi.config.override(precision=4):
+    substrate = pyphi.Substrate(rounded)
+    sia = substrate.sia((1, 0, 0))
+```
+
+PyPhi then disregards influences between units that are smaller than this difference.
+`precision` also decides when two values of $\varphi$ count as equal, so keep it for the
+analysis: $\varphi$ can't be known more exactly than the probabilities. If only three or four
+decimals are left, use the state-by-unit form, as above.
+
 Deterministic networks are always conditionally independent, so this never comes up for
 them.

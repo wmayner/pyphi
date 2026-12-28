@@ -149,6 +149,13 @@ _SATURATING_CALLS = {
 }
 
 
+@pytest.mark.parametrize("n_on", range(5))
+def test_majority_needs_more_than_half_of_the_inputs(n_on):
+    state = (1,) * n_on + (0,) * (4 - n_on)
+    p = M.majority(0, np.ones((4, 4)), state, floor=0.1, ceiling=0.9)
+    assert p == (0.9 if n_on > 2 else 0.1)
+
+
 @pytest.mark.parametrize("name", list(_SATURATING_CALLS))
 @pytest.mark.parametrize("determinism", [710.0, 1000.0, 1e6])
 def test_logistic_mechanisms_saturate_without_overflow(name, determinism):

@@ -12,8 +12,9 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
 : In a state-by-state matrix, the next states of two units are correlated even
   when the current state is known. That usually means a common cause is missing
   from the model. Add the missing unit, or build the matrix from each unit's own
-  input–output function. {doc}`../theory/conditional-independence` explains the
-  requirement.
+  input–output function. The entries can also be rounded too much.
+  {doc}`../theory/conditional-independence` explains the requirement and what to do
+  in each case.
 
 `InvalidTPM`
 : An entry is not a probability, or a row of a state-by-state matrix doesn't sum

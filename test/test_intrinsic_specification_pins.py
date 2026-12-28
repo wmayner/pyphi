@@ -66,6 +66,21 @@ def test_tolerance_tied_winner_precedes_raw_argmax():
     assert spec.runner_up_intrinsic_specification == 1.0
 
 
+def test_the_runner_up_is_the_first_of_two_equal_states():
+    """The winner is between them in the order of the states."""
+    dist = np.zeros((2, 2))
+    dist[1, 0] = 1.0
+    spec = ra.intrinsic_specification(
+        _system(),
+        Direction.EFFECT,
+        (0,),
+        (0, 1),
+        specification_measure=_crafted_measure(dist),  # pyright: ignore[reportArgumentType]
+    )
+    assert spec.state == (1, 0)
+    assert spec.runner_up_state == (0, 0)
+
+
 def test_exact_ties_keep_enumeration_order():
     dist = np.empty((2, 2))
     dist[0, 0] = 0.5

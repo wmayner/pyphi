@@ -1,0 +1,1 @@
+A state-by-state matrix whose entries were rounded is refused, because its units then seem to depend on each other. The error now says how large the differences are and which `precision` allows for them.
