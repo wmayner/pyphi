@@ -23,7 +23,9 @@ Compute a result again if one of these applies to it.
   partition that makes no difference always wins over one with a small effect. But a computer
   stores most decimal numbers, such as 0.3, with a small error, so a system or a mechanism
   that is reducible on paper can have a φ of about 10⁻¹⁷ ({doc}`/theory/ties`). Don't take
-  such a system for a complex, or such a mechanism for a distinction.
+  such a system for a complex, or such a mechanism for a distinction. One case follows the
+  old rule: in the 2026 version, $\varphi_s$ is 0 if the cause or effect state of the system
+  is certain, or uncertain by less than about 10⁻¹³.
 - **$\varphi_s = 0$ because the specified states tie.** If the states that a system could
   specify tie and are mirror images of each other, $\varphi_s$ is the value that they have in
   common. The release candidates didn't always recognize this. They missed it if the mirror
