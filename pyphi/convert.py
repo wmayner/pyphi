@@ -24,7 +24,6 @@ first is not necessary. See :ref:`tpm-conventions` for more on these forms and
 for units with more than two states.
 """
 
-import logging
 from functools import lru_cache
 from math import log2
 
@@ -34,9 +33,6 @@ from .cache.policy import _FunctoolsCacheAdapter
 from .cache.registry import register as _register_cache
 from .numerics import relatively_close
 from .utils import assume_integer
-
-# Create a logger for this module.
-log = logging.getLogger(__name__)
 
 
 def reverse_bits(i, n):
@@ -97,38 +93,6 @@ def be2le(i, n):
 
 
 le2be = be2le
-
-
-def units2indices(nodes):
-    """Return the indices of some units, as a tuple.
-
-    Parameters
-    ----------
-    nodes : iterable of Unit or UnitState
-        The units, such as those of :attr:`System.units <pyphi.system.System.units>`.
-        ``None`` or an empty collection gives an empty tuple.
-
-    Returns
-    -------
-    tuple of int
-    """
-    return tuple(n.index for n in nodes) if nodes else ()
-
-
-def units2state(nodes):
-    """Return the states of some units, as a tuple.
-
-    Parameters
-    ----------
-    nodes : iterable of UnitState
-        The units, such as those of :attr:`System.units <pyphi.system.System.units>`.
-        ``None`` or an empty collection gives an empty tuple.
-
-    Returns
-    -------
-    tuple of int
-    """
-    return tuple(n.state for n in nodes) if nodes else ()
 
 
 def state2be_index(state):

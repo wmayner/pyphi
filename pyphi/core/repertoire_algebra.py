@@ -2189,39 +2189,6 @@ def _unconstrained_forward_effect_split_elim(
     return _freeze(out.reshape(shape))
 
 
-def contract_factor_mean(
-    factors: Sequence[tuple[Any, tuple[Any, ...]]],
-    sizes: dict[Any, int],
-    *,
-    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
-) -> float | None:
-    """Return the average of a product of factors over all of its variables.
-
-    Parameters
-    ----------
-    factors : sequence of tuple
-        The factors, each an array and its ``("m", i)`` variables.
-    sizes : dict
-        The number of states of each variable.
-    max_entries : int, optional
-        The largest number of entries in an intermediate table.
-
-    Returns
-    -------
-    float or None
-        The average, or ``None`` if it needs a larger table.
-    """
-    order = _elimination_order(
-        [variables for _, variables in factors], sizes, max_entries
-    )
-    if order is None:
-        return None
-    current = list(factors)
-    for variable in order:
-        current = _sum_out(current, variable, sizes)
-    return math.prod(float(np.asarray(arr).item()) for arr, _ in current)
-
-
 def _align_log_factors(
     touched: Sequence[tuple[Any, tuple[Any, ...]]],
     sizes: dict[Any, int],
@@ -2401,40 +2368,6 @@ def contract_log_posteriors(
             return -math.inf, -math.inf, assignment, -math.inf
         components.append(math.log(m.item()) + e.item() * ln2)
     return first - log_free, second - log_free, assignment, math.fsum(components)
-
-
-def contract_log_max_top2(
-    log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
-    sizes: dict[Any, int],
-    *,
-    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
-) -> tuple[float, float, dict[Any, int]] | None:
-    """Return the two largest values of a product of factors, and where the first is.
-
-    Parameters
-    ----------
-    log_factors : sequence of tuple
-        The factors, each an array of natural logarithms and its ``("m", i)``
-        variables. A probability of 0 is ``-inf``.
-    sizes : dict
-        The number of states of each variable, including those that no factor
-        depends on.
-    max_entries : int, optional
-        The largest number of entries in an intermediate table.
-
-    Returns
-    -------
-    tuple or None
-        ``(largest, second, state)``. The first two are logarithms, equal if two
-        states tie, and ``state`` gives the state of every variable. ``None`` if a
-        larger table is needed.
-    """
-    order = _elimination_order(
-        [variables for _, variables in log_factors], sizes, max_entries
-    )
-    if order is None:
-        return None
-    return _log_max_top2_in_order(log_factors, sizes, order)
 
 
 def _log_max_top2_in_order(

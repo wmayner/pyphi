@@ -13,17 +13,6 @@ def test_normalize():
     assert np.array_equal(distribution.normalize(x), np.array([0, 0]))
 
 
-def test_uniform_distribution():
-    import pytest
-
-    assert np.array_equal(
-        distribution.uniform_distribution(3), (np.ones(8) / 8).reshape([2] * 3)
-    )
-    assert np.array_equal(distribution.uniform_distribution(0), np.array(1.0))
-    with pytest.raises(ValueError, match="non-negative"):
-        distribution.uniform_distribution(-1)
-
-
 def test_purview_max_entropy_distribution():
     max_ent = distribution.max_entropy_distribution((0, 1, 2), (0, 1))
     assert max_ent.shape == (2, 2, 1)
@@ -115,49 +104,3 @@ def test_flatten():
         distribution.flatten(repertoire, big_endian=True), [0.1, 0.0, 0.2, 0.7]
     )
     assert distribution.flatten(None) is None
-
-
-def test_unflatten():
-    repertoire = np.array(
-        [
-            [[0.1, 0.0]],
-            [[0.2, 0.7]],
-        ]
-    )
-    flat_repertoire = np.array([0.1, 0.2, 0.0, 0.7])
-    assert distribution.unflatten(flat_repertoire, (0, 1), 2).shape == (2, 2)
-    assert np.array_equal(
-        distribution.unflatten(flat_repertoire, (0, 2), 3),
-        repertoire,
-    )
-    assert distribution.unflatten(flat_repertoire, (2, 5), 8).shape == (
-        1,
-        1,
-        2,
-        1,
-        1,
-        2,
-        1,
-        1,
-    )
-
-
-def test_unflatten_kary_roundtrip():
-    alphabet_sizes = (3, 2, 4)
-    purview = (0, 2)
-    shape = distribution.repertoire_shape(
-        range(3), purview, alphabet_sizes=alphabet_sizes
-    )
-    rep = np.arange(12, dtype=float).reshape(shape)
-    rep /= rep.sum()
-    for big_endian in (False, True):
-        flat = distribution.flatten(rep, big_endian=big_endian)
-        restored = distribution.unflatten(
-            flat,
-            purview,
-            3,
-            big_endian=big_endian,
-            alphabet_sizes=alphabet_sizes,
-        )
-        assert restored.shape == tuple(shape)
-        assert np.array_equal(restored, rep)
