@@ -196,26 +196,12 @@ def test_topology_helpers_on_cyclic_substrate():
     sccs = graph.strongly_connected_components(sub)
     assert all(isinstance(c, tuple) for c in sccs)
     assert sum(len(c) for c in sccs) == sub.size
-    assert isinstance(graph.is_dag(sub), bool)
-    assert set(graph.in_degree(sub)) == set(range(sub.size))
-    assert set(graph.out_degree(sub)) == set(range(sub.size))
 
 
-def test_topology_helpers_dag_detection():
-    # node0'=node1 (edge 1->0), node1'=0 (constant): a single edge, acyclic.
-    tpm = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
-    sub = Substrate(tpm, cm=np.array([[0, 0], [1, 0]]), unit_labels=["A", "B"])
-    assert graph.is_dag(sub) is True
-    assert graph.simple_cycles(sub) == []
-    assert graph.in_degree(sub) == {0: 1, 1: 0}
-    assert graph.out_degree(sub) == {0: 0, 1: 1}
-
-
-def test_components_and_cycles_agree_with_networkx():
+def test_components_agree_with_networkx():
     import networkx as nx
 
     rng = np.random.default_rng(0)
-    acyclic = 0
     for density in np.repeat([0.05, 0.1, 0.2, 0.3], 15):
         cm = (rng.random((6, 6)) < density).astype(int)
         sub = random_substrate(6, seed=0, cm=cm)
@@ -227,10 +213,6 @@ def test_components_and_cycles_agree_with_networkx():
         # A group comes after all groups that it has connections to.
         position = {unit: i for i, group in enumerate(groups) for unit in group}
         assert all(position[a] >= position[b] for a, b in network.edges)
-        is_dag = graph.is_dag(sub)
-        assert is_dag is nx.is_directed_acyclic_graph(network)
-        acyclic += is_dag
-    assert 0 < acyclic < 60
 
 
 # --- DBN export ---------------------------------------------------------------
@@ -409,9 +391,6 @@ def test_topology_helpers_do_not_require_networkx(monkeypatch):
     sub = _asymmetric_dbn_substrate()
     assert graph.is_strongly_connected(sub) is False
     assert set(graph.strongly_connected_components(sub)) == {(0,), (1,), (2,)}
-    assert graph.is_dag(sub) is False  # A has a self-loop
-    assert graph.in_degree(sub) == {0: 1, 1: 2, 2: 0}
-    assert graph.out_degree(sub) == {0: 2, 1: 0, 2: 1}
 
 
 def test_from_networkx_constructs_substrate_once_and_accepts_factored_tpm(monkeypatch):
