@@ -160,14 +160,16 @@ def log2_ratio(numerator: int, denominator: int) -> float:
 def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float:
     """Return φ if a partition divides the probability by a ratio of integers.
 
-    It is zero only if the probability stays the same, even if φ is too small for a
-    float.
+    It is zero only if the probability stays the same. If φ is closer to zero than the
+    smallest normal float, it is replaced by that float with the same sign, so that
+    dividing it by a number of connections doesn't make it zero.
     """
-    change = numerator - denominator
-    if not change:
+    if numerator == denominator:
         return 0.0
     phi = selectivity * log2_ratio(numerator, denominator)
-    return phi or (math.ulp(0.0) if change > 0 else -math.ulp(0.0))
+    if numerator > denominator:
+        return max(phi, numerics.SMALLEST_NORMAL)
+    return min(phi, -numerics.SMALLEST_NORMAL)
 
 
 def exact_phi(

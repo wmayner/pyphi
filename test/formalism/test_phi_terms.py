@@ -144,14 +144,13 @@ def test_probabilities_near_the_smallest_float(exponent):
 @pytest.mark.parametrize("b", [0, 1])
 @pytest.mark.parametrize("purview", [(0,), (0, 2)])
 def test_a_difference_too_small_for_a_float(b, purview):
-    """φ is then the smallest float with the right sign, but not zero.
+    """φ is then the smallest normal float with the right sign, but not zero.
 
     A and C are ON if C was OFF. If it was ON, their probability of being ON is zero or
     the smallest float, and B decides which.
     """
-    least = 2.0**-1074
     tpm = np.full((8, 3), 0.5)
-    tpm[:, [0, 2]] = [[1.0]] * 4 + [[0.0], [0.0], [least], [least]]
+    tpm[:, [0, 2]] = [[1.0]] * 4 + [[0.0], [0.0], [2.0**-1074], [2.0**-1074]]
     severed = {(1, unit) for unit in purview}
     with config.override(**settings("iit4_2026", True)):
         system = System(Substrate(tpm), (0, b, 0))
@@ -160,9 +159,10 @@ def test_a_difference_too_small_for_a_float(b, purview):
             system, Direction.EFFECT, (1,), purview, state, 0.5, severed
         )
         found = system.find_mip(Direction.EFFECT, (1,), purview)
-    assert phi == (least if b else -least)
+    assert phi == (1 if b else -1) * np.finfo(float).tiny
     if b:
-        assert found.signed_phi == least
+        assert found.signed_phi == phi
+        assert found.signed_normalized_phi == phi / len(purview)
 
 
 def test_impossible_state():
