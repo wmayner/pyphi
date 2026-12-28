@@ -477,7 +477,7 @@ class TestByOrder:
         [
             {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
             {"distinction_phi_normalization": "NONE"},
-            {"mip_tie_resolution": ("NEGATIVE_PHI",)},
+            {"mip_tie_resolution": ("PHI",)},
         ],
     )
     @pytest.mark.parametrize("profile", ["BY_ORDER", "JOINT"])
@@ -1649,9 +1649,11 @@ class TestSystemEffectPerturbationUpperBound:
             assert ub.certified
             assert float(system.sia().phi) <= float(ub)
             # Prefactor is 1 under raw-phi minimization, 3 under normalized-phi.
-            with config.override(sia_tie_resolution="NORMALIZED_PHI"):
-                ub_norm = bounds.system_effect_perturbation_upper_bound(system)
-            assert float(ub_norm) == pytest.approx(3.0 * float(ub), rel=1e-15)
+            for rule in ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"):
+                with config.override(sia_tie_resolution=rule):
+                    ub_norm = bounds.system_effect_perturbation_upper_bound(system)
+                    assert float(system.sia().phi) <= float(ub_norm)
+                assert float(ub_norm) == pytest.approx(3.0 * float(ub), rel=1e-15)
 
     def test_singleton_respects_selfloop_option(self):
         tpm = np.array([[0.2], [0.8]])
@@ -1723,11 +1725,6 @@ class TestSystemEffectPerturbationUpperBound:
 
     def test_invalid_configurations_and_systems_rejected(self):
         system = examples.basic_system()
-        with (
-            config.override(**presets.iit4_2023, sia_tie_resolution="NEGATIVE_PHI"),
-            pytest.raises(ValueError, match="NORMALIZED_PHI or PHI"),
-        ):
-            bounds.system_effect_perturbation_upper_bound(system)
         with (
             config.override(
                 **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"

@@ -126,6 +126,10 @@ class PhiObjectTieResolutionRegistry(Registry):
       ``"NEGATIVE_PURVIEW_SIZE"``: the same with the sign reversed, which reverses
       the preference.
 
+    The first one for partitions has to be ``"NORMALIZED_PHI"``,
+    ``"SIGNED_NORMALIZED_PHI"`` or ``"PHI"``, because φ is that over the partition with
+    the smallest value.
+
     To add a strategy, register a function of one candidate that returns the value
     to compare, and put its name in the option after the one that makes the main
     choice.

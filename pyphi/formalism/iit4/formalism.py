@@ -44,6 +44,7 @@ from . import _large_systems
 from . import _mechanism_mip
 from . import ces as _ces
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
+from ._minimum import PARTITION_RULES
 from ._phi_terms import exact_phi
 
 # The measures that give φ of a mechanism over a purview under IIT 4.0.
@@ -284,7 +285,8 @@ class _IIT4Formalism:
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset({"SUM_SMALL_PHI"})
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None] = None
     compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None] = None
-    compatible_sia_tie_strategies: ClassVar[frozenset[str] | None] = None
+    # The partitions of a system have no purview.
+    compatible_sia_tie_strategies: ClassVar[frozenset[str] | None] = PARTITION_RULES
     # INTRINSIC_SPECIFICATION is GID registered under its specification-role
     # name; all three drive a well-defined specified-state search.
     compatible_specification_measures: ClassVar[frozenset[str] | None] = frozenset(

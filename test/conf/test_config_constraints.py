@@ -15,6 +15,7 @@ import pytest
 import pyphi
 from pyphi import System
 from pyphi import examples
+from pyphi import resolve_ties
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.registered import REGISTRIES
@@ -26,6 +27,7 @@ from pyphi.exceptions import UnregisteredValueError
 from pyphi.formalism import iit3
 
 _GID = "GENERALIZED_INTRINSIC_DIFFERENCE"
+_FIRST_RULES = {"NORMALIZED_PHI", "PHI", "SIGNED_NORMALIZED_PHI"}
 
 # What each version accepts. An option that is not listed can have any value.
 ACCEPTED = {
@@ -39,6 +41,7 @@ ACCEPTED = {
             "DIRECTED_BIPARTITION",
             "DIRECTED_BIPARTITION_CUT_ONE",
         },
+        "mip_tie_resolution": _FIRST_RULES,
         "sia_tie_resolution": {"NEGATIVE_PHI", "PARTITION_LEX", "PHI"},
         "background_conditioning": {"CONDITION_CURRENT_STATE"},
         "mip_search": {"EXACT"},
@@ -50,6 +53,8 @@ ACCEPTED = {
             *(_GID, "INTRINSIC_INFORMATION", "INTRINSIC_SPECIFICATION"),
         },
         "ces_measure": {"SUM_SMALL_PHI"},
+        "mip_tie_resolution": _FIRST_RULES,
+        "sia_tie_resolution": _FIRST_RULES,
     },
     "iit4_2026": {
         "mechanism_phi_measure": {_GID},
@@ -58,6 +63,8 @@ ACCEPTED = {
             *(_GID, "INTRINSIC_INFORMATION", "INTRINSIC_SPECIFICATION"),
         },
         "ces_measure": {"SUM_SMALL_PHI"},
+        "mip_tie_resolution": _FIRST_RULES,
+        "sia_tie_resolution": _FIRST_RULES,
     },
 }
 
@@ -91,6 +98,40 @@ def test_each_version_accepts_only_its_own_values(preset, option):
             for part in (f"formalism.iit.{option}={value!r}", repr(version)):
                 assert part in message
             assert config.snapshot() == before
+
+
+@pytest.fixture
+def own_rule():
+    """Register a rule for ties, as a user can."""
+    strategies = resolve_ties.phi_object_tie_resolution_strategies
+    strategies.register("OWN")(lambda analysis: analysis.partition.num_connections_cut())
+    yield "OWN"
+    del strategies.store["OWN"]
+
+
+@pytest.mark.parametrize("preset", sorted(ACCEPTED))
+@pytest.mark.parametrize("option", ["mip_tie_resolution", "sia_tie_resolution"])
+def test_a_rule_of_a_user_decides_between_partitions_that_tie(preset, option, own_rule):
+    """It can't choose the minimum partition, whose φ is the smallest."""
+    with config.override(**getattr(presets, preset)):
+        config[f"iit.{option}"] = ["PHI", own_rule]
+        if (preset, option) == ("iit3", "sia_tie_resolution"):
+            # Here the size of Φ is compared first in any case.
+            config[f"iit.{option}"] = own_rule
+            return
+        for rules in (own_rule, [own_rule, "PHI"]):
+            with pytest.raises(ConfigurationError, match="first rule has to be one of"):
+                config[f"iit.{option}"] = rules
+
+
+@pytest.mark.parametrize("preset", sorted(ACCEPTED))
+@pytest.mark.parametrize("rule", ["PURVIEW_SIZE", "NEGATIVE_PURVIEW_SIZE"])
+def test_the_partitions_of_a_system_have_no_purview(preset, rule):
+    with (
+        config.override(**getattr(presets, preset)),
+        pytest.raises(ConfigurationError, match=f"{rule}.* is not compatible"),
+    ):
+        config["iit.sia_tie_resolution"] = ["PHI", rule]
 
 
 def test_the_message_says_what_a_version_accepts():

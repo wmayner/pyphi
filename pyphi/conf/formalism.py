@@ -216,7 +216,9 @@ class IITConfig:
     smallest value. The default, ``("NORMALIZED_PHI", "NEGATIVE_PHI")``, keeps
     those with the smallest normalized φ, and among them those with the largest
     φ. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. The names are
-    those of ``state_tie_resolution``. See
+    those of ``state_tie_resolution``, but φ is that over the partition with the
+    smallest value, so the first has to be ``"NORMALIZED_PHI"``,
+    ``"SIGNED_NORMALIZED_PHI"`` or ``"PHI"``. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
     purview_tie_resolution: str | Sequence[str] = "PHI"
     """How the purview of a mechanism's cause or effect is chosen. The value is a
@@ -246,7 +248,9 @@ class IITConfig:
     probabilities can explain, whatever ``precision`` is, and a φ of exactly 0
     never equals a positive one. The ``iit3`` preset uses
     ``("PHI", "PARTITION_LEX")``. The names are those of
-    ``state_tie_resolution``. See :doc:`the guide to ties </howto/tie-breaking>`."""
+    ``state_tie_resolution``, without the two for the size of a purview. Under
+    IIT 4.0, the first has to be one of those for ``mip_tie_resolution``. See
+    :doc:`the guide to ties </howto/tie-breaking>`."""
 
     __repr__ = yaml_repr
 

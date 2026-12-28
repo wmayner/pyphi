@@ -121,8 +121,9 @@ class Criterion:
     Attributes
     ----------
     rules : tuple of Rule
-        The first makes the main choice. Each of the others decides between the
-        partitions that tie under the rules before it.
+        The first makes the main choice, and prefers small values of some kind of φ.
+        Each of the others decides between the partitions that tie under the rules
+        before it.
     tied : Callable
         A function of an array of values of φ and the least one, which returns the
         values that tie with it.
@@ -220,11 +221,6 @@ def system_criterion(
 def _compares_phi(rule: Rule) -> bool:
     """Whether a rule compares some kind of φ, and not something else."""
     return not isinstance(rule, str) or rule in resolve_ties.PHI_STRATEGIES
-
-
-def _prefers_large(rule: Rule) -> bool:
-    """Whether a rule prefers large values."""
-    return isinstance(rule, str) and rule.startswith("NEGATIVE_")
 
 
 class Ranking(ABC):
@@ -335,7 +331,7 @@ class Ranking(ABC):
         or if the search ended before all partitions were compared.
         """
         rule, winner = self.criterion.rules[0], self.minimum[0]
-        if not (self.complete and _compares_phi(rule)) or self._is_reducible(winner):
+        if not self.complete or self._is_reducible(winner):
             return None
         rows = self._next_least(rule)
         if not len(rows):
@@ -410,7 +406,7 @@ class Evaluated(Ranking):
             return []
         first, margin = self.criterion.rules[0], self.criterion.margin_rule
         # If the least φ is zero, it stays zero, and there is no runner-up.
-        final = self._is_reducible(self.least(first)[0]) and not _prefers_large(first)
+        final = self._is_reducible(self.least(first)[0])
         rows = np.arange(len(self))
         for rule in self.criterion.rules:
             rows = self._least(rule, rows)
@@ -424,7 +420,7 @@ class Evaluated(Ranking):
         else:
             rows = rows[:1]
         needed = set(rows.tolist())
-        if _compares_phi(first) and not final:
+        if not final:
             needed.update(self._next_least(first).tolist())
         if margin is not None:
             needed.update(np.argsort(self._scores(margin), kind="stable")[:2].tolist())

@@ -75,6 +75,7 @@ from typing import Any
 
 from pyphi import combinatorics
 from pyphi import numerics
+from pyphi import resolve_ties
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.exceptions import BoundViolationError
@@ -662,14 +663,6 @@ def system_partition_phi_upper_bound(
     )
 
 
-def _first_sia_strategy() -> str | None:
-    """Return the quantity that system partitions are compared on first."""
-    strategy = config.formalism.iit.sia_tie_resolution
-    if isinstance(strategy, str):
-        return strategy
-    return strategy[0] if strategy else None
-
-
 def _effect_perturbation_singleton_variation(
     ftpm: Any, u: int, full_state: tuple[int, ...]
 ) -> Fraction:
@@ -802,8 +795,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     ------
     ValueError
         If the configuration is outside the confirmed domain, which requires
-        the ``DIRECTED_SET_PARTITION`` scheme; if ``sia_tie_resolution`` does
-        not minimize normalized or raw φ first; or if ``system`` is
+        the ``DIRECTED_SET_PARTITION`` scheme; or if ``system`` is
         partitioned, empty or non-binary, or leaves out units that are not in
         its background.
 
@@ -823,12 +815,8 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     errors in a computed one.
     """
     _require_valid_system_domain()
-    strategy0 = _first_sia_strategy()
-    if strategy0 not in ("NORMALIZED_PHI", "PHI"):
-        raise ValueError(
-            "system_effect_perturbation_upper_bound requires sia_tie_resolution "
-            f"to minimize NORMALIZED_PHI or PHI first; got {strategy0!r}"
-        )
+    iit = config.formalism.iit
+    normalized = resolve_ties.rules(iit.sia_tie_resolution)[0] != "PHI"
     min_sum = _effect_perturbation_min_sender_sum(system)
     if min_sum is None:
         raise ValueError(
@@ -836,8 +824,8 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
             "nonempty system of binary units, with all other units in its background"
         )
     m = len(system.unit_indices)
-    include_total = bool(config.formalism.iit.system_partition_include_total)
-    if m == 1 or strategy0 == "PHI":
+    include_total = bool(iit.system_partition_include_total)
+    if m == 1 or not normalized:
         exact_bound = min_sum
     else:
         k_max = m * m if include_total else m * (m - 1)
@@ -846,7 +834,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
         int(exact_bound) if exact_bound.denominator == 1 else _float_or_inf(exact_bound)
     )
     assumptions = [*_CORE_ASSUMPTIONS]
-    if m >= 2 and strategy0 == "NORMALIZED_PHI" and not include_total:
+    if m >= 2 and normalized and not include_total:
         assumptions.append("system partitions do not sever self-connections")
     return UpperBound(
         value=value,
@@ -1061,12 +1049,10 @@ def _by_order_available() -> bool:
     partitions of effect loss per severed connection.
     """
     iit = config.formalism.iit
-    strategy = iit.mip_tie_resolution
-    first = strategy if isinstance(strategy, str) else next(iter(strategy), None)
     return (
         iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
-        and first == "NORMALIZED_PHI"
+        and resolve_ties.rules(iit.mip_tie_resolution)[0] != "PHI"
     )
 
 
@@ -1108,7 +1094,7 @@ def _by_order_bound(
     if not _by_order_available():
         raise ValueError(
             f"{bound} requires JOINT_PARTITION_ALL, NUM_CONNECTIONS_CUT, "
-            "EXACT search and NORMALIZED_PHI first in mip_tie_resolution"
+            "EXACT search and normalized φ first in mip_tie_resolution"
         )
 
     joint = bound == "JOINT"
@@ -1186,7 +1172,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
         If ``bound`` is unknown, ``n`` is not positive, or the configuration is
         outside the confirmed domain. ``"BY_ORDER"`` and ``"JOINT"`` also
         require the ``JOINT_PARTITION_ALL`` scheme, the
-        ``NUM_CONNECTIONS_CUT`` normalization, and ``NORMALIZED_PHI`` first in
+        ``NUM_CONNECTIONS_CUT`` normalization, and normalized φ first in
         ``mip_tie_resolution``.
 
     Notes

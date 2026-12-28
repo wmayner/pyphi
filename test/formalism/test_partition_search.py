@@ -174,7 +174,6 @@ def _analyses(kind, values):
             ("PHI", "PARTITION_LEX"),
             ("PHI", "NORMALIZED_PHI"),
             ("SIGNED_NORMALIZED_PHI",),
-            ("NEGATIVE_PHI",),
         ]
     ),
     size=st.integers(1, 7),
@@ -223,8 +222,6 @@ def test_iit3(analyses, rules, size, waiting):
         (("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"), [3]),
         (("NORMALIZED_PHI", "PHI"), [1]),
         (("PHI",), [1]),
-        (("NEGATIVE_PHI",), [0]),
-        (("PARTITION_LEX",), [0]),
     ],
 )
 def test_rules_are_applied_in_order(rules, expected):
@@ -238,12 +235,12 @@ def test_rules_are_applied_in_order(rules, expected):
     assert found.minimum.tolist() == expected
 
 
-def test_a_rule_that_compares_something_else_gives_no_runner_up():
-    analyses = [_Analysis(1.0, key=1), _Analysis(2.0, key=0)]
-    found = Evaluated(analyses, Criterion(("PARTITION_LEX",), IIT_4_TIES))
-    assert found.minimum.tolist() == [1]
-    assert found.runner_up is None
-    # Normalized φ of the other partition is less.
+def test_margin_is_zero_if_normalized_phi_is_less_over_another_partition():
+    """The minimum has the smallest φ here, and the margin is that of normalized φ."""
+    analyses = [_Analysis(1.0, 1.0), _Analysis(2.0, 4.0)]
+    found = Evaluated(analyses, Criterion(("PHI",), IIT_4_TIES))
+    assert found.minimum.tolist() == [0]
+    assert found.runner_up.partition == analyses[1].partition
     assert found.margin == 0
 
 

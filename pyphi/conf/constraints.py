@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi.conf.registered import REGISTRIES
+from pyphi.conf.registered import is_part_of_pyphi
 from pyphi.conf.registered import load_registry
 from pyphi.exceptions import ConfigurationError
 from pyphi.exceptions import UnregisteredValueError
@@ -56,6 +57,9 @@ _ACCEPTED_IN = {
     "background_conditioning": "compatible_background_conditioning",
 }
 """The attribute in which a version of IIT lists the values that it accepts."""
+
+_FIRST_RULES = ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "PHI")
+"""The rules that can choose the minimum partition, before others decide between ties."""
 
 
 def _names(option: str, value: Any) -> tuple[Any, ...]:
@@ -96,6 +100,10 @@ def incompatibility(
     if accepted is None:
         return None
     rejected = [name for name in _names(option, value) if name not in accepted]
+    if option.endswith("_tie_resolution"):
+        # Users can add rules of their own.
+        rules = load_registry(*REGISTRIES["iit"][option][0])
+        rejected = [name for name in rejected if is_part_of_pyphi(rules[name])]
     if not rejected:
         return None
     message = (
@@ -125,6 +133,21 @@ def _check_registered(section: str, option: str, value: Any) -> None:
             given += f": {name!r}"
         raise UnregisteredValueError(
             f"{given} is not a registered name.{hint} Registered: {known}."
+        )
+
+
+def _check_first_rule(version: PhiFormalism, option: str, value: Any) -> None:
+    """Raise an error unless the rules for partitions begin with the smallest φ.
+
+    φ of a mechanism or a system is that over the partition with the smallest value. A
+    search relies on this, for example when it ends at a partition over which φ is zero.
+    """
+    if _names(option, value)[0] not in _FIRST_RULES:
+        raise ConfigurationError(
+            f"formalism.iit.{option}={value!r} is not compatible with "
+            f"formalism.iit.version={version.name!r}. The first rule has to be one of "
+            f"{list(_FIRST_RULES)}, because the minimum partition is the one with the "
+            "smallest φ or normalized φ."
         )
 
 
@@ -172,5 +195,8 @@ def check_config_constraints(config: Any) -> None:
         message = incompatibility(version, option, getattr(iit, option))
         if message is not None:
             raise ConfigurationError(message)
+    _check_first_rule(version, "mip_tie_resolution", iit.mip_tie_resolution)
     if version.uses_system_phi_measure:
+        # IIT 3.0 looks for the smallest size of Φ before it applies the rules.
+        _check_first_rule(version, "sia_tie_resolution", iit.sia_tie_resolution)
         _check_requirement(version, iit.system_phi_measure)
