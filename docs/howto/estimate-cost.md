@@ -57,7 +57,7 @@ estimate.estimated_seconds, estimate.walk_capped
 The time is for one state. For several states or systems, multiply it by their number.
 
 Use it to tell minutes from days, not to predict when a run will finish. In our
-measurements, it was almost always right within a factor of three for networks with random
+measurements, it was almost always right within a factor of four for networks with random
 probabilities. For the Φ-structures of networks of mixed logic gates it was up to seven times
 too high, and for a ring of 8 parity gates 66 times. Under IIT 3.0 it was up to ten times too
 high for networks with few connections. This example takes about 5 seconds.
