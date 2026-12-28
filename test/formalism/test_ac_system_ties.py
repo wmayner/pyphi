@@ -198,12 +198,12 @@ def _find_mip_with_alphas(make_alphas):
 
 
 class TestFindMipPartitionTies:
-    def test_unique_minimum_yields_no_partition_ties(self):
+    def test_unique_minimum_ties_only_with_itself(self):
         ria, _ = _find_mip_with_alphas(
             lambda n: [0.2] + [0.3 + 0.1 * i for i in range(n - 1)]
         )
         assert ria.alpha == 0.2
-        assert ria.partition_ties is None
+        assert ria.ties == ria.partition_ties == (ria,)
 
     def test_tied_minimum_yields_exact_alpha_cluster(self):
         # The tied minimum is placed on the last two distinct cuts.
@@ -211,7 +211,6 @@ class TestFindMipPartitionTies:
             lambda n: [0.9 + 0.1 * i for i in range(n - 2)] + [0.2, 0.2]
         )
         assert len(alphas) > 2  # cluster must be a strict subset of candidates
-        assert ria.partition_ties is not None
         assert len(ria.partition_ties) == 2
         assert all(t.alpha == 0.2 for t in ria.partition_ties)
         assert ria in ria.partition_ties

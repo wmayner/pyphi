@@ -89,9 +89,8 @@ class ResultDiff(Displayable):
     mip_changed : bool
         Whether the minimum partition changed. It is false if both results are
         reducible, or if the minimum partition of ``b`` is among the ties recorded
-        in ``a``, because either could have been chosen there. For a causal link,
-        ties are not considered, and it is true only if α changed too. It is always
-        false for an account.
+        in ``a``, because either could have been chosen there. It is always false for
+        an account.
     binding_direction_changed : bool or None
         Whether the direction with the smaller φ changed. ``None`` where this was
         not compared.
@@ -248,9 +247,8 @@ def _mip_changed(a: Any, b: Any) -> bool:
     """Return whether the minimum partition of ``b`` could not have been that of ``a``.
 
     It could if it cuts the same connections as one of the partitions that tie
-    in ``a``. If ``a`` does not record ties, the minimum partition counts as
-    changed only when the partition and φ both differ. Between two reducible
-    results it never counts as changed: either partition only shows that φ is 0.
+    in ``a``. Between two reducible results it never counts as changed: either
+    partition only shows that φ is 0.
     """
     if not a and not b:
         return False
@@ -258,14 +256,8 @@ def _mip_changed(a: Any, b: Any) -> bool:
     b_part = getattr(b, "partition", None)
     if a_part is None or b_part is None:
         return a_part is not b_part
-    ties = getattr(a, "ties", None)
-    if ties:
-        a_tie_keys = {t.partition.lex_key() for t in ties if t.partition is not None}
-        return b_part.lex_key() not in a_tie_keys
-    # Fallback: a real change only if the partition differs AND phi differs.
-    if b_part.lex_key() == a_part.lex_key():
-        return False
-    return not numerics.eq(float(_phi_of(a)), float(_phi_of(b)))
+    ties = {t.partition.lex_key() for t in a.ties if t.partition is not None}
+    return b_part.lex_key() not in ties
 
 
 def _config_diff(a: Any, b: Any) -> dict[str, tuple[Any, Any]]:

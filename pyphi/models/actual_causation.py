@@ -134,14 +134,14 @@ class AcRepertoireIrreducibilityAnalysis(
         }
 
     @property
-    def partition_ties(
-        self,
-    ) -> tuple[AcRepertoireIrreducibilityAnalysis, ...] | None:
-        """This analysis, and one for each other partition that ties with its own.
+    def partition_ties(self) -> tuple[AcRepertoireIrreducibilityAnalysis, ...]:
+        """This analysis, and one for each other partition that ties with its own."""
+        return self._partition_ties or (self,)
 
-        ``None`` if no other partition ties.
-        """
-        return self._partition_ties
+    @property
+    def ties(self) -> tuple[AcRepertoireIrreducibilityAnalysis, ...]:
+        """The same as :attr:`partition_ties`."""
+        return self.partition_ties
 
     def set_partition_ties(
         self, ties: Sequence[AcRepertoireIrreducibilityAnalysis] | None

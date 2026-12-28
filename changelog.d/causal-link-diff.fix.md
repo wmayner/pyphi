@@ -1,0 +1,1 @@
+`diff()` of two causal links says correctly whether the minimum information partition changed. It used to say yes even if the new partition was tied in the first link, and no if α happened to be the same. `partition_ties` of `link.ria` contains the analysis itself if no other partition ties, as for all other results. It was `None`.

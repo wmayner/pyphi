@@ -1,5 +1,6 @@
 """Tests for pyphi.models.diff (result.diff())."""
 
+import numpy as np
 import pytest
 
 import pyphi
@@ -301,8 +302,7 @@ def test_mip_reshuffle_and_genuine_change_branches():
     """Exercise both _mip_changed branches with genuinely different partitions.
 
     A tie-reshuffle (b picks a co-optimal member of a's tie set) is not a
-    change; a partition outside a's tie set is. The no-ties fallback flags a
-    change only when the partition AND phi both differ.
+    change; a partition outside a's tie set is.
     """
     from types import SimpleNamespace
 
@@ -326,17 +326,6 @@ def test_mip_reshuffle_and_genuine_change_branches():
     # Genuine change: p3 is outside a's tie set.
     assert (
         _mip_changed(a, SimpleNamespace(partition=p3, ties=[tie(p3)], phi=0.5)) is True
-    )
-
-    # Fallback path (no tie set on a): flag only partition + phi both changed.
-    a_no_ties = SimpleNamespace(partition=p1, ties=None, phi=1.0)
-    assert (
-        _mip_changed(a_no_ties, SimpleNamespace(partition=p3, ties=None, phi=0.5))
-        is True
-    )
-    assert (
-        _mip_changed(a_no_ties, SimpleNamespace(partition=p3, ties=None, phi=1.0))
-        is False
     )
 
 
@@ -427,6 +416,33 @@ def test_iit3_sia_diff_is_labelled_big_phi():
     labels = _summary_row_labels(diff)
     assert "ΔΦ" in labels
     assert "Δφ_s" not in labels
+
+
+def _effect_of_two_inputs(p_only_a, p_only_b):
+    """The actual effect of A and B, both ON, on a unit C that turned ON.
+
+    C turns ON for sure if both are ON, and with the given probabilities if only one is.
+    """
+    from pyphi import actual
+
+    tpm = np.full((8, 3), 0.5)
+    tpm[:, 2] = np.tile([0, p_only_a, p_only_b, 1], 2)
+    substrate = pyphi.Substrate(tpm, unit_labels="ABC")
+    transition = actual.Transition(substrate, (1, 1, 0), (0, 0, 1), (0, 1), (2,))
+    return transition.find_actual_effect((0, 1))
+
+
+def test_causal_link_diff_considers_tied_partitions():
+    """The minimum partition cuts C from A or from B, whichever matters less."""
+    both, only_a, only_b = (
+        _effect_of_two_inputs(p, q) for p, q in ((0.5, 0.5), (0.4, 0.6), (0.6, 0.4))
+    )
+    assert len(both.ria.partition_ties) == 2
+    assert not both.diff(only_a).mip_changed
+    assert not both.diff(only_b).mip_changed
+    # The two inputs change roles, so α is the same but the partition is not.
+    assert only_a.alpha == pytest.approx(only_b.alpha)
+    assert only_a.diff(only_b).mip_changed
 
 
 def test_actual_causation_diffs_name_the_compared_quantity():
