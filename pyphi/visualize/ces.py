@@ -9,6 +9,7 @@ from typing import Any
 
 from pyphi._optional import go
 from pyphi.display import system_phi_label
+from pyphi.models.ces import TIE_NOTES
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import StructureView
 from pyphi.relations import ConcreteRelations
@@ -72,16 +73,6 @@ def _hypergraph_options(
     }
 
 
-# What the figure of a structure says if its causes and effects had to be chosen among
-# several that tie, by ``CauseEffectStructure.reading_status``.
-_TIES = {
-    "tied": "One of several equivalent structures with the same Φ.",
-    "indeterminate": "One of several different structures with the same Φ.",
-    "unknown": "Other structures may have the same Φ.",
-    "uncertified": "Another choice among ties may give a higher Φ.",
-}
-
-
 def _add_notes(figure: Any, structure: CauseEffectStructure) -> Any:
     """Say below the title if a structure is partial, or not the only one possible."""
     notes = []
@@ -90,8 +81,9 @@ def _add_notes(figure: Any, structure: CauseEffectStructure) -> Any:
         notes.append(f"Only part of the structure ({scope}).")
         if structure.big_phi_is_lower_bound:
             notes.append("Φ is a lower bound.")
-    if structure.reading_status in _TIES:
-        notes.append(_TIES[structure.reading_status])
+    if structure.reading_status in TIE_NOTES:
+        note = TIE_NOTES[structure.reading_status]
+        notes.append(f"{note[0].upper()}{note[1:]}.")
     if notes:
         size = figure.layout.font.size
         text = " ".join(notes)

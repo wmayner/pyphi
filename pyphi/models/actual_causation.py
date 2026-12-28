@@ -1160,16 +1160,15 @@ class AcSystemIrreducibilityAnalysis(
         account = self.account
         num_links = len(account) if account is not None else None
         sum_alpha = account._sum_alpha if account is not None else None
+        direction = None if self.direction is None else str(self.direction)
+        if self.direction is Direction.BIDIRECTIONAL:
+            direction = "CAUSE and EFFECT"
         sections = [
             Section(
                 rows=(
                     Row("𝒜", self.alpha),
                     *reason_rows("𝒜", self.alpha, self.reasons),
-                    Row(
-                        "Direction",
-                        str(self.direction) if self.direction is not None else None,
-                        tone=tone_of(self.direction),
-                    ),
+                    Row("Direction", direction, tone=tone_of(self.direction)),
                     Row("System", self._system_label()),
                     Row("Before state", self.before_state),
                     Row("After state", self.after_state),

@@ -60,6 +60,15 @@ from .explanation import phi_for_display
 from .pandas import ToPandasMixin
 from .quality import reading_quality
 
+#: What a card and a figure say about a structure whose causes and effects had to be
+#: chosen among several that tie, by :attr:`CauseEffectStructure.reading_status`.
+TIE_NOTES = {
+    "tied": "one of several equivalent structures with the same Φ",
+    "indeterminate": "one of several different structures with the same Φ",
+    "unknown": "other structures may have the same Φ",
+    "uncertified": "another choice among ties may give a higher Φ",
+}
+
 if TYPE_CHECKING:
     from pyphi.relations import Relations
 
@@ -463,12 +472,9 @@ class CauseEffectStructure(
                 else:
                     big_phi_label = "Φ (scoped)"
                 summary_rows.insert(0, Row(big_phi_label, sum_phi_d + sum_phi_r))
-        if self.reading_status in ("tied", "indeterminate", "unknown"):
-            summary_rows.append(
-                Row(
-                    "Mechanism readings", f"{self.reading_status} (representative shown)"
-                )
-            )
+        if self.reading_status in TIE_NOTES:
+            note = TIE_NOTES[self.reading_status]
+            summary_rows.append(Row("Tied causes or effects", note))
         state_tie = getattr(self.sia, "state_tie", None)
         if (
             not isinstance(self.relations, NullRelations)

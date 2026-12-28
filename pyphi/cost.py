@@ -472,9 +472,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             + (self.distinction_seconds or 0.0)
         )
 
-    def _qualifier(self) -> str:
-        walk_capped = self.capped if self.walk_capped is None else self.walk_capped
-        return "≥" if walk_capped else "="
+    def _stopped_early(self) -> bool:
+        return self.capped if self.walk_capped is None else self.walk_capped
 
     def _pandas_record(self) -> dict:
         return {
@@ -500,15 +499,15 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        q = self._qualifier()
+        stopped = self._stopped_early()
+        at_least = "≥ " if stopped else ""
         rows = [
             Row("Units", str(self.n_units)),
             Row("State space", format_count(self.state_space_size)),
         ]
         if self.system_partitions is not None:
-            rows.append(
-                Row("System partitions", f"{q} {format_count(self.system_partitions)}")
-            )
+            partitions = f"{at_least}{format_count(self.system_partitions)}"
+            rows.append(Row("System partitions", partitions))
         if self.system_solver == "tabulated":
             rows.append(Row("System solver", "all partitions together"))
         elif self.system_solver == "searched":
@@ -516,7 +515,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         elif self.system_solver == "upper_bound":
             rows.append(Row("System solver", "faster search (can miss the minimum)"))
         elif self.system_solver == "iit3":
-            rows.append(Row("System solver", "IIT 3.0 (per-cut CES)"))
+            rows.append(Row("System solver", "IIT 3.0 (a structure per partition)"))
         if self.conditional_composition and self.compute in ("sia", "ces", None):
             rows.append(Row("If system states tie", "Full distinctions may be required"))
         if self.specified_state_evaluations is not None:
@@ -532,14 +531,14 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             rows.append(
                 Row(
                     "Purview evaluations",
-                    f"{q} {format_count(self.purview_evaluations)}",
+                    f"{at_least}{format_count(self.purview_evaluations)}",
                 )
             )
         if self.mechanism_partition_sweeps is not None:
             rows.append(
                 Row(
                     "Mechanism partition sweeps",
-                    f"{q} {format_count(self.mechanism_partition_sweeps)}",
+                    f"{at_least}{format_count(self.mechanism_partition_sweeps)}",
                 )
             )
         if self.relations_closed_form is not None:
@@ -555,11 +554,13 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             )
         if self.possible_relations is not None:
             rows.append(Row("Possible relations", format_count(self.possible_relations)))
-        about = "at least" if q == "≥" else "about"
+        about = "at least" if stopped else "about"
         rows.append(
             Row("Estimated time", f"{about} {format_duration(self.estimated_seconds)}")
         )
-        rows.append(Row("Capped", self.capped))
+        if stopped:
+            text = "the numbers with ≥ can be far too low"
+            rows.append(Row("Counting stopped early", text))
         return Description(
             title="AnalysisEstimate",
             subtitle=f"{self.n_units} units, {self.compute or 'full analysis'}",
