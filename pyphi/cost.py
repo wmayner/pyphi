@@ -22,10 +22,12 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import cast
 
 import numpy as np
 
 from pyphi import connectivity
+from pyphi import utils
 from pyphi.combinatorics import bell_number
 from pyphi.combinatorics import directed_set_partition_count
 from pyphi.combinatorics import joint_bipartition_count as _joint_bipartitions
@@ -36,6 +38,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.scope import CESScope
 
 if TYPE_CHECKING:
     from pyphi.analysis import AnalysisRequest
@@ -949,36 +952,23 @@ def estimate_analysis(
         return _estimate_analysis(substrate, subset, request, limit)
 
 
-def _axis_candidates(indices, axis, counter):
-    """Charge each candidate visited, generating explicit sets directly."""
-    from pyphi import utils
-
-    explicit = axis is not None and axis.explicit is not None
-    if explicit:
-        candidates = utils.explicit_subsets(indices, axis.explicit)
-    else:
-        candidates = utils.powerset(
-            indices, nonempty=True, max_size=axis.order_bound() if axis else None
-        )
-    for candidate in candidates:
+def _charged(sets, counter):
+    """Yield each set of units, and charge for it."""
+    for units in sets:
         counter.charge(1)
-        if axis is None or explicit or axis.admits(candidate):
-            yield candidate
+        yield units
 
 
 def _purviews(substrate, indices, direction, mechanism, scope, counter):
     """Yield the purviews that the connections leave, and charge each one visited."""
     cm = substrate.cm
     irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
-    axis = scope.purview_axis(direction, mechanism) if scope else None
-    if axis is None or axis.explicit is None:
-        # A purview is searched for among the units connected with the mechanism.
-        indices = connectivity.reachable_units(cm, direction, mechanism, indices)
-        if not irreducible(indices) or (
-            axis is not None and not set(axis.containing or ()) <= set(indices)
-        ):
-            return
-    yield from filter(irreducible, _axis_candidates(indices, axis, counter))
+    connected = connectivity.reachable_units(cm, direction, mechanism, indices)
+    # If φ is zero over all the connected units, it is zero over every purview.
+    if irreducible(connected):
+        axis = (scope or CESScope()).purview_axis(direction, mechanism)
+        candidates = axis._purviews(indices, connected)
+        yield from filter(irreducible, _charged(candidates, counter))
 
 
 def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
@@ -1223,7 +1213,8 @@ def _count_unscoped_distinctions(
                     work_units += wu
                     continue
                 comp_indices = tuple(indices[i] for i in comp)
-                for mechanism in _axis_candidates(comp_indices, None, counter):
+                mechanisms = utils.powerset(comp_indices, nonempty=True)
+                for mechanism in _charged(mechanisms, counter):
                     for direction in (Direction.CAUSE, Direction.EFFECT):
                         for purview in _purviews(
                             substrate,
@@ -1298,7 +1289,7 @@ def _count_unscoped_distinctions(
     sweeps = 0
     work_units = 0
     try:
-        for mechanism in _axis_candidates(indices, None, counter):
+        for mechanism in _charged(utils.powerset(indices, nonempty=True), counter):
             for direction in (Direction.CAUSE, Direction.EFFECT):
                 for purview in _purviews(
                     substrate,
@@ -1573,7 +1564,6 @@ def mechanism_workloads(
     """
     from pyphi.direction import Direction
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
-    from pyphi.scope import CESScope
     from pyphi.scope import _normalize_scope
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
@@ -1614,9 +1604,9 @@ def mechanism_workloads(
 
     try:
         if resolved_scope is not None and resolved_scope.mechanisms.explicit is not None:
-            for mechanism in _axis_candidates(
-                indices, resolved_scope.mechanisms, counter
-            ):
+            explicit = cast(Any, resolved_scope.mechanisms.explicit)
+            mechanisms = utils.explicit_subsets(indices, explicit)
+            for mechanism in _charged(mechanisms, counter):
                 units = 0
                 max_cells = 0
                 for direction in (Direction.CAUSE, Direction.EFFECT):

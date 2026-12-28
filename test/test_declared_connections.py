@@ -131,6 +131,42 @@ def test_a_scope_can_name_purviews_with_a_unit_without_a_connection():
             assert effect.phi == pytest.approx(expected.phi)
 
 
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"min_order": 2},
+        {"min_order": 3},
+        {"min_order": 2, "max_order": 2, "containing": (0,)},
+        {"containing": (1,)},
+        {"containing": (1, 2)},
+        {"max_order": 2},
+        {"within": (0, 2)},
+        {"min_order": 2, "within": (0, 2)},
+        {"containing": (1,), "within": (0, 2)},
+    ],
+    ids=str,
+)
+def test_a_scope_gives_the_best_of_the_purviews_it_allows(limits):
+    axis = AxisScope(**limits)
+    allowed = AxisScope(explicit=tuple(filter(axis.admits, subsets())))
+    with config.override(**presets.iit4_2023):
+        for seed in range(3):
+            system = System(random_sparse(seed), (0, 0, 0))
+            found, expected = (
+                {
+                    d.mechanism: (d.phi, d.cause.purview, d.effect.purview)
+                    for d in system.distinctions(
+                        congruent=False,
+                        scope=CESScope(
+                            cause_purviews=purviews, effect_purviews=purviews
+                        ),
+                    )
+                }
+                for purviews in (axis, allowed)
+            )
+            assert found == expected
+
+
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 def test_connections_can_be_declared_beyond_the_inputs_of_each_table(preset):
     substrate = random_sparse(1)
