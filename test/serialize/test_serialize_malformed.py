@@ -301,13 +301,19 @@ def _npz_bytes():
     return buffer.getvalue()
 
 
+def _string_array_bytes():
+    buffer = io.BytesIO()
+    np.save(buffer, np.array(["a", "bc"]))
+    return buffer.getvalue()
+
+
 NOT_ARRAYS = {
     "empty": b"",
     "text": b"this is not npy data at all",
     "pickle": pickle.dumps([1, 2, 3]),
     "object-array": _object_array_bytes(),
     "npz": _npz_bytes(),
-    "strings": array_to_bytes(np.array(["a", "bc"])),
+    "strings": _string_array_bytes(),
     "magic-only": b"\x93NUMPY",
     "unknown-version": b"\x93NUMPY\x09\x00" + b"\x00" * 64,
 }
@@ -320,6 +326,16 @@ def test_bytes_that_are_not_a_numeric_array_are_rejected(raw):
     # numpy's own messages recommend unpickling; none of that reaches the user.
     message = _full_message(excinfo.value)
     assert "pickle" not in message
+
+
+@pytest.mark.parametrize(
+    "array",
+    [np.array(["a", "bc"]), np.array(["2026-01-01"], dtype="datetime64[D]")],
+    ids=["text", "dates"],
+)
+def test_arrays_that_could_not_be_loaded_are_not_saved(array):
+    with pytest.raises(ValueError, match="cannot save an array of dtype"):
+        serialize.dumps([array])
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
