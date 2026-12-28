@@ -160,11 +160,6 @@ def test_apply_partition_partition_dependent_state_still_differs(s):
     )
 
 
-def test_partition_indices(s, subsys_n1n2):
-    assert s.partition_indices == (0, 1, 2)
-    assert subsys_n1n2.partition_indices == (1, 2)
-
-
 def test_partitioned_mechanisms(s):
     assert s.partitioned_mechanisms == ()
     partitioned = s.apply_partition(DirectedBipartition(Direction.EFFECT, (0, 1), (2,)))
@@ -177,10 +172,6 @@ def test_connectivity_matrices_are_read_only(s, name):
     would also change φ of every other system with the same contents."""
     with pytest.raises(ValueError, match="read-only"):
         getattr(s, name)[0, 2] = 0
-
-
-def test_partition_node_labels(s):
-    assert s.partition_unit_labels == s.unit_labels
 
 
 def test_specify_elements_with_labels(standard):

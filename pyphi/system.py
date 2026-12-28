@@ -55,7 +55,6 @@ from pyphi.display import Displayable
 from pyphi.display import Inline
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import satisfies_composite_measure
@@ -144,6 +143,10 @@ _REPLACEMENTS = {
     ),
     "apply_cut": "apply_partition",
     "cut": "partition",
+    "is_cut": "is_partitioned",
+    "cut_indices": "unit_indices",
+    "cut_node_labels": "unit_labels",
+    "cut_mechanisms": "partitioned_mechanisms",
     "network": "substrate",
     "connectivity_matrix": "cm",
     "tpm_size": "substrate.size",
@@ -772,22 +775,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         It is read-only.
         """
         return utils.np_immutable(connectivity.subadjacency(self.cm, self.unit_indices))
-
-    @cached_property
-    def partition_indices(self) -> UnitIndices:
-        """The indices of the units that a partition divides.
-
-        These are the system's units.
-        """
-        return self.unit_indices
-
-    @cached_property
-    def partition_unit_labels(self) -> Any:
-        """The labels of the units that a partition divides."""
-        if self.partition_indices == self.unit_indices:
-            return self.unit_labels
-        labels = self.unit_labels.coerce_to_labels(self.partition_indices)
-        return UnitLabels(labels, self.partition_indices)
 
     @cached_property
     def is_partitioned(self) -> bool:

@@ -147,6 +147,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `system.phi_max(mechanism)` | `system.distinction(mechanism).phi` |
 | `system.cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`, `phi`; `unconstrained_cause_repertoire`, `expand_cause_repertoire`, `forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `find_mip`, `unconstrained_repertoire`, `expand_repertoire`, `forward_repertoire`, `unconstrained_forward_repertoire` and `forward_probability`, with a `Direction` as the first argument. The `AttributeError` gives the replacement |
 | `connectivity_matrix` of a substrate or a system, `system.tpm_size` | `cm`, `substrate.size` |
+| `system.partition_indices`, `system.partition_node_labels` | `system.unit_indices`, `system.unit_labels` |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed, because an integer in a state is always a position |
 | `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates, evaluate)`, which follows the configured version of IIT; a `Candidate` whose φₛ isn't known has `phi=None` and can have an upper bound, `ceiling` |
 | `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
