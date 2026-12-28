@@ -662,7 +662,7 @@ No analysis used these, or they were parts of PyPhi that now work in another way
 | `pyphi.display` | `Nested`, `Inline.html`, `Row.extra`, `card_label_width`, `render.render`; `capped_table` and `tone_of` are in `pyphi.display` itself |
 | `pyphi.formalism` | `mechanism_state_pins`, `merge_pair_minima` and `sia_stride_search` in `iit4`; `AlphaAggregationRegistry` and `BackgroundStrategyRegistry` in `actual_causation.compute` |
 | `pyphi.measures` | `distribution.DistanceResult.values_array` |
-| `pyphi.models` | `distinctions.defaultdict_set`, `distinctions.distinction_table_row`, `explanation.runner_up_from_candidates`, `explanation.sia_runner_up_key`, `pandas.ToDictFromExplicitAttrsMixin`, `fmt.labels`, `fmt.state`, and the functions `fmt.fmt_...` for nodes, mechanisms, parts, partitions, purviews and transitions |
+| `pyphi.models` | `SIAInterface`, `CauseEffectStructureInterface` and `AcSIAInterface` (use the classes of the results in type annotations), `cmp.numpy_aware_eq`, `distinctions.defaultdict_set`, `distinctions.distinction_table_row`, `explanation.runner_up_from_candidates`, `explanation.sia_runner_up_key`, `pandas.ToDictFromExplicitAttrsMixin`, `fmt.labels`, `fmt.state`, and the functions `fmt.fmt_...` for nodes, mechanisms, parts, partitions, purviews and transitions |
 | `pyphi.cache.disk` | `clear`, `info` and `size` of a `DiskCache`; `cache_clear()` and `cache_info()` replace them |
 | `pyphi.mcp` | `content.config_reference`, and the functions of `install` that wrote to `.mcp.json`. The command `pyphi-mcp` does this |
 | `pyphi.relations` | `relations_table` |
