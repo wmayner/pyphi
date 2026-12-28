@@ -20,7 +20,6 @@ import warnings
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cached_property
 from functools import partial
 from itertools import combinations
 from typing import Any
@@ -30,7 +29,6 @@ import pandas as pd
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
-from . import convert
 from . import exceptions
 from . import numerics
 from . import validate
@@ -360,7 +358,7 @@ class CoverageReport(Displayable, ToPandasMixin, Serializable):
         )
 
 
-@dataclass(frozen=True, eq=False, init=False, repr=False)
+@dataclass(frozen=True, eq=False, kw_only=True, repr=False)
 class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """The probability distribution of a substrate, given observed transitions.
 
@@ -394,9 +392,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
     Notes
     -----
     A distribution that was obtained in another way can be used too. Construct the
-    object from its parameters, together with the other attributes. The parameters
-    are given as ``alpha`` or, for binary units, as two arrays ``alpha_on`` and
-    ``alpha_off`` with one row per current state and one column per unit.
+    object from ``alpha`` and the other attributes.
     """
 
     alpha: tuple[NDArray[np.float64], ...]
@@ -406,34 +402,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
     unit_labels: Sequence[str] | None
     provenance: Provenance  # pyright: ignore[reportIncompatibleVariableOverride]
 
-    def __init__(
-        self,
-        alpha_on: ArrayLike | None = None,
-        alpha_off: ArrayLike | None = None,
-        *,
-        regime: str,
-        prior: float,
-        coverage: CoverageReport,
-        unit_labels: Sequence[str] | None,
-        provenance: Provenance,
-        alpha: Sequence[ArrayLike] | None = None,
-    ) -> None:
-        binary_form = alpha_on is not None and alpha_off is not None
-        if (alpha is None) != binary_form or (alpha_on is None) != (alpha_off is None):
-            raise TypeError(
-                "give the posterior parameters either as alpha (one array per "
-                "unit) or as alpha_on and alpha_off together (binary units)"
-            )
-        if alpha is None:
-            on = np.asarray(alpha_on, dtype=np.float64)
-            off = np.asarray(alpha_off, dtype=np.float64)
-            if on.ndim != 2 or on.shape != off.shape:
-                raise ValueError(
-                    "alpha_on and alpha_off must be (2**n, n) arrays of equal "
-                    f"shape; got shapes {on.shape} and {off.shape}"
-                )
-            alpha = [np.stack([off[:, i], on[:, i]], axis=1) for i in range(on.shape[1])]
-        parameters = tuple(_frozen(unit) for unit in alpha)
+    def __post_init__(self) -> None:
+        parameters = tuple(_frozen(unit) for unit in self.alpha)
         if not parameters:
             raise ValueError("a posterior needs at least one unit")
         if any(unit.ndim != 2 or unit.shape[1] < 2 for unit in parameters):
@@ -450,11 +420,6 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
                 f"{[unit.shape[0] for unit in parameters]} rows"
             )
         object.__setattr__(self, "alpha", parameters)
-        object.__setattr__(self, "regime", regime)
-        object.__setattr__(self, "prior", prior)
-        object.__setattr__(self, "coverage", coverage)
-        object.__setattr__(self, "unit_labels", unit_labels)
-        object.__setattr__(self, "provenance", provenance)
 
     def __eq__(self, other: object) -> bool:
         # ``provenance`` records when and where the estimate ran, so it is
@@ -566,22 +531,15 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             ),
         )
 
-    def _require_binary(self, name: str) -> None:
+    def _beta_parameter(self, name: str, state: int) -> NDArray[np.float64]:
+        """The parameters of one next state of all units, which must be binary."""
         if not self.is_binary:
             raise ValueError(
                 f"{name} is defined only when every unit is binary, and this "
                 f"posterior's units have {self.alphabet} states; use alpha, "
                 "which holds each unit's Dirichlet parameters"
             )
-
-    @cached_property
-    def _beta_parameters(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """``(alpha_on, alpha_off)`` of an all-binary posterior, read-only."""
-        on = np.stack([unit[:, 1] for unit in self.alpha], axis=1)
-        off = np.stack([unit[:, 0] for unit in self.alpha], axis=1)
-        on.flags.writeable = False
-        off.flags.writeable = False
-        return on, off
+        return _frozen(np.stack([unit[:, state] for unit in self.alpha], axis=1))
 
     @property
     def alpha_on(self) -> NDArray[np.float64]:
@@ -597,8 +555,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         ValueError
             If some unit is not binary.
         """
-        self._require_binary("alpha_on")
-        return self._beta_parameters[0]
+        return self._beta_parameter("alpha_on", 1)
 
     @property
     def alpha_off(self) -> NDArray[np.float64]:
@@ -612,8 +569,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         ValueError
             If some unit is not binary.
         """
-        self._require_binary("alpha_off")
-        return self._beta_parameters[1]
+        return self._beta_parameter("alpha_off", 0)
 
     def _substrate(self, probabilities: Sequence[NDArray[np.float64]]) -> Substrate:
         """The substrate with the given next-state distributions.
@@ -664,11 +620,6 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             raise TypeError("give exactly one of seed and rng")
         if rng is None:
             rng = np.random.default_rng(seed)
-        if self.is_binary:
-            p_on = rng.beta(self.alpha_on, self.alpha_off)
-            return Substrate(
-                tpm=convert.to_multidimensional(p_on), unit_labels=self.unit_labels
-            )
         return self._substrate([_draw_dirichlet(rng, unit) for unit in self.alpha])
 
     def mean_substrate(self) -> Substrate:
@@ -684,11 +635,6 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         Substrate
             The substrate at the posterior mean.
         """
-        if self.is_binary:
-            p_on = self.alpha_on / (self.alpha_on + self.alpha_off)
-            return Substrate(
-                tpm=convert.to_multidimensional(p_on), unit_labels=self.unit_labels
-            )
         return self._substrate(
             [unit / unit.sum(axis=1, keepdims=True) for unit in self.alpha]
         )
@@ -764,21 +710,6 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         alphabet = self.alphabet
         rng = np.random.default_rng(seed)
         prob = np.zeros((n, n))
-        if self.is_binary:
-            # Binary fast path: total variation equals |p(1) - q(1)|, so there
-            # is no need to allocate a (1 - p_on, p_on) stack per unit.
-            p_on = rng.beta(
-                self.alpha_on, self.alpha_off, size=(n_samples, self.n_states, n)
-            )
-            for b in range(n):
-                grid = p_on[..., b].reshape((n_samples, *reversed(alphabet)))
-                for a in range(n):
-                    along = (slice(None),) * (n - a)
-                    distance = np.abs(grid[(*along, 0)] - grid[(*along, 1)])
-                    largest = distance.reshape(n_samples, -1).max(axis=1)
-                    prob[a, b] = (largest > threshold).mean()
-            return prob
-
         draws = [_draw_dirichlet(rng, unit, n_samples) for unit in self.alpha]
         for b, distributions in enumerate(draws):
             # Expose each input unit as its own axis. Under little-endian row
@@ -955,7 +886,6 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
                 "seed": self.seed,
                 "regime": self.regime,
                 "prior": estimator.get("prior"),
-                "model": estimator.get("model"),
                 "assumes_causal_dynamics": self.regime == "observational",
                 "uncovered_states": [uncovered] * n,
                 "prior_only_rows": len(uncovered),
@@ -976,7 +906,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
         The others repeat how the values were obtained, so that tables from several
         analyses can be combined: ``state``, ``subset``, ``seed``, ``regime``,
-        ``prior``, ``model``, ``assumes_causal_dynamics`` (whether the regime is
+        ``prior``, ``assumes_causal_dynamics`` (whether the regime is
         ``"observational"``), ``uncovered_states`` and their number
         ``prior_only_rows``, ``formalism`` and ``precision``.
 
@@ -1391,7 +1321,7 @@ def phi_posterior(
     >>> posterior = estimate_substrate(recording, regime="observational")
     >>> result = phi_posterior(posterior, (1, 1), n_samples=50, seed=0)
     >>> result.quantiles([0.05, 0.5, 0.95]).round(2)
-    array([0.37, 0.42, 0.47])
+    array([0.36, 0.41, 0.46])
 
     The true value is within this interval:
 
@@ -1502,7 +1432,6 @@ def estimate_substrate(
     regime: str,
     prior: float = 0.5,
     unit_labels: Sequence[str] | None = None,
-    model: str = "counts",
     alphabet: int | Sequence[int] | None = None,
 ) -> SubstratePosterior:
     """Estimate the transition probabilities of a substrate from observed states.
@@ -1541,8 +1470,6 @@ def estimate_substrate(
         unreachable in some draws (see :func:`phi_posterior`).
     unit_labels : sequence of str, optional
         A label for each unit.
-    model : str, optional
-        The method of estimation. Only ``"counts"`` is available.
     alphabet : int or sequence of int, optional
         The number of states of each unit, or one number for all of them. By default,
         2. It must be given if a unit has more, even if the data show only two of its
@@ -1566,8 +1493,6 @@ def estimate_substrate(
     WorkLimitExceeded
         If there are too many units for a table over all their states: more than 22
         binary ones.
-    NotImplementedError
-        If ``model`` is not ``"counts"``.
 
     Notes
     -----
@@ -1610,8 +1535,6 @@ def estimate_substrate(
            [0.98, 0.02],
            [0.98, 0.98]])
     """
-    if model != "counts":
-        raise NotImplementedError(f"model={model!r}; only 'counts' is implemented")
     if regime not in REGIMES:
         raise ValueError(f"regime must be one of {REGIMES}, got {regime!r}")
     try:
@@ -1684,7 +1607,6 @@ def estimate_substrate(
     n_states_observed = int(np.count_nonzero(coverage.counts))
     estimator: dict[str, Any] = {
         "regime": regime,
-        "model": model,
         "prior": float(prior),
         "n_transitions": int(coverage.counts.sum()),
         "n_states_observed": n_states_observed,
@@ -1696,7 +1618,7 @@ def estimate_substrate(
         # without this entry describes binary units.
         estimator["alphabet"] = list(sizes)
     return SubstratePosterior(
-        alpha=parameters,
+        alpha=tuple(parameters),
         regime=regime,
         prior=prior,
         coverage=coverage,

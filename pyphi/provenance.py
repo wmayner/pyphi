@@ -259,7 +259,7 @@ class Provenance:
                     "Estimator",
                     ", ".join(
                         f"{key}={self.estimator.get(key)}"
-                        for key in ("regime", "model", "n_transitions")
+                        for key in ("regime", "n_transitions")
                     ),
                 )
             )
