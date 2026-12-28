@@ -175,14 +175,14 @@ def test_len_and_iteration(ces, smaller):
     assert all(isinstance(d, Distinction) for d in ces)
 
 
-def test_lookup_without_node_labels_takes_indices_only(ces, monkeypatch):
+def test_lookup_without_unit_labels_takes_indices_only(ces, monkeypatch):
     monkeypatch.setattr(CauseEffectStructure, "_unit_labels", lambda _self: None)
     assert ces[(0, 1)].mechanism == (0, 1)
     assert ces[(1, 0)].mechanism == (0, 1)
     assert (0, 1) in ces
     assert "B" not in ces
     assert ces.get("B") is None
-    with pytest.raises(KeyError, match="no node labels"):
+    with pytest.raises(KeyError, match="no unit labels"):
         ces["B"]
     with pytest.raises(KeyError, match=r"\(1, 2\) not in this cause-effect structure"):
         ces[(1, 2)]

@@ -116,8 +116,8 @@ def causally_significant_units(cm: ArrayLike) -> tuple[int, ...]:
     cm_array = np.asarray(cm)
     inputs = cm_array.sum(0)
     outputs = cm_array.sum(1)
-    nodes_with_inputs_and_outputs = np.logical_and(inputs > 0, outputs > 0)
-    return tuple(int(i) for i in np.where(nodes_with_inputs_and_outputs)[0])
+    used = np.logical_and(inputs > 0, outputs > 0)
+    return tuple(int(i) for i in np.where(used)[0])
 
 
 def relevant_connections(
@@ -301,9 +301,9 @@ def _reaches_all(adj: list[int], n: int) -> bool:
     return False
 
 
-def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) -> bool:
+def _connected(cm: ArrayLike, units: tuple[int, ...] | None, connection: str) -> bool:
     """Return whether units are connected, in the ``"weak"`` or ``"strong"`` sense."""
-    cm_arr = np.asarray(subadjacency(cm, nodes) if nodes is not None else cm)
+    cm_arr = np.asarray(subadjacency(cm, units) if units is not None else cm)
     n = cm_arr.shape[0]
     if n <= 1:
         return True
@@ -328,7 +328,7 @@ def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) ->
     )
 
 
-def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
+def is_strong(cm: ArrayLike, units: tuple[int, ...] | None = None) -> bool:
     """Return whether a set of units is strongly connected.
 
     It is if every unit can be reached from every other unit along the direction of
@@ -340,7 +340,7 @@ def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     ----------
     cm : array_like
         A square connectivity matrix.
-    nodes : tuple of int, optional
+    units : tuple of int, optional
         The units to consider, using only the connections among them. ``None``
         considers every unit.
 
@@ -348,10 +348,10 @@ def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     -------
     bool
     """
-    return _connected(cm, nodes, "strong")
+    return _connected(cm, units, "strong")
 
 
-def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
+def is_weak(cm: ArrayLike, units: tuple[int, ...] | None = None) -> bool:
     """Return whether a set of units is weakly connected.
 
     It is if every unit can be reached from every other unit when the direction of
@@ -361,7 +361,7 @@ def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     ----------
     cm : array_like
         A square connectivity matrix.
-    nodes : tuple of int, optional
+    units : tuple of int, optional
         The units to consider, using only the connections among them. ``None``
         considers every unit.
 
@@ -369,33 +369,4 @@ def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     -------
     bool
     """
-    return _connected(cm, nodes, "weak")
-
-
-def is_full(cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]) -> bool:
-    """Return whether every unit in two groups takes part in a connection between them.
-
-    Parameters
-    ----------
-    cm : array_like
-        A connectivity matrix.
-    nodes1 : tuple of int
-        The units that the connections come from.
-    nodes2 : tuple of int
-        The units that the connections go to.
-
-    Returns
-    -------
-    bool
-        True if each unit in ``nodes1`` has a connection to at least one unit in
-        ``nodes2``, and each unit in ``nodes2`` has a connection from at least one
-        unit in ``nodes1``. Not every pair need be connected. Also true if either
-        group is empty.
-    """
-    if not nodes1 or not nodes2:
-        return True
-
-    cm_sub = subadjacency(cm, nodes1, nodes2)
-
-    # Do all nodes have at least one connection?
-    return bool(cm_sub.sum(0).all() and cm_sub.sum(1).all())
+    return _connected(cm, units, "weak")

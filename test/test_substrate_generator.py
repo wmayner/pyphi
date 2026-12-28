@@ -205,8 +205,8 @@ def test_builders_refuse_iterators_as_parameters(build, bound):
 
 
 def test_build_tpm_rejects_mismatched_unit_function_count():
-    with pytest.raises(ValueError, match="match"):
-        build_tpm(["or", "and", "or"], W2)  # 3 funcs for a 2-node weight matrix
+    with pytest.raises(ValueError, match="3 unit functions for 2 units"):
+        build_tpm(["or", "and", "or"], W2)
 
 
 def test_build_substrate_returns_substrate_with_correct_cm():

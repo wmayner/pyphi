@@ -71,29 +71,29 @@ def not_units(value: object) -> TypeError:
     )
 
 
-def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:
+def coerce_units(substrate: Substrate, units: Any) -> _Indices:
     """Return the indices of a group of units, in ascending order.
 
     Parameters
     ----------
     substrate : Substrate
         The substrate that has the units.
-    nodes : Iterable[int or str]
+    units : Iterable[int or str]
         The units, as indices or labels.
 
     Raises
     ------
     TypeError
-        If ``nodes`` is None, a single index, a string or an iterator, which can be read
+        If ``units`` is None, a single index, a string or an iterator, which can be read
         only once. One unit is written as ``("A",)`` or ``(0,)``.
     ValueError
         If a unit is unknown or given twice.
     """
-    if nodes is None:
-        raise not_units(nodes)
+    if units is None:
+        raise not_units(units)
     # Already sorted, in-range index tuples dominate the internal calls.
-    if type(nodes) is tuple:
-        raw = cast(tuple[Any, ...], nodes)
+    if type(units) is tuple:
+        raw = cast(tuple[Any, ...], units)
         if not raw:
             return cast(_Indices, raw)
         prev = -1
@@ -104,7 +104,7 @@ def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:
             prev = n
         else:
             return cast(_Indices, raw)
-    return substrate.unit_labels.coerce_to_indices(cast(Any, nodes))
+    return substrate.unit_labels.coerce_to_indices(cast(Any, units))
 
 
 @dataclass(frozen=True)

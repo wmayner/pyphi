@@ -40,6 +40,7 @@ def test_removed_model_names_give_their_replacement(name, replacement):
         ("proper_effect_tpm", "proper_effect_marginal"),
         ("cut", "partition"),
         ("apply_cut", "apply_partition"),
+        ("is_cut", "is_partitioned"),
         ("network", "substrate"),
         ("phi", "sia().phi"),
         ("big_phi", "ces().big_phi"),

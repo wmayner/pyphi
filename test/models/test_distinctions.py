@@ -295,7 +295,7 @@ class TestDistinctionsMechanismLookup:
         assert (0, 1) in basic_distinctions
         assert "B" not in basic_distinctions
         assert basic_distinctions.get("B") is None
-        with pytest.raises(KeyError, match="no node labels"):
+        with pytest.raises(KeyError, match="no unit labels"):
             basic_distinctions["B"]
         with pytest.raises(KeyError, match=r"\(1, 2\) not in this collection"):
             basic_distinctions[(1, 2)]

@@ -961,7 +961,7 @@ def _structure_unit_indices(ces):
 
     indices = _sia_unit_indices(ces.sia)
     if indices is None:
-        raise ValueError("structure's SIA carries no node indices")
+        raise ValueError("the sia of the structure does not say which units it is for")
     return indices
 
 

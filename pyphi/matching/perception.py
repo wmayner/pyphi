@@ -64,7 +64,8 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         sia = self.ces.sia
         if tuple(sia.unit_indices) != tuple(self.triggered_tpm.system_indices):
             raise ValueError(
-                "ces system nodes do not match the triggered TPM system units"
+                f"ces is for the units {tuple(sia.unit_indices)}, but triggered_tpm "
+                f"is for the units {tuple(self.triggered_tpm.system_indices)}"
             )
         triggered = self.triggered_tpm.argmax_states(self.stimulus)
         if tuple(sia.current_state) not in triggered:

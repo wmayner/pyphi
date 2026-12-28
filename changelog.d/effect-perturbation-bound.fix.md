@@ -1,0 +1,1 @@
+`system_effect_perturbation_upper_bound` could be below φₛ if the system had a `background_state` other than the current state. In one example, φₛ was 2 and the bound 0. The background is now held in the given state. The function also refuses a partitioned system again, as documented, and a system with units outside it that are not in its background.

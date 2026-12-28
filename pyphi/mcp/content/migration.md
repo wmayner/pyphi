@@ -180,7 +180,7 @@ preset's precision of 6 (for example a cause information of 0.214284 in 1.x and
 | `subsystem.unconstrained_cause_repertoire(purview)`, `unconstrained_effect_repertoire` | `system.unconstrained_repertoire(direction, purview)` |
 | `subsystem.expand_cause_repertoire(repertoire)`, `expand_effect_repertoire` | `system.expand_repertoire(direction, repertoire)` |
 | `subsystem.network` | `system.substrate` |
-| `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `partition_indices`, `partition_unit_labels`, `partitioned_mechanisms` |
+| `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `unit_indices`, `unit_labels`, `partitioned_mechanisms` |
 | `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_repertoire(direction, repertoire)`, with `distinction.cause_repertoire` or `distinction.effect_repertoire` |
 | `concept.subsystem`, `sia.subsystem` | removed; keep the `System`, or use `analysis.system` |
 | `sia.cut` (IIT 3.0, IIT 4.0 and actual-causation results) | `sia.partition` |

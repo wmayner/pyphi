@@ -28,8 +28,11 @@ from pyphi.examples import EXAMPLES
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import iit4 as new_big_phi
 from pyphi.formalism.iit4 import bounds
+from pyphi.macro import MacroSystem
+from pyphi.macro.units import MacroUnit
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.relations import AnalyticalRelations
@@ -1650,6 +1653,49 @@ class TestSystemEffectPerturbationUpperBound:
             ub = bounds.system_effect_perturbation_upper_bound(system)
             exact = Fraction(16, 3) * Fraction(1, 4)  # 4/3
             assert math.nextafter(float(ub), -math.inf) < exact <= float(ub)
+
+    def test_background_is_held_in_the_given_state(self):
+        # A and B copy each other while C is on, and turn off otherwise.
+        rows = [[b and c, a and c, 0.5] for a, b, c in all_states(3)]
+        system = System(
+            Substrate(np.array(rows)),
+            (1, 1, 0),
+            subset=(0, 1),
+            background_state=(1, 1, 1),
+            background_conditioning="CONDITION_CURRENT_STATE",
+        )
+        with config.override(**presets.iit4_2023, parallel=False):
+            assert float(system.sia().phi) == 2
+            bound = bounds.system_effect_perturbation_upper_bound(system)
+            assert float(bound) == 2
+            gating = bounds._effect_perturbation_gating_ceiling(system)
+            assert gating is not None
+            assert gating >= 2
+
+    def test_one_macro_unit(self):
+        rng = np.random.default_rng(4)
+        unit = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+        with config.override(**presets.iit4_2023, parallel=False):
+            for _ in range(10):
+                substrate = Substrate(rng.uniform(0.02, 0.98, size=(8, 3)))
+                system = MacroSystem.from_micro(substrate, (unit,), ((1, 1, 0),))
+                bound = bounds.system_effect_perturbation_upper_bound(system)
+                assert 0 < float(system.sia().phi) <= float(bound)
+
+    def test_systems_with_other_probabilities_are_rejected(self):
+        system = examples.basic_system()
+        partition = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
+        no_background = System(
+            system.substrate, system.state, subset=(0, 1), external_indices=()
+        )
+        with config.override(**presets.iit4_2023):
+            for other, message in (
+                (system.apply_partition(partition), "unpartitioned"),
+                (no_background, "background"),
+            ):
+                with pytest.raises(ValueError, match=message):
+                    bounds.system_effect_perturbation_upper_bound(other)
+                assert bounds._effect_perturbation_gating_ceiling(other) is None
 
     def test_invalid_configurations_and_systems_rejected(self):
         system = examples.basic_system()

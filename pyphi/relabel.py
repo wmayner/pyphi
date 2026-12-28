@@ -324,7 +324,7 @@ def _validate_mapping(mapping, indices):
     """
     mapping = _coerce_mapping(mapping)
     if not set(mapping) >= set(indices):
-        raise ValueError(f"mapping must cover all node indices {tuple(indices)}")
+        raise ValueError(f"mapping must cover all units, {tuple(indices)}")
     if len(set(mapping.values())) != len(mapping):
         raise ValueError("mapping must be injective")
     # Restrict to the system's own indices so array-axis order is

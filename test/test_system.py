@@ -16,6 +16,7 @@ from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.system import System
 
 from . import example_substrates
+from .conftest import IIT_3_CONFIG
 from .conftest import skip_if_no_emd_backend
 
 
@@ -159,11 +160,6 @@ def test_apply_partition_partition_dependent_state_still_differs(s):
     )
 
 
-def test_partition_indices(s, subsys_n1n2):
-    assert s.partition_indices == (0, 1, 2)
-    assert subsys_n1n2.partition_indices == (1, 2)
-
-
 def test_partitioned_mechanisms(s):
     assert s.partitioned_mechanisms == ()
     partitioned = s.apply_partition(DirectedBipartition(Direction.EFFECT, (0, 1), (2,)))
@@ -176,10 +172,6 @@ def test_connectivity_matrices_are_read_only(s, name):
     would also change φ of every other system with the same contents."""
     with pytest.raises(ValueError, match="read-only"):
         getattr(s, name)[0, 2] = 0
-
-
-def test_partition_node_labels(s):
-    assert s.partition_unit_labels == s.unit_labels
 
 
 def test_specify_elements_with_labels(standard):
@@ -229,6 +221,29 @@ def test_distinction_nonexistent(s):
     assert not s.distinction((0, 2))
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+@pytest.mark.parametrize(
+    "measure", ["GENERALIZED_INTRINSIC_DIFFERENCE", "INTRINSIC_INFORMATION"]
+)
+def test_intrinsic_specification_uses_the_configured_measure(s, preset, measure):
+    units = (Direction.EFFECT, s.unit_indices, s.unit_indices)
+    with config.override(**preset, specification_measure=measure):
+        found = s.intrinsic_specification(*units)
+        assert found == s.intrinsic_specification(*units, specification_measure=measure)
+    # The next state is certain, so its intrinsic information is zero.
+    assert (found.intrinsic_specification > 0) == (measure != "INTRINSIC_INFORMATION")
+
+
+def test_iit_3_has_no_configured_measure_for_a_specified_state(s):
+    units = (Direction.EFFECT, s.unit_indices, s.unit_indices)
+    with IIT_3_CONFIG:
+        with pytest.raises(TypeError, match="pass specification_measure="):
+            s.intrinsic_specification(*units)
+        measure = "GENERALIZED_INTRINSIC_DIFFERENCE"
+        found = s.intrinsic_specification(*units, specification_measure=measure)
+    assert found.state == (0, 0, 1)
+
+
 class TestIntrinsicInformationTies:
     """Test that intrinsic_specification() correctly tracks tied states."""
 
@@ -240,14 +255,7 @@ class TestIntrinsicInformationTies:
         """
         net = example_substrates.and_xor_substrate()
         sub = System(net, (0, 1))
-        spec = sub.intrinsic_specification(
-            Direction.CAUSE,
-            (0, 1),
-            (0, 1),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        spec = sub.intrinsic_specification(Direction.CAUSE, (0, 1), (0, 1))
         assert len(spec.ties) == 2
         tied_states = {t.state for t in spec.ties}
         assert tied_states == {(0, 1), (1, 0)}
@@ -256,14 +264,7 @@ class TestIntrinsicInformationTies:
         """All tied StateSpecifications must have the same intrinsic information."""
         net = example_substrates.and_xor_substrate()
         sub = System(net, (0, 1))
-        spec = sub.intrinsic_specification(
-            Direction.CAUSE,
-            (0, 1),
-            (0, 1),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        spec = sub.intrinsic_specification(Direction.CAUSE, (0, 1), (0, 1))
         ii_values = {float(t.intrinsic_specification) for t in spec.ties}
         assert len(ii_values) == 1, f"Tied states have different II: {ii_values}"
 
@@ -271,14 +272,7 @@ class TestIntrinsicInformationTies:
         """When a single state uniquely maximizes II, ties should have length 1."""
         net = example_substrates.and_xor_substrate()
         sub = System(net, (0, 1))
-        spec = sub.intrinsic_specification(
-            Direction.EFFECT,
-            (0, 1),
-            (0, 1),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        spec = sub.intrinsic_specification(Direction.EFFECT, (0, 1), (0, 1))
         # Effect direction should have a unique max (no tie)
         assert len(spec.ties) == 1
 

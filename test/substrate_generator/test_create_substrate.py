@@ -148,9 +148,9 @@ _COPY = {"mechanism": "copy", "inputs": (0,)}
     [
         (
             {**_SIGMOID, "params": {"determinsm": 1.0}},
-            r"node 0's params.*'determinsm'.*Did you mean 'determinism'",
+            r"unit 0's params.*'determinsm'.*Did you mean 'determinism'",
         ),
-        ({**_SIGMOID, "parms": {}}, r"node 0 .*'parms'.*Did you mean 'params'"),
+        ({**_SIGMOID, "parms": {}}, r"unit 0 .*'parms'.*Did you mean 'params'"),
         (
             {"composite": [_SIGMOID], "combination_params": {"stepness": 5.0}},
             r"combination_params.*'stepness'",
@@ -188,10 +188,10 @@ def test_mapping_keys_are_the_unit_indices(keys):
             "'nope'.*'selective'",
         ),
         ({"composite": []}, ValueError, "at least one mechanism"),
-        ({"mechanism": "copy"}, TypeError, "node 1.*'inputs'"),
-        ({"mechanism": "copy", "inputs": ("A",)}, TypeError, "node 1.*integer.*'A'"),
-        ({"mechanism": "copy", "inputs": (2,)}, ValueError, "node 1.*2.*0 to 1"),
-        ({"mechanism": "copy", "inputs": (-1,)}, ValueError, "node 1.*-1.*0 to 1"),
+        ({"mechanism": "copy"}, TypeError, "unit 1.*'inputs'"),
+        ({"mechanism": "copy", "inputs": ("A",)}, TypeError, "unit 1.*integer.*'A'"),
+        ({"mechanism": "copy", "inputs": (2,)}, ValueError, "unit 1.*2.*0 to 1"),
+        ({"mechanism": "copy", "inputs": (-1,)}, ValueError, "unit 1.*-1.*0 to 1"),
     ],
 )
 def test_create_substrate_says_what_is_wrong(spec, error, message):
@@ -252,7 +252,7 @@ def _modulated(modulators):
 def test_create_substrate_refuses_iterators(name, spec):
     """An iterator is empty when it is read again, so the unit would lose its inputs."""
     create_substrate([_COPY, spec(lambda value: (value,))])
-    with pytest.raises(TypeError, match=f"node 1.*'{name}' is an iterator"):
+    with pytest.raises(TypeError, match=f"unit 1.*'{name}' is an iterator"):
         create_substrate([_COPY, spec(lambda value: iter((value,)))])
 
 
@@ -423,7 +423,7 @@ def test_input_weights_of_the_wrong_length_are_rejected(input_weights):
             "params": {"input_weights": input_weights},
         },
     ]
-    message = rf"node 2: sigmoid has 2 inputs but {len(input_weights)} input_weights"
+    message = rf"unit 2: sigmoid has 2 inputs but {len(input_weights)} input_weights"
     with pytest.raises(ValueError, match=message):
         create_substrate(spec)
 
@@ -445,7 +445,7 @@ def test_wrong_length_input_weights_in_a_composite_name_the_submechanism():
             ]
         },
     ]
-    with pytest.raises(ValueError, match=r"node 1's composite\[0\]: resonator has 2"):
+    with pytest.raises(ValueError, match=r"unit 1's composite\[0\]: resonator has 2"):
         create_substrate(spec)
 
 
