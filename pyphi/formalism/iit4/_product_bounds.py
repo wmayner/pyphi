@@ -9,8 +9,9 @@ integers over a common divisor, which cancels from the ratio between the intact
 and the partitioned probability.
 
 - φ is exactly zero over every partition that leaves each target's probability
-  unchanged. :func:`certify_zero_tie_family` finds these partitions from the
-  sources that each target depends on, without listing them.
+  unchanged. :func:`certify_zero_tie_family` proves that there are such partitions
+  from the sources that each target depends on, and
+  :func:`first_component_preserving_partition` builds the first.
 - If every severed connection reduces the probability by nearly the same
   factor, all normalized values are nearly equal. :func:`centered_costs` removes
   the part they have in common, so that the remaining differences can be
@@ -23,15 +24,18 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import Any
+from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
 
 from pyphi.core.tpm import _dyadic
 from pyphi.direction import Direction
-from pyphi.models._lazy_ties import AllJointPartitionsFamily
-from pyphi.models._lazy_ties import ComponentPreservingFamily
-from pyphi.models._lazy_ties import first_component_preserving_partition
+from pyphi.models.partitions import JointPartition
+from pyphi.models.partitions import Part
+from pyphi.partition import all_joint_partitions
+from pyphi.partition import k_partitions
 
 from . import _kernels
 
@@ -51,8 +55,8 @@ class ZeroTieCertificate:
         partitions that keep each group in one part, or of all partitions if
         this is ``None``.
     single_prefix_stop : bool
-        Whether the general search stops at the first of them, which is then the
-        only one selected.
+        Whether the general search stops at the first of them. If not, the family
+        has at least two, so the partition margin is zero.
     """
 
     components: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...] | None
@@ -175,12 +179,8 @@ def _dependency_components(
     direction: Direction,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-) -> tuple[tuple[tuple[tuple[int, ...], tuple[int, ...]], ...], bool, bool]:
-    """Group the units connected by a dependence.
-
-    Also returns whether some mechanism unit and some purview unit belong to no
-    group.
-    """
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]:
+    """Group the units connected by a dependence."""
     t = len(supports)
     s = len(purview) if direction == Direction.CAUSE else len(mechanism)
     parent = list(range(t + s))
@@ -229,45 +229,63 @@ def _dependency_components(
             pc = tuple(purview[i] for i in ts)
         components.append((mc, pc))
     components.sort()
-
-    has_free_t = len(active_targets) < t
-    has_free_s = len(active_sources) < s
-    if direction == Direction.CAUSE:
-        return tuple(components), has_free_t, has_free_s
-    return tuple(components), has_free_s, has_free_t
+    return tuple(components)
 
 
-def _certify_component_family(
-    supports: tuple[int, ...],
-    direction: Direction,
+def first_component_preserving_partition(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-    shortcircuit: bool,
-    *,
-    exact_product: bool,
-) -> ZeroTieCertificate | None:
-    components, has_free_m, has_free_p = _dependency_components(
-        supports, direction, mechanism, purview
+    components: Sequence[tuple[tuple[int, ...], tuple[int, ...]]],
+    unit_labels: Any = None,
+) -> JointPartition | None:
+    """Return the first partition that keeps each group of units in one part.
+
+    Parameters
+    ----------
+    mechanism, purview : tuple[int, ...]
+        The units of the pair, in ascending order.
+    components : Sequence
+        The groups, each as its mechanism units and its purview units. They share no
+        units, and neither side of a group is empty.
+    unit_labels : UnitLabels, optional
+        The labels to give the partition.
+
+    Returns
+    -------
+    JointPartition or None
+        The first such partition in the order of
+        :func:`~pyphi.partition.all_joint_partitions`, or ``None`` if every
+        partition divides a group.
+    """
+    if not components:
+        every = all_joint_partitions(mechanism, purview, unit_labels)
+        return cast(JointPartition, next(iter(every)))
+    grouped = {i for units, _ in components for i in units}
+    blocks = [*components, *(((i,), ()) for i in mechanism if i not in grouped)]
+    if len(blocks) < 2:
+        return None
+    # In enumeration order, the first division of the mechanism to keep the blocks
+    # whole separates the one whose last unit comes first from all the others.
+    first, own = min(blocks, key=lambda block: block[0][-1])
+    others = {j for units, js in blocks if units != first for j in js}
+    if not own:
+        sides = (), purview
+    elif not others:
+        sides = purview, ()
+    else:
+        sides = next(
+            (one, other)
+            for pair in k_partitions(purview, 2)
+            for one, other in (pair, pair[::-1])
+            if others.isdisjoint(one) and set(own).isdisjoint(other)
+        )
+    rest = tuple(i for i in mechanism if i not in first)
+    return JointPartition(
+        Part(first, tuple(sides[0]), unit_labels=unit_labels),
+        Part(rest, tuple(sides[1]), unit_labels=unit_labels),
+        Part((), (), unit_labels=unit_labels),
+        unit_labels=unit_labels,
     )
-    if has_free_m and has_free_p:
-        if not shortcircuit:
-            return None
-        if first_component_preserving_partition(mechanism, purview, components) is None:
-            return None
-        return ZeroTieCertificate(components=components, single_prefix_stop=True)
-    if (
-        not shortcircuit
-        and not exact_product
-        and (len(components) != 1 or has_free_p or direction != Direction.EFFECT)
-    ):
-        # Without exact binary64 associativity, lazy PartitionTieSequence peers
-        # share partitioned_repertoire bit-for-bit only when every active target
-        # stays in a single part in the original factor order.
-        return None
-    family = ComponentPreservingFamily(mechanism, purview, components)
-    if family.size < 1 or (not shortcircuit and family.size < 2):
-        return None
-    return ZeroTieCertificate(components=components, single_prefix_stop=shortcircuit)
 
 
 def certify_zero_tie_family(
@@ -331,17 +349,13 @@ def certify_zero_tie_family(
         )
     ):
         return None
-    if all(m == 0 for m in supports):
-        if not shortcircuit and (
-            not exact_product or AllJointPartitionsFamily(mechanism, purview).size < 2
-        ):
-            return None
+    components = _dependency_components(supports, direction, mechanism, purview)
+    if not components:
         return ZeroTieCertificate(components=None, single_prefix_stop=shortcircuit)
-    return _certify_component_family(
-        supports,
-        direction,
-        mechanism,
-        purview,
-        shortcircuit,
-        exact_product=exact_product,
-    )
+    # The parts of the mechanism are made of the groups and the units without one.
+    blocks = len(mechanism) - sum(len(units) - 1 for units, _ in components)
+    free = len(purview) - sum(len(units) for _, units in components)
+    if blocks < 2 or (blocks == 2 and not free and not shortcircuit):
+        # There is no such partition, or only one, which leaves the margin open.
+        return None
+    return ZeroTieCertificate(components=components, single_prefix_stop=shortcircuit)

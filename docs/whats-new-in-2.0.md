@@ -254,8 +254,8 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
   warnings for dropped candidates and `StateTieFallbackWarning` for a choice
   of representative that can depend on unit order. See the
   {ref}`migration checklist <audit-earlier-analyses>`.
-- **Large mechanism searches.** Symbolic families let you count and
-  index tied cuts without building them all. PyPhi emits
+- **Large mechanism searches.** One partition is enough to show that
+  $\varphi = 0$, however many others do. PyPhi emits
   `MechanismFallbackWarning` before a binary mask search falls back
   to exhaustive enumeration.
 - **Fail-fast configuration & formalism integrity:** incompatible measure,

@@ -2,7 +2,7 @@
   "fixture_name": "nor_nand_ties_iit4_2023",
   "schema_version": 1,
   "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
-  "description": "NOR/NAND in state (0, 1). The two tied cause states have different system phi. Exhaust the mechanism partitions to retain all co-optimal zero-phi cuts.",
+  "description": "NOR/NAND in state (0, 1). The two tied cause states have different system phi. Each reducible mechanism has one partition, although every partition is evaluated.",
   "config_overrides": {
     "iit": {
       "version": "IIT_4_0_2023",
@@ -1061,26 +1061,6 @@
             [
               [
                 [],
-                []
-              ],
-              [
-                [
-                  0
-                ],
-                []
-              ],
-              [
-                [
-                  1
-                ],
-                [
-                  0
-                ]
-              ]
-            ],
-            [
-              [
-                [],
                 [
                   0
                 ]
@@ -1100,26 +1080,6 @@
             1
           ],
           "partition_ties": [
-            [
-              [
-                [],
-                []
-              ],
-              [
-                [
-                  0
-                ],
-                [
-                  0
-                ]
-              ],
-              [
-                [
-                  1
-                ],
-                []
-              ]
-            ],
             [
               [
                 [],
@@ -1254,26 +1214,6 @@
             [
               [
                 [],
-                []
-              ],
-              [
-                [
-                  0
-                ],
-                []
-              ],
-              [
-                [
-                  1
-                ],
-                [
-                  1
-                ]
-              ]
-            ],
-            [
-              [
-                [],
                 [
                   1
                 ]
@@ -1293,26 +1233,6 @@
             1
           ],
           "partition_ties": [
-            [
-              [
-                [],
-                []
-              ],
-              [
-                [
-                  0
-                ],
-                [
-                  1
-                ]
-              ],
-              [
-                [
-                  1
-                ],
-                []
-              ]
-            ],
             [
               [
                 [],

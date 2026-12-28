@@ -537,7 +537,9 @@ class SystemIrreducibilityAnalysis(
         Their partitions tie on every criterion of ``sia_tie_resolution``. The last
         criterion of the default, ``"PARTITION_LEX"``, separates any two partitions
         that sever different connections, so other partitions with the same φ are
-        then not listed. ``partition_margin`` is zero if there are any.
+        then not listed. If φₛ is 0, they are never listed, because one partition
+        that makes no difference shows that the system is reducible.
+        ``partition_margin`` is zero if there are any.
 
         When several states tie for the greatest intrinsic specification, these are
         instead the analyses of those states that have the same φₛ.
@@ -2858,8 +2860,9 @@ def _find_mip_from_tables(
             )
         return evaluated[id(partition)]
 
-    ties = tuple(evaluate(partition) for partition in selection.ties)
-    for tied, expected in zip(ties, selection.signed_phi, strict=True):
+    # If φₛ is zero, the partitions after the first are not evaluated.
+    ties = tuple(resolve_ties.one_if_reducible(map(evaluate, selection.ties)))
+    for tied, expected in zip(ties, selection.signed_phi, strict=False):
         assert tied.signed_phi is not None
         # numerics: exact — self-check of the tables at a fixed tolerance.
         if not math.isclose(

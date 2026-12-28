@@ -41,8 +41,6 @@ if TYPE_CHECKING:
     from .distinction import Distinction
 
 from . import cmp
-from ._lazy_ties import MappedMiceTieSequence
-from ._lazy_ties import PartitionTieSequence
 
 
 class MaximallyIrreducibleCauseOrEffect(
@@ -113,15 +111,10 @@ class MaximallyIrreducibleCauseOrEffect(
                 if group is None:
                     continue
                 if id(group) not in groups:
-                    if isinstance(group, MappedMiceTieSequence):
-                        groups[id(group)] = MappedMiceTieSequence(
-                            copy_of(group.owner), group.owner.ria.partition_ties
-                        )
-                    else:
-                        peers = [copy_of(peer) for peer in group]
-                        groups[id(group)] = (
-                            peers if isinstance(group, list) else tuple(peers)
-                        )
+                    peers = [copy_of(peer) for peer in group]
+                    groups[id(group)] = (
+                        peers if isinstance(group, list) else tuple(peers)
+                    )
                 setattr(owner, field, groups[id(group)])
         if root._purview_margin is None:
             root._purview_margin = margin
@@ -372,13 +365,6 @@ class MaximallyIrreducibleCauseOrEffect(
         other_ria = other.ria if hasattr(other, "ria") else other
         return self.ria.diff(other_ria)
 
-    def _partition_owner(self):
-        """Return the object that holds the group of tied partitions."""
-        group = self._partition_ties
-        if group is None and isinstance(self.ria._partition_ties, PartitionTieSequence):
-            group = self.partition_ties
-        return group.owner if isinstance(group, MappedMiceTieSequence) else self
-
     @property
     def state_ties(self):
         """This cause or effect, and one for each other state that ties with its own.
@@ -386,9 +372,6 @@ class MaximallyIrreducibleCauseOrEffect(
         They have the same purview. States tie when the mechanism specifies them
         equally strongly and with the same φ.
         """
-        owner = self._partition_owner()
-        if owner is not self:
-            return owner.state_ties
         if self._state_ties is None:
             self._state_ties = (
                 self,
@@ -408,14 +391,10 @@ class MaximallyIrreducibleCauseOrEffect(
         """
         ties = tuple(ties)
         self._state_ties = ties
-        if isinstance(self._partition_ties, MappedMiceTieSequence):
-            self._partition_ties.owner._state_ties = ties
-            targets = filter(None, [self.purview_ties])
-        elif isinstance(self.ria._partition_ties, PartitionTieSequence):
-            targets = filter(None, [self.purview_ties])
-        else:
-            targets = filter(None, [self.partition_ties, self.purview_ties])
-        for tie in chain.from_iterable(targets):
+        # Update state ties on other tied objects
+        for tie in chain.from_iterable(
+            filter(None, [self.partition_ties, self.purview_ties])
+        ):
             tie._state_ties = ties
 
     @property
@@ -431,22 +410,14 @@ class MaximallyIrreducibleCauseOrEffect(
         <pyphi.models.ria.RepertoireIrreducibilityAnalysis.partition_ties>`.
         """
         if self._partition_ties is None:
-            ria_ties = self.ria.partition_ties
-            if isinstance(ria_ties, PartitionTieSequence):
-                owner = self
-                if self.ria is not ria_ties.winner:
-                    owner = type(self)(ria_ties.winner)
-                    owner._state_ties = self._state_ties
-                    owner._purview_ties = self._purview_ties
-                    owner._purview_margin = self._purview_margin
-                self._partition_ties = owner._partition_ties = MappedMiceTieSequence(
-                    owner, ria_ties
-                )
-            else:
-                self._partition_ties = (
-                    self,
-                    *tuple(type(self)(tie) for tie in ria_ties if tie is not self.ria),
-                )
+            self._partition_ties = (
+                self,
+                *tuple(
+                    type(self)(tie)
+                    for tie in self.ria.partition_ties
+                    if tie is not self.ria
+                ),
+            )
         return self._partition_ties
 
     def set_partition_ties(self, ties):
@@ -457,8 +428,7 @@ class MaximallyIrreducibleCauseOrEffect(
         ties : Iterable[MaximallyIrreducibleCauseOrEffect]
             The whole group, including this object.
         """
-        if not isinstance(ties, MappedMiceTieSequence):
-            ties = tuple(ties)
+        ties = tuple(ties)
         self._partition_ties = ties
         # Update partition ties on other tied objects
         for tie in chain.from_iterable(
@@ -480,7 +450,7 @@ class MaximallyIrreducibleCauseOrEffect(
         φ that one of the rules excluded is not listed, although it makes
         :attr:`purview_margin` 0. ``None`` if ties were not recorded.
         """
-        return self._partition_owner()._purview_ties
+        return self._purview_ties
 
     def set_purview_ties(self, ties):
         """Record the tied purviews on this object and on those tied with it.
@@ -492,15 +462,8 @@ class MaximallyIrreducibleCauseOrEffect(
         """
         ties = ties if isinstance(ties, list) else tuple(ties)
         self._purview_ties = ties
-        # Update purview ties on other tied objects without materializing lazy sets.
-        if isinstance(self._partition_ties, MappedMiceTieSequence):
-            self._partition_ties.owner._purview_ties = ties
-            targets = self.state_ties
-        elif isinstance(self.ria._partition_ties, PartitionTieSequence):
-            targets = self.state_ties
-        else:
-            targets = chain(self.state_ties, self.partition_ties)
-        for tie in targets:
+        # Update purview ties on other tied objects
+        for tie in chain(self.state_ties, self.partition_ties):
             tie._purview_ties = ties
 
     @property

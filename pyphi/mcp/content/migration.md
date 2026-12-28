@@ -309,7 +309,6 @@ ces = pyphi.load("ces.json")     # or CauseEffectStructure.load("ces.json")
 The extensions `.json`, `.mpk`, and `.msgpack` select the format. A final
 `.gz` adds compression. Use `pyphi.Analysis.load(path)` to check the stored
 type. PyPhi 2 writes `format_version` 5 and reads versions 1 through 5.
-Version 5 preserves large partition tie families and their winners.
 Upgrade older readers before opening new files. Earlier files may omit ties or
 provenance. Recompute if complete alternatives matter. A missing record
 stays unknown on load.
@@ -378,8 +377,11 @@ read this section before anything else.
   cannot certify a maximum, it raises `UnresolvedCompositionError` by
   default. Opt in to `allow_greedy_composition=True` only for exploratory use.
 - New saves use format 5. Upgrade all readers before writing new files.
-  Versions 1 through 4 remain readable. Only newer files can record the
-  full evidence for symbolic families of partition ties.
+  Versions 1 through 4 remain readable.
+- With `shortcircuit_sia=False`, release candidates listed every partition
+  with zero loss among the ties of a reducible mechanism. The result now has
+  only one, because one is enough to show that φ is 0. Ties with φ > 0 are
+  still complete.
 - For mixed alphabets, each severed link now costs the base-2 logarithm
   of the source unit's alphabet size. Recheck the winner and Φ. Recheck
   rare responses and weak dependencies in inferred connectivity too.

@@ -978,7 +978,7 @@ class _ExactSelectionAccumulator[T]:
             ties: tuple[T, ...] = (self._default,) if self._default is not None else ()
             return SelectionResult(ties=ties, complete=complete, evaluated=evaluated)
 
-        ties = tuple(item for _, item in self._winners)
+        ties = tuple(resolve_ties.one_if_reducible(item for _, item in self._winners))
         winner_idx, winner = self._winners[0]
         replay = (
             self._get_replay()
@@ -1366,6 +1366,8 @@ class _TolerantSelectionAccumulator[T]:
                 exact_partition=False,
             )
         )
+        if not self._maximize:
+            ties = tuple(resolve_ties.one_if_reducible(ties))
         winner = ties[0]
         winner_idx = index_of.get(id(winner), -1)
 

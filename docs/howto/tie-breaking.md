@@ -511,13 +511,19 @@ orders at this precision. Reordering can still change which zero cut
 appears first, or which representative of a tied state or purview is
 reported.
 
-Use `shortcircuit_sia=False` when the complete set of partition ties,
-the signed value of the full-search winner or a margin matters. Pass
-the preset to `config.override` as above. Passing `formalism=` directly
-to `analyze` reapplies its preset, including the early-stop setting.
+A result with $\varphi=0$ reports one minimum partition and lists no
+other as tied, even after a full sweep. One partition that makes no
+difference already shows that the system or mechanism is reducible, and
+there can be hundreds of millions of others. When $\varphi>0$, the result
+lists every partition that is still tied after the last rule.
+
+Use `shortcircuit_sia=False` when the lowest signed value or a margin
+matters. Pass the preset to `config.override` as above. Passing
+`formalism=` directly to `analyze` reapplies its preset, including the
+early-stop setting.
 
 The [partition score tests](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_partition_scores.py)
-and [lazy tie tests](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_lazy_ties.py)
+and [tests of reducible pairs](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_zero_tie_certificate.py)
 cover the following boundaries.
 
 | Example | Result |
@@ -525,7 +531,7 @@ cover the following boundaries.
 | Zero versus a positive two-link cut | The two-unit system has zero loss. Only B qualifies as a complex. |
 | Three-unit example above | Only A qualifies in all six orders at precision 13. |
 | Two small positive losses | Both label orders select φₛ ≈ 9.22587 × 10⁻¹⁴. |
-| 16 sources and four targets | One zero witness suffices at precision 6. The full search represents 348,524,008 zero partitions lazily. |
+| 16 sources and four targets | One of the 348,524,008 partitions with zero loss suffices, at precision 6 as at 13. |
 | Weak three-unit cycle | All 22 cuts have positive loss. ABC qualifies with φₛ ≈ 8.68317 × 10⁻¹⁴. |
 
 ## Interaction with precision and presets

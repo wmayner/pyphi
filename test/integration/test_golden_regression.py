@@ -95,14 +95,27 @@ def _load_fixture(name: str) -> dict:
 
 def test_goldens_exercise_ties_and_nontrivial_system_normalization():
     names = {fixture.name for fixture in ALL_FIXTURES}
-    assert {"nor_nand_ties_iit4_2023", "logistic3_k8_iit4_2026"} <= names
+    assert names >= {
+        "nor_nand_ties_iit4_2023",
+        "nor_nand_tied_partitions_iit4_2023",
+        "logistic3_k8_iit4_2026",
+    }
     tied = _load_fixture("nor_nand_ties_iit4_2023")
     assert tied["sia"]["system_state"]["cause"] == [[0, 1], [1, 0]]
     assert tied["sia"]["selected_state"]["cause"] == [0, 1]
     assert tied["sia"]["phi"] == 1.0
-    state_sets = [mip["state_ties"] for mip in tied["mechanism_mips"]]
-    assert any(len(states) > 1 for states in state_sets)
-    assert any(len(s["partition_ties"]) > 1 for states in state_sets for s in states)
+    assert any(len(mip["state_ties"]) > 1 for mip in tied["mechanism_mips"])
+
+    # Partitions tie only if φ > 0. If φ is 0, one of them is reported.
+    for name in ("nor_nand_ties_iit4_2023", "nor_nand_tied_partitions_iit4_2023"):
+        counts = {
+            (mip["phi"] > 0, len(state["partition_ties"]))
+            for mip in _load_fixture(name)["mechanism_mips"]
+            for state in mip["state_ties"]
+        }
+        assert (False, 1) in counts
+        assert ((True, 2) in counts) == (name != "nor_nand_ties_iit4_2023")
+        assert all(positive or number == 1 for positive, number in counts)
 
     # The Eq. 23 requirement binds on this fixture and its MIP cuts two
     # connections. Multiplying and dividing by the normalization must differ.

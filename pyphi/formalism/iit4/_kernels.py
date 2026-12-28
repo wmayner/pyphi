@@ -1074,14 +1074,17 @@ class MechanismFactors:
 
 
 @dataclass(frozen=True, eq=False)
-class Neighbors:
-    """The partitions that may set the margin, built each time they are iterated over."""
+class LazyPartitions(Sequence[Any]):
+    """The partitions of some rows of a table, each built when it is read."""
 
     rows: NDArray[np.intp]
     partition: Callable[[int], Any]
 
     def __len__(self) -> int:
         return len(self.rows)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self.partition(int(self.rows[index]))
 
     def __iter__(self) -> Iterator[Any]:
         return (self.partition(int(row)) for row in self.rows)
@@ -1093,10 +1096,10 @@ class Selection:
 
     Attributes
     ----------
-    ties : tuple
+    ties : sequence
         The partitions that tie as the minimum partition under the
         applicable tie-resolution strategy, the first of them being the one
-        reported. If ``symbolic_ties`` is set, only the first.
+        reported. If φ is zero, the others may be left out.
     signed_phi : tuple[float, ...]
         Integrated information of each tied partition before the
         positive-part operator, as computed from the tables.
@@ -1112,9 +1115,6 @@ class Selection:
         Whether the search covered every partition. False if it stopped at a
         partition over which signed φ is zero or negative, or if it was not
         exhaustive.
-    symbolic_ties : PartitionFamily or None
-        All the partitions that tie when each has φ of exactly zero, described by
-        a rule instead of a list.
     replay : Replay or None
         Recomputes the φ of a partition exactly.
     runner_up_gap : float or None
@@ -1125,12 +1125,11 @@ class Selection:
         the partition margin is zero.
     """
 
-    ties: tuple[Any, ...]
+    ties: Sequence[Any]
     signed_phi: tuple[float, ...]
     runner_up: Any | None
     nearest: Iterable[Any]
     complete: bool
-    symbolic_ties: Any | None = None
     replay: Any | None = None
     runner_up_gap: float | None = None
     zero_margin: bool = False

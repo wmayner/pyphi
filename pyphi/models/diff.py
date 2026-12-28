@@ -79,10 +79,11 @@ class ResultDiff(Displayable):
         for a distinction, cause or effect, 𝒜 or α in actual causation, and the
         sum of α for an account. :attr:`delta_phi_symbol` says which.
     mip_changed : bool
-        Whether the minimum partition changed. It is false if the minimum
-        partition of ``b`` ties with that of ``a`` in ``a``, because either could
-        have been chosen there. For a causal link, ties are not considered, and it
-        is true only if α changed too. It is always false for an account.
+        Whether the minimum partition changed. It is false if both results are
+        reducible, or if the minimum partition of ``b`` is among the ties recorded
+        in ``a``, because either could have been chosen there. For a causal link,
+        ties are not considered, and it is true only if α changed too. It is always
+        false for an account.
     binding_direction_changed : bool or None
         Whether the direction with the smaller φ changed. ``None`` where this was
         not compared.
@@ -235,45 +236,20 @@ def _phi_of(result: Any) -> Any:
     return getattr(result, "alpha", None) if hasattr(result, "alpha") else result.phi
 
 
-def _lazy_partition_ties_of(result: Any) -> Any:
-    """Return the tied partitions of a result if they are generated on demand.
-
-    Returns ``None`` if the result stores them, or has none.
-    """
-    from pyphi.models._lazy_ties import MappedMiceTieSequence
-    from pyphi.models._lazy_ties import PartitionTieSequence
-
-    pties = getattr(result, "_partition_ties", None)
-    if isinstance(pties, (PartitionTieSequence, MappedMiceTieSequence)):
-        return pties
-    ria = getattr(result, "_ria", None)
-    if ria is not None:
-        ria_pties = getattr(ria, "_partition_ties", None)
-        if isinstance(ria_pties, PartitionTieSequence):
-            return ria_pties
-    return None
-
-
 def _mip_changed(a: Any, b: Any) -> bool:
     """Return whether the minimum partition of ``b`` could not have been that of ``a``.
 
     It could if it cuts the same connections as one of the partitions that tie
     in ``a``. If ``a`` does not record ties, the minimum partition counts as
-    changed only when the partition and φ both differ.
+    changed only when the partition and φ both differ. Between two reducible
+    results it never counts as changed: either partition only shows that φ is 0.
     """
+    if not a and not b:
+        return False
     a_part = getattr(a, "partition", None)
     b_part = getattr(b, "partition", None)
     if a_part is None or b_part is None:
         return a_part is not b_part
-    lazy_pties = _lazy_partition_ties_of(a)
-    if lazy_pties is not None:
-        if lazy_pties.contains_cut(b_part):
-            return False
-        b_key = b_part.lex_key()
-        state_ties = getattr(a, "state_ties", None) or ()
-        return all(
-            t.partition is None or t.partition.lex_key() != b_key for t in state_ties
-        )
     ties = getattr(a, "ties", None)
     if ties:
         a_tie_keys = {t.partition.lex_key() for t in ties if t.partition is not None}

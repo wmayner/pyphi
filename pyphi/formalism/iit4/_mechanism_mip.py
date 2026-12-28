@@ -91,11 +91,6 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
-from pyphi.models._lazy_ties import AllJointPartitionsFamily
-from pyphi.models._lazy_ties import ComponentPreservingFamily
-from pyphi.models._lazy_ties import PartitionFamily
-from pyphi.models._lazy_ties import PartitionTieSequence
-from pyphi.models._lazy_ties import first_component_preserving_partition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.models.state_specification import StateSpecification
@@ -813,7 +808,7 @@ def _select_pending(
         nearest: Iterable[JointPartition] = ()
         if complete:
             rows = _kernels.nearest_rows(signed_normalized, winner, roundoff=roundoff)
-            nearest = _kernels.Neighbors(rows, partition)
+            nearest = _kernels.LazyPartitions(rows, partition)
             if not nearest:
                 further = beyond()
                 if further is None:
@@ -823,7 +818,7 @@ def _select_pending(
                     for other in further
                 )
         return Selection(
-            ties=tuple(partition(int(row)) for row in ties),
+            ties=_kernels.LazyPartitions(ties, partition),
             signed_phi=tuple(float(signed_phi[row]) for row in ties),
             runner_up=None,
             nearest=nearest,
@@ -1101,67 +1096,21 @@ def _pending_from_zero_cert(
     purview: tuple[int, ...],
     unit_labels: Any,
 ) -> _PendingSelection:
-    """Build the selection for a family of partitions proved to have φ = 0."""
-    if cert.single_prefix_stop:
-        if cert.components is None:
-            winner_partition = AllJointPartitionsFamily(
-                mechanism, purview, unit_labels=unit_labels
-            ).unrank(0)
-        else:
-            found_first = first_component_preserving_partition(
-                mechanism, purview, cert.components, unit_labels=unit_labels
-            )
-            assert found_first is not None
-            winner_partition = found_first
-
-        @functools.cache
-        def build_prefix_selection() -> Selection:
-            return Selection(
-                ties=(winner_partition,),
-                signed_phi=(0.0,),
-                runner_up=None,
-                nearest=(),
-                complete=False,
-                symbolic_ties=None,
-            )
-
-        return _PendingSelection(
-            0.0,
-            0.0,
-            lambda: winner_partition,
-            build_prefix_selection,
-        )
-
-    family: PartitionFamily = (
-        AllJointPartitionsFamily(mechanism, purview, unit_labels=unit_labels)
-        if cert.components is None
-        else ComponentPreservingFamily(
-            mechanism, purview, cert.components, unit_labels=unit_labels
-        )
+    """Build the selection for a pair with partitions proved to have φ = 0."""
+    first = _product_bounds.first_component_preserving_partition(
+        mechanism, purview, cert.components or (), unit_labels
     )
-    winner_partition = family.unrank(0)
-
-    # One pending selection may serve many tied states of this purview.
-    @functools.cache
-    def build_selection() -> Selection:
-        # Every other family member is an exact zero-margin witness.
-        # Resolve these ranks once even when many states share the proof.
-        nearest = (family[1],) if family.size == 2 else (family[1], family[-1])
-        return Selection(
-            ties=(winner_partition,),
-            signed_phi=(0.0,),
-            runner_up=None,
-            nearest=nearest,
-            complete=True,
-            symbolic_ties=family,
-        )
-
-    return _PendingSelection(
-        0.0,
-        0.0,
-        lambda: winner_partition,
-        build_selection,
+    assert first is not None
+    complete = not cert.single_prefix_stop
+    selection = Selection(
+        ties=(first,),
+        signed_phi=(0.0,),
+        runner_up=None,
+        nearest=(),
+        complete=complete,
+        zero_margin=complete,
     )
+    return _PendingSelection(0.0, 0.0, lambda: first, lambda: selection)
 
 
 def _searched(
@@ -1467,34 +1416,16 @@ def _evaluate_selection(
             mechanism_measure=mechanism_measure,
         )
 
-    if selection.symbolic_ties is not None:
-        # The certificate promises bit-for-bit intact products. A tolerance
-        # here could turn a positive loss into a family of exact zeros.
-        winner = evaluate(selection.ties[0])
-        for checked in (winner, *(evaluate(p) for p in selection.nearest)):
-            # numerics: exact — verify the promised zero loss before sharing evidence.
-            if float(checked.signed_phi) != 0.0 or not np.array_equal(
-                checked.partitioned_repertoire, winner.repertoire
-            ):
-                warnings.warn(
-                    "The factor tables certify an unchanged probability "
-                    f"over {checked.partition}, but evaluating the partition "
-                    "disagrees. Searching partitions one at a time instead. "
-                    "Please report this.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                return None
-        winner.set_partition_ties(PartitionTieSequence(winner, selection.symbolic_ties))
-        if winner.normalized_phi is not None:
-            winner.partition_margin = 0.0
-        return winner
-
-    ties = tuple(evaluate(partition) for partition in selection.ties)
-    for tied, expected in zip(ties, selection.signed_phi, strict=True):
-        # numerics: exact — self-check of the tables at a fixed tolerance.
+    # If φ is zero, the partitions after the first are not evaluated.
+    ties = tuple(resolve_ties.one_if_reducible(map(evaluate, selection.ties)))
+    for tied, expected in zip(ties, selection.signed_phi, strict=False):
+        # numerics: exact — self-check of the tables at a fixed tolerance, or
+        # without one if they prove that φ is zero.
         if not math.isclose(
-            float(tied.signed_phi), expected, rel_tol=1e-11, abs_tol=1e-11
+            float(tied.signed_phi),
+            expected,
+            rel_tol=1e-11,
+            abs_tol=0.0 if selection.zero_margin else 1e-11,
         ):
             warnings.warn(
                 "The factor tables give integrated information "
@@ -1508,7 +1439,11 @@ def _evaluate_selection(
     for tie in ties:
         tie.set_partition_ties(ties)
     winner = ties[0]
-    if selection.complete and len(ties) > 1 and _strategy()[0] == "NORMALIZED_PHI":
+    if selection.zero_margin or (
+        selection.complete
+        and len(selection.ties) > 1
+        and _strategy()[0] == "NORMALIZED_PHI"
+    ):
         # A second surviving minimum already proves the margin is zero.
         winner.partition_margin = 0.0
     elif selection.nearest and winner.normalized_phi is not None:
@@ -1611,7 +1546,7 @@ def shared_zero_selection(
         system, direction, mechanism, purview, first, repertoire
     )
     if selection is not None and (
-        selection.symbolic_ties is not None
+        selection.zero_margin
         # numerics: exact — only reuse a literal zero from a stopped search.
         or (not selection.complete and selection.signed_phi == (0.0,))
     ):

@@ -63,18 +63,6 @@ AC_RIA_FIELDS = ("_partition_ties",)
 AC_SIA_FIELDS = ("_partition_ties", "_nexus_ties")
 
 
-def _symbolic_owner(group: Any) -> Any:
-    """Return the first member of a set of ties that is stored as a rule, or None."""
-    from pyphi.models._lazy_ties import MappedMiceTieSequence
-    from pyphi.models._lazy_ties import PartitionTieSequence
-
-    if isinstance(group, PartitionTieSequence):
-        return group.winner
-    if isinstance(group, MappedMiceTieSequence):
-        return group.owner
-    return None
-
-
 class TieTable:
     """Collects tied objects, so that each object and each group is stored once.
 
@@ -115,27 +103,18 @@ class TieTable:
             self.groups.append(row)
         return self._by_group[key]
 
-    def _link(self, group: Any) -> int | schema.PartitionOwnerSchema | None:
-        if group is None:
-            return None
-        winner = _symbolic_owner(group)
-        if winner is not None:
-            return schema.PartitionOwnerSchema(self._visit(winner))
-        return self.group(group)
-
     def links(self, fields: tuple[str, ...]) -> tuple[tuple[Any, ...], ...]:
         """Return the positions of the groups that each object refers to."""
-        return tuple(
-            tuple(
-                self._link(
-                    (node,)
-                    if fields == RIA_FIELDS and getattr(node, name) is None
-                    else getattr(node, name)
-                )
-                for name in fields
-            )
-            for node in self.nodes
-        )
+
+        def link(node: Any, name: str) -> int | None:
+            group = getattr(node, name)
+            if group is None:
+                if fields != RIA_FIELDS:
+                    return None
+                group = (node,)
+            return self.group(group)
+
+        return tuple(tuple(link(node, name) for name in fields) for node in self.nodes)
 
     def pack(self, peers: Iterable[Any], links: tuple) -> schema.TieTableSchema:
         """Return the stored form of the table."""
@@ -156,34 +135,12 @@ def attach_ties(nodes: list[Any], table: Any, fields: tuple[str, ...]) -> None:
     for j, row in enumerate(table.groups):
         items = [nodes[i] for i in positions(row, len(nodes), f"ties.groups[{j}]")]
         groups.append(items if j in lists else tuple(items))
-    symbolic = []
     for i, (node, row) in enumerate(zip(nodes, table.links, strict=True)):
         for name, index in zip(fields, row, strict=True):
-            if isinstance(index, schema.PartitionOwnerSchema):
-                symbolic.append((node, at(nodes, index.row, "partition_owner.row")))
-                continue
-            if name == "_partition_ties" and fields == RIA_FIELDS and index is None:
-                # A provisional format 4 family stores the descriptor on each row.
-                if _symbolic_owner(node._partition_ties) is None:
-                    raise ValueError("missing RIA partition group")
-                continue
             members = None if index is None else at(groups, index, f"ties.links[{i}]")
             # Some results are frozen and some setters propagate a selection
             # to other groups. These are the final links, including cycles.
             object.__setattr__(node, name, members)
-
-    # Every ordinary state and purview group is now in place. A MICE
-    # owner can create its view from the already restored RIA graph.
-    for node, owner in symbolic:
-        group = owner.partition_ties
-        if _symbolic_owner(group) is not owner:
-            raise ValueError("invalid symbolic partition owner")
-        if fields == MICE_FIELDS:
-            if node.ria.partition_ties is not owner.ria.partition_ties:
-                raise ValueError("MICE and RIA partition owners disagree")
-        elif node is not owner and node not in group:
-            raise ValueError("RIA is outside its symbolic partition family")
-        object.__setattr__(node, "_partition_ties", group)
 
 
 class StateReferences:

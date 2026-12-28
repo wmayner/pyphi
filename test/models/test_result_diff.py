@@ -1,7 +1,9 @@
 """Tests for pyphi.models.diff (result.diff())."""
 
 import pyphi
+from pyphi import Direction
 from pyphi.conf import presets
+from pyphi.partition import mechanism_partitions
 
 
 def test_resultdiff_describe_and_pandas():
@@ -41,6 +43,25 @@ def test_mip_reshuffle_not_flagged_but_real_change_is(s):
     assert common["mip_changed"] is False  # identical / tie-equivalent MIP
     assert float(common["delta_phi"]) == 0.0
     assert common["config_diff"] == {}
+
+
+def test_two_reducible_results_have_no_changed_mip():
+    # The first unit copies itself and the second is noise, so only a partition
+    # that cuts the first from itself makes a difference.
+    tpm = [[0.25, 0.5], [0.75, 0.5], [0.25, 0.5], [0.75, 0.5]]
+    pair = (Direction.EFFECT, (0, 1), (0, 1))
+    with pyphi.config.override(**presets.iit4_2023):
+        system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
+        results = [
+            system.find_mip(*pair, partitions=[partition])
+            for partition in mechanism_partitions(*pair[1:])
+        ]
+        a, b, *_ = [ria for ria in results if ria.phi == 0]
+        c = next(ria for ria in results if ria.phi > 0)
+        assert a.partition != b.partition
+        assert not a.diff(b).mip_changed
+        assert a.diff(c).mip_changed
+        assert c.diff(a).mip_changed
 
 
 def test_config_diff_surfaces_precision_change(s):

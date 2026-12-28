@@ -413,9 +413,8 @@ extensions `.json`, `.mpk`, and `.msgpack` select the format. A final `.gz`
 adds compression.
 
 PyPhi 2 writes `format_version` 5 and reads versions 1 through 5.
-Version 5 preserves large partition tie families and their winners.
-Upgrade older readers before opening new files. Recompute older results if complete
-tie families matter, as earlier files may omit alternatives. See
+Upgrade older readers before opening new files. Recompute older results if you
+need every tied alternative, as earlier files may omit some. See
 {doc}`Save and load results </howto/save-load>` for details.
 
 PyPhi 1.x files use a separate `jsonify` format. Results saved in that
@@ -510,13 +509,14 @@ Check these cases first when reproducing work from an earlier release candidate.
   cannot certify a maximum, it raises `UnresolvedCompositionError` by
   default. Opt in to `allow_greedy_composition=True` only for exploratory use.
 - New saves use format 5. Upgrade all readers before writing new files.
-  Versions 1 through 4 remain readable. Only newer files can record the
-  full evidence for symbolic families of partition ties.
-- Large tie families can be lazy sequences. Use
-  `ria.partition_ties.size` for the count of a symbolic family and index
-  or slice it directly. A binary mask search emits `MechanismFallbackWarning`
-  before falling back to exhaustive enumeration. Treat that warning as an
-  exception when the full search would exceed your budget.
+  Versions 1 through 4 remain readable.
+- With `shortcircuit_sia=False`, release candidates listed every partition
+  with zero loss among the ties of a reducible mechanism. The result now has
+  only one, because one is enough to show that φ is 0. Ties with φ > 0 are
+  still complete.
+- A binary mask search emits `MechanismFallbackWarning` before falling back
+  to exhaustive enumeration. Treat that warning as an exception when the
+  full search would exceed your budget.
 - Recompute IIT 4.0 analyses with units that have different numbers of
   states. For partition selection each cut connection now counts
   `log₂(k)` bits, where `k` is the number of states of its source.
