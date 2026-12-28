@@ -572,9 +572,7 @@ best = result.maximal_complex
 print(round(float(best.phi), 4), describe(best.macro_units, "ABCD"))
 print("Ties:", len(result.ties), "| Margin:", round(best.exclusion_margin, 4))
 
-# PyPhi doesn't compute φₛ for systems that can't win
-rivals = [system for system in best.excluded if system.phi is not None]
-rival = max(rivals, key=lambda system: system.phi)
+rival = max(best.excluded, key=lambda system: system.phi)
 print("Next best:", round(float(rival.phi), 4), describe(rival.macro_units, "ABCD"))
 ```
 

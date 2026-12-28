@@ -83,8 +83,6 @@ from pyphi.direction import Direction
 from pyphi.exceptions import BoundViolationError
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
-from pyphi.partition import directed_set_partitions
-from pyphi.partition import system_partition_types
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -679,43 +677,22 @@ def _first_sia_strategy() -> str | None:
     return strategy[0] if strategy else None
 
 
-def _effect_perturbation_applicable() -> bool:
-    """Whether :func:`system_effect_perturbation_upper_bound` holds under the
-    active configuration.
-
-    It does under both IIT 4.0 formalisms with directed set partitions, when
-    the minimum partition is selected first on normalized φ or on raw φ.
-    """
-
-    iit = config.formalism.iit
-    return (
-        (iit.version, iit.system_phi_measure) in SYSTEM_MEASURE_DOMAIN
-        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
-        and system_partition_types.get("DIRECTED_SET_PARTITION")
-        is directed_set_partitions
-        and _first_sia_strategy() in ("NORMALIZED_PHI", "PHI")
-    )
-
-
 def _effect_perturbation_singleton_variation(
-    ftpm: Any, u: int, full_state: tuple[int, ...], *, exact: bool
-) -> Fraction | float:
+    ftpm: Any, u: int, full_state: tuple[int, ...]
+) -> Fraction:
     """Return ``|p(1 | 0) − p(1 | 1)|`` for a system of one binary unit ``u``."""
-    zero: Fraction | float = Fraction(0) if exact else 0.0
     if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
-        return zero
+        return Fraction(0)
     parents = ftpm.parents(u)
     if u not in parents:
-        return zero
+        return Fraction(0)
     axis = parents.index(u)
     idx = [full_state[p] for p in parents]
     table = ftpm.compact_factor(u)
     p0 = float(table[tuple(idx)][1])
     idx[axis] = 1 - idx[axis]
     p1 = float(table[tuple(idx)][1])
-    if exact:
-        return abs(Fraction.from_float(p0) - Fraction.from_float(p1))
-    return abs(p0 - p1)
+    return abs(Fraction.from_float(p0) - Fraction.from_float(p1))
 
 
 def _sender_outgoing_variation(
@@ -723,38 +700,22 @@ def _sender_outgoing_variation(
     tables: list[Any],
     base_indices: list[list[int]],
     base_probs: list[float],
-    *,
-    exact: bool,
-) -> Fraction | float:
+) -> Fraction:
     """Return ``Σ_j |p_j(1 | s) − p_j(1 | s⊕i)|`` for one unit i, where s⊕i is
     the current state s with i flipped and j ranges over i's ``targets``.
     """
-    if exact:
-        total = Fraction(0)
-        for j, axis in targets:
-            idx_j = base_indices[j]
-            orig = idx_j[axis]
-            idx_j[axis] = 1 - orig
-            p_flip = float(tables[j][tuple(idx_j)][1])
-            idx_j[axis] = orig
-            total += abs(
-                Fraction.from_float(base_probs[j]) - Fraction.from_float(p_flip)
-            )
-        return total
-    diffs: list[float] = []
+    total = Fraction(0)
     for j, axis in targets:
         idx_j = base_indices[j]
         orig = idx_j[axis]
         idx_j[axis] = 1 - orig
         p_flip = float(tables[j][tuple(idx_j)][1])
         idx_j[axis] = orig
-        diffs.append(abs(base_probs[j] - p_flip))
-    return math.fsum(diffs)
+        total += abs(Fraction.from_float(base_probs[j]) - Fraction.from_float(p_flip))
+    return total
 
 
-def _effect_perturbation_min_sender_sum(
-    system: Any, *, exact: bool
-) -> Fraction | float | None:
+def _effect_perturbation_min_sender_sum(system: Any) -> Fraction | None:
     """Return the smallest total change that flipping one unit makes.
 
     For ``m >= 2`` binary units in current state s this is
@@ -782,9 +743,7 @@ def _effect_perturbation_min_sender_sum(
         int((system.state if u in units else background)[u]) for u in range(len(sizes))
     )
     if m == 1:
-        return _effect_perturbation_singleton_variation(
-            ftpm, units[0], full_state, exact=exact
-        )
+        return _effect_perturbation_singleton_variation(ftpm, units[0], full_state)
 
     unit_pos = {u: pos for pos, u in enumerate(units)}
     tables: list[Any] = []
@@ -802,21 +761,10 @@ def _effect_perturbation_min_sender_sum(
             if parent != u_j and parent in unit_pos:
                 outgoing[unit_pos[parent]].append((j, axis))
 
-    # A unit with no outgoing parents inside the system certifies zero variation.
-    zero: Fraction | float = Fraction(0) if exact else 0.0
-    if any(not targets for targets in outgoing):
-        return zero
-
-    best: Fraction | float | None = None
-    for targets in outgoing:
-        total = _sender_outgoing_variation(
-            targets, tables, base_indices, base_probs, exact=exact
-        )
-        if best is None or total < best:
-            best = total
-            if best == 0:
-                break
-    return best
+    return min(
+        _sender_outgoing_variation(targets, tables, base_indices, base_probs)
+        for targets in outgoing
+    )
 
 
 def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
@@ -888,13 +836,12 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
             "system_effect_perturbation_upper_bound requires sia_tie_resolution "
             f"to minimize NORMALIZED_PHI or PHI first; got {strategy0!r}"
         )
-    min_sum = _effect_perturbation_min_sender_sum(system, exact=True)
+    min_sum = _effect_perturbation_min_sender_sum(system)
     if min_sum is None:
         raise ValueError(
             "system_effect_perturbation_upper_bound requires an unpartitioned, "
             "nonempty system of binary units, with all other units in its background"
         )
-    assert isinstance(min_sum, Fraction)
     m = len(system.unit_indices)
     include_total = bool(config.formalism.iit.system_partition_include_total)
     if m == 1 or strategy0 == "PHI":
@@ -914,39 +861,6 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
         assumptions=tuple(assumptions),
         citation="single-sender effect-perturbation chord bound",
     )
-
-
-def _effect_perturbation_gating_ceiling(system: Any) -> float | None:
-    """Upper bound on the φₛ that :func:`~pyphi.formalism.iit4.sia` reports.
-
-    A fast form of :func:`system_effect_perturbation_upper_bound` in floating
-    point, used to skip candidate systems. For ``m >= 2`` it adds an allowance
-    for partitions that tie the normalized minimum within
-    ``config.numerics.precision``, so that a partition selected through such a
-    tie is still at or below the bound. Returns ``None`` if the bound does not
-    hold for the active configuration or for ``system``.
-    """
-    if not _effect_perturbation_applicable():
-        return None
-    tol = numerics.tolerance()
-    if tol >= 0.5:
-        return None
-    min_sum = _effect_perturbation_min_sender_sum(system, exact=False)
-    if min_sum is None:
-        return None
-    assert isinstance(min_sum, float)
-    m = len(system.unit_indices)
-    if m == 1:
-        return math.nextafter(min_sum, math.inf) if min_sum > 0.0 else 0.0
-    strategy0 = _first_sia_strategy()
-    if strategy0 == "PHI":
-        raw_up = min_sum * (1.0 + 1e-14)
-        return max(raw_up + tol, raw_up / (1.0 - tol))
-    include_total = bool(config.formalism.iit.system_partition_include_total)
-    k_max = m * m if include_total else m * (m - 1)
-    raw = (k_max / (m - 1)) * min_sum
-    raw_up = raw * (1.0 + 1e-14)
-    return max(raw_up + k_max * tol, raw_up / (1.0 - tol))
 
 
 def _solve_intrinsic_information_ceiling(total_bits: float) -> float:

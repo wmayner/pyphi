@@ -917,7 +917,7 @@ class TestMeasuredBoundProperty:
 class TestConjectureProbes:
     """Record when sampled systems exceed the conditional profiles.
 
-    Neither scenario is used for pruning. Report deviations for analysis.
+    Report deviations for analysis.
     """
 
     @staticmethod
@@ -953,7 +953,7 @@ class TestConjectureProbes:
             if sum_phi_d is None:
                 continue
             analyzed += 1
-            # Certified: gating.
+            # This bound is certified, so an excess is an error.
             assert sum_phi_d <= bound_values["I"] + TOL
             for bound_id in ("II", "III"):
                 if sum_phi_d > bound_values[bound_id] + TOL:
@@ -1559,14 +1559,6 @@ class TestSystemEffectPerturbationUpperBound:
                 assert ub.certified
                 assert ub.value == 0
                 assert isinstance(ub.value, int)
-                # Gating ceiling includes tie-refinement slack so even the
-                # tolerance-selected 1.456e-13 stays at or below it under both
-                # shortcircuit_sia settings.
-                gating = bounds._effect_perturbation_gating_ceiling(system)
-                assert gating is not None
-                for shortcircuit in (True, False):
-                    with config.override(shortcircuit_sia=shortcircuit):
-                        assert float(system.sia().phi) <= gating
 
             # Perturbing row 1 column B by 1 ULP removes the zero witness.
             perturbed = tpm.copy()
@@ -1604,9 +1596,6 @@ class TestSystemEffectPerturbationUpperBound:
                     assert ub.certified
                     phi = float(system.sia().phi)
                     assert phi <= float(ub), f"trial={trial} subset={subset}"
-                    gating = bounds._effect_perturbation_gating_ceiling(system)
-                    assert gating is not None
-                    assert phi <= gating
 
     def test_raw_phi_strategy_uses_unit_prefactor(self):
         rng = np.random.default_rng(77)
@@ -1666,9 +1655,6 @@ class TestSystemEffectPerturbationUpperBound:
             assert float(system.sia().phi) == 2
             bound = bounds.system_effect_perturbation_upper_bound(system)
             assert float(bound) == 2
-            gating = bounds._effect_perturbation_gating_ceiling(system)
-            assert gating is not None
-            assert gating >= 2
 
     def test_one_macro_unit(self):
         rng = np.random.default_rng(4)
@@ -1693,7 +1679,6 @@ class TestSystemEffectPerturbationUpperBound:
             ):
                 with pytest.raises(ValueError, match=message):
                     bounds.system_effect_perturbation_upper_bound(other)
-                assert bounds._effect_perturbation_gating_ceiling(other) is None
 
     def test_invalid_configurations_and_systems_rejected(self):
         system = examples.basic_system()

@@ -107,9 +107,7 @@ def test_competitors_use_only_background_that_the_unit_has(grain, background):
     candidate = MacroUnit((0, 1), grain, ever_on, background)
     with pyphi.config.override(**pyphi.iit4_2026):
         units = intrinsic_units(substrate, history, bounds=bounds).units
-        competitors = competing_systems(
-            substrate, candidate, history, bounds=bounds, prune="off"
-        )
+        competitors = competing_systems(substrate, candidate, history, bounds=bounds)
 
     def systems(allowed):
         """The systems whose units take background units only from ``allowed``."""

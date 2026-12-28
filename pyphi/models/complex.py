@@ -54,44 +54,29 @@ class ExcludedCandidate(Displayable, cmp.EqualByFields, ToPandasMixin):
     ----------
     unit_indices : tuple[int, ...]
         The indices of the candidate's micro units.
-    phi : float or None
-        φₛ of the candidate. ``None`` if it was not computed, because its upper bound
-        was below the φₛ of a complex that shares units with the candidate.
+    phi : float
+        φₛ of the candidate.
     macro_units : tuple[MacroUnit, ...] or None
         The candidate's units, each with its constituents and grain, if it comes from
         a grain search. A micro unit is then a unit with a single constituent.
         ``None`` if the search did not consider grains.
-    ii_ceiling : float or None
-        The upper bound on φₛ, if φₛ was not computed (see
-        :func:`pyphi.macro.complexes <pyphi.macro.search.complexes>`).
     """
 
     unit_indices: tuple[int, ...]
-    phi: float | None = field(hash=False)
+    phi: float = field(hash=False)
     macro_units: tuple[MacroUnit, ...] | None = None
-    ii_ceiling: float | None = field(default=None, hash=False)
 
     def _pandas_record(self) -> dict[str, Any]:
         record = plain_record(unit_indices=self.unit_indices, phi=self.phi)
-        if self.ii_ceiling is not None:
-            record["ii_ceiling"] = self.ii_ceiling
         if self.macro_units is not None:
             record["macro_units"] = self.macro_units
         return record
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        if self.phi is None:
-            value = (
-                f"φ ≤ {format_value(self.ii_ceiling)}"
-                if self.ii_ceiling is not None
-                else "φ not computed"
-            )
-        else:
-            value = f"φ={format_value(self.phi)}"
         return Description(
             title=cls,
-            compact=f"{cls}({self.unit_indices}, {value})",
+            compact=f"{cls}({self.unit_indices}, φ={format_value(self.phi)})",
         )
 
 
@@ -132,9 +117,7 @@ class Complex(
     is_maximal : bool
         Whether it has the highest φₛ of the substrate's complexes.
     excluded : tuple[ExcludedCandidate, ...]
-        The other candidate systems with φₛ > 0 that share units with it. A
-        grain search can also list candidates whose φₛ was not computed
-        (``None``), which might turn out to be 0.
+        The other candidate systems with φₛ > 0 that share units with it.
     macro_units : tuple[MacroUnit, ...] or None
         The units of the complex, each with its constituents and grain, if it comes
         from a grain search. A micro unit is then a unit with a single constituent.
@@ -191,15 +174,14 @@ class Complex(
         (see :class:`ExcludedCandidate`).
 
         Candidates with a higher φₛ, which a third system ruled out, do not
-        count. Neither do candidates whose φₛ was not computed, but the grain
-        search computes φₛ for every candidate that could change the margin.
+        count.
         """
         phi = float(self.phi)
         precision = _recorded_precision(self.sia)
         rivals = [
             float(c.phi)
             for c in self.excluded
-            if c.phi is not None and numerics.le(c.phi, phi, precision=precision)
+            if numerics.le(c.phi, phi, precision=precision)
         ]
         if not rivals:
             return None
@@ -263,7 +245,6 @@ class Complex(
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        not_computed = sum(c.phi is None for c in self.excluded)
         phi_label = system_phi_label(self.sia.config, self.sia)
         rows = [
             Row(phi_label, self.phi),
@@ -273,10 +254,7 @@ class Complex(
             rows.append(Row("Macro units", len(self.macro_units)))
         if self.unit_indices:
             rows.append(Row("Maximal complex", self.is_maximal))
-        rows.append(Row("Excluded candidates", len(self.excluded) - not_computed))
-        if not_computed:
-            # Listed apart from the others, because some may have φₛ = 0.
-            rows.append(Row("Ruled out by a bound on φ_s", not_computed))
+        rows.append(Row("Excluded candidates", len(self.excluded)))
         margin = self.exclusion_margin
         if margin is not None:
             rows.append(Row("Selection margin", margin))

@@ -52,10 +52,6 @@ PYPHI = Path(__file__).parents[2] / "pyphi"
 # edited, the waiver lapses and the site is re-examined.
 ALLOWLIST = {
     (
-        "pyphi/macro/search.py",
-        "return max(0.0, min(ceilings)), state",
-    ): "Compute the certified upper bound from both directions.",
-    (
         "pyphi/models/complex.py",
         "return max(0.0, phi - max(rivals))",
     ): "Report the nonnegative exclusion margin after selection.",

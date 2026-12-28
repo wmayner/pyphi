@@ -981,9 +981,7 @@ def plot_complexes(
 
     Each row is a candidate system. A green bar shows the φₛ of a complex, and a gray bar
     the φₛ of a candidate that is not a complex. A yellow bar is a candidate that would
-    be a complex if it didn't tie with another in both φₛ and Φ. An open diamond shows an
-    upper bound on φₛ, for a candidate whose φₛ was not computed because the bound is
-    below the φₛ of an overlapping complex.
+    be a complex if it didn't tie with another in both φₛ and Φ.
 
     A row is labeled with the units of the system. ``AB (0001) | C`` is a system of two
     units, one that consists of the micro units A and B, and one that is the micro unit
@@ -1020,15 +1018,14 @@ def plot_complexes(
     rows = []
     for record in result.records:
         units = frozenset(record.system.macro_units)
-        value = record.ii_ceiling if record.phi is None else record.phi
         if units in complexes:
             kind = "complex"
-        elif record.phi is None:
-            kind = "upper bound"
+        elif units in tied:
+            kind = "tied"
         else:
-            kind = "tied" if units in tied else "not a complex"
-        if value is not None and (show_candidates or kind == "complex"):
-            rows.append((kind == "complex", value, kind, record.system))
+            kind = "not a complex"
+        if show_candidates or kind == "complex":
+            rows.append((kind == "complex", record.phi, kind, record.system))
     rows.sort(key=lambda row: row[:2], reverse=True)
     rows = rows[: max(max_candidates, len(complexes))]
     title = f"{count(len(complexes), 'complex', 'complexes')} among "
@@ -1049,27 +1046,15 @@ def plot_complexes(
         ("complex", theme.effect_color),
         ("tied", theme.highlight_color),
         ("not a complex", theme.neutral_color),
-        ("upper bound", theme.cause_color),
     ):
         # Two rows can have the same shortened label, so their positions are numbers.
         positions = [i for i, row in enumerate(rows) if row[2] == name]
         if not positions:
             continue
-        options = {
-            "x": [rows[i][1] for i in positions],
-            "y": positions,
-            "hovertext": [labels[i] for i in positions],
-        }
-        if name == "upper bound":
-            trace = go.Scatter(
-                name="upper bound (φ<sub>s</sub> not computed)",
-                mode="markers",
-                marker={"symbol": "diamond-open", "size": 9, "color": color},
-                hovertemplate="%{hovertext}<br>φ<sub>s</sub> ≤ %{x:.4g}<extra></extra>",
-                **options,
-            )
-        else:
-            trace = go.Bar(
+        figure.add_trace(
+            go.Bar(
+                x=[rows[i][1] for i in positions],
+                y=positions,
                 name=name,
                 orientation="h",
                 marker={"color": color},
@@ -1077,10 +1062,10 @@ def plot_complexes(
                 textposition="outside",
                 textangle=0,
                 cliponaxis=False,
+                hovertext=[labels[i] for i in positions],
                 hovertemplate="%{hovertext}<br>φ<sub>s</sub> = %{x:.4g}<extra></extra>",
-                **options,
             )
-        figure.add_trace(trace)
+        )
     figure.update_xaxes(title_text="φ<sub>s</sub>")
     name_rows(figure, labels)
     return finish(figure, theme, title)
