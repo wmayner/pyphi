@@ -34,6 +34,8 @@ from .distinctions import Distinctions
 from .distinctions import _null_ces
 from .explanation import Explanation
 from .explanation import Finding
+from .explanation import phi_for_display
+from .explanation import reasons_section
 from .pandas import ToPandasMixin
 from .partitions import _cut_grid
 from .partitions import concise_partition
@@ -62,7 +64,7 @@ class IIT3SystemIrreducibilityAnalysis(
     Attributes
     ----------
     phi : float
-        Φ, the system-level quantity of IIT 3.0.
+        Φ, the system-level quantity of IIT 3.0. NaN if it was not computed.
     distinctions : Distinctions or None
         The distinctions of the unpartitioned system. ``None`` if Φ was found to be
         0 before they were computed.
@@ -77,7 +79,7 @@ class IIT3SystemIrreducibilityAnalysis(
     current_state : tuple[int, ...]
         The state of each unit in ``unit_indices``.
     reasons : list[NullResultReason]
-        Why Φ is 0 without a full search. Empty if the search was made.
+        Why Φ is 0 without a full search, or unknown. Empty if the search was made.
     runner_up : RunnerUp or None
         The partition with the next larger Φ. ``None`` if there was no other or
         the search stopped at a partition with Φ = 0.
@@ -167,7 +169,7 @@ class IIT3SystemIrreducibilityAnalysis(
         sections = [
             Section(
                 rows=(
-                    Row("Φ", self.phi),
+                    Row("Φ", phi_for_display(self.phi)),
                     Row("System", self._system_label()),
                     Row("Current state", self.current_state),
                 )
@@ -181,6 +183,8 @@ class IIT3SystemIrreducibilityAnalysis(
                 else ()
             )
             sections.append(Section(label="MIP", rows=mip_rows, body=mip_body))
+        if self.reasons:
+            sections.append(reasons_section(self.reasons))
         if verbosity >= PROVENANCE and self.provenance is not None:
             from pyphi.display.provenance import provenance_section
 
@@ -188,7 +192,7 @@ class IIT3SystemIrreducibilityAnalysis(
         return Description(
             title=cls,
             sections=tuple(sections),
-            compact=f"{cls}(Φ={format_value(self.phi)})",
+            compact=f"{cls}(Φ={format_value(phi_for_display(self.phi))})",
         )
 
     def _findings(self) -> tuple[Finding, ...]:
@@ -237,7 +241,7 @@ class IIT3SystemIrreducibilityAnalysis(
             result is null.
         """
         return Explanation(
-            subject=f"Φ = {format_value(self.phi)}",
+            subject=f"Φ = {format_value(phi_for_display(self.phi))}",
             level="system",
             findings=self._findings(),
         )
@@ -301,7 +305,7 @@ class IIT3SystemIrreducibilityAnalysis(
         # as for the IIT 4.0 analysis, substrates and partitions.
         if self.current_state != other.current_state:
             return False
-        return numerics.eq(self.phi, other.phi)
+        return numerics.same(self.phi, other.phi)
 
     def __bool__(self):
         """Return whether Φ is positive at the precision of this analysis.
@@ -375,9 +379,9 @@ def _null_sia(
     phi: float = 0.0,
     reasons: Any | None = None,
 ) -> IIT3SystemIrreducibilityAnalysis:
-    """Return an analysis with Φ = 0.
+    """Return an analysis without a minimum partition, by default with Φ = 0.
 
-    ``reasons`` says why the system is reducible, as a list of
+    ``reasons`` says why the system is reducible, or why Φ is unknown, as a list of
     :class:`~pyphi.models.explanation.NullResultReason`.
     """
     return IIT3SystemIrreducibilityAnalysis(

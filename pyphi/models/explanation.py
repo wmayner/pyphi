@@ -9,6 +9,7 @@ partitions, a :class:`NullResultReason` says why.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,7 +30,7 @@ from pyphi.display import Section
 
 @unique
 class NullResultReason(Enum):
-    """Why a result is zero without a full search over partitions.
+    """Why a result is zero without a full search over partitions, or is unknown.
 
     ``result.reasons`` lists the ones that apply, and :attr:`description` gives a
     reason in plain words.
@@ -63,6 +64,9 @@ class NullResultReason(Enum):
     EMPTY_CAUSE_EFFECT_STRUCTURE
         The system has no distinctions (IIT 3.0), or the transition has no causal
         links.
+    NOT_COMPUTED
+        A campaign assembled the structure without an analysis of the system, so φₛ
+        is unknown. It is NaN and not zero.
     NO_PURVIEWS
         The mechanism has no candidate purview.
     NO_POSITIVE_ALPHA
@@ -107,6 +111,7 @@ class NullResultReason(Enum):
     # Appended so existing auto() values stay stable for any integer payload.
     CONNECTIVITY_REDUCIBLE = auto()
     TPM_REDUCIBLE = auto()
+    NOT_COMPUTED = auto()
 
     @property
     def level(self) -> str:
@@ -129,6 +134,9 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     ),
     NullResultReason.NONUNIQUE_SYSTEM_STATE: (
         "its tied specified states give different Φ-structures"
+    ),
+    NullResultReason.NOT_COMPUTED: (
+        "the structure was assembled without an analysis of the system"
     ),
     NullResultReason.NO_PURVIEWS: "no candidate purview is available",
     NullResultReason.CONNECTIVITY_REDUCIBLE: (
@@ -159,6 +167,17 @@ _LEVEL_OF: dict[NullResultReason, str] = {
     reason: ("mechanism" if reason in _MECHANISM_REASONS else "system")
     for reason in NullResultReason
 }
+
+
+def phi_for_display(phi: float | None) -> float | str | None:
+    """Return a φ as a card shows it, with words if it was not computed."""
+    return "not computed" if phi is not None and math.isnan(phi) else phi
+
+
+def reasons_section(reasons: list[Any]) -> Section:
+    """Return the section of a card that says why a result is null."""
+    text = ", ".join(getattr(reason, "description", str(reason)) for reason in reasons)
+    return Section(label="Reasons", rows=(Row("", text),))
 
 
 @dataclass(frozen=True)

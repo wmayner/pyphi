@@ -34,6 +34,7 @@ def test_level_partition_is_correct():
         NullResultReason.NO_EFFECT,
         NullResultReason.NONUNIQUE_SYSTEM_STATE,
         NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE,
+        NullResultReason.NOT_COMPUTED,
     }
     mechanism = {
         NullResultReason.NO_PURVIEWS,

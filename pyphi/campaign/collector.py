@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import statistics
 import warnings
 from collections.abc import Iterable
@@ -49,6 +50,7 @@ from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
 from pyphi.cost import SECONDS_PER_UNIT
+from pyphi.models.explanation import NullResultReason
 from pyphi.scope import AxisScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import SweepResult
@@ -167,12 +169,18 @@ def _diagnostic_resolution_state(system: Any) -> Any:
 
 
 def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any) -> Any:
-    """Build a structure from a specified state, without computing φₛ."""
+    """Build a structure from a specified state. Its φₛ is NaN, for not computed."""
+    not_computed: dict[str, Any] = {
+        "phi": math.nan,
+        "reasons": [NullResultReason.NOT_COMPUTED],
+    }
     if config.formalism.iit.version == "IIT_3_0":
         from pyphi.formalism.iit3 import ces as iit3_ces
         from pyphi.models import _null_sia
 
-        return iit3_ces(system, sia=_null_sia(system), distinctions=distinctions)
+        return iit3_ces(
+            system, sia=_null_sia(system, **not_computed), distinctions=distinctions
+        )
 
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.models.ces import CauseEffectStructure
@@ -184,8 +192,10 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(
             system_state=resolution_state,
+            current_state=system.proper_state,
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
+            **not_computed,
         ),
         distinctions=resolved,
         relations=compute_relations(resolved),
@@ -692,7 +702,7 @@ def collect(
     resolution_state : optional
         For a ``ces`` campaign, the specified state to use instead of the one
         from the system irreducibility analysis, as in :meth:`.Campaign.ces`. φₛ
-        is then not computed, and the 0 reported for it is a placeholder.
+        is then NaN, even if the tasks computed it.
 
     Returns
     -------
@@ -715,7 +725,8 @@ def collect(
     something else failed. A sweep leaves out the other cells, and a map has
     ``pyphi.campaign.MISSING`` in the place of each missing value. A cause-effect
     structure has only the mechanisms that were completed, and its
-    :func:`scope_report` lists what is missing.
+    :func:`scope_report` lists what is missing. If that includes the analysis of
+    the system, φₛ is NaN.
     """
     directory = Path(directory)
     return _collect(directory, load_manifest(directory), partial, sia, resolution_state)

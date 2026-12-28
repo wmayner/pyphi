@@ -315,9 +315,9 @@ class Campaign(Displayable, ToPandasMixin):
             The specified state with which distinctions must be congruent, as
             returned by
             :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is
-            then not computed, and the 0 reported for it is a placeholder. For
-            several cells, pass a mapping from state to specification, a mapping
-            from ``(label, formalism, subset, state)`` to specification, or a
+            then not computed, so it is NaN. For several cells, pass a mapping
+            from state to specification, a mapping from
+            ``(label, formalism, subset, state)`` to specification, or a
             callable that takes that tuple. Pass this or ``sia``, not both.
         ordering : {"bottleneck_first"}, optional
             The order in which partitions are tried when those of one purview
@@ -710,7 +710,7 @@ class Campaign(Displayable, ToPandasMixin):
         resolution_state : optional
             For a ``ces`` campaign, the specified state to use instead of the
             one from the system irreducibility analysis, as in :meth:`ces`. φₛ
-            is then not computed, and the 0 reported for it is a placeholder.
+            is then NaN, even if the tasks computed it.
 
         Returns
         -------
@@ -734,7 +734,8 @@ class Campaign(Displayable, ToPandasMixin):
         something else failed. A sweep leaves out the other cells, and a map has
         ``pyphi.campaign.MISSING`` in the place of each missing value. A
         cause-effect structure has only the mechanisms that were completed, and
-        its :meth:`scope_report` lists what is missing.
+        its :meth:`scope_report` lists what is missing. If that includes the
+        analysis of the system, φₛ is NaN.
         """
         return _collect(
             self._directory,

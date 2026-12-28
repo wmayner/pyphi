@@ -395,10 +395,10 @@ def prepare_ces(
         The specified state with which distinctions must be congruent, as
         returned by
         :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is then
-        not computed, and the 0 reported for it is a placeholder. For several
-        cells, pass a mapping from state to specification, a mapping from
-        ``(label, formalism, subset, state)`` to specification, or a callable
-        that takes that tuple. Pass this or ``sia``, not both.
+        not computed, so it is NaN. For several cells, pass a mapping from state
+        to specification, a mapping from ``(label, formalism, subset, state)`` to
+        specification, or a callable that takes that tuple. Pass this or ``sia``,
+        not both.
     ordering : {"bottleneck_first"}, optional
         The order in which partitions are tried when those of one purview are
         divided among tasks. By default, their usual order.

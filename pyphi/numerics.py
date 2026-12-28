@@ -93,6 +93,21 @@ def eq(x: float, y: float, *, precision: int | None = None) -> bool:
     return math.isclose(x, y, rel_tol=epsilon, abs_tol=epsilon)
 
 
+def same(x: float | None, y: float | None) -> bool:
+    """Return whether two values are equal up to rounding error, or both missing.
+
+    A missing value is None or NaN.
+
+    Parameters
+    ----------
+    x, y : float or None
+        A value to compare.
+    """
+    if x is None or y is None:
+        return x is y
+    return eq(x, y) or (math.isnan(x) and math.isnan(y))
+
+
 def lt(x: float, y: float, *, precision: int | None = None) -> bool:
     """Return whether ``x`` is less than ``y`` by more than rounding error.
 

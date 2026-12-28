@@ -15,6 +15,17 @@ def test_eq_within_tolerance():
     assert not numerics.eq(0.5, 0.5 + 1e-12)
 
 
+def test_same_treats_a_missing_value_as_different_from_every_number():
+    nan = float("nan")
+    assert numerics.same(0.5, 0.5 + 1e-14)
+    assert not numerics.same(0.5, 0.6)
+    assert numerics.same(None, None)
+    assert numerics.same(nan, float("nan"))
+    for missing in (None, nan):
+        assert not numerics.same(missing, 0.0)
+        assert not numerics.same(0.0, missing)
+
+
 def test_exact_positivity_and_the_decimal_tolerance_have_different_boundaries():
     tiny = np.nextafter(0.0, 1.0)
     above = np.nextafter(TOL, np.inf)
