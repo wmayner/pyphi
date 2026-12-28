@@ -2207,7 +2207,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Choice among candidate causes or effects with equal α: "
                 "maximal α, then the minimality condition",
                 "Definition 1",
-                "pyphi.resolve_ties.resolve_ac_causal_link_tie",
+                "pyphi.actual.Transition.find_causal_link",
             ),
             (
                 "Causal account: the set of all causal links (actual causes "
@@ -2220,7 +2220,7 @@ PAPERS: list[dict[str, Any]] = [
                 "transition: the partition of minimum 𝒜 (the quantity "
                 "pyphi.actual.sia returns)",
                 "Eq. 20",
-                "pyphi.resolve_ties.resolve_ac_sia_tie",
+                "pyphi.actual.sia",
             ),
         ],
         "examples": [

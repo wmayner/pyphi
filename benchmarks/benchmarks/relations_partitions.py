@@ -10,6 +10,7 @@ from pyphi import combinatorics
 from pyphi import partition
 from pyphi import relations
 from pyphi import resolve_ties
+from pyphi._selection import AlphaTies
 from pyphi.models.distinctions import ResolvedDistinctions
 
 
@@ -175,4 +176,4 @@ class TieResolution:
         )
 
     def time_ac_alpha_ties_500(self) -> None:
-        resolve_ties._ac_alpha_ties(self.candidates, maximize=True)
+        AlphaTies(maximize=True)(self.candidates)

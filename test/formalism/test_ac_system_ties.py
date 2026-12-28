@@ -1,14 +1,14 @@
-"""System-level AC tie handling: MIP selection and causal nexus."""
+"""Ties in α and 𝒜: which analyses tie, and which of them is used."""
 
-from dataclasses import dataclass
 from itertools import permutations
+from types import SimpleNamespace
 
 import pytest
 
 import pyphi
 from pyphi import actual
 from pyphi import numerics
-from pyphi import resolve_ties
+from pyphi._selection import AlphaTies
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.examples import actual_causation_substrate
@@ -19,93 +19,53 @@ from test.conftest import IIT_4_CONFIG
 NOISE = 5.6e-16
 
 
-@dataclass(frozen=True)
-class FakePartition:
-    key: bytes
+class TestAlphaTies:
+    @pytest.mark.parametrize(
+        ("alphas", "smallest", "largest"),
+        [
+            ([], [], []),
+            ([0.2], [0], [0]),
+            ([0.5, 0.2, 0.2 + NOISE, 0.5 - NOISE], [1, 2], [0, 3]),
+            # α keeps its sign: a negative value is smaller than a positive one that
+            # is closer to zero, and values of opposite sign do not tie.
+            ([0.1, -0.3], [1], [0]),
+            ([0.2, -0.2, 0.0], [1], [0]),
+            ([-0.2, 0.1, -0.2 + NOISE], [0, 2], [1]),
+            # With allow_neg, α can be infinite.
+            ([float("inf"), 0.2, float("-inf"), float("inf")], [2], [0, 3]),
+        ],
+    )
+    def test_values_that_tie(self, alphas, smallest, largest):
+        analyses = [SimpleNamespace(alpha=alpha) for alpha in alphas]
+        assert AlphaTies()(analyses) == tuple(analyses[i] for i in smallest)
+        assert AlphaTies(maximize=True)(analyses) == tuple(analyses[i] for i in largest)
 
-    def lex_key(self):
-        return self.key
-
-
-@dataclass(frozen=True)
-class FakeAcSIA:
-    alpha: float
-    size: int
-    partition: FakePartition
-    cause_indices: tuple = (0,)
-    effect_indices: tuple = (0,)
-
-
-class TestResolveAcSiaTie:
-    def test_cluster_is_anchored_at_exact_minimum_in_every_order(self):
-        # Each adjacent pair ties, but the endpoints are farther apart
-        # than the tolerance. The smallest lex key belongs to the outlier.
-        a = FakeAcSIA(0.2, 2, FakePartition(b"\x03"))
-        b = FakeAcSIA(0.2 + 0.75e-13, 2, FakePartition(b"\x02"))
-        c = FakeAcSIA(0.2 + 1.5e-13, 2, FakePartition(b"\x01"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
+    @pytest.mark.parametrize("sign", [1, -1])
+    @pytest.mark.parametrize("chunk_size", [1, 2, 3])
+    def test_ties_are_measured_from_the_exact_extremum(self, sign, chunk_size):
+        # Neighbors tie, but the first and the last differ by more than the
+        # tolerance. The result must not depend on the order or on the chunks.
+        step = 0.75e-13
+        analyses = [SimpleNamespace(alpha=sign * (0.2 + i * step)) for i in range(3)]
+        fold = AlphaTies(maximize=sign < 0)
         with pyphi.config.override(precision=13):
-            for order in permutations((a, b, c)):
-                outcome = resolve_ties.resolve_ac_sia_tie(iter(order), context=ctx)
-                assert outcome.resolved is b
-                assert set(outcome.tied_set) == {a, b}
+            for order in permutations(analyses):
+                expected = tuple(a for a in order if a is not analyses[2])
+                assert fold(order) == expected
+                main = fold.create()
+                for start in range(0, len(order), chunk_size):
+                    worker = fold.create()
+                    for item in order[start : start + chunk_size]:
+                        worker.add(item)
+                    main.merge(worker.summary())
+                assert main.finish(complete=True, evaluated=3) == expected
 
-    def test_determinism_budget_is_respected_for_duplicate_cuts(self):
-        a = FakeAcSIA(0.2, 2, FakePartition(b"\x01"))
-        b = FakeAcSIA(0.2, 2, FakePartition(b"\x01"))
-        context = resolve_ties.ResolutionContext(max_escalation_level="Integration")
-        outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=context)
-        assert outcome.resolved is None
-        assert outcome.tied_set == (a, b)
-        with pytest.raises(resolve_ties.NotAComplex):
-            resolve_ties.resolve_ac_sia_tie(
-                [a, b], context=context, on_unresolved="fail"
-            )
-        context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=context)
-        assert outcome.resolved is a
-
-    def test_noise_tied_partitions_escalate_to_lex(self):
-        a = FakeAcSIA(0.2 + NOISE, 2, FakePartition(b"\x02"))
-        b = FakeAcSIA(0.2, 2, FakePartition(b"\x01"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=ctx)
-        assert outcome.resolved is b  # lex-smallest partition
-        assert set(outcome.tied_set) == {a, b}
-
-    def test_genuine_minimum_wins(self):
-        a = FakeAcSIA(0.5, 2, FakePartition(b"\x01"))
-        b = FakeAcSIA(0.2, 2, FakePartition(b"\x02"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=ctx)
-        assert outcome.resolved is b
-        assert outcome.tied_set == (b,)
-        # A genuine minimum resolves at the Integration level, without
-        # escalating to the lexicographic tie-break.
-        assert outcome.cascade_level == "Integration"
-        assert outcome.outcome == "RESOLVED"
-
-
-class TestResolveAcNexusTie:
-    def test_noise_tied_transitions_escalate_to_size(self):
-        # Equal alpha (within noise); larger transition wins.
-        a = FakeAcSIA(0.3, 1, FakePartition(b"\x01"))
-        b = FakeAcSIA(0.3 + NOISE, 2, FakePartition(b"\x02"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_nexus_tie([a, b], context=ctx)
-        assert outcome.resolved is b  # larger size
-        assert set(outcome.tied_set) == {a, b}
-
-    def test_genuine_maximum_wins(self):
-        a = FakeAcSIA(0.5, 1, FakePartition(b"\x01"))
-        b = FakeAcSIA(0.2, 2, FakePartition(b"\x02"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_nexus_tie([a, b], context=ctx)
-        assert outcome.resolved is a
-        # A genuine maximum resolves at the Integration level, without
-        # escalating to the size or lexicographic tie-breaks.
-        assert outcome.cascade_level == "Integration"
-        assert outcome.outcome == "RESOLVED"
+    def test_values_that_no_longer_tie_are_dropped_at_once(self):
+        ties = AlphaTies().create()
+        with pyphi.config.override(precision=6):
+            for i in range(40):
+                ties.add(SimpleNamespace(alpha=1.0 - i * 5e-7))
+                assert len(ties.summary()) <= 4
 
 
 def _or_and_transition():
@@ -206,6 +166,30 @@ class TestFindMipPartitionTies:
         assert ria in ria.partition_ties
 
 
+def test_nexus_ties_prefer_more_units_and_then_the_first_indices(monkeypatch):
+    def analysis(alpha, *units):
+        return AcSystemIrreducibilityAnalysis(
+            alpha=alpha,
+            partition=None,
+            size=2 * len(units),
+            cause_indices=units,
+            effect_indices=units,
+        )
+
+    small, late, first = (
+        analysis(0.3, 0),
+        analysis(0.3, 1, 2),
+        analysis(0.3 + NOISE, 0, 2),
+    )
+    other = analysis(0.2, 0, 1, 2)
+    monkeypatch.setattr(
+        actual, "_nexus_candidates", lambda *_args: iter([small, other, late, first])
+    )
+    nexus = actual.causal_nexus(actual_causation_substrate(), (1, 0), (1, 0))
+    assert nexus is first
+    assert {id(tied) for tied in nexus.nexus_ties} == {id(small), id(late), id(first)}
+
+
 class TestAcSiaEndToEnd:
     def test_zero_minimum_keeps_every_cut_regardless_of_enumeration(self, monkeypatch):
         substrate = pyphi.Substrate(
@@ -235,6 +219,22 @@ class TestAcSiaEndToEnd:
                 assert result.ties is result.partition_ties
                 assert {r.partition.lex_key() for r in result.partition_ties} == minima
                 assert result.partition.lex_key() == min(minima)
+
+    def test_worker_processes_find_the_same_ties(self, forced_dispatch):
+        substrate = pyphi.Substrate(
+            [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
+        )
+        t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
+        with IIT_4_CONFIG:
+            with pyphi.config.override(parallel=False):
+                expected = actual.sia(t)
+            with forced_dispatch():
+                result = actual.sia(t)
+        assert result == expected
+        assert len(expected.partition_ties) == 4
+        assert [r.partition for r in result.partition_ties] == [
+            r.partition for r in expected.partition_ties
+        ]
 
     def test_sia_populates_ties(self):
         # The canonical OR-AND example; ties may or may not exist, but the

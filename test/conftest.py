@@ -104,7 +104,7 @@ def _forced_dispatch(
         result = submit(executor, *args, **kwargs)
         if backend == "local":
             process_futures.append(result)
-        if any(getattr(arg, "__name__", None) == operation for arg in args):
+        if any(getattr(arg, "__name__", "").lstrip("_") == operation for arg in args):
             tasks += 1
         return result
 

@@ -15,7 +15,7 @@ Candidates are compared in one of two ways:
   from the transition probabilities as fractions
   (:mod:`pyphi.formalism.iit4._partition_scores`).
 - At ``config.numerics.precision``, for everything else
-  (:class:`TolerantSelectionFold` and :class:`AcSiaSelectionFold`).
+  (:class:`TolerantSelectionFold`, and :class:`AlphaTies` for actual causation).
 
 Notes
 -----
@@ -37,6 +37,7 @@ from numbers import Real
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
+from typing import Protocol
 from typing import cast
 
 from pyphi import numerics
@@ -2020,76 +2021,77 @@ class TolerantSelectionFold[T](
 # ---------------------------------------------------------------------------
 
 
-class _AcMinAlphaAccumulator[T]:
-    """The partitions with the smallest 𝒜 so far (see :class:`AcSiaSelectionFold`)."""
+class _HasAlpha(Protocol):
+    @property
+    def alpha(self) -> float: ...
 
-    __slots__ = ("_best", "_contenders", "_precision")
 
-    def __init__(self) -> None:
-        self._best: float | None = None
-        self._contenders: list[T] = []
-        self._precision = int(config.numerics.precision)
+class _AlphaTies[V: _HasAlpha]:
+    """The analyses that tie so far (see :class:`AlphaTies`)."""
 
-    def add(self, item: T, index: int) -> None:  # noqa: ARG002
-        item_any: Any = item
-        score = float(item_any.alpha)
-        best = self._best
-        # numerics: exact — track exact running minimum before numerics.eq band check.
-        if best is None or score < best:
-            if best is not None:
-                if not numerics.eq(score, best, precision=self._precision):
-                    self._contenders.clear()
-                else:
-                    self._contenders = [
-                        c
-                        for c in self._contenders
-                        if numerics.eq(
-                            float(cast("Any", c).alpha),
-                            score,
-                            precision=self._precision,
-                        )
-                    ]
-            self._best = score
-            self._contenders.append(item)
-        elif numerics.eq(score, best, precision=self._precision):
-            self._contenders.append(item)
+    __slots__ = ("_best", "_sign", "_ties")
 
-    def summary(self) -> tuple[T, ...]:
-        return tuple(self._contenders)
+    def __init__(self, sign: int) -> None:
+        self._sign = sign
+        self._best = math.inf
+        self._ties: list[V] = []
 
-    def merge(self, summary: tuple[T, ...]) -> None:
+    def add(self, item: V, index: int = 0) -> None:  # noqa: ARG002
+        value = self._sign * item.alpha
+        if value < self._best:
+            self._best = value
+            self._ties = [
+                tied
+                for tied in self._ties
+                if numerics.eq(self._sign * tied.alpha, value)
+            ]
+        elif not numerics.eq(value, self._best):
+            return
+        self._ties.append(item)
+
+    def summary(self) -> tuple[V, ...]:
+        return tuple(self._ties)
+
+    def merge(self, summary: tuple[V, ...]) -> None:
         for item in summary:
-            self.add(item, 0)
+            self.add(item)
 
-    def finish(
-        self,
-        *,
-        complete: bool,  # noqa: ARG002
-        evaluated: int,  # noqa: ARG002
-    ) -> resolve_ties.CascadeOutcome[T] | None:
-        if not self._contenders:
-            return None
-        resolve_fn: Any = resolve_ties._resolve_ac_search  # pyright: ignore[reportPrivateUsage]
-        return cast(
-            "resolve_ties.CascadeOutcome[T] | None",
-            resolve_fn(self._contenders, resolve_ties.resolve_ac_sia_tie),
-        )
+    def finish(self, *, complete: bool, evaluated: int) -> tuple[V, ...]:  # noqa: ARG002
+        return self.summary()
 
 
-class AcSiaSelectionFold[T](
-    Fold[T, tuple[T, ...], resolve_ties.CascadeOutcome[T] | None]
-):
-    """Selects the partition of a transition with the smallest 𝒜.
+class AlphaTies[V: _HasAlpha](Fold[V, tuple[V, ...], tuple[V, ...]]):
+    """Finds the analyses that tie for the smallest α, or for the largest.
 
-    Values are compared at ``config.numerics.precision``. The result is a
-    :class:`~pyphi.resolve_ties.CascadeOutcome`, or None if there are no partitions.
+    Every choice in actual causation starts with these (Albantakis et al. 2019):
+
+    - the minimum information partition of a mechanism and a purview has the smallest α
+      (Section 2.4), and that of a transition the smallest 𝒜 (Appendix A);
+    - an actual cause or effect has the largest α (Definitions 1 and 2), and the causal
+      nexus the largest 𝒜.
+
+    α keeps its sign, so a partition that makes an occurrence more probable comes
+    before one that makes a small difference. The paper gives no rule for ties between
+    partitions or between transitions. PyPhi reports all of them and uses the first
+    in a fixed order.
+
+    Call it with the analyses, or pass it to :func:`pyphi.parallel.map_fold`. The
+    result is a tuple in the order of the analyses. It is empty if there are none.
+
+    Parameters
+    ----------
+    maximize : bool, optional
+        Whether to find the largest α. By default, it finds the smallest.
     """
 
     combine_in_worker: bool = True
 
-    def create(self) -> _AcMinAlphaAccumulator[T]:
-        """Return a new accumulator without any candidates."""
-        return _AcMinAlphaAccumulator()
+    def __init__(self, *, maximize: bool = False) -> None:
+        self._sign = -1 if maximize else 1
+
+    def create(self) -> _AlphaTies[V]:
+        """Return a new accumulator without any analyses."""
+        return _AlphaTies(self._sign)
 
 
 # ---------------------------------------------------------------------------
@@ -2684,7 +2686,7 @@ class StrideSummaryFold[T](Fold[T, Any, tuple[SelectionResult[T], Any]]):
 
 
 __all__ = [
-    "AcSiaSelectionFold",
+    "AlphaTies",
     "ExactSelectionFold",
     "ReplaySpec",
     "SelectionResult",

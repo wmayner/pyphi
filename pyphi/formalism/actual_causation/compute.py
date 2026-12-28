@@ -22,8 +22,7 @@ import numpy as np
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
-from pyphi import resolve_ties
-from pyphi._selection import AcSiaSelectionFold
+from pyphi._selection import AlphaTies
 from pyphi._units import NonemptySubsets
 from pyphi.conf import config
 from pyphi.direction import Direction
@@ -298,16 +297,18 @@ def _find_mip(transition: Transition, direction, mechanism, purview, allow_neg=F
                 alpha=alpha,
             )
 
-    outcome = resolve_ties._resolve_ac_search(
-        candidates(), resolve_ties.resolve_ac_partition_tie
-    )
-    if outcome is None:
+    ties = AlphaTies()(candidates())
+    if not ties:
         return null(NullResultReason.NO_PARTITIONS)
-    winner = outcome.resolved
-    assert winner is not None, "AC partition cascade returned no winner"
-    if len(outcome.tied_set) > 1:
-        winner.set_partition_ties(outcome.tied_set)
-    return winner
+    mip = _first(ties, lambda ria: ria.partition.lex_key())
+    mip.set_partition_ties(ties)
+    return mip
+
+
+def _first(ties, key):
+    """Return the tied analysis that comes first by ``key``."""
+    # The key takes longer to compute than the rest of the choice.
+    return ties[0] if len(ties) == 1 else min(ties, key=key)
 
 
 def _keep_alpha(alpha: float, allow_neg: bool) -> bool:
@@ -322,9 +323,10 @@ def _find_causal_link(
 ):
     """Return the actual cause or effect of a mechanism.
 
-    This is the purview with the largest α. If several tie, the link lists them in its
-    ``extended_purview``; :mod:`pyphi.resolve_ties` determines which is its
-    ``purview``.
+    This is the purview with the largest α. If several tie and none contains another,
+    the actual cause or effect is indeterminate (Albantakis et al. 2019, Definitions 1
+    and 2). The link then lists them all in its ``extended_purview``, and its
+    ``purview`` is the first in the order of the unit indices.
 
     Parameters
     ----------
@@ -368,10 +370,8 @@ def _find_causal_link(
         for purview in purviews
     )
     valid_ria = (ria for ria in all_ria if _keep_alpha(ria.alpha, allow_neg))
-    outcome = resolve_ties._resolve_ac_search(
-        valid_ria, resolve_ties.resolve_ac_causal_link_tie
-    )
-    if outcome is None:
+    ties = _minimal_purviews(AlphaTies(maximize=True)(valid_ria))
+    if not ties:
         return CausalLink(
             _null_ac_ria(
                 transition.mechanism_state(direction),
@@ -382,11 +382,25 @@ def _find_causal_link(
                 unit_labels=transition.unit_labels,
             )
         )
-    winner = outcome.resolved
-    assert winner is not None, "AC causal-link cascade returned no winner"
-    extended_purview = tuple(r.purview for r in outcome.tied_set)
-    purview_ties = tuple(outcome.tied_set) if len(outcome.tied_set) > 1 else None
-    return CausalLink(winner, extended_purview, purview_ties=purview_ties)
+    return CausalLink(
+        _first(ties, lambda ria: ria.purview),
+        tuple(ria.purview for ria in ties),
+        purview_ties=ties if len(ties) > 1 else None,
+    )
+
+
+def _minimal_purviews(rias):
+    """Return the analyses whose purview does not contain that of another one.
+
+    An actual cause or effect has no subset with the same α (Albantakis et al. 2019,
+    condition 2 of Definitions 1 and 2).
+    """
+    purviews = [set(ria.purview) for ria in rias]
+    return tuple(
+        ria
+        for ria, purview in zip(rias, purviews, strict=True)
+        if not any(purview > other for other in purviews)
+    )
 
 
 def _directed_account(
@@ -568,10 +582,10 @@ def _sia(transition, direction, **options):
         **options,
     )
     # Zero is a possible minimum, not a certificate of a unique MIP.
-    outcome = map_fold(
+    ties = map_fold(
         _evaluate_partition,
         _get_partitions(transition, direction),
-        folder=AcSiaSelectionFold(),
+        folder=AlphaTies(),
         map_kwargs={
             "transition": transition,
             "direction": direction,
@@ -581,15 +595,13 @@ def _sia(transition, direction, **options):
         desc="Evaluating transition partitions",
         **options,
     )
-    if outcome is None:
+    if not ties:
         log.info("No partitions to evaluate; returning null AC SIA.")
         return _null_ac_sia(
             transition, direction, reasons=[NullResultReason.NO_VALID_PARTITIONS]
         )
-    result = outcome.resolved
-    assert result is not None, "AC SIA cascade returned no winner"
-    if len(outcome.tied_set) > 1:
-        result.set_ties(outcome.tied_set)
+    result = _first(ties, lambda sia: sia.partition.lex_key())
+    result.set_ties(ties)
     log.info("Finished calculating big-ac-phi data for %s.", transition)
     log.debug("RESULT: \n%s", result)
     return result

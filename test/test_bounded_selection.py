@@ -18,7 +18,6 @@ from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import resolve_ties
-from pyphi._selection import AcSiaSelectionFold
 from pyphi._selection import ExactSelectionFold
 from pyphi._selection import ReplaySpec
 from pyphi._selection import TolerantSelectionFold
@@ -429,38 +428,6 @@ def test_state_fold_positive_beats_zero_within_tolerance() -> None:
         for order in ([zero, tiny], [tiny, zero]):
             res = fold(order)
             assert res.ties == (tiny,)
-
-
-def test_ac_alpha_ties_prunes_staircase_and_fold_matches_reference() -> None:
-    """Slow monotonic α drift prunes stale contenders while matching full-list AC tie."""
-    with config.override(precision=6):
-        # Monotonic descending staircase of steps 5e-7 (< 1e-6 tolerance).
-        cands = [
-            _FakeCand(
-                phi=0.0,
-                normalized_phi=None,
-                signed_normalized_phi=None,
-                partition=_FakePartition(bytes([i])),
-                alpha=1.0 - i * 5e-7,
-            )
-            for i in range(40)
-        ]
-        ref = resolve_ties._resolve_ac_search(cands, resolve_ties.resolve_ac_sia_tie)
-        fold = AcSiaSelectionFold()
-        seq = fold(cands)
-        chunked = _run_chunked_fold(fold, cands, chunk_size=5)
-        assert ref is not None and seq is not None and chunked is not None
-        assert seq.resolved == ref.resolved
-        assert seq.tied_set == ref.tied_set
-        assert chunked.resolved == ref.resolved
-        assert chunked.tied_set == ref.tied_set
-        # Verify incremental pruning kept contenders small during the staircase.
-        acc = fold.create()
-        max_contenders = 0
-        for i, c in enumerate(cands):
-            acc.add(c, i)
-            max_contenders = max(max_contenders, len(acc._contenders))
-        assert max_contenders <= 4
 
 
 # ---------------------------------------------------------------------------

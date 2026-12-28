@@ -52,9 +52,9 @@ import numpy as np
 
 from . import connectivity
 from . import exceptions
-from . import resolve_ties
 from . import utils
 from . import validate
+from ._selection import AlphaTies
 from ._units import NonemptySubsets
 from ._units import coerce_units
 from ._units import unit_groups
@@ -1194,13 +1194,10 @@ def causal_nexus(
     log.info("Calculating causal nexus...")
     direction = validate._coerce_direction(direction, allow_bi=True)
     candidates = _nexus_candidates(substrate, before_state, after_state, direction)
-    outcome = resolve_ties._resolve_ac_search(
-        candidates, resolve_ties.resolve_ac_nexus_tie
-    )
-    if outcome is not None:
-        result = outcome.resolved
-        assert result is not None, "causal-nexus cascade returned no winner"
-        result.set_nexus_ties(sorted(outcome.tied_set, reverse=True))
+    ties = AlphaTies(maximize=True)(candidates)
+    if ties:
+        result = min(ties, key=lambda s: (-s.size, s.cause_indices, s.effect_indices))
+        result.set_nexus_ties(sorted(ties, reverse=True))
     else:
         null_transition = Transition(substrate, before_state, after_state, (), ())
         result = _null_ac_sia(null_transition, direction)
