@@ -160,43 +160,43 @@ phi_object_tie_resolution_strategies = PhiObjectTieResolutionRegistry()
 
 
 @phi_object_tie_resolution_strategies.register("PURVIEW_SIZE")
-def _(m):
+def _purview_size(m):
     """The number of units in the purview."""
     return len(m.purview)
 
 
 @phi_object_tie_resolution_strategies.register("NEGATIVE_PURVIEW_SIZE")
-def _(m):
+def _negative_purview_size(m):
     """The number of units in the purview, with its sign reversed."""
     return -len(m.purview)
 
 
 @phi_object_tie_resolution_strategies.register("PHI")
-def _(m):
+def _phi(m):
     """φ."""
     return m.phi
 
 
 @phi_object_tie_resolution_strategies.register("NEGATIVE_PHI")
-def _(m):
+def _negative_phi(m):
     """φ with its sign reversed."""
     return -m.phi
 
 
 @phi_object_tie_resolution_strategies.register("NORMALIZED_PHI")
-def _(m):
+def _normalized_phi(m):
     """φ divided by the largest value possible for the partition."""
     return m.normalized_phi
 
 
 @phi_object_tie_resolution_strategies.register("NEGATIVE_NORMALIZED_PHI")
-def _(m):
+def _negative_normalized_phi(m):
     """Normalized φ with its sign reversed."""
     return -m.normalized_phi
 
 
 @phi_object_tie_resolution_strategies.register("SIGNED_NORMALIZED_PHI")
-def _(m):
+def _signed_normalized_phi(m):
     """Normalized φ before negative values are set to zero."""
     # Normalized φ before the positive-part clamp |·|⁺. Among partitions
     # whose clamped normalized φ is positive this key equals NORMALIZED_PHI,
@@ -208,7 +208,7 @@ def _(m):
 
 
 @phi_object_tie_resolution_strategies.register("PARTITION_LEX")
-def _(m):
+def _partition_lex(m):
     """The partition's place in a fixed order."""
     return m.partition.lex_key()
 

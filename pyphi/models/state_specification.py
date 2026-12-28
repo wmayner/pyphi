@@ -297,12 +297,12 @@ distinction_phi_normalizations = DistinctionPhiNormalizationRegistry()
 
 
 @distinction_phi_normalizations.register("NONE")
-def _(partition: _PartitionBase) -> float:  # noqa: ARG001
+def _no_normalization(partition: _PartitionBase) -> float:  # noqa: ARG001
     return 1
 
 
 @distinction_phi_normalizations.register("NUM_CONNECTIONS_CUT")
-def _(partition: _PartitionBase) -> float:
+def _num_connections_cut(partition: _PartitionBase) -> float:
     num = partition.num_connections_cut()
     # A partition that severs no connections has no normalization scale.
     return 1 / num if num else 1

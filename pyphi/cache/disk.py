@@ -184,9 +184,7 @@ def _identity(entry: Any) -> str | None:
     """
     if is_part_of_pyphi(entry):
         definition = entry if hasattr(entry, "__qualname__") else type(entry)
-        # The line tells functions of the same name apart.
-        line = getattr(getattr(entry, "__code__", None), "co_firstlineno", None)
-        return f"{definition.__module__}.{definition.__qualname__}:{line}"
+        return f"{definition.__module__}.{definition.__qualname__}"
     identity = getattr(entry, "__pyphi_cache_id__", None)
     return f"extension:{identity}" if isinstance(identity, str) and identity else None
 

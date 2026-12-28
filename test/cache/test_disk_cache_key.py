@@ -12,7 +12,9 @@ from pyphi.cache import disk
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.registered import REGISTRIES
+from pyphi.conf.registered import load_registry
 from pyphi.measures.distribution import emd
+from pyphi.parallel import map_reduce
 from pyphi.substrate import Substrate
 
 
@@ -180,3 +182,21 @@ def test_every_registered_function_of_pyphi_has_an_identity():
                 with config.override({f"iit.{option}": name}, validate_config=False):
                     key = disk.result_cache_key(system, "sia", config.snapshot())
                 assert key is not None, (option, name)
+
+
+def test_the_functions_of_pyphi_have_the_same_identity_in_a_worker():
+    """Otherwise a parallel sweep doesn't use the results on disk."""
+    registries = {
+        path
+        for options in REGISTRIES.values()
+        for paths in options.values()
+        for path in paths
+    }
+    entries = [
+        entry for path in registries for entry in load_registry(*path).store.values()
+    ]
+    with config.override(parallel_workers=2):
+        identities = map_reduce(
+            disk._identity, entries, parallel=True, sequential_threshold=1
+        )
+    assert identities == [disk._identity(entry) for entry in entries]
