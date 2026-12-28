@@ -5,8 +5,10 @@ It makes them treat order, progress, early stopping and errors in the same way.
 
 from __future__ import annotations
 
+import inspect
 import math
 import time
+import warnings
 from collections import deque
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -26,6 +28,9 @@ from pyphi.parallel.sampling import DEFAULT_SAMPLE_SIZE
 from pyphi.parallel.sampling import _chunksize_from_timing
 
 _SENTINEL = object()
+# The warnings from other processes that were shown already. Python shows a
+# warning only once for each place in the code, unless a filter says otherwise.
+_shown_warnings: dict[Any, Any] = {}
 _MAX_COMBINED_CHUNK = 512
 _MAX_UNCOMBINED_CHUNK = 256
 
@@ -64,6 +69,38 @@ def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any
 def _make_worker_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
     """Return a version of ``fn`` for workers, with these settings but no parallelism."""
     return partial(_run_worker, fn, snapshot.without_parallelism())
+
+
+def _with_warnings(fn: Callable[..., Any], *args: Any) -> tuple[Any, list[Any]]:
+    """Call ``fn`` in another process, and return its result and its warnings."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        result = fn(*args)
+    return result, [(w.message, w.category, w.filename, w.lineno) for w in caught]
+
+
+def _result_with_warnings(future: Any) -> Any:
+    """Return the result of :func:`_with_warnings` after giving the warnings here.
+
+    The filters of this process decide what happens to them.
+    """
+    result, caught = future.result()
+    for message, category, filename, lineno in caught:
+        module = inspect.getmodule(None, filename)
+        warnings.warn_explicit(
+            message,
+            category,
+            filename,
+            lineno,
+            module=module.__name__ if module else None,
+            registry=_shown_warnings,
+        )
+    return result
+
+
+def _plain_result(future: Any) -> Any:
+    """Return the result of a future."""
+    return future.result()
 
 
 def cancel_futures(futures: list[Any]) -> None:
@@ -658,6 +695,7 @@ def run_windowed_fold(
     shortcircuit: Any,
     total: int | None,
     progress_bar: Any = None,
+    result_fn: Callable[[Any], Any] = _plain_result,
 ) -> Any:
     """Have workers do the rest of a fold, and return its result.
 
@@ -689,7 +727,7 @@ def run_windowed_fold(
         while in_flight:
             if ordered or sc_active:
                 fut, indices, chunk_len = in_flight.popleft()
-                payload, count, triggered = fut.result()
+                payload, count, triggered = result_fn(fut)
             else:
                 pending_futs = [entry[0] for entry in in_flight]
                 done_futs, _ = wait_any_fn(pending_futs)
@@ -702,7 +740,7 @@ def run_windowed_fold(
                         break
                 assert entry is not None
                 fut, indices, chunk_len = entry
-                payload, count, triggered = fut.result()
+                payload, count, triggered = result_fn(fut)
 
             if combine_in_worker:
                 acc.merge(payload)
@@ -804,6 +842,7 @@ def collect_chunk_futures(
     as_completed_fn: Callable[[list[Any]], Iterable[Any]],
     cancel_fn: Callable[[list[Any]], None],
     progress_bar: Any = None,
+    result_fn: Callable[[Any], Any] = _plain_result,
 ) -> list[Any]:
     """Return the results of the submitted chunks.
 
@@ -819,7 +858,7 @@ def collect_chunk_futures(
     )
     try:
         for fut in iterator:
-            chunk_results, triggered = fut.result()
+            chunk_results, triggered = result_fn(fut)
             results.extend(chunk_results)
             if progress_bar is not None:
                 progress_bar.update(len(chunk_results))

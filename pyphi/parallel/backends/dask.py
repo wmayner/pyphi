@@ -18,6 +18,8 @@ Notes
 The workers receive the current settings with each chunk of items, so they do
 not have to be configured.
 
+Warnings that are given on a worker appear in the log of that worker.
+
 Only the outermost level of parallel work is divided among the workers. A
 parallel computation that starts inside a worker runs there, one item after
 another. If it waited for other workers, they could all end up waiting for one
