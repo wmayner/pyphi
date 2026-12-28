@@ -1,9 +1,9 @@
 """The task files, output files, manifest and reports of campaigns.
 
-:class:`CampaignStatus`, :class:`ScopeReport`, :class:`TaskError` and
-:class:`CalibrationResult` are what a user receives from a
-:class:`~pyphi.campaign.Campaign`. The other classes describe the contents of a
-campaign directory.
+A user receives :class:`CampaignManifest`, :class:`CampaignStatus`,
+:class:`ScopeReport`, :class:`TaskError` and :class:`CalibrationResult` from a
+:class:`~pyphi.campaign.Campaign`. The other classes describe what the files in its
+directory contain.
 """
 
 from __future__ import annotations

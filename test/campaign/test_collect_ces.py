@@ -7,7 +7,7 @@ import pytest
 from pyphi import Substrate
 from pyphi import examples
 from pyphi.campaign import Campaign
-from pyphi.campaign import CESGroupRecord
+from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.runner import run_task
 from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config

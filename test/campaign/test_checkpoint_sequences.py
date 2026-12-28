@@ -11,9 +11,9 @@ from hypothesis.stateful import invariant
 from hypothesis.stateful import rule
 
 from pyphi.campaign import CampaignManifest
-from pyphi.campaign import CampaignTaskOutput
-from pyphi.campaign import CellOutput
 from pyphi.campaign import TaskRecord
+from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import CellOutput
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import read_outputs
 from test.hypothesis_utils import example_budget
