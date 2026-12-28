@@ -54,8 +54,8 @@ $s_i$
 
 $w_i$
 : The weight of input $i$. With `build_substrate`, the inputs of a unit are the units with
-  a nonzero weight to it. With `create_substrate`, every input has weight 1 unless you
-  give `input_weights`.
+  a nonzero weight to it, unless you list others with `inputs`. With `create_substrate`,
+  every input has weight 1 unless you give `input_weights`.
 
 $n$
 : The number of inputs.
@@ -123,7 +123,7 @@ A pattern is a tuple with the state of each input, 0 or 1, in the order of the i
 
 | Name | Probability of being ON | Parameters |
 | --- | --- | --- |
-| `"sor"` | $c$ if the inputs match a pattern in `pattern_selection`, otherwise 0 | `pattern_selection`, `ceiling` |
+| `"sor"` | $c$ if the inputs match a pattern in `pattern_selection`, otherwise $f$ | `pattern_selection`, `floor`, `ceiling` |
 | `"gabor"` | $c$ if the inputs match a pattern in `preferred_states`, $f$ if they match the opposite of one, otherwise ½ | `preferred_states`, `floor`, `ceiling` |
 | `"boolean"` | 1 if the inputs match a pattern in `on_inputs`, otherwise 0. Only for `build_substrate`, with weights of 0 or 1 | `on_inputs` |
 
