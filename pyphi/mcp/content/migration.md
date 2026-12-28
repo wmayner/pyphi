@@ -502,9 +502,11 @@ read this section before anything else.
   under IIT 4.0 (rc3: the whole substrate's state).
 - `System.sia()` and `System.ces()` raise `StateUnreachableForwardsError`
   for a state that the formalism in effect for the call (from `formalism=` or
-  `config.override`) cannot analyze (rc3 returned Φ = 0); the complex
-  functions check a `System` given in `candidates=` the same way. A system
-  built with `validate_system_states` off is not checked. `System.ces(sia=, distinctions=)` and
+  `config.override`) cannot analyze (rc3 returned Φ = 0). So do the complex
+  functions and the grain search, unless its units can have several updates
+  (rc3 returned no complexes). The complex functions check a `System` given in
+  `candidates=` the same way. A system built with `validate_system_states` off
+  is not checked. `System.ces(sia=, distinctions=)` and
   `Campaign.ces(sia=)` raise `ValueError` for results of another system.
 - `MacroSystem.from_micro` without `unit_labels` (and every grain-search
   complex) labels units by their micro constituents (`"C"`, `"AB"`), not
