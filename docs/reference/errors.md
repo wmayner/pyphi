@@ -81,8 +81,8 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   too densely connected for its size. See {doc}`../howto/large-systems`.
 
 `IntractableMacroTransitionError`
-: A unit that spans several time steps has transition probabilities too small to
-  compute exactly within the budget. Use a shorter window or fewer constituents.
+: The transition probabilities of a macro unit would need too large a table. Use a unit
+  with fewer micro constituents or a smaller micro grain.
 
 `NonConvergenceError`
 : {func}`pyphi.dynamics.settle` found no fixed point. Either the states enter a

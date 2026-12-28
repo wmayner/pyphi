@@ -31,7 +31,7 @@ def test_untimed_replicates_survive_report_serialization():
 
 
 def test_archived_raw_runs_can_be_merged():
-    archive = Path(__file__).resolve().parents[1] / "docs/_static/pyphi-2.0-metrics.json"
+    archive = Path(__file__).resolve().parents[2] / "docs/_static/pyphi-2.0-metrics.json"
     runs = json.loads(archive.read_text(encoding="utf-8"))["raw_runs"]
     for run in runs:
         assert merge_replicates([run], "first_call") == run

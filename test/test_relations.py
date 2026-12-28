@@ -299,3 +299,25 @@ def test_relations_are_equal_as_sets():
             assert not equal or hash(a) == hash(b)
             answers.add(equal)
     assert answers == {True, False}
+
+
+def test_self_relations_are_the_same_for_every_representation():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = pyphi.analyze(sub, (0, 0, 0)).ces
+        ar = ces.relations
+        cr = ar.materialize()
+        nr = relations.NullRelations()
+        assert len(cr.self_relations) == 3
+        assert cr.self_relations == tuple(
+            sorted(ar.self_relations, key=lambda r: tuple(next(iter(r)).mechanism))
+        )
+        assert nr.self_relations == ()
+
+
+def test_filter_keeps_the_relations_that_meet_a_condition():
+    with IIT_4_CONFIG, config.override(relation_computation="CONCRETE"):
+        found = pyphi.analyze(examples.basic_substrate(), (0, 0, 0)).relations
+    pairs = found.filter(lambda r: len(r) == 2)
+    assert set(pairs) == {r for r in found if len(r) == 2}
+    assert 0 < len(pairs) < len(found)

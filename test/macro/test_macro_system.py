@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
@@ -16,8 +17,11 @@ from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from pyphi.utils import all_states
+from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import CG_TPM
 from test.macro.test_macro_tpm import _asymmetric_substrate
 from test.macro.test_macro_tpm import _bbx_micro_tpm
@@ -150,6 +154,18 @@ class TestProtocolSurface:
         for tpm in (system.cause_marginal, system.effect_marginal):
             for k in range(2):
                 assert tpm.factor(k).shape == (2, 2, 2)
+
+    def test_both_tpms_have_the_labels_of_the_units(self):
+        system = _cg_macro_system()
+        given = MacroSystem.from_micro(
+            system.micro_substrate,
+            system.macro_units,
+            system.micro_history,
+            unit_labels=["X", "Y"],
+        )
+        for macro, labels in ((system, ("AB", "CD")), (given, ("X", "Y"))):
+            assert macro.cause_marginal.unit_labels == labels
+            assert macro.effect_marginal.unit_labels == labels
 
     def test_proper_tpms_equal_tpms(self):
         system = _cg_macro_system()
@@ -480,3 +496,48 @@ def test_identity_macro_system_equals_the_micro_system_under_2026(
     assert_nontrivial(expected)
     assert expected["ces"]["relations"]
     assert_same_analysis(expected, got)
+
+
+def test_macro_system_apply_partition_preserves_macro_fields_and_hash():
+    tpm = np.array([[0.1, 0.2], [0.3, 0.85], [0.85, 0.55], [0.65, 0.7]])
+    sub = Substrate(tpm, unit_labels=("A", "B"))
+    unit = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
+    with IIT_4_CONFIG:
+        ms = MacroSystem.from_micro(sub, (unit,), ((0, 0),))
+        h1 = hash(ms)
+        assert hash(ms) == h1
+        part = DirectedBipartition(Direction.EFFECT, (0,), (0,))
+        cut_ms = ms.apply_partition(part)
+        assert type(cut_ms) is MacroSystem
+        assert cut_ms.macro_units == ms.macro_units
+        assert cut_ms.micro_substrate == ms.micro_substrate
+        assert cut_ms.micro_history == ms.micro_history
+        assert cut_ms.cause_marginal is ms.cause_marginal
+        assert cut_ms != ms
+        assert hash(cut_ms) != h1
+
+
+@pytest.mark.parametrize(
+    ("preset", "phi"),
+    [(presets.iit4_2023, 0.0840385604), (presets.iit4_2026, 0.0582926913)],
+)
+def test_tied_partitions_count_the_same_for_micro_and_macro_units(preset, phi):
+    """Two units in the middle of a chain have minimum partitions with different φ.
+
+    φ is 0.042 if one of their two connections is cut, and 0.084 if both are, so it is
+    the same per connection. The higher φ counts. In the 2026 version, the intrinsic
+    information of the state limits it. The probabilities of the two systems are
+    computed in different ways, and can differ in their last bits.
+    """
+    end, middle = (0.1, 0.7), (0.3, 0.98, 0.9)
+    tpm = [
+        [end[b], middle[a + c], middle[b + d], end[c]] for a, b, c, d in all_states(4)
+    ]
+    substrate, state = Substrate(tpm), (0, 1, 1, 0)
+    with config.override(**preset):
+        micro = System(substrate, state, subset=(1, 2)).sia()
+        macro = MacroSystem.from_micro(
+            substrate, [micro_unit(1), micro_unit(2)], state
+        ).sia()
+    assert micro.phi == pytest.approx(phi, abs=1e-10)
+    assert macro.phi == pytest.approx(micro.phi, abs=1e-13)

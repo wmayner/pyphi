@@ -117,10 +117,10 @@ def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
         system_partition_scheme="DIRECTED_BIPARTITION",
         **PIN,
     ):
-        specs = _plan_sia(_system(), units_per_job=40.0)
+        specs = _plan_sia(_system(), units_per_job=80.0)
         assert len(specs) == 3
         _assert_covered([spec.partitions for spec in specs], 6)
-        assert all(spec.units <= 40 for spec in specs)
+        assert all(spec.units <= 80 for spec in specs)
 
     # A 10-unit ring is searched by dynamic programming.
     from pyphi.substrate_generator import build_substrate
@@ -210,7 +210,7 @@ def test_memory_classes_stratify_purview_ranges():
         # A budget above the costliest single purview but below any whole
         # mechanism forces rung 2 (purview-range) splitting.
         specs = plan_ces_shards(
-            _system(), CESScope(), units_per_job=200.0, memory_floor_bytes=0
+            _system(), CESScope(), units_per_job=40.0, memory_floor_bytes=0
         )
     ranges = [s for s in specs if s.kind == "purview_range"]
     assert ranges
@@ -223,7 +223,7 @@ def test_memory_classes_stratify_purview_ranges():
         units[s.mechanism, s.direction, s.memory_bytes].append(s.units)
     assert any(len(group) > 1 for group in units.values())
     for group in units.values():
-        assert len(group) == math.ceil(sum(group) / 200)
+        assert len(group) == math.ceil(sum(group) / 40)
 
 
 def test_plan_bounds_the_purview_enumeration(monkeypatch):
@@ -269,6 +269,7 @@ def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
 def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep():
     from pyphi.campaign.plan import _cell_weights
     from pyphi.cost import estimate_analysis
+    from pyphi.cost import units_for_runtime
     from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
 
     sub = _noisy_xor_substrate()
@@ -277,9 +278,12 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
     with config.override(**presets.iit4_2026, **PIN):
         base = estimate_analysis(sub, compute="sia")
         full = estimate_analysis(sub, compute="ces")
+        # The second pair of states, and the structures that are compared.
+        search = units_for_runtime(base.system_partition_seconds)
+        distinctions = units_for_runtime(full.distinction_seconds)
         plan = Campaign.ces(sub, states=state, units_per_job=1e12)
         (task,) = plan._manifest.tasks[1:]
-        assert task.units == 2 * base.system_partition_units + full.distinction_units
+        assert task.units == pytest.approx(base.total_units + search + distinctions)
         for compute, scope in (
             ("sia", None),
             ("ces", None),
@@ -289,10 +293,10 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
                 cells, {"xor": sub}, compute, scope
             )
             requested = estimate_analysis(sub, compute=compute, scope=scope)
-            expected = requested.total_units + base.system_partition_units
+            expected = requested.total_units + search
             if compute == "sia" or scope is not None:
-                expected += full.distinction_units
-            assert weights == [expected]
+                expected += distinctions
+            assert weights == [pytest.approx(expected)]
             assert capped == uncounted == [False]
 
 

@@ -1,4 +1,4 @@
-"""N9: every Displayable result type exports to a labeled pandas structure."""
+"""Every Displayable result type exports to a labeled pandas structure."""
 
 from __future__ import annotations
 

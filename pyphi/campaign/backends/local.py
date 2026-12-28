@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Literal
 
-from joblib.externals.loky import ProcessPoolExecutor
+from loky import ProcessPoolExecutor
 
 from pyphi._progress import tqdm
 from pyphi.campaign.backends.base import resolve_task_ids

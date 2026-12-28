@@ -1,4 +1,4 @@
-"""Tests for Campaign.map, sweep/CES parity, and all overhaul bug regressions."""
+"""Campaigns of functions, sweeps and structures, from the plan to the results."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.system import System
+from test.campaign.helpers import SPLIT_BUDGET
 
 PIN = {"parallel": False, "progress_bars": False}
 
@@ -346,7 +347,7 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
         formalisms="IIT_4_0_2026",
         scope=scope,
         compute="all_distinctions",
-        units_per_job=110.0,
+        units_per_job=SPLIT_BUDGET,
     ).write(tmp_path / "ces-dist")
     assert camp.manifest.sia_mode == "none"
     assert all("sia" not in r.kind for r in camp.manifest.tasks)
@@ -370,7 +371,7 @@ def test_metrics_and_calibration(tmp_path):
         examples.basic_substrate(),
         states=(1, 0, 0),
         formalisms="IIT_4_0_2026",
-        units_per_job=110.0,
+        units_per_job=SPLIT_BUDGET,
     )
     camp = plan.write(tmp_path / "cal-camp")
     # Before execution, calibrate raises cleanly.

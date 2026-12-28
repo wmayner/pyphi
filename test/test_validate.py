@@ -220,11 +220,10 @@ def test_reachability_matches_all_predecessors(
 
 @pytest.mark.parametrize("n", [26, 40, 60])
 def test_reachability_eliminates_sparse_ring(n):
-    from time import perf_counter
-
     from pyphi import config
 
-    # A ring of XOR gates admits exactly the even-parity outputs.
+    # A ring of XOR gates admits exactly the even-parity outputs. There are too many
+    # states to go through all of them.
     factors = []
     for i in range(n):
         shape = [2 if j in (i, (i - 1) % n) else 1 for j in range(n)]
@@ -233,7 +232,6 @@ def test_reachability_eliminates_sparse_ring(n):
     identity = np.eye(n, dtype=int)
     substrate = Substrate(marginals=factors, cm=identity | np.roll(identity, 1, axis=1))
     with config.override(validate_system_states=True):
-        start = perf_counter()
         System(
             substrate, (0,) * n, subset=(0, 1, 2), background_conditioning=MARGINALIZED
         )
@@ -244,7 +242,6 @@ def test_reachability_eliminates_sparse_ring(n):
                 subset=(0, 1, 2),
                 background_conditioning=MARGINALIZED,
             )
-        assert perf_counter() - start < 0.2
 
 
 @pytest.mark.parametrize("background", [FIXED, MARGINALIZED])

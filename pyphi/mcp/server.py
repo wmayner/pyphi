@@ -15,144 +15,66 @@ handle then says which call creates it again.
 
 from __future__ import annotations
 
-import atexit
-import difflib
 import functools
 from collections.abc import Callable
 from dataclasses import asdict
-from dataclasses import replace
+from dataclasses import fields
 from importlib import metadata
-from pathlib import Path
+from typing import Annotated
 from typing import Any
 
 import anyio.to_thread
 import numpy as np
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.tools import Tool
+from pydantic import Field
 
 import pyphi
-from pyphi import _work
 from pyphi import examples
 from pyphi import serialize
 from pyphi.analysis import AnalysisRequest
+from pyphi.conf._helpers import ANALYSIS_PARALLEL_LEVELS
+from pyphi.conf._helpers import DEFAULT_PARALLEL_LEVELS
 from pyphi.conf._helpers import PARALLEL_LEVELS
+from pyphi.conf._helpers import parallel_overrides
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.display.numbers import format_count
-from pyphi.formalism.iit4 import _escalation
 
-from . import _campaign
 from . import _guard
-from . import _inspect
-from . import _plot
 from . import _worker
 from . import content
-from ._state import DEFAULT_MAX_RESULTS
-from ._state import DEFAULT_MAX_SUBSTRATES
-from ._state import MAX_RESULTS_VARIABLE
-from ._state import MAX_SUBSTRATES_VARIABLE
-from ._state import StateValue
+from . import prompts
+from ._campaign import campaign_errors
+from ._campaign import campaign_metrics
+from ._campaign import campaign_status
+from ._campaign import collect_campaign
+from ._campaign import prepare_campaign
+from ._campaign import prepare_ces_campaign
+from ._inspect import diff_results
+from ._inspect import explain
+from ._inspect import inspect
+from ._plot import plot
 from ._state import UnitIndex
-from ._state import call_text as _call_text
-from ._state import coerce_state as _coerce_state
-from ._state import generated_substrate_key as _generated_substrate_key
-from ._state import get_result as _get_result
-from ._state import get_substrate as _get_substrate
-from ._state import parallel_overrides_for_tool as _parallel_overrides
-from ._state import parallel_state as _parallel_state
-from ._state import rectangular as _rectangular
-from ._state import register_result as _register_result
-from ._state import register_substrate as _register_substrate
-from ._state import results as _results
-from ._state import sparse_substrate_key as _sparse_substrate_key
-from ._state import subset_indices as _subset_indices
-from ._state import substrate_key as _substrate_key
-from ._state import substrates as _substrates
-from ._summaries import TPM_MAX_STATES
-from ._summaries import TPM_PLOT_MAX_STATES
-from ._summaries import diff_payload as _diff_payload
-from ._summaries import diff_summary as _diff_summary
-from ._summaries import explain_payload as _explain_payload
-from ._summaries import one_line as _one_line
-from ._summaries import result_summary as _result_summary
-from ._summaries import substrate_summary as _substrate_summary
+from ._state import Units
+from ._state import call_text
+from ._state import get_substrate
+from ._state import rectangular
+from ._state import results
+from ._state import scope_from_json
+from ._state import substrates
+from ._summaries import one_line
+from ._summaries import result_summary
+from ._summaries import substrate_summary
 from .registry import FORGOTTEN
 
-# Module-level guard and inspection knobs (kept here so tests can monkeypatch
-# them on ``pyphi.mcp.server`` without coupling to internal helper modules).
-_SIA_PARTITION_LIMIT = _guard.SIA_PARTITION_LIMIT
-_SIA_UNIT_LIMIT = _guard.SIA_UNIT_LIMIT
-_CES_SWEEP_LIMIT = _guard.CES_SWEEP_LIMIT
-_CES_UNIT_LIMIT = _guard.CES_UNIT_LIMIT
-_SPECIFIED_STATE_LIMIT = _guard.SPECIFIED_STATE_LIMIT
-_GUARD_COUNT_BUDGET = _guard.GUARD_COUNT_BUDGET
-_INSPECT_MAX_CHARS = _inspect.INSPECT_MAX_CHARS
-
-# The largest number of entries that the tables of a generated substrate may have
-# together. 18 units with all connections fit, the largest binary system whose
-# specified state `analyze` computes without a confirmation.
+#: The largest number of entries that the tables of a generated substrate may have
+#: together. 18 units with all connections fit.
 _GENERATED_TABLES_LIMIT = 5_000_000
-
-# Plot folder state (kept here so test fixtures can isolate per-test dirs).
-_plot_directories: dict[int, Path] = {}
-_remove_plot_directory = _plot.remove_plot_directory
-_remove_stale_plot_directories = _plot.remove_stale_plot_directories
-_require_agg_pyplot = _plot.require_agg_pyplot
-_state_by_state = _plot.state_by_state
-
-
-def _refuse_if_large(estimate: Any, compute: str, n_units: int) -> None:
-    """Raise an error if an analysis is estimated to need too much work.
-
-    This is :func:`_guard.refuse_if_large` with the limits that are set in this module.
-    """
-    _guard.refuse_if_large(
-        estimate,
-        compute,
-        n_units,
-        sia_partition_limit=_SIA_PARTITION_LIMIT,
-        sia_unit_limit=_SIA_UNIT_LIMIT,
-        ces_sweep_limit=_CES_SWEEP_LIMIT,
-        ces_unit_limit=_CES_UNIT_LIMIT,
-        specified_state_limit=_SPECIFIED_STATE_LIMIT,
-    )
-
-
-def _plot_directory() -> Path:
-    """Return the temporary folder in which this server process saves its plots."""
-    return _plot.plot_directory(
-        _plot_directories,
-        cleanup_stale=_remove_stale_plot_directories,
-        register_exit=atexit.register,
-        on_exit=_remove_plot_directory,
-    )
-
-
-# Claude Code keeps only the first 4,096 characters of these instructions, so they have
-# the common mistakes in one line each. An advice to read about them elsewhere would be
-# skipped when a task looks easy, which is when they are made.
-mcp = FastMCP("pyphi", instructions=content.load("primer"))
-
-
-def _tool[F: Callable[..., Any]](fn: F) -> F:
-    """Register a tool that runs in a thread.
-
-    FastMCP would call the function on its event loop. The server could then not answer
-    any other request, or cancel this one, before the function returns.
-    """
-
-    @functools.wraps(fn)
-    async def call(**arguments: Any) -> Any:
-        return await anyio.to_thread.run_sync(
-            functools.partial(fn, **arguments), abandon_on_cancel=True
-        )
-
-    mcp.add_tool(call)
-    return fn
 
 
 # --- Substrates -----------------------------------------------------------
 
 
-@_tool
 def list_examples() -> dict[str, str]:
     """List the built-in example substrates, with a short description of each.
 
@@ -167,60 +89,29 @@ def list_examples() -> dict[str, str]:
     }
 
 
-def _current_example_name(name: str) -> str | None:
-    """Return the name under which ``load_example`` knows an example, or None.
+def _describe(substrate: Any, call: str) -> dict[str, Any]:
+    """Return the handle and the description of a substrate, and store it if it is new.
 
-    ``name`` can be an earlier name of the example or the name of its function in
-    ``pyphi.examples``. The result is None if there is no such example, or if ``name``
-    already is the right name.
+    ``call`` is the tool call that makes it, for the message that says how to get it back
+    after it was dropped.
     """
-    resolved = examples.resolve_example_name(name, category="substrate")
-    return resolved if resolved is not None and resolved != name else None
-
-
-def _unknown_example(name: Any) -> str:
-    """Return the error message for a name that ``load_example`` does not know."""
-    known = list(examples.catalog("substrate"))
-    message = f"Unknown example {name!r}."
-    current = _current_example_name(name) if isinstance(name, str) else None
-    if current is not None:
-        message += f" load_example knows it as {current!r}."
-    else:
-        close = difflib.get_close_matches(str(name), known, n=3)
-        if close:
-            message += f" Did you mean {' or '.join(map(repr, close))}?"
-    return f"{message} Available: {', '.join(known)}."
-
-
-def _example_state(name: str, substrate: Any) -> dict[str, Any]:
-    """Return the entries about an example's state in the reply of ``load_example``."""
-    info = examples.example_info(name, category="substrate")
-    system = (
-        examples.example_info(name, category="system").factory()
-        if info.has_system
-        else None
-    )
-    if system is None or system.substrate != substrate:
-        return {
-            "state": None,
-            "state_note": (
-                "pyphi.examples defines no state for this substrate. Choose "
-                "one it can be in: analyze reports an error for a state that "
-                "no earlier state leads to."
-            ),
+    labels = tuple(map(str, substrate.unit_labels))
+    # Substrates are equal if they have the same probabilities and connections.
+    key = (substrate, labels)
+    handle = substrates.find(key)
+    reused = handle is not None
+    if handle is None:
+        origin = f"{call} ({substrate.size} units: {', '.join(labels)})"
+        # The call that computes a stored result again needs its substrate.
+        needed = {
+            entry.info["substrate"]
+            for _, entry in results.items()
+            if "substrate" in entry.info
         }
-    out: dict[str, Any] = {"state": [int(value) for value in system.state]}
-    if tuple(system.unit_indices) != tuple(range(substrate.size)):
-        out["subset"] = [str(substrate.unit_labels[i]) for i in system.unit_indices]
-    out["state_note"] = f"The state of pyphi.examples.{name}_system(), in unit order" + (
-        "; 'subset' is its candidate system. Pass both to analyze."
-        if "subset" in out
-        else ". Pass it to analyze as 'state'."
-    )
-    return out
+        handle = substrates.add(substrate, origin, key, pinned=needed)
+    return {"handle": handle, "reused": reused, **substrate_summary(substrate)}
 
 
-@_tool
 def load_example(name: str) -> dict[str, Any]:
     """Load a built-in example substrate and return its handle.
 
@@ -234,31 +125,24 @@ def load_example(name: str) -> dict[str, Any]:
     dict
         ``handle``, which the other tools take, with the substrate's units, connectivity
         matrix and TPM. ``state`` is the state in which PyPhi defines the example, or
-        null if it defines none. ``subset`` is present if the example's system is only a
-        part of the substrate. Pass both to ``analyze``. ``reused`` is true if the server
-        already had the substrate.
+        null if it defines none. Then choose a state to which another state can lead.
+        ``subset`` is present if the example's system is only a part of the substrate.
+        Pass both to ``analyze``. ``reused`` is true if the server already had the
+        substrate.
     """
-    try:
-        info = examples.example_info(name, category="substrate")
-    except KeyError:
-        raise KeyError(_unknown_example(name)) from None
-    key = ("example", name)
-    handle = _substrates.find(key)
-    reused = handle is not None
-    if handle is None:
-        handle = _register_substrate(
-            info.factory(), _call_text("load_example", name=name), key
-        )
-    substrate = _get_substrate(handle)
-    return {
-        "handle": handle,
-        "reused": reused,
-        **_substrate_summary(substrate),
-        **_example_state(name, substrate),
-    }
+    info = examples.example_info(name)
+    substrate = info.factory()
+    reply = _describe(substrate, call_text("load_example", name=name))
+    reply["state"] = None
+    if info.has_system:
+        system = examples.example_info(name, category="system").factory()
+        reply["state"] = [int(value) for value in system.state]
+        if len(system.unit_indices) < substrate.size:
+            labels = substrate.unit_labels
+            reply["subset"] = [str(labels[i]) for i in system.unit_indices]
+    return reply
 
 
-@_tool
 def build_substrate(
     tpm: list[Any],
     cm: list[Any] | None = None,
@@ -298,43 +182,17 @@ def build_substrate(
         ``handle``, which the other tools take, with the substrate's units, connectivity
         matrix and TPM. ``reused`` is true if the server already had the substrate.
     """
-    kwargs: dict[str, Any] = {}
-    if cm is not None:
-        _rectangular(cm, "connectivity matrix")
-        kwargs["cm"] = np.asarray(cm)
-    if unit_labels is not None:
-        kwargs["unit_labels"] = unit_labels
-    array = _rectangular(tpm, "TPM")
-    key = _substrate_key(array, kwargs.get("cm"), unit_labels, alphabet)
-    handle = _substrates.find(key)
-    if handle is not None:
-        return {
-            "handle": handle,
-            "reused": True,
-            **_substrate_summary(_get_substrate(handle)),
-        }
-    if alphabet is not None:
-        if array.ndim == 2 and any(k > 2 for k in alphabet):
-            raise ValueError(
-                "a 2-D TPM describes binary units, but alphabet gives a unit "
-                "more than two states. For multi-valued units pass the joint "
-                "array of shape (*alphabet, n_units, max_alphabet); see the "
-                "tpm parameter."
-            )
-        kwargs["state_space"] = tuple(tuple(range(k)) for k in alphabet)
-    substrate = pyphi.Substrate(array, **kwargs)
-    labels = ", ".join(map(str, substrate.unit_labels))
-    origin = (
-        "build_substrate, passing the same arguments again "
-        f"({substrate.size} units: {labels})"
+    substrate = pyphi.Substrate(
+        rectangular(tpm, "TPM"),
+        cm=None if cm is None else rectangular(cm, "connectivity matrix"),
+        unit_labels=unit_labels,
+        alphabet=alphabet,
     )
-    handle = _register_substrate(substrate, origin, key)
-    return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
+    return _describe(substrate, "build_substrate with the same arguments")
 
 
-@_tool
 def build_sparse_substrate(
-    factors: list[Any],
+    factors: Annotated[list[Any], Field(min_length=1)],
     parents: list[list[UnitIndex]],
     unit_labels: list[str] | None = None,
     alphabet: list[int] | None = None,
@@ -366,51 +224,15 @@ def build_sparse_substrate(
         As for ``build_substrate``. The TPM is left out if there are more than 256
         states.
     """
-    if not factors:
-        raise ValueError("factors must contain at least one unit factor")
-    if len(factors) != len(parents):
-        raise ValueError(
-            f"factors has {len(factors)} entries but parents has {len(parents)}; "
-            "provide one parent list per unit"
-        )
-    factor_arrays = [
-        _rectangular(factor, f"factor {i}") for i, factor in enumerate(factors)
-    ]
-    parent_tuples: list[tuple[int, ...]] = []
-    for i, parent_list in enumerate(parents):
-        cleaned: list[int] = []
-        for idx in parent_list:
-            if isinstance(idx, bool):
-                raise ValueError(
-                    f"parents[{i}] must hold integer unit indices, not booleans"
-                )
-            cleaned.append(int(idx))
-        parent_tuples.append(tuple(cleaned))
-
-    key = _sparse_substrate_key(factor_arrays, parent_tuples, unit_labels, alphabet)
-    handle = _substrates.find(key)
-    if handle is not None:
-        return {
-            "handle": handle,
-            "reused": True,
-            **_substrate_summary(_get_substrate(handle)),
-        }
     substrate = pyphi.Substrate.from_factors(
-        factor_arrays,
-        parent_tuples,
+        [rectangular(table, f"table of unit {i}") for i, table in enumerate(factors)],
+        parents,
         alphabet=alphabet,
         unit_labels=unit_labels,
     )
-    labels = ", ".join(map(str, substrate.unit_labels))
-    origin = (
-        "build_sparse_substrate, passing the same arguments again "
-        f"({substrate.size} units: {labels})"
-    )
-    handle = _register_substrate(substrate, origin, key)
-    return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
+    return _describe(substrate, "build_sparse_substrate with the same arguments")
 
 
-@_tool
 def generate_substrate(
     unit_functions: str | list[str],
     weights: list[list[float]],
@@ -449,33 +271,7 @@ def generate_substrate(
         As for ``build_substrate``. The TPM is left out if there are more than 256
         states.
     """
-    from pyphi import substrate_generator as sg
-
-    weight_array = _rectangular(weights, "weight matrix")
-    if weight_array.ndim != 2 or weight_array.shape[0] != weight_array.shape[1]:
-        raise ValueError(
-            f"weights must be a square 2-D matrix, got shape {weight_array.shape}"
-        )
-    sg_mod: Any = sg
-    names = [unit_functions] if isinstance(unit_functions, str) else list(unit_functions)
-    unit_funcs: dict[str, Any] = sg_mod.UNIT_FUNCTIONS
-    known = sorted(unit_funcs)
-    for name in names:
-        if name not in unit_funcs:
-            close = difflib.get_close_matches(name, known, n=3)
-            hint = f" Did you mean {' or '.join(map(repr, close))}?" if close else ""
-            raise ValueError(
-                f"Unknown unit function {name!r}.{hint} Available: {', '.join(known)}."
-            )
-
-    key = _generated_substrate_key(unit_functions, weight_array, unit_labels, params)
-    handle = _substrates.find(key)
-    if handle is not None:
-        return {
-            "handle": handle,
-            "reused": True,
-            **_substrate_summary(_get_substrate(handle)),
-        }
+    weight_array = rectangular(weights, "weight matrix")
     entries = sum(1 << int(k) for k in np.count_nonzero(weight_array, axis=0))
     if entries > _GENERATED_TABLES_LIMIT:
         raise ValueError(
@@ -485,27 +281,15 @@ def generate_substrate(
             "connection, or build the substrate in a script with "
             "pyphi.substrate_generator.build_substrate."
         )
-    labels_arg = (
-        pyphi.UnitLabels(unit_labels, range(weight_array.shape[0]))
-        if unit_labels is not None
-        else None
+    from pyphi import substrate_generator
+
+    generator: Any = substrate_generator
+    substrate = generator.build_substrate(
+        unit_functions, weight_array, unit_labels=unit_labels, **(params or {})
     )
-    substrate = sg_mod.build_substrate(
-        unit_functions,
-        weight_array,
-        unit_labels=labels_arg,
-        **(params or {}),
-    )
-    labels = ", ".join(map(str, substrate.unit_labels))
-    origin = (
-        "generate_substrate, passing the same arguments again "
-        f"({substrate.size} units: {labels})"
-    )
-    handle = _register_substrate(substrate, origin, key)
-    return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
+    return _describe(substrate, "generate_substrate with the same arguments")
 
 
-@_tool
 def describe_substrate(handle: str) -> dict[str, Any]:
     """Return the units, the connectivity matrix and the TPM of a substrate.
 
@@ -521,7 +305,7 @@ def describe_substrate(handle: str) -> dict[str, Any]:
         a row for each state, which is left out if there are more than 256.
         ``pyphi_version`` is the version of PyPhi that the server uses.
     """
-    substrate = _get_substrate(handle)
+    substrate = get_substrate(handle)
     labels = list(map(str, substrate.unit_labels))
     example = (1,) + (0,) * (len(labels) - 1)
     binary = all(int(k) == 2 for k in substrate.factored_tpm.alphabet_sizes)
@@ -532,7 +316,7 @@ def describe_substrate(handle: str) -> dict[str, Any]:
     return {
         "handle": handle,
         "pyphi_version": metadata.version("pyphi"),
-        **_substrate_summary(substrate),
+        **substrate_summary(substrate),
         "state_convention": (
             "States are little-endian: the first unit is the "
             "least-significant bit. A state is a tuple of unit states in unit "
@@ -544,56 +328,10 @@ def describe_substrate(handle: str) -> dict[str, Any]:
 # --- Analysis & cost estimation -------------------------------------------
 
 
-def _run_analysis(request: AnalysisRequest, confirm_large: bool) -> Any:
-    """Run an analysis, or raise an error if it needs too much work.
-
-    ``confirm_large`` lifts the limits.
-    """
-    budget = None
-    check_composition: Callable[[], None] | None = None
-    if not confirm_large:
-        estimate = request.estimate(_GUARD_COUNT_BUDGET)
-        _refuse_if_large(estimate, str(request.compute or "full"), len(request.subset))
-        budget = _guard.runtime_budget(
-            estimate,
-            partition_limit=_SIA_PARTITION_LIMIT,
-            solver_limit=_SIA_UNIT_LIMIT,
-        )
-
-        def check_full_structure() -> None:
-            # Scope governs the requested output. The preceding state
-            # selection always compares full candidate structures.
-            if request.compute in (None, "ces") and request.scope is None:
-                return  # Already priced, with the same unrestricted sweep.
-            full = replace(request, compute="ces", scope=None)
-            work = full.estimate(_GUARD_COUNT_BUDGET)
-            if request.scope is not None:
-                # The scoped sweep is independent of the full sweep.
-                work = replace(
-                    work,
-                    mechanism_partition_sweeps=(work.mechanism_partition_sweeps or 0)
-                    + (estimate.mechanism_partition_sweeps or 0),
-                    solver_distinction_units=(work.distinction_units or 0)
-                    + (estimate.distinction_units or 0),
-                )
-            try:
-                _refuse_if_large(work, "sia", work.n_units)
-            except ValueError as exc:
-                raise ValueError(
-                    f"A specified-state tie requires unrestricted Composition. {exc}"
-                ) from exc
-
-        check_composition = check_full_structure
-
-    with _work.using(budget), _escalation.guard(check_composition):
-        return request.run()
-
-
-@_tool
 def analyze(
     handle: str,
-    state: list[StateValue],
-    subset: list[UnitIndex | str] | None = None,
+    state: list[int],
+    subset: Units | None = None,
     formalism: str | None = None,
     compute: str = "full",
     scope: dict[str, Any] | None = None,
@@ -647,9 +385,9 @@ def analyze(
         ``"summary"``, the default, or ``"full"``, which adds the complete result as
         JSON. That can be megabytes. ``inspect`` reads a part of it.
     confirm_large : bool
-        Whether to run an analysis that is otherwise refused because it could take
-        hours: from about 7 binary units for a full analysis, and from 17 for
-        ``compute="sia"`` (7 under IIT 3.0), whatever the number of cores.
+        Whether to run an analysis that is estimated to take more than five minutes on
+        one core. Otherwise it is refused. If all units are connected, this begins at 9
+        binary units for a full analysis, and at 6 under IIT 3.0.
     parallel : bool or list of str, optional
         Whether this call uses several cores. True divides the work at the levels
         ``"partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the levels.
@@ -679,73 +417,63 @@ def analyze(
     """
     if detail not in ("summary", "full"):
         raise ValueError(f"unknown detail: {detail!r}; expected 'summary' or 'full'")
-    substrate = _get_substrate(handle)
-    coerced_state = _coerce_state(state)
+    substrate = get_substrate(handle)
     request = AnalysisRequest(
         substrate,
-        tuple(coerced_state),
-        subset=_subset_indices(substrate, subset),
+        tuple(state),
+        subset=subset,
         formalism=formalism,
         compute=compute,
-        scope=_guard.scope_from_json(scope, substrate),
+        scope=scope_from_json(scope),
         mip_search=mip_search,
     )
-
-    # Parallelism never changes a result, so it is no part of what identifies
-    # one; the effective formalism and numerics settings in force are.
-    with (
-        pyphi.config.override(**_parallel_overrides(parallel, workers)),
-        request.settings(),
-    ):
+    parallel_settings = _parallel_settings(parallel, workers)
+    with pyphi.config.override(**parallel_settings), request.settings():
+        # The result doesn't depend on the settings for parallel work.
         key = (
             "analyze",
             handle,
             request.state,
             request.subset,
-            compute,
+            request.compute,
             request.scope,
             pyphi.config.formalism,
             pyphi.config.numerics,
         )
-        ref = _results.find(key)
+        ref = results.find(key)
         reused = ref is not None
         if ref is None:
-            result = _worker.run(_run_analysis, request, confirm_large)
-            summary = _result_summary(result, pyphi.config.formalism.iit.version)
-            summary["subset"] = None if subset is None else list(subset)
+            result = _worker.run(_guard.run, request, confirm_large)
+            summary = result_summary(result, pyphi.config.formalism.iit.version)
+            summary["subset"] = subset
             if request.scope is not None:
                 summary["scope"] = request.scope.summary()
-            origin = _call_text(
+            origin = call_text(
                 "analyze",
                 handle=handle,
-                state=coerced_state,
-                subset=None if subset is None else list(subset),
+                state=state,
+                subset=subset,
                 formalism=request.formalism,
-                compute=None if compute == "full" else compute,
+                compute=request.compute,
                 scope=scope,
                 mip_search=mip_search,
             )
-            ref = _register_result(
-                result, origin, key, substrate=handle, summary=summary
-            )
-    entry = _results.entry(ref)
-    result = entry.value
-
+            ref = results.add(result, origin, key, substrate=handle, summary=summary)
+    entry = results.entry(ref)
     out: dict[str, Any] = {
         "result_ref": ref,
         "reused": reused,
-        "card": str(result),
+        "card": str(entry.value),
         "summary": dict(entry.info["summary"]),
     }
     if detail == "full":
-        out["serialized"] = serialize.dumps(result).decode("utf-8")
+        out["serialized"] = serialize.dumps(entry.value).decode("utf-8")
     return out
 
 
-@_tool
 def estimate_cost(
     handle: str,
-    subset: list[UnitIndex | str] | None = None,
+    subset: Units | None = None,
     compute: str = "full",
     formalism: str | None = None,
     scope: dict[str, Any] | None = None,
@@ -783,16 +511,16 @@ def estimate_cost(
         stopped early, and the counts are lower bounds that can be far too low.
 
         ``estimated_seconds`` is the approximate time of the whole analysis on one core.
-        Use it to tell seconds from days. For a cause-effect structure it is usually too
-        high, often by a factor of ten or more.
+        It is usually right within a factor of three. For φₛ alone it can be twenty times
+        too high or too low.
     """
-    substrate = _get_substrate(handle)
+    substrate = get_substrate(handle)
     estimate = AnalysisRequest(
         substrate,
-        subset=_subset_indices(substrate, subset),
+        subset=subset,
         formalism=formalism,
         compute=compute,
-        scope=_guard.scope_from_json(scope, substrate),
+        scope=scope_from_json(scope),
         mip_search=mip_search,
     ).estimate()
     return {
@@ -802,344 +530,26 @@ def estimate_cost(
             **asdict(estimate),
             "compute": estimate.compute or "full",
             "conditional_composition": estimate.conditional_composition,
-            "system_partition_units": estimate.system_partition_units,
         },
         "estimated_seconds": estimate.estimated_seconds,
     }
 
 
-# --- Inspection, explanation, and comparison ------------------------------
+# --- Settings and stored objects ------------------------------------------
 
 
-@_tool
-def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
-    """Read one part of a stored result, or list the parts that it has.
-
-    Parameters
-    ----------
-    result_ref : str
-        The handle of a result from ``analyze``, ``diff_results`` or
-        ``collect_campaign``.
-    path : str
-        The part to read, as names of attributes joined by dots, with positions in
-        brackets: ``"sia"``, ``"ces.relations"`` or ``"ces.distinctions[0].cause"``. It
-        cannot name a method or a private attribute. Leave it empty to list the parts.
-
-    Returns
-    -------
-    dict
-        Without a path: ``summary``, as returned by ``analyze``; ``paths``, the parts
-        that can be read; and ``indexed``, the length of each sequence by its path, which
-        is empty if the result itself is a sequence. Read an item of a sequence as
-        ``"<path>[i]"``.
-
-        With a path: ``repr``, the part in a short form, and ``serialized``, the complete
-        part as JSON, or null if that would be longer than 50,000 characters. ``repr`` is
-        cut at that length.
-    """
-    return _inspect.inspect_result(result_ref, path, max_chars=_INSPECT_MAX_CHARS)
-
-
-@_tool
-def explain(result_ref: str, path: str = "") -> dict[str, Any]:
-    """Explain what determined the φ of a result, or of one part of it.
-
-    Parameters
-    ----------
-    result_ref : str
-        The handle of a result from ``analyze`` or ``collect_campaign``.
-    path : str
-        The part to explain, written as for ``inspect``, such as ``"sia"``,
-        ``"ces.distinctions[0]"`` or ``"ces.distinctions[0].cause"``. Leave it empty for
-        the whole result. If that consists only of distinctions, name one of them, as in
-        ``"[0]"``.
-
-    Returns
-    -------
-    dict
-        ``card``, the explanation as text, and ``findings``, the same as a list. The
-        findings include the minimum partition, the next best partition and the
-        difference between them, whether the cause side or the effect side has the
-        smaller φ, whether intrinsic information limits φₛ, which choices are tied, and
-        why φ is 0 if no search was needed.
-    """
-    result = _get_result(result_ref)
-    obj = _inspect.resolve_path(result, path) if path else result
-    return _explain_payload(obj, path)
-
-
-@_tool
-def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
-    """Compare two stored results and return what changes from the first to the second.
-
-    Parameters
-    ----------
-    ref_a, ref_b : str
-        The handles of two results of the same type. A difference is the value in
-        ``ref_b`` minus the value in ``ref_a``.
-    path : str
-        The part of both results to compare, written as for ``inspect``, such as
-        ``"sia"``. Leave it empty to compare the whole results.
-
-    Returns
-    -------
-    dict
-        ``delta_phi``, the difference in the φ that ``delta_phi_symbol`` names;
-        ``delta_big_phi``, the difference in Φ; ``mip_changed``, which is false if the
-        minimum partitions differ only because of a tie or if both results are
-        reducible; ``changes``, the distinctions and relations that were gained, lost
-        or changed, and the specified states and purviews that changed;
-        ``config_diff``, the settings that differ; and ``card``, the comparison as
-        text. ``result_ref`` is the handle of the comparison for ``inspect`` and for
-        ``plot`` with ``kind="diff"``.
-    """
-    key = ("diff", ref_a, ref_b, path)
-    ref = _results.find(key)
-    reused = ref is not None
-    if ref is None:
-        raw_a = _get_result(ref_a)
-        raw_b = _get_result(ref_b)
-        obj_a = _inspect.resolve_path(raw_a, path) if path else raw_a
-        obj_b = _inspect.resolve_path(raw_b, path) if path else raw_b
-        diff_fn = getattr(obj_a, "diff", None)
-        if not callable(diff_fn):
-            where = f"{path!r} of {ref_a}" if path else ref_a
-            raise ValueError(
-                f"{where} ({type(obj_a).__name__}) does not support diff(); "
-                "compare Analysis, SystemIrreducibilityAnalysis, "
-                "CauseEffectStructure, Distinction, or MICE results."
-            )
-        delta: Any = diff_fn(obj_b)
-        origin = _call_text("diff_results", ref_a=ref_a, ref_b=ref_b, path=path or None)
-        ref = _register_result(delta, origin, key, summary=_diff_summary(delta))
-    delta = _results.entry(ref).value
-    return _diff_payload(delta, result_ref=ref, reused=reused, path=path)
-
-
-# --- Campaigns ------------------------------------------------------------
-
-
-@_tool
-def prepare_ces_campaign(
-    handle: str,
-    state: list[StateValue],
-    directory: str,
-    units_per_job: float | None = None,
-    subset: list[UnitIndex | str] | None = None,
-    scope: dict[str, Any] | None = None,
-    formalism: str | None = None,
-    sia_ref: str | None = None,
-    limit: int | None = None,
+def _parallel_settings(
+    parallel: bool | list[str] | None,
+    workers: int | None,
+    default_levels: tuple[str, ...] = ANALYSIS_PARALLEL_LEVELS,
 ) -> dict[str, Any]:
-    """Divide the analysis of one large system into tasks for an HTCondor cluster.
-
-    Use this if the cause-effect structure of one system in one state is too much work
-    for one job. For many smaller analyses, use ``prepare_campaign``. Read
-    ``get_iit_reference("campaigns")`` first.
-
-    This only writes the tasks to a new directory. The user then submits them from there
-    with ``condor_submit pyphi.sub``, or runs them on one machine with
-    ``pyphi-campaign run-remaining <directory>``. ``campaign_status`` reports their
-    progress, and ``collect_campaign`` combines their outputs.
-
-    Parameters
-    ----------
-    handle, state, subset, formalism
-        As for ``analyze``.
-    directory : str
-        The directory to create, as an absolute path. It must not exist.
-    units_per_job : float, optional
-        The most work that one task should do, in work units. ``campaign_metrics`` tells
-        how many seconds a unit takes on the machines that ran an earlier campaign. By
-        default, the distinctions are one task and the search for φₛ another.
-    scope : dict, optional
-        The mechanisms and purviews to evaluate, in the form that ``estimate_cost``
-        describes. By default, all of them.
-    sia_ref : str, optional
-        The handle of a result of ``analyze`` with ``compute="sia"`` for the same system.
-        The campaign then leaves out the search for φₛ.
-    limit : int, optional
-        The most steps to spend on counting the work. Raise it if the call fails because
-        the limit was exceeded. By default, 10⁸.
-
-    Returns
-    -------
-    dict
-        As for ``campaign_status``.
-    """
-    return _campaign.run_prepare_ces_campaign(
-        handle=handle,
-        state=state,
-        directory=directory,
-        units_per_job=units_per_job,
-        subset=subset,
-        scope=scope,
-        formalism=formalism,
-        sia_ref=sia_ref,
-        limit=limit,
-    )
+    """Return the options that a tool's arguments about parallel work stand for."""
+    settings = parallel_overrides(parallel, default_levels=default_levels)
+    if workers is not None:
+        settings["parallel_workers"] = workers
+    return settings
 
 
-@_tool
-def prepare_campaign(
-    handles: list[str],
-    directory: str,
-    states: Any = "all",
-    subsets: Any = "full",
-    formalisms: list[str] | None = None,
-    compute: str = "sia",
-    jobs: int | None = None,
-    units_per_job: float | None = None,
-) -> dict[str, Any]:
-    """Divide a sweep into tasks for an HTCondor cluster.
-
-    A sweep analyzes each combination of a substrate, a version of IIT, a system and a
-    state. To divide the analysis of a single large system, use ``prepare_ces_campaign``.
-    Read ``get_iit_reference("campaigns")`` first.
-
-    This only writes the tasks to a new directory. The user then submits them from there
-    with ``condor_submit pyphi.sub``, or runs them on one machine with
-    ``pyphi-campaign run-remaining <directory>``. ``campaign_status`` reports their
-    progress, and ``collect_campaign`` combines their outputs.
-
-    Parameters
-    ----------
-    handles : list of str
-        The handles of the substrates. They label the substrates in the results.
-    directory : str
-        The directory to create, as an absolute path. It must not exist.
-    states : str or list
-        ``"all"``, the default, for every state of each substrate, or one state, or a
-        list of states.
-    subsets : str or list
-        The systems, as unit indices or labels: ``"full"``, the default, for the whole
-        substrate, ``"all"`` for every nonempty subset of its units, one subset, or a
-        list of subsets.
-    formalisms : list of str, optional
-        The versions of IIT, as for ``analyze``.
-    compute : str
-        What to compute, as for ``analyze``. The default is ``"sia"``, only φₛ.
-    jobs : int, optional
-        The largest number of tasks. Their estimated work is similar.
-    units_per_job : float, optional
-        About how much work each task should do, in work units. Pass this or ``jobs``,
-        not both. By default, each analysis is one task.
-
-    Returns
-    -------
-    dict
-        As for ``campaign_status``.
-    """
-    return _campaign.run_prepare_campaign(
-        handles=handles,
-        directory=directory,
-        states=states,
-        subsets=subsets,
-        formalisms=formalisms,
-        compute=compute,
-        jobs=jobs,
-        units_per_job=units_per_job,
-    )
-
-
-@_tool
-def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
-    """Report which tasks of a campaign are done, failed or pending.
-
-    Parameters
-    ----------
-    directory : str
-        The directory of the campaign, as an absolute path.
-    sync : bool
-        Whether to also update the list of tasks that the next submission runs. Do this
-        before the user submits the campaign again. By default, nothing in the directory
-        is changed.
-
-    Returns
-    -------
-    dict
-        ``card``, the report as text, and ``status``, with the numbers of the tasks that
-        are ``done``, ``failed`` and ``pending``. ``total_units`` is the estimated work
-        of all the tasks.
-    """
-    return _campaign.run_campaign_status(directory=directory, sync=sync)
-
-
-@_tool
-def campaign_errors(directory: str) -> dict[str, Any]:
-    """Return the traceback of each failed analysis in a campaign.
-
-    Parameters
-    ----------
-    directory : str
-        The directory of the campaign, as an absolute path.
-
-    Returns
-    -------
-    dict
-        ``n_errors``, and ``errors``, a list with the number of the task (``task_id``),
-        the position of the analysis in the task (``entry_index``), the ``kind`` of task,
-        the last line of the error (``summary``) and its full ``traceback``.
-    """
-    return _campaign.run_campaign_errors(directory=directory)
-
-
-@_tool
-def campaign_metrics(directory: str) -> dict[str, Any]:
-    """Return the running time, estimated work and cache use of a campaign's tasks.
-
-    Use ``calibration`` to choose ``units_per_job`` for the next campaign on the same
-    machines: divide the seconds that a task should take by ``seconds_per_unit``.
-
-    Parameters
-    ----------
-    directory : str
-        The directory of the campaign, as an absolute path.
-
-    Returns
-    -------
-    dict
-        ``n_outputs``, the number of tasks that have run; ``tasks``, a record for each of
-        them, with the elapsed time (``wall_s``) and the CPU time (``cpu_s``) in seconds
-        and the estimated work (``units``); and ``calibration``, the CPU time for each
-        work unit over all the completed tasks, or null if there are none.
-    """
-    return _campaign.run_campaign_metrics(directory=directory)
-
-
-@_tool
-def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
-    """Combine the outputs of a campaign's tasks into one result.
-
-    The result is the same as if PyPhi had computed it without a campaign. The server
-    stores it, as it does the results of ``analyze``.
-
-    Parameters
-    ----------
-    directory : str
-        The directory of the campaign, as an absolute path.
-    partial : bool
-        Whether to combine what has been completed if some tasks failed or are pending.
-        By default, that is an error, which says what is missing.
-
-    Returns
-    -------
-    dict
-        ``result_ref``, the handle of the result. For a sweep, also the number of
-        ``rows`` in its table and the number of analyses that were ``skipped`` because
-        the substrate cannot reach the state. For one cause-effect structure, also its
-        ``summary`` and the ``scope_report``, which says how much of the structure was
-        computed and which bounds on it follow. For several structures, ``scope_reports``
-        has one for each. For a campaign that applied a function to a list, the number of
-        ``items``.
-    """
-    return _campaign.run_collect_campaign(directory=directory, partial=partial)
-
-
-# --- Parallelism & visualization ------------------------------------------
-
-
-@_tool
 def configure_parallel(
     enable: bool | None = None,
     levels: list[str] | None = None,
@@ -1176,100 +586,41 @@ def configure_parallel(
         ``levels``, with the setting of each level and the smallest amount of work that
         is divided there (``sequential_threshold``).
     """
-    from pyphi.conf._helpers import DEFAULT_PARALLEL_LEVELS
-
     if reset:
         defaults = InfrastructureConfig()
-        pyphi.config.parallel = defaults.parallel
-        pyphi.config.parallel_workers = defaults.parallel_workers
-        pyphi.config.parallel_backend = defaults.parallel_backend
-        for option in PARALLEL_LEVELS.values():
-            setattr(pyphi.config, option, dict(getattr(defaults, option)))
+        settings = {
+            field.name: getattr(defaults, field.name)
+            for field in fields(defaults)
+            if field.name.startswith("parallel")
+        }
     else:
-        spec: bool | list[str] | None
-        if enable is False:
-            spec = False
-        elif levels is not None:
-            spec = levels
-        else:
-            spec = enable
-        overrides = _parallel_overrides(
-            spec, workers, default_levels=DEFAULT_PARALLEL_LEVELS
-        )
-        before = pyphi.config.snapshot()
-        try:
-            for option, value in overrides.items():
-                setattr(pyphi.config, option, value)
-        except Exception:
-            pyphi.config.install_snapshot(before)  # all of the change or none
-            raise
-    return _parallel_state()
+        spec = levels if levels is not None and enable is not False else enable
+        settings = _parallel_settings(spec, workers, DEFAULT_PARALLEL_LEVELS)
+    # The settings change together or, if one of them is not valid, not at all.
+    with pyphi.config.override(**settings):
+        snapshot = pyphi.config.snapshot()
+    pyphi.config.install_snapshot(snapshot)
+
+    now = pyphi.config.infrastructure
+    return {
+        "parallel": now.parallel,
+        "workers": now.parallel_workers,
+        "backend": now.parallel_backend,
+        "levels": {
+            level: {
+                key: getattr(now, option)[key]
+                for key in ("parallel", "sequential_threshold")
+            }
+            for level, option in PARALLEL_LEVELS.items()
+        },
+        "note": (
+            "Work is divided at a level if 'parallel' is true, the 'parallel' of the "
+            "level is true, and there is at least as much work as its "
+            "sequential_threshold. See get_iit_reference('parallelization')."
+        ),
+    }
 
 
-# Matplotlib can't draw in several threads at a time.
-@mcp.tool()
-def plot(
-    target: str,
-    kind: str = "ces",
-    view: str = "lattice",
-    max_relations: int | None = None,
-) -> Any:
-    """Draw a result or a substrate, and save the figure to a temporary file.
-
-    This needs the ``visualize`` extra (``pip install "pyphi[visualize]"``) in the
-    server's environment.
-
-    Parameters
-    ----------
-    target : str
-        The handle of a result, or of a substrate for ``"connectivity"`` and ``"tpm"``.
-    kind : str
-        What to draw:
-
-        - ``"ces"``, the default: a cause-effect structure, from ``analyze`` with
-          ``compute="full"`` or ``"ces"``.
-        - ``"repertoires"``: the cause and effect probabilities of a system with and
-          without its minimum partition, from ``analyze`` with ``compute="full"`` under
-          IIT 4.0.
-        - ``"sweep"``: the φ values of a sweep, from ``collect_campaign``.
-        - ``"diff"``: the differences between two results, from ``diff_results``.
-        - ``"connectivity"``: the units of a substrate and the connections between them.
-        - ``"tpm"``: the probability of going from each state to each other state, for a
-          substrate with at most 4,096 states (12 binary units).
-    view : str
-        For ``"ces"`` only. ``"lattice"``, the default, shows which distinctions include
-        which others. ``"hypergraph"`` shows causes, effects and relations in three
-        dimensions. ``"scatter"`` puts distinctions with similar mechanisms and purviews
-        near each other. ``"matrix"`` shows how strongly each pair of distinctions is
-        related. ``"spectrum"`` shows how the φ of the relations is distributed over the
-        number of distinctions that they join.
-    max_relations : int, optional
-        For the ``"hypergraph"`` view only: the largest number of relations to draw,
-        starting with the highest φ. By default, 1000, or all of them if the result lists
-        its relations (``relation_computation="CONCRETE"``).
-
-    Returns
-    -------
-    str or list
-        A message with the path of the file. ``"ces"``, ``"sweep"`` and ``"diff"`` are
-        interactive HTML pages to open in a browser. They load ``plotly.min.js`` from the
-        same folder, so copy both files to keep one. The others are PNG images, which are
-        also returned for display. The folder is removed when the server exits.
-    """
-    return _plot.render_plot(
-        target=target,
-        kind=kind,
-        view=view,
-        max_relations=max_relations,
-        get_plot_dir=_plot_directory,
-        require_pyplot=_require_agg_pyplot,
-    )
-
-
-# --- Registry management --------------------------------------------------
-
-
-@_tool
 def list_results() -> dict[str, Any]:
     """List the results and substrates that the server holds.
 
@@ -1289,9 +640,9 @@ def list_results() -> dict[str, Any]:
                 "result_ref": ref,
                 "type": type(entry.value).__name__,
                 "from": entry.origin,
-                "summary": _one_line(entry.info.get("summary")),
+                "summary": one_line(entry.info.get("summary")),
             }
-            for ref, entry in _results.items()
+            for ref, entry in results.items()
         ],
         "substrates": [
             {
@@ -1300,13 +651,12 @@ def list_results() -> dict[str, Any]:
                 "num_units": entry.value.size,
                 "unit_labels": list(map(str, entry.value.unit_labels)),
             }
-            for handle, entry in _substrates.items()
+            for handle, entry in substrates.items()
         ],
-        "limits": {"results": _results.limit, "substrates": _substrates.limit},
+        "limits": {"results": results.limit, "substrates": substrates.limit},
     }
 
 
-@_tool
 def forget(refs: list[str] | None = None, all_results: bool = False) -> dict[str, Any]:
     """Drop stored results or substrates to free memory.
 
@@ -1331,23 +681,123 @@ def forget(refs: list[str] | None = None, all_results: bool = False) -> dict[str
     forgotten: list[str] = []
     not_held: list[str] = []
     for ref in refs or []:
-        registry = _substrates if ref in _substrates else _results
+        registry = substrates if ref in substrates else results
         (forgotten if registry.drop(ref, FORGOTTEN) else not_held).append(ref)
     if all_results:
-        for ref in reversed(_results.handles()):
-            _results.drop(ref, FORGOTTEN)
+        for ref in reversed(results.handles()):
+            results.drop(ref, FORGOTTEN)
             forgotten.append(ref)
     return {
         "forgotten": forgotten,
         "not_held": not_held,
         "remaining": {
-            "results": _results.handles(),
-            "substrates": _substrates.handles(),
+            "results": results.handles(),
+            "substrates": substrates.handles(),
         },
     }
 
 
-# --- Entry point & FastMCP assembly ---------------------------------------
+def get_iit_reference(topic: str = "") -> str:
+    """Read the reference on IIT and PyPhi that comes with the server.
+
+    Read the relevant topic before you build a substrate or interpret φₛ and Φ.
+
+    Parameters
+    ----------
+    topic : str
+        The topic, such as ``"theory"``. Leave it empty for a list of the topics.
+
+    Returns
+    -------
+    str
+        The document, in Markdown, or the topics with a description of each.
+    """
+    if topic:
+        return content.load(topic)
+    topics = "\n".join(f"- {name}: {text}" for name, text in content.topics().items())
+    return (
+        f"Available IIT reference topics:\n\n{topics}\n\n"
+        "Call get_iit_reference(topic) to read one."
+    )
+
+
+# --- The server -----------------------------------------------------------
+
+#: The tools, in the order in which an assistant sees them.
+TOOLS: tuple[Callable[..., Any], ...] = (
+    list_examples,
+    load_example,
+    build_substrate,
+    build_sparse_substrate,
+    generate_substrate,
+    describe_substrate,
+    analyze,
+    estimate_cost,
+    prepare_ces_campaign,
+    prepare_campaign,
+    campaign_status,
+    campaign_errors,
+    campaign_metrics,
+    collect_campaign,
+    inspect,
+    explain,
+    diff_results,
+    configure_parallel,
+    plot,
+    list_results,
+    forget,
+    get_iit_reference,
+)
+
+
+def _in_thread(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Return a tool that calls the function in a thread.
+
+    FastMCP would call it on its event loop. The server could then not answer any other
+    request, or cancel this one, before the function returns.
+    """
+
+    @functools.wraps(function)
+    async def call(**arguments: Any) -> Any:
+        return await anyio.to_thread.run_sync(
+            functools.partial(function, **arguments), abandon_on_cancel=True
+        )
+
+    return call
+
+
+def _tool(function: Callable[..., Any]) -> Tool:
+    """Return the tool for a function, which rejects arguments that it does not have.
+
+    FastMCP would ignore them. A call with a misspelled argument, such as ``subsets`` for
+    ``subset``, would then use the default value and return a wrong result.
+    """
+    # Matplotlib can't draw in several threads at a time.
+    tool = Tool.from_function(function if function is plot else _in_thread(function))
+    model = tool.fn_metadata.arg_model
+    model.model_config["extra"] = "forbid"
+    model.model_rebuild(force=True)
+    tool.parameters = model.model_json_schema(by_alias=True)
+    return tool
+
+
+# Claude Code keeps only the first 4,096 characters of the instructions, so they have the
+# common mistakes in one line each. An advice to read about them elsewhere would be
+# skipped when a task looks easy, which is when they are made.
+mcp = FastMCP(
+    "pyphi",
+    instructions=content.load("primer"),
+    tools=[_tool(function) for function in TOOLS],
+)
+for _prompt in prompts.PROMPTS:
+    mcp.prompt()(_prompt)
+for _topic, _description in content.topics().items():
+    mcp.resource(
+        f"pyphi://theory/{_topic}",
+        name=f"IIT reference: {_topic}",
+        description=_description,
+        mime_type="text/markdown",
+    )(functools.partial(content.load, _topic))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1374,67 +824,3 @@ def main(argv: list[str] | None = None) -> int:
         mcp.run()
         return 0
     return install_module.run(args)
-
-
-# Assemble the rest of the application. These modules receive ``mcp`` through
-# ``register`` rather than importing it, so there is no import cycle.
-from . import prompts as _prompts  # noqa: E402
-from . import resources as _resources  # noqa: E402
-
-_resources.register(mcp)
-_prompts.register(mcp)
-
-
-def _forbid_unknown_arguments(server: FastMCP) -> None:
-    """Make every tool of ``server`` reject arguments that it does not have.
-
-    Otherwise FastMCP ignores them, so that a call with a misspelled argument
-    (``subsets`` for ``subset``) would run with the default value and give a wrong
-    result. The error names the argument. The input schemas that the server sends then
-    have ``additionalProperties: false``.
-    """
-    # FastMCP exposes the argument models through its private tool manager.
-    tool_manager: Any = getattr(server, "_tool_manager")  # noqa: B009
-    for tool in tool_manager.list_tools():
-        model = tool.fn_metadata.arg_model
-        model.model_config["extra"] = "forbid"
-        model.model_rebuild(force=True)
-        tool.parameters = model.model_json_schema(by_alias=True)
-
-
-_forbid_unknown_arguments(mcp)
-
-__all__ = [
-    "DEFAULT_MAX_RESULTS",
-    "DEFAULT_MAX_SUBSTRATES",
-    "MAX_RESULTS_VARIABLE",
-    "MAX_SUBSTRATES_VARIABLE",
-    "TPM_MAX_STATES",
-    "TPM_PLOT_MAX_STATES",
-    "analyze",
-    "build_sparse_substrate",
-    "build_substrate",
-    "campaign_errors",
-    "campaign_metrics",
-    "campaign_status",
-    "collect_campaign",
-    "configure_parallel",
-    "describe_substrate",
-    "diff_results",
-    "estimate_cost",
-    "explain",
-    "forget",
-    "generate_substrate",
-    "inspect",
-    "list_examples",
-    "list_results",
-    "load_example",
-    "main",
-    "mcp",
-    "plot",
-    "prepare_campaign",
-    "prepare_ces_campaign",
-]
-
-if __name__ == "__main__":
-    main()

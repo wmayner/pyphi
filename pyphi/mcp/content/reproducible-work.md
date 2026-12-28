@@ -37,12 +37,12 @@ in the log.
 `pyphi.save(result, "result.json.gz")` saves a PyPhi object, such as an analysis or a sweep, with
 all its parts, and `pyphi.load` reads it back. It overwrites a file with the same name.
 
-For your own data, `pyphi.provenance` has `save_json`, `save_npz` and `save_dataframe`:
+For your own data, use `pyphi.provenance.save_data`:
 
 ```python
-from pyphi.provenance import save_json
+from pyphi.provenance import save_data
 
-path = save_json(
+path = save_data(
     results,
     directory="results",
     name="phi-sweep",
@@ -50,12 +50,13 @@ path = save_json(
 )
 ```
 
-They do three things that a plain `open()` doesn't:
+It writes JSON, or NumPy arrays with `format="npz"` and a table with `format="parquet"`. It does three
+things that a plain `open()` doesn't:
 
-- **They put the parameters into the file name:** `phi-sweep_seed42_n60.json`.
-- **They never overwrite a file.** If the name exists, the new file gets the ending `_v2`, then
+- **It puts the parameters into the file name:** `phi-sweep_seed42_n60.json`.
+- **It never overwrites a file.** If the name exists, the new file gets the ending `_v2`, then
   `_v3`, and so on.
-- **They store where the data comes from:** the parameters, the seed, the time, the platform, the
+- **It stores where the data comes from:** the parameters, the seed, the time, the platform, the
   git commit, and the versions of PyPhi, Python, NumPy and SciPy. `read_metadata(path)` returns
   this record without reading the data.
 

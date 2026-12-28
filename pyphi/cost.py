@@ -7,12 +7,11 @@ seconds at most. The work grows faster than exponentially with the number of
 units, so make an estimate before analyzing more than a handful of them. See
 :doc:`/howto/estimate-cost`.
 
-To add up different kinds of work, the counts are converted to *work units*.
-One work unit is about the work of evaluating one partition of a mechanism.
-:func:`runtime_seconds` converts work units to CPU seconds and
-:func:`units_for_runtime` converts back, both approximately. The remaining
-functions help to divide a large analysis into the tasks of a
-:mod:`pyphi.campaign`.
+The counts are converted to CPU seconds with measured times. The tasks of a
+:mod:`pyphi.campaign` are planned in *work units* instead, each
+:data:`SECONDS_PER_UNIT` seconds long: :func:`runtime_seconds` converts them to
+seconds and :func:`units_for_runtime` converts back. The remaining functions help to
+divide a large analysis into such tasks.
 """
 
 from __future__ import annotations
@@ -41,6 +40,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_count
+from pyphi.display.numbers import format_duration
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.scope import CESScope
 from pyphi.scope import _iter_scoped_mechanisms
@@ -58,7 +58,6 @@ __all__ = [
     "MechanismWorkload",
     "estimate_analysis",
     "mechanism_workloads",
-    "pair_work_units",
     "partition_sweep_count",
     "round_memory_bytes",
     "runtime_seconds",
@@ -69,69 +68,16 @@ __all__ = [
 
 _PARTITION_COUNT_CAP = 6
 
-PURVIEW_EVALUATION_UNITS = 100
-"""Work units for evaluating a mechanism over one purview in one direction.
-
-This covers the repertoire and the search for the specified state, which take
-about as long as evaluating 100 partitions. The partitions of the mechanism are
-counted separately.
-"""
-
 SECONDS_PER_UNIT = 4.4e-5
-"""CPU seconds per work unit on the reference processor.
+"""CPU seconds in one work unit on the reference processor.
 
-The value describes large tasks of campaigns. Other processors differ, and a
-system of a few units can take much less time per work unit. To measure the
-value on another machine, run some tasks of a campaign there and call
-:meth:`Campaign.calibrate <pyphi.campaign.Campaign.calibrate>`.
+Other processors differ. To measure the value on another machine, run some tasks of a
+campaign there and call :meth:`Campaign.calibrate
+<pyphi.campaign.Campaign.calibrate>`.
 """
 
-SYSTEM_PARTITION_UNITS = 17
-"""Work units for evaluating one system partition, if they are evaluated singly.
-
-The searches that IIT 4.0 uses by default need much less work for each
-partition. See ``system_solver`` in :class:`AnalysisEstimate`.
-"""
-
-_TABULATED_SIA_BASE_UNITS = 200
-"""Fixed work units if all partitions of a system are evaluated together."""
-
-_TABULATED_SIA_DIVISOR = 120
-"""Partitions per work unit if all partitions of a system are evaluated together."""
-
-_SEARCHED_SIA_BASE_UNITS = 4500
-"""Fixed work units for a search that leaves most partitions of the system out."""
-
-_SEARCHED_SIA_DIVISOR = 30
-"""Number by which ``3**n`` is divided to give the other work units of such a search,
-where ``n`` is the number of units.
-"""
-
-_UPPER_BOUND_SIA_UNITS_PER_N2 = 4
-"""Approximate work units per ``n²`` for the IIT 4.0 ``UPPER_BOUND`` local search
-over system partitions.
-"""
-
-_SPECIFIED_STATE_UNITS_DIVISOR = 128
-"""Candidate states scored per work unit in vectorized specified-state search."""
-
-_TABULATED_PAIR_EXACT_CUTOFF = 250
-"""Number of tabulated mechanism partitions that count as one work unit each."""
-
-_TABULATED_PAIR_DIVISOR = 40
-"""Tabulated mechanism partitions per work unit above that number."""
-
-_SEARCHED_PAIR_BASE_UNITS = 100
-"""Fixed work units for a search that leaves most mechanism partitions out."""
-
-_SEARCHED_PAIR_DIVISOR = 100
-"""Number by which ``k * 2**k`` is divided to give the other work units of such a search,
-where ``k`` is the number of units at the earlier end of the connections. Fitted to pairs
-of up to 13 units each.
-"""
-
-_IIT3_PER_CUT_STATE_SQUARED_FACTOR = 20
-"""Fallback per-cut work multiplier when estimating IIT 3.0 SIA without a CES walk."""
+SECONDS_PER_SYSTEM_PARTITION = 1.5e-3
+"""CPU seconds to evaluate one partition of a system by itself, under IIT 4.0."""
 
 REPERTOIRE_FACTOR = 4
 """Number of repertoires held in memory while the partitions of a mechanism are
@@ -163,14 +109,14 @@ class MechanismWorkload:
 
     Attributes
     ----------
-    units : int
+    units : float
         Work units for all the purviews of the mechanism, in both directions.
     max_repertoire_cells : int
         The number of states of the largest purview, which is the size of the
         largest repertoire. :func:`shard_memory_bytes` converts it to bytes.
     """
 
-    units: int
+    units: float
     max_repertoire_cells: int
 
 
@@ -383,55 +329,86 @@ def _pair_count(scheme, formula, mechanism, purview, counter):
     return _enumerated_count(scheme(mechanism, purview, None), counter)
 
 
-def pair_work_units(
+# ---- times ----
+#
+# CPU seconds on one core of an Intel Xeon Gold 6138 (2 GHz), fitted to analyses of
+# random networks of 2 to 20 units.
+
+
+def _seconds(count: int, each: float) -> float:
+    """Return the time for a number of steps, which can exceed the largest float."""
+    return min(count, 10**300) * each
+
+
+def _pair_seconds(
     mechanism_size: int,
     purview_size: int,
-    direction: Any = None,
-    *,
-    raw_sweeps: int | None = None,
-) -> int:
-    """Estimate the work of evaluating a mechanism over one purview in one direction.
+    direction: Direction,
+    partitions: int | None = None,
+) -> float:
+    """Estimate the time to evaluate a mechanism over one purview in one direction.
 
-    The number depends on the method that the active configuration uses to find the
-    minimum partition at these sizes.
-
-    Parameters
-    ----------
-    mechanism_size, purview_size : int
-        The number of units in the mechanism and in the purview.
-    direction : Direction, optional
-        The direction. The work can differ between causes and effects. By default,
-        the larger of the two is returned.
-    raw_sweeps : int, optional
-        The number of mechanism partitions, if already counted.
-
-    Returns
-    -------
-    int
-        Work units, including :data:`PURVIEW_EVALUATION_UNITS`.
+    It depends on the method that the active configuration uses to find the minimum
+    partition at these sizes. If the partitions don't have to be evaluated one by one, an
+    upper bound of φ rules out most purviews first, so that the number of partitions
+    hardly matters. ``partitions`` is this number, if it is known.
     """
     from pyphi.formalism.iit4 import _mechanism_mip
 
-    if raw_sweeps is None:
-        raw_sweeps = partition_sweep_count(mechanism_size, purview_size)
-    if raw_sweeps <= 0:
-        return PURVIEW_EVALUATION_UNITS
+    if _mechanism_mip.solver(mechanism_size, purview_size, direction) != "enumerated":
+        return 5e-4 * min(mechanism_size, purview_size)
+    if partitions is None:
+        partitions = partition_sweep_count(mechanism_size, purview_size)
+    return 1e-3 + _seconds(partitions, 2e-4)
 
-    solver = _mechanism_mip.solver(mechanism_size, purview_size, direction)
-    units = raw_sweeps
+
+def _specified_state_work(
+    substrate: Substrate, units: tuple[int, ...]
+) -> tuple[int, float, bool]:
+    """Estimate the work of finding the states that a system specifies.
+
+    Returns the number of states to go through, counted for causes and for effects, the
+    time, and whether there are too many states to list. In that case, the number is that
+    of the table entries to compute instead, if the connections allow this.
+    """
+    from pyphi.core._mean_product import multiplications
+    from pyphi.formalism.iit4 import _requires_factored_specification
+    from pyphi.formalism.iit4._upper_bound_mip import estimate_factored_spec_entries
+
+    sizes = [int(substrate.factored_tpm.alphabet_sizes[u]) for u in units]
+    states = math.prod(sizes)
+    entries = products = None
+    if _requires_factored_specification(len(units), states):
+        entries = estimate_factored_spec_entries(substrate, units)
+    else:
+        # The effect is compared with the average over all states of the system. Inputs
+        # that only one unit has are averaged over beforehand.
+        connected = substrate._effective_cm[np.ix_(units, units)] != 0
+        connected &= connected.sum(axis=1, keepdims=True) > 1
+        inputs = [tuple(np.flatnonzero(column).tolist()) for column in connected.T]
+        products = multiplications(inputs, sizes, dict(enumerate(sizes)))
+    count = 2 * (states if entries is None else entries)
+    seconds = 5e-4 * len(units) + _seconds(count, 3e-7) + _seconds(products or 0, 2e-10)
+    return count, seconds, entries is not None
+
+
+def _system_search_seconds(
+    solver: str, n_units: int, partitions: int | None, states: int
+) -> float:
+    """Estimate the time to find the minimum partition of a system under IIT 4.0.
+
+    How long a search takes depends on the probabilities. The value here is typical for
+    sigmoid units with random weights, and others can take a twentieth of it or twenty
+    times as much. ``states`` is the number of states or table entries that the search
+    for the specified state goes through.
+    """
+    if solver == "searched":
+        return 0.03 + 5e-8 * 3**n_units
     if solver == "tabulated":
-        further = max(0, raw_sweeps - _TABULATED_PAIR_EXACT_CUTOFF)
-        units = raw_sweeps - further + further // _TABULATED_PAIR_DIVISOR
-    elif solver == "searched":
-        sources = (
-            max(mechanism_size, purview_size)
-            if direction is None
-            else direction.order(mechanism_size, purview_size)[0]
-        )
-        units = (
-            _SEARCHED_PAIR_BASE_UNITS + (sources << sources) // _SEARCHED_PAIR_DIVISOR
-        )
-    return PURVIEW_EVALUATION_UNITS + units
+        return 0.01 + 2e-7 * (partitions or 0)
+    if solver == "enumerated":
+        return _seconds(partitions or 0, SECONDS_PER_SYSTEM_PARTITION)
+    return 0.05 + _seconds(states, 1e-7)
 
 
 @dataclass(frozen=True)
@@ -500,16 +477,19 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     mechanism_solver : str or None
         How the minimum partitions of the mechanisms are found: ``"fast"`` (together,
         from tables of probabilities) or ``"enumerated"`` (one by one).
-    solver_distinction_units : int or None
-        The work units for the mechanisms. Use :attr:`distinction_units`.
-    iit3_per_cut_units : int or None
-        Under IIT 3.0, the work units for each partition of the system.
+    system_partition_seconds : float or None
+        The time to find the minimum partition of the system. It depends on the method
+        (``system_solver``) and need not be proportional to the number of partitions.
+    specified_state_seconds : float or None
+        The time to find the specified state of the system.
+    distinction_seconds : float or None
+        The time to evaluate the mechanisms.
 
     Notes
     -----
     If ``walk_capped`` is ``True``, the work for mechanisms is what was counted
-    before the limit. A small ``total_units`` or ``estimated_seconds`` then does not
-    mean that the analysis is feasible. Estimate again with a larger ``limit``.
+    before the limit. A small ``estimated_seconds`` then does not mean that the analysis
+    is feasible. Estimate again with a larger ``limit``.
 
     IIT 3.0 has no specified state of the system and no relations, so the counts
     for them are ``None``, as are ``possible_distinctions`` and
@@ -531,8 +511,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     system_solver: str | None = None
     walk_capped: bool | None = None
     mechanism_solver: str | None = None
-    solver_distinction_units: int | None = None
-    iit3_per_cut_units: int | None = None
+    system_partition_seconds: float | None = None
+    specified_state_seconds: float | None = None
+    distinction_seconds: float | None = None
 
     @property
     def conditional_composition(self) -> bool:
@@ -547,85 +528,22 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         return self.system_solver not in (None, "iit3")
 
     @property
-    def distinction_units(self) -> int | None:
-        """Work units for the mechanisms, or ``None`` if they are not evaluated.
-
-        This is the sum of the work units given by :func:`mechanism_workloads`.
-        """
-        if self.solver_distinction_units is not None:
-            return self.solver_distinction_units
-        if self.purview_evaluations is None or self.mechanism_partition_sweeps is None:
-            return None
-        return (
-            PURVIEW_EVALUATION_UNITS * self.purview_evaluations
-            + self.mechanism_partition_sweeps
-        )
-
-    @property
-    def system_partition_units(self) -> int | None:
-        """Work units for finding the minimum partition of the system, or ``None``.
-
-        They depend on the method (``system_solver``), and are not proportional to the
-        number of partitions for every method.
-        """
-        if self.system_solver in ("upper_bound", "upper_bound_factored"):
-            return max(1, _UPPER_BOUND_SIA_UNITS_PER_N2 * self.n_units * self.n_units)
-        if self.system_partitions is None:
-            return None
-        if self.system_solver == "tabulated":
-            return (
-                0
-                if self.system_partitions == 0
-                else _TABULATED_SIA_BASE_UNITS
-                + self.system_partitions // _TABULATED_SIA_DIVISOR
-            )
-        if self.system_solver == "searched":
-            return _SEARCHED_SIA_BASE_UNITS + 3**self.n_units // _SEARCHED_SIA_DIVISOR
-        if self.system_solver == "iit3":
-            per_cut = (
-                self.iit3_per_cut_units
-                if self.iit3_per_cut_units is not None
-                else max(
-                    1, (1 << (2 * self.n_units)) * _IIT3_PER_CUT_STATE_SQUARED_FACTOR
-                )
-            )
-            return (
-                0
-                if self.system_partitions == 0
-                else max(1, self.system_partitions * max(1, per_cut))
-            )
-        return self.system_partitions * SYSTEM_PARTITION_UNITS
-
-    @property
-    def specified_state_units(self) -> int | None:
-        """Work units for finding the specified state of the system, or ``None``."""
-        if self.specified_state_evaluations is None:
-            return None
-        if self.specified_state_evaluations == 0:
-            return 0
-        return max(
-            1,
-            self.specified_state_evaluations // _SPECIFIED_STATE_UNITS_DIVISOR,
-        )
-
-    @property
-    def total_units(self) -> int:
-        """The work units of all the steps together."""
-        return (
-            (self.system_partition_units or 0)
-            + (self.specified_state_units or 0)
-            + (self.distinction_units or 0)
-        )
-
-    @property
     def estimated_seconds(self) -> float:
         """The approximate running time on one core, in CPU seconds.
 
-        This is :attr:`total_units` converted by :func:`runtime_seconds`. Use it to
-        tell seconds from days, not to predict a running time. See
-        :data:`SECONDS_PER_UNIT`.
+        This is the sum of the times of all steps. Use it to tell minutes from days, not
+        to predict when an analysis will finish.
         """
-        return runtime_seconds(self.total_units)
+        return (
+            (self.system_partition_seconds or 0.0)
+            + (self.specified_state_seconds or 0.0)
+            + (self.distinction_seconds or 0.0)
+        )
+
+    @property
+    def total_units(self) -> float:
+        """The running time in work units, for :mod:`pyphi.campaign`."""
+        return units_for_runtime(self.estimated_seconds)
 
     def _qualifier(self) -> str:
         walk_capped = self.capped if self.walk_capped is None else self.walk_capped
@@ -638,7 +556,6 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "compute": self.compute,
             "system_partitions": self.system_partitions,
             "system_solver": self.system_solver,
-            "system_partition_units": self.system_partition_units,
             "conditional_composition": self.conditional_composition,
             "mechanism_solver": self.mechanism_solver,
             "specified_state_evaluations": self.specified_state_evaluations,
@@ -648,7 +565,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "relations_closed_form": self.relations_closed_form,
             "possible_distinctions": self.possible_distinctions,
             "possible_relations": self.possible_relations,
-            "total_units": self.total_units,
+            "system_partition_seconds": self.system_partition_seconds,
+            "specified_state_seconds": self.specified_state_seconds,
+            "distinction_seconds": self.distinction_seconds,
             "estimated_seconds": self.estimated_seconds,
             "capped": self.capped,
         }
@@ -711,6 +630,10 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             )
         if self.possible_relations is not None:
             rows.append(Row("Possible relations", format_count(self.possible_relations)))
+        about = "at least" if q == "≥" else "about"
+        rows.append(
+            Row("Estimated time", f"{about} {format_duration(self.estimated_seconds)}")
+        )
         rows.append(Row("Capped", self.capped))
         return Description(
             title="AnalysisEstimate",
@@ -854,30 +777,20 @@ def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
     return sum(math.comb(extra_pool, k - len(req)) for k in range(lo, hi + 1))
 
 
-def _classify_system_solver(
-    substrate: Substrate,
-    indices: tuple[int, ...],
-    state_space_size: int,
-) -> tuple[str, int | None]:
-    """Return ``(system_solver, factored_spec_entries)`` for active IIT config."""
+def _system_solver(n_units: int, eliminates: bool) -> str:
+    """Name the method that finds the minimum partition under the active configuration.
+
+    ``eliminates`` says whether the system has too many states to list.
+    """
     from pyphi.conf import config
     from pyphi.formalism.iit4 import _system_mip
     from pyphi.formalism.iit4 import _upper_bound_mip
 
     if config.formalism.iit.version == "IIT_3_0":
-        return "iit3", None
-    m = len(indices)
-    if _upper_bound_mip.applies(m):
-        factored_entries = (
-            _upper_bound_mip.estimate_factored_spec_entries(substrate, indices)
-            if state_space_size > _upper_bound_mip.DENSE_STATE_LIMIT
-            else None
-        )
-        solver = (
-            "upper_bound_factored" if factored_entries is not None else "upper_bound"
-        )
-        return solver, factored_entries
-    return _system_mip.solver(m), None
+        return "iit3"
+    if _upper_bound_mip.applies(n_units):
+        return "upper_bound_factored" if eliminates else "upper_bound"
+    return _system_mip.solver(n_units)
 
 
 def _walk(
@@ -983,11 +896,11 @@ def _count_distinctions(
     indices: tuple[int, ...],
     scope: CESScope | None,
     counter: _Counter,
-) -> tuple[int, int, int, bool]:
+) -> tuple[int, int, float, bool]:
     """Count the work of evaluating the mechanisms of a system.
 
     Returns the number of purview evaluations, the number of mechanism partitions, the
-    work units, and whether counting stopped at the limit.
+    time, and whether counting stopped at the limit.
     """
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
@@ -1023,8 +936,8 @@ def _count_distinctions(
     return (
         evaluations.total(),
         sum(count * partitions for (_, _, _, partitions), count in evaluations.items()),
-        sum(
-            count * pair_work_units(m, p, direction, raw_sweeps=partitions)
+        math.fsum(
+            _seconds(count, _pair_seconds(m, p, direction, partitions))
             for (m, direction, p, partitions), count in evaluations.items()
         ),
         capped,
@@ -1032,7 +945,7 @@ def _count_distinctions(
 
 
 def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate:
-    """Count the workload of one analysis under the active configuration."""
+    """Count the work of one analysis under the active configuration."""
     from pyphi.conf import config
     from pyphi.formalism._zero_phi import reason_for_zero_phi
     from pyphi.formalism.iit4 import _mechanism_mip
@@ -1040,99 +953,79 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     substrate, indices = request.substrate, request.subset
     m = len(indices)
     alphabet = substrate.factored_tpm.alphabet_sizes
-    state_space_size = 1
-    for i in indices:
-        state_space_size *= int(alphabet[i])
     compute = request.compute
     assert not callable(compute)
-    unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
-    version = config.formalism.iit.version
+    iit4 = config.formalism.iit.version.startswith("IIT_4_0")
 
-    finds_system_phi = request.needs_system_search
     # For some systems, φₛ is zero because of their connections, without a search.
-    counts_system_partitions = finds_system_phi and (
+    compares_partitions = request.needs_system_search and (
         reason_for_zero_phi(substrate._effective_cm, indices) is None
     )
     counts_distinctions = request.needs_distinctions
 
-    # The price of the system search depends on the method, so name it before the walk.
-    system_solver: str | None = None
-    factored_spec_entries: int | None = None
-    if counts_system_partitions:
-        system_solver, factored_spec_entries = _classify_system_solver(
-            substrate, indices, state_space_size
-        )
-
-    mechanism_solver: str | None = None
-    if counts_distinctions:
-        mechanism_solver = "fast" if _mechanism_mip.applies() else "enumerated"
-
-    # The distinctions of a structure need the system state even without a partition
-    # search. That path can use elimination independently of mip_search.
-    if version.startswith("IIT_4_0") and compute != "all_distinctions":
-        if not counts_system_partitions:
-            from pyphi.formalism.iit4 import _requires_factored_specification
-            from pyphi.formalism.iit4._upper_bound_mip import (
-                estimate_factored_spec_entries,
+    states: int | None = None
+    states_seconds: float | None = None
+    eliminates = False
+    if iit4 and compute != "all_distinctions":
+        states, states_seconds = 0, 0.0
+        if compares_partitions or counts_distinctions:
+            states, states_seconds, eliminates = _specified_state_work(
+                substrate, indices
             )
-
-            if _requires_factored_specification(m, state_space_size):
-                factored_spec_entries = estimate_factored_spec_entries(
-                    substrate, indices
-                )
-        specified_state_evaluations: int | None = (
-            2 * factored_spec_entries
-            if factored_spec_entries is not None
-            else 2 * state_space_size
-        )
-        if not counts_system_partitions and not counts_distinctions:
-            specified_state_evaluations = 0
-    else:
-        specified_state_evaluations = None
 
     counter = _Counter(limit)
     walk_capped = False
-    system_partition_count = 0 if finds_system_phi else None
-    mechanisms = None
-    purview_evaluations = None
-    sweeps = None
-    distinction_work_units: int | None = None
-    iit3_per_cut_units = None
-    try:
-        if counts_system_partitions:
-            heuristic = system_solver in ("upper_bound", "upper_bound_factored")
-            system_partition_count = (
+    system_solver: str | None = None
+    system_partitions = 0 if request.needs_system_search else None
+    if compares_partitions:
+        system_solver = _system_solver(m, eliminates)
+        heuristic = system_solver in ("upper_bound", "upper_bound_factored")
+        try:
+            system_partitions = (
                 None
                 if heuristic and m > 64
                 else _system_partition_count(m, counter, indices)
             )
-    except _LimitReached as reached:
-        walk_capped = True
-        system_partition_count = reached.lower_bound
+        except _LimitReached as reached:
+            walk_capped = True
+            system_partitions = reached.lower_bound
+
+    mechanisms = purview_evaluations = sweeps = None
+    distinction_seconds: float | None = None
     if counts_distinctions and not walk_capped:
         mechanisms = (
             (1 << m) - 1
-            if unit_scope is None
-            else scoped_mechanism_count(indices, unit_scope.mechanisms)
+            if request.scope is None
+            else scoped_mechanism_count(indices, request.scope.mechanisms)
         )
-        purview_evaluations, sweeps, distinction_work_units, walk_capped = (
-            _count_distinctions(substrate, indices, unit_scope, counter)
+        purview_evaluations, sweeps, distinction_seconds, walk_capped = (
+            _count_distinctions(substrate, indices, request.scope, counter)
         )
+
+    partition_seconds = 0.0 if request.needs_system_search else None
     if system_solver == "iit3":
-        # Every cut evaluates unrestricted concepts even if only a
-        # scoped structure (or just the SIA) was requested.
-        if counts_distinctions and unit_scope is None:
-            iit3_per_cut_units = distinction_work_units
-        elif not walk_capped:
-            _, _, iit3_per_cut_units, walk_capped = _count_distinctions(
+        # Every partition is compared by all distinctions of the system, also if a scope
+        # restricts those in the result. They take about half as long as those of the
+        # unpartitioned system: some causes and effects don't change, and the others have
+        # fewer purviews with a connection to the mechanism.
+        every = distinction_seconds if request.scope is None else None
+        if every is None and not walk_capped:
+            _, _, every, walk_capped = _count_distinctions(
                 substrate, indices, None, counter
             )
+        partition_seconds = (
+            None if every is None else _seconds(system_partitions or 0, every / 2)
+        )
+    elif system_solver is not None:
+        partition_seconds = _system_search_seconds(
+            system_solver, m, system_partitions, states or 0
+        )
 
     capped = walk_capped
     relations_closed_form = None
     possible_distinctions = None
     possible_relations = None
-    if version.startswith("IIT_4_0") and counts_distinctions:
+    if iit4 and counts_distinctions:
         from pyphi.formalism.iit4 import bounds
 
         # An analysis of the distinctions alone stops before relations.
@@ -1141,7 +1034,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             relations_closed_form = (
                 config.formalism.iit.relation_computation == "ANALYTICAL"
             )
-        if all(int(alphabet[i]) == 2 for i in indices):
+        if indices and all(int(alphabet[i]) == 2 for i in indices):
             possible_distinctions = bounds.number_of_possible_distinctions(m)
             if unfolds_relations:
                 # Writing the exact integer takes one bit per distinction.
@@ -1153,10 +1046,10 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
 
     return AnalysisEstimate(
         n_units=m,
-        state_space_size=state_space_size,
+        state_space_size=math.prod(int(alphabet[i]) for i in indices),
         compute=compute,
-        system_partitions=system_partition_count,
-        specified_state_evaluations=specified_state_evaluations,
+        system_partitions=system_partitions,
+        specified_state_evaluations=states,
         mechanisms=mechanisms,
         purview_evaluations=purview_evaluations,
         mechanism_partition_sweeps=sweeps,
@@ -1166,9 +1059,16 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         capped=capped,
         system_solver=system_solver,
         walk_capped=walk_capped,
-        mechanism_solver=mechanism_solver,
-        solver_distinction_units=distinction_work_units,
-        iit3_per_cut_units=iit3_per_cut_units,
+        mechanism_solver=(
+            None
+            if not counts_distinctions
+            else "fast"
+            if _mechanism_mip.applies()
+            else "enumerated"
+        ),
+        system_partition_seconds=partition_seconds,
+        specified_state_seconds=states_seconds,
+        distinction_seconds=distinction_seconds,
     )
 
 
@@ -1251,16 +1151,16 @@ def mechanism_workloads(
     counter = _Counter(limit)
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
-    units_of = functools.cache(pair_work_units)
-    units = dict.fromkeys(listed, 0)
-    cells = dict(units)
+    seconds_of = functools.cache(_pair_seconds)
+    seconds = dict.fromkeys(listed, 0.0)
+    cells = dict.fromkeys(listed, 0)
     try:
         for mechanism, direction, purview in _walk(
             substrate, indices, resolved_scope, counter
         ):
             partitions = _pair_count(scheme, formula, mechanism, purview, counter)
-            units[mechanism] = units.get(mechanism, 0) + units_of(
-                len(mechanism), len(purview), direction, raw_sweeps=partitions
+            seconds[mechanism] = seconds.get(mechanism, 0.0) + seconds_of(
+                len(mechanism), len(purview), direction, partitions
             )
             cells[mechanism] = max(
                 cells.get(mechanism, 0), math.prod(int(alphabet[u]) for u in purview)
@@ -1271,6 +1171,8 @@ def mechanism_workloads(
             "scope or raise the limit"
         ) from None
     return {
-        mechanism: MechanismWorkload(units[mechanism], cells[mechanism])
-        for mechanism in sorted(units, key=lambda m: (len(m), m))
+        mechanism: MechanismWorkload(
+            units_for_runtime(seconds[mechanism]), cells[mechanism]
+        )
+        for mechanism in sorted(seconds, key=lambda m: (len(m), m))
     }

@@ -238,6 +238,8 @@ def one_of_each() -> dict[str, Any]:
             return made["ndarray"]
         if isinstance(annotation, typing.TypeAliasType):
             return value(annotation.__value__)
+        if isinstance(origin, typing.TypeAliasType):  # NDArray since NumPy 2.5
+            return value(origin.__value__[args])
         if annotation in _VALUES:
             return _VALUES[annotation]
         if origin is Literal:

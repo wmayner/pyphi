@@ -18,6 +18,7 @@ from pyphi import exceptions
 from pyphi import numerics
 from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
+from pyphi.connectivity import is_strong
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.criteria import unit_integration
@@ -149,6 +150,12 @@ class TestSearchBounds:
         assert (
             SearchBounds(apportionment="ENUMERATE", max_background=1).max_background == 1
         )
+
+    def test_max_background_requires_enumerate(self):
+        with pytest.raises(ValueError, match="apportionment"):
+            SearchBounds(max_background=2)
+        with pytest.raises(ValueError, match="max_background"):
+            SearchBounds(max_background=-1)
 
 
 class TestCandidateMappings:
@@ -1373,6 +1380,22 @@ class TestCertifiedComplexes:
         assert rows["Excluded candidates"] == len(excluded) - num_gated
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_candidates_that_are_not_strongly_connected_have_zero_phi(self, preset):
+        """An upper bound on their φₛ would tell less, and take longer to compute."""
+        # In this ring, each unit counts the active ones among itself and its neighbors.
+        states = (np.arange(16)[:, None] >> np.arange(4)) & 1
+        active = states + np.roll(states, 1, axis=1) + np.roll(states, -1, axis=1)
+        substrate = Substrate(0.1 + 0.25 * active)
+        with config.override(**preset):
+            result = complexes(substrate, (0, 0, 0, 0), prune="certified")
+        phis = [
+            record.phi
+            for record in result.records
+            if not is_strong(record.system.cm, record.system.unit_indices)
+        ]
+        assert phis == [0.0] * 34
+
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_gated_record_invariants(self, preset):
         with config.override(**preset):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
@@ -1947,3 +1970,22 @@ def test_dropped_candidate_warning_is_the_same_in_parallel():
     assert str(warning.message) == str(expected.message)
     assert warning.filename == expected.filename == __file__
     assert parallel == sequential
+
+
+def test_searches_take_states_by_name(tmp_path):
+    sub = Substrate(
+        np.array([[0.1, 0.1], [0.2, 0.8], [0.8, 0.2], [0.9, 0.9]]),
+        state_space=("off", "on"),
+        unit_labels=("A", "B"),
+    )
+    with config.override(**presets.iit4_2026, progress_bars=False):
+        # bounds defaults cleanly on intrinsic_units and valid_systems
+        iu = intrinsic_units(sub, ("off", "on"))
+        assert len(iu.units) >= 2
+        vs = valid_systems(sub, ("off", "on"))
+        assert len(vs) >= 1
+        # Custom state labels work directly in complexes and result.save()
+        res = complexes(sub, ("off", "on"))
+        path = tmp_path / "macro_complexes.json"
+        res.save(path)
+        assert ComplexesResult.load(path) == res

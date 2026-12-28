@@ -3,7 +3,6 @@
 
 import math
 from collections.abc import Iterable
-from decimal import Decimal
 from numbers import Integral
 from numbers import Real
 from typing import Any
@@ -25,7 +24,39 @@ def format_count(n: int) -> str:
         All the digits, as in ``"1,061"``, if ``n`` is less than 10¹². Otherwise a
         rounded form, such as ``"~1.07e+301"``.
     """
-    return f"{n:,}" if n < 10**12 else f"~{Decimal(int(n)):.2e}"
+    if n < 10**12:
+        return f"{n:,}"
+    # The number of possible relations can have millions of digits, and converting all of
+    # them to text takes minutes.
+    exponent, fraction = divmod(math.log10(n), 1)
+    digits, carry = f"{10**fraction:.2e}".split("e")
+    return f"~{digits}e+{int(exponent) + int(carry)}"
+
+
+def format_duration(seconds: float) -> str:
+    """Return an approximate duration as text, with two significant figures.
+
+    Parameters
+    ----------
+    seconds : float
+        The duration in seconds.
+
+    Returns
+    -------
+    str
+        The duration in the largest unit of which there are at least two, such as
+        ``"0.35 seconds"``, ``"2.5 hours"`` or ``"12,000 years"``.
+    """
+    unit, size = "seconds", 1
+    for name, length in (
+        ("minutes", 60),
+        ("hours", 3_600),
+        ("days", 86_400),
+        ("years", 31_557_600),
+    ):
+        if seconds >= 2 * length:
+            unit, size = name, length
+    return f"{float(f'{seconds / size:.1e}'):,g} {unit}"
 
 
 def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:

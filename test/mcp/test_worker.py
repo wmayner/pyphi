@@ -6,20 +6,25 @@ import sys
 import time
 from queue import LifoQueue
 
-import anyio
 import psutil
 import pytest
 
 pytest.importorskip("mcp")
 
+import anyio
 from mcp import McpError
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from pyphi.mcp import _worker
 
-#: An analysis that takes more than a minute, for five units with all connections.
-SLOW = {"state": [1, 0, 0, 0, 0], "formalism": "IIT_3_0", "compute": "sia"}
+#: An analysis that takes minutes, for five units with all connections.
+SLOW = {
+    "state": [1, 0, 0, 0, 0],
+    "formalism": "IIT_3_0",
+    "compute": "sia",
+    "confirm_large": True,
+}
 WEIGHTS = [[0.0 if i == j else 0.3 + 0.05 * i for j in range(5)] for i in range(5)]
 
 

@@ -290,7 +290,7 @@ def number_of_possible_relation_faces_with_unique_purviews(n: int) -> int:
 ##############################################################################
 
 # (version, measure) combinations for which the property-test battery in
-# test/test_bounds.py confirms the bounds against the real pipeline.
+# test/integration/test_bounds.py confirms the bounds against the real pipeline.
 MECHANISM_MEASURE_DOMAIN = frozenset(
     {
         ("IIT_4_0_2023", "GENERALIZED_INTRINSIC_DIFFERENCE"),

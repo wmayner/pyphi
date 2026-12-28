@@ -23,7 +23,6 @@ INTERNAL_MODULES = frozenset(
         "pyphi.mcp.install",
         "pyphi.mcp.prompts",
         "pyphi.mcp.registry",
-        "pyphi.mcp.resources",
         "pyphi.mcp.server",
         "pyphi.models.fmt",
         "pyphi.models.frozen",

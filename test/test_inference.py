@@ -312,27 +312,32 @@ def test_saved_phi_posterior_equals_the_original(grid3_phi_posterior):
     assert pyphi.serialize.loads(pyphi.serialize.dumps(pp)) == pp
 
 
-def test_phi_posterior_formalism_applies_to_every_draw(grid3_posterior):
+def test_phi_posterior_formalism_applies_to_every_draw(flipped_copy_posterior):
+    arguments = (flipped_copy_posterior, (0, 0))
     kwargs = {"n_samples": 3, "seed": 5}
-    chosen = phi_posterior(grid3_posterior, (0, 0, 0), formalism="IIT_3_0", **kwargs)
+    chosen = phi_posterior(*arguments, formalism="IIT_3_0", **kwargs)
     with pyphi.config.override(**pyphi.iit3):
-        ambient = phi_posterior(grid3_posterior, (0, 0, 0), **kwargs)
-    default = phi_posterior(grid3_posterior, (0, 0, 0), **kwargs)
+        ambient = phi_posterior(*arguments, **kwargs)
+    default = phi_posterior(*arguments, **kwargs)
     np.testing.assert_array_equal(chosen.samples, ambient.samples)
     assert chosen.complex_samples == ambient.complex_samples
-    assert not np.array_equal(chosen.samples, default.samples)
+    assert (chosen.samples != default.samples).all()
 
 
 def test_phi_posterior_is_a_mixture(grid3_phi_posterior):
+    """After five trials per state, most draws are reducible, the others
+    bracket the φₛ of the network that generated the data, and the complex is
+    usually one of the two units that tie in that network."""
     pp = grid3_phi_posterior
     assert isinstance(pp, PhiPosterior)
     assert pp.samples.shape == (40,)
-    assert 0.0 < pp.p_positive < 1.0  # both mixture components present
-    lo, hi = pp.quantiles([0.025, 0.975])
-    assert lo == pytest.approx(0.0)
-    assert hi > 0.0
-    cond = pp.conditional_quantiles([0.5])
-    assert cond is not None and cond[0] > 0.0
+    assert 0.05 < pp.p_positive < 0.5
+    low, high = pp.quantiles([0.025, 0.975])
+    assert low == 0 < high
+    true_phi = pyphi.analyze(examples.grid3_substrate(), (0, 0, 0), compute="sia").phi
+    low, high = pp.conditional_quantiles([0.025, 0.975])
+    assert 0 < low < true_phi < high
+    assert pp.complex_identity[(0,)] + pp.complex_identity[(2,)] > 0.5
 
 
 def test_phi_posterior_refuses_float_coercion(grid3_phi_posterior):
@@ -459,25 +464,6 @@ def test_epsilon_boundary_sensitivity():
 def test_top_level_exports():
     assert pyphi.estimate_substrate is estimate_substrate
     assert pyphi.phi_posterior is phi_posterior
-
-
-def test_grid3_mixture_acceptance(grid3_posterior):
-    """From five perturbational samples per state, the Φ posterior over
-    grid3 at (0,0,0) is a genuine mixture: substantial mass on
-    reducibility, a conditional density that brackets the true Φ, and a
-    contested complex identity concentrated on the symmetric pair."""
-    with pyphi.config.override(progress_bars=False):
-        pp = phi_posterior(grid3_posterior, (0, 0, 0), n_samples=150, seed=2026)
-    # The reference run (300 draws) gave P(phi > 0) = 0.20; a different
-    # counting stream shifts this, so assert the band, not the point.
-    # Observed here (seed=2026, 150 draws): p_positive = 0.24, conditional
-    # 95% interval = [0.0012, 0.111], complex identity split
-    # {0}: 0.39, {2}: 0.35, {1}: 0.25; wall time ~5 s.
-    assert 0.05 < pp.p_positive < 0.5
-    lo, hi = pp.conditional_quantiles([0.025, 0.975])
-    assert lo < 0.024666 < hi  # brackets the true phi
-    identity = pp.complex_identity
-    assert identity[(0,)] + identity.get((2,), 0.0) > 0.5
 
 
 # ---- selection-margin screening ----

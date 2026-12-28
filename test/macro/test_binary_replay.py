@@ -14,7 +14,6 @@ import pytest
 from pyphi import config
 from pyphi import exceptions
 from pyphi.conf import presets
-from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm import marginalization
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
@@ -39,8 +38,7 @@ def _check_one_unit(sub, obs, column, *, micro, macro):
     np.testing.assert_array_equal(cause.factor(0)[:, column], [macro] * 2)
 
 
-@pytest.mark.parametrize("cap", [4096, 4])
-def test_a_stricter_event_cannot_create_a_positive_probability(monkeypatch, cap):
+def test_a_stricter_event_cannot_create_a_positive_probability():
     # A and B reach exactly the zero midpoint. Adding (not C or D)
     # removes a positive outcome. With the literal stored pair for C,
     # .9 + .1*(1-2**-53) exceeds one.
@@ -49,7 +47,6 @@ def test_a_stricter_event_cannot_create_a_positive_probability(monkeypatch, cap)
     sub = Substrate.from_factors(rows, [()] * 4)
     broad = tuple(int(i & 3 == 3) for i in range(16))
     narrow = tuple(int(v and i >> 2 != 1) for i, v in enumerate(broad))
-    monkeypatch.setattr(_dyadic, "_MAX_CELLS", cap)
     with config.override(**presets.iit4_2026):
         for mapping in (broad, narrow):
             gate = MacroUnit((0, 1, 2, 3), 1, mapping)
@@ -71,8 +68,8 @@ def test_larger_column_is_the_exact_complement_of_the_smaller(flip):
             np.testing.assert_array_equal(tpm.factor(0)[:, 1], [4 * D] * 2)
 
 
-@pytest.mark.parametrize("n,cap", [(3, 4096), (3, 2), (12, 4096), (36, 4096), (100, 2)])
-def test_likelihood_of_the_more_probable_state(monkeypatch, n, cap):
+@pytest.mark.parametrize("n", [3, 36, 100])
+def test_likelihood_of_the_more_probable_state(n):
     # The probabilities of the observed state are both stored as 0.9, so the average
     # over X is exactly D / 2, which rounds to 0. Those of the other state differ, so
     # their complements favor X = 0 slightly, and the average rounds to D.
@@ -82,13 +79,12 @@ def test_likelihood_of_the_more_probable_state(monkeypatch, n, cap):
         *([np.array([0.5, 0.5])] * (n - 2)),
     ]
     sub = Substrate.from_factors(rows, [(2,), (2,)] + [()] * (n - 2))
-    monkeypatch.setattr(_dyadic, "_MAX_CELLS", cap)
     with config.override(**presets.iit4_2026):
         _check_one_unit(sub, (0,) * n, 1, micro=0.0, macro=D)
 
 
-@pytest.mark.parametrize("n,cap", [(4, 4096), (4, 2), (12, 4096), (36, 4096), (100, 2)])
-def test_probability_of_the_more_probable_state(monkeypatch, n, cap):
+@pytest.mark.parametrize("n", [4, 36, 100])
+def test_probability_of_the_more_probable_state(n):
     # X has posterior odds 2D to 3, and unit 0 turns on with the stored probability 0.75
     # if X = 0. The average is just below D / 2, which rounds to 0. The complement of
     # the other state's probability is larger by 2**-55, and the average rounds to D.
@@ -100,7 +96,6 @@ def test_probability_of_the_more_probable_state(monkeypatch, n, cap):
         *([np.array([0.5, 0.5])] * (n - 3)),
     ]
     sub = Substrate.from_factors(rows, [(3,)] * 3 + [()] * (n - 3))
-    monkeypatch.setattr(_dyadic, "_MAX_CELLS", cap)
     with config.override(**presets.iit4_2026):
         _check_one_unit(sub, (0, 1, 1) + (0,) * (n - 3), 1, micro=0.0, macro=D)
 
@@ -161,7 +156,8 @@ def test_too_many_exact_integers_are_refused(monkeypatch):
         ):
             marginalization.cause_marginal(sub.factored_tpm, state, (0,))
         monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 4)
-        _check_one_unit(sub, state, 1, micro=D, macro=D)
+        marginals = marginalization.cause_marginal(sub.factored_tpm, state, (0,))
+        assert marginals.compact_factor(0)[1] == D
 
 
 @pytest.mark.parametrize("declare", [False, True])

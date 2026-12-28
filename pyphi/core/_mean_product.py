@@ -102,17 +102,7 @@ def mean_product(
     entries = math.prod(shape) * math.prod(sizes.values())
     if entries <= _SMALL_PRODUCT or len(tables) == 1 or not sizes:
         return _directly(named)
-    halves = _divide(named, sizes)
-    held: list[int] = []
-    left = dict(sizes)
-    cost, largest = _cost(halves, left)
-    while largest > _MAX_TABLE and len(held) < len(sizes):
-        uses = [p for table in named for p in table.inputs if p not in held]
-        common = [p for p in _common(halves) if p not in held]
-        held.append(max(common or sorted(set(uses)), key=uses.count))
-        left[held[-1]] = 1
-        cost, largest = _cost(halves, left)
-    cost *= math.prod(sizes[p] for p in held)
+    halves, held, cost = _plan(named, sizes)
     if cost > MAX_COST:
         raise ValueError(
             f"unconstrained forward effect repertoire over mechanism "
@@ -122,6 +112,47 @@ def mean_product(
     order = [table.position for half in halves for table in reversed(half)]
     result = _average(halves, held).reshape([shape[k] for k in order])
     return np.ascontiguousarray(result.transpose(np.argsort(order)))
+
+
+def multiplications(
+    inputs: Sequence[tuple[int, ...]], states: Sequence[int], sizes: Mapping[int, int]
+) -> int:
+    """Return about how many multiplications :func:`mean_product` needs.
+
+    Parameters
+    ----------
+    inputs : sequence of tuple of int
+        For each unit, the inputs that its table has.
+    states : sequence of int
+        For each unit, its number of states.
+    sizes : mapping of int to int
+        The number of states of each input.
+    """
+    if len(inputs) < 2:
+        return math.prod(states) * math.prod(sizes.values())
+    # The plan doesn't depend on the probabilities.
+    tables = [
+        _Table(np.empty((*(0 for _ in own), k)), own, position)
+        for position, (own, k) in enumerate(zip(inputs, states, strict=True))
+    ]
+    return _plan(tables, sizes)[2]
+
+
+def _plan(
+    tables: Sequence[_Table], sizes: Mapping[int, int]
+) -> tuple[_Halves, list[int], int]:
+    """Return the two halves, the inputs to hold fixed, and the multiplications."""
+    halves = _divide(tables, sizes)
+    held: list[int] = []
+    left = dict(sizes)
+    cost, largest = _cost(halves, left)
+    while largest > _MAX_TABLE and len(held) < len(sizes):
+        uses = [p for table in tables for p in table.inputs if p not in held]
+        common = [p for p in _common(halves) if p not in held]
+        held.append(max(common or sorted(set(uses)), key=uses.count))
+        left[held[-1]] = 1
+        cost, largest = _cost(halves, left)
+    return halves, held, cost * math.prod(sizes[p] for p in held)
 
 
 def _directly(tables: Sequence[_Table]) -> NDArray[np.float64]:

@@ -27,3 +27,10 @@ def test_direction_str():
     assert str(Direction.CAUSE) == "CAUSE"
     assert str(Direction.EFFECT) == "EFFECT"
     assert str(Direction.BIDIRECTIONAL) == "BIDIRECTIONAL"
+
+
+def test_direction_bidirectional_flip_raises():
+    assert Direction.CAUSE.flip() is Direction.EFFECT
+    assert Direction.EFFECT.flip() is Direction.CAUSE
+    with pytest.raises(ValueError):
+        Direction.BIDIRECTIONAL.flip()

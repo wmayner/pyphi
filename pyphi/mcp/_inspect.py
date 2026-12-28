@@ -1,5 +1,5 @@
 # pyright: strict
-"""Reading parts of stored results by their paths, for the tools of the server."""
+"""The tools of the server that read, explain and compare stored results."""
 
 from __future__ import annotations
 
@@ -11,7 +11,12 @@ from typing import Any
 from pyphi import serialize
 from pyphi.models.distinctions import Distinctions
 
-from ._state import results as _results
+from ._state import call_text
+from ._state import get_result
+from ._state import results
+from ._summaries import diff_summary
+from ._summaries import json_scalar
+from ._summaries import json_value
 from ._summaries import result_summary
 
 #: Paths ``inspect`` lists for a result, where the result has them.
@@ -73,7 +78,7 @@ def parse_path(path: str) -> list[tuple[str | None, tuple[int, ...]]]:
 
 
 def resolve_path(obj: Any, path: str) -> Any:
-    """Return the part of a result to which a path leads.
+    """Return the part of a result to which a path leads, or all of it if it is empty.
 
     Each step reads an attribute or takes an item by its position. Nothing is called.
 
@@ -85,6 +90,8 @@ def resolve_path(obj: Any, path: str) -> Any:
         follows something that is not a sequence. Also if reading the part raises an
         error.
     """
+    if not path:
+        return obj
     try:
         return _follow_path(obj, path)
     except PathError:
@@ -162,32 +169,49 @@ def inspectable(result: Any) -> tuple[list[str], dict[str, int]]:
     return paths, indexed
 
 
-def inspect_result(
-    result_ref: str,
-    path: str = "",
-    *,
-    max_chars: int = INSPECT_MAX_CHARS,
-) -> dict[str, Any]:
-    """Return the reply of the ``inspect`` tool for a stored result or a part of it."""
-    entry = _results.entry(result_ref)
-    result = entry.value
-    obj = resolve_path(result, path) if path else result
+def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
+    """Read one part of a stored result, or list the parts that it has.
+
+    Parameters
+    ----------
+    result_ref : str
+        The handle of a result from ``analyze``, ``diff_results`` or
+        ``collect_campaign``.
+    path : str
+        The part to read, as names of attributes joined by dots, with positions in
+        brackets: ``"sia"``, ``"ces.relations"`` or ``"ces.distinctions[0].cause"``. It
+        cannot name a method or a private attribute. Leave it empty to list the parts.
+
+    Returns
+    -------
+    dict
+        Without a path: ``summary``, as returned by ``analyze``; ``paths``, the parts
+        that can be read; and ``indexed``, the length of each sequence by its path, which
+        is empty if the result itself is a sequence. Read an item of a sequence as
+        ``"<path>[i]"``.
+
+        With a path: ``repr``, the part in a short form, and ``serialized``, the complete
+        part as JSON, or null if that would be longer than 50,000 characters. ``repr`` is
+        cut at that length.
+    """
+    entry = results.entry(result_ref)
+    obj = resolve_path(entry.value, path)
     out: dict[str, Any] = {"path": path or "(root)", "type": type(obj).__name__}
     notes: list[str] = []
     compact = getattr(obj, "_compact_repr", None)
     text = str(compact()) if callable(compact) else repr(obj)
-    if len(text) > max_chars:
-        out["repr"] = text[:max_chars]
+    if len(text) > INSPECT_MAX_CHARS:
+        out["repr"] = text[:INSPECT_MAX_CHARS]
         out["repr_truncated"] = True
         notes.append(
             f"The repr is {len(text):,} characters; the first "
-            f"{max_chars:,} are returned. Inspect a narrower path."
+            f"{INSPECT_MAX_CHARS:,} are returned. Inspect a narrower path."
         )
     else:
         out["repr"] = text
     if not path:
-        out["summary"] = entry.info.get("summary") or result_summary(result)
-        out["paths"], out["indexed"] = inspectable(result)
+        out["summary"] = entry.info.get("summary") or result_summary(obj)
+        out["paths"], out["indexed"] = inspectable(obj)
         if notes:
             out["note"] = " ".join(notes)
         return out
@@ -197,7 +221,7 @@ def inspect_result(
         out["serialized"] = None
         notes.append("This object has no full serialization; see 'repr'.")
     else:
-        if len(serialized) > max_chars:
+        if len(serialized) > INSPECT_MAX_CHARS:
             out["serialized"] = None
             notes.append(
                 f"The serialization is {len(serialized):,} characters, too "
@@ -209,3 +233,131 @@ def inspect_result(
     if notes:
         out["note"] = " ".join(notes)
     return out
+
+
+def explain(result_ref: str, path: str = "") -> dict[str, Any]:
+    """Explain what determined the φ of a result, or of one part of it.
+
+    Parameters
+    ----------
+    result_ref : str
+        The handle of a result from ``analyze`` or ``collect_campaign``.
+    path : str
+        The part to explain, written as for ``inspect``, such as ``"sia"``,
+        ``"ces.distinctions[0]"`` or ``"ces.distinctions[0].cause"``. Leave it empty for
+        the whole result. If that consists only of distinctions, name one of them, as in
+        ``"[0]"``.
+
+    Returns
+    -------
+    dict
+        ``card``, the explanation as text, and ``findings``, the same as a list. The
+        findings include the minimum partition, the next best partition and the
+        difference between them, whether the cause side or the effect side has the
+        smaller φ, whether intrinsic information limits φₛ, which choices are tied, and
+        why φ is 0 if no search was needed.
+    """
+    obj = resolve_path(get_result(result_ref), path)
+    explain_fn = getattr(obj, "explain", None)
+    if not callable(explain_fn):
+        where = repr(path) if path else "the result"
+        raise ValueError(
+            f"{where} ({type(obj).__name__}) does not support explain(); "
+            "call explain on an Analysis, SystemIrreducibilityAnalysis, "
+            "CauseEffectStructure, Distinction, or MICE."
+        )
+    explanation: Any = explain_fn()
+    findings: list[dict[str, Any]] = []
+    for finding in explanation.findings:
+        item: dict[str, Any] = {
+            "kind": str(finding.kind),
+            "label": str(finding.label),
+            "value": json_value(finding.value),
+            "detail": {str(k): json_value(v) for k, v in finding.detail},
+        }
+        if finding.tone is not None:
+            item["tone"] = str(finding.tone)
+        findings.append(item)
+    return {
+        "path": path or "(root)",
+        "type": type(obj).__name__,
+        "subject": str(explanation.subject),
+        "level": str(explanation.level),
+        "findings": findings,
+        "card": str(explanation),
+    }
+
+
+def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
+    """Compare two stored results and return what changes from the first to the second.
+
+    Parameters
+    ----------
+    ref_a, ref_b : str
+        The handles of two results of the same type. A difference is the value in
+        ``ref_b`` minus the value in ``ref_a``.
+    path : str
+        The part of both results to compare, written as for ``inspect``, such as
+        ``"sia"``. Leave it empty to compare the whole results.
+
+    Returns
+    -------
+    dict
+        ``delta_phi``, the difference in the φ that ``delta_phi_symbol`` names;
+        ``delta_big_phi``, the difference in Φ; ``mip_changed``, which is false if the
+        minimum partitions differ only because of a tie or if both results are
+        reducible; ``changes``, the distinctions and relations that were gained, lost
+        or changed, and the specified states and purviews that changed;
+        ``config_diff``, the settings that differ; and ``card``, the comparison as
+        text. ``result_ref`` is the handle of the comparison for ``inspect`` and for
+        ``plot`` with ``kind="diff"``.
+    """
+    key = ("diff", ref_a, ref_b, path)
+    ref = results.find(key)
+    reused = ref is not None
+    if ref is None:
+        obj_a = resolve_path(get_result(ref_a), path)
+        obj_b = resolve_path(get_result(ref_b), path)
+        diff_fn = getattr(obj_a, "diff", None)
+        if not callable(diff_fn):
+            where = f"{path!r} of {ref_a}" if path else ref_a
+            raise ValueError(
+                f"{where} ({type(obj_a).__name__}) does not support diff(); "
+                "compare Analysis, SystemIrreducibilityAnalysis, "
+                "CauseEffectStructure, Distinction, or MICE results."
+            )
+        delta = diff_fn(obj_b)
+        origin = call_text("diff_results", ref_a=ref_a, ref_b=ref_b, path=path or None)
+        ref = results.add(delta, origin, key, summary=diff_summary(delta))
+    delta: Any = get_result(ref)
+    changes: list[dict[str, Any]] = []
+    for change in delta.changes:
+        item: dict[str, Any] = {
+            "kind": str(change.kind),
+            "key": json_value(change.key),
+            "a_value": json_value(change.a_value),
+            "b_value": json_value(change.b_value),
+        }
+        if change.tone is not None:
+            item["tone"] = str(change.tone)
+        changes.append(item)
+    settings: dict[str, Any] = delta.config_diff or {}
+    config_diff = {
+        name: [json_value(a), json_value(b)] for name, (a, b) in settings.items()
+    }
+    return {
+        "result_ref": ref,
+        "reused": reused,
+        "path": path or "(root)",
+        "subject": str(delta.subject),
+        "level": str(delta.level),
+        "delta_phi": json_scalar(delta.delta_phi),
+        "delta_phi_symbol": str(delta.delta_phi_symbol),
+        "delta_big_phi": json_scalar(delta.delta_big_phi),
+        "mip_changed": bool(delta.mip_changed),
+        "binding_direction_changed": delta.binding_direction_changed,
+        "substrate_note": delta.substrate_note,
+        "changes": changes,
+        "config_diff": config_diff,
+        "card": str(delta),
+    }

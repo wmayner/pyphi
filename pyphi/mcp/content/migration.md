@@ -569,7 +569,7 @@ written against an rc, read this section before anything else.
 | `system.forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `forward_repertoire`, `unconstrained_forward_repertoire`, `forward_probability` with a `Direction` first. The `AttributeError` gives the replacement |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed: an integer in a state is always a position |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
-| `seed=` on `sweep` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
+| `seed=` on `sweep` | removed; use `pyphi.provenance.save_data(..., seed=)` |
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`; `container_image=` and `request_disk=` belong to `HTCondorBackend`; no `seed=` or `ordering=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods of `Campaign.open(d)` |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
@@ -598,6 +598,7 @@ written against an rc, read this section before anything else.
 | `DecompositionVerdict(constituents, background_apportionment, verdict)` | new required `micro_grain` field (update grain τ) before `verdict`; `intrinsic_units(...).verdicts` has one verdict per decomposition and update grain (rc3: one per decomposition) |
 | `from pyphi import *` bound internal modules (`cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable`, `utils`) | binds public names only; import those directly (`from pyphi import utils`) |
 | `AnalysisEstimate.compute == "full"` | `None` |
+| `AnalysisEstimate.distinction_units` | `distinction_seconds`, next to `system_partition_seconds` and `specified_state_seconds` |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` |
 | Matplotlib plots with mixed return types and options by position | all return `(fig, ax)` and make a new figure unless given `ax=`; options are keyword-only |
 | `fig=` in `plot_tpm`, `plot_dynamics`, `plot_distribution` | removed; use `ax=` |

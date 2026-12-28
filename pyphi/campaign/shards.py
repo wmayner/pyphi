@@ -29,12 +29,13 @@ from pyphi.campaign.models import SIAShardSpec
 from pyphi.conf import config
 from pyphi.cost import AnalysisEstimate
 from pyphi.cost import MechanismWorkload
+from pyphi.cost import _pair_seconds
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
-from pyphi.cost import pair_work_units
 from pyphi.cost import partition_sweep_count
 from pyphi.cost import round_memory_bytes
 from pyphi.cost import shard_memory_bytes
+from pyphi.cost import units_for_runtime
 from pyphi.direction import Direction
 from pyphi.parallel.chunking import cost_balanced_partition
 from pyphi.warnings import PyPhiWarning
@@ -155,7 +156,7 @@ def plan_ces_shards(
             triples = [
                 (
                     p,
-                    pair_work_units(len(mechanism), len(p), direction),
+                    units_for_runtime(_pair_seconds(len(mechanism), len(p), direction)),
                     _memory_class(
                         math.prod(int(alphabet[u]) for u in p), memory_floor_bytes
                     ),
@@ -215,13 +216,13 @@ class _StateReserve:
     """The extra work that tied specified states can cause in one cell."""
 
     pairs: int = 1
-    composition: int = 0
+    composition: float = 0
     capped: bool = False
 
-    def extra_units(self, estimate: AnalysisEstimate) -> int:
+    def extra_units(self, estimate: AnalysisEstimate) -> float:
         """Count one partition search for each extra pair and at most one full search."""
-        return (self.pairs - 1) * (
-            estimate.system_partition_units or 0
+        return (self.pairs - 1) * units_for_runtime(
+            estimate.system_partition_seconds or 0
         ) + self.composition
 
 
@@ -260,18 +261,21 @@ def _state_reserve(
         subset=system.unit_indices,
         compute="all_distinctions",
     )
-    return _StateReserve(pairs, full.distinction_units or 0, full.capped)
+    return _StateReserve(
+        pairs, units_for_runtime(full.distinction_seconds or 0), full.capped
+    )
 
 
 def _reserve_shards(
-    specs: list[SIAShardSpec], reserve: _StateReserve
+    specs: list[SIAShardSpec], reserve: _StateReserve, estimate: AnalysisEstimate
 ) -> list[SIAShardSpec]:
     # The collector chooses among tied states if the search is divided.
     return [
         replace(
             spec,
-            units=spec.units * reserve.pairs
-            + (reserve.composition if spec.partitions is None else 0),
+            units=spec.units + reserve.extra_units(estimate)
+            if spec.partitions is None
+            else spec.units * reserve.pairs,
         )
         for spec in specs
     ]
@@ -312,7 +316,10 @@ def plan_sia_shards(
         alphabet = system.substrate.factored_tpm.alphabet_sizes
         cells = math.prod(int(alphabet[u]) for u in system.unit_indices)
     memory = _memory_class(cells, memory_floor_bytes)
-    units = float(estimate.system_partition_units or 0)
+    units = units_for_runtime(
+        (estimate.system_partition_seconds or 0)
+        + (estimate.specified_state_seconds or 0)
+    )
     if estimate.system_solver != "enumerated" or units <= units_per_job:
         return [SIAShardSpec(units=units, memory_bytes=memory)]
     count = estimate.system_partitions or 1

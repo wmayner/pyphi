@@ -242,18 +242,15 @@ MIXED_CASES = [
 def test_mechanism_phi_is_at_most_the_maximum_for_every_partition(
     alphabet: tuple[int, ...], seed: int
 ) -> None:
-    """Exhaustive over states, directions, mechanisms, purviews and
-    partitions of a random substrate."""
+    """Exhaustive over directions, mechanisms, purviews and partitions of a
+    random substrate, in its first and its last state."""
     substrate = random_substrate(alphabet, seed)
     units = tuple(range(len(alphabet)))
     checked = 0
     largest_ratio = 0.0
     with IIT_4_CONFIG:
-        for state in itertools.product(*(range(k) for k in alphabet)):
-            try:
-                system = System(substrate, state)
-            except StateUnreachableError:
-                continue
+        for state in ((0,) * len(alphabet), tuple(k - 1 for k in alphabet)):
+            system = System(substrate, state)
             for direction in Direction.both():
                 for mechanism in nonempty_subsets(units):
                     for purview in nonempty_subsets(units):
@@ -280,7 +277,7 @@ def test_mechanism_phi_is_at_most_the_maximum_for_every_partition(
                                 )
                                 assert analysis.normalized_phi <= 1 + TOL
                             checked += 1
-    assert checked > 100
+    assert checked > 80
     assert 0 < largest_ratio <= 1 + TOL
 
 

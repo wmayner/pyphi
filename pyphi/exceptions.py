@@ -175,11 +175,10 @@ class TransitionUnreachableError(StateUnreachableError):
 
 
 class IntractableMacroTransitionError(ValueError):
-    """A transition probability of a macro unit is too small to compute.
+    """The transition probabilities of a macro unit would need too large a table.
 
-    It is close to the smallest number that a float can hold, and the exact
-    calculation that PyPhi then attempts would be too large. Use macro units
-    that span fewer time steps or have fewer constituents.
+    The table has an entry for each joint state of the micro units that affect the macro
+    unit. Use macro units with fewer micro constituents, or with a smaller micro grain.
     """
 
 

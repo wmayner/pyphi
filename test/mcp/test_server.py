@@ -6,7 +6,6 @@ and reference material.
 """
 
 import asyncio
-import contextlib
 import importlib.util
 import re
 
@@ -19,7 +18,6 @@ pytest.importorskip("mcp")
 
 from pyphi.mcp import content
 from pyphi.mcp import server as srv
-from test.example_substrates import majority_ring_substrate
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -34,11 +32,6 @@ HAS_VIZ = importlib.util.find_spec("matplotlib") is not None and (
 BASIC_STATE = [1, 1, 0]
 BASIC_PHI_S = 0.20751874963942188
 BASIC_BIG_PHI = 2.0501249975961455
-
-
-def _dense_tpm(n):
-    """Probabilities with which every unit depends on every unit."""
-    return [[(1 + sum(s)) / (n + 2)] * n for s in pyphi.utils.all_states(n)]
 
 
 def test_list_examples_descriptions_are_whole_sentences():
@@ -165,31 +158,6 @@ def test_build_substrate_from_tpm():
     assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
 
 
-def test_analyze_guardrail_refuses_large_without_confirmation():
-    # An 8-node substrate exceeds the soft threshold for a full analysis; the
-    # guard fires before any computation runs.
-    handle = srv.build_substrate(_dense_tpm(8))["handle"]
-    with pytest.raises(ValueError, match="confirm_large"):
-        srv.analyze(handle, [0] * 8, compute="full")
-
-
-def test_analyze_guard_reports_estimated_counts():
-    handle = srv.build_substrate(_dense_tpm(8))["handle"]
-    with pytest.raises(ValueError, match="distinction work units"):
-        srv.analyze(handle, [0] * 8, compute="full")
-
-
-def test_count_gate_admits_sparse_system_above_old_node_limit():
-    # Eight disconnected units have no candidate purviews at all, so the
-    # estimated workload is trivial and the guard admits the analysis
-    # without confirmation, where a node-count guard refused at this size.
-    tpm = np.zeros((2**8, 8))
-    cm = np.zeros((8, 8))
-    handle = srv.build_substrate(tpm.tolist(), cm=cm.tolist())["handle"]
-    out = srv.analyze(handle, [0] * 8, compute="ces")
-    assert "result_ref" in out
-
-
 def test_estimate_cost_tool(basic_handle):
     out = srv.estimate_cost(basic_handle)
     assert "AnalysisEstimate" in out["card"]
@@ -299,17 +267,21 @@ def _call_tool(name, arguments):
 
 
 @pytest.mark.parametrize(
-    ("tool", "arguments", "unknown"),
+    ("tool", "arguments", "rejected"),
     [
         ("analyze", {"state": [1, 0, 0], "formalsim": "iit3"}, "formalsim"),
         ("analyze", {"state": [1, 0, 0], "subsets": [0, 1]}, "subsets"),
         ("describe_substrate", {"bogus": 1}, "bogus"),
+        ("analyze", {"state": [1, 0, 0], "subset": []}, "subset"),
+        ("estimate_cost", {"subset": [True, False, False]}, "subset"),
     ],
 )
-def test_tools_reject_unknown_arguments(basic_handle, tool, arguments, unknown):
+def test_tools_name_an_argument_that_they_reject(
+    basic_handle, tool, arguments, rejected
+):
     from mcp.server.fastmcp.exceptions import ToolError
 
-    with pytest.raises(ToolError, match=unknown):
+    with pytest.raises(ToolError, match=rejected):
         _call_tool(tool, {"handle": basic_handle, **arguments})
 
 
@@ -414,13 +386,6 @@ def test_analyze_parallel_false_overrides_server_config(basic_handle):
     assert pyphi.config.infrastructure.parallel is True
 
 
-def test_analyze_guardrail_unchanged_with_parallel():
-    # Parallelism divides constants, not exponents: the size guard still fires.
-    handle = srv.build_substrate(_dense_tpm(8))["handle"]
-    with pytest.raises(ValueError, match="confirm_large"):
-        srv.analyze(handle, [0] * 8, compute="full", parallel=True)
-
-
 @pytest.mark.skipif(not HAS_EMD, reason="IIT 3.0 needs the emd extra")
 def test_analyze_iit3_differs_from_iit4(basic_handle):
     v3 = srv.analyze(basic_handle, BASIC_STATE, formalism="IIT_3_0", compute="sia")
@@ -473,7 +438,7 @@ def test_plot_ces_view(basic_handle):
 def test_plot_ces_unknown_view_errors(basic_handle):
     # "barycentric" is a layout, not a view — the common confusion.
     ref = srv.analyze(basic_handle, BASIC_STATE, compute="ces")["result_ref"]
-    with pytest.raises(ValueError, match="Unknown view"):
+    with pytest.raises(ValueError, match="unknown view"):
         srv.plot(ref, kind="ces", view="barycentric")
 
 
@@ -517,19 +482,6 @@ def test_plot_sweep_is_html_only(basic_handle, tmp_path):
     assert "interactive" in out.lower()
 
 
-@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
-def test_plot_ces_does_not_require_matplotlib(basic_handle, monkeypatch):
-    ref = srv.analyze(basic_handle, BASIC_STATE, compute="ces")["result_ref"]
-    monkeypatch.setattr(
-        srv,
-        "_require_agg_pyplot",
-        lambda: (_ for _ in ()).throw(AssertionError("matplotlib should not be loaded")),
-    )
-    out = srv.plot(ref, kind="ces")
-    assert isinstance(out, str)
-    assert ".html" in out
-
-
 def _kary_joint_tpm_lists():
     """An explicit-alphabet joint TPM for a two-unit ternary substrate,
     as nested lists (the MCP tool's wire format)."""
@@ -548,28 +500,7 @@ def _kary_joint_tpm_lists():
 def test_build_substrate_kary_alphabet_list():
     out = srv.build_substrate(_kary_joint_tpm_lists(), alphabet=[3, 3])
     assert out["num_units"] == 2
-    assert srv._get_substrate(out["handle"]).num_states == 9
-
-
-@pytest.mark.skipif(not HAS_VIZ, reason="the matrix is built by pyphi.visualize")
-def test_state_by_state_binary_output_unchanged(basic_handle):
-    from pyphi import convert
-
-    substrate = srv._get_substrate(basic_handle)
-    on = np.asarray(substrate.tpm.to_joint())[..., 1]
-    expected = convert.state_by_unit2state_by_state(
-        on.reshape(-1, substrate.size, order="F")
-    )
-    assert np.allclose(srv._state_by_state(substrate), expected)
-
-
-@pytest.mark.skipif(not HAS_VIZ, reason="the matrix is built by pyphi.visualize")
-def test_state_by_state_kary():
-    out = srv.build_substrate(_kary_joint_tpm_lists(), alphabet=[3, 3])
-    substrate = srv._get_substrate(out["handle"])
-    sbs = srv._state_by_state(substrate)
-    assert sbs.shape == (9, 9)
-    assert np.allclose(sbs.sum(axis=1), 1.0)
+    assert srv.get_substrate(out["handle"]).num_states == 9
 
 
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
@@ -726,33 +657,6 @@ def test_iit3_full_analysis_reports_its_distinction_counts(basic_handle):
     assert "sum_phi_relations" not in summary
 
 
-def test_guard_charges_a_ces_analysis_the_system_partition_axis(
-    basic_handle, monkeypatch
-):
-    # Under IIT 4.0 a cause-effect structure computes a system irreducibility
-    # analysis first, so the guard must weigh that axis for 'ces' too — a
-    # sparse substrate can be trivial on the distinction axis and enormous on
-    # this one.
-    monkeypatch.setattr(srv, "_SIA_PARTITION_LIMIT", 1)
-    with pytest.raises(ValueError, match="system partitions"):
-        srv.analyze(basic_handle, BASIC_STATE, compute="ces")
-    # The refusal points at the analysis that skips that axis.
-    with pytest.raises(ValueError, match="compute='distinctions'"):
-        srv.analyze(basic_handle, BASIC_STATE, compute="ces")
-    # ...which is itself admitted, since it never sweeps a system partition.
-    assert "result_ref" in srv.analyze(basic_handle, BASIC_STATE, compute="distinctions")
-
-
-def test_guard_charges_an_iit3_ces_analysis_the_system_partition_axis(
-    basic_handle, monkeypatch
-):
-    # The IIT 3.0 cause-effect structure embeds its system irreducibility
-    # analysis too.
-    monkeypatch.setattr(srv, "_SIA_PARTITION_LIMIT", 1)
-    with pytest.raises(ValueError, match="system partitions"):
-        srv.analyze(basic_handle, BASIC_STATE, formalism="IIT_3_0", compute="ces")
-
-
 def test_estimate_cost_distinctions_scope(basic_handle):
     est = srv.estimate_cost(basic_handle, compute="distinctions")["estimate"]
     assert est["specified_state_evaluations"] == 16
@@ -760,20 +664,34 @@ def test_estimate_cost_distinctions_scope(basic_handle):
     assert est["mechanism_partition_sweeps"] > 0
 
 
-def test_scoped_distinctions_guard_tracks_congruence(monkeypatch, basic_handle):
+def test_all_distinctions_need_no_specified_state(basic_handle):
     scope = {"mechanisms": {"explicit": [[0]]}}
-    monkeypatch.setattr(srv, "_SPECIFIED_STATE_LIMIT", 15)
-    with pytest.raises(
-        ValueError, match=r"16 specified-state evaluations.*all_distinctions"
-    ):
-        srv.analyze(basic_handle, [1, 0, 0], compute="distinctions", scope=scope)
-
     request = {"compute": "all_distinctions", "scope": scope}
     estimate = srv.estimate_cost(basic_handle, **request)["estimate"]
     assert estimate["specified_state_evaluations"] is None
     assert estimate["mechanisms"] == 1
     result = srv.analyze(basic_handle, [1, 0, 0], **request)
     assert result["summary"]["congruence"] == "unresolved"
+
+
+def test_the_summary_says_if_the_partition_is_not_certain_to_be_the_minimum(
+    basic_handle,
+):
+    request = {"compute": "sia", "mip_search": "UPPER_BOUND"}
+    estimate = srv.estimate_cost(basic_handle, **request)["estimate"]
+    assert estimate["system_solver"] == "upper_bound"
+    summary = srv.analyze(basic_handle, BASIC_STATE, **request)["summary"]
+    assert summary["mip_search"] == "UPPER_BOUND"
+    assert summary["partition_score"] >= 0
+    assert "before the ii(s) requirement" in summary["bound_target"]
+    # All states were compared, so nothing about them needs a certificate.
+    assert summary["specified_state_certified"] is None
+
+
+def test_the_summary_says_if_a_part_of_the_structure_gives_no_lower_bound(basic_handle):
+    scope = {"cause_purviews": {"max_order": 1}}
+    summary = srv.analyze(basic_handle, BASIC_STATE, scope=scope)["summary"]
+    assert summary["certified_lower_bound"] is False
 
 
 def test_estimate_cost_validates_scope(basic_handle):
@@ -784,75 +702,6 @@ def test_estimate_cost_validates_scope(basic_handle):
     assert srv.estimate_cost(basic_handle, compute="sia", scope={}) == srv.estimate_cost(
         basic_handle, compute="sia"
     )
-
-
-def _estimate(**overrides):
-    """An AnalysisEstimate with every axis trivial except those overridden."""
-    from pyphi.cost import AnalysisEstimate
-
-    fields = {
-        "n_units": 16,
-        "state_space_size": 2**16,
-        "compute": "ces",
-        "system_partitions": 1,
-        "specified_state_evaluations": 1,
-        "mechanisms": 1,
-        "purview_evaluations": 1,
-        "mechanism_partition_sweeps": 1,
-        "relations_closed_form": True,
-        "possible_distinctions": 1,
-        "possible_relations": 1,
-        "capped": False,
-    }
-    return AnalysisEstimate(**{**fields, **overrides})
-
-
-def test_guard_checks_the_specified_state_axis_on_its_own():
-    """The axis that dominates a large system's cost is checked in isolation.
-
-    Over sparse connectivity every mechanism-oriented axis can stay modest
-    while the specified-state search still sweeps the whole state space, so an
-    axis-blind guard admits a run that spends its time in a single call.
-    """
-    estimate = _estimate(specified_state_evaluations=2 * 2**19)
-    with pytest.raises(ValueError, match="1,048,576 specified-state evaluations"):
-        srv._refuse_if_large(estimate, "ces", 19)
-
-
-def test_the_work_of_the_system_search_is_known_if_counting_stopped(monkeypatch):
-    estimate = _estimate(system_solver="searched", capped=True, walk_capped=True)
-    monkeypatch.setattr(srv, "_SIA_UNIT_LIMIT", 1)
-    with pytest.raises(ValueError, match="system search work units") as error:
-        srv._refuse_if_large(estimate, "sia", 16)
-    assert "at least" not in str(error.value)
-
-
-def test_guard_compares_large_state_spaces_without_float_overflow():
-    estimate = _estimate(specified_state_evaluations=2**2049)
-    with pytest.raises(
-        ValueError, match=r"specified-state evaluations.*all_distinctions"
-    ):
-        srv._refuse_if_large(estimate, "ces", 2048)
-
-
-def test_guard_admits_a_specified_state_search_within_the_limit():
-    # Eighteen units: 524,288 evaluations, at the limit.
-    srv._refuse_if_large(_estimate(specified_state_evaluations=2 * 2**18), "ces", 18)
-
-
-def test_the_specified_state_limit_is_within_those_of_the_repertoires():
-    """A looser limit would admit a call that then fails partway through."""
-    from pyphi.core._mean_product import MAX_COST
-    from pyphi.core.repertoire_algebra import MAX_FORWARD_ARRAY_ENTRIES
-
-    states = srv._SPECIFIED_STATE_LIMIT // 2
-    assert states <= MAX_FORWARD_ARRAY_ENTRIES
-    # Eq. 31 for the whole system, if every unit depends on every other.
-    assert states**2 <= MAX_COST
-
-
-def test_guard_ignores_the_axis_when_the_formalism_has_no_specified_state():
-    srv._refuse_if_large(_estimate(specified_state_evaluations=None), "ces", 16)
 
 
 def test_analyze_subset_analyzes_the_candidate_system():
@@ -957,29 +806,6 @@ def test_describe_substrate_reports_the_pyphi_version(basic_handle):
     assert srv.describe_substrate(basic_handle)["pyphi_version"] == version("pyphi")
 
 
-def test_guard_refuses_a_fully_connected_10_unit_substrate_quickly():
-    """Closed-form partition counting prices the 10-unit substrate without
-    enumerating any partition, so the guard refuses immediately with the
-    exact count for intractable axes, while admitting the DP-eligible SIA."""
-    import time
-
-    handle = srv.build_substrate(_dense_tpm(10))["handle"]
-    start = time.perf_counter()
-    # Full CES is still intractable on 10 dense units and refused immediately.
-    with pytest.raises(ValueError, match="distinction work units"):
-        srv.analyze(handle, [0] * 10, compute="full")
-    # Enumerated SIA (non-DP tie resolution) refuses immediately with exact count.
-    with (
-        pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"),
-        pytest.raises(ValueError, match="40,124,922 system partitions"),
-    ):
-        srv.analyze(handle, [0] * 10, compute="sia")
-    # Default DP-eligible IIT 4.0 SIA is admitted and runs quickly.
-    res = srv.analyze(handle, [0] * 10, compute="sia")
-    assert "result_ref" in res
-    assert time.perf_counter() - start < 10
-
-
 def test_estimate_cost_prices_the_subset(basic_handle):
     whole = srv.estimate_cost(basic_handle)["estimate"]
     pair = srv.estimate_cost(basic_handle, subset=["A", "B"])["estimate"]
@@ -1080,9 +906,8 @@ def test_default_labels_and_state_convention_follow_the_substrate():
 
 
 def test_a_kary_alphabet_with_a_two_dimensional_tpm_names_the_joint_form():
-    with pytest.raises(ValueError, match="n_units, max_alphabet") as error:
-        srv.build_substrate(tpm=np.full((6, 2), 0.5).tolist(), alphabet=[3, 2])
-    assert "marginals" not in str(error.value)
+    with pytest.raises(ValueError, match=r"n_units, max\(alphabet_sizes\)"):
+        srv.build_substrate([[0.5, 0.5]] * 6, alphabet=[3, 2])
 
 
 def test_campaign_tools_take_no_seed():
@@ -1123,123 +948,6 @@ def test_prepare_campaign_reads_a_flat_list_as_one_state_or_subset(tmp_path):
         directory=str(tmp_path / "camp"),
     )
     assert prepared["status"]["n_cells"] == 1
-
-
-def test_the_guard_admits_larger_systems_if_most_partitions_are_left_out():
-    """By default, the φₛ of up to 16 units is admitted.
-
-    If every partition has to be evaluated, 8 units (510,313 partitions) are, and 9
-    (4,419,572) are refused.
-    """
-    import pyphi
-
-    for n, refused in ((9, False), (16, False), (17, True)):
-        substrate = majority_ring_substrate(n)
-        with pyphi.config.override(**pyphi.iit4_2026):
-            estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
-        if refused:
-            with pytest.raises(ValueError, match=r"search work|specified-state"):
-                srv._refuse_if_large(estimate, "sia", n)
-        else:
-            assert estimate.system_solver == "searched"
-            srv._refuse_if_large(estimate, "sia", n)
-
-    # The search needs normalized φ to be compared first.
-    for n, refused in ((8, False), (9, True)):
-        substrate = majority_ring_substrate(n)
-        with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
-            estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
-        if refused:
-            assert estimate.system_solver == "enumerated"
-            with pytest.raises(ValueError, match="system partitions"):
-                srv._refuse_if_large(estimate, "sia", n)
-        else:
-            srv._refuse_if_large(estimate, "sia", n)
-
-
-def test_guard_stops_before_every_partition_is_evaluated(basic_handle, monkeypatch):
-    """If the search gives no answer, the partitions count against their own limit."""
-    from pyphi.exceptions import WorkLimitExceeded
-    from pyphi.formalism import iit4
-    from pyphi.formalism.iit4 import _system_mip
-
-    monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
-    monkeypatch.setattr(_system_mip, "minimum_partition", lambda *_: None)
-    monkeypatch.setattr(srv, "_SIA_PARTITION_LIMIT", 21)
-
-    def analyze(**kwargs):
-        return srv.analyze(basic_handle, BASIC_STATE, compute="sia", **kwargs)
-
-    def no_partitions(*args, **kwargs):
-        pytest.fail("began with the partitions before confirmation")
-        yield
-
-    with monkeypatch.context() as check:
-        check.setattr(iit4, "system_partitions", no_partitions)
-        with pytest.raises(WorkLimitExceeded, match="system partitions") as failure:
-            analyze()
-    assert (failure.value.required, failure.value.limit) == (22, 21)
-    assert not list(srv._results.items())
-    result = analyze(confirm_large=True)
-    assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
-    assert analyze()["result_ref"] == result["result_ref"]
-
-
-def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
-    """UPPER_BOUND factored SIA and scoped >63u runs are admitted when tractable
-    and refused when elimination or exact bounds exceed soft limits."""
-    import pyphi
-    from pyphi.scope import CESScope
-
-    n = 70
-    p_on = (1 + np.indices((2, 2, 2)).sum(axis=0)) / 5
-    t = np.stack([1 - p_on, p_on], axis=-1)
-    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
-    ring70 = pyphi.Substrate.from_factors([t] * n, parents)
-
-    # Exact SIA on 70u is refused; UPPER_BOUND factored SIA + scoped CES is admitted.
-    with pyphi.config.override(**pyphi.iit4_2026):
-        est_exact = pyphi.estimate_analysis(ring70, compute="sia")
-    with pytest.raises(ValueError, match=r"specified-state|system partitions"):
-        srv._refuse_if_large(est_exact, "sia", n)
-
-    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
-        est_ub = pyphi.estimate_analysis(
-            ring70, compute="full", scope=CESScope.up_to_order(2)
-        )
-    assert est_ub.system_solver == "upper_bound_factored"
-    assert est_ub.walk_capped is False
-    assert est_ub.purview_evaluations > 0
-    srv._refuse_if_large(est_ub, "full", n)
-
-    # Tool-level mip_search parameter routes cleanly through estimate_cost & analyze.
-    handle = srv.load_example("basic")["handle"]
-    cost_ub = srv.estimate_cost(handle, compute="sia", mip_search="UPPER_BOUND")
-    assert cost_ub["estimate"]["system_solver"] == "upper_bound"
-    res_ub = srv.analyze(handle, [1, 0, 0], compute="sia", mip_search="UPPER_BOUND")
-    assert res_ub["summary"]["system_phi"] >= 0.0
-    summary = res_ub["summary"]
-    assert summary["partition_score"] >= 0.0
-    assert "before the ii(s) requirement" in summary["bound_target"]
-    assert summary["specified_state_certified"] is None  # dense search
-
-    partial = srv.analyze(handle, [1, 0, 0], scope={"cause_purviews": {"max_order": 1}})
-    assert partial["summary"]["certified_lower_bound"] is False
-
-
-@pytest.mark.parametrize("mip_search", ["EXACT", "UPPER_BOUND"])
-def test_guard_limits_the_work_for_distinctions(mip_search):
-    """The search for the partition of the system doesn't change this work."""
-    with pyphi.config.override(**pyphi.iit4_2026, mip_search=mip_search):
-        for n, refused in [(7, False), (9, True)]:
-            dense = pyphi.Substrate(_dense_tpm(n))
-            estimate = pyphi.estimate_analysis(dense, compute="full")
-            with (
-                pytest.raises(ValueError, match="distinction work units")
-                if refused
-                else contextlib.nullcontext()
-            ):
-                srv._refuse_if_large(estimate, "full", n)
 
 
 def test_workflows_topic_covers_2_0_ecosystems():
@@ -1303,24 +1011,6 @@ def test_analyze_reuses_cache_when_default_formalism_passed_explicitly(basic_han
     )
     assert explicit["reused"] is True
     assert explicit["result_ref"] == first["result_ref"]
-
-
-def test_boolean_state_is_rejected_in_analyze_and_prepare_ces_campaign(
-    basic_handle, tmp_path
-):
-    from mcp.server.fastmcp.exceptions import ToolError
-
-    with pytest.raises(ToolError, match="boolean"):
-        _call_tool(
-            "analyze",
-            {"handle": basic_handle, "state": [True, False, False], "compute": "sia"},
-        )
-    with pytest.raises(ValueError, match="boolean"):
-        srv.analyze(basic_handle, [True, False, False], compute="sia")
-    with pytest.raises(ValueError, match="boolean"):
-        srv.prepare_ces_campaign(
-            basic_handle, [True, False, False], str(tmp_path / "camp")
-        )
 
 
 def test_explain_tool_on_analysis_sia_and_distinction_paths(basic_handle):
@@ -1408,13 +1098,8 @@ def test_build_sparse_substrate_small_kary_and_validation():
     res = srv.analyze(built["handle"], [0, 0], compute="sia")
     assert res["summary"]["system_phi"] > 0.0
 
-    # Validation errors are clear.
-    with pytest.raises(ValueError, match="at least one unit factor"):
-        srv.build_sparse_substrate([], [])
-    with pytest.raises(ValueError, match="one parent list per unit"):
+    with pytest.raises(ValueError, match="parents has 1 entries"):
         srv.build_sparse_substrate(factors, [[1]])
-    with pytest.raises(ValueError, match="not booleans"):
-        srv.build_sparse_substrate(factors, [[True], [0]])
 
 
 def test_generate_substrate_ising_sparse_and_validation():
@@ -1447,10 +1132,9 @@ def test_generate_substrate_ising_sparse_and_validation():
     assert gen20["num_states"] == 1 << 20
     assert "omitted" in gen20["tpm"]
 
-    # Unknown mechanism suggests close match; non-square weights raise.
-    with pytest.raises(ValueError, match="Did you mean 'ising'"):
+    with pytest.raises(ValueError, match=r"unknown unit function 'isng'.*'ising'"):
         srv.generate_substrate("isng", weights)
-    with pytest.raises(ValueError, match="square 2-D matrix"):
+    with pytest.raises(ValueError, match="square matrix"):
         srv.generate_substrate("ising", [[1.0, 0.0]])
 
 
@@ -1472,14 +1156,6 @@ def test_generate_substrate_limits_the_size_of_the_tables(monkeypatch, n_units, 
         with pytest.raises(ValueError, match="9,961,472 entries"):
             srv.generate_substrate("sigmoid", every_connection)
     assert bool(built) == allowed
-
-
-@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
-def test_ces_views_match_library_views():
-    from pyphi import visualize
-    from pyphi.mcp import _plot
-
-    assert _plot.CES_VIEWS == visualize.ces._VIEWS
 
 
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")

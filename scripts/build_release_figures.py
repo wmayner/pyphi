@@ -667,7 +667,10 @@ def _compute_fig7_structure() -> dict[str, Any]:
     ]
 
     proj = project_ces(analysis.ces, max_relations=400)
-    tri_map: dict[tuple[tuple[int, ...], ...], float] = {}
+    # Which triangles are drawn if there are too many. The number is the φ of a face or,
+    # for those added below, the lowest φ_d times the number of shared units. It isn't
+    # the φ_r of the relation.
+    priority: dict[tuple[tuple[int, ...], ...], float] = {}
     for face in proj.faces:
         distinct_mechs = sorted(
             {
@@ -677,7 +680,7 @@ def _compute_fig7_structure() -> dict[str, Any]:
         )
         if len(distinct_mechs) == 3:
             key = tuple(distinct_mechs)
-            tri_map[key] = max(tri_map.get(key, 0.0), float(face.phi))
+            priority[key] = max(priority.get(key, 0.0), float(face.phi))
 
     # Add cross-order congruent 3-distinction overlaps so all 5 tiers are
     # represented (in the all-0 state, every purview specifies 0).
@@ -687,15 +690,14 @@ def _compute_fig7_structure() -> dict[str, Any]:
     mechs = [d["mechanism"] for d in dists]
     for m1, m2, m3 in combinations(mechs, 3):
         key = tuple(sorted((m1, m2, m3)))
-        if key in tri_map or len({len(m1), len(m2), len(m3)}) < 2:
+        if key in priority or len({len(m1), len(m2), len(m3)}) < 2:
             continue
         overlap = purviews[m1][0] & purviews[m2][0] & purviews[m3][0]
         if overlap:
-            tri_map[key] = min(purviews[m1][1], purviews[m2][1], purviews[m3][1]) * len(
-                overlap
-            )
+            lowest = min(purviews[m1][1], purviews[m2][1], purviews[m3][1])
+            priority[key] = lowest * len(overlap)
 
-    triangles = sorted(tri_map.items(), key=lambda kv: kv[1], reverse=True)[:220]
+    triangles = sorted(priority, key=priority.__getitem__, reverse=True)[:220]
     return {
         "labels": tuple(sub.unit_labels),
         "cm": np.asarray(sub.cm, dtype=int),
@@ -773,7 +775,7 @@ def _curved_2d(
 
 def _draw_relation_facets(
     ax: Axes,
-    triangles: list[tuple[tuple[tuple[int, ...], ...], float]],
+    triangles: list[tuple[tuple[int, ...], ...]],
     p2: dict[tuple[int, ...], np.ndarray],
     dep: dict[tuple[int, ...], float],
     pos3d: dict[tuple[int, ...], np.ndarray],
@@ -785,7 +787,7 @@ def _draw_relation_facets(
     z_min, z_span = z_bounds
     selected: list[tuple[float, float, np.ndarray]] = []
     tier_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-    for (m1, m2, m3), _phi in triangles:
+    for m1, m2, m3 in triangles:
         top_ord = max(len(m1), len(m2), len(m3))
         if tier_counts[top_ord] >= 36:
             continue

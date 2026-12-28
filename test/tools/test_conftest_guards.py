@@ -23,11 +23,8 @@ class _FakeConfig:
     "markexpr,flags,should_error",
     [
         ("slow", {}, True),
-        ("veryslow", {}, True),
-        ("slow or veryslow", {}, True),
         ("macro and slow", {}, True),
         ("slow", {"--slow": True}, False),
-        ("veryslow", {"--veryslow": True}, False),
         ("not slow", {}, False),
         ("", {}, False),
         (None, {}, False),

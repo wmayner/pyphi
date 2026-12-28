@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from .server import main as run
     except ModuleNotFoundError as error:
-        if (error.name or "").split(".")[0] != "mcp":
+        if (error.name or "").split(".")[0] not in {"anyio", "mcp"}:
             raise
         sys.stderr.write(
             "pyphi-mcp needs the optional `mcp` dependency; install it with "

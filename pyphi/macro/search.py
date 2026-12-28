@@ -54,6 +54,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
+from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.macro.criteria import Reason
@@ -437,8 +438,11 @@ def _certified_ceiling(system) -> tuple[float, Any]:
 
     There are two bounds, and the lower one is returned. One comes from the effects of
     single units and is quick to compute. The other is the intrinsic information of the
-    specified states, which holds only for some measures.
+    specified states, which holds only for some measures. Both take longer than the
+    check that ``sia`` starts with, so a system for which that gives 0 is not analyzed.
     """
+    if reason_for_zero_phi(system._effective_cm, system.unit_indices) is not None:
+        return 0.0, None
     ceiling = iit4_bounds._effect_perturbation_gating_ceiling(system)
     if ceiling is None:
         ceiling = math.inf

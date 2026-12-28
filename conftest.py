@@ -29,7 +29,6 @@ collect_ignore = [] if importlib.util.find_spec("mcp") else ["pyphi/mcp"]
 
 def pytest_addoption(parser):
     parser.addoption("--slow", action="store_true", help="run slow tests")
-    parser.addoption("--veryslow", action="store_true", help="run very slow tests")
 
 
 def pytest_configure(config):
@@ -37,19 +36,16 @@ def pytest_configure(config):
     # (the setup hook below requires ``--slow``), which reads as a green
     # run. Fail loudly instead of silently skipping the whole selection.
     markexpr = getattr(config.option, "markexpr", "") or ""
-    for mark, flag in (("slow", "--slow"), ("veryslow", "--veryslow")):
-        if re.search(rf"(?<!not )\b{mark}\b", markexpr) and not config.getoption(flag):
-            raise pytest.UsageError(
-                f"'-m {mark}' selects {mark}-marked tests, but they are "
-                f"skipped unless {flag} is also given; add {flag}"
-            )
+    if re.search(r"(?<!not )\bslow\b", markexpr) and not config.getoption("--slow"):
+        raise pytest.UsageError(
+            "'-m slow' selects slow-marked tests, but they are skipped unless "
+            "--slow is also given; add --slow"
+        )
 
 
 def pytest_runtest_setup(item):
     if "slow" in item.keywords and not item.config.getoption("--slow"):
         pytest.skip("need --slow option to run")
-    if "veryslow" in item.keywords and not item.config.getoption("--veryslow"):
-        pytest.skip("need --veryslow option to run")
 
 
 # PyPhi configuration management

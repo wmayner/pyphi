@@ -32,14 +32,3 @@ def test_divisor_is_the_smallest_power_of_two():
     numerators, divisor = _dyadic.integers(np.array([0.25, 0.5, 0.0, 1.0]))
     assert numerators.tolist() == [1, 2, 0, 4]
     assert divisor == 4
-
-
-def test_larger_probability_of_a_binary_unit_is_one_minus_the_smaller():
-    """As floats, 1 − 5e−324 is 1."""
-    small = np.array([0.0, 0.1, 5e-324, 0.5])
-    table = np.stack([small, 1 - small], axis=-1)
-    numerators, divisor = _dyadic.integers(_dyadic.binary(table))
-    assert [Fraction(int(n), divisor) for n in numerators[:, 0]] == [
-        Fraction(value) for value in small.tolist()
-    ]
-    assert (numerators.sum(axis=-1) == divisor).all()

@@ -40,7 +40,8 @@ TOL = 1e-10
 
 IIT4 = ("IIT_4_0_2026", "IIT_4_0_2023")
 IIT3 = pytest.param("IIT_3_0", marks=skip_if_no_emd_backend)
-FORMALISMS = (*IIT4, IIT3)
+# Networks of four units take several seconds each under IIT 3.0.
+IIT3_FOUR_UNITS = (skip_if_no_emd_backend, pytest.mark.slow)
 
 
 def close(a, b):
@@ -113,6 +114,8 @@ CASES = {
         (1, 3, 0, 2),
     ),
 }
+
+FOUR_UNITS = ("kary4-17", "binary4-125", "labelled4-123")
 
 FIVE_UNIT_CASES = {
     "five-512": (
@@ -306,11 +309,19 @@ def _check_analysis_permutation(case, formalism):
         assert complete and base["ces"]["relations"]
 
 
-@pytest.mark.parametrize("formalism", FORMALISMS)
-@pytest.mark.parametrize("name", list(CASES))
+@pytest.mark.parametrize("formalism", [*IIT4, IIT3])
+@pytest.mark.parametrize("name", [name for name in CASES if name not in FOUR_UNITS])
 def test_analysis_is_invariant_under_unit_permutation(name, formalism):
     """φ_s, the MIP, the system state, every distinction, every relation and
     Φ map onto the permuted substrate's analysis."""
+    _check_analysis_permutation(CASES[name], formalism)
+
+
+@pytest.mark.parametrize(
+    "formalism", [*IIT4, pytest.param("IIT_3_0", marks=IIT3_FOUR_UNITS)]
+)
+@pytest.mark.parametrize("name", FOUR_UNITS)
+def test_four_unit_analysis_is_invariant_under_unit_permutation(name, formalism):
     _check_analysis_permutation(CASES[name], formalism)
 
 
@@ -356,7 +367,7 @@ QUERY_CASES = [
     pytest.param("IIT_4_0_2023", "subset-81"),
     pytest.param("IIT_3_0", "binary-52", marks=skip_if_no_emd_backend),
     pytest.param("IIT_4_0_2026", "binary4-125"),
-    pytest.param("IIT_3_0", "binary4-125", marks=skip_if_no_emd_backend),
+    pytest.param("IIT_3_0", "binary4-125", marks=IIT3_FOUR_UNITS),
 ]
 
 
@@ -614,13 +625,13 @@ BRUTE_FORCE_CASES = [
         "IIT_3_0",
         {"seed": 125, "n": 4, "extreme": 0.3},
         (0, 1, 1, 0),
-        marks=skip_if_no_emd_backend,
+        marks=IIT3_FOUR_UNITS,
     ),
     pytest.param(
         "IIT_3_0",
         {"seed": 123, "n": 4, "extreme": 0.3},
         (0, 0, 1, 0),
-        marks=skip_if_no_emd_backend,
+        marks=IIT3_FOUR_UNITS,
     ),
 ]
 

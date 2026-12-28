@@ -73,8 +73,8 @@ tasks that look too large to finish.
 
 ## Run on a cluster
 
-Write the job files into the campaign's folder, and submit them from there. PyPhi must be
-installed for the jobs in the same version that planned the campaign.
+Write the job files into the campaign's folder, and submit them from there. The jobs need the
+version of PyPhi that planned the campaign. Collect the results with that version too.
 
 ### HTCondor
 

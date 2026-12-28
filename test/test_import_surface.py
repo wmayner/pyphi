@@ -1,124 +1,63 @@
-"""Tests for the top-level pyphi import surface."""
+"""Which names ``import pyphi`` provides, and what it doesn't load."""
 
 import importlib
+import subprocess
+import sys
 import types
 
+import pytest
+
 import pyphi
+from pyphi import examples
+from pyphi import models
 
 
-def test_all_has_no_duplicates():
-    assert len(pyphi.__all__) == len(set(pyphi.__all__))
-
-
-def test_all_includes_explicit_reexports():
-    for name in ("LandscapeSection", "Perturbation", "SweepResult"):
-        assert name in pyphi.__all__
-        assert getattr(pyphi, name) is not None
-
-
-def test_all_excludes_optional_dependency_submodules():
-    # `from pyphi import *` must work on a base install; submodules that
-    # require optional dependencies at import time stay out of __all__.
-    assert "visualize" not in pyphi.__all__
-    assert "mcp" not in pyphi.__all__
-
-
-def test_dir_lists_lazy_submodules():
-    listing = dir(pyphi)
-    for name in ("examples", "macro", "dynamics", "visualize", "substrate_generator"):
-        assert name in listing
-
-
-def test_star_import_names_resolve():
-    for name in pyphi.__all__:
-        assert getattr(pyphi, name) is not None
-
-
-def test_star_import_does_not_shadow_stdlib_names():
-    """`from pyphi import *` must not rebind stdlib module names such as
-    `warnings` and `types` to pyphi submodules."""
-    import sys
-
-    import pyphi
-
-    exported = set(pyphi.__all__)
-    stdlib_collisions = exported & set(sys.stdlib_module_names)
-    assert not stdlib_collisions, stdlib_collisions
-
-
-def test_estimate_analysis_in_all():
-    import pyphi
-
-    assert "estimate_analysis" in pyphi.__all__
-    assert "AnalysisEstimate" in pyphi.__all__
-
-
-def test_entry_point_modules_are_modules_and_functions_stay_on_top():
-    for module, function, cls in [
-        ("analysis", "analyze", "Analysis"),
-        ("sweeps", "sweep", "SweepResult"),
-        ("optimization", "optimize", "OptimizationResult"),
-    ]:
-        mod = importlib.import_module(f"pyphi.{module}")
-        assert isinstance(mod, types.ModuleType)
-        assert getattr(mod, function) is getattr(pyphi, function)
-        assert getattr(mod, cls) is getattr(pyphi, cls)
-
-
-def test_star_import_does_not_rebind_common_names():
-    namespace = {"log": "mine", "cache": "mine", "utils": "mine"}
-    exec("from pyphi import *", namespace)
-    assert namespace["log"] == "mine"
-    assert namespace["cache"] == "mine"
-    assert namespace["utils"] == "mine"
-
-
-def test_all_lists_only_public_names():
-    internal = {
-        "registry",
-        "protocols",
-        "utils",
-        "node",
-        "combinatorics",
-        "serializable",
-        "data_structures",
-        "constants",
-        "log",
-        "cache",
-    }
-    assert not internal & set(pyphi.__all__)
-    assert all(hasattr(pyphi, name) for name in pyphi.__all__)
-    for name in (
-        "analyze",
-        "sweep",
-        "optimize",
+def test_all_lists_the_public_names():
+    names = set(pyphi.__all__)
+    assert len(names) == len(pyphi.__all__)
+    assert all(getattr(pyphi, name) is not None for name in names)
+    assert names >= {
         "Analysis",
-        "SweepResult",
+        "AnalysisEstimate",
+        "LandscapeSection",
         "OptimizationResult",
+        "Perturbation",
         "Substrate",
+        "SweepResult",
         "System",
-    ):
-        assert name in pyphi.__all__
+        "analyze",
+        "estimate_analysis",
+        "optimize",
+        "sweep",
+    }
+    # A star import must not replace a module of the standard library, such as
+    # ``warnings`` or ``types``.
+    assert not names & set(sys.stdlib_module_names)
+    # Nor may it need an optional package.
+    assert not names & {"visualize", "mcp"}
+    assert not names & {
+        "cache",
+        "combinatorics",
+        "constants",
+        "data_structures",
+        "deferred",
+        "log",
+        "node",
+        "protocols",
+        "registry",
+        "serializable",
+        "utils",
+    }
 
 
-def test_models_all_has_no_private_names():
-    assert not [n for n in pyphi.models.__all__ if n.startswith("_")]
-
-
-def test_actual_declares_its_public_surface():
+def test_all_of_the_submodules():
     assert "Transition" in pyphi.actual.__all__
-
-
-def test_models_all_has_no_registries():
-    from pyphi import models
-
+    assert not [name for name in models.__all__ if name.startswith("_")]
     assert "distinction_phi_normalizations" not in models.__all__
     assert models.distinction_phi_normalizations is not None
 
 
-def test_examples_star_import_binds_only_examples():
-    from pyphi import examples
-
+def test_a_star_import_of_the_examples_gives_only_examples():
     namespace: dict = {}
     exec("from pyphi.examples import *", namespace)
     bound = set(namespace) - {"__builtins__"}
@@ -127,21 +66,50 @@ def test_examples_star_import_binds_only_examples():
     assert "iit4_2023_fig1a_substrate" in bound
 
 
-def test_substrate_import_does_not_pull_heavy_optional_deps():
-    """Accessing pyphi.Substrate and running IIT 4.0 must stay free of eager
-    pandas, scipy, joblib, and msgspec imports so startup and worker spawn stay
-    lean."""
-    import subprocess
-    import sys
+def test_dir_lists_the_submodules_that_load_on_first_use():
+    lazy = {"examples", "macro", "dynamics", "visualize", "substrate_generator"}
+    assert lazy <= set(dir(pyphi))
 
-    code = (
-        "import sys, numpy as np, pyphi; "
-        "sub = pyphi.Substrate(np.array([[0.1, 0.9], [0.9, 0.1], [0.9, 0.1], [0.1, 0.9]])); "
-        "pyphi.System(sub, (0, 0)).sia(); "
-        "heavy = [m for m in ('pandas', 'scipy', 'joblib', 'msgspec') if m in sys.modules]; "
-        "assert not heavy, f'unexpectedly imported: {heavy}'"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False
-    )
-    assert proc.returncode == 0, proc.stderr
+
+@pytest.mark.parametrize(
+    ("module", "function", "cls"),
+    [
+        ("analysis", "analyze", "Analysis"),
+        ("sweeps", "sweep", "SweepResult"),
+        ("optimization", "optimize", "OptimizationResult"),
+    ],
+)
+def test_functions_and_their_modules_have_different_names(module, function, cls):
+    mod = importlib.import_module(f"pyphi.{module}")
+    assert isinstance(mod, types.ModuleType)
+    assert getattr(mod, function) is getattr(pyphi, function)
+    assert getattr(mod, cls) is getattr(pyphi, cls)
+
+
+def run(code, folder):
+    """Run code in a new interpreter, in a folder without a configuration file."""
+    subprocess.run([sys.executable, "-c", code], cwd=folder, check=True, timeout=60)
+
+
+def test_heavy_and_optional_packages_load_on_first_use(tmp_path):
+    """PyPhi and its worker processes start quickly, also without these packages."""
+    code = """
+import sys
+import numpy as np
+import pyphi
+
+tpm = np.array([[0.1, 0.9], [0.9, 0.1], [0.9, 0.1], [0.1, 0.9]])
+pyphi.System(pyphi.Substrate(tpm), (0, 0)).sia()
+loaded = set(sys.modules) & {
+    "matplotlib", "msgspec", "networkx", "pandas", "plotly", "pyarrow", "scipy",
+    "seaborn", "xarray", "pyphi.examples", "pyphi.macro", "pyphi.matching",
+    "pyphi.visualize",
+}
+assert not loaded, loaded
+"""
+    run(code, tmp_path)
+
+
+def test_partitions_can_be_imported_first(tmp_path):
+    """The modules of partitions and of models need each other."""
+    run("from pyphi.partition import system_partitions", tmp_path)

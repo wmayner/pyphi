@@ -1,6 +1,6 @@
-"""Cross-cutting scale, numerical, input, bound, and parity contract tests.
+"""Large systems, unusual input and certified bounds, in every part of PyPhi.
 
-Codifies the recurring bug classes caught during the 2.0 hardening pass:
+The tests cover:
 
 1. Large-N numerical accumulation and extreme-scale underflow (N = 14-16 at
    precision = 13), where strided summation or subnormal products fail past
@@ -50,7 +50,6 @@ from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
 from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
-from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_units
 from test.golden.scale import scale_case
 from test.golden.scale import sparse_ring
@@ -112,14 +111,14 @@ def test_large_n_marginalizers_and_macro_stay_normalized(n: int) -> None:
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
-        tc1, te1 = one_step_tpms(sub, (micro_unit(0),), (state,))
+        tc1, te1 = macro_tpms(sub, (micro_unit(0),), (state,))
         for tpm in (tc1, te1):
             np.testing.assert_allclose(
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
         pairs = pair_units(n)
-        tcp, tep = one_step_tpms(sub, pairs, (state,))
+        tcp, tep = macro_tpms(sub, pairs, (state,))
         for tpm in (tcp, tep):
             for k in range(n // 2):
                 np.testing.assert_allclose(
@@ -156,7 +155,7 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
             est_sia = pyphi.estimate_analysis(sub, state, compute="sia")
             assert est_sia.system_solver is not None
             assert est_sia.system_solver.startswith("upper_bound")
-            assert est_sia.system_partition_units > 0
+            assert est_sia.system_partition_seconds > 0
 
         est_dist = pyphi.estimate_analysis(
             sub, state, compute="all_distinctions", scope=scope1
@@ -505,9 +504,10 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
         est_unscoped = pyphi.estimate_analysis(sub, state, compute="all_distinctions")
         assert est_unscoped.mechanisms > est_noncongruent.mechanisms
 
-        est_exact = pyphi.estimate_analysis(sub, state, compute="sia")
+        large = sparse_ring(20)
+        est_exact = pyphi.estimate_analysis(large, compute="sia")
         with config.override(mip_search="UPPER_BOUND"):
-            est_ub = pyphi.estimate_analysis(sub, state, compute="sia")
+            est_ub = pyphi.estimate_analysis(large, compute="sia")
         assert est_ub.system_solver is not None
         assert est_ub.system_solver.startswith("upper_bound")
-        assert est_ub.system_partition_units < est_exact.system_partition_units
+        assert est_ub.estimated_seconds < est_exact.estimated_seconds

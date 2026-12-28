@@ -54,7 +54,7 @@ def test_iit3_ces_has_no_big_phi_like_the_analysis():
     big_phi raises the same error as the analysis's; display, the table and
     the MCP summary still work."""
     pytest.importorskip("mcp")
-    from pyphi.mcp.server import _result_summary
+    from pyphi.mcp._summaries import result_summary
 
     analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0")
     with pytest.raises(AttributeError, match="no structure integrated"):
@@ -67,7 +67,7 @@ def test_iit3_ces_has_no_big_phi_like_the_analysis():
     bare = pyphi.analyze(
         examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0", compute="ces"
     )
-    summary = _result_summary(bare)
+    summary = result_summary(bare)
     assert summary["num_distinctions"] == 3
     assert "big_phi" not in summary
 

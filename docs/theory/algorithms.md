@@ -295,11 +295,16 @@ closer limit on $\Phi$.
 
 To analyze a grouping of units, PyPhi needs the transition probabilities of the
 groups. A macro unit's state depends on the states of its micro units over $\tau$ steps, so
-in principle PyPhi has to sum over all sequences of $\tau$ states. It works forward one step
-at a time instead, and keeps only what the macro units need: the current states of all micro
-units, and the part of the past on which a macro state depends. If a macro state depends
-only on the last step, there is no past to keep, and the calculation for many steps is hardly
-larger than for one.
+in principle PyPhi has to sum over all sequences of $\tau$ states of the network. But each
+micro unit depends only on its own inputs, and the macro unit only on its own constituents.
+The probability of a sequence is therefore a product of small tables, and PyPhi can sum over
+the states of one unit at a time, beginning with the last step. The work depends on how many
+units can affect the macro unit within $\tau$ steps, and not on the size of the network.
+
+The sums use exact integers, and each probability is rounded only once, at the end.
+Otherwise two equal probabilities could come out slightly different, and a reducible system
+could get a tiny $\varphi_s$ instead of zero. Only if a table would need more than $2^{18}$
+integers does PyPhi use floating-point numbers instead.
 
 ## Where to go next
 

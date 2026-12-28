@@ -11,7 +11,7 @@ from threading import Barrier
 from threading import Timer
 from threading import get_ident
 
-import joblib
+import loky
 import psutil
 import pytest
 
@@ -236,18 +236,23 @@ def test_a_script_ends_without_a_message():
         "print(map_reduce(abs, [-1, -2], progress=False))"
     )
     result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        [sys.executable, "-c", code],
+        env={**os.environ, "PYPHI_WELCOME_OFF": "1", "PYPHI_AGENT_NOTE_OFF": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert result.stdout == "[1, 2]\n"
     assert result.stderr == ""
 
 
-def test_joblib_works_after_a_parallel_computation():
-    """PyPhi must not use the worker processes that joblib keeps for itself."""
+def test_the_pool_of_other_code_still_works_after_a_parallel_computation():
+    """PyPhi must not take over the pool that loky keeps for the whole program."""
+    pool = loky.get_reusable_executor(max_workers=1)
     with config.override(parallel_workers=2):
         assert os.getpid() not in _in_processes([0, 0], chunksize=1)
-        jobs = [joblib.delayed(abs)(x) for x in (-1, 2)]
-        assert joblib.Parallel(n_jobs=2)(jobs) == [1, 2]
+    assert pool.submit(abs, -1).result() == 1
+    pool.shutdown()
 
 
 @pytest.fixture

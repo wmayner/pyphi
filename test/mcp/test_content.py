@@ -18,7 +18,7 @@ def test_reproducible_work_is_a_topic():
 def test_reproducible_work_loads():
     text = content.load("reproducible-work")
     assert text.startswith("# ")
-    assert "save_json" in text
+    assert "save_data" in text
     assert "default_rng" in text
 
 

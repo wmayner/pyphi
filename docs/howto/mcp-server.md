@@ -99,9 +99,10 @@ parameters, and estimating a network from data.
 
 ## Limits
 
-- **Large analyses.** The server refuses an analysis that could take hours, unless you confirm
-  it. This begins at about 7 units for a complete analysis, and at 17 if you only want φₛ.
-  {doc}`estimate-cost` explains what such an analysis costs.
+- **Large analyses.** The server refuses an analysis that is estimated to take more than five
+  minutes on one core, unless you confirm it. If all units are connected, that is a complete
+  analysis of 9 units or more, or one of 6 under IIT 3.0. {doc}`estimate-cost` explains the
+  estimate.
 - **Several analyses.** The server runs up to four at the same time, each in a process of its
   own. The other tools work meanwhile. If you cancel a request, its analysis ends.
 - **Memory.** The server keeps the 64 results and 128 networks that were used last. The

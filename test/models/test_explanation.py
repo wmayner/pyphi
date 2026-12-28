@@ -2,6 +2,8 @@
 
 import pytest
 
+import pyphi
+from pyphi import examples
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import binding_direction_finding
 from test.conftest import IIT_4_CONFIG
@@ -337,3 +339,15 @@ class TestRequirementBindingFinding:
         if numerics.eq(float(sia.phi), sia.intrinsic_information):
             pytest.skip("the fixture binds on ii; pick another")
         assert not any(f.kind == "requirement_binding" for f in sia.explain().findings)
+
+
+def test_a_structure_explains_itself_as_its_analysis_does():
+    with IIT_4_CONFIG:
+        analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
+        assert analysis.ces.explain() == analysis.explain()
+
+
+def test_a_complex_explains_what_it_excludes():
+    with IIT_4_CONFIG:
+        found = examples.basic_substrate().maximal_complex((1, 0, 0))
+    assert {"is_maximal", "n_excluded"} <= {f.kind for f in found.explain().findings}

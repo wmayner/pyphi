@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import pickle
 
 import numpy as np
 import pandas as pd
@@ -636,3 +637,10 @@ def test_a_partition_tied_by_symmetry_is_at_distance_zero(theta):
     assert result.sias[1].effectively_tied
     assert abs(result.margins["partition"]) < 1e-15
     assert result.switch_distances["partition"] == 0.0
+
+
+def test_weight_axis_is_picklable():
+    w = np.array([[0.0, 1.0], [1.0, 0.0]])
+    axis = weight_axis("ising", w, (0, 1), temperature=1.0)
+    restored = pickle.loads(pickle.dumps(axis))
+    assert restored(0.75) == axis(0.75)

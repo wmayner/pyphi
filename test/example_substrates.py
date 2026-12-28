@@ -347,6 +347,20 @@ def noisy_copy_ring(n: int, eps: float = 0.0005) -> tuple[Substrate, tuple[int, 
     return noisy_copy_substrate(parents, eps), (1,) * n
 
 
+def noisy_copy_grid(n: int, eps: float = 0.0005) -> tuple[Substrate, tuple[int, ...]]:
+    """An ``n`` by ``n`` grid of noisy copies in the all-on state."""
+    parents = [
+        tuple(
+            (row + down) * n + column + right
+            for down, right in ((-1, 0), (0, -1), (0, 0), (0, 1), (1, 0))
+            if 0 <= row + down < n and 0 <= column + right < n
+        )
+        for row in range(n)
+        for column in range(n)
+    ]
+    return noisy_copy_substrate(parents, eps), (1,) * n**2
+
+
 def counting_factor(n_inputs: int) -> np.ndarray:
     """A unit that is the more likely to be ON, the more of its inputs are ON."""
     on = (1 + np.indices((2,) * n_inputs).sum(axis=0)) / (n_inputs + 2)
