@@ -381,7 +381,7 @@ def test_inspect_explains_an_index_out_of_range(full_ref):
     assert str(excinfo.value) == (
         "index 99 is out of range; 'ces.distinctions' has 3 items"
     )
-    with pytest.raises(ValueError, match=r"'sia' is a .*cannot be indexed by position"):
+    with pytest.raises(ValueError, match=r"'sia' \(.*\) cannot be indexed by position"):
         srv.inspect(full_ref, "sia[0]")
 
 
@@ -390,7 +390,7 @@ def test_inspect_suggests_a_close_attribute_name(full_ref):
         srv.inspect(full_ref, "ces.distinction")
     message = str(excinfo.value)
     assert message.startswith(
-        "'ces' (a CauseEffectStructure) has no attribute 'distinction'."
+        "'ces' (CauseEffectStructure) has no attribute 'distinction'."
     )
     assert "'distinctions'" in message
     assert "empty path" in message

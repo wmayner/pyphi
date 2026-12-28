@@ -926,7 +926,7 @@ def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
         if not callable(diff_fn):
             where = f"{path!r} of {ref_a}" if path else ref_a
             raise ValueError(
-                f"{where} (a {type(obj_a).__name__}) does not support diff(); "
+                f"{where} ({type(obj_a).__name__}) does not support diff(); "
                 "compare Analysis, SystemIrreducibilityAnalysis, "
                 "CauseEffectStructure, Distinction, or MICE results."
             )

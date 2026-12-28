@@ -99,7 +99,7 @@ def _follow_path(obj: Any, path: str) -> Any:
     for name, indices in parse_path(path):
         if name is not None:
             here = f"{where}.{name}" if where else name
-            holder = f"{where!r} (a {type(obj).__name__})" if where else "the result"
+            holder = f"{where!r} ({type(obj).__name__})" if where else "the result"
             try:
                 value = getattr(obj, name)
             except AttributeError as error:
@@ -130,8 +130,7 @@ def _follow_path(obj: Any, path: str) -> Any:
                 ) from None
             except (TypeError, KeyError):
                 raise PathError(
-                    f"{shown} is a {type(obj).__name__}, which cannot be "
-                    "indexed by position"
+                    f"{shown} ({type(obj).__name__}) cannot be indexed by position"
                 ) from None
             obj, where = value, f"{where}[{index}]"
     return obj
