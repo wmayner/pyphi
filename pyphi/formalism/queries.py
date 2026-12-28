@@ -115,10 +115,10 @@ def evaluate_partition(
     TypeError
         If ``state`` is not a specified state.
     """
-    if config.formalism.iit.version != "IIT_3_0":
+    version = config.formalism.iit.version
+    if version != "IIT_3_0":
         _check_state(cs, purview, kwargs.get("state"))
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    return formalism.evaluate_mechanism_partition(
+    return FORMALISM_REGISTRY[version].evaluate_mechanism_partition(
         cs,
         direction,
         mechanism,
@@ -158,8 +158,12 @@ def _eval_mechanism_partition(
     state: Any,
     eval_kwargs: dict[str, Any],
 ) -> Any:
-    """Evaluate one partition. Defined at module level so that workers can receive it."""
-    return evaluate_partition(
+    """Evaluate one partition. Defined at module level so that workers can receive it.
+
+    The search has already checked or computed the state.
+    """
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    return formalism.evaluate_mechanism_partition(
         cs,
         direction,
         mechanism,
