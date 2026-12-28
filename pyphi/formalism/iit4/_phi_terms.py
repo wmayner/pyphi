@@ -167,7 +167,7 @@ def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float
     if not change:
         return 0.0
     phi = selectivity * log2_ratio(numerator, denominator)
-    return phi or math.copysign(math.ulp(0.0), change)
+    return phi or (math.ulp(0.0) if change > 0 else -math.ulp(0.0))
 
 
 def exact_phi(

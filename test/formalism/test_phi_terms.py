@@ -14,6 +14,7 @@ from pyphi.direction import Direction
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _system_mip
 from pyphi.formalism.iit4._phi_terms import _distinct_rows
+from pyphi.formalism.iit4._phi_terms import exact_phi as one_partition_phi
 from pyphi.formalism.iit4._phi_terms import phi_terms
 from test.formalism.search_systems import SEED
 from test.formalism.search_systems import SYSTEMS
@@ -138,6 +139,30 @@ def test_probabilities_near_the_smallest_float(exponent):
         for state in [(0, 0, 0), (1, 0, 1)]:
             _assert_exact(system, Direction.CAUSE, units, units, state, rows)
         _assert_exact(system, Direction.EFFECT, units, units, (1, 1, 1), rows)
+
+
+@pytest.mark.parametrize("b", [0, 1])
+@pytest.mark.parametrize("purview", [(0,), (0, 2)])
+def test_a_difference_too_small_for_a_float(b, purview):
+    """φ is then the smallest float with the right sign, but not zero.
+
+    A and C are ON if C was OFF. If it was ON, their probability of being ON is zero or
+    the smallest float, and B decides which.
+    """
+    least = 2.0**-1074
+    tpm = np.full((8, 3), 0.5)
+    tpm[:, [0, 2]] = [[1.0]] * 4 + [[0.0], [0.0], [least], [least]]
+    severed = {(1, unit) for unit in purview}
+    with config.override(**settings("iit4_2026", True)):
+        system = System(Substrate(tpm), (0, b, 0))
+        state = (1,) * len(purview)
+        phi = one_partition_phi(
+            system, Direction.EFFECT, (1,), purview, state, 0.5, severed
+        )
+        found = system.find_mip(Direction.EFFECT, (1,), purview)
+    assert phi == (least if b else -least)
+    if b:
+        assert found.signed_phi == least
 
 
 def test_impossible_state():
