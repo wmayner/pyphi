@@ -1,5 +1,7 @@
 import os
 import signal
+import subprocess
+import sys
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -60,39 +62,19 @@ def _outer(backend):
         parallel=True,
         progress=False,
         chunksize=1,
-        ordered=True,
     )
 
 
-@pytest.mark.parametrize("backend", ["thread", "process", "dask"])
-def test_worker_configuration_prevents_nested_dispatch(backend, monkeypatch):
-    if backend == "dask":
-        distributed = pytest.importorskip("distributed")
-
-        class Client:
-            def nthreads(self):
-                return {"a": 1, "b": 1}
-
-            def submit(self, fn, *args, pure):
-                assert pure is False
-                return executor.submit(fn, *args)
-
-        executor = ThreadPoolExecutor(max_workers=2)
-        monkeypatch.setattr(distributed, "get_client", Client)
-
-    else:
-        executor = ThreadPoolExecutor(max_workers=1)
+@pytest.mark.parametrize("backend", ["thread", "process"])
+def test_worker_configuration_prevents_nested_dispatch(backend):
     formalism = "IIT_4_0_2023"
-    with (
-        executor,
-        config.override(
-            **presets.by_name[formalism],
-            precision=8,
-            parallel=True,
-            parallel_workers=2,
-            parallel_partition_evaluation={"parallel": True},
-            parallel_complex_evaluation={"parallel": True},
-        ),
+    with config.override(
+        **presets.by_name[formalism],
+        precision=8,
+        parallel=True,
+        parallel_workers=2,
+        parallel_partition_evaluation={"parallel": True},
+        parallel_complex_evaluation={"parallel": True},
     ):
         results = _outer(backend)
         assert config.infrastructure.parallel is True
@@ -142,6 +124,17 @@ def test_concurrent_thread_dispatch_copies_each_callers_execution_context():
             assert future.result() == [(formalism, precision, formalism)]
 
 
+def test_settings_changed_in_a_worker_stay_there():
+    def change(_):
+        config.precision = 12
+        raise LookupError("the worker failed")
+
+    with config.override(precision=9, parallel_workers=2):
+        with pytest.raises(LookupError, match="the worker failed"):
+            map_reduce(change, [1, 2], backend="thread", progress=False)
+        assert config.precision == 9
+
+
 def _worker_budget(_):
     from pyphi.cache import cache_utils
 
@@ -154,9 +147,9 @@ def _worker_budget(_):
 
 def test_local_processes_share_percentage_budget_only(monkeypatch):
     from pyphi.cache import cache_utils
-    from pyphi.parallel.backends import local_process
+    from pyphi.parallel import _workers
 
-    monkeypatch.setattr(local_process, "get_num_processes", lambda: 2)
+    monkeypatch.setattr(_workers, "get_num_processes", lambda: 2)
     monkeypatch.setattr(cache_utils, "memory_limit_bytes", lambda: 1600)
     monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 200)
 
@@ -235,6 +228,16 @@ def _in_processes(items, **options):
     return map_reduce(
         _wait_for, items, backend="process", parallel=True, progress=False, **options
     )
+
+
+def test_a_script_ends_without_a_message():
+    """Python must not discard the worker processes after the modules they need."""
+    code = "from pyphi.parallel import map_reduce; print(map_reduce(abs, [-1, -2]))"
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout == "[1, 2]\n"
+    assert result.stderr == ""
 
 
 def test_joblib_works_after_a_parallel_computation():

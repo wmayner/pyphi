@@ -113,9 +113,6 @@ def _outcomes(compute: Callable[[Any], Any], parts: Sequence[Any]) -> list[CellO
         parts,
         parallel=config.infrastructure.parallel,
         sequential_threshold=workers,
-        # The cost of the parts can differ a lot, so the chunks are small.
-        chunksize=max(1, len(parts) // (16 * workers)),
-        ordered=True,
     )
 
 

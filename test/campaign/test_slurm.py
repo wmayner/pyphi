@@ -109,8 +109,8 @@ def test_task_uses_all_the_processors_of_its_job(slurm, tmp_path, monkeypatch):
     slurm.runs_tasks = True
     module = tmp_path / "where_it_runs.py"
     module.write_text(
-        "from pyphi.parallel import _in_worker\n\n"
-        "def in_a_worker(_):\n    return _in_worker.get()\n"
+        "from pyphi.parallel._workers import in_worker\n\n"
+        "def in_a_worker(_):\n    return in_worker.get()\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     in_a_worker = importlib.import_module("where_it_runs").in_a_worker

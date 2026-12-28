@@ -744,9 +744,7 @@ class _Search:
         options = parallel_kwargs(
             config.infrastructure.parallel_macro_system_evaluation, **self.options
         )
-        return map_reduce(
-            function, items, *more_items, ordered=True, desc=description, **options
-        )
+        return map_reduce(function, items, *more_items, desc=description, **options)
 
     def systems(self, unit_sets) -> list[MacroSystem | None]:
         """Return the system of each set of units, or None for an unreachable state."""

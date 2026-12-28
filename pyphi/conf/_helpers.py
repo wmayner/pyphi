@@ -68,30 +68,15 @@ def fallback(*args: Any) -> Any:
     return None
 
 
-PARALLEL_KWARGS = [
-    "reduce_func",
-    "reduce_kwargs",
-    "parallel",
-    "ordered",
-    "total",
-    "chunksize",
-    "sequential_threshold",
-    "shortcircuit_func",
-    "shortcircuit_callback",
-    "shortcircuit_callback_args",
-    "progress",
-    "desc",
-    "map_kwargs",
-    "size_func",
-    "backend",
-]
-_PARALLEL_KWARGS_SET = frozenset(PARALLEL_KWARGS)
+PARALLEL_KWARGS = ("parallel", "progress", "chunksize", "sequential_threshold")
+"""The keys of the ``parallel_*_evaluation`` options. Many functions also take them as
+arguments, for one call."""
 
 
 def parallel_kwargs(
     option_kwargs: Mapping[str, Any], **user_kwargs: Any
 ) -> dict[str, Any]:
-    """Return the arguments of :func:`~pyphi.parallel.map_reduce` for one level.
+    """Return the arguments of :func:`~pyphi.parallel.map_fold` for one level.
 
     They come from the option for that level and from the arguments of the
     current call.
@@ -106,7 +91,7 @@ def parallel_kwargs(
     **user_kwargs
         The arguments of the call, which take the place of those values.
         ``parallel`` and ``progress`` are left out if they are ``None``, and
-        names that :func:`~pyphi.parallel.map_reduce` does not have are ignored.
+        names that are not keys of the option are ignored.
 
     Returns
     -------
@@ -136,7 +121,7 @@ def parallel_kwargs(
             {
                 k: v
                 for k, v in user_kwargs.items()
-                if k in _PARALLEL_KWARGS_SET
+                if k in PARALLEL_KWARGS
                 and not (v is None and k in {"parallel", "progress"})
             }
         )
@@ -308,8 +293,8 @@ def reject_unknown_kwargs(
     kwargs : mapping
         The keyword arguments that it was given.
     allowed : iterable of str, optional
-        The names that it accepts. By default, the arguments of
-        :func:`~pyphi.parallel.map_reduce`.
+        The names that it accepts. By default, ``parallel``, ``progress``,
+        ``chunksize`` and ``sequential_threshold``.
 
     Raises
     ------
@@ -318,19 +303,13 @@ def reject_unknown_kwargs(
     """
     if not kwargs:
         return
-    allowed_set = (
-        _PARALLEL_KWARGS_SET
-        if allowed is PARALLEL_KWARGS
-        else allowed
-        if isinstance(allowed, (set, frozenset))
-        else frozenset(allowed)
-    )
+    allowed = tuple(allowed)
     for name in kwargs:
-        if name in allowed_set:
+        if name in allowed:
             continue
         message = f"{caller}() got an unexpected keyword argument {name!r}"
-        close = difflib.get_close_matches(name, sorted(allowed_set), n=1)
-        if name in _OLD_SUBSET_NAMES and "subset" in allowed_set:
+        close = difflib.get_close_matches(name, sorted(allowed), n=1)
+        if name in _OLD_SUBSET_NAMES and "subset" in allowed:
             message += "; pass the units of the candidate system as subset=..."
         elif close:
             message += f". Did you mean {close[0]!r}?"

@@ -230,8 +230,6 @@ def _evaluate_candidates(
     pkwargs: dict[str, Any] = conf.parallel_kwargs(
         config.infrastructure.parallel_complex_evaluation, **overrides
     )
-    # The exclusion cascade resolves tiers in input order.
-    pkwargs["ordered"] = True
     if only_positive:
         result: Any = map_fold(
             sia_fn,

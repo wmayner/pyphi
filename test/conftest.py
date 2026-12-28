@@ -83,32 +83,33 @@ def _forced_dispatch(
 ):
     """Require the chosen backend to submit work at the requested level."""
     from pyphi.formalism.iit4 import _kernels
+    from pyphi.parallel import _workers
 
-    if backend == "thread":
-        from concurrent.futures import ThreadPoolExecutor as pool
-    elif backend == "dask":
-        from distributed import Client as pool
-    else:
-        from joblib.externals.loky import ProcessPoolExecutor as pool
-
+    workers = {
+        "local": _workers.ProcessWorkers,
+        "thread": _workers.ThreadWorkers,
+        "dask": _workers.DaskWorkers,
+    }[backend]
     # A tied SIA can also submit concept work. Do not count those tasks
     # as evidence that partition evaluation reached the workers.
     operation = {
         "parallel_partition_evaluation": "evaluate_partition",
         "parallel_distinction_evaluation": "compute_concept",
     }[level]
-    tasks = 0
+    functions = []
     process_futures = []
-    submit = pool.submit
+    start = workers.start
+    submit = workers.submit
 
-    def counted_submit(executor, *args, **kwargs):
-        nonlocal tasks
-        result = submit(executor, *args, **kwargs)
+    def recorded_start(self, job):
+        functions.append(getattr(job.task.fn, "__name__", "").lstrip("_"))
+        start(self, job)
+
+    def recorded_submit(self, chunk):
+        future = submit(self, chunk)
         if backend == "local":
-            process_futures.append(result)
-        if any(getattr(arg, "__name__", "").lstrip("_") == operation for arg in args):
-            tasks += 1
-        return result
+            process_futures.append(future)
+        return future
 
     options = {
         **getattr(config.infrastructure, level),
@@ -128,14 +129,15 @@ def _forced_dispatch(
             **{level: options},
         ),
     ):
-        patch.setattr(pool, "submit", counted_submit)
+        patch.setattr(workers, "start", recorded_start)
+        patch.setattr(workers, "submit", recorded_submit)
         try:
             yield
         finally:
             # A short circuit can leave chunks running. Wait for them, so that
             # they do not take time from the next test.
             wait(process_futures)
-    assert tasks > 0, f"{backend} submitted no {operation} work"
+    assert operation in functions, f"{backend} submitted no {operation} work"
 
 
 @pytest.fixture

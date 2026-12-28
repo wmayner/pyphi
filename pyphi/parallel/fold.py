@@ -12,6 +12,7 @@ from abc import ABC
 from abc import abstractmethod
 from collections.abc import Callable
 from collections.abc import Iterable
+from operator import itemgetter
 from typing import Any
 from typing import Protocol
 
@@ -64,8 +65,8 @@ class Fold[T, S, R](ABC):
         Whether each worker combines the results of its chunk and sends back
         only their :meth:`~Accumulator.summary`. The default is ``False``:
         workers send back every result. With ``True``, the outcome must not
-        depend on how the items are divided into chunks, nor on the order of the
-        chunks unless ``map_fold`` is called with ``ordered=True``.
+        depend on how the items are divided into chunks. The chunks are merged in
+        the order of the items, unless ``map_fold`` is given a ``size_func``.
     """
 
     combine_in_worker: bool = False
@@ -92,33 +93,33 @@ class Fold[T, S, R](ABC):
         return acc.finish(complete=True, evaluated=evaluated)
 
 
-class _FilterAccumulator[T]:
+class _KeptResults[T]:
     """The results that meet the condition of a :class:`FilterFold`."""
-
-    __slots__ = ("_items", "_predicate")
 
     def __init__(self, predicate: Callable[[T], Any]) -> None:
         self._predicate = predicate
-        self._items: list[T] = []
+        self._kept: list[tuple[int, T]] = []
 
-    def add(self, item: T, index: int) -> None:  # noqa: ARG002
+    def add(self, item: T, index: int) -> None:
         if self._predicate(item):
-            self._items.append(item)
+            self._kept.append((index, item))
 
-    def summary(self) -> list[T]:
-        return self._items
+    def summary(self) -> list[tuple[int, T]]:
+        return self._kept
 
-    def merge(self, summary: list[T]) -> None:
-        self._items.extend(summary)
+    def merge(self, summary: list[tuple[int, T]]) -> None:
+        self._kept.extend(summary)
 
     def finish(self, *, complete: bool, evaluated: int) -> list[T]:  # noqa: ARG002
-        return self._items
+        self._kept.sort(key=itemgetter(0))
+        return [item for _, item in self._kept]
 
 
-class FilterFold[T](Fold[T, list[T], list[T]]):
+class FilterFold[T](Fold[T, list[tuple[int, T]], list[T]]):
     """Keep the results for which a function returns true, as a list.
 
-    Workers drop the other results, so those are not sent back.
+    The list has the order of the items. Workers drop the other results, so those
+    are not sent back.
 
     Parameters
     ----------
@@ -132,8 +133,8 @@ class FilterFold[T](Fold[T, list[T], list[T]]):
     def __init__(self, predicate: Callable[[T], Any] = bool) -> None:
         self._predicate = predicate
 
-    def create(self) -> _FilterAccumulator[T]:
-        return _FilterAccumulator(self._predicate)
+    def create(self) -> _KeptResults[T]:
+        return _KeptResults(self._predicate)
 
 
 __all__ = [

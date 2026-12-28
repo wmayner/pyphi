@@ -4,9 +4,10 @@ import sys
 import pytest
 
 from pyphi import examples
-from pyphi import parallel
 from pyphi.campaign import Campaign
 from pyphi.campaign.runner import run_task
+from pyphi.parallel import _resources
+from pyphi.parallel import _workers
 from pyphi.serialize import load
 from test.campaign.helpers import _run_all
 from test.campaign.helpers import load_output
@@ -95,12 +96,12 @@ def test_config_overrides_recorded_in_task(tmp_path):
 def runs_in_a_worker(item):
     if item < 0:
         raise ValueError(item)
-    return parallel._in_worker.get()
+    return _workers.in_worker.get()
 
 
 @pytest.mark.parametrize("workers", [1, 2])
 def test_processes_divide_the_items_of_a_task(tmp_path, monkeypatch, workers):
-    monkeypatch.setattr(parallel, "cpu_budget", lambda: 2)
+    monkeypatch.setattr(_resources, "cpu_budget", lambda: 2)
     camp = Campaign.map(runs_in_a_worker, [1, -1, 1], jobs=1).write(tmp_path / "camp")
     run_task(
         camp.directory / "tasks" / "task-0000.json.gz",
@@ -132,7 +133,7 @@ def test_processes_divide_the_items_of_a_task(tmp_path, monkeypatch, workers):
     ids=["sweep", "structure"],
 )
 def test_several_processes_give_the_same_results(tmp_path, monkeypatch, plan):
-    monkeypatch.setattr(parallel, "cpu_budget", lambda: 2)
+    monkeypatch.setattr(_resources, "cpu_budget", lambda: 2)
     results = []
     for workers in (1, 2):
         camp = plan().write(tmp_path / f"workers-{workers}")

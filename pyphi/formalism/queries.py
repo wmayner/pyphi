@@ -37,7 +37,6 @@ from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.state_specification import StateSpecification
-from pyphi.parallel import false as _false
 from pyphi.parallel import map_fold
 from pyphi.partition import mechanism_partitions
 
@@ -275,7 +274,6 @@ def _find_mip_single_state(
         lex_key=lex_key,
     )
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
     selection = search_partitions(
         "mechanism",
         _eval_mechanism_partition,
@@ -290,11 +288,10 @@ def _find_mip_single_state(
             "state": specified_state,
             "eval_kwargs": kwargs,
         },
-        ordered=True,
         total=total,
-        shortcircuit_func=_utils.is_falsy if shortcircuit else _false,
+        shortcircuit_func=_utils.is_falsy if shortcircuit else None,
         desc="Evaluating mechanism partitions",
-        **fold_kwargs,
+        **parallel_kwargs,
     )
     ties = selection.ties
     for tie in ties:
@@ -756,12 +753,12 @@ def find_mice(
         **kwargs,
     )
 
-    from pyphi.parallel import _in_worker
     from pyphi.parallel import get_num_processes
+    from pyphi.parallel._workers import in_worker
 
     will_parallelize = (
         bool(parallel_kwargs.get("parallel", False))
-        and not _in_worker.get()
+        and not in_worker.get()
         and len(purviews_list) >= parallel_kwargs.get("sequential_threshold", 1)
         and get_num_processes() > 1
     )
