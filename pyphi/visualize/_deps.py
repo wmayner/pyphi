@@ -1,12 +1,13 @@
 # pyright: strict
-"""Lazy optional-dependency loaders for :mod:`pyphi.visualize`.
+"""Import the plotting packages when they are first needed.
 
-Each backend checks only the libraries its own code path uses, so pure
-projection helpers (:func:`~pyphi.visualize.project_ces`,
-:class:`~pyphi.visualize.Theme`, :class:`~pyphi.visualize.HypergraphGeometry`,
-:func:`~pyphi.visualize.connectivity.state_by_state`) require no plotting
-packages, Plotly views require only ``plotly``, and Matplotlib views require
-only ``matplotlib`` (plus ``networkx`` or ``seaborn`` where explicitly used).
+Each function returns one package, or raises
+:class:`~pyphi.exceptions.MissingOptionalDependenciesError` if it is not installed. A
+plot therefore needs only the packages that it uses: Plotly for the interactive figures,
+and Matplotlib, in some cases with NetworkX or seaborn, for the others.
+:func:`~pyphi.visualize.project_ces`, :class:`~pyphi.visualize.Theme`,
+:class:`~pyphi.visualize.HypergraphGeometry` and
+:func:`~pyphi.visualize.connectivity.state_by_state` need none.
 """
 
 from __future__ import annotations

@@ -1,9 +1,5 @@
 # pyright: strict
-"""Pure index-partition helpers for parallel chunking.
-
-No PyPhi imports: these decide how item indices are grouped into chunks,
-either evenly (count-balanced) or by estimated cost (weight-balanced).
-"""
+"""Division of items into chunks for parallel workers."""
 
 from __future__ import annotations
 
@@ -18,7 +14,20 @@ _EPS = 1e-12
 
 
 def even_partition(n: int, k: int) -> list[list[int]]:
-    """Split ``range(n)`` into ``min(k, n)`` contiguous, near-equal bins."""
+    """Divide ``range(n)`` into ``k`` runs of about the same length.
+
+    Parameters
+    ----------
+    n : int
+        The number of items.
+    k : int
+        The number of runs. If it is larger than ``n``, there are ``n``.
+
+    Returns
+    -------
+    list of list of int
+        The indices in each run.
+    """
     k = max(1, min(k, n))
     base, extra = divmod(n, k)
     bins: list[list[int]] = []
@@ -31,11 +40,26 @@ def even_partition(n: int, k: int) -> list[list[int]]:
 
 
 def cost_balanced_partition(weights: list[float], k: int) -> list[list[int]]:
-    """Greedily LPT-pack item indices into ``min(k, n)`` cost-balanced bins.
+    """Divide items into ``k`` groups with about the same total cost.
 
-    Sorts indices by weight descending and assigns each to the currently
-    lightest bin. Non-positive / non-finite weights are clamped to a small
-    epsilon so every item still lands in exactly one bin.
+    Parameters
+    ----------
+    weights : list of float
+        The estimated cost of each item, in any unit. A cost that is not
+        positive or not finite counts as almost zero.
+    k : int
+        The number of groups. If there are fewer items, there are as many groups
+        as items.
+
+    Returns
+    -------
+    list of list of int
+        The indices of the items in each group.
+
+    Notes
+    -----
+    The items are taken in order of decreasing cost, and each goes to the group
+    with the lowest total so far.
     """
     n = len(weights)
     k = max(1, min(k, n))
@@ -58,27 +82,29 @@ def iter_chunks(
     num_workers: int,
     size_func: Callable[[Any], float] | None = None,
 ) -> Iterator[tuple[list[Any], ...]]:
-    """Yield chunk tuples for parallel dispatch.
+    """Yield the items in chunks for parallel workers.
 
-    Each yielded tuple holds one list per input sequence, index-aligned
-    across sequences. Indices are grouped into ``max(ceil(n / chunksize),
-    num_workers)`` bins — evenly, or cost-balanced when ``size_func``
-    estimates per-item cost from the first sequence's items. ``n`` is the
-    length of the shortest sequence, so ragged inputs truncate as
-    ``zip(strict=False)`` would.
+    There are ``ceil(n / chunksize)`` chunks for ``n`` items, or ``num_workers``
+    if that is more.
 
     Parameters
     ----------
-    materialized : sequence of sequences
-        The item sequences to chunk; the first is the primary axis.
+    materialized : sequence of sequence
+        The items, with one sequence for each argument of the function. Items
+        beyond the length of the shortest sequence are left out.
     chunksize : int
-        Target number of items per chunk.
+        The largest number of items in a chunk, if chunks are of equal size.
     num_workers : int
-        Lower bound on the number of chunks, so a small workload still
-        spreads across available workers.
+        The number of workers. There are at least as many chunks, if there are
+        enough items.
     size_func : callable, optional
-        Estimated cost of one primary-axis item. If None, chunks are
-        count-balanced.
+        The estimated cost of an item from the first sequence. The chunks then
+        have about the same cost, and not the same number of items.
+
+    Yields
+    ------
+    tuple of list
+        One chunk, with a list from each sequence.
     """
     if not materialized or not materialized[0]:
         return

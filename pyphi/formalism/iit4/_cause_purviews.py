@@ -1,9 +1,14 @@
-"""Forward cause likelihoods for many purviews of a single mechanism.
+"""Forward cause probabilities of one mechanism over many purviews at once.
 
-Each binary input has three slots, for a uniform intervention or either
-fixed state. Marginalize each unit separately, then multiply the unit
-factors in mechanism order. Marginalizing a product would instead give
-the omitted inputs shared noise.
+Each candidate purview needs the probability of the mechanism's state given
+every state of the purview, with the remaining inputs averaged. For binary
+inputs a single table serves all of them. It has three entries per input, one
+for its average and one for each of its two states, and the probabilities over a
+purview are a slice of it.
+
+Each unit is averaged over its inputs separately, before the units' factors are
+multiplied in mechanism order. Averaging the product instead would give the
+omitted inputs shared noise.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ _MAX_ENTRIES = 1 << 20
 
 @ra._memoize
 def _padded_cause_factor(system: Any, unit: int) -> Any:
-    """Share one unit's padded likelihood across mechanisms."""
+    """Return one unit's likelihood with an added entry for each input's average."""
     node = system._index2unit[unit]
     factor = node.cause_marginal[..., node.state]
     # Match marginalize_out's ascending axis order. Each binary mean
@@ -40,7 +45,11 @@ def by_purview(
     mechanism: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
 ) -> ForwardCause | None:
-    """Share likelihoods across nonempty purviews of binary inputs."""
+    """Return a function giving a mechanism's forward cause probabilities by purview.
+
+    The function takes any of the nonempty ``purviews``. Returns ``None`` if some
+    input is not binary, or if the table would be too large or mostly unused.
+    """
     sizes = system.substrate.factored_tpm.alphabet_sizes
     sources = frozenset(u for p in purviews for u in p)
     # Limit both peak memory and unused combinations. A hand-picked

@@ -1,9 +1,22 @@
-"""msgspec schema types for serializing PyPhi results.
+"""The structure of the files that :func:`pyphi.save` writes.
 
-Each serializable type has one frozen ``msgspec.Struct`` carrying a unique
-string ``tag``. ``Schema`` is the tagged union of all of them; msgspec uses the
-tag to validate and dispatch on decode. Adding a type means adding its Struct
-here and registering its converter in :mod:`pyphi.serialize.convert`.
+Each type of object that can be saved has a class here, named after it, that
+lists the fields it is stored with. In a file, the ``type`` of an object says
+which class it is, as in ``{"type": "substrate", ...}``. ``Schema`` is the union
+of all these classes, and ``Value`` also allows plain numbers, strings and
+booleans.
+
+- Arrays are stored as the bytes of a ``.npy`` file, and tables as parquet.
+- An infinity or NaN is stored as a :class:`NonFiniteSchema`, since JSON has no
+  such numbers.
+- ``unit_labels`` is None if an object has the labels stored for the whole file.
+- In a cause-effect structure, each distinction is stored once and relations
+  refer to its position.
+- Fields called ``node_indices``, ``node_labels`` and so on come from files
+  saved by the release candidates of PyPhi 2.0. They are read, but not written.
+
+To support another type, define its class here, add it to ``Schema``, and
+convert it in :mod:`pyphi.serialize.convert`.
 """
 
 from typing import Any
@@ -23,7 +36,7 @@ class DirectionSchema(msgspec.Struct, frozen=True, tag="direction"):
 
 
 class NonFiniteSchema(msgspec.Struct, frozen=True, tag="nonfinite"):
-    """A floating-point value with no JSON numeric representation."""
+    """An infinity or NaN."""
 
     value: Literal["nan", "inf", "-inf"]
 
@@ -51,23 +64,21 @@ class UnitLabelsSchema(
 
 
 class NodeLabelsSchema(msgspec.Struct, frozen=True, tag="node_labels"):
-    """Legacy v1-v3 tag for :class:`UnitLabelsSchema`; read on decode, never written."""
+    """Unit labels as stored by format versions 1 to 3."""
 
     labels: tuple[str, ...]
     node_indices: tuple[int, ...]
 
 
 class NoUnitLabelsSchema(msgspec.Struct, frozen=True, tag="no_unit_labels"):
-    """Marker for an object whose ``unit_labels`` was ``None`` at encode time.
+    """Marks an object that has no unit labels.
 
-    Within a document, a stored ``None`` means "inherit the document's label
-    frame"; this marker records that the object genuinely carried no labels,
-    so decode does not attach the frame to it.
+    None would mean that it has the labels of the whole file.
     """
 
 
 class NoNodeLabelsSchema(msgspec.Struct, frozen=True, tag="no_node_labels"):
-    """Legacy v1-v3 marker for :class:`NoUnitLabelsSchema`; read on decode."""
+    """The marker for an object without unit labels in format versions 1 to 3."""
 
 
 # A stored per-object ``unit_labels``: the labels themselves, the explicit
@@ -225,17 +236,18 @@ PartitionSchema = (
 
 
 class SpecifiedStateRefSchema(msgspec.Struct, frozen=True, tag="state_ref"):
-    """A specification already stored in an earlier RIA or its state family."""
+    """Refers to a specified state that is stored with an earlier analysis."""
 
     ria: int
     tie: int | None = None
 
 
 class TieTableSchema[Peer, Link](msgspec.Struct, frozen=True, omit_defaults=True):
-    """Local references to ordered tie groups, with the owner at position zero.
+    """Tied objects and the groups they form.
 
-    Each link row identifies the groups for one object. Its type fixes the
-    number of groups and which of them may be absent for this result type.
+    ``peers`` has the objects other than the one that holds the table, which is
+    at position 0. ``groups`` lists the positions of the members of each group,
+    and ``links`` says which groups each object refers to.
     """
 
     peers: tuple[Peer, ...]
@@ -246,7 +258,7 @@ class TieTableSchema[Peer, Link](msgspec.Struct, frozen=True, omit_defaults=True
 
 
 class PartitionOwnerSchema(msgspec.Struct, frozen=True, tag="partition_owner"):
-    """Local row holding the first member of a symbolic partition family."""
+    """Refers to the first member of a set of ties that is stored as a rule."""
 
     row: int
 
@@ -254,7 +266,7 @@ class PartitionOwnerSchema(msgspec.Struct, frozen=True, tag="partition_owner"):
 class AllJointPartitionsTiesSchema(
     msgspec.Struct, frozen=True, tag="symbolic_ties_all_joint", omit_defaults=True
 ):
-    """Every partition in ``all_joint_partitions(mechanism, purview)`` is tied."""
+    """The rule that all partitions of the mechanism and purview are tied."""
 
     zero_loss: bool = True
 
@@ -262,7 +274,7 @@ class AllJointPartitionsTiesSchema(
 class ComponentPreservingTiesSchema(
     msgspec.Struct, frozen=True, tag="symbolic_ties_components", omit_defaults=True
 ):
-    """Partitions keeping every ``(mechanism_slice, purview_slice)`` component intact."""
+    """The rule that every partition that divides none of these components is tied."""
 
     components: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
     zero_loss: bool = True
@@ -558,7 +570,7 @@ RelationsRefSchema = (
 
 
 class PrecomputedReadingsSchema(msgspec.Struct, frozen=True):
-    """The reading method for a scope inherited from precomputed input."""
+    """How ties were resolved in distinctions that were given to the analysis."""
 
     resolution_method: str | None
 
@@ -584,11 +596,7 @@ StateSpaceSchema = tuple[tuple[int | str | float | bool, ...], ...]
 
 
 class SubstrateSchema(msgspec.Struct, frozen=True, tag="substrate", omit_defaults=True):
-    """Alphabet-general substrate encoding.
-
-    One conditional factor array per unit plus the per-unit state space, so
-    substrates with any alphabet sizes round-trip.
-    """
+    """A substrate, with one array of conditional probabilities for each unit."""
 
     factors: tuple[bytes, ...]
     state_space: StateSpaceSchema
@@ -730,12 +738,11 @@ class ComplexSchema(msgspec.Struct, frozen=True, tag="complex", omit_defaults=Tr
 class MacroSystemSchema(
     msgspec.Struct, frozen=True, tag="macro_system", omit_defaults=True
 ):
-    """A :class:`~pyphi.macro.system.MacroSystem`.
+    """A system of macro units.
 
-    Carries the System fields over the synthetic macro substrate plus the
-    macro construction: the macro units, the micro universe and history, and
-    the construction's cause TPM (stored as factors like a substrate, since it
-    is not derivable from the macro substrate).
+    It has the fields of a system over the macro substrate, and those of its
+    construction: the macro units, the micro substrate and its past states, and
+    the cause TPM, which can't be derived from the macro substrate.
     """
 
     substrate: SubstrateSchema
@@ -816,12 +823,11 @@ class PhiPosteriorSchema(msgspec.Struct, frozen=True, tag="phi_posterior"):
 
 
 class DataFrameSchema(msgspec.Struct, frozen=True, tag="dataframe"):
-    """A pandas DataFrame as embedded parquet.
+    """A pandas DataFrame, stored as parquet.
 
-    ``index_columns`` names the index levels reset to columns before the
-    parquet write; ``tuple_columns`` names the object columns whose non-null
-    cells are restored as tuples on decode (parquet represents them as
-    lists).
+    ``index_columns`` has the names of the index levels, which are stored as
+    columns. ``tuple_columns`` has the names of the columns with tuples, which
+    parquet stores as lists.
     """
 
     parquet: bytes
@@ -855,10 +861,10 @@ class LandscapeSectionSchema(msgspec.Struct, frozen=True, tag="landscape_section
 
 
 class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
-    """A :func:`~pyphi.perturb` outcome.
+    """The outcome of :func:`pyphi.perturb`.
 
-    Earlier versions used None to denote an unavailable (NaN) derivative
-    or margin.
+    In files from earlier versions, None stands for a derivative or margin that
+    is NaN.
     """
 
     theta: NumberSchema
@@ -877,17 +883,17 @@ class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
 
 
 class CampaignMissingSchema(msgspec.Struct, frozen=True, tag="campaign_missing"):
-    """An unavailable result in a partial map."""
+    """Stands for the result of a map item that has not been computed."""
 
 
 class CampaignScalarSchema(msgspec.Struct, frozen=True, tag="campaign_scalar"):
-    """A scalar wrapped by the format 2 campaign writer."""
+    """A number, string or boolean as stored by campaigns in format version 2."""
 
     value: bool | int | float | str
 
 
 class CampaignBytesSchema(msgspec.Struct, frozen=True, tag="campaign_bytes"):
-    """Raw bytes carried by a campaign map or callable."""
+    """Bytes in a list, dictionary or campaign result."""
 
     data: bytes
 
@@ -895,37 +901,37 @@ class CampaignBytesSchema(msgspec.Struct, frozen=True, tag="campaign_bytes"):
 class CampaignSpecialFloatSchema(
     msgspec.Struct, frozen=True, tag="campaign_special_float"
 ):
-    """Non-finite float (``nan``, ``inf``, ``-inf``) for JSON-safe round-trips."""
+    """An infinity or NaN as stored by campaigns in format version 2."""
 
     kind: Literal["nan", "inf", "-inf"]
 
 
 class CampaignArraySchema(msgspec.Struct, frozen=True, tag="campaign_array"):
-    """NumPy ndarray carried by a campaign map or callable."""
+    """A NumPy array in a list, dictionary or campaign result."""
 
     data: bytes
 
 
 class CampaignTupleSchema(msgspec.Struct, frozen=True, tag="campaign_tuple"):
-    """A tuple wrapped by the format 2 campaign writer."""
+    """A tuple as stored by campaigns in format version 2."""
 
     items: "tuple[Schema | None, ...]"
 
 
 class CampaignListSchema(msgspec.Struct, frozen=True, tag="campaign_list"):
-    """A list wrapped by the format 2 campaign writer."""
+    """A list as stored by campaigns in format version 2."""
 
     items: "tuple[Schema | None, ...]"
 
 
 class CampaignDictSchema(msgspec.Struct, frozen=True, tag="campaign_dict"):
-    """Mapping of arbitrary campaign payloads (key/value pairs)."""
+    """A dictionary in a list or campaign result."""
 
     items: "tuple[tuple[Value | None, Value | None], ...]"
 
 
 class MapSharedPayloadSchema(msgspec.Struct, frozen=True, tag="campaign_shared_payload"):
-    """Shared keyword arguments serialized once for a map campaign."""
+    """The keyword arguments that every call in a map campaign shares."""
 
     kwargs: CampaignDictSchema
 
@@ -933,7 +939,7 @@ class MapSharedPayloadSchema(msgspec.Struct, frozen=True, tag="campaign_shared_p
 class RunnerCandidateSchema(
     msgspec.Struct, frozen=True, tag="campaign_runner_candidate"
 ):
-    """Compact candidate retained by an SIA stride for exact runner-up merging."""
+    """A partition that may be the runner-up once a system search is put together."""
 
     index: int
     phi: NumberSchema
@@ -942,7 +948,7 @@ class RunnerCandidateSchema(
 
 
 class StrideSummarySchema(msgspec.Struct, frozen=True, tag="campaign_stride_summary"):
-    """Compact O(1) cross-stride merge metadata for one partition sweep."""
+    """What one campaign task found about its share of a partition search."""
 
     stride: tuple[int, int]
     partition_count: int
@@ -1082,10 +1088,10 @@ class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
 
 
 class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_result"):
-    """An :func:`~pyphi.optimize` outcome.
+    """The outcome of :func:`pyphi.optimize`.
 
-    Earlier versions used None for the NaN objective of a run with no
-    reachable candidate.
+    In files from earlier versions, None stands for an objective that is NaN,
+    because no candidate was reachable.
     """
 
     best_params: bytes
@@ -1179,7 +1185,7 @@ class MatchingAnalysisSchema(msgspec.Struct, frozen=True, tag="matching_analysis
 
 
 class SequenceSchema(msgspec.Struct, frozen=True, tag="sequence"):
-    """A tuple or list of results, including scalar or missing values."""
+    """A tuple or list."""
 
     items: "tuple[Value | None, ...]"
     is_list: bool = False

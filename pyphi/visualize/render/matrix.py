@@ -1,4 +1,4 @@
-"""Relation-matrix renderer for CES projections."""
+"""The ``"matrix"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 def _pair_sums_from_edges(projection: CESProjection) -> np.ndarray:
-    """Pairwise sums over the projection's own edges, indexed by node id."""
+    """Return the sum of φ_r over the relations in ``edges``, by pair of distinctions."""
     n = len(projection.nodes)
     sums = np.zeros((n, n))
     for e in projection.edges:
@@ -36,20 +36,26 @@ def render_matrix(
     theme: Theme,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Heatmap of relation strength between pairs of distinctions.
+    """Draw how strongly each pair of distinctions is related.
 
-    An off-diagonal cell sums the φ_r of every relation involving both
-    distinctions; a diagonal cell is the φ_r of the distinction's
-    self-relation (its reflexivity). Rows and columns are ordered by
-    mechanism size, then label, so mechanism orders form contiguous blocks.
+    This is the ``"matrix"`` view of :func:`~pyphi.visualize.plot_ces`, which explains
+    the figure. It covers every relation of the structure, however many are in
+    ``projection.edges``.
 
-    Notes
-    -----
-    The cells are read from the projection's ``pair_sum_phi``, which totals
-    every relation of the structure in closed form, so the heatmap does not
-    depend on how many relations the projection carries as edges. A
-    projection assembled by hand without ``pair_sum_phi`` is drawn from its
-    ``edges``, which are then taken to be every relation.
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`. If you made it yourself
+        without ``pair_sum_phi``, its ``edges`` are taken to be all the relations.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
     """
     go = require_plotly()
     order = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.label))

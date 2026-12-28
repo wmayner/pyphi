@@ -1,5 +1,31 @@
 # relations.py
-"""Implements the formalism for computing relations."""
+"""The relations among the distinctions of a cause-effect structure.
+
+Distinctions are related when they all specify some unit in the same state,
+each through its cause, its effect or both: their purviews overlap
+congruently. A single distinction has a self-relation when its own cause and
+effect do. The integrated information of a relation is φ_r, and Σφ_r, the sum
+over all relations, is their contribution to Φ, the structure integrated
+information.
+
+``ces.relations`` holds the relations of a cause-effect structure in one of
+two forms:
+
+- :class:`AnalyticalRelations`, the default, computes the number of relations,
+  Σφ_r and other totals from the distinctions, without listing the relations.
+  Call :meth:`~pyphi.relations.Relations.strongest` for the relations with the
+  highest φ_r, or :meth:`~pyphi.relations.Relations.materialize` for all of
+  them.
+- :class:`ConcreteRelations` is a set of :class:`Relation` objects, which can
+  be iterated and filtered.
+
+Both give the same totals. The number of relations can grow exponentially with
+the number of distinctions, so listing them all is practical only for small
+structures. To have every computed structure list its relations, set
+``pyphi.config.relation_computation = "CONCRETE"``.
+
+See :doc:`/howto/query-relations` for worked examples.
+"""
 
 from __future__ import annotations
 
@@ -55,10 +81,19 @@ def _restore_relation_face(cls, contents, phi):
 
 
 class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
-    """A set of (potentially) related causes/effects.
+    """A set of causes and effects that all specify some unit in the same state.
 
-    Ordering compares φ (via :class:`~pyphi.models.cmp.OrderableByPhi`);
-    equality and hashing are set semantics inherited from ``frozenset``.
+    A face takes the cause, the effect or both from every distinction of a
+    :class:`Relation`. The relation has one face for each choice whose causes and
+    effects overlap in this way; see :attr:`Relation.faces`.
+
+    A face is a frozenset of its causes and effects. ``==`` compares those, while
+    ``<`` and ``>`` compare φ.
+
+    Attributes
+    ----------
+    phi : float
+        φ_r of the relation that the face belongs to.
     """
 
     phi: float  # Set in __new__
@@ -98,44 +133,50 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
 
     @cached_property
     def overlap(self):
-        """The set of elements that are in the purview of every relatum."""
+        """The units, by index, in the purview of every cause and effect in the face.
+
+        Their specified states can differ; :attr:`congruent_overlap` requires them to
+        be the same.
+        """
         return set.intersection(*map(set, self.relata_purviews)) if len(self) else set()
 
     @cached_property
     def congruent_overlap(self):
-        """Return the congruent overlap(s) among the relata.
+        """The units that every cause and effect in the face specifies in the same state.
 
-        These are the common purview elements among the relata whose specified
-        states are consistent; that is, the largest subset of the union of the
-        purviews such that each relatum specifies the same state for each
-        element.
+        Each element is a unit together with its state. Albantakis et al. (2023,
+        Eq. 50) call this the face purview.
         """
         return set.intersection(*self.relata_units) if len(self) else set()
 
     # Alias
     @property
     def purview(self):
-        """The purview of the relation face. Alias for ``congruent_overlap``."""
+        """The face purview, the same as :attr:`congruent_overlap`."""
         return self.congruent_overlap
 
     @property
     def relata_units(self):
-        """The Units in the purview of each cause/effect in this face."""
+        """Iterator over each cause's and effect's purview units, with their states."""
         return (set(relatum.purview_units) for relatum in self)
 
     @property
     def relata_purviews(self):
-        """The purview of each cause/effect in this face."""
+        """Iterator over the purview of each cause and effect, as unit indices."""
         return (relatum.purview for relatum in self)
 
     @property
     def distinctions(self):
-        """The distinctions whose causes/effects are in this face."""
+        """Iterator over the distinctions that the causes and effects belong to.
+
+        A distinction appears twice when both its cause and its effect are in the
+        face.
+        """
         return (relatum.parent for relatum in self)
 
     @property
     def num_distinctions(self):
-        """The number of distinctions whose causes/effects are in this face."""
+        """The number of different distinctions in the face."""
         return len(set(self.distinctions))
 
     def __bool__(self):
@@ -174,14 +215,32 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
 
 
 class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, frozenset):
-    """A set of relation faces forming the relation among a set of distinctions.
+    """A set of distinctions that all specify some unit in the same state.
 
-    Ordering compares φ (via :class:`~pyphi.models.cmp.OrderableByPhi`);
-    equality and hashing are set semantics inherited from ``frozenset``.
+    Each distinction takes part through its cause, its effect or both. The units
+    that they all specify, with their states, are the relation :attr:`purview`
+    (the congruent overlap), and :attr:`phi` is φ_r, the relation's integrated
+    information. A self-relation has a single distinction, whose cause and effect
+    specify some unit in the same state.
+
+    A relation is a frozenset of its distinctions, so ``len(relation)`` is its
+    degree. ``==`` compares the distinctions, while ``<`` and ``>`` compare φ_r.
+
+    Parameters
+    ----------
+    distinctions : Iterable[Distinction]
+        The distinctions to relate.
+
+    Notes
+    -----
+    Any set of distinctions is accepted. If no unit is specified in the same state
+    by all of them, the purview is empty, φ_r is 0 and ``bool(relation)`` is
+    False.
     """
 
     @property
     def is_self_relation(self):
+        """Whether the relation has a single distinction, related to itself."""
         return len(self) == 1
 
     @property
@@ -191,12 +250,11 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     @property
     def labeled_mechanisms(self):
-        """The state-labeled mechanism of each relatum, ordered by mechanism
-        index — for display.
+        """The label of each distinction's mechanism, ordered by mechanism.
 
-        Each relatum is rendered as its distinction's ``mechanism_label`` (node
-        labels cased by the mechanism state), falling back to the raw index
-        tuple when a relatum carries no labels.
+        The case of a label shows the unit's state: ``"aB"`` is unit A in state 0 and
+        unit B in state 1. If a distinction has no unit labels, its unit indices are
+        shown.
         """
         return tuple(
             getattr(distinction, "mechanism_label", None)
@@ -222,22 +280,21 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         }
 
     def _faces(self):
-        """Yield faces of the relation.
+        """Yield the faces of the relation.
 
-        A face takes from every relatum its cause, its effect, or both, such
+        A face takes from every distinction its cause, its effect or both, such
         that all the causes and effects taken specify at least one unit in a
         common state.
 
         Notes
         -----
-        The choices are searched depth-first, one relatum at a time, carrying
+        The choices are searched depth-first, one distinction at a time, keeping
         the units that every cause and effect taken so far specifies in a
         common state. Taking a further cause or effect can only remove units
         from that set, so a partial choice whose set is already empty has no
-        face among its completions and is abandoned. The faces are those of
-        the exhaustive search over all ``3**len(self)`` choices, in the same
-        order; the cost is proportional to the number of partial choices
-        with a nonempty overlap, not to ``3**len(self)``.
+        face among its completions and is abandoned. The cost is proportional to
+        the number of partial choices with a nonempty overlap, which is at most
+        ``3**len(self)``.
         """
         # Exclude single-relatum faces for self-relations as a special case
         if self.is_self_relation:
@@ -277,21 +334,28 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     @cached_property
     def faces(self):
+        """The faces of the relation, as a frozenset of :class:`RelationFace`.
+
+        There is one for each way of taking the cause, the effect or both from every
+        distinction such that they all specify some unit in the same state: at most
+        3ⁿ for n ≥ 2 distinctions, and one for a self-relation.
+        """
         return frozenset(self._faces())
 
     @property
     def num_faces(self):
+        """The number of faces of the relation."""
         return len(self.faces)
 
     @cached_property
     def purview(self) -> frozenset:
-        """frozenset: The relation purview, the union of the face purviews
-        (Albantakis et al. 2023, Eq. 54).
+        """The units that every distinction specifies in the same state.
 
-        Its elements are units tagged with their specified states: the units
-        that every relatum's cause or effect specifies in a common state. For
-        a self-relation, the units its cause and effect specify in a common
-        state."""
+        This is the relation purview, a frozenset of units with their specified
+        states. For two or more distinctions it is the union of the face purviews
+        (Albantakis et al. 2023, Eq. 54). For a self-relation, it is the units that the
+        distinction's cause and effect specify in the same state.
+        """
         if len(self) == 0:
             return frozenset()
         if self.is_self_relation:
@@ -305,6 +369,15 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     @cached_property
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]  # Overrides OrderableByPhi.phi with cached_property
+        """φ_r, the integrated information of the relation.
+
+        For each distinction, divide its φ_d by the number of units in the union of
+        its cause and effect purviews. φ_r is the smallest of these values times the
+        number of units in the relation :attr:`purview` (Albantakis et al. 2023,
+        Eq. 55), so it never exceeds the smallest φ_d. A unit that a distinction
+        specifies in different states in its cause and in its effect counts twice in
+        the union.
+        """
         if len(self) == 0:
             return 0.0
         return float(
@@ -312,6 +385,12 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         )
 
     def distinction_phi_per_unique_purview_unit(self):
+        """Yield each distinction's φ_d divided by the number of units it specifies.
+
+        A distinction specifies the units in the union of its cause and effect
+        purviews. :attr:`phi` is the smallest of these values times the number of
+        units in the relation purview.
+        """
         return (relatum.phi / len(relatum.purview_union) for relatum in self)
 
     def __bool__(self):
@@ -327,6 +406,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     @cached_property
     def mechanisms(self):
+        """The set of the distinctions' mechanisms, each a tuple of unit indices."""
         return {distinction.mechanism for distinction in self}
 
     def _describe(self, verbosity: int) -> Description:
@@ -348,11 +428,11 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
 
 def _relation_size_func(purview_unions):
-    """Build a parent-side relation cost estimate over a combination.
+    """Return a function that estimates the cost of computing a relation.
 
-    The cost of a relation rises with its overlap (the relation is computed
-    over the intersection of the relata's purview unions) and its degree. Only
-    the relative ordering matters, so this cheap proxy suffices for chunking.
+    The estimate is used only to balance work between parallel processes, so just
+    its ordering matters: cost rises with the number of units that the
+    distinctions share and with the number of distinctions.
     """
 
     def cost(combination):
@@ -363,7 +443,9 @@ def _relation_size_func(purview_unions):
 
 
 def _passes(relation, max_degree, min_phi):
-    """Filter predicate shared by ``materialize`` and ``strongest``."""
+    """Whether a relation has at most ``max_degree`` distinctions and at least
+    ``min_phi``, at the configured precision.
+    """
     if max_degree is not None and len(relation) > max_degree:
         return False
     if min_phi is not None:
@@ -374,7 +456,30 @@ def _passes(relation, max_degree, min_phi):
 
 
 def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
-    """Yield causal relations among a set of distinctions."""
+    """Yield every relation among a set of distinctions.
+
+    Self-relations come first. Usually ``ces.relations`` or :func:`relations` is
+    more convenient; use this to list only the relations among a few
+    distinctions at a time with ``max_degree``.
+
+    Parameters
+    ----------
+    distinctions : Sequence[Distinction]
+        The distinctions to relate.
+    min_degree : int, optional
+        Leave out relations among fewer distinctions than this. Self-relations
+        are always yielded.
+    max_degree : int, optional
+        Leave out relations among more distinctions than this. If None, there is
+        no limit.
+    **kwargs
+        Parallelization options that override
+        ``config.infrastructure.parallel_relation_evaluation``.
+
+    Yields
+    ------
+    Relation
+    """
     # Self relations
     yield from _self_relations(distinctions)
     # Non-self relations
@@ -411,10 +516,8 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
 def _self_relations(distinctions):
     """Yield the self-relation of each distinction that has one.
 
-    A self-relation exists when its φ_r is positive, the criterion every
-    relation of higher degree is held to: a relation among two or more
-    distinctions exists whenever its relata overlap congruently, however
-    small its φ_r. The comparison is therefore exact and not subject to
+    A self-relation exists if its φ_r is positive, however small, as for relations
+    among more distinctions. The comparison is therefore exact and does not use
     ``config.numerics.precision``.
     """
     for distinction in distinctions:
@@ -427,14 +530,13 @@ def _self_relations(distinctions):
 def _combinations_with_nonempty_congruent_overlap(
     components, min_degree=2, max_degree=None
 ):
-    """Return combinations of distinctions with nonempty congruent overlap.
+    """Return combinations of distinctions that specify a unit in the same state.
 
-    Two distinctions can relate only if their purview-unions share a unit; a
-    combination can relate only if all its members share a common unit, i.e.
-    the intersection of their purview-unions is nonempty. Because the
-    intersection compares :class:`UnitState` values — ``(index, state)``
-    pairs — congruence of the shared state is enforced here at candidate
-    generation, so the family is exactly the Eq. 49/56 congruent overlaps.
+    A set of distinctions can relate only if the unions of their cause and effect
+    purviews share a unit in the same state. The purviews are sets of
+    :class:`~pyphi.models.state_specification.UnitState` values, which are equal
+    only when both the unit and its state are, so the intersection is the
+    congruent overlap (Albantakis et al. 2023, Eqs. 49 and 56).
 
     Parameters
     ----------
@@ -448,11 +550,11 @@ def _combinations_with_nonempty_congruent_overlap(
 
 
 def _atom_groups(distinctions, atoms=None):
-    """Map each atom (a state-tagged unit) to the distinctions whose
-    purview-union contains it.
+    """Map each unit in a specified state to the distinctions that specify it in
+    their cause or effect purview.
 
-    This is the incidence Z(n) of the S3 Text. When ``atoms`` is given,
-    only those atoms are indexed.
+    This is Z(n) in the S3 Text of Albantakis et al. (2023). If ``atoms`` is
+    given, only those units and states are included.
     """
     groups = defaultdict(set)
     for distinction in distinctions:
@@ -522,32 +624,32 @@ def _maximal_sets(sets):
 
 
 def maximal_relations(distinctions, atoms=None):
-    """Return the relations maximal under set inclusion of their relata.
+    """Return the relations that are not contained in a larger relation.
 
-    These are the facets of the relation complex: the relations (degree ≥ 2) form a
-    downward-closed family, so every relation's relata are a subset of some maximal
-    relation's. A set of distinctions is a relation exactly when it is contained in some
-    Z(n) — the distinctions whose purview-union contains the state-tagged unit n [1]_ —
-    and each Z(n) is itself a relation, so the maximal relations are the
-    inclusion-maximal elements of {Z(n)}. No relations are enumerated; cost is quadratic
-    in the number of atoms. Self-relations are excluded: the family is not
-    downward-closed into degree 1 (a self-relation's overlap is the congruent
-    intersection of one distinction's cause and effect purviews, which can be empty even
-    when the distinction relates strongly to others). For φ_r-ranked relations see
+    Every relation among two or more distinctions is a subset of one of these, so
+    they summarize which distinctions are related. Self-relations are not
+    included. For the relations with the highest φ_r, use
     :meth:`Relations.strongest`.
 
     Parameters
     ----------
-    distinctions : Iterable
-        The distinctions generating the relation complex.
+    distinctions : Iterable[Distinction]
+        The distinctions to relate.
     atoms : collection, optional
-        If given, only relations whose overlap contains one of these atoms
-        are considered. If None, all atoms count.
+        Units with their specified states, as in :attr:`Relation.purview`. If
+        given, only relations whose purview contains one of them are considered.
 
     Returns
     -------
     ConcreteRelations
-        The maximal relations, as lazy :class:`Relation` objects.
+        The maximal relations.
+
+    Notes
+    -----
+    The distinctions that specify a given unit in a given state form a relation,
+    and every relation among two or more distinctions is contained in one of
+    these [1]_. Comparing them finds the maximal relations without listing the
+    others.
 
     References
     ----------
@@ -561,34 +663,29 @@ def maximal_relations(distinctions, atoms=None):
 
 
 def maximal_faces(distinctions, atoms=None):
-    """Return the relation faces maximal under set inclusion of their
-    relata (causes/effects), across all relations of degree ≥ 2.
+    """Return the relation faces that are not contained in a larger face.
 
-    The face at atom n is M(n), the causes and effects whose purview
-    contains n; every face of every relation of degree ≥ 2 is contained in
-    some M(n), and M(n) is itself a face of the relation Z(n) (the
-    distinctions whose purview-union contains n [1]_), so the maximal faces
-    are the inclusion-maximal elements of {M(n)} over the atoms that two or
-    more distinctions share. Each face carries the φ_r of the relation it is
-    a face of. A maximal face's parent relation need not be a maximal
-    relation, so the maximal faces are not obtainable from
-    :func:`maximal_relations`. Faces of self-relations are excluded, as
-    self-relations are from :func:`maximal_relations`: the face of a
-    self-relation (a distinction's cause paired with its own effect) is not
-    returned even when no face of a higher-degree relation contains it.
+    All relations among two or more distinctions are considered; the faces of
+    self-relations are not. The relation that a maximal face belongs to is not
+    always one of the :func:`maximal_relations`.
 
     Parameters
     ----------
-    distinctions : Iterable
-        The distinctions generating the relation complex.
+    distinctions : Iterable[Distinction]
+        The distinctions to relate.
     atoms : collection, optional
-        If given, only faces whose overlap contains one of these atoms are
-        considered. If None, all atoms count.
+        Units with their specified states, as in :attr:`Relation.purview`. If
+        given, only faces whose purview contains one of them are considered.
 
     Returns
     -------
     frozenset[RelationFace]
-        The maximal faces.
+        The maximal faces, each with the φ_r of the relation it belongs to.
+
+    Notes
+    -----
+    The causes and effects that specify a given unit in a given state form a face,
+    and every face of these relations is contained in one of those [1]_.
 
     References
     ----------
@@ -615,12 +712,19 @@ def maximal_faces(distinctions, atoms=None):
 
 
 def relations_table(relations: Relations) -> Table | None:
-    """Capped display table of relations (relata, ``φ_r``, degree).
+    """Return a display table of the mechanisms, φ_r and degree of each relation.
 
-    Returns ``None`` for relation sets that are not row-enumerable (e.g.
-    :class:`AnalyticalRelations`). The cap
-    (``config.infrastructure.repr_max_table_rows``) bounds how many rows are
-    materialized, so a huge relation set is not fully realized to display.
+    Parameters
+    ----------
+    relations : Relations
+        The relations to show.
+
+    Returns
+    -------
+    Table or None
+        A table with at most ``config.infrastructure.repr_max_table_rows`` rows,
+        or None if the relations cannot be iterated, as for
+        :class:`AnalyticalRelations`.
     """
     try:
         iter(relations)  # pyright: ignore[reportArgumentType, reportCallIssue]  # any object is accepted; the TypeError is caught below
@@ -635,7 +739,19 @@ def relations_table(relations: Relations) -> Table | None:
 
 
 class Relations(Displayable, ToPandasMixin, Serializable):
-    """A set of relations among distinctions."""
+    """The relations among a set of distinctions.
+
+    This is the base class of :class:`AnalyticalRelations`, the default form of
+    ``ces.relations``, and :class:`ConcreteRelations`, a set of individual
+    relations. Unless noted, the methods below are available on both and return
+    the same values.
+
+    - For totals, use :meth:`num_relations`, :meth:`sum_phi` and
+      :meth:`degree_spectrum`.
+    - For the relations with the highest φ_r, use :meth:`strongest`.
+    - For all relations as a set of :class:`Relation` objects, use
+      :meth:`materialize`.
+    """
 
     def __init__(self, *args, **kwargs):
         self._num_relations_cached = None
@@ -651,6 +767,12 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         return records_to_frame(rows, columns=["relata", "phi", "degree", "purview"])
 
     def sum_phi(self):
+        """Return Σφ_r, the sum of φ_r over all relations, including self-relations.
+
+        This is the contribution of the relations to Φ, the structure integrated
+        information. A sum too large for a float is returned as ``inf``; use
+        :meth:`log2_sum_phi` for such structures.
+        """
         if self._sum_phi_cached is None:
             self._sum_phi_cached = self._sum_phi()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
         return self._sum_phi_cached
@@ -658,27 +780,21 @@ class Relations(Displayable, ToPandasMixin, Serializable):
     def sum_phi_scaled(self) -> tuple[float, int]:
         """Return Σφ_r as a mantissa and a base-2 exponent.
 
-        Σφ_r grows doubly exponentially with the number of units and leaves
-        float64 range near a thousand distinctions on one unit-state, where
-        :meth:`sum_phi` saturates to ``inf``. The scaled form has no such
-        limit.
+        Use this when Σφ_r is too large for a float and :meth:`sum_phi` returns
+        ``inf``. That happens when about a thousand distinctions specify the same unit
+        in the same state.
 
         Returns
         -------
         tuple[float, int]
-            ``(mantissa, exponent)`` with Σφ_r = ``mantissa × 2**exponent``
-            and ``0.5 ≤ mantissa < 1``, or ``(0.0, 0)`` when Σφ_r is zero.
+            ``(mantissa, exponent)`` with Σφ_r = ``mantissa × 2**exponent`` and
+            ``0.5 ≤ mantissa < 1``, or ``(0.0, 0)`` when Σφ_r is zero.
 
         Notes
         -----
-        The mantissa is the exact sum rounded once to 53 bits (see
-        :class:`pyphi.combinatorics.ScaledSum`), so the pair is within half a
-        unit in the last place of Σφ_r at any magnitude, and
-        ``math.ldexp(mantissa, exponent)`` equals :meth:`sum_phi` whenever
-        that is finite. To compare two scaled sums, compare the exponents
-        exactly and the mantissas up to precision; two sums that differ by
-        less than one part in 2⁵³ are equal in this form, as they are in any
-        float.
+        The sum is computed exactly and then rounded once to a 53-bit mantissa, so
+        ``math.ldexp(mantissa, exponent)`` equals :meth:`sum_phi` whenever that is
+        finite.
         """
         if self._sum_phi_scaled_cached is None:
             self._sum_phi_scaled_cached = self._sum_phi_scaled()
@@ -687,10 +803,9 @@ class Relations(Displayable, ToPandasMixin, Serializable):
     def log2_sum_phi(self) -> float:
         """Return log₂ Σφ_r, or ``-inf`` when there are no relations.
 
-        Derived from :meth:`sum_phi_scaled`, so it is finite at any size.
-        The absolute resolution of a float logarithm falls as it grows
-        (about 2.3 × 10⁻¹⁰ at log₂ Σφ_r ≈ 2²¹); the scaled pair keeps full
-        relative precision and is the better form for comparisons.
+        The result is finite even when Σφ_r is too large for a float. To compare very
+        large sums precisely, use :meth:`sum_phi_scaled`: the logarithm of a large sum
+        has fewer correct digits than the sum itself.
         """
         return combinatorics.scaled_log2(*self.sum_phi_scaled())
 
@@ -705,30 +820,53 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         return total.result()
 
     def apportioned_sum_phi(self):
+        """Return the sum over all relations of φ_r divided by the relation's degree.
+
+        The degree of a relation is its number of distinctions. If the φ_r of each
+        relation is divided equally among its distinctions, this is the sum of one
+        share from each relation.
+        """
         if self._apportioned_sum_phi_cached is None:
             self._apportioned_sum_phi_cached = self._apportioned_sum_phi()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
         return self._apportioned_sum_phi_cached
 
     def num_relations(self):
+        """Return the number of relations, including self-relations."""
         if self._num_relations_cached is None:
             self._num_relations_cached = self._num_relations()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
         return self._num_relations_cached
 
     def sum_phi_moment(self, k: int = 2) -> float:
-        """Return Σφ_r^k over all relations, including self-relations."""
+        """Return the sum of φ_r raised to a power, over all relations.
+
+        Self-relations are included.
+
+        Parameters
+        ----------
+        k : int, optional
+            The power. The default is the sum of squares.
+
+        Raises
+        ------
+        ValueError
+            If ``k`` is not a positive integer.
+        """
         if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
             raise ValueError(f"moment order must be a positive integer: {k}")
         power = int(k)
         return math.fsum(float(relation.phi) ** power for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def phi_mean_std(self) -> tuple[float, float]:
-        """Return the population mean and standard deviation of φ_r.
+        """Return the mean and the standard deviation of φ_r over all relations.
 
-        Derived from the count, Σφ_r, and Σφ_r², so it is exact on any
-        backend that answers those queries without enumeration. The two
-        sums are divided by the count in scaled form (see
-        :meth:`sum_phi_scaled`), so the result is finite even when the sums
-        and the count are beyond float64 range.
+        The standard deviation is that of the whole set of relations, so its variance
+        is divided by the number of relations and not by one less.
+
+        Returns
+        -------
+        tuple[float, float]
+            The mean and the standard deviation. Both are finite even when Σφ_r is too
+            large for a float.
 
         Raises
         ------
@@ -743,14 +881,25 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         return mean, math.sqrt(max(variance, 0.0))
 
     def num_relations_of_degree(self, degree: int) -> int:
-        """Return the number of relations with exactly ``degree`` relata.
+        """Return the number of relations among exactly ``degree`` distinctions.
 
-        Degree 1 counts the self-relations.
+        Parameters
+        ----------
+        degree : int
+            The number of distinctions in each relation. Degree 1 counts the
+            self-relations.
         """
         return sum(1 for relation in self if len(relation) == degree)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def sum_phi_of_degree(self, degree: int) -> float:
-        """Return Σφ_r over relations with exactly ``degree`` relata."""
+        """Return Σφ_r over the relations among exactly ``degree`` distinctions.
+
+        Parameters
+        ----------
+        degree : int
+            The number of distinctions in each relation. Degree 1 is the
+            self-relations.
+        """
         return math.fsum(
             float(relation.phi)
             for relation in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
@@ -758,10 +907,15 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         )
 
     def degree_spectrum(self) -> dict[int, tuple[int, float]]:
-        """Return ``{degree: (count, Σφ_r)}`` over all relations.
+        """Return the number of relations and their Σφ_r for each degree.
 
-        Degrees with no relations are omitted. The counts sum to
-        ``num_relations()`` and the φ sums to ``sum_phi()``.
+        The degree of a relation is its number of distinctions.
+
+        Returns
+        -------
+        dict[int, tuple[int, float]]
+            ``{degree: (count, Σφ_r)}``. Degrees with no relations are left out. The
+            counts add up to :meth:`num_relations` and the sums to :meth:`sum_phi`.
         """
         counts: Counter[int] = Counter()
         sums: defaultdict[int, list[float]] = defaultdict(list)
@@ -774,14 +928,31 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         }
 
     def sum_phi_by_distinction(self, distinctions=None) -> tuple[float, ...]:
-        """Return each distinction's incident Σφ_r, aligned to ``distinctions``.
+        """Return, for each distinction, Σφ_r over the relations that contain it.
 
-        A distinction's incident Σφ_r is the sum of φ_r over every relation
-        that contains it, including its self-relation. The result is a tuple
-        parallel to ``distinctions``; a distinction that no relation reaches
-        contributes ``0.0``. Concrete relations do not record the
-        distinctions no relation reaches, so ``distinctions`` is required
-        for them; :class:`AnalyticalRelations` defaults to its own.
+        Its self-relation is included. A relation counts in full for each of its
+        distinctions, so the values add up to more than :meth:`sum_phi` when any
+        relation has more than one. For contributions that add up to Φ, use
+        :meth:`~pyphi.models.ces.CauseEffectStructure.distinction_importance`.
+
+        Parameters
+        ----------
+        distinctions : Iterable[Distinction], optional
+            The distinctions to report on. :class:`AnalyticalRelations` uses its own
+            by default. They are required for :class:`ConcreteRelations`, which does
+            not record the distinctions that have no relations.
+
+        Returns
+        -------
+        tuple[float, ...]
+            One value for each of ``distinctions``, in the same order. Distinctions are
+            identified by their mechanisms. The value is ``0.0`` for a mechanism whose
+            distinction has no relations.
+
+        Raises
+        ------
+        TypeError
+            If ``distinctions`` is needed and missing.
         """
         if distinctions is None:
             raise TypeError(
@@ -807,11 +978,19 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         return tuple(totals[key] for key in keys)
 
     def _share_totals(self, keys):
-        """Return each seed's unrounded contribution and their common divisor."""
+        """Return each distinction's share of Σφ_r as an integer, and a divisor.
+
+        ``keys`` are the mechanisms of the distinctions. The φ_r of each relation is
+        divided equally among its distinctions. ``combinatorics._rounded_total`` turns an
+        integer and the divisor into a float.
+        """
         raise NotImplementedError
 
     def _shares_by_distinction(self, keys):
-        """Round each seed's share after summing all incident relations."""
+        """Return each distinction's share of Σφ_r, by mechanism.
+
+        Each share is summed exactly and then rounded once.
+        """
         totals, divisor = self._share_totals(keys)
         return {
             key: combinatorics._rounded_total(value, divisor)
@@ -819,12 +998,12 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         }
 
     def _sum_shares(self, keys):
-        """Sum the shares of a group of seeds before rounding to a float."""
+        """Return the sum of the shares of some distinctions, rounded once."""
         totals, divisor = self._share_totals(keys)
         return combinatorics._rounded_total(sum(totals.values()), divisor)
 
     def max_phi(self) -> float:
-        """Return the maximum φ_r over all relations, or ``0.0`` if empty."""
+        """Return the largest φ_r of any relation, or ``0.0`` if there are none."""
         # numerics: exact — the reported maximum, not a tolerant selection.
         return max(
             (float(relation.phi) for relation in self),  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
@@ -832,16 +1011,14 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         )
 
     def phi_histogram(self) -> dict[float, int]:
-        """Return ``{φ_r: count}`` over all relations.
+        """Return the number of relations at each value of φ_r.
 
-        Values of φ_r that are equal up to ``config.numerics.precision``
-        share a bucket: the values are sorted and each run of values equal
-        to their neighbour (:func:`pyphi.numerics.eq`) is merged, so
-        mathematically equal values that differ by float noise are counted
-        together wherever they fall. Each key is the smallest φ_r of its
-        bucket, rounded to the configured precision. Counts sum to
-        ``num_relations()``. Every backend buckets the same multiset of φ_r
-        values by this rule, so their histograms are identical.
+        Returns
+        -------
+        dict[float, int]
+            ``{φ_r: count}``. Values that are equal at ``config.numerics.precision``
+            are counted together; the key is the smallest of them, rounded to that
+            precision. The counts add up to :meth:`num_relations`.
         """
         return _cluster_histogram(self._raw_phi_histogram())
 
@@ -853,19 +1030,28 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         )
 
     def num_faces(self) -> int:
-        """Return the total number of faces across all relations."""
+        """Return the total number of faces over all relations.
+
+        See :class:`RelationFace`.
+        """
         return sum(relation.num_faces for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def binding_matrix(self) -> pd.DataFrame:
-        """Return the atom-pair binding matrix of the relational structure.
+        """Return a table of how strongly relations bind each pair of units.
 
-        Entry ``(a, b)`` is the total minimum density (``φ_r / |O|``) of the
-        non-self relations whose congruent overlap contains both atoms — the
-        strength with which the two unit-states are jointly bound by
-        relations. The diagonal decomposes the apportioned relation strength
-        per atom. Index and columns are the atoms (state-tagged units)
-        incident to at least one non-self relation, sorted. Self-relations
-        are excluded: the matrix measures binding between distinctions.
+        Take φ_r of each relation divided by the number of units in its purview. The
+        entry for units a and b is the sum of this over the relations whose purview
+        contains both. A diagonal entry is the same sum over the relations whose
+        purview contains that unit, so the diagonal adds up to Σφ_r of the relations
+        included. Self-relations are left out, because the table describes how
+        different distinctions are bound together.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A symmetric table. Rows and columns are units with their specified states,
+            limited to those in the purview of a relation among two or more
+            distinctions.
         """
         weights: defaultdict[tuple, float] = defaultdict(float)
         atoms = set()
@@ -896,19 +1082,18 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         min_phi: float | None = None,
         max_degree: int | None = None,
     ) -> Iterator[Relation]:
-        """Yield relations in descending φ_r order.
+        """Yield relations from the highest φ_r to the lowest.
 
-        Ties in φ_r yield in an unspecified but deterministic order.
+        Relations with equal φ_r come in a fixed order that has no meaning.
 
         Parameters
         ----------
         k : int, optional
-            Yield at most this many relations. If None, yield all.
+            Stop after this many relations. If None, yield all of them.
         min_phi : float, optional
-            Stop once φ_r falls below this threshold (compared tolerantly
-            at the configured precision).
+            Stop when φ_r falls below this value, at the configured precision.
         max_degree : int, optional
-            Skip relations with more than this many relata.
+            Leave out relations among more distinctions than this.
         """
         if k is not None and k <= 0:
             return
@@ -931,11 +1116,18 @@ class Relations(Displayable, ToPandasMixin, Serializable):
     def materialize(
         self, max_degree: int | None = None, min_phi: float | None = None
     ) -> ConcreteRelations:
-        """Return the relations as an explicit :class:`ConcreteRelations`.
+        """Return the relations as a set of :class:`Relation` objects.
 
-        Enumerates relation objects from a backend that otherwise answers
-        queries in closed form. ``max_degree`` and ``min_phi`` (tolerant ``≥``)
-        bound what is materialized.
+        Use this to iterate over or filter relations that are only available as
+        totals. Check :meth:`num_relations` first: there can be exponentially many.
+
+        Parameters
+        ----------
+        max_degree : int, optional
+            Leave out relations among more distinctions than this.
+        min_phi : float, optional
+            Leave out relations with φ_r below this value, at the configured
+            precision.
         """
         return ConcreteRelations(
             relation
@@ -944,13 +1136,11 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         )
 
     def _facet_context(self) -> tuple[Iterable, frozenset | None]:
-        """Return ``(distinctions, atoms)`` generating this set's maximal
-        relations and faces: the participating distinctions and the atom
-        filter (None means all atoms).
+        """Return the distinctions and the units whose shared relations are candidates
+        for :meth:`maximal_relations`, with None in place of the units for all.
 
-        For a set that holds its relations, the atoms are those whose full
-        group Z(n) — the participating distinctions whose purview-union
-        contains the atom — is itself a member of the set.
+        For a set that holds its relations, a unit (in a state) is included when the
+        relation among all the distinctions that specify it is itself in the set.
         """
         members = frozenset(self)  # pyright: ignore[reportArgumentType]  # iterable in subclasses
         distinctions = {d for relation in members for d in relation}
@@ -962,42 +1152,44 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         return (distinctions, atoms)
 
     def maximal_relations(self) -> ConcreteRelations:
-        """Return the relations maximal under set inclusion of their relata.
+        """Return the relations that are not contained in a larger relation.
 
-        Every relation's relata are a subset of some maximal relation's.
-        Degree ≥ 2 only; self-relations are excluded. No relations are
-        enumerated: the candidates are the groups Z(n) of
-        :func:`maximal_relations`, restricted to those that are members of
-        this set. For a complete relation set these are the facets of the
-        relation complex, and for a Φ-fold they are the maximal relations
-        among those that contain a seed, whichever backend holds the fold.
-        On a set filtered by degree or φ_r (for example by
-        :meth:`materialize` with bounds), a relation is returned only if it
-        is the full group Z(n) of an atom; other members that happen to be
-        maximal within the filtered set are not. For φ_r-ranked relations
-        see :meth:`strongest`.
+        Every relation among two or more distinctions is a subset of one of these.
+        Self-relations are not included. For the relations with the highest φ_r, use
+        :meth:`strongest`.
+
+        Notes
+        -----
+        After filtering by degree or φ_r, for example with :meth:`materialize`, a
+        relation is returned only if it contains all the distinctions of the set that
+        specify some unit in a given state. A relation that is maximal only because
+        the larger ones were filtered out is not returned.
         """
         distinctions, atoms = self._facet_context()
         return maximal_relations(distinctions, atoms=atoms)
 
     def maximal_faces(self) -> frozenset:
-        """Return the relation faces maximal under set inclusion of their
-        relata (causes/effects), across the relations of degree ≥ 2; see
-        :func:`maximal_faces`.
+        """Return the relation faces that are not contained in a larger face.
 
-        Faces of self-relations are excluded. The candidates are restricted
-        to the same relations as in :meth:`maximal_relations`, so on a
-        Φ-fold every returned face belongs to a relation that contains a
-        seed."""
+        The faces of self-relations are not included. The relations considered are the
+        candidates of :meth:`maximal_relations`. See :func:`maximal_faces`.
+        """
         distinctions, atoms = self._facet_context()
         return maximal_faces(distinctions, atoms=atoms)
 
     def maximal_relations_by_distinction(self, distinctions) -> tuple:
-        """Return, for each distinction, the maximal relations containing it.
+        """Return, for each distinction, the maximal relations that contain it.
 
-        Parallel to ``distinctions``; a distinction contained in no maximal
-        relation (an isolated distinction) gets an empty tuple. Within each
-        tuple, facets are ordered by their sorted mechanism tuples.
+        Parameters
+        ----------
+        distinctions : Iterable[Distinction]
+            The distinctions to report on.
+
+        Returns
+        -------
+        tuple[tuple[Relation, ...], ...]
+            One tuple for each of ``distinctions``, in the same order. It is empty for
+            a distinction that is related to no other.
         """
         facets = sorted(
             self.maximal_relations(),
@@ -1009,10 +1201,21 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         )
 
     def sample(self, n: int, *, seed: int) -> RelationSample:
-        """Draw a coverage-weighted sample of relations.
+        """Return a random sample of relations, if this form of the relations allows it.
 
-        Implemented on backends that hold the distinction set; see
-        :meth:`AnalyticalRelations.sample`.
+        Only :class:`AnalyticalRelations` does.
+
+        Parameters
+        ----------
+        n : int
+            The number of draws.
+        seed : int
+            The seed for the random number generator.
+
+        Raises
+        ------
+        NotImplementedError
+            If this form of the relations does not support sampling.
         """
         raise NotImplementedError(
             f"{type(self).__name__} does not support sampling; use AnalyticalRelations"
@@ -1042,8 +1245,9 @@ class Relations(Displayable, ToPandasMixin, Serializable):
 
 
 class NullRelations(Relations):
-    """An empty set of relations, for a cause-effect structure computed under
-    a version of IIT that does not define relations (IIT 3.0).
+    """The empty set of relations of a structure computed under IIT 3.0.
+
+    IIT 3.0 does not define relations.
     """
 
     def __init__(self, *args, **kwargs):
@@ -1069,7 +1273,7 @@ class NullRelations(Relations):
 
     @property
     def self_relations(self) -> tuple:
-        """Empty tuple: IIT 3.0 defines no relations."""
+        """An empty tuple, because IIT 3.0 does not define relations."""
         return ()
 
     # NullRelations carries no state (it is always empty), so all instances
@@ -1084,6 +1288,19 @@ class NullRelations(Relations):
 
 
 class ConcreteRelations(frozenset, Relations):
+    """The relations of a cause-effect structure as a set of :class:`Relation` objects.
+
+    :meth:`Relations.materialize` returns one, and ``ces.relations`` is one when
+    ``config.formalism.iit.relation_computation`` is ``"CONCRETE"``. It is a
+    frozenset with the methods of :class:`Relations`. ``to_pandas()`` gives one row
+    per relation, with its mechanisms, φ_r, degree and purview.
+
+    Parameters
+    ----------
+    relations : Iterable[Relation]
+        The relations.
+    """
+
     # ``math.fsum`` returns the exact sum rounded once, so the totals do not
     # depend on the iteration order of the set.
     def _sum_phi(self):
@@ -1093,7 +1310,10 @@ class ConcreteRelations(frozenset, Relations):
         return math.lcm(*{len(r) for r in self})
 
     def _apportioned_terms(self, divisor):
-        """Yield each stored relation and its exact share in common units."""
+        """Yield each relation with its φ_r divided by its degree, as an integer.
+
+        ``divisor`` is a multiple of every degree; see :meth:`Relations._share_totals`.
+        """
         # A degree filter may leave gaps. Many relations still have the
         # same minimum density and overlap, so reuse converted strengths.
         weights = {}
@@ -1124,7 +1344,7 @@ class ConcreteRelations(frozenset, Relations):
 
     @property
     def self_relations(self) -> tuple:
-        """Tuple of degree-1 (self) relations in this set, ordered by mechanism."""
+        """The self-relations in the set, ordered by mechanism."""
         return tuple(
             sorted(
                 (relation for relation in self if len(relation) == 1),
@@ -1133,7 +1353,13 @@ class ConcreteRelations(frozenset, Relations):
         )
 
     def filter(self, predicate) -> ConcreteRelations:
-        """Return relations satisfying ``predicate``."""
+        """Return the relations for which ``predicate`` is true.
+
+        Parameters
+        ----------
+        predicate : Callable[[Relation], bool]
+            A function of one relation, such as ``lambda relation: len(relation) == 2``.
+        """
         return self.__class__(relation for relation in self if predicate(relation))
 
     # frozenset.__repr__ and __str__ take priority over Displayable in the MRO;
@@ -1148,29 +1374,33 @@ class ConcreteRelations(frozenset, Relations):
 
 
 class RelationSample:
-    """An i.i.d., coverage-weighted sample of non-self relations.
+    """A random sample of relations, for estimating sums over all of them.
 
-    Relations are drawn with probability proportional to the size of their
-    congruent overlap ``|O(S)|`` — the number of atoms covering them — which
-    is known exactly per sample, so any sum over non-self relations is
-    estimable without bias by Horvitz-Thompson reweighting (the union-of-sets
-    sampling scheme of Karp & Luby (1983)). Self-relations are never sampled:
-    there are at most ``|D|`` of them, and their exact totals are carried on
-    the sample so the convenience estimators cover all relations.
+    :meth:`AnalyticalRelations.sample` returns one. It is useful when there are too
+    many relations to list. Pass a function of one relation to :meth:`estimate` to
+    estimate the sum of that function over all relations.
 
     Attributes
     ----------
     relations : tuple[Relation, ...]
-        The sampled relations, drawn with replacement.
+        The relations drawn, which can include the same one more than once. None
+        is a self-relation.
     normalization : int
-        The exact coverage-weighted total ``Σ_S |O(S)|`` over all non-self
-        relations.
+        The sum of the purview sizes of all relations among two or more
+        distinctions.
     seed : int
-        The seed of the isolated random generator that produced the sample.
+        The seed that produced the sample.
     num_self_relations : int
-        The exact number of self-relations in the structure.
+        The exact number of self-relations.
     sum_phi_self_relations : float
         The exact Σφ_r over the self-relations.
+
+    Notes
+    -----
+    Relations are drawn independently, with probability proportional to the number
+    of units in their purview, following the scheme of Karp & Luby (1983) for
+    sampling from a union of sets. Each draw is weighted by the inverse of its
+    probability, which makes the estimates unbiased (the Hansen-Hurwitz estimator).
     """
 
     def __init__(
@@ -1200,13 +1430,18 @@ class RelationSample:
         )
 
     def estimate(self, f) -> tuple[float, float]:
-        """Return an unbiased estimate and standard error of ``Σ f(S)`` over
-        all non-self relations.
+        """Estimate the sum of a function over all relations except self-relations.
 
         Parameters
         ----------
         f : Callable[[Relation], float]
-            The per-relation summand.
+            The function to sum.
+
+        Returns
+        -------
+        tuple[float, float]
+            An unbiased estimate of the sum and its standard error, which is ``nan``
+            for a single draw. Both are ``0.0`` for an empty sample.
         """
         if not self.relations:
             return 0.0, 0.0
@@ -1228,14 +1463,24 @@ class RelationSample:
         return mean, stderr
 
     def num_relations(self) -> tuple[float, float]:
-        """Return an estimate and standard error of the total relation
-        count, including the exact self-relation count."""
+        """Estimate the number of relations, including self-relations.
+
+        Returns
+        -------
+        tuple[float, float]
+            The estimate and its standard error.
+        """
         estimate, stderr = self.estimate(lambda _: 1.0)
         return estimate + self.num_self_relations, stderr
 
     def sum_phi(self) -> tuple[float, float]:
-        """Return an estimate and standard error of Σφ_r over all
-        relations, including the exact self-relation total."""
+        """Estimate Σφ_r over all relations, including self-relations.
+
+        Returns
+        -------
+        tuple[float, float]
+            The estimate and its standard error.
+        """
         estimate, stderr = self.estimate(lambda relation: float(relation.phi))
         return estimate + self.sum_phi_self_relations, stderr
 
@@ -1243,7 +1488,9 @@ class RelationSample:
 def _encode_distinction_bitmasks(
     distinctions: list,
 ) -> tuple[list[int], list[float]]:
-    """Encode each distinction's purview-union as an integer bitmask and density."""
+    """Return, for each distinction, the units it specifies as an integer bitmask and
+    its φ_d divided by their number.
+    """
     atom_bits: dict[Any, int] = {}
     masks: list[int] = []
     densities: list[float] = []
@@ -1267,7 +1514,11 @@ def _max_phi_from_bitmasks(
     *,
     seed_prefix: int | None = None,
 ) -> float:
-    """Return the maximum φ_r over self-relations and degree-2 pairs via bitmasks."""
+    """Return the largest φ_r of the self-relations and of the relations between two.
+
+    With ``seed_prefix``, only pairs that include one of that many first distinctions
+    are considered.
+    """
     # numerics: exact — seeds a running max; callers compare tolerantly.
     best = max((float(relation.phi) for relation in self_relations), default=0.0)
     n = len(masks)
@@ -1296,11 +1547,10 @@ def _strongest_from_bitmasks(
     min_phi: float | None = None,
     max_degree: int | None = None,
 ) -> Iterator[Relation]:
-    """Yield relations in descending φ_r order using incremental bitmask overlaps.
+    """Yield relations from the highest φ_r to the lowest.
 
-    When ``seed_prefix`` is set, ``ds[:seed_prefix]`` holds the seed
-    distinctions and the heap explores only combinations containing at least
-    one index ``< seed_prefix``, never touching non-incident relations.
+    When ``seed_prefix`` is set, ``ds[:seed_prefix]`` are the distinctions of a
+    Φ-fold and only relations that contain at least one of them are explored.
     """
     if k is not None and k <= 0:
         return
@@ -1359,41 +1609,52 @@ def _strongest_from_bitmasks(
 
 
 class AnalyticalRelations(Relations):
-    """A closed-form summary of the relations among a set of distinctions.
+    """The relations among a set of distinctions, summarized without listing them.
 
-    Every query (``sum_phi``, ``num_relations``, degree spectra, ...) is a
-    pure function of ``distinctions``, so two instances are equal exactly
-    when their ``distinctions`` are equal — regardless of whether either was
-    freshly computed, deserialized, or produced by a separate call. A
-    :class:`ConcreteRelations` built from the same distinctions is never
-    equal to one: the two are distinct representations, and comparing them
-    would require materializing one into the other's form.
+    This is the default form of ``ces.relations``. The number of relations, Σφ_r
+    and the other totals are computed from the distinctions, so they are available
+    even when there are far too many relations to list. The relations cannot be
+    iterated or indexed, and have no ``len()``. Use :meth:`num_relations` to count
+    them, :meth:`strongest` for those with the highest φ_r, or :meth:`materialize`
+    to list them. ``to_pandas()`` gives the number of relations and Σφ_r for each
+    degree.
+
+    Parameters
+    ----------
+    distinctions : Distinctions
+        The distinctions to relate.
+
+    Examples
+    --------
+    >>> from pyphi import examples
+    >>> relations = examples.grid3_system().ces().relations
+    >>> relations.num_relations()
+    39
+    >>> round(relations.sum_phi(), 3)
+    3.777
+    >>> [relation.labeled_mechanisms for relation in relations.strongest(3)]
+    [('a',), ('c',), ('b',)]
+    >>> len(relations.materialize(max_degree=2))
+    21
 
     Notes
     -----
-    Write U_d for the union of the cause and effect purviews of a
-    distinction d, as a set of atoms (units tagged with their specified
-    states), q_d for its density (φ_d divided by the size of U_d), and Z(n)
-    for the distinctions whose U_d contains the atom n. A set of two or
-    more distinctions is a relation exactly when some Z(n) contains it,
-    with φ_r equal to the number of such atoms times the smallest density
-    in the set, so Σφ_r over the relations of degree ≥ 2 is, per atom, a
-    sum of subset minima over the densities of Z(n) [1]_. Ranking those
-    densities as v₁ ≤ … ≤ v_m, the subsets whose minimum is at rank i
-    number ``2**(m − i) − 1``, which gives ::
+    Let U_d be the units that distinction d specifies in its cause or effect
+    purview, with their states, and let q_d be φ_d divided by the size of U_d. Two
+    or more distinctions are related exactly when some unit in some state belongs
+    to U_d for all of them, and φ_r is the number of such units times the smallest
+    q_d among them. Σφ_r over these relations is therefore a sum, over units n, of
+    the smallest q_d in every set of two or more of the distinctions that specify
+    n [1]_. If m_n distinctions specify n, with q_d values v₁ ≤ v₂ ≤ …, then v_i is
+    the smallest value in ``2**(m_n − i) − 1`` such sets, which gives ::
 
-        Σ_r φ_r = Σ_n Σ_{i < m_n} v_i · (2**(m_n − i) − 1) + Σ_d σ_d
+        Σφ_r = Σ_n Σ_{i < m_n} v_i · (2**(m_n − i) − 1) + Σ_d σ_d
 
-    where σ_d is the φ_r of the self-relation of d. Every term is
-    non-negative. The sums restricted to the relations that contain one of
-    a set of seed distinctions (:class:`AnalyticalFoldRelations`) or one
-    given distinction (:meth:`sum_phi_by_distinction`) have non-negative
-    closed-form coefficients of the same kind, derived in
-    :func:`pyphi.combinatorics.accumulate_minimum_among_subsets` and its
-    companions; no sum is obtained by subtracting one total from another.
-    All of them are accumulated exactly and rounded once
-    (:class:`pyphi.combinatorics.ScaledSum`), and a result beyond float64
-    range is returned as ``inf``.
+    where σ_d is φ_r of the self-relation of d. Sums are computed exactly and
+    rounded once.
+
+    Two instances are equal when their distinctions are equal. An instance is
+    never equal to a :class:`ConcreteRelations`, even for the same distinctions.
 
     References
     ----------
@@ -1437,17 +1698,20 @@ class AnalyticalRelations(Relations):
 
     @cached_property
     def self_relations(self):
+        """The self-relations, as a tuple of :class:`Relation` objects.
+
+        A distinction has one when its cause and effect specify some unit in the same
+        state.
+        """
         return tuple(_self_relations(self.distinctions))
 
     @cached_property
     def _atom_index(self):
-        """Map each atom (a state-tagged unit) to the distinctions whose
-        purview-union contains it.
+        """Map each unit in a specified state to the distinctions that specify it in
+        their cause or effect purview, ordered by mechanism.
 
-        This incidence, together with each distinction's φ density, generates
-        the entire relational structure (Albantakis et al. 2023, S3 Text);
-        every closed-form query below is computed from it. Groups are
-        deterministically ordered by mechanism.
+        The sums below are computed from this map and each distinction's φ_d per
+        purview unit (Albantakis et al. 2023, S3 Text).
         """
         index = {}
         for purview, group in self.distinctions.purview_inclusion(max_order=1):
@@ -1457,7 +1721,9 @@ class AnalyticalRelations(Relations):
 
     @staticmethod
     def _density(distinction) -> float:
-        """The distinction's φ per unique purview unit."""
+        """φ_d divided by the number of units in the union of the distinction's cause and
+        effect purviews.
+        """
         return float(distinction.phi) / len(distinction.purview_union)
 
     def _group_values(self, group, power: int = 1) -> tuple[list, list | None]:
@@ -1477,26 +1743,32 @@ class AnalyticalRelations(Relations):
         return (self.distinctions, None)
 
     def sample(self, n: int, *, seed: int) -> RelationSample:
-        """Draw ``n`` non-self relations, coverage-weighted, i.i.d.
+        """Draw a random sample of the relations among two or more distinctions.
 
-        Sampling walks the atom incidence: an atom is drawn with probability
-        proportional to the number of relations inside its distinction
-        group (``2**m − m − 1`` for a group of ``m``), then a subset of size
-        ≥ 2 of that group is drawn uniformly. The resulting relation is
-        drawn with probability proportional to its overlap size ``|O(S)|``,
-        which is known per sample, so the returned
-        :class:`RelationSample` yields unbiased estimates with standard
-        errors for any per-relation sum. No burn-in; exact normalization.
-        The atom is drawn in integer arithmetic (a uniform integer below the
-        total weight, located among the cumulative weights), so the draw is
-        exact for weights of any size.
+        Use the result to estimate, with standard errors, sums over the relations when
+        there are too many to list. The totals that this class has methods for are
+        exact and need no sampling.
 
         Parameters
         ----------
         n : int
-            The number of draws (with replacement). Must be a nonnegative integer.
+            The number of draws. The same relation can be drawn more than once.
         seed : int
-            Seed for the isolated random generator. Required.
+            The seed for the random number generator. The same seed gives the same
+            sample.
+
+        Raises
+        ------
+        ValueError
+            If ``n`` is negative or not an integer.
+
+        Notes
+        -----
+        A unit in a state is drawn with probability proportional to the number of
+        relations among the distinctions that specify it (``2**m − m − 1`` for m
+        distinctions), then one of those relations uniformly. A relation is therefore
+        drawn with probability proportional to the number of units in its purview,
+        which :class:`RelationSample` corrects for.
         """
         if isinstance(n, bool) or not isinstance(n, Integral) or n < 0:
             raise ValueError(f"n must be a nonnegative integer; got {n!r}")
@@ -1535,13 +1807,24 @@ class AnalyticalRelations(Relations):
         )
 
     def sum_phi_moment(self, k: int = 2) -> float:
-        """Return Σφ_r^k over all relations, in closed form.
+        """Return the sum of φ_r raised to a power, over all relations.
 
-        Since ``φ_r = |O(S)| · min q`` and ``|O(S)|^k`` counts the ordered
-        k-tuples of atoms covering ``S``, the k-th moment decomposes over
-        atom k-tuples, each contributing a sum-of-minimum of ``q^k`` over the
-        distinctions shared by the tuple. Cost is ``O(N^k)`` inner sums for
-        ``N`` atoms.
+        Self-relations are included.
+
+        Parameters
+        ----------
+        k : int, optional
+            The power. The default is the sum of squares.
+
+        Raises
+        ------
+        ValueError
+            If ``k`` is not a positive integer.
+
+        Notes
+        -----
+        The cost grows as the ``k``-th power of the number of units that the
+        distinctions specify, counting a unit once for each of its states.
         """
         return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(k))
 
@@ -1601,7 +1884,7 @@ class AnalyticalRelations(Relations):
         return total.result()
 
     def _relation_counts_by_degree(self) -> dict[int, int]:
-        """Return ``{degree: count}`` in one inclusion-exclusion pass."""
+        """Return ``{degree: count}``, by inclusion-exclusion over shared units."""
         counts: dict[int, int] = {}
         if self.self_relations:
             counts[1] = len(self.self_relations)
@@ -1621,8 +1904,14 @@ class AnalyticalRelations(Relations):
         return counts
 
     def num_relations_of_degree(self, degree: int) -> int:
-        """Return the number of relations with exactly ``degree`` relata,
-        by inclusion-exclusion over shared purview subsets."""
+        """Return the number of relations among exactly ``degree`` distinctions.
+
+        Parameters
+        ----------
+        degree : int
+            The number of distinctions in each relation. Degree 1 counts the
+            self-relations.
+        """
         if degree < 1:
             return 0
         if degree == 1:
@@ -1633,8 +1922,14 @@ class AnalyticalRelations(Relations):
         return count
 
     def sum_phi_of_degree(self, degree: int) -> float:
-        """Return Σφ_r over relations with exactly ``degree`` relata, as a
-        per-atom sorted dot product with binomial coefficients."""
+        """Return Σφ_r over the relations among exactly ``degree`` distinctions.
+
+        Parameters
+        ----------
+        degree : int
+            The number of distinctions in each relation. Degree 1 is the
+            self-relations.
+        """
         total = combinatorics.ScaledSum()
         if degree == 1:
             total.add([float(r.phi) for r in self.self_relations])
@@ -1647,7 +1942,15 @@ class AnalyticalRelations(Relations):
         return combinatorics.scaled_to_float(*total.result())
 
     def degree_spectrum(self) -> dict[int, tuple[int, float]]:
-        """Return ``{degree: (count, Σφ_r)}``, in closed form per degree."""
+        """Return the number of relations and their Σφ_r for each degree.
+
+        The degree of a relation is its number of distinctions.
+
+        Returns
+        -------
+        dict[int, tuple[int, float]]
+            ``{degree: (count, Σφ_r)}``. Degrees with no relations are left out.
+        """
         counts = self._relation_counts_by_degree()
         if not counts:
             return {}
@@ -1676,9 +1979,10 @@ class AnalyticalRelations(Relations):
         return spectrum
 
     def _to_pandas(self) -> pd.DataFrame:
-        """The degree spectrum as a table: one row per relation degree, with
-        the number of relations of that degree and their Σφ_r, in closed
-        form. The columns sum to :meth:`num_relations` and :meth:`sum_phi`."""
+        """Return a table with the number of relations and Σφ_r for each degree.
+
+        The columns add up to :meth:`num_relations` and :meth:`sum_phi`.
+        """
         rows = [
             {"degree": degree, "num_relations": count, "sum_phi": sum_phi}
             for degree, (count, sum_phi) in self.degree_spectrum().items()
@@ -1686,17 +1990,25 @@ class AnalyticalRelations(Relations):
         return records_to_frame(rows, columns=["degree", "num_relations", "sum_phi"])
 
     def sum_phi_by_distinction(self, distinctions=None) -> tuple[float, ...]:
-        """Return each distinction's incident Σφ_r in closed form.
+        """Return, for each distinction, Σφ_r over the relations that contain it.
 
-        A distinction's incident Σφ_r is the sum of φ_r over the relations
-        that contain it, including its self-relation. It is computed per
-        atom of the distinction's purview union as a sum of subset minima
-        over the subsets that contain the distinction
-        with non-negative coefficients, so a distinction whose relations
-        are few is not obscured by the size of the rest of the structure.
-        No relations are enumerated. The result is parallel to
-        ``distinctions``, which defaults to the structure's own; a
-        distinction that is not in the structure gets ``0.0``.
+        Its self-relation is included. A relation counts in full for each of its
+        distinctions, so the values add up to more than :meth:`sum_phi` when any
+        relation has more than one. For contributions that add up to Φ, use
+        :meth:`~pyphi.models.ces.CauseEffectStructure.distinction_importance`.
+
+        Parameters
+        ----------
+        distinctions : Iterable[Distinction], optional
+            The distinctions to report on. By default, all the distinctions of the
+            structure.
+
+        Returns
+        -------
+        tuple[float, ...]
+            One value for each of ``distinctions``, in the same order. Distinctions are
+            identified by their mechanisms. The value is ``0.0`` for a mechanism that has
+            no distinction in the structure.
         """
         if distinctions is None:
             distinctions = self.distinctions
@@ -1711,7 +2023,9 @@ class AnalyticalRelations(Relations):
         return self._distinction_totals(keys, apportioned=True)
 
     def _distinction_totals(self, keys, *, apportioned):
-        """Accumulate unrounded integer totals over all atoms and self-relations."""
+        """Return each requested distinction's Σφ_r before rounding, as an integer, and
+        the divisor that converts these integers to φ.
+        """
         totals = dict.fromkeys(keys, 0)
         own = self.distinctions._by_mechanism()
         requested = Counter()
@@ -1754,15 +2068,13 @@ class AnalyticalRelations(Relations):
         return totals, denominator or 1
 
     def max_phi(self) -> float:
-        """Return the maximum φ_r, scanning only pairs and self-relations.
+        """Return the largest φ_r of any relation, or ``0.0`` if there are none.
 
         Notes
         -----
-        The maximum over relations of degree ≥ 2 is always attained at
-        degree 2: for any relation ``S`` with minimum-density member ``d*``
-        and any other member ``d'``, the pair ``{d*, d'}`` has overlap
-        containing ``O(S)`` and the same minimum density, so its φ_r is at
-        least ``φ_r(S)``. The scan is ``O(D^2)``.
+        Adding a distinction to a relation of two or more never increases φ_r, so the
+        largest value belongs to a self-relation or to a relation between two
+        distinctions. Only those are examined.
         """
         ds = list(self.distinctions)
         masks, densities = _encode_distinction_bitmasks(ds)
@@ -1774,32 +2086,26 @@ class AnalyticalRelations(Relations):
         min_phi: float | None = None,
         max_degree: int | None = None,
     ) -> Iterator[Relation]:
-        """Yield relations in descending φ_r order, lazily.
+        """Yield relations from the highest φ_r to the lowest, without listing the rest.
 
-        Best-first search over the subset lattice: φ_r never increases when
-        a relatum is added (the overlap shrinks and the minimum density can
-        only fall), so seeding a max-heap with all valid pairs and the
-        self-relations, and expanding each popped combination by
-        larger-index distinctions only, yields relations in exact descending
-        order. The first ``K`` yields cost ``O(|D|²)`` seeding plus
-        ``O(K·|D|)`` heap pushes, independent of the total relation count.
-
-        Ties in φ_r yield in an unspecified but deterministic order. The
-        heap can grow to ``O(yielded · |D|)`` entries when the stream is
-        consumed deeply; full enumeration is better served by
-        :meth:`materialize`.
+        Relations with equal φ_r come in a fixed order that has no meaning.
 
         Parameters
         ----------
         k : int, optional
-            Yield at most this many relations. If None, yield all.
+            Stop after this many relations. If None, yield all of them.
         min_phi : float, optional
-            Stop once φ_r falls below this threshold (compared tolerantly
-            at the configured precision). Sound as an early exit because
-            the stream is globally descending.
+            Stop when φ_r falls below this value, at the configured precision.
         max_degree : int, optional
-            Do not yield or expand relations with more than this many
-            relata.
+            Leave out relations among more distinctions than this.
+
+        Notes
+        -----
+        Adding a distinction to a relation of two or more never increases φ_r, so the
+        search can start from the pairs and extend each one only when it is yielded.
+        For D distinctions, the first k relations take on the order of ``D² + k·D``
+        steps, however many relations there are. Memory grows with the number of
+        relations yielded, so use :meth:`materialize` to go through all of them.
         """
         ds = list(self.distinctions)
         masks, densities = _encode_distinction_bitmasks(ds)
@@ -1816,13 +2122,23 @@ class AnalyticalRelations(Relations):
     def materialize(
         self, max_degree: int | None = None, min_phi: float | None = None
     ) -> ConcreteRelations:
-        """Enumerate the relations as an explicit
-        :class:`ConcreteRelations`.
+        """Return the relations as a set of :class:`Relation` objects.
 
-        The output is exponential in the number of distinctions, so
-        ``max_degree`` and ``min_phi`` (tolerant ``≥``) bound it. Self-relations are
-        always included (they have degree 1 and
-        there are at most ``|D|`` of them).
+        Check :meth:`num_relations` first: there can be exponentially many relations.
+
+        Parameters
+        ----------
+        max_degree : int, optional
+            Leave out relations among more distinctions than this.
+        min_phi : float, optional
+            Leave out relations with φ_r below this value, at the configured
+            precision. This applies to self-relations too.
+
+        Notes
+        -----
+        ``max_degree`` limits the search, but ``min_phi`` does not: every relation is
+        built before its φ_r is compared. To get only the relations with a high φ_r,
+        use :meth:`strongest`, which stops at ``min_phi``.
         """
         return ConcreteRelations(
             relation
@@ -1831,11 +2147,16 @@ class AnalyticalRelations(Relations):
         )
 
     def binding_matrix(self) -> pd.DataFrame:
-        """Return the atom-pair binding matrix, in closed form.
+        """Return a table of how strongly relations bind each pair of units.
 
-        Each entry is one sum-of-minimum over the distinctions shared by the
-        atom pair — ``O(A²)`` sorted dot products over the upper triangle for
-        ``A`` atoms, mirrored by symmetry, never touching a relation.
+        See :meth:`Relations.binding_matrix` for the definition of the entries. They
+        are computed without listing the relations.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A symmetric table. Rows and columns are units with their specified states,
+            limited to those that two or more distinctions specify.
         """
         index = self._atom_index
         atoms = sorted(a for a in index if len(index[a]) >= 2)
@@ -1865,26 +2186,22 @@ class AnalyticalRelations(Relations):
         return pd.DataFrame(arr, index=pd.Index(atoms), columns=pd.Index(atoms))
 
     def phi_histogram(self) -> dict[float, int]:
-        """Return ``{φ_r: count}`` over all relations, in closed form.
+        """Return the number of relations at each value of φ_r.
 
-        φ_r takes at most ``A × D`` distinct values, for ``A`` purview atoms
-        and ``D`` distinctions (overlap size times minimum density). The
-        histogram is computed by sweeping the distinct densities from high
-        to low: at each one, relations among the distinctions at or above it
-        are counted by exact overlap size via Möbius inversion over the
-        intersection closure of their purview-unions, and differencing
-        consecutive sweeps counts the relations whose minimum density is
-        exactly that value. Each count is filed under the float
-        ``overlap size × density``, the value :attr:`Relation.phi` takes for
-        those relations, and only then are values equal up to precision
-        merged (see :meth:`Relations.phi_histogram`). The buckets are
-        therefore those of the enumerated relation set.
+        Returns
+        -------
+        dict[float, int]
+            ``{φ_r: count}``. Values that are equal at ``config.numerics.precision``
+            are counted together; the key is the smallest of them, rounded to that
+            precision. The counts add up to :meth:`num_relations`.
 
         Notes
         -----
-        The intersection closure is bounded by ``2 ** A`` for ``A`` purview
-        atoms but is small for structured systems; if it grows
-        pathologically, materialization or sampling are the fallbacks.
+        φ_r is a number of units times the φ_d per purview unit of one distinction. If D
+        distinctions specify n units, counting a unit once for each of its states, there
+        are therefore at most n·D different values. The relations at each value are
+        counted from the intersections of the distinctions' purviews, of which there can
+        be up to 2ⁿ. If this is too slow, use :meth:`sample`.
         """
         return _cluster_histogram(self._raw_phi_histogram())
 
@@ -1968,17 +2285,15 @@ class AnalyticalRelations(Relations):
         return count
 
     def num_faces(self) -> int:
-        """Return the total number of faces across all relations, in closed
-        form.
+        """Return the total number of faces over all relations.
 
-        A face is a set of two or more causes/effects (one per direction
-        choice per relatum) with nonempty state-tagged overlap, so the total
-        face count is the same subfamily count that
-        :meth:`num_relations` computes over distinctions, run instead over
-        the individual causes and effects — Möbius inversion over the
-        intersection closure of the per-side purviews. Faces of
-        self-relations (a distinction's cause paired with its own effect)
-        are included, matching enumeration.
+        The faces of self-relations are included. See :class:`RelationFace`.
+
+        Notes
+        -----
+        A face is a set of two or more causes and effects that specify some unit in
+        the same state, so faces are counted from the individual causes and effects as
+        relations are from the distinctions.
         """
         mice_purviews = [
             frozenset(side.purview_units)
@@ -1994,35 +2309,43 @@ class AnalyticalRelations(Relations):
 
 
 class AnalyticalFoldRelations(AnalyticalRelations):
-    """Closed-form sums over the relations incident to a set of seed
-    distinctions within a parent structure.
+    """The relations of a Φ-fold: those that contain at least one of its distinctions.
 
-    A relation is incident when it contains at least one seed. Every sum of
-    φ_r over the incident relations is evaluated directly, per atom, with
-    non-negative coefficients: with the densities of Z(n) ranked as
-    v₁ ≤ … ≤ v_m, ``a = m − i`` distinctions ranked above position ``i`` and
-    ``s`` of them seeds, the subsets with minimum ``v_i`` that contain a
-    seed number ``2**a − 1`` when ``i`` is a seed and
-    ``2**(a − s) · (2**s − 1)`` otherwise, so ::
+    This is the ``relations`` of the :class:`~pyphi.models.ces.PhiFold` that
+    ``ces.fold(distinctions)`` returns when the structure holds
+    :class:`AnalyticalRelations`. Every total covers only these relations.
+    :meth:`strongest` and :meth:`materialize` give individual relations;
+    :meth:`sample` and :meth:`save` are not available.
 
-        Σ_{r ∩ F ≠ ∅} φ_r = Σ_n Σ_i v_i · c_i + Σ_{d ∈ F} σ_d
+    Parameters
+    ----------
+    parent_distinctions : Distinctions
+        All the distinctions of the cause-effect structure.
+    seeds : Iterable[Distinction]
+        The distinctions of the Φ-fold.
 
-    with σ_d the φ_r of the self-relation of a seed d. An atom that no seed
-    touches contributes nothing, so the precision of a fold's sum does not
-    depend on how large the rest of the structure is. The integer-valued
-    queries (counts of relations and faces, histogram counts) are exact
-    differences between the parent structure and the structure without the
-    seeds. Enumeration (iteration, faces) is not supported -- use concrete
-    relations for that.
+    Notes
+    -----
+    Sums of φ_r are computed as in :class:`AnalyticalRelations`, counting for each
+    unit only the sets of distinctions that contain a seed. If a unit is specified
+    by distinctions with values v₁ ≤ v₂ ≤ … of φ_d per purview unit, and s of the
+    ``a`` distinctions after the i-th are seeds, then v_i is counted ``2**a − 1``
+    times when the i-th distinction is a seed and ``2**(a − s) · (2**s − 1)`` times
+    otherwise. Counts are the difference between the structure with and without the
+    seeds.
 
-    Equality additionally requires matching seed distinctions: a fold summary
-    with the same parent distinctions but a different seed set describes a
-    different (incident-only) relation set, so it is a distinct value, not
-    just a distinct view.
+    Two instances are equal when both their parent distinctions and their seeds
+    are equal.
     """
 
     def save(self, target, **kwargs):
-        """Fold summaries have no serialized form; save the parent structure."""
+        """Not available: save the cause-effect structure of the Φ-fold instead.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError(
             "AnalyticalFoldRelations is an incident-only summary over its "
             "parent structure and has no serialized form; save the parent "
@@ -2056,8 +2379,7 @@ class AnalyticalFoldRelations(AnalyticalRelations):
 
     @cached_property
     def self_relations(self):
-        """The self-relations of the seed distinctions: the only
-        self-relations that are incident."""
+        """The self-relations of the Φ-fold's distinctions."""
         seeds = self._seed_mechanisms or frozenset()
         return tuple(
             relation
@@ -2066,9 +2388,10 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         )
 
     def _facet_context(self) -> tuple[Iterable, frozenset | None]:
-        """Every incident relation lies inside an incident Z(n) with n in a
-        seed's purview union, so fold facets restrict the atoms to the
-        seeds' purview unions."""
+        """Return the parent distinctions and the units that the seeds specify.
+
+        Every relation that contains a seed has one of those units in its purview.
+        """
         atoms = frozenset().union(*(seed.purview_union for seed in self._seeds))
         return (self.distinctions, atoms)
 
@@ -2076,45 +2399,55 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         return self._full.num_relations() - self._complement.num_relations()
 
     def sum_phi_by_distinction(self, distinctions=None) -> tuple[float, ...]:
-        """Each distinction's Σφ_r over the *incident* relations, in closed
-        form.
+        """Return each distinction's Σφ_r over the Φ-fold's relations that contain it.
 
-        For a seed these are all the relations that contain it; for any
-        other distinction, the relations that contain it together with at
-        least one seed. Both are summed directly with non-negative
-        coefficients (see :meth:`AnalyticalRelations.sum_phi_by_distinction`).
-        The result is parallel to ``distinctions``, which defaults to the
-        structure's own.
+        For a distinction of the Φ-fold, those are all of its relations. For any other
+        distinction, they are the relations that it shares with the Φ-fold.
+
+        Parameters
+        ----------
+        distinctions : Iterable[Distinction], optional
+            The distinctions to report on. By default, all the distinctions of the
+            structure that the Φ-fold comes from.
+
+        Returns
+        -------
+        tuple[float, ...]
+            One value for each of ``distinctions``, in the same order.
         """
         return super().sum_phi_by_distinction(distinctions)
 
     def share_weighted_sum_phi(self):
-        """Σ over incident relations of ``φ_r · |r ∩ F| / |r|``, where ``F``
-        is the seed set.
+        """Return the Φ-fold's share of Σφ_r.
 
-        Computed without enumeration, per atom, as a sum of subset minima
-        weighted by the fraction of each subset that is a seed. Each seed
-        receives the same share it would get in the full structure. The
-        self-relation of a seed enters at its full φ_r.
+        The φ_r of each relation is divided equally among its distinctions, and this is
+        the sum of the shares of the Φ-fold's distinctions. Together with their φ_d, it
+        is the Φ-fold's contribution to Φ
+        (:attr:`~pyphi.models.ces.PhiFold.big_phi_contribution`).
         """
         if self._share_weighted_cached is None:
             self._share_weighted_cached = self._sum_shares(self._seed_mechanisms)
         return self._share_weighted_cached
 
     def _difference(self, query, *args, **kwargs):
-        """Evaluate an integer-valued additive query as full − complement.
+        """Return a count over the Φ-fold's relations as the parent structure's count
+        minus the count without the seeds.
 
-        A relation either contains a seed or it does not, so a count over
-        the incident relations is the parent's count minus the count over
-        the structure without the seeds. The difference is exact because
-        both counts are integers; sums of φ_r are not computed this way.
+        This is exact because counts are integers. Sums of φ_r are not computed this
+        way.
         """
         return getattr(self._full, query)(*args, **kwargs) - getattr(
             self._complement, query
         )(*args, **kwargs)
 
     def sum_phi_moment(self, k: int = 2) -> float:
-        """Return Σφ_r^k over the incident relations."""
+        """Return the sum of φ_r raised to a power, over the Φ-fold's relations.
+
+        Parameters
+        ----------
+        k : int, optional
+            The power, a positive integer. The default is the sum of squares.
+        """
         return super().sum_phi_moment(k)
 
     def _relation_counts_by_degree(self) -> dict[int, int]:
@@ -2127,28 +2460,38 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         }
 
     def num_relations_of_degree(self, degree: int) -> int:
-        """Return the number of incident relations with exactly ``degree``
-        relata."""
+        """Return the number of the Φ-fold's relations among ``degree`` distinctions.
+
+        Parameters
+        ----------
+        degree : int
+            The number of distinctions in each relation, whether or not they are in
+            the Φ-fold.
+        """
         return self._difference("num_relations_of_degree", degree)
 
     def sum_phi_of_degree(self, degree: int) -> float:
-        """Return Σφ_r over incident relations with exactly ``degree``
-        relata."""
+        """Return Σφ_r over the Φ-fold's relations among ``degree`` distinctions.
+
+        Parameters
+        ----------
+        degree : int
+            The number of distinctions in each relation, whether or not they are in
+            the Φ-fold.
+        """
         return super().sum_phi_of_degree(degree)
 
     def num_faces(self) -> int:
-        """Return the total face count over the incident relations."""
+        """Return the total number of faces over the Φ-fold's relations."""
         return self._difference("num_faces")
 
     def phi_histogram(self) -> dict[float, int]:
-        """Return ``{φ_r: count}`` over the incident relations.
+        """Return the number of the Φ-fold's relations at each value of φ_r.
 
-        The counts are the parent's minus those of the structure without
-        the seeds, taken on the exact float values of φ_r: a relation that
-        contains no seed has the same overlap and the same minimum density
-        in both structures, hence the same float φ_r, so the difference is
-        exact. Values equal up to precision are merged afterwards (see
-        :meth:`Relations.phi_histogram`).
+        Returns
+        -------
+        dict[float, int]
+            ``{φ_r: count}``, as in :meth:`Relations.phi_histogram`.
         """
         return _cluster_histogram(self._raw_phi_histogram())
 
@@ -2158,31 +2501,27 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         return histogram
 
     def binding_matrix(self) -> pd.DataFrame:
-        """Return the atom-pair binding matrix of the incident relations.
+        """Return a table of how strongly the Φ-fold's relations bind each pair of units.
 
-        Indexed like the parent's matrix; rows and columns for atoms bound
-        only by relations that contain no seed are zero.
+        See :meth:`Relations.binding_matrix` for the definition of the entries.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A table with the same rows and columns as that of the whole structure.
+            An entry is zero when no relation of the Φ-fold contains its units.
         """
         return super().binding_matrix()
 
     def _seed_ordered_distinctions(self) -> tuple[list, int]:
-        """Return ``(ordered_distinctions, num_seeds)`` with seeds placed first."""
+        """Return the distinctions with the seeds first, and the number of seeds."""
         seed_set = set(self._seeds)
         seeds = [d for d in self.distinctions if d in seed_set]
         non_seeds = [d for d in self.distinctions if d not in seed_set]
         return [*seeds, *non_seeds], len(seeds)
 
     def max_phi(self) -> float:
-        """Return the maximum φ_r over the incident relations.
-
-        Notes
-        -----
-        The incident maximum is attained at an incident pair or a seed's
-        self-relation: for any incident relation ``S``, its
-        minimum-density member ``d*`` paired with any seed in ``S`` is an
-        incident pair with overlap containing ``O(S)`` and the same minimum
-        density.
-        """
+        """Return the largest φ_r of the Φ-fold's relations, or ``0.0`` if none."""
         ds, n_seeds = self._seed_ordered_distinctions()
         masks, densities = _encode_distinction_bitmasks(ds)
         return _max_phi_from_bitmasks(
@@ -2195,11 +2534,18 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         min_phi: float | None = None,
         max_degree: int | None = None,
     ) -> Iterator[Relation]:
-        """Yield the incident relations in descending φ_r order.
+        """Yield the Φ-fold's relations from the highest φ_r to the lowest.
 
-        Orders seed distinctions first so the best-first heap explores only
-        incident pairs and their extensions, never popping or discarding
-        non-incident parent relations.
+        Relations with equal φ_r come in a fixed order that has no meaning.
+
+        Parameters
+        ----------
+        k : int, optional
+            Stop after this many relations. If None, yield all of them.
+        min_phi : float, optional
+            Stop when φ_r falls below this value, at the configured precision.
+        max_degree : int, optional
+            Leave out relations among more distinctions than this.
         """
         ds, n_seeds = self._seed_ordered_distinctions()
         masks, densities = _encode_distinction_bitmasks(ds)
@@ -2217,8 +2563,16 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     def materialize(
         self, max_degree: int | None = None, min_phi: float | None = None
     ) -> ConcreteRelations:
-        """Return the incident relations as an explicit
-        :class:`ConcreteRelations`, enumerating only incident combinations."""
+        """Return the Φ-fold's relations as a set of :class:`Relation` objects.
+
+        Parameters
+        ----------
+        max_degree : int, optional
+            Leave out relations among more distinctions than this.
+        min_phi : float, optional
+            Leave out relations with φ_r below this value, at the configured
+            precision.
+        """
         if max_degree is not None and max_degree < 1:
             return ConcreteRelations()
         ds, n_seeds = self._seed_ordered_distinctions()
@@ -2236,8 +2590,16 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         return ConcreteRelations(incident)
 
     def sample(self, n: int, *, seed: int) -> RelationSample:
-        """Not supported on folds: sample the parent structure and restrict
-        the summand to incident relations instead."""
+        """Not available for a Φ-fold.
+
+        Sample the relations of the whole structure instead, and estimate the sum of a
+        function that is zero for relations without a distinction of the Φ-fold.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError(
             "sampling a fold is not supported; sample the parent "
             "AnalyticalRelations and restrict the estimated summand to "
@@ -2250,15 +2612,41 @@ def relations(
     relation_computation: str | None = None,
     **kwargs: Any,
 ) -> Relations:
-    """Return causal relations among a set of distinctions.
+    """Return the relations among a set of distinctions.
 
-    Requires :class:`~pyphi.models.distinctions.ResolvedDistinctions`:
-    relations between distinctions whose tied specified states haven't
-    been disambiguated by a SIA system_state can include phantom faces
-    that wouldn't exist after resolution. Pass the result of
-    :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence`
-    or use :func:`pyphi.formalism.iit4.ces` to obtain a
-    consistent structure.
+    ``system.ces()`` computes the relations of a system. Use this function to
+    relate a set of distinctions that you have computed or selected yourself.
+
+    Parameters
+    ----------
+    distinctions : ResolvedDistinctions
+        The distinctions to relate, each with a single cause and effect. Those of
+        a cause-effect structure can be used directly. ``system.distinctions()``
+        keeps tied causes and effects, so call
+        :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` on its
+        result first; otherwise the relations can include some that the
+        cause-effect structure does not have.
+    relation_computation : str, optional
+        ``"ANALYTICAL"`` for totals without a list of relations, ``"CONCRETE"``
+        for a set of relations, or a name registered in
+        :data:`relation_computations`. Defaults to
+        ``config.formalism.iit.relation_computation``.
+    **kwargs
+        Options for the computation. ``"CONCRETE"`` takes those of
+        :func:`all_relations`, such as ``max_degree``. ``"ANALYTICAL"`` takes
+        none.
+
+    Returns
+    -------
+    Relations
+        An :class:`AnalyticalRelations` or a :class:`ConcreteRelations`.
+
+    Raises
+    ------
+    KeyError
+        If ``relation_computation`` is not registered.
+    TypeError
+        If options are given for ``"ANALYTICAL"``.
     """
     return relation_computations[
         fallback(relation_computation, config.formalism.iit.relation_computation)
@@ -2266,32 +2654,52 @@ def relations(
 
 
 class RelationComputationsRegistry(Registry):
-    """Storage for functions for computing relations.
+    """The available ways of computing relations, by name.
 
-    A computation accepts resolved distinctions and any keyword
-    arguments forwarded by :func:`relations`. Use a local registry to
-    try a computation before registering it on ``relation_computations``.
+    :data:`relation_computations` holds the names that
+    ``config.formalism.iit.relation_computation`` accepts: ``"ANALYTICAL"`` for
+    :class:`AnalyticalRelations` and ``"CONCRETE"`` for
+    :class:`ConcreteRelations`. To add one, register a function that takes the
+    distinctions and returns a :class:`Relations`, then set
+    ``pyphi.config.relation_computation`` to its name.
 
     Examples
     --------
+    A separate registry is used here so that the example does not add to the
+    available names:
+
     >>> registry = RelationComputationsRegistry()
-    >>> @registry.register('NONE')
-    ... def no_relations(distinctions, **kwargs):
-    ...     return ConcreteRelations([])
-    >>> registry['NONE'](ResolvedDistinctions()).num_relations()
-    0
+    >>> @registry.register("PAIRS")
+    ... def relations_between_pairs(distinctions, **kwargs):
+    ...     return ConcreteRelations(all_relations(distinctions, max_degree=2))
+    >>> from pyphi import examples
+    >>> ces = examples.grid3_system().ces()
+    >>> registry["PAIRS"](ces.distinctions).num_relations()
+    21
     """
 
     desc = "methods for computing relations"
 
 
 relation_computations = RelationComputationsRegistry()
+"""The ways to compute relations, by name."""
 
 
 @relation_computations.register("CONCRETE")
 def concrete_relations(
     distinctions: Iterable[Distinction], **kwargs: Any
 ) -> ConcreteRelations:
+    """List the relations among a set of distinctions.
+
+    This is the computation named ``"CONCRETE"``; see :func:`relations`.
+
+    Parameters
+    ----------
+    distinctions : Iterable[Distinction]
+        The distinctions to relate.
+    **kwargs
+        Options for :func:`all_relations`, such as ``max_degree``.
+    """
     from pyphi import _work
 
     if budget := _work.current():
@@ -2307,6 +2715,20 @@ def concrete_relations(
 def analytical_relations(
     distinctions: Iterable[Distinction], **kwargs: Any
 ) -> AnalyticalRelations:
+    """Summarize the relations among a set of distinctions without listing them.
+
+    This is the computation named ``"ANALYTICAL"``; see :func:`relations`.
+
+    Parameters
+    ----------
+    distinctions : Iterable[Distinction]
+        The distinctions to relate.
+
+    Raises
+    ------
+    TypeError
+        If any keyword argument is given.
+    """
     if kwargs:
         raise TypeError(
             f"analytical relation computation does not support keyword "
@@ -2320,4 +2742,14 @@ def analytical_relations(
 
 # Functional alias
 def relation(distinctions: Iterable[Distinction]) -> Relation:
+    """Return the relation among all of the given distinctions.
+
+    The same as calling :class:`Relation`. If the distinctions are not related, its
+    φ_r is 0.
+
+    Parameters
+    ----------
+    distinctions : Iterable[Distinction]
+        The distinctions to relate.
+    """
     return Relation(distinctions)

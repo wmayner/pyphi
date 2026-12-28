@@ -1,35 +1,42 @@
 # pyright: strict
-"""Heuristic upper-bound MIP searches for IIT 4.0.
+"""Heuristic search for partitions with low φ, for large systems and mechanisms.
 
-Selected when ``config.formalism.iit.mip_search == "UPPER_BOUND"``. Both
-searches evaluate a structured subset of partitions directly from the exact
-per-unit factor tables of :mod:`pyphi.formalism.iit4._kernels`, then pass the
-winning partition through the exact reference evaluator so every returned φ is
-the true value of a genuine valid partition of the configured scheme:
+These searches are used when ``config.formalism.iit.mip_search`` is
+``"UPPER_BOUND"``. They evaluate a selection of partitions instead of proving
+which one is the minimum. Each φ they report is exact for a valid partition of
+the configured scheme. For a fixed specified state, its normalized φ is
+therefore an upper bound on that of the minimum partition. φ itself need not be
+an upper bound, because the minimum partition is the one with the least
+normalized φ. For a system, normalized φ here is the value before the
+intrinsic-information requirement, which can change the order of the values.
 
-- **System MIP** (:func:`find_system_mip`): builds an ``O(n²)`` single-edge
-  sensitivity graph from per-unit ``O(2^{m_j})`` factor tables (no ``2ⁿ``
-  cut tables), seeds from single-unit cuts, Fiedler spectral sweeps, weak-edge
-  percolation components, all-singletons, and deterministic random starts, and
-  refines via greedy coordinate descent (direction flips, unit relocations,
-  splits, and block merges). On binary cycles it also tries three consecutive
-  blocks. Removes the 20-unit / ``O(3ⁿ)`` exact SIA DP
-  bottleneck (end-to-end ``sia()`` is then bounded only by exact system-state
-  specification; direct :func:`find_system_mip` scales to 30+ sparse units).
-- **Mechanism MIP** (:func:`search_mechanism_mip`): runs vectorized 2-block
-  Dinkelbach fractional programming (all source bipartitions up to 14
-  source units, sensitivity-seeded above), then checks all singletons and
-  refines the best candidates by greedy moves. Causes also admit cutting
-  all inputs of a single receiver while keeping the other receivers intact.
-  Lifts the 10-unit exact separable-MIP cap up to :data:`MAX_MECHANISM_UNITS`
-  units per side.
+*Systems* (:func:`find_system_mip`). A partition is evaluated from a table for
+each unit over the sets of its own inputs, so sparsely connected systems can be
+large. The search starts from the cuts of single units, from divisions
+suggested by how strongly each connection affects the probabilities, from the
+partition into single units and from three random partitions with a fixed seed.
+It improves the best of them by one change at a time: changing the direction of
+a part, moving or separating a unit, or merging two parts. For binary units
+arranged in a cycle it also tries three consecutive blocks.
 
-For a fixed specified state, the system partition score bounds the
-minimum normalized score before the intrinsic-information requirement
-from above. The requirement can change the ordering of normalized values.
+*Systems with more than* :data:`DENSE_STATE_LIMIT` *states*
+(:func:`factored_sia`). The specified states are found by variable elimination
+over the units' own tables, without an array over all states, and the search for
+a partition is the same. Whatever ``mip_search`` is,
+:func:`pyphi.formalism.iit4.system_intrinsic_specification` finds the specified
+states of a large system in this way too, and accepts them only if they are
+proved to be the unique maxima.
 
-Because the searches are not exhaustive, ``partition_margin`` is left unset
-(``None``) and tie families are omitted.
+*Mechanisms* (:func:`search_mechanism_mip`). The search first finds the best
+partition that divides the units at the earlier end of the connections into two
+blocks. It considers every division of up to 14 units, and a selection above. It
+then tries single units as blocks, and improves the best candidates by one
+change at a time. For causes it also tries severing all the inputs of one
+mechanism unit. Mechanism and purview have at most :data:`MAX_MECHANISM_UNITS`
+units each.
+
+Because the searches are not exhaustive, ``partition_margin`` is ``None`` and
+tied partitions are not reported.
 """
 
 from __future__ import annotations
@@ -83,8 +90,7 @@ MAX_MECHANISM_UNITS = 16
 """Largest mechanism or purview size searched by :func:`search_mechanism_mip`."""
 
 _EXACT_TWO_BLOCK_MAX_SOURCES = 14
-"""Above this source count, 2-block rows are seeded from sensitivity rather than
-enumerating all ``2**(S-1) - 1`` source bipartitions."""
+"""Largest number of sources for which every division into two blocks is tried."""
 
 _CutKey = tuple[float, float, float]
 
@@ -95,14 +101,14 @@ _CutKey = tuple[float, float, float]
 
 
 def _cut_key(signed_norm: float, signed_phi: float) -> _CutKey:
-    """Ranking key matching IIT 4.0's default normalized-φ selection rule."""
+    """Return the key that ranks partitions: least normalized φ, then largest φ."""
     clamped_norm = float(utils.positive_part(signed_norm))
     clamped_phi = float(utils.positive_part(signed_phi))
     return (clamped_norm, signed_norm, -clamped_phi)
 
 
 def _strictly_better(cand: _CutKey, incumbent: _CutKey, tol: float) -> bool:
-    """Whether ``cand`` strictly improves on ``incumbent`` beyond ``tol``."""
+    """Whether ``cand`` ranks before ``incumbent`` by more than ``tol``."""
     if cand[0] < incumbent[0] - tol:
         return True
     if abs(cand[0] - incumbent[0]) <= tol:
@@ -124,7 +130,7 @@ def system_applicable(
     system_measure: Any,
     directions: Sequence[Direction],
 ) -> bool:
-    """Whether :func:`find_system_mip` applies to this system search."""
+    """Whether :func:`find_system_mip` can be used for this system and these options."""
     if not (_kernels.enabled() and _kernels.supports(system)):
         return False
     if partition_scheme != "DIRECTED_SET_PARTITION":
@@ -140,13 +146,11 @@ def system_applicable(
 
 
 def config_uses_upper_bound(n_units: int) -> bool:
-    """Whether the active configuration routes an ``n_units`` plain system
-    to the IIT 4.0 upper-bound system MIP solver rather than exact DP or
-    partition enumeration.
+    """Whether a system of ``n_units`` units is searched heuristically.
 
-    Used by :mod:`pyphi.cost` and the MCP workload guard without needing to
-    construct a :class:`~pyphi.system.System`. Shares its eligibility checks
-    with :func:`system_applicable`.
+    The answer depends on the active configuration alone, with the same conditions
+    as :func:`system_applicable`. :mod:`pyphi.cost` uses it to estimate the work
+    without constructing a :class:`~pyphi.system.System`.
     """
     from pyphi.measures.distribution import composite_measures
     from pyphi.measures.distribution import state_aware_measures
@@ -172,14 +176,23 @@ def estimate_factored_spec_entries(
     substrate: Any,
     indices: Sequence[int],
 ) -> int | None:
-    """Estimate elimination table entries for factored ``s*`` on ``indices``.
+    """Count the table entries needed to find a large system's specified states.
 
-    Use the same planner as :func:`factored_system_intrinsic_specification`
-    on the parent scopes restricted to ``indices``, without allocating
-    factor arrays. This includes the lookahead and small subset search
-    when needed. Return the total table entries, or
-    ``None`` if no order is found within the per-table limit or the
-    configuration does not support factored specification.
+    The order of elimination is planned as in
+    :func:`factored_system_intrinsic_specification`, but no table is allocated.
+
+    Parameters
+    ----------
+    substrate : pyphi.substrate.Substrate
+        The substrate.
+    indices : Sequence[int]
+        The units of the system.
+
+    Returns
+    -------
+    int or None
+        ``None`` if every order found needs a table above the size limit, or if the
+        configuration does not support this method.
     """
     from pyphi.measures.distribution import composite_measures
     from pyphi.measures.distribution import state_aware_measures
@@ -208,14 +221,20 @@ _LN2 = math.log(2.0)
 _SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 
 DENSE_STATE_LIMIT = 2**24
-"""State-space size above which system analysis switches from dense ``∏ k_u``
-repertoires to factored factor-graph elimination."""
+"""Number of system states above which no array over all states is stored.
+
+The specified states are then found by variable elimination over the units' own
+tables.
+"""
 
 _DENSE_CAUSE_CACHE_LIMIT = DENSE_STATE_LIMIT
 
 _MAX_EFFECT_ASTAR_POPS = 64
-"""Maximum exact variable-elimination evaluations in best-first effect ``s*``
-search before falling back to local coordinate-ascent polish."""
+"""Largest number of effect states evaluated in order of decreasing probability.
+
+If they do not settle which effect state is specified, the best of them is
+improved by changing one unit at a time.
+"""
 
 
 type _Likelihood = NDArray[np.float64] | tuple[NDArray[np.float64], NDArray[np.int64]]
@@ -248,11 +267,11 @@ _ELIMINATION_LIMIT = (
 def _cause_log_likelihood(
     factors: Sequence[tuple[_Likelihood, tuple[Any, ...]]], at: dict[Any, int]
 ) -> float:
-    """Read the forward likelihood directly at a selected cause state.
+    """Return the log probability of the current state given a selected cause state.
 
     Adding the log posterior to the log normalizer can turn a certain
-    outcome into a probability above or below one. Read the same cells
-    used for elimination, including any separately stored exponents.
+    outcome into a probability above or below one. The cells used for elimination
+    are read instead, including any separately stored exponents.
     """
     terms: list[float] = []
     for cells, axes in factors:
@@ -274,7 +293,7 @@ def _cause_log_posterior_at(
     tables: _kernels.FactorTables,
     state: tuple[int, ...],
 ) -> tuple[float, float] | None:
-    """Return the log posterior and log likelihood of a prescribed cause."""
+    """Return the log posterior and log likelihood of a given cause state."""
     factors, sizes = _cause_factors(units, tables)
     at = dict(zip(sizes, state, strict=True))
     log_prob = _cause_log_likelihood(factors, at)
@@ -291,7 +310,7 @@ def _cause_selectivity_factored(
     tables: _kernels.FactorTables,
     state: tuple[int, ...],
 ) -> float | None:
-    """Compute the posterior at a prescribed cause state by elimination."""
+    """Compute the posterior probability of a given cause state by elimination."""
     result = _cause_log_posterior_at(units, tables, state)
     return None if result is None else math.exp(result[0])
 
@@ -337,7 +356,7 @@ class _SparseDirection(NamedTuple):
 
 
 class _PartitionEvalState:
-    """Incremental state of a directed set partition for ``O(deg)`` move scoring."""
+    """A directed set partition with running sums, to evaluate small changes to it."""
 
     __slots__ = (
         "block_count",
@@ -407,7 +426,11 @@ class _PartitionEvalState:
 
 
 class _SparseSystemEvaluator:
-    """Exact per-cut evaluator over per-unit ``O(2^{m_j})`` factor tables."""
+    """Evaluates φ over system partitions from a table for each unit.
+
+    The table of a unit with m inputs has 2ᵐ entries, one per set of severed
+    inputs.
+    """
 
     def __init__(
         self,
@@ -542,7 +565,7 @@ class _SparseSystemEvaluator:
         return total
 
     def cap_from_moments(self, c_eff: int, e_weight: float, s_diag: float) -> float:
-        """Exact closed-form capacity from block moments in ``O(1)``."""
+        """Return the capacity, the maximum possible φ, from sums over the parts."""
         return c_eff * e_weight + (self.n - c_eff) * self.total_bits - s_diag
 
     def eval_direction_cut(
@@ -561,7 +584,10 @@ class _SparseSystemEvaluator:
         new_cap: float,
         updates: Sequence[tuple[int, int]],
     ) -> tuple[float, float]:
-        """Score a neighbor in O(|updates|) by updating only affected units."""
+        """Evaluate a changed partition by updating only the units it affects.
+
+        Returns normalized φ and φ, before the positive-part operator.
+        """
         if new_cap <= 0.0:
             return (math.inf, math.inf)
         best_signed = math.inf
@@ -577,7 +603,10 @@ class _SparseSystemEvaluator:
         return (best_signed / new_cap, best_signed)
 
     def eval_severed(self, severed: Sequence[int]) -> tuple[float, float]:
-        """Return (signed normalized φ, signed φ) for a severed mask row."""
+        """Return normalized φ and φ for the severed inputs of each unit.
+
+        Both are values before the positive-part operator.
+        """
         cap = self._capacity(severed)
         if cap <= 0.0:
             return (math.inf, math.inf)
@@ -585,7 +614,7 @@ class _SparseSystemEvaluator:
         return (best / cap, best)
 
     def uniform_cycle(self, successor: Sequence[int]) -> bool:
-        """Check the actual parents and all single-input losses in each direction."""
+        """Whether each unit's only input is its predecessor, with equal losses."""
         return all(
             data.inputs[dst] == (src,)
             and np.array_equal(data.losses[dst], data.losses[0])
@@ -594,7 +623,7 @@ class _SparseSystemEvaluator:
         )
 
     def sensitivity_matrix(self) -> NDArray[np.float64]:
-        """Return absolute single-edge changes in log probability."""
+        """Return how much severing each single connection changes log probability."""
         w = np.zeros((self.n, self.n), dtype=np.float64)
         for data in self.directions.values():
             for dst, inputs in enumerate(data.inputs):
@@ -604,7 +633,7 @@ class _SparseSystemEvaluator:
 
 
 def _blocks_to_severed(blocks: Sequence[int], dirs: Sequence[int], n: int) -> list[int]:
-    """Compute per-unit severed-input bitmasks for a directed set partition."""
+    """Return the severed inputs of each unit under a directed set partition."""
     full = (1 << n) - 1
     e_union = 0
     for b, d in zip(blocks, dirs, strict=True):
@@ -627,7 +656,7 @@ def _build_system_partition(
     blocks: Sequence[int] | None,
     dirs: Sequence[int] | None,
 ) -> EdgeCut:
-    """Build the ``DirectedSetPartition`` (or ``TotalCut``) for a winner."""
+    """Build the partition object from its parts, or the total cut if there are none."""
     if blocks is None or dirs is None:
         return TotalCut(units, unit_labels=unit_labels)
     n = len(units)
@@ -709,7 +738,14 @@ def _cycle_trials(
 def _system_seeds(
     n: int, full: int, w_sym: NDArray[np.float64]
 ) -> list[tuple[list[int], list[int]]]:
-    """Generate deterministic structured seeds from the sensitivity graph."""
+    """List the partitions from which the search starts.
+
+    These are the cuts of single units; the divisions along the ordering of units
+    given by the second eigenvector of the graph Laplacian of the connection
+    strengths (a Fiedler sweep); the groups that remain connected when weak
+    connections are removed; the partition into single units; and three random
+    partitions with a fixed seed.
+    """
     seeds: list[tuple[list[int], list[int]]] = []
     # 1. All 3n single-unit directed cuts
     for u in range(n):
@@ -821,7 +857,7 @@ def _best_flip_move(
     best_key: _CutKey,
     tol: float,
 ) -> _Move | None:
-    """Best single-block direction flip scored via ``O(|affected|)`` delta."""
+    """Find the best change of the direction of one part."""
     cur_b = state.blocks
     cur_d = state.dirs
     full = ev.full_mask
@@ -886,7 +922,7 @@ def _best_relocate_or_split_move(
     best_key: _CutKey,
     tol: float,
 ) -> _Move | None:
-    """Best single-unit relocation or split scored in ``O(deg(u))`` per move."""
+    """Find the best move of one unit to another part or to a part of its own."""
     cur_b = state.blocks
     cur_d = state.dirs
     n = ev.n
@@ -1013,7 +1049,7 @@ def _best_merge_move(
     best_key: _CutKey,
     tol: float,
 ) -> _Move | None:
-    """Best pairwise block merge scored via incremental delta."""
+    """Find the best merger of two parts."""
     cur_b = state.blocks
     cur_d = state.dirs
     k = len(cur_b)
@@ -1116,7 +1152,7 @@ def _refine_system_partition(
     tol: float,
     shortcircuit: bool,
 ) -> tuple[_CutKey, list[int], list[int]]:
-    """Greedy coordinate descent from one directed-set-partition seed."""
+    """Improve a partition by the best single change, up to 25 times."""
     cur_b = list(start_b)
     cur_d = list(start_d)
     cur_key = start_key
@@ -1144,7 +1180,10 @@ def _find_system_mip_with_evaluator(
     system: Any,
     ev: _SparseSystemEvaluator,
 ) -> tuple[EdgeCut, list[int]]:
-    """Run sensitivity-guided seeding + local search over ``ev``."""
+    """Search for a partition with low normalized φ, given an evaluator.
+
+    Also returns the severed inputs of each unit.
+    """
     n = ev.n
     full = ev.full_mask
     tol = 10.0 ** -int(config.numerics.precision)
@@ -1233,7 +1272,7 @@ def find_system_mip(
     system: Any,
     specified_states: dict[Direction, tuple[int, ...]],
 ) -> EdgeCut:
-    """Return a heuristic upper-bound MIP over ``DIRECTED_SET_PARTITION``.
+    """Find a partition of a system with low normalized φ for given specified states.
 
     Parameters
     ----------
@@ -1245,8 +1284,7 @@ def find_system_mip(
     Returns
     -------
     DirectedSetPartition or TotalCut
-        The best disconnecting partition found by sensitivity-guided seeding
-        and greedy coordinate descent.
+        The best partition found. It need not be the minimum.
     """
     ev = _SparseSystemEvaluator(system, specified_states)
     part, _ = _find_system_mip_with_evaluator(system, ev)
@@ -1263,11 +1301,10 @@ def _iter_top_product_states(
     *,
     max_yield: int,
 ) -> Iterator[tuple[float, tuple[int, ...]]]:
-    """Yield states of an independent product in exact non-increasing log-prob order.
+    """Yield the states of independent units in order of decreasing probability.
 
-    Uses a 3-child Lawler spanning tree over units sorted ascending by their
-    top-2 log-probability gap so each pop pushes at most 3 children with zero
-    duplicate visits, even at ``n = 100+``.
+    Each state has at most three successors in a tree that reaches every state once
+    (Lawler's method), so the cost per state stays small for many units.
     """
     n = len(log_qs)
     orders: list[list[int]] = []
@@ -1354,7 +1391,12 @@ def _exact_cause_specification_factored(
     tables: _kernels.FactorTables,
     unit_labels: Any,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
-    """Find the two largest cause posteriors before restoring the absolute scale."""
+    """Find the specified cause state by variable elimination.
+
+    Intrinsic information increases with the posterior probability wherever it is
+    nonnegative, so the state with the largest posterior is specified, and the
+    second-largest posterior gives the margin.
+    """
     factors, sizes = _cause_factors(units, tables)
     result = ra.contract_log_posteriors(factors, sizes)
     if result is None:
@@ -1417,7 +1459,7 @@ def _eval_effect_unconstrained_log(
     log_omega: float,
     candidate: Sequence[int],
 ) -> float | None:
-    """Return exact ``ln p_e(candidate)`` via log-sum-exp elimination."""
+    """Return the log unconstrained probability of an effect state by elimination."""
     with np.errstate(divide="ignore"):
         log_factors: list[tuple[Any, tuple[Any, ...]]] = [
             (
@@ -1439,7 +1481,13 @@ def _effect_specification_factored(
     *,
     max_pops: int = _MAX_EFFECT_ASTAR_POPS,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
-    """Compute effect ``s*`` via best-first A* with the exact optimality bound."""
+    """Find the specified effect state by evaluating states in order of probability.
+
+    The intrinsic information of a state is at most its probability times log₂|Ω|.
+    The search is settled once this bound for the next state is below the best value
+    found. Otherwise the best state after ``max_pops`` evaluations is improved one
+    unit at a time, and it is not certified.
+    """
     sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
     log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
     log2_omega = log_omega / _LN2
@@ -1577,17 +1625,29 @@ def factored_system_intrinsic_specification(
     specification_measure: Any,
     directions: Sequence[Direction] = (Direction.CAUSE, Direction.EFFECT),
 ) -> tuple[SystemStateSpecification, bool] | None:
-    """Compute system specified state without materializing ``∏ k_u`` arrays.
+    """Find a system's specified states without an array over all its states.
 
-    For causes, eliminate variables with scaled products and use the log
-    conditionals to find the two largest posterior masses. For effects,
-    search in decreasing probability order with ``p_e(s'|s) log₂|Ω|`` as
-    an upper bound on each remaining score.
+    The cause state is found by variable elimination, which gives the two states
+    with the largest posterior probability. Effect states are evaluated in order of
+    decreasing probability, with ``p_e(s'|s) log₂|Ω|`` as an upper bound on the
+    intrinsic information of each remaining state.
 
-    Return ``(system_state, certified)``. Certification requires a unique
-    maximizing state at the configured precision in every requested
-    direction. Return ``None`` if the chosen order exceeds the elimination
-    limit or the kernel does not support this system or measure.
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The system.
+    specification_measure : callable
+        The measure of intrinsic information. Only the generalized intrinsic
+        difference is supported.
+    directions : Sequence[Direction], optional
+        The directions to evaluate. Both by default.
+
+    Returns
+    -------
+    tuple[SystemStateSpecification, bool] or None
+        The specified states, and whether each is proved to be the unique maximum
+        at the configured precision. ``None`` if an elimination table would exceed
+        the size limit, or if the system or measure is not supported.
     """
     spec_dist = getattr(specification_measure, "partition_measure", None)
     if (spec_dist or specification_measure) is not generalized_intrinsic_difference:
@@ -1623,7 +1683,7 @@ def factored_sia_applicable(
     specification_measure: Any,
     directions: Sequence[Direction],
 ) -> bool:
-    """Whether :func:`factored_sia` applies to this system search."""
+    """Whether :func:`factored_sia` can be used for this system and these options."""
     if not system_applicable(system, partition_scheme, system_measure, directions):
         return False
     spec_dist = getattr(specification_measure, "partition_measure", None)
@@ -1637,13 +1697,29 @@ def factored_sia(
     specification_measure: Any,
     directions: Sequence[Direction],
 ) -> Any | None:
-    """Compute IIT 4.0 upper-bound SIA without materializing ``∏ k_u`` arrays.
+    """Analyze the integration of a system with too many states to store in an array.
 
-    Find specified states as in :func:`factored_system_intrinsic_specification`,
-    then search for a partition and evaluate its per-unit probability ratios.
-    The certificate covers the requested specified states. The partition
-    search remains heuristic. Return ``None`` when the kernel is inapplicable
-    or the chosen order exceeds the elimination limit.
+    The specified states are found as in
+    :func:`factored_system_intrinsic_specification`, and a partition as in
+    :func:`find_system_mip`.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The system.
+    system_measure, specification_measure : callable
+        The measures of integrated and of intrinsic information.
+    directions : Sequence[Direction]
+        The directions to evaluate.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis or None
+        The analysis over the best partition found. Its
+        ``specified_state_certified`` says whether the specified states are proved
+        to be the unique maxima; nothing is proved about the partition. ``None`` if
+        an elimination table would exceed the size limit, or if the system or the
+        options are not supported.
     """
     from . import NullSystemIrreducibilityAnalysis
 
@@ -1716,7 +1792,11 @@ def factored_mip_at_state(
     system_state: SystemStateSpecification,
     directions: Sequence[Direction],
 ) -> Any:
-    """Score the best cut found for one supplied state without searching for s*."""
+    """Find a partition with low normalized φ for one supplied specified state.
+
+    ``specified_state_certified`` is ``None`` in the result, because the state is
+    not compared with others.
+    """
     tables = _kernels.factor_tables(system)
     units = tuple(system.unit_indices)
     specified = {d: tuple(system_state.require(d).state) for d in directions}
@@ -1747,7 +1827,7 @@ def _factored_cut_result(
     i_diff: dict[Direction, float],
     certified: bool | None,
 ) -> Any:
-    """Search and report the winning cut with the same per-unit likelihood ratios."""
+    """Search for a partition and build the analysis from the same unit ratios."""
     from . import SystemIrreducibilityAnalysis
     from . import normalization_factor
 
@@ -1874,7 +1954,7 @@ def _optimal_slots_at_ratio(
     cols: Sequence[int],
     ratio: float,
 ) -> tuple[float, list[int]]:
-    """Return ``(min_reduced_sum, target_slots)`` at fixed Dinkelbach ``ratio``."""
+    """Return the least reduced cost at λ = ``ratio`` and the assignment that has it."""
     num = neg_logs[:, cols]
     den = weights[list(cols)]
     red = num if not math.isfinite(ratio) else num - ratio * den[None, :]
@@ -1894,7 +1974,11 @@ def _converge_source_blocks(
     init_ratio: float,
     tol: float,
 ) -> tuple[float, list[int]]:
-    """Run exact Dinkelbach target assignment for a fixed source partition."""
+    """Find the best assignment of targets to fixed blocks of sources.
+
+    Dinkelbach's method starts from ``init_ratio``, which is returned if no
+    assignment has a smaller normalized φ.
+    """
     cols = [0, *blocks]
     num = neg_logs[:, cols]
     den = weights[cols]
@@ -1925,7 +2009,12 @@ def _two_block_masks_for_sources(
     n_sources: int,
     neg_logs: NDArray[np.float64],
 ) -> NDArray[np.intp]:
-    """Return ``(R, 3)`` source-bipartition masks ``[0, m1, full ^ m1]``."""
+    """List the divisions of the sources into two blocks that are tried.
+
+    Each row holds zero, a block and its complement. Above 14 sources these are the
+    blocks of one or two sources, blocks that collect the sources in order of
+    increasing influence, and 128 random ones with a fixed seed.
+    """
     full = (1 << n_sources) - 1
     if n_sources <= _EXACT_TWO_BLOCK_MAX_SOURCES:
         n_rows = (1 << (n_sources - 1)) - 1
@@ -1969,7 +2058,7 @@ def _two_block_mechanism_phase(
     shortcircuit: bool,
     cutoff_ratio: float | None,
 ) -> tuple[float, list[int] | None, list[int] | None]:
-    """Vectorized 2-block Dinkelbach search over source bipartitions."""
+    """Find the best partition that divides the sources into two blocks."""
     two_masks = _two_block_masks_for_sources(n_sources, neg_logs)
     n_rows = len(two_masks)
     num2 = np.ascontiguousarray(neg_logs[:, two_masks].transpose(1, 0, 2))
@@ -2014,7 +2103,7 @@ def _two_block_mechanism_phase(
 
 
 def _mechanism_block_neighbors(cur_b: list[int]) -> list[list[int]]:
-    """Return 1-step unit-move, split, and block-merge neighbors of source blocks."""
+    """List the source blocks after moving or separating one unit, or merging two."""
     neighbors: list[list[int]] = []
     for bi, mask in enumerate(cur_b):
         rem = mask
@@ -2059,7 +2148,7 @@ def _refine_mechanism_blocks(
     shortcircuit: bool,
     cutoff_ratio: float | None,
 ) -> tuple[float, list[int], list[int]]:
-    """Single-pass Dinkelbach-screened greedy multi-block refinement."""
+    """Improve blocks of sources by the best single change, up to ten times."""
     cur_r = start_ratio
     cur_b = list(start_blocks)
     cur_sl = list(start_slots)
@@ -2106,14 +2195,32 @@ def search_mechanism_mip(
     ]
     | None
 ):
-    """Heuristic certified upper-bound mechanism MIP search.
+    """Find a partition of a mechanism and purview with low normalized φ.
 
-    Returns a ``_Found`` tuple compatible with
-    :func:`pyphi.formalism.iit4._mechanism_mip._select_pending` (with
-    ``complete=False`` so no exact selection margin is claimed), or ``None`` if
-    the factor values cannot be scored safely. Raises
-    :exc:`pyphi.formalism.iit4._separable_mip.BelowCutoff` if a valid partition
-    proves φ sits strictly below ``phi_cutoff``.
+    Parameters
+    ----------
+    values : MechanismFactors
+        The factors, selectivity and probability of the pair.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    shortcircuit : bool
+        Whether to stop once a partition with φ = 0 is found.
+    phi_cutoff : float, optional
+        A value of φ below which the result is not needed.
+
+    Returns
+    -------
+    tuple or None
+        The result in the form that
+        :func:`pyphi.formalism.iit4._mechanism_mip._select_pending` expects from its
+        searches, marked as incomplete so that no margin is reported. ``None`` if
+        the selectivity or probability is not positive, a side has more than
+        :data:`MAX_MECHANISM_UNITS` units, or a product may underflow.
+
+    Raises
+    ------
+    pyphi.formalism.iit4._separable_mip.BelowCutoff
+        If a valid partition proves that φ is below ``phi_cutoff``.
     """
     if not (
         math.isfinite(values.selectivity)

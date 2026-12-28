@@ -1,4 +1,4 @@
-"""ASCII/Unicode boxed-card backend for the display description vocabulary."""
+"""Summaries of results as text, in a box."""
 
 from __future__ import annotations
 
@@ -20,26 +20,26 @@ ML, MR = "├", "┤"
 
 
 def _vis_len(text: str) -> int:
-    """Visible length of a single-line string (one column per code point)."""
+    """Return how many characters wide a line of text is."""
     return len(text)
 
 
 def _pad(text: str, width: int) -> str:
-    """Right-pad ``text`` with spaces to ``width`` (no truncation)."""
+    """Add spaces to the end of ``text`` until it is ``width`` characters wide."""
     pad = width - _vis_len(text)
     return text + " " * pad if pad > 0 else text
 
 
 def _framed(content: str, inner_width: int) -> str:
-    """Wrap one content line in vertical borders, padded to ``inner_width``."""
+    """Return a line of content between the left and right edges of the box."""
     return f"{V} {_pad(content, inner_width)} {V}"
 
 
 def _format_rows(rows: tuple[Row, ...], label_w: int | None = None) -> list[str]:
-    """Render key/value rows with labels aligned to a common width.
+    """Return rows as lines of text, with their values aligned.
 
-    ``label_w`` is the card-wide label width; when None the rows' own widest
-    label is used.
+    ``label_w`` is the width to give the labels. By default it is that of the
+    longest one.
     """
     if not rows:
         return []
@@ -55,7 +55,7 @@ def _format_rows(rows: tuple[Row, ...], label_w: int | None = None) -> list[str]
 
 
 def _format_table(table: Table) -> list[str]:
-    """Render a table with each column padded to its widest cell."""
+    """Return a table as lines of text, with its columns aligned."""
     ncols = len(table.headers)
     columns = [format_column([row[c] for row in table.rows]) for c in range(ncols)]
     cells = [list(table.headers)] + [list(r) for r in zip(*columns, strict=True)]
@@ -70,7 +70,7 @@ def _format_table(table: Table) -> list[str]:
 
 
 def _compact(description: Description) -> str:
-    """One-line summary for a nested child."""
+    """Return the one-line form of a description."""
     if description.compact is not None:
         return description.compact
     if description.subtitle:
@@ -79,7 +79,7 @@ def _compact(description: Description) -> str:
 
 
 def _section_lines(section: Section, label_w: int | None = None) -> list[str]:
-    """Flatten a section's rows and body components into content lines."""
+    """Return the content of a section as lines of text."""
     lines = list(_format_rows(section.rows, label_w))
     for comp in section.body:
         if isinstance(comp, Table):
@@ -108,9 +108,20 @@ def _divider(label: str | None, inner_width: int) -> str:
 
 
 def render(description: Description, verbosity: int) -> str:  # noqa: ARG001
-    """Render a description as a boxed card.
+    """Return a description as text in a box.
 
-    If the description has no sections, renders as a single compact line.
+    Parameters
+    ----------
+    description : Description
+        What to show.
+    verbosity : int
+        Not used.
+
+    Returns
+    -------
+    str
+        Several lines of text, or a single line without a box if the description
+        has no sections.
     """
     if not description.sections:
         return description.compact or description.title

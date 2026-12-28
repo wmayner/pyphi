@@ -1,18 +1,9 @@
-"""Unified campaign planning (dry-run ``CampaignPlan`` + materialization).
+"""Plan a campaign: decide its tasks and estimate their cost.
 
-Provides three builders sharing one planning and packing core:
-
-- :func:`plan_sweep`: whole-cell sweeps with full :func:`pyphi.sweep` parity
-  (``scope``, ``congruent``, ``on_unreachable``, solver-aware cost weighting).
-- :func:`plan_ces`: intra-system sharded cause-effect structure or
-  distinctions campaigns (connected-mechanism workloads, solver-aware SIA
-  tasks, memory stratification, plan-once-per-group state replication).
-- :func:`plan_map`: general checkpointed distributed map over arbitrary
-  serializable Python items and an importable callable.
-
-Every builder returns a :class:`CampaignPlan` that can be inspected before
-touching disk and materialized to a scheduler-agnostic directory via
-:meth:`CampaignPlan.write`.
+:func:`plan_sweep`, :func:`plan_ces` and :func:`plan_map` return a
+:class:`CampaignPlan`, whose :meth:`~CampaignPlan.write` method creates the
+campaign directory. They are the same as :meth:`.Campaign.sweep`,
+:meth:`.Campaign.ces` and :meth:`.Campaign.map`.
 """
 
 from __future__ import annotations
@@ -101,7 +92,7 @@ _ORDERINGS = (None, "bottleneck_first")
 
 
 def _axis_as_json(axis: Any, name: str) -> Any:
-    """Serialize a sweep axis value as a mode string or list of lists."""
+    """Return a sweep axis as its mode string or as a list of lists."""
     if isinstance(axis, str):
         return axis
     return [list(entry) for entry in _explicit_axis(axis, name)]
@@ -128,11 +119,12 @@ def _cell_weights(
     scope: CESScope | None,
     congruent: bool,
 ) -> tuple[list[float], list[bool]]:
-    """Solver-aware per-cell work estimates in canonical work units.
+    """Estimate the work of each cell, and whether each estimate is partial.
 
-    Count the base workload once per substrate, theory and subset. A
-    separate per-state check allows for multiple MIPs and a conditional
-    unrestricted search when intrinsic specification ties.
+    The work that is the same for every state is counted once for each
+    substrate, version and subset. A check for each state then adds the work of
+    extra partition searches, and of an unrestricted distinction search, when
+    its intrinsic specification is tied.
     """
     from pyphi.system import System
 
@@ -217,7 +209,15 @@ def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
 def normalize_resolution_states(
     resolution_state: Any, cells: list[Any]
 ) -> dict[tuple[Any, ...], Any] | None:
-    """Resolve ``resolution_state`` to one validated specification per cell."""
+    """Return one validated state specification for each cell, or None if none given.
+
+    Parameters
+    ----------
+    resolution_state : optional
+        The ``resolution_state`` argument of :meth:`.Campaign.ces`.
+    cells : list
+        The ``(label, formalism, subset, state)`` cells of the campaign.
+    """
     if resolution_state is None:
         return None
     for label, formalism_, subset, state in cells:
@@ -295,11 +295,19 @@ class _PlannedTask:
 
 @dataclass(frozen=True)
 class CampaignPlan(Displayable, ToPandasMixin):
-    """Dry-run execution plan for a campaign before anything is written to disk.
+    """The tasks of a campaign and their estimated cost, before anything is written.
 
-    Inspect :attr:`n_tasks`, :attr:`n_cells`, :attr:`total_units`,
-    :attr:`estimated_cpu_seconds`, and :meth:`memory_summary`, then call
-    :meth:`write` to materialize the scheduler-agnostic campaign directory.
+    :meth:`.Campaign.sweep`, :meth:`.Campaign.ces` and :meth:`.Campaign.map`
+    return one. Print it for a summary. If the number of tasks and their cost
+    are acceptable, call :meth:`write` to create the campaign directory.
+
+    Attributes
+    ----------
+    kind : {"sweep", "ces", "map"}
+        The kind of campaign.
+    warnings : tuple of str
+        What was found while planning that may need attention, such as cells or
+        tasks above ``infeasible_threshold``.
     """
 
     kind: Literal["sweep", "ces", "map"]
@@ -342,26 +350,42 @@ class CampaignPlan(Displayable, ToPandasMixin):
 
     @property
     def n_tasks(self) -> int:
-        """Number of worker tasks in the plan."""
+        """The number of tasks."""
         return len(self._planned_tasks)
 
     @property
     def n_cells(self) -> int:
-        """Number of sweep/CES cells or map items in the plan."""
+        """The number of cells, or of items if the campaign is a map."""
         return self._n_items if self.kind == "map" else len(self._cells)
 
     @property
     def total_units(self) -> float:
-        """Total estimated work units across all planned tasks."""
+        """The estimated cost of all the tasks together, in work units.
+
+        A work unit is about the work of evaluating one mechanism partition. For
+        a map, this is the sum of the item weights.
+        """
         return float(sum(t.units for t in self._planned_tasks))
 
     @property
     def estimated_cpu_seconds(self) -> float:
-        """Reference-hardware CPU-second estimate from :attr:`total_units`."""
+        """The estimated CPU time of all the tasks together, in seconds.
+
+        This is :attr:`total_units` times :data:`pyphi.cost.SECONDS_PER_UNIT`,
+        which was measured on one computer. Use :meth:`.Campaign.calibrate`
+        after a trial run to measure it on yours. For a map, the value means
+        something only if the weights are in work units.
+        """
         return runtime_seconds(self.total_units)
 
     def memory_summary(self) -> dict[str, int]:
-        """Histogram of task counts by requested memory class (e.g. ``'4096MB'``)."""
+        """Count the tasks by the memory they request.
+
+        Returns
+        -------
+        dict
+            The number of tasks for each memory size, as in ``{"4096MB": 12}``.
+        """
         counts: dict[str, int] = {}
         for pt in self._planned_tasks:
             label = format_memory(pt.memory_bytes)
@@ -369,7 +393,18 @@ class CampaignPlan(Displayable, ToPandasMixin):
         return counts
 
     def task_kinds(self) -> dict[str, int]:
-        """Histogram of task counts by payload kind."""
+        """Count the tasks by the kind of work they do.
+
+        Returns
+        -------
+        dict
+            The number of tasks of each kind. A sweep has ``"sweep_cells"`` and
+            a map has ``"map_items"``. A ``ces`` campaign has ``"mechanisms"``
+            (whole mechanisms), ``"purview_range"`` (some purviews of one
+            mechanism), ``"partition_stride"`` (some partitions of one mechanism
+            and purview), ``"whole_sia"`` (the search for φₛ) and
+            ``"sia_stride"`` (some partitions of the system).
+        """
         counts: dict[str, int] = {}
         for pt in self._planned_tasks:
             t = pt.task
@@ -426,22 +461,28 @@ class CampaignPlan(Displayable, ToPandasMixin):
         *,
         backend: Any = None,
     ) -> Campaign:
-        """Materialize this plan into a fresh campaign directory.
+        """Create the campaign directory.
 
         Parameters
         ----------
         directory : Path or str
-            Target directory; created and must not already exist.
-        backend : CampaignBackend or str or None, optional
-            Optional execution backend to stage immediately after writing
-            (e.g. ``HTCondorBackend(...)``, ``SlurmBackend(...)``, or
-            ``"htcondor"`` / ``"slurm"``). ``None`` writes a pure
-            scheduler-agnostic directory runnable locally or on any backend.
+            The directory to create. It must not exist.
+        backend : CampaignBackend or str, optional
+            Where the campaign will run, so that its job files are written now:
+            ``"htcondor"``, ``"slurm"``, or a backend object with your settings.
+            By default no job files are written. The campaign can then be run
+            locally or with Dask, and :meth:`.Campaign.stage` can write job
+            files later.
 
         Returns
         -------
         Campaign
-            Live handle bound to ``directory``.
+            The new campaign. None of its tasks have run.
+
+        Raises
+        ------
+        FileExistsError
+            If ``directory`` exists.
         """
         from pyphi.campaign.backends import resolve_backend
         from pyphi.campaign.campaign import Campaign
@@ -581,7 +622,10 @@ def plan_sweep(
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
-    """Plan a whole-cell sweep campaign (full :func:`pyphi.sweep` parity)."""
+    """Plan a campaign that computes one result for each cell of a sweep.
+
+    The same as :meth:`.Campaign.sweep`, which describes the parameters.
+    """
     jobs, units_per_job = check_packing(jobs, units_per_job)
     compute_name, compute_ref = compute_spec(compute)
     normalized_compute = (
@@ -689,7 +733,11 @@ def _workload_axis(
     axis: AxisScope,
     admitted_count: int,
 ) -> AxisScope | None:
-    """Preserve caller omissions as restrictions, separate from provable pruning."""
+    """Return the restriction implied by a ``workloads`` mapping, or None.
+
+    A mapping that leaves out mechanisms admitted by the scope narrows the
+    scope, unlike mechanisms that planning drops because their φ is provably 0.
+    """
     if workloads is None:
         return None
     if not workloads:
@@ -723,7 +771,7 @@ def _cell_sia_specs(
     threshold: float,
     strict: bool,
 ) -> list:
-    """Price state-specific work on whole shards or in the stride collector."""
+    """Add the work caused by tied states to one cell's system-search tasks."""
     from pyphi.system import System
 
     specs = data["sia_specs"]
@@ -776,18 +824,9 @@ def plan_ces(
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
-    """Plan a sharded scoped cause-effect structure or distinctions campaign.
+    """Plan a campaign that divides cause-effect analyses into several tasks.
 
-    A ``workloads`` mapping must name mechanisms admitted by the scope.
-    If it covers only part of the scope, the result records those mechanisms
-    as an explicit restriction.
-
-    With ``compute="distinctions"``, intrinsic specification leaves tied
-    states unresolved unless an explicit resolution is supplied.
-    Pass ``compute="distinctions", congruent=False`` to shard unfiltered
-    distinctions without planning SIA tasks or congruence resolution (suitable
-    for large high-treewidth grids where system-level specified-state search
-    is infeasible).
+    The same as :meth:`.Campaign.ces`, which describes the parameters.
     """
     from pyphi.system import System
 
@@ -1079,32 +1118,9 @@ def plan_map(
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
-    """Plan a general checkpointed distributed map over arbitrary Python items.
+    """Plan a campaign that calls a function on each of a list of items.
 
-    Parameters
-    ----------
-    fn : callable
-        Importable module-level callable ``fn(item)`` (or ``fn(item, **shared)``
-        when ``shared`` is provided).
-    items : Iterable
-        Input items to distribute. Each item may be a PyPhi object, scalar,
-        NumPy array, DataFrame, or nested container of them.
-    shared : Mapping[str, Any], optional
-        Shared keyword arguments serialized once into ``shared.msgpack.gz`` and
-        passed as ``**shared`` to every invocation of ``fn``.
-    weights : Iterable[float], optional
-        Relative cost weight per item for cost-balanced packing. Defaults to
-        uniform weight ``1.0`` per item.
-    jobs : int, optional
-        Pack items into this many cost-balanced tasks.
-    units_per_job : float, optional
-        Target work units per task (mutually exclusive with ``jobs``).
-    infeasible_threshold : float, optional
-        Warn (or raise under ``strict``) if any single item weight exceeds this.
-    strict : bool, optional
-        Escalate feasibility warnings to :class:`ValueError`.
-    request_memory : str, optional
-        Per-task memory request string (e.g. ``"4GB"``).
+    The same as :meth:`.Campaign.map`, which describes the parameters.
     """
     fn_ref = validate_callable_ref(fn, role="map function")
     jobs, units_per_job = check_packing(jobs, units_per_job)

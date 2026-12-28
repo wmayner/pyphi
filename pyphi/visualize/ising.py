@@ -1,5 +1,9 @@
 # visualize/ising.py
-"""Visualize the Ising model."""
+"""Plots of how Ising units respond to their input.
+
+:func:`plot` draws the probability that a unit is ON for every state of its inputs. See
+:mod:`pyphi.substrate_generator.ising` for the formula.
+"""
 
 from __future__ import annotations
 
@@ -24,25 +28,27 @@ def plot_sigmoid(
     *,
     theme: Theme | None = None,
 ) -> tuple[Any, Any]:
-    """Plot the Ising activation probability against the input energy.
+    """Plot the probability that an Ising unit is ON against its weighted input.
+
+    The curve is ``1 / (1 + exp(−(x − field) / temperature))``.
 
     Parameters
     ----------
     x : array_like
-        Input energies.
+        Values of the weighted input at which to draw the curve.
     temperature : float, optional
-        Temperature of the logistic activation.
+        The higher it is, the flatter the curve. Default 1.
     field : float, optional
-        External field (threshold) of the activation.
+        The weighted input at which the probability is 0.5. Default 0.
     ax : matplotlib.axes.Axes, optional
-        Axes to draw into; the current axes by default.
+        Axes to draw in. The default is the current axes.
     theme : Theme, optional
-        Visual theme applied to the figure background and typography.
+        Background color, line color and fonts.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
     """
     sb = require_seaborn()
     y = utils.sigmoid(x, temperature=temperature, field=field)
@@ -66,25 +72,27 @@ def plot_inputs(
     *,
     theme: Theme | None = None,
 ) -> tuple[Any, Any]:
-    """Scatter labeled points, offsetting labels that share an x value.
+    """Plot labeled points, with the labels of points at the same x one above the other.
+
+    :func:`plot` uses this to mark the states on the curve.
 
     Parameters
     ----------
     data : pandas.DataFrame
-        The points.
+        The points, one per row.
     x, y, label : str
-        The columns holding each point's coordinates and label.
+        The columns with the coordinates and the label.
     ax : matplotlib.axes.Axes, optional
-        Axes to draw into; the current axes by default.
+        Axes to draw in. The default is the current axes.
     sep : float, optional
-        Vertical offset between labels at the same x value.
+        Vertical distance between the labels, in the units of ``y``.
     theme : Theme, optional
-        Visual theme applied to marker color, background, and typography.
+        Background color, marker color and fonts.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
     """
     sb = require_seaborn()
     color = theme.cause_color if theme is not None else "red"
@@ -107,7 +115,7 @@ def _state_energies(
     N: int | None = None,
     spin: int = 0,
 ):
-    """Energy and activation probability of one spin across all states."""
+    """Return a unit's weighted input and probability of being ON in each state."""
     import pandas as pd
 
     if N is None:
@@ -139,27 +147,31 @@ def plot(
     *,
     theme: Theme | None = None,
 ) -> tuple[Any, Any]:
-    """Plot one spin's activation sigmoid with every state's input energy.
+    """Plot the probability that an Ising unit is ON, with a point for each state.
+
+    The curve shows the probability against the weighted input ``Σᵢ wᵢ xᵢ`` (*energy* on
+    the axis), where ``xᵢ`` is the state of unit ``i`` as −1 or +1. Each point is a
+    current state of all the units, written with the first unit first.
 
     Parameters
     ----------
     weights : numpy.ndarray
-        Coupling matrix.
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit ``j``.
     temperature : float
-        Temperature of the logistic activation.
+        The higher it is, the flatter the curve.
     field : float
-        External field (threshold) of the activation.
+        The weighted input at which the probability is 0.5.
     N : int, optional
-        Use only the first ``N`` units of ``weights``.
+        Use only the first ``N`` units. The number of points is ``2**N``.
     spin : int, optional
-        The spin whose activation is plotted.
+        Index of the unit whose probability is plotted. Default 0.
     theme : Theme, optional
-        Visual theme applied to the figure background, colors, and typography.
+        Background color, line and marker colors, and fonts.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
     """
     plt = require_matplotlib()
     data = _state_energies(weights, temperature, field, N=N, spin=spin)

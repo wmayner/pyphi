@@ -1,29 +1,27 @@
 # parallel/backends/dask.py
-"""Distributed-cluster scheduler backed by ``dask.distributed``.
+"""The parallel backend that uses a Dask cluster.
 
-Distributes map-reduce workloads across a Dask cluster. The cluster is
-user-provided: create and connect a :class:`distributed.Client` — to a
-``distributed.LocalCluster``, a ``dask_jobqueue`` cluster (HTCondor, Slurm,
-PBS, ...), or a scheduler address — before computing, and select the backend
-with ``config.parallel_backend = "dask"``. The backend resolves the active
-client with :func:`distributed.get_client`.
+It needs the ``cluster`` extra and a connected ``distributed.Client``, for
+example for a cluster on this computer::
 
-Workers receive the caller's configuration snapshot with each chunk and
-apply it in the task context, so distributed results reflect the caller's
-configuration regardless of worker process state. Items are grouped into
-cost-balanced chunks (one future per chunk) to amortize network overhead;
-collection preserves the same determinism guarantees as the local process
-backend (submission-order prefixes under ``ordered`` or an active
-short-circuit predicate).
+    from distributed import Client
 
-A ``map_reduce`` call that executes *inside* a Dask worker task runs its
-items sequentially in that task rather than submitting to the cluster:
-blocking on subtasks from within a task can deadlock a fully occupied
-worker pool, and worker slots are typically single-core. Consequently only
-the outermost parallel level of a nested computation is distributed.
+    client = Client()
+    pyphi.config.parallel = True
+    pyphi.config.parallel_backend = "dask"
 
-``dask.distributed`` is imported inside :meth:`DaskScheduler.map_reduce`;
-importing this module is free and requires no optional dependencies.
+``Client`` also accepts the address of a running scheduler, or a cluster that
+``dask_jobqueue`` starts on HTCondor, Slurm or PBS.
+
+Notes
+-----
+The workers receive the current settings with each chunk of items, so they do
+not have to be configured.
+
+Only the outermost level of parallel work is divided among the workers. A
+parallel computation that starts inside a worker runs there, one item after
+another. If it waited for other workers, they could all end up waiting for one
+another.
 """
 
 from __future__ import annotations
@@ -56,15 +54,15 @@ from .progress import LocalProgressBar
 
 
 class DaskScheduler:
-    """Scheduler backed by a user-provided ``dask.distributed`` cluster.
+    """The parallel backend that uses a Dask cluster.
 
-    Requires an active :class:`distributed.Client`; raises
-    :exc:`RuntimeError` when none is connected and :exc:`ImportError` when
-    ``distributed`` is not installed (install the ``cluster`` extra).
+    ``pyphi.config.parallel_backend = "dask"`` selects it. See
+    :mod:`pyphi.parallel.backends.dask` for how to connect to a cluster first.
     """
 
     @property
     def supports_shared_state(self) -> bool:
+        """``False``, because the workers are separate processes."""
         return False
 
     def map_reduce(  # noqa: PLR0911
@@ -80,6 +78,18 @@ class DaskScheduler:
         ordered: bool = False,
         map_kwargs: dict[str, Any] | None = None,
     ) -> Any:
+        """Apply a function to each item on the cluster and combine the results.
+
+        The parameters are those of :meth:`.Scheduler.map_reduce`.
+
+        Raises
+        ------
+        ImportError
+            If the ``distributed`` package is not installed. The ``cluster``
+            extra installs it.
+        RuntimeError
+            If no ``distributed.Client`` is connected.
+        """
         try:
             import distributed
         except ImportError as exc:

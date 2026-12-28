@@ -1,35 +1,19 @@
-"""Self-owning layered configuration global.
+"""The object behind ``pyphi.config``.
 
-Three frozen dataclass layers (``formalism``, ``infrastructure``, ``numerics``)
-form the process defaults and each active override snapshot. Top-level
-field writes route through :data:`FIELD_TO_LAYER` and replace the owning
-layer (or formalism sub-namespace) via :func:`dataclasses.replace`, so
-each layer remains immutable.
+:class:`_GlobalConfig` holds three read-only groups of options, and replaces a
+group when one of its options is set. An option that is set by name goes to the
+group that contains it (see :mod:`~pyphi.conf._field_routing`).
 
-Both flat (``config.precision``) and layered
-(``config.numerics.precision``, ``config.formalism.iit.mechanism_phi_measure``)
-forms work for reads. Writes use the flat form (``config.precision = 6``),
-a dotted path (``config["iit.mechanism_phi_measure"] = ...``), or
-:meth:`override` for scoped changes; wholesale layer replacement
-(``config.numerics = NumericsConfig(precision=6)``) and sub-namespace
-replacement (``config.iit = pyphi.iit3["iit"]``) are also supported. The
-layer objects themselves are read-only.
+Each write is checked by :mod:`pyphi.conf.constraints`, and a write that fails
+changes nothing. ``override`` and ``load_yaml`` apply all their values before
+the check, so that options that have to agree can change together.
+``install_snapshot`` does not check.
 
-Every write runs the cross-field checks of :mod:`pyphi.conf.constraints`
-(unless ``validate_config`` is off) and leaves the configuration unchanged
-when they fail. :meth:`override` and :meth:`load_yaml` apply all their
-values first and check the result once, so options that must agree can
-change together. ``install_snapshot``, which parallel
-workers call with the parent's already-checked configuration, installs a
-snapshot without checking it.
+An assignment changes the values that the whole process uses. An override
+changes them only in the current execution context (:mod:`contextvars`), so it
+does not affect other threads.
 
-Uppercase access (``config.PRECISION``) is accepted as syntax sugar —
-names are case-folded and routed to the appropriate layer.
-
-Field names that collide between the formalism's IIT and AC
-sub-namespaces (e.g. ``version``, ``mechanism_partition_scheme``) are
-NOT flat-routable; reads and writes against the bare leaf name raise. Use
-the qualified path or replace the sub-namespace as a whole.
+Uppercase names are those of PyPhi 1.x. They work, with a ``FutureWarning``.
 """
 
 from __future__ import annotations
@@ -106,12 +90,10 @@ _DIR_ENTRIES: list[str] = sorted(
 
 
 def _normalize_config_path(path: str) -> str:
-    """Expand a sub-namespace-rooted dotted path to its full layer path.
+    """Return the full path of an option, such as ``formalism.iit.version``.
 
-    ``iit.version`` -> ``formalism.iit.version``;
-    ``actual_causation.alpha_measure`` ->
-    ``formalism.actual_causation.alpha_measure``. Paths already rooted at a
-    top-level layer (or bare leaf names) are returned unchanged.
+    A path that starts at ``iit`` or ``actual_causation`` gets ``formalism.`` in
+    front. Other paths are returned unchanged.
     """
     head, sep, _rest = path.partition(".")
     if sep and head in _FORMALISM_SUBNAMESPACES:
@@ -120,7 +102,7 @@ def _normalize_config_path(path: str) -> str:
 
 
 def _rebuild_nested(current: Any, parts: list[str], value: Any, full_path: str) -> Any:
-    """Replace a leaf field inside a frozen nested dataclass via path."""
+    """Return a copy of ``current`` with the option at ``parts`` set to ``value``."""
     if not is_dataclass(current) or isinstance(current, type):
         raise ConfigurationError(
             f"Unknown config path: {full_path!r}; "
@@ -141,8 +123,7 @@ def _rebuild_nested(current: Any, parts: list[str], value: Any, full_path: str) 
 
 
 def _require_section(name: str, value: Any) -> None:
-    """Raise ``ConfigurationError`` unless a config-file section ``value`` is a
-    mapping of options (or empty)."""
+    """Raise ``ConfigurationError`` unless a section of a file is a mapping or empty."""
     if value is not None and not isinstance(value, Mapping):
         raise ConfigurationError(
             f"The {name!r} section of a config file must map option names to "
@@ -153,7 +134,7 @@ def _require_section(name: str, value: Any) -> None:
 def _read_via_target(
     cfg: _GlobalConfig, target: tuple[str, str | None], field_name: str
 ) -> Any:
-    """Read ``field_name`` from the (layer[, sub-namespace]) path in ``target``."""
+    """Return the value of an option, given the group and subgroup that contain it."""
     layer_name, sub_namespace = target
     layer = getattr(cfg, layer_name)
     if sub_namespace is None:
@@ -167,7 +148,7 @@ def _write_via_target(
     field_name: str,
     value: Any,
 ) -> None:
-    """Replace ``field_name`` on the resolved (layer[, sub-namespace]) immutably."""
+    """Set an option, given the group and subgroup that contain it."""
     layer_name, sub_namespace = target
     current_layer = getattr(cfg, layer_name)
     if sub_namespace is None:
@@ -180,12 +161,7 @@ def _write_via_target(
 
 
 def _iter_leaf_paths(dc_instance: Any, prefix: str) -> Iterator[str]:
-    """Yield dotted leaf paths under ``prefix`` for a dataclass instance.
-
-    For a nested dataclass field (e.g. ``FormalismConfig.iit``), recurses
-    one level into the sub-dataclass. For flat layers (numerics,
-    infrastructure), yields one path per field directly.
-    """
+    """Yield the path of each option in a group, in the order of definition."""
     for field in fields(dc_instance):
         attr = getattr(dc_instance, field.name)
         if is_dataclass(attr) and not isinstance(attr, type):
@@ -270,25 +246,69 @@ def _publish_root(snapshot: ConfigSnapshot) -> None:
 
 
 class _GlobalConfig:
-    """Layered configuration global.
+    """PyPhi's settings, available as ``pyphi.config``.
 
-    Field writes replace the owning layer or formalism sub-namespace in the
-    active configuration snapshot.
+    The options are in three groups: ``formalism`` (what is computed),
+    ``infrastructure`` (speed, memory, printed output and checks) and
+    ``numerics`` (when two numbers count as equal). An option can be read by its
+    name or in its group. It can be set in three ways:
+
+    - by assignment, which lasts until the option is set again;
+    - with :meth:`override`, which restores the earlier value at the end of a
+      ``with`` block;
+    - from a file, with :meth:`load_yaml`. A file called ``pyphi_config.yml`` in
+      the working directory is loaded when PyPhi is imported.
+
+    To compute with an earlier version of IIT, apply its preset, as in
+    ``pyphi.config.override(**pyphi.iit4_2023)``.
+
+    Two names, ``version`` and ``mechanism_partition_scheme``, are options of
+    both IIT and actual causation. They are read and set by path, as in
+    ``pyphi.config["iit.mechanism_partition_scheme"]``.
+
+    A value that an option does not accept raises ``ValueError``, usually as a
+    :class:`~pyphi.conf.ConfigurationError`, and changes nothing.
+
+    See :doc:`/howto/configure` for a guide and :doc:`/reference/configuration`
+    for every option.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> pyphi.config.precision
+    13
+    >>> pyphi.config.numerics.precision
+    13
+    >>> with pyphi.config.override(precision=6):
+    ...     pyphi.config.precision
+    6
+    >>> pyphi.config.precision
+    13
+    >>> pyphi.config["iit.version"]
+    'IIT_4_0_2026'
     """
 
     @property
     def formalism(self) -> FormalismConfig:
+        """What is computed (:class:`~pyphi.conf.FormalismConfig`)."""
         return _read_formalism()
 
     @property
     def infrastructure(self) -> InfrastructureConfig:
+        """How PyPhi runs (:class:`~pyphi.conf.InfrastructureConfig`)."""
         return _read_infrastructure()
 
     @property
     def numerics(self) -> NumericsConfig:
+        """How numbers are compared (:class:`~pyphi.conf.NumericsConfig`)."""
         return _read_numerics()
 
     def snapshot(self) -> ConfigSnapshot:
+        """Return a read-only copy of all the options.
+
+        It is a :class:`~pyphi.conf.ConfigSnapshot`. Pass it to :meth:`override`
+        to use the same settings again.
+        """
         formalism = _formalism_layer.get(None)
         if formalism is None:
             return _root_config
@@ -297,10 +317,16 @@ class _GlobalConfig:
         )
 
     def install_snapshot(self, snapshot: ConfigSnapshot) -> None:
-        """Replace the active configuration with an already validated snapshot.
+        """Replace all the options with those of a snapshot, without checking them.
 
-        The replacement applies to the current override, or to the process
-        defaults when there is no active override.
+        PyPhi's parallel workers use it to take over the settings of the main
+        process. Use :meth:`override` to apply a snapshot in other code.
+
+        Parameters
+        ----------
+        snapshot : ConfigSnapshot
+            The settings. Inside an :meth:`override` they last until it ends.
+            Otherwise they apply to the whole process.
         """
         if _formalism_layer.get(None) is None:
             _publish_root(snapshot)
@@ -312,7 +338,7 @@ class _GlobalConfig:
 
     @contextlib.contextmanager
     def _use_snapshot(self, snapshot: ConfigSnapshot) -> Iterator[None]:
-        """Run with an already validated snapshot in the current context."""
+        """Return a context manager that applies a snapshot without checking it."""
         tokens = _set_active(snapshot)
         try:
             yield
@@ -321,7 +347,7 @@ class _GlobalConfig:
 
     @contextlib.contextmanager
     def _edit(self) -> Iterator[ConfigSnapshot]:
-        """Publish a complete validated edit to the active configuration."""
+        """Apply the changes made in the block together, or none if there is an error."""
         lock = (
             _root_lock
             if _formalism_layer.get(None) is None
@@ -337,25 +363,53 @@ class _GlobalConfig:
     def override(
         self, _paths: Mapping[str, Any] | ConfigSnapshot | None = None, /, **kwargs: Any
     ) -> _OverrideContext:
-        """Scoped override of one or more config fields.
+        """Set options for one ``with`` block or for the calls of one function.
 
-        Returns a :class:`contextlib.ContextDecorator` — usable as
-        ``with config.override(...):`` or ``@config.override(...)``.
+        The earlier values are restored when the block ends, also after an
+        error.
 
-        Accepts a :class:`~pyphi.conf.snapshot.ConfigSnapshot` (to reproduce
-        a saved result's configuration directly), flat layered names
-        (``precision=6``), and dotted paths via the positional mapping or
-        kwargs (``override({"iit.version": "IIT_3_0"})`` or
-        ``override(**{"iit.version": "IIT_3_0"})``). Dotted paths accept the
-        sub-namespace shorthand (``iit.version``) or the full path
-        (``formalism.iit.version``). Unknown names raise
-        :class:`ConfigurationError`.
+        Parameters
+        ----------
+        _paths : mapping or ConfigSnapshot, optional
+            Options by path, such as
+            ``{"iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION"}``, or the
+            settings that a result was computed with, ``sia.config``.
+        **kwargs
+            Options by name, such as ``precision=6``. A preset is given as
+            ``**pyphi.iit3``. The options are applied in the order in which they
+            are written, so changes to a preset or a snapshot come after it.
+
+        Returns
+        -------
+        context manager
+            It can also be used as a decorator,
+            ``@pyphi.config.override(precision=6)``. The options then apply
+            during each call of the function.
+
+        Raises
+        ------
+        ConfigurationError
+            When the block starts, if an option does not exist or the options do
+            not agree with one another.
+        ValueError
+            When the block starts, if a value has the wrong type or is out of
+            range.
 
         Notes
         -----
-        Overrides are local to the current execution context. Nested
-        overrides inherit the active configuration and restore it on exit.
-        Direct assignments outside an override update the process defaults.
+        The options also apply to the parallel workers that PyPhi starts in the
+        block. They do not apply to a thread that you start yourself, which
+        needs an override of its own.
+
+        Examples
+        --------
+        >>> import pyphi
+        >>> with pyphi.config.override(precision=6, repr_verbosity=0):
+        ...     pyphi.config.precision, pyphi.config.repr_verbosity
+        (6, 0)
+        >>> with pyphi.config.override(**pyphi.iit4_2023, shortcircuit_sia=False):
+        ...     pyphi.config["iit.version"], pyphi.config.shortcircuit_sia
+        ('IIT_4_0_2023', False)
         """
         if isinstance(_paths, ConfigSnapshot):
             # A snapshot already owns frozen layers. Apply only the caller's
@@ -366,19 +420,32 @@ class _GlobalConfig:
         return _OverrideContext(self, merged)
 
     def load_yaml(self, path: str | Path) -> None:
-        """Load a nested-format YAML config file.
+        """Set options from a YAML file.
 
-        Top-level ``infrastructure`` / ``numerics`` leaves are written by
-        flat name. ``formalism`` is loaded from its nested ``iit`` and
-        ``actual_causation`` sub-sections; each sub-namespace leaf is
-        written by its qualified path (``iit.version``) so fields whose bare
-        name collides between the two sub-namespaces (e.g. ``version``,
-        ``mechanism_partition_scheme``) route to the sub-namespace the YAML
-        nests them under.
+        The file has the same groups as ``pyphi.config``, for example::
 
-        An empty file sets no options. A value that an option rejects raises
-        :class:`ConfigurationError` naming the file and the option's dotted
-        path, and leaves the configuration unchanged.
+            infrastructure:
+              parallel: true
+            numerics:
+              precision: 13
+
+        Options that are not in the file keep their values. To select a version
+        of IIT, the file has to contain every option that the preset of that
+        version sets.
+
+        Parameters
+        ----------
+        path : str or Path
+            The file. :meth:`to_yaml` writes one with all the options.
+
+        Raises
+        ------
+        ConfigurationError
+            If the file is not in this form, or if an option in it does not
+            exist, has a value that is not accepted, or does not agree with the
+            others. No option is then changed.
+        FileNotFoundError
+            If there is no such file.
         """
         from pyphi.conf._io import load_yaml as _load
 
@@ -451,17 +518,18 @@ class _GlobalConfig:
                     raise ConfigurationError(f"{exc} {FILE_VERSION_ADVICE}") from None
 
     def to_yaml(self, path: str | Path) -> None:
-        """Write the current config as nested-format YAML."""
+        """Write all the options to a YAML file, which :meth:`load_yaml` can read.
+
+        Parameters
+        ----------
+        path : str or Path
+            Where to write. An existing file is replaced.
+        """
         with open(path, "w", encoding="utf-8") as f:
             yaml.safe_dump(self._as_nested_dict(), f, sort_keys=False)
 
     def _as_nested_dict(self) -> dict[str, Any]:
-        """Return the layered config as a nested dict of plain builtins.
-
-        Immutable containers stored on the frozen layers (tuples,
-        ``FrozenMap``) are converted to lists and dicts so the result is
-        safe for ``yaml.safe_dump``.
-        """
+        """Return the options as nested dictionaries that ``yaml.safe_dump`` accepts."""
         from pyphi.conf._helpers import plain_builtins
 
         return plain_builtins(
@@ -473,17 +541,11 @@ class _GlobalConfig:
         )
 
     def __getitem__(self, path: str) -> Any:
-        """Read a config field by dotted path or by bare leaf name.
+        """Return the value of an option, given its name or path.
 
-        Dotted paths address layered fields:
-        ``config["numerics.precision"]``,
-        ``config["formalism.iit.mechanism_phi_measure"]``,
-        ``config["infrastructure.parallel"]``.
-
-        Bare leaf names route through ``FIELD_TO_LAYER`` to the owning
-        layer: ``config["precision"]`` returns ``config.numerics.precision``.
-        Sub-namespace-rooted paths (``config["iit.version"]``) are accepted
-        as shorthand for the full path (``formalism.iit.version``).
+        ``config["precision"]``, ``config["numerics.precision"]``,
+        ``config["iit.version"]`` and ``config["formalism.iit.version"]`` all
+        work. A name or path that does not exist raises ``KeyError``.
         """
         path = _normalize_config_path(path)
         parts = path.split(".")
@@ -505,20 +567,19 @@ class _GlobalConfig:
         return obj
 
     def __setitem__(self, path: str, value: Any) -> None:
-        """Write a config field by dotted path.
+        """Set an option, given its path, as in ``config["numerics.precision"] = 6``.
 
-        ``config["numerics.precision"] = 6``,
-        ``config["formalism.iit.mechanism_partition_scheme"] = "JOINT_BIPARTITION"``.
-        Sub-namespace-rooted paths (``config["iit.shortcircuit_sia"] = ...``)
-        are accepted as shorthand for the full path. The write is checked
-        like an attribute write.
+        The path has to include the group. For the two groups in ``formalism``
+        it can start at ``iit`` or ``actual_causation``. An assignment that is
+        not accepted raises :class:`~pyphi.conf.ConfigurationError` or
+        ``ValueError`` and changes nothing.
         """
         with self._edit() as before:
             self._assign_path(path, value)
             self._check(before)
 
     def _assign_path(self, path: str, value: Any) -> None:
-        """Write a config field by dotted path without the cross-field check."""
+        """Set an option by its path, without checking that the options agree."""
         path = _normalize_config_path(path)
         parts = path.split(".")
         if len(parts) < 2 or not all(parts):
@@ -540,9 +601,10 @@ class _GlobalConfig:
         self._replace_layer(layer_name, new_layer)
 
     def _check(self, before: ConfigSnapshot) -> None:
-        """Run the cross-field checks after one write; undo it if they fail.
+        """Check that the options agree after one of them is set.
 
-        A constraint violation explains how to change options that must agree.
+        If they do not, the error also says how to change options that have to
+        agree.
         """
         if not self.infrastructure.validate_config:
             return
@@ -565,17 +627,13 @@ class _GlobalConfig:
             raise ConfigurationError(f"{exc} {advice}") from None
 
     def __iter__(self) -> Iterator[str]:
-        """Yield every leaf field as a dotted path in dataclass declaration order.
-
-        Order: numerics fields, formalism fields (iit then actual_causation
-        leaves, in declaration order), infrastructure fields.
-        """
+        """Yield the path of every option: numerics, formalism, infrastructure."""
         yield from _iter_leaf_paths(self.numerics, "numerics")
         yield from _iter_leaf_paths(self.formalism, "formalism")
         yield from _iter_leaf_paths(self.infrastructure, "infrastructure")
 
     def __contains__(self, path: object) -> bool:
-        """Return True if ``path`` resolves to a leaf via ``__getitem__``."""
+        """Whether ``config[path]`` returns a value."""
         if not isinstance(path, str):
             return False
         try:
@@ -585,23 +643,23 @@ class _GlobalConfig:
         return True
 
     def __len__(self) -> int:
-        """Return the number of leaf fields across all layers."""
+        """The number of options."""
         return _NUM_LEAF_FIELDS
 
     def keys(self) -> list[str]:
-        """Return a list of dotted leaf paths in declaration order."""
+        """Return the path of every option, such as ``numerics.precision``."""
         return list(self)
 
     def values(self) -> list[Any]:
-        """Return a list of leaf values in declaration order."""
+        """Return the value of every option, in the order of :meth:`keys`."""
         return [self[k] for k in self]
 
     def items(self) -> list[tuple[str, Any]]:
-        """Return a list of ``(path, value)`` pairs in declaration order."""
+        """Return the path and the value of every option."""
         return [(k, self[k]) for k in self]
 
     def get(self, path: str, default: Any = None) -> Any:
-        """Return ``self[path]`` or ``default`` if the path doesn't resolve."""
+        """Return the value of an option, or ``default`` if it does not exist."""
         try:
             return self[path]
         except KeyError:
@@ -613,13 +671,7 @@ class _GlobalConfig:
         ).rstrip()
 
     def __dir__(self) -> list[str]:
-        """Advertise leaf setting names for tab completion.
-
-        ``pyphi.config.<TAB>`` shows leaf settings (``precision``,
-        ``parallel``, ``mechanism_phi_measure``, …) directly, so users
-        don't have to memorize which setting lives in which layer.
-        Also includes the layer objects themselves and the methods.
-        """
+        """The names for tab completion: the options, the groups and the methods."""
         return list(_DIR_ENTRIES)
 
     def __getattribute__(self, name: str) -> Any:
@@ -642,7 +694,7 @@ class _GlobalConfig:
             self._check(before)
 
     def _assign(self, name: str, value: Any) -> None:
-        """Write the option or layer ``name`` without the cross-field check."""
+        """Set an option or a group by name, without checking that the options agree."""
         field_name = name.lower() if name.isupper() else name
         if field_name != name and field_name in FIELD_TO_LAYER:
             _warn_uppercase(name, stacklevel=4)
@@ -698,7 +750,7 @@ class _GlobalConfig:
 
 
 def _read_config_attribute(config: _GlobalConfig, name: str) -> Any:
-    """Resolve methods and flat fields, with diagnostics for unknown names."""
+    """Return a method, or the value of an option, given its name."""
     try:
         return object.__getattribute__(config, name)
     except AttributeError:
@@ -739,7 +791,7 @@ def _flush_pending(
     pending: dict[tuple[str, str | None], dict[str, Any]],
     pending_subs: dict[str, Any],
 ) -> None:
-    """Apply coalesced per-layer edits with at most one ``replace`` per layer."""
+    """Apply the collected changes, replacing each group at most once."""
     infra_edits = pending.pop(("infrastructure", None), None)
     if infra_edits:
         cfg._replace_layer("infrastructure", replace(cfg.infrastructure, **infra_edits))
@@ -765,7 +817,7 @@ def _flush_pending(
 
 
 def _apply_override_values(cfg: _GlobalConfig, new_values: Mapping[str, Any]) -> None:
-    """Apply ``new_values`` in insertion order, coalescing same-layer edits."""
+    """Apply the options in order, collecting changes to the same group."""
     pending: dict[tuple[str, str | None], dict[str, Any]] = {}
     pending_subs: dict[str, Any] = {}
     for name, value in new_values.items():
@@ -829,10 +881,7 @@ def _apply_override_values(cfg: _GlobalConfig, new_values: Mapping[str, Any]) ->
 
 
 class _OverrideContext(contextlib.ContextDecorator):
-    """Scoped override returned by :meth:`_GlobalConfig.override`.
-
-    Nested entries keep their reset tokens in the current execution context.
-    """
+    """The context manager and decorator that :meth:`_GlobalConfig.override` returns."""
 
     def __init__(
         self,

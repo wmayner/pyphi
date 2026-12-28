@@ -1,23 +1,37 @@
 # pyright: strict
-"""Search for the first two normalized scores with many sources and targets.
+"""Exact minimum partition of a large mechanism and purview of binary units.
 
-For a fixed state each target retains one mask of sources, possibly empty.
-Different masks must be disjoint. On the effect side no mask can be full.
-On the cause side the targets cannot all retain the same nonempty mask.
-These conditions suffice. Group targets by mask, then put all unused
-sources in a single remaining block.
+:mod:`pyphi.formalism.iit4._mechanism_mip` uses this module for binary pairs
+with 11 to 16 sources and 4 to 16 targets, whose sources have too many set
+partitions for :mod:`pyphi.formalism.iit4._separable_mip`. *Sources* are the
+units at the earlier end of the connections (the mechanism for effects, the
+purview for causes) and *targets* those at the later end.
 
-Two legal trials bound the second normalized score. Subtract this bound
-times the number of severed connections from each target's signed cost.
-Every candidate must have nonpositive total reduced cost, up to a guard
-for ties and rounding. Allow each target its cheapest mask independently.
-The negative of this sum bounds the total excess cost above those minima.
-Enumerate all compatible choices within that budget, then restore the
-ordinary sweep order. The bounds discard rows only. The usual product
-and tie rules still evaluate the remaining rows.
+For a fixed state each target keeps one set of sources, written as a bitmask
+and possibly empty. Different masks must be disjoint. On the effect side no
+mask can be full. On the cause side the targets cannot all keep the same
+nonempty mask. These conditions suffice: the targets with the same mask form a
+part with those sources, and all unused sources form a single remaining part.
 
-A search with too many visits or candidates defers to the existing
-searches. Its worst case is still exhaustive.
+The normalized φ of any two valid partitions bounds the second-least value from
+above. This bound times the number of severed connections is subtracted from
+each target's contribution to φ. The total is then at most zero for every
+partition at or below the bound, up to an allowance for ties and rounding.
+Letting each target take its cheapest mask independently bounds the total from
+below, and the difference is the budget for departing from those masks. The
+search lists all compatible choices within that budget and puts them in the
+order of :func:`pyphi.partition.all_joint_partitions`. The bounds only discard
+partitions; the usual product and tie rules evaluate the rest.
+
+If there are too many choices, the search first tests whether a whole family of
+partitions has φ = 0 (:mod:`pyphi.formalism.iit4._product_bounds`), then
+branches on blocks of sources (:mod:`pyphi.formalism.iit4._block_mip`), and
+finally compares the partitions after removing what their costs have in common
+(:func:`pyphi.formalism.iit4._product_bounds.centered_costs`). If its limits are
+still exceeded it raises
+:exc:`~pyphi.formalism.iit4._separable_mip.TooManyPartitions`, and
+:mod:`pyphi.formalism.iit4._lagrangian_mip` takes over. The worst case is still
+exhaustive.
 """
 
 from __future__ import annotations
@@ -52,7 +66,7 @@ type _Batch = tuple[
 
 
 def supports(sources: int, targets: int) -> bool:
-    """Whether the pair is beyond the regular searches and fits the mask tables."""
+    """Whether a pair has 11 to 16 sources and 4 to 16 targets."""
     return (
         _separable_mip.MAX_SOURCES < sources <= _few_targets_mip.MAX_SOURCES
         and 4 <= targets <= _separable_mip.MAX_TARGETS
@@ -60,7 +74,7 @@ def supports(sources: int, targets: int) -> bool:
 
 
 def _compatible(row: _Row, cause: bool) -> bool:
-    """Check proper masks for equality or disjointness and a legal split."""
+    """Whether masks that are not full are equal or disjoint and split the mechanism."""
     used = set(row)
     if cause and len(used) == 1 and 0 not in used:
         return False
@@ -75,7 +89,7 @@ def _compatible(row: _Row, cause: bool) -> bool:
 def _choices(
     costs: _Costs, ceiling: float, masks: _Masks | None = None
 ) -> Iterator[_Row]:
-    """Enumerate equal or disjoint masks within the total cost budget."""
+    """List equal or disjoint masks whose total cost is at most ``ceiling``."""
     least = costs.min(axis=1)
     budget = ceiling - math.fsum(least)
     if budget < 0:
@@ -125,11 +139,12 @@ def _choices(
 
 
 def _prefix(terms: _Costs, ceiling: float, cause: bool) -> Iterator[_Row]:
-    """Screen the first two mechanism partitions for an early stop.
+    """List early partitions whose φ may be small enough to stop the search.
 
-    The complete cut comes first. The next mechanism blocks are unit 0
-    and all remaining units. Effects assign each target to either block
-    or neither. Causes assign two disjoint purview sets to these blocks.
+    The complete cut comes first in the enumeration, followed by the partitions
+    that divide the mechanism into unit 0 and all remaining units. For effects each
+    target keeps one of these two blocks or neither. For causes the two blocks keep
+    disjoint sets of purview units.
     """
     count, size = terms.shape
     yield (0,) * count
@@ -150,12 +165,12 @@ def _prefix(terms: _Costs, ceiling: float, cause: bool) -> Iterator[_Row]:
 
 
 def _short_cause_prefix(terms: _Costs, ceiling: float) -> Iterator[_Row]:
-    """Screen the complete cut and assignments with up to two purview blocks.
+    """List the early partitions of :func:`_prefix` with at most two purview blocks.
 
-    For the first split of the mechanism, ``_joint_assignments`` visits
-    these before any three-block assignment. Either mechanism block
-    keeps nothing, or the retained sets are complements. All three cases
-    take linear time in the number of masks. The caller restores order.
+    For the first division of the mechanism, ``_joint_assignments`` visits these
+    before any partition with three purview blocks. Either one mechanism block
+    keeps nothing, or the two keep complementary sets. All three cases take linear
+    time in the number of masks. The caller restores the order.
     """
     count, size = terms.shape
     first = terms[0]
@@ -170,7 +185,7 @@ def _short_cause_prefix(terms: _Costs, ceiling: float) -> Iterator[_Row]:
 
 
 def _first_cause_rows(sources: int, targets: int) -> Iterator[_Row]:
-    """Yield the complete cut and the first few ordinary cause assignments."""
+    """Yield the complete cut and the first partitions after it, for a cause."""
     yield (0,) * targets
     assignments = _joint_assignments(tuple(range(sources)), 2)
     for a, b, _ in islice(assignments, _CAUSE_PROBE_ROWS - 1):
@@ -215,7 +230,10 @@ def _block_changes(row: _Row, full: int, cause: bool) -> Iterator[_Row]:
 
 
 def _trials(terms: _Costs, weights: _Costs, direction: Direction) -> _Masks:
-    """Find feasible trials. A loose upper bound only widens collection."""
+    """Find some valid partitions with low normalized φ.
+
+    They bound the second-least value. A loose bound only lengthens the later list.
+    """
     count, size = terms.shape
     cause = direction == Direction.CAUSE
     empty = (0,) * count
@@ -261,7 +279,7 @@ def _trials(terms: _Costs, weights: _Costs, direction: Direction) -> _Masks:
 
 
 def _bounded(rows: Iterator[_Row]) -> set[_Row]:
-    """Collect unique rows within the search budget."""
+    """Collect distinct rows, up to the limit."""
     found: set[_Row] = set()
     for row in rows:
         found.add(row)
@@ -271,12 +289,13 @@ def _bounded(rows: Iterator[_Row]) -> set[_Row]:
 
 
 def _proper(costs: _Costs, pad: float) -> _Costs:
-    """Bound a fixed mask by the cheapest compatible choices elsewhere.
+    """Exclude masks that no partition within the budget can use.
 
-    A target retaining A forces each other mask to equal A or be a subset
-    of its complement. Ignore conflicts among the other targets. Removing
-    masks that already cost too much under this relaxation can avoid a
-    large traversal even when many individual masks look competitive.
+    If a target keeps A, every other mask equals A or is a subset of its
+    complement. The cheapest such masks, ignoring conflicts among the other
+    targets, bound the total cost from below. Excluding the masks whose bound is
+    too high can avoid a large traversal, even when many of them look competitive
+    on their own.
     """
     proper = costs.copy()
     proper[:, -1] = np.inf
@@ -287,7 +306,11 @@ def _proper(costs: _Costs, pad: float) -> _Costs:
 
 
 def _collect(costs: _Costs, cause: bool, pad: float) -> set[_Row]:
-    """Include all competitors with either proper masks or a full cause mask."""
+    """List every partition at or below the bound.
+
+    A cause in which one target keeps the whole purview is listed separately, since
+    every other target then keeps all of it or none.
+    """
     found = _bounded(
         row
         for row in _choices(_proper(costs, pad), pad)
@@ -308,7 +331,10 @@ def _collect(costs: _Costs, cause: bool, pad: float) -> set[_Row]:
 
 
 class CertifiedZero(Exception):
-    """Hand a proven zero family directly to the selection layer."""
+    """Raised when a family of partitions is proved to have φ = 0.
+
+    Its ``certificate`` replaces the list of partitions.
+    """
 
     def __init__(self, certificate: _product_bounds.ZeroTieCertificate) -> None:
         super().__init__(certificate)
@@ -323,10 +349,11 @@ def _collect_blocks(
     cause: bool,
     pad: float,
 ) -> set[_Row]:
-    """Collect every competitor by source block, tightening the second score.
+    """List every partition at or below the bound, by blocks of sources.
 
-    Rows found below the current bound on the second normalized score
-    lower it. Without such progress the limit was reached by near ties.
+    If the list reaches its limit, the partitions found may lower the bound on the
+    second-least normalized φ, and the search starts again from it. If they do not,
+    too many partitions nearly tie, and the search gives up.
     """
     limit = _separable_mip.MAX_COLLECTED
     budget = _block_mip.Budget()
@@ -349,7 +376,7 @@ def _collect_blocks(
 
 
 def _locate(rows: set[_Row], direction: Direction, sources: int, prefix: bool) -> _Batch:
-    """Reconstruct partitions and restore the order of all joint partitions."""
+    """Build the partitions of some rows, in the order of all joint partitions."""
     ranked = sorted(
         (
             (
@@ -380,11 +407,27 @@ def batches(
     replay: _partition_scores.Replay | None = None,
     strategy: tuple[str, ...] = ("NORMALIZED_PHI", "NEGATIVE_PHI"),
 ) -> Iterator[_Batch]:
-    """Yield ordered rows, their partitions and whether they cover only a prefix.
+    """Yield the partitions that may be selected, in enumeration order.
 
-    The caller checks positivity and rules out underflow of any factor
-    product. A prefix is usable only if a row stops the sweep. Otherwise
-    keep searching, even when a trial winner occurs inside the prefix.
+    Each batch holds the rows of masks, their partitions, and whether they cover
+    only the start of the enumeration. Such a prefix is enough only if the search
+    stops within it. Otherwise the next batch is needed, even if the prefix holds
+    the best partition found so far. Unless ``prefix_only`` is set, the last batch
+    holds every partition that could be the minimum partition or its nearest rival.
+    Nothing is yielded if a source is not binary or a value is outside the range
+    that this search supports.
+
+    The caller checks that every factor is positive and that no product of them can
+    underflow.
+
+    Raises
+    ------
+    TooManyPartitions
+        If too many partitions nearly tie.
+    BelowCutoff
+        If a valid partition has normalized φ below ``cutoff_ratio``.
+    CertifiedZero
+        If a family of partitions is proved to have φ = 0.
     """
     if (
         values.source_sizes is not None

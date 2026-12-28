@@ -1,3 +1,3 @@
 # pyright: strict
 # deferred/__init__.py
-"""Provides deferred imports to minimize core runtime dependencies."""
+"""Optional packages, which are imported when they are first used."""

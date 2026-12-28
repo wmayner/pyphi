@@ -1,8 +1,6 @@
-"""Shared execution helpers across parallel backends.
+"""Code that the process, thread and Dask backends share.
 
-Keeps sequential fallback, unknown-length lazy-prefix gating, and chunk-future
-collection (ordering, progress, short-circuit, and exception cancellation)
-identical across the local-process, local-thread, and Dask schedulers.
+It makes them treat order, progress, early stopping and errors in the same way.
 """
 
 from __future__ import annotations
@@ -38,11 +36,11 @@ def _process_chunk(
     map_kwargs: dict[str, Any],
     shortcircuit_func: Callable[[Any], bool] | None,
 ) -> tuple[list[Any], bool]:
-    """Process one chunk in a worker, returning ``(results, triggered)``.
+    """Evaluate one chunk in a worker.
 
-    Evaluates ``shortcircuit_func`` at most once per item; when it returns
-    true, stops immediately at the triggering item and reports
-    ``triggered=True`` so the collector does not re-evaluate the predicate.
+    Returns the results and whether ``shortcircuit_func`` stopped the
+    evaluation. That function is called once for each result, so its caller does
+    not have to call it again.
     """
     results: list[Any] = []
     for args in zip(*chunk_iterables, strict=False):
@@ -54,6 +52,7 @@ def _process_chunk(
 
 
 def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any) -> Any:
+    """Call ``fn`` in a worker, with the settings in ``snapshot``."""
     token = _in_worker.set(True)
     try:
         with config._use_snapshot(snapshot):
@@ -63,12 +62,12 @@ def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any
 
 
 def _make_worker_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
-    """Scope a chunk to the caller's configuration with parallelism disabled."""
+    """Return a version of ``fn`` for workers, with these settings but no parallelism."""
     return partial(_run_worker, fn, snapshot.without_parallelism())
 
 
 def cancel_futures(futures: list[Any]) -> None:
-    """Best-effort cancellation of all unfinished futures."""
+    """Cancel the futures that have not finished, where possible."""
     for future in futures:
         if not future.done():
             future.cancel()
@@ -83,7 +82,7 @@ def run_sequential(
     map_kwargs: dict[str, Any],
     progress_bar: Any = None,
 ) -> Any:
-    """Map ``fn`` sequentially over zipped ``iterables`` with short-circuit."""
+    """Apply ``fn`` to the items one after another and combine the results."""
 
     results: list[Any] = []
     for args in zip(*iterables, strict=False):
@@ -109,7 +108,11 @@ def run_sequential_fold(
     acc: Any = None,
     start_index: int = 0,
 ) -> Any:
-    """Stream ``fn`` sequentially into ``fold`` with exact completeness tracking."""
+    """Apply ``fn`` to the items one after another and combine the results with a fold.
+
+    ``acc`` and ``start_index`` continue a fold that already has some results.
+    The fold is told whether every item was evaluated.
+    """
     if acc is None:
         acc = fold.create()
     idx = start_index
@@ -179,7 +182,11 @@ def _fold_chunk_in_worker(
     worker_fold: Fold[Any, Any, Any],
     is_cancelled: Callable[[], bool] | None,
 ) -> tuple[Any, int, bool]:
-    """Fold one chunk inside a worker, stopping early on short-circuit or cancel."""
+    """Evaluate one chunk in a worker and combine its results there.
+
+    Returns the summary of the results, the number of items evaluated, and
+    whether ``shortcircuit_func`` stopped the evaluation.
+    """
     acc = worker_fold.create()
     count = 0
     triggered = False
@@ -213,7 +220,12 @@ def _process_chunk_fold(
     worker_fold: Fold[Any, Any, Any] | None,
     cancel_event: Any = None,
 ) -> tuple[Any, int, bool]:
-    """Process one folded chunk, returning ``(payload, count, triggered)``."""
+    """Evaluate one chunk of a fold in a worker.
+
+    Returns the summary of the results, or the list of them if ``worker_fold``
+    is ``None``, then the number of items evaluated and whether
+    ``shortcircuit_func`` stopped the evaluation.
+    """
     is_cancelled = cancel_event.is_set if cancel_event is not None else None
     if worker_fold is not None:
         return _fold_chunk_in_worker(
@@ -245,7 +257,25 @@ def _process_chunk_fold(
 
 @dataclass
 class PreparedFoldStream:
-    """State handed from :func:`prepare_fold_stream` to :func:`run_windowed_fold`."""
+    """The part of a fold that is left for the workers.
+
+    Attributes
+    ----------
+    acc : Accumulator
+        What has been combined so far.
+    chunk_iter : iterator of tuple
+        The remaining chunks. Each has its items and their indices, or only the
+        index of the first item if they are consecutive.
+    evaluated : int
+        The number of items already evaluated.
+    single_arg : bool
+        Whether the function takes one item, and not a tuple with one from each
+        iterable.
+    combine_in_worker : bool
+        Whether the workers combine the results of their chunks.
+    worker_fold : Fold or None
+        The fold that they use for it.
+    """
 
     acc: Any
     chunk_iter: Iterator[tuple[list[Any], int | list[int]]]
@@ -258,7 +288,7 @@ class PreparedFoldStream:
 def _lazy_chunks(
     stream: Iterator[Any], chunksize: int, start: int
 ) -> Iterator[tuple[list[Any], int]]:
-    """Pull bounded ``chunksize`` slices lazily from ``stream``."""
+    """Yield chunks of ``chunksize`` items, each with the index of its first item."""
     pos = start
     while True:
         batch = list(islice(stream, chunksize))
@@ -273,7 +303,7 @@ def _indexed_cost_chunks(
     bins: Sequence[list[int]],
     single_arg: bool,
 ) -> Iterator[tuple[list[Any], list[int]]]:
-    """Yield ``(chunk_items, orig_indices)`` for cost-balanced index bins."""
+    """Yield the items in each group of indices, together with the indices."""
     if single_arg:
         col0 = materialized[0]
         for indices in bins:
@@ -301,7 +331,7 @@ def _prepare_sized_fold_stream(
     progress_bar: Any,
     sample_when_known: bool,
 ) -> tuple[bool, Any]:
-    """Prepare a fold stream when ``size_func`` requests cost-balanced bins."""
+    """Do the work of :func:`prepare_fold_stream` when ``size_func`` is given."""
     single_arg = len(iterables) == 1
     materialized: list[Sequence[Any]] = [
         it if isinstance(it, Sequence) else list(it) for it in iterables
@@ -391,11 +421,20 @@ def prepare_fold_stream(  # noqa: PLR0911
     progress_bar: Any = None,
     sample_when_known: bool = True,
 ) -> tuple[bool, Any]:
-    """Lazily gate and sample a folded stream without materializing unknown inputs.
+    """Start a fold, and decide whether workers do the rest of it.
 
-    Returns ``(True, final_result)`` when sequential execution finishes the
-    stream (below threshold, single chunk, or early short-circuit), or
-    ``(False, PreparedFoldStream)`` ready for bounded-window parallel dispatch.
+    If the chunk size is not fixed, a few items are evaluated here to choose it.
+    The items are not all read at this point, unless ``chunking`` has a
+    ``size_func``.
+
+    Returns
+    -------
+    done : bool
+        Whether the fold is finished, because there were few items or it stopped
+        early.
+    state : object
+        The result of the fold if it is finished, and a
+        :class:`PreparedFoldStream` for :func:`run_windowed_fold` if it is not.
     """
     single_arg = len(iterables) == 1
     acc = fold.create()
@@ -579,7 +618,7 @@ def _finish_sequential_stream(
     total: int | None,
     progress_bar: Any,
 ) -> Any:
-    """Finish draining a partially-consumed stream sequentially into ``acc``."""
+    """Evaluate the rest of the items here and return the result of the fold."""
     idx = evaluated
     complete = True
     sc_active = shortcircuit.active
@@ -616,7 +655,11 @@ def run_windowed_fold(
     total: int | None,
     progress_bar: Any = None,
 ) -> Any:
-    """Execute a prepared fold stream over a bounded sliding window of futures."""
+    """Have workers do the rest of a fold, and return its result.
+
+    At most ``max_in_flight`` chunks are submitted at a time, which limits the
+    memory needed.
+    """
     in_flight: deque[tuple[Any, int | list[int], int]] = deque()
     exhausted = False
     chunk_iter = stream.chunk_iter
@@ -703,15 +746,20 @@ def gate_unknown_length(
     shortcircuit: Any,
     map_kwargs: dict[str, Any],
 ) -> tuple[bool, Any]:
-    """Consume an unknown-length iterator lazily up to ``sequential_threshold``.
+    """Evaluate the first items of an iterator, and decide whether workers do the rest.
 
-    Decides sequential vs parallel without draining a huge or infinite
-    generator. Items are mapped one at a time up to ``sequential_threshold``;
-    if the iterator ends or short-circuits first, returns ``(True, reduced)``.
-    Otherwise materializes the remainder and returns
-    ``(False, (items, more_items, prefixed_reducer, updated_chunking))`` so
-    the caller can dispatch the remainder in parallel and prepend the already
-    computed prefix before reduction.
+    This makes it possible to run a short iterator without workers, although its
+    length is not known in advance.
+
+    Returns
+    -------
+    done : bool
+        Whether the computation is finished, because there were no more than
+        ``sequential_threshold`` items or it stopped early.
+    state : object
+        The result if it is finished. If it is not, a tuple with the remaining
+        items, those of the other iterables, a reducer that puts the results so
+        far in front, and the chunking policy for the rest.
     """
     threshold = max(chunking.sequential_threshold, 1)
     prefix: list[Any] = []
@@ -753,12 +801,13 @@ def collect_chunk_futures(
     cancel_fn: Callable[[list[Any]], None],
     progress_bar: Any = None,
 ) -> list[Any]:
-    """Collect chunk futures with uniform ordering, short-circuit, and cancel semantics.
+    """Return the results of the submitted chunks.
 
-    Collects in submission order whenever ``ordered`` or ``shortcircuit_active``
-    is True (so short-circuit truncation always matches the sequential prefix),
-    and in completion order otherwise. Cancels pending futures on short-circuit
-    or any exception before propagating.
+    If ``ordered`` is true, or if the computation can stop early, they are in
+    the order of submission, so that stopping early gives the same results as
+    without workers. Otherwise they are in the order in which the chunks finish.
+    If the computation stops early or raises an error, the remaining chunks are
+    cancelled.
     """
     results: list[Any] = []
     iterator: Iterable[Any] = (

@@ -1,4 +1,4 @@
-"""Matching: the expected differentiation gap between world and noise."""
+"""Matching, the perceptual differentiation due to an environment beyond chance."""
 
 from __future__ import annotations
 
@@ -64,43 +64,37 @@ def _dp_for_mask(
 
 @dataclass(frozen=True, repr=False)
 class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """The result of a matching computation (Eq. 21).
+    """An estimate of matching M from randomly drawn stimulus sequences.
 
-    Carries everything needed to reproduce the value: the seed, the sampling
-    parameters, and the per-trial perceptual differentiation of the world and
-    noise sequences.
+    :func:`~pyphi.matching.matching` returns this.
 
     Attributes
     ----------
     value : float
-        The matching estimate: the mean of ``world_differentiation`` minus the
-        mean of ``noise_differentiation``.
+        The estimate of M: the mean of ``world_differentiation`` minus the mean of
+        ``noise_differentiation``.
     seed : int
-        The seed of the RNG used to draw the sequences.
+        The seed the sequences were drawn with.
     n_trials : int
-        The number of paired world/noise sequences sampled.
+        The number of trials. Each has one world sequence and one noise sequence.
     k : int
-        The length of each sampled stimulus sequence.
-    world_differentiation : tuple of float
-        Per-trial perceptual differentiation of the world sequences. When the
-        maximum was taken over window lengths, each value is the trial's mean
-        over all windows of the winning length.
-    noise_differentiation : tuple of float
-        Per-trial perceptual differentiation of the noise sequences, computed
-        as for ``world_differentiation``.
+        The number of stimuli in each sequence.
+    world_differentiation : tuple[float, ...]
+        The perceptual differentiation D_p of the world sequence of each trial. If
+        windows were searched, each value is the mean D_p over the trial's windows
+        of the length ``window_length``.
+    noise_differentiation : tuple[float, ...]
+        The same for the noise sequence of each trial.
     window_length : int or None
-        The winning window length when the maximum was taken over contiguous
-        subsequences; ``None`` when the full sequence was used.
-    gap_by_length : dict of int to float, or None
-        The estimated gap for each window length from 2 to ``k`` when the
-        maximum was taken over contiguous subsequences; ``None`` when the
-        full sequence was used. ``value`` is its largest entry.
+        The window length that gave the largest estimate (the shortest, if
+        several did), or ``None`` if whole sequences were used.
+    gap_by_length : dict[int, float] or None
+        The estimate for each window length from 2 to ``k``, or ``None`` if whole
+        sequences were used.
     config : ConfigSnapshot or None
-        Configuration snapshot active when matching ran. Excluded from
-        equality and hashing so metadata never disrupts reproducibility checks.
+        The configuration at the time. Not compared by ``==``.
     provenance : Provenance or None
-        Execution environment and timing metadata. Excluded from equality and
-        hashing.
+        The software versions, machine and running time. Not compared by ``==``.
     """
 
     value: float
@@ -116,7 +110,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
     @property
     def differences(self) -> tuple[float, ...]:
-        """Per-trial paired differences, world minus noise."""
+        """The difference in D_p between world and noise in each trial."""
         return tuple(
             world - noise
             for world, noise in zip(
@@ -126,20 +120,13 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
     @property
     def standard_error(self) -> float:
-        """Standard error of ``value``, from the paired per-trial differences.
+        """The standard error of ``value``.
 
-        The sample standard deviation of the per-trial differences (world
-        minus noise) divided by the square root of the number of trials;
-        ``nan`` for a single trial. The world and noise sequences of a trial
-        share their random numbers, so the difference is the unit of
-        observation.
-
-        When the maximum was taken over window lengths, this is the standard
-        error of the estimate for the winning length alone. It does not
-        include the uncertainty of the selection, and ``value`` is then
-        biased upward, because the largest of several noisy estimates
-        exceeds on average the largest of the quantities they estimate. The
-        bias shrinks as 1/√``n_trials``.
+        This is the standard deviation of :attr:`differences` divided by the square
+        root of the number of trials, or ``nan`` for a single trial. If windows were
+        searched, it does not include the uncertainty about which window length is
+        best, and ``value`` is biased upward, by an amount that shrinks at least as fast
+        as 1/√``n_trials``.
         """
         if self.n_trials < 2:
             return math.nan
@@ -147,11 +134,10 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         return float(differences.std(ddof=1) / math.sqrt(self.n_trials))
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the result as a dictionary of built-in types.
+        """Return the result as a dictionary that ``json.dumps`` can write.
 
-        The dictionary holds every field and the standard error, and can be
-        written with ``json.dumps``; the keys of ``gap_by_length`` become
-        strings there, as JSON requires.
+        It holds the standard error and every field except ``config`` and
+        ``provenance``. JSON turns the keys of ``gap_by_length`` into strings.
         """
         return {
             "value": float(self.value),
@@ -180,14 +166,13 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         )
 
     def to_pandas(self) -> pd.DataFrame:
-        """Return the per-trial values as a DataFrame, one row per trial.
+        """Return a table of the trials.
 
         Returns
         -------
         pandas.DataFrame
-            Columns ``trial`` (0-based), ``world_differentiation``,
-            ``noise_differentiation`` and ``difference`` (world minus noise).
-            The mean of ``difference`` is ``value``.
+            One row per trial, with the columns ``trial``,
+            ``world_differentiation``, ``noise_differentiation`` and ``difference``.
         """
         return self._to_pandas()
 
@@ -231,17 +216,16 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         )
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this matching result with :func:`pyphi.visualize.plot_matching`.
+        """Plot the result with :func:`pyphi.visualize.plot_matching`.
 
         Parameters
         ----------
-        **kwargs : Any
+        **kwargs
             Passed to :func:`pyphi.visualize.plot_matching`.
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_matching`.
+        plotly.graph_objects.Figure
         """
         from pyphi.visualize import plot_matching
 
@@ -250,32 +234,32 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
 @dataclass(frozen=True, repr=False)
 class ExactMatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """The exact value of matching (Eq. 21) for independent stimuli.
+    """Matching M as an exact expected value.
+
+    :func:`~pyphi.matching.exact_matching` returns this.
 
     Attributes
     ----------
     value : float
-        Matching: ``world_differentiation`` minus ``noise_differentiation``.
+        M: ``world_differentiation`` minus ``noise_differentiation``.
     k : int
-        The length of the stimulus sequences.
+        The number of stimuli in a sequence.
     world_differentiation : float
-        The expected perceptual differentiation of a world sequence of the
-        reported length (``window_length``, or ``k`` for the full sequence).
+        The expected perceptual differentiation D_p of a world sequence. If
+        windows were searched, the sequence has ``window_length`` stimuli instead
+        of ``k``.
     noise_differentiation : float
-        The expected perceptual differentiation of a noise sequence of that
-        length.
+        The same for a noise sequence.
     window_length : int or None
-        The window length with the largest expected gap when the maximum was
-        taken over contiguous subsequences; ``None`` when the full sequence
-        was used.
-    gap_by_length : dict of int to float, or None
-        The expected gap for each window length from 2 to ``k`` when the
-        maximum was taken over contiguous subsequences; ``None`` when the
-        full sequence was used. ``value`` is its largest entry.
+        The window length with the largest value (the shortest, if several have
+        it), or ``None`` if the whole sequence was used.
+    gap_by_length : dict[int, float] or None
+        The value for each window length from 2 to ``k``, or ``None`` if the whole
+        sequence was used.
     config : ConfigSnapshot or None
-        Configuration snapshot active when matching ran.
+        The configuration at the time. Not compared by ``==``.
     provenance : Provenance or None
-        Execution environment and timing metadata.
+        The software versions, machine and running time. Not compared by ``==``.
     """
 
     value: float
@@ -288,10 +272,10 @@ class ExactMatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializabl
     provenance: Provenance | None = field(default=None, compare=False, hash=False)
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the result as a dictionary of built-in types.
+        """Return the result as a dictionary that ``json.dumps`` can write.
 
-        The dictionary can be written with ``json.dumps``; the keys of
-        ``gap_by_length`` become strings there, as JSON requires.
+        It holds every field except ``config`` and ``provenance``. JSON turns the keys
+        of ``gap_by_length`` into strings.
         """
         return {
             "value": float(self.value),
@@ -360,17 +344,16 @@ class ExactMatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializabl
         )
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this exact matching result with :func:`pyphi.visualize.plot_matching`.
+        """Plot the result with :func:`pyphi.visualize.plot_matching`.
 
         Parameters
         ----------
-        **kwargs : Any
+        **kwargs
             Passed to :func:`pyphi.visualize.plot_matching`.
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_matching`.
+        plotly.graph_objects.Figure
         """
         from pyphi.visualize import plot_matching
 
@@ -426,43 +409,38 @@ def expected_differentiation(
 ) -> np.ndarray:
     """Expected perceptual differentiation of sequences of independent stimuli.
 
+    :func:`~pyphi.matching.exact_matching` applies this to the world and to noise.
+
     Parameters
     ----------
     richness : array_like of float
-        The perceptual richness of the structure each stimulus triggers: the
-        summed perception values of all its components.
+        The perceptual richness of the structure that each stimulus triggers.
     blocks : Iterable
-        The components that two or more structures hold, as blocks
-        ``(columns, values, multiplicity)``: ``values[r, c]`` is the
+        The distinctions and relations that two or more structures have in common,
+        as blocks ``(columns, values, multiplicity)``. ``values[r, c]`` is the
         perception value of component ``r`` in the structure of stimulus
-        ``columns[c]`` (or ``columns[r, c]``), 0 where that structure does
-        not hold it, and every row counts ``multiplicity`` times.
+        ``columns[c]`` (or ``columns[r, c]``), and 0 where that structure lacks
+        it. Every row counts ``multiplicity`` times.
     probabilities : array_like of float
-        The probability of each stimulus, or several such distributions as
-        rows.
+        The probability of each stimulus, or several such distributions as rows.
     lengths : array_like of int
         The sequence lengths, each at least 1.
 
     Returns
     -------
     numpy.ndarray
-        The expectation for each length; with several distributions, one row
-        per distribution.
+        The expected value for each length. With several distributions there is
+        one row for each.
 
     Notes
     -----
-    The perceptual differentiation of a sequence (Eq. 19) is the sum over
-    components of the largest perception value among the structures its
-    stimuli trigger, so it depends on the sequence only through the set of
-    stimuli that occur, and its expectation is a sum over components. A
-    component that one structure alone holds contributes its value times the
-    probability that the structure's stimulus s occurs in a sequence of
-    length L, 1 − (1 − π_s)^L;
-    summed over a structure's components that is its richness less the
-    values of its shared components. A shared component contributes the
-    expectation of the largest of its values among L draws
-    (:func:`_expected_largest`). The cost does not grow with the number of
-    sequences, m^L for m stimuli.
+    The perceptual differentiation of a sequence is the sum over components of the
+    largest perception value among the structures its stimuli trigger (Mayner,
+    Juel & Tononi 2024, Eq. 19), so its expected value is also a sum over
+    components. A component of one structure alone contributes its value times
+    1 − (1 − π)^L, the probability that the structure's stimulus, of probability π,
+    occurs in a sequence of length L. A shared component contributes the expected
+    largest of its values among L draws. No sequences are enumerated.
     """
     richness = np.asarray(richness, dtype=float)
     lengths = np.asarray(lengths, dtype=float).reshape(-1)
@@ -549,23 +527,27 @@ def _sampling_probabilities(distribution, stimuli) -> np.ndarray:
 
 @dataclass(frozen=True, repr=False)
 class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
-    """Matching between a system and a world distribution over stimuli.
+    """The perceptions of a system together with a world to match them against.
 
-    Matching (Eq. 21) is the expected excess of perceptual differentiation that
-    a complex's environment evokes over what random noise evokes.
+    :func:`~pyphi.matching.exact_matching` and :func:`~pyphi.matching.matching` do
+    the same in one call. The table from ``to_pandas()`` lists the probability of
+    each stimulus in the world and in noise, and the perceptual richness that it
+    triggers.
 
-    Attributes
+    Parameters
     ----------
     perceptions : Mapping[tuple[int, ...], Perception]
-        Maps each stimulus to the perceptual structure it triggers.
+        The perception that each stimulus triggers, from
+        :meth:`.PerceptualSystem.perceptions`. Noise is uniform over these stimuli.
     world_distribution : Mapping[tuple[int, ...], float]
-        The probability of each stimulus in the world; must sum to 1 and every
-        stimulus with positive probability must appear in ``perceptions``.
+        The probability of each stimulus in the world. Stimuli left out have
+        probability 0.
 
-    Notes
-    -----
-    The noise distribution is uniform over all stimuli that have a perceptual
-    structure (the structureless world).
+    Raises
+    ------
+    ValueError
+        If ``perceptions`` is empty or lacks a stimulus of the world, or if the
+        probabilities are negative or do not sum to 1.
     """
 
     perceptions: Mapping[tuple[int, ...], Perception]
@@ -588,7 +570,7 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
 
     @property
     def noise_distribution(self) -> dict[tuple[int, ...], float]:
-        """The structureless world: uniform over stimuli with a structure."""
+        """The probability of each stimulus in noise, equal for all of them."""
         stimuli = sorted(self.perceptions)
         return {stimulus: 1.0 / len(stimuli) for stimulus in stimuli}
 
@@ -602,74 +584,53 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> MatchingResult:
-        """Estimate matching M (Eq. 21) by seeded Monte Carlo sampling.
+        """Matching M, estimated from randomly drawn stimulus sequences.
 
-        Each trial samples a length-``k`` world sequence (i.i.d. from
-        ``world_distribution``) and a length-``k`` noise sequence (i.i.d. from
-        ``noise_distribution``) and compares their perceptual differentiation.
-        The two sequences are drawn from common random numbers (the same
-        uniform deviates mapped through each distribution's inverse CDF), so the
-        comparison is paired: identical distributions yield identical sequences
-        and a gap of exactly zero.
+        :func:`pyphi.matching.matching` explains the estimate and its parameters.
 
         Parameters
         ----------
         seed : int
-            Seed for the isolated ``numpy`` RNG; recorded in the result. A
-            non-negative integer.
+            The seed of the random number generator, at least 0.
         n_trials : int
-            Number of paired world/noise sequences to sample. Must be >= 1.
+            The number of pairs of sequences to draw, at least 1.
         k : int
-            Length of each stimulus sequence. Must be >= 1.
+            The number of stimuli in each sequence, at least 1.
         subsequence_max : bool, optional
-            If False (default), the gap is computed over the full sequence
-            (Eq. 21 with ``(a, b) = (1, k)``), a lower bound on the
-            maximized quantity. If True, the gap is estimated for every
-            window length from 2 to ``k`` (Eq. 21 maximizes over windows
-            ``(a, b)`` with ``a < b``, so ``k`` must be at least 2) and the
-            largest is returned, recording the winning length; equal gaps
-            resolve to the shortest length.
-        parallel : bool or None, optional
-            Evaluate unique stimulus sets in parallel when ``True``; ``None``
-            follows configuration.
-        progress : bool or None, optional
-            Show progress bar across unique stimulus sets; ``None`` follows
-            configuration.
+            Whether to take the largest estimate over windows of 2 to ``k``
+            consecutive stimuli. By default whole sequences are used.
+        parallel : bool, optional
+            Whether to compute in parallel. By default the configuration decides.
+        progress : bool, optional
+            Whether to show a progress bar. By default the configuration decides.
 
         Returns
         -------
         MatchingResult
-            The estimate, its inputs, and the per-trial world and noise
-            differentiation values.
+            The estimate, its standard error and the values for each trial.
 
         Raises
         ------
         TypeError
             If ``seed``, ``n_trials`` or ``k`` is not an integer.
         ValueError
-            If ``seed`` is negative, ``n_trials`` or ``k`` is less than 1, or
-            ``subsequence_max`` is true and ``k`` is less than 2.
+            If one of them is too small, or if ``subsequence_max`` is true and ``k``
+            is less than 2.
 
         Notes
         -----
-        Eq. 21 takes the maximum over windows of the *expected* gap. This
-        method does the same with each expectation replaced by a mean over
-        trials: the maximum is taken once, over the trial means. It is not
-        the mean over trials of each trial's own largest window gap, which
-        is a different and larger quantity.
+        The world and the noise sequence of a trial are obtained from the same random
+        numbers. If the world is itself uniform, the two sequences are therefore
+        identical and the estimate is exactly 0.
 
-        Stimuli are drawn independently from one distribution at every
-        position, so the expected gap of a window depends only on its length,
-        and the maximum over windows is a maximum over lengths. The gap for a
-        length is therefore estimated from all windows of that length
-        together: each trial contributes its mean over them. Choosing
-        between windows of one length would only select on sampling noise.
-
-        The full-sequence estimate is unbiased. The maximum over lengths is
-        biased upward, as the maximum of several noisy estimates is, by an
-        amount that shrinks as 1/√``n_trials``;
-        :attr:`MatchingResult.standard_error` does not include that
-        selection.
+        Eq. 21 maximizes the *expected* difference over windows. The expected
+        difference depends only on a window's length, because the stimuli are drawn
+        independently from one distribution. With ``subsequence_max``, the mean over
+        trials is therefore computed for each length, from all windows of that length,
+        and the largest mean is returned. This differs from the mean of each trial's
+        own largest difference, which is at least as large. The largest of several
+        estimates is still biased upward, by an amount that shrinks at least as fast as
+        1/√``n_trials``. The estimate for whole sequences is unbiased.
         """
         start_time = time.perf_counter()
         seed = as_integer("seed", seed, minimum=0)
@@ -787,63 +748,39 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
     def exact_matching(
         self, *, k: int, subsequence_max: bool = False
     ) -> ExactMatchingResult:
-        """Compute matching M (Eq. 21) exactly, without sampling.
+        """Matching M, as an exact expected value.
 
-        The value :meth:`matching` estimates: the expected perceptual
-        differentiation of a sequence of ``k`` stimuli drawn independently
-        from ``world_distribution``, less that of a sequence drawn from
-        ``noise_distribution``.
+        :func:`pyphi.matching.exact_matching` explains M and the parameters.
 
         Parameters
         ----------
         k : int
-            Length of each stimulus sequence. Must be >= 1.
+            The number of stimuli in a sequence, at least 1.
         subsequence_max : bool, optional
-            If False (default), the gap is that of the full sequence. If
-            True, the gap is computed for every window length from 2 to
-            ``k`` and the largest is returned, with the winning length;
-            equal gaps resolve to the shortest length. ``k`` must then be
-            at least 2.
+            Whether to take the largest value over windows of 2 to ``k`` consecutive
+            stimuli. By default the whole sequence is used.
 
         Returns
         -------
         ExactMatchingResult
-            The value and the two expectations it is the difference of.
+            M and the two expected values it is the difference of.
 
         Raises
         ------
         TypeError
             If ``k`` is not an integer.
         ValueError
-            If ``k`` is less than 1, or ``subsequence_max`` is true and
-            ``k`` is less than 2.
+            If ``k`` is less than 1, or if ``subsequence_max`` is true and ``k`` is
+            less than 2.
 
         Notes
         -----
-        The perceptual differentiation of a sequence depends only on the set
-        of stimuli in it, and is a sum over components of the largest
-        perception value among them, so its expectation over the m^k
-        sequences of m stimuli is a sum over components
-        (:func:`expected_differentiation`). The cost is that of one
-        perceptual differentiation of all the stimuli together, whatever the
-        sequence length: with closed-form relation summaries, the richness of
-        each structure and the relations among distinctions that two or more
-        structures share (:attr:`Differentiation.perceptual_differentiation`).
-
-        Stimuli are independent across positions, so the expected gap of a
-        window depends only on its length, and the maximum over windows of
-        Eq. 21 is a maximum over lengths. Unlike the largest of several
-        sampled estimates, it has no selection bias.
-
-        Which components of different structures are the same one is decided
-        once, among the structures of all stimuli; see
-        :class:`Differentiation`. :meth:`matching` decides it among the
-        structures of each sequence, which can differ only for φ values
-        within ``config.numerics.precision`` of one another.
-
-        The world distribution is the one :meth:`matching` draws from: the
-        last stimulus, in sorted order, takes whatever probability rounding
-        left over in the given values.
+        The perceptual differentiation of a sequence depends only on the set of
+        stimuli in it, and is a sum over distinctions and relations. Its expected
+        value is therefore a sum of the same kind, and no sequences are enumerated.
+        The cost is about that of the perceptual differentiation of all the stimuli
+        together (:attr:`Differentiation.perceptual_differentiation`), whatever the
+        value of ``k``.
         """
         start_time = time.perf_counter()
         k = as_integer("k", k, minimum=1)
@@ -941,35 +878,50 @@ def matching(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> MatchingResult:
-    """Estimate matching M (Eq. 21) by seeded Monte Carlo sampling.
+    """Matching M between a system and a world, estimated from random sequences.
+
+    In each of ``n_trials`` trials, a sequence of ``k`` stimuli is drawn from the
+    world and another from noise, in which every stimulus is equally likely. The
+    estimate is the mean difference between the perceptual differentiation D_p
+    that the two trigger (Mayner, Juel & Tononi 2024, Eq. 21). The paper's
+    simulations use 32 trials with sequences of 4 stimuli (Section 3.8).
+
+    For the value of M, prefer :func:`exact_matching`, which has no sampling
+    error. Use this function to see how D_p varies from one sequence to another,
+    or how precise an estimate a given number of trials allows, as in an
+    experiment.
 
     Parameters
     ----------
     perceptions : Mapping[tuple[int, ...], Perception]
-        Maps each stimulus to the perceptual structure it triggers.
+        The perception that each stimulus triggers, from
+        :meth:`.PerceptualSystem.perceptions`.
     world_distribution : Mapping[tuple[int, ...], float]
-        The probability of each stimulus in the world.
+        The probability of each stimulus in the world, as in
+        :func:`exact_matching`.
     seed : int
-        Seed for the isolated NumPy RNG.
+        The seed of the random number generator. The same seed gives the same
+        sequences.
     n_trials : int
-        Number of paired world/noise sequences to sample.
+        The number of pairs of sequences to draw.
     k : int
-        Length of each stimulus sequence.
+        The number of stimuli in each sequence. They are drawn independently.
     subsequence_max : bool, optional
-        Whether to maximize over window lengths from 2 to ``k``.
-    parallel : bool or None, optional
-        Evaluate unique stimulus sets in parallel when ``True``.
-    progress : bool or None, optional
-        Show progress bar across unique stimulus sets.
+        Whether to take the largest estimate over windows of 2 to ``k``
+        consecutive stimuli, as Eq. 21 does. The largest of several estimates is
+        biased upward. By default whole sequences are used, and the estimate is
+        unbiased.
+    parallel : bool, optional
+        Whether to compute in parallel. By default the configuration decides.
+    progress : bool, optional
+        Whether to show a progress bar. By default the configuration decides.
 
     Returns
     -------
     MatchingResult
-        The estimate, per-trial differentiation arrays, and metadata.
-
-    See Also
-    --------
-    MatchingAnalysis.matching : The method this calls.
+        ``value`` is the estimate and ``standard_error`` its standard error.
+        ``world_differentiation`` and ``noise_differentiation`` hold D_p for each
+        trial.
     """
     return MatchingAnalysis(
         perceptions=perceptions, world_distribution=world_distribution
@@ -990,29 +942,43 @@ def exact_matching(
     k: int,
     subsequence_max: bool = False,
 ) -> ExactMatchingResult:
-    """Compute matching M (Eq. 21) exactly, without sampling.
+    """Matching M between a system and a world, as an exact expected value.
+
+    M is the perceptual differentiation D_p that a sequence of stimuli from the
+    world triggers in the system, less that of a sequence of noise, in which every
+    stimulus is equally likely. Both are expected values over all sequences of
+    ``k`` stimuli (Mayner, Juel & Tononi 2024, Eq. 21). When M is positive, the
+    world triggers richer and more diverse structures in the system than chance
+    does.
+
+    There is no sampling error, and the cost does not depend on ``k``. Use
+    :func:`matching` instead for the values of individual sequences.
 
     Parameters
     ----------
     perceptions : Mapping[tuple[int, ...], Perception]
-        Maps each stimulus to the perceptual structure it triggers.
+        The perception that each stimulus triggers, from
+        :meth:`.PerceptualSystem.perceptions`. Noise is uniform over these
+        stimuli, so leave none out.
     world_distribution : Mapping[tuple[int, ...], float]
-        The probability of each stimulus in the world.
+        The probability of each stimulus in the world. The probabilities must sum
+        to 1, and stimuli left out have probability 0. For binary sensory units,
+        :func:`segment`, :func:`noise`, :func:`superpose` and the other generators
+        in :mod:`pyphi.matching` make such a mapping.
     k : int
-        Length of each stimulus sequence.
+        The number of stimuli in a sequence. They are drawn independently.
     subsequence_max : bool, optional
-        Whether to take the largest gap over window lengths from 2 to ``k``
-        instead of the gap of the full sequence.
+        Whether to take the largest value over windows of 2 to ``k`` consecutive
+        stimuli, as Eq. 21 does. By default the whole sequence is used, which
+        gives a lower bound on that maximum. The paper expects the two to be equal
+        at practical sequence lengths (Section 2.5), but in a system with few
+        stimuli they can differ.
 
     Returns
     -------
     ExactMatchingResult
-        The value and the two expectations it is the difference of.
-
-    See Also
-    --------
-    MatchingAnalysis.exact_matching : The method this calls, with the
-        details of the computation.
+        ``value`` is M. ``world_differentiation`` and ``noise_differentiation``
+        are the two expected values.
     """
     return MatchingAnalysis(
         perceptions=perceptions, world_distribution=world_distribution

@@ -1,4 +1,4 @@
-"""Resolve per-call analysis settings before validation and computation."""
+"""The settings that apply during one analysis."""
 
 from __future__ import annotations
 
@@ -28,11 +28,28 @@ def analysis_context(
     partition_scheme: str | None = None,
     isolate: bool = False,
 ) -> AbstractContextManager[Any]:
-    """Apply one validated set of overrides for the lifetime of an analysis.
+    """Return a context manager that applies the settings given in a call to an analysis.
 
-    Presets supply the starting point. A system's pin and explicit IIT 4.0
-    options take precedence. Keeping them in the active configuration lets
-    workers, cache keys, tied results and explanations see the same choices.
+    The settings of the preset that ``formalism`` selects come first, and the
+    other arguments replace some of them. They are applied to ``pyphi.config``,
+    so that parallel workers, the disk cache and the result all use the same
+    ones.
+
+    Parameters
+    ----------
+    formalism : str, mapping or None
+        The version of IIT, as for :func:`~pyphi.conf.presets.canonical`.
+    parallel, progress : bool or None
+        Whether to run in parallel and to show progress bars. ``None`` keeps the
+        option.
+    background_conditioning : str or None
+        The setting that a system was created with.
+    system_measure, specification_measure, partition_scheme : str or None
+        IIT 4.0 options given in the call; other versions ignore them. A
+        ``system_measure`` also selects the version of IIT 4.0 that it belongs
+        to.
+    isolate : bool
+        Whether to start an override even if nothing changes.
     """
     name = presets.canonical(formalism)
     options = {} if name is None else dict(presets.by_name[name])

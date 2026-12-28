@@ -1,11 +1,9 @@
-"""Actual-causation compute algorithms (Albantakis et al. 2019).
+"""The steps in the computation of actual causation (Albantakis et al. 2019).
 
-The algorithm layer of the AC formalism: account/SIA evaluation, mechanism
-and causal-link MIP search, the partitioned-repertoire / background /
-alpha-aggregation registries, and the ``probability_distance`` /
-``account_distance`` utilities. Operates on :class:`pyphi.actual.Transition`
-objects passed in; the data layer (``Transition`` / ``TransitionSystem``)
-lives in :mod:`pyphi.actual`.
+:mod:`pyphi.actual` is the interface to them. Of use on their own are
+:data:`partitioned_repertoire_schemes`, the rules for the repertoire of a
+partitioned occurrence, and the functions :func:`probability_distance` and
+:func:`account_distance`.
 """
 
 from __future__ import annotations
@@ -59,21 +57,58 @@ log = logging.getLogger(__name__)
 
 
 class PartitionedRepertoireSchemeRegistry(Registry):
-    """Registry of partitioned-repertoire computation schemes for actual causation.
+    """The rules for the repertoire of a partitioned occurrence, by name.
 
-    Schemes consume ``(transition_system, direction, partition)`` and
-    return the partitioned repertoire as a probability distribution
-    consistent with the parent System's TPM shape.
+    :data:`partitioned_repertoire_schemes` holds the names that
+    ``config.formalism.actual_causation.partitioned_repertoire_scheme`` accepts. The
+    built-in one is ``"PRODUCT"``, the definition of the paper: the product of the
+    repertoires of the parts (Albantakis et al. 2019, Eq. 8 for effects and Eq. 10
+    for causes).
+
+    To add a rule, register a function that takes three arguments: the transition in
+    one direction (a :class:`~pyphi.actual.TransitionSystem`), the direction, and the
+    partition (a :class:`~pyphi.models.partitions.JointPartition`). It returns the
+    distribution over the states of the purview, in the form that
+    :meth:`Transition.repertoire() <pyphi.actual.Transition.repertoire>` returns.
+    Then set the option to its name. Registration applies only to the current
+    process, so the new name cannot be used with
+    ``config.infrastructure.parallel = True``.
+
+    Examples
+    --------
+    Give each state of the purview the same probability after any partition:
+
+    >>> import numpy as np
+    >>> import pyphi
+    >>> from pyphi import Direction
+    >>> @partitioned_repertoire_schemes.register("UNIFORM")
+    ... def uniform(system, direction, partition):
+    ...     repertoire = system.repertoire(direction, (), partition.purview)
+    ...     return np.full(repertoire.shape, 1 / repertoire.size)
+    >>> substrate = pyphi.examples.actual_causation_substrate()
+    >>> gates = ("OR", "AND")
+    >>> transition = pyphi.actual.Transition(substrate, (1, 0), (1, 0), gates, gates)
+    >>> with pyphi.config.override(partitioned_repertoire_scheme="UNIFORM"):
+    ...     transition.find_mip(Direction.EFFECT, gates, gates).alpha
+    2.0
+
+    Remove it again:
+
+    >>> del partitioned_repertoire_schemes.store["UNIFORM"]
     """
 
     desc = "partitioned-repertoire schemes"
 
 
 partitioned_repertoire_schemes = PartitionedRepertoireSchemeRegistry()
+"""The rules for the repertoire of a partitioned occurrence, by name.
+
+The option ``config.formalism.actual_causation.partitioned_repertoire_scheme``
+selects one."""
 
 
 def _resolve_repertoire_scheme(scheme=None):
-    """Resolve the default only for calls made outside formalism dispatch."""
+    """Return ``scheme``, or the configured one if it is None."""
     if scheme is None:
         name = config.formalism.actual_causation.partitioned_repertoire_scheme
         return partitioned_repertoire_schemes[name]
@@ -86,6 +121,7 @@ def _partitioned_repertoire_product(
     direction: Direction,
     partition: Any,
 ) -> Any:
+    """Return the product of the repertoires of the parts."""
     repertoires = [
         transition_system.repertoire(direction, part.mechanism, part.purview)
         for part in partition
@@ -101,46 +137,51 @@ def probability_distance(
     alpha_measure: DistributionMeasure | None = None,
     signed: bool = False,
 ) -> float:
-    """Compute the distance between two probabilities in actual causation.
+    """Return how much larger one probability is than another, by the measure of α.
 
-    The result is rounded to ``config.numerics.precision`` decimal places. It
-    is signed rather than a metric distance: the default ``PMI`` measure is the
-    pointwise mutual information ``log2(p / q)``, which is negative when ``p <
-    q``.
+    The default measure, ``"PMI"``, is log₂(p / q). It gives the cause or effect
+    information when ``q`` is the probability of a state without the mechanism, and α
+    when it is the probability after the minimum information partition.
 
     Parameters
     ----------
     p : float or decimal.Decimal
-        The intact probability. Positive values below the normal float
-        range are passed to PMI and WPMI as decimals.
+        The probability of a state given the mechanism. PMI and WPMI accept a
+        Decimal, for a probability that is too small for a float.
     q : float or decimal.Decimal
-        The comparison probability, using the same convention.
+        The probability to compare it with.
     measure : str, optional
-        Measure name registered in
-        :data:`pyphi.measures.distribution.actual_causation_measures`. Mutually
-        exclusive with ``alpha_measure``.
-    alpha_measure : DistributionMeasure, optional
-        Resolved measure callable (e.g., from
-        :func:`pyphi.measures.distribution.resolve_actual_causation_measure`).
-        Internal callers thread the resolved object through to avoid repeated
-        registry lookups; external callers may pass ``measure`` instead. If both
-        are ``None``, the active configuration's ``alpha_measure`` is resolved.
+        The name of a measure in
+        :data:`pyphi.measures.distribution.actual_causation_measures`. Defaults to
+        ``config.formalism.actual_causation.alpha_measure``.
+    alpha_measure : callable, optional
+        The measure as a function, in place of ``measure``.
     signed : bool, optional
-        Use the extended-real log ratio for signed PMI and WPMI. Both
-        measures yield zero when both probabilities are zero. For zero
-        unpartitioned probability and positive partitioned probability,
-        PMI yields −∞ and WPMI yields zero by its weighted limit.
-        Positive unpartitioned probability against zero yields +∞.
+        What PMI and WPMI return if one of the probabilities is zero. By default,
+        this is 0. If True, it is +∞ for ``q`` = 0, and for ``p`` = 0 it is −∞ with
+        PMI and 0 with WPMI. It is always 0 if both are zero.
 
     Returns
     -------
     float
-        The probability distance between ``p`` and ``q``.
+        The value, rounded to ``config.numerics.precision`` decimal places. It is
+        negative if ``p`` is the smaller one.
 
     Raises
     ------
     ValueError
         If both ``measure`` and ``alpha_measure`` are given.
+    KeyError
+        If no measure has the name ``measure``.
+    FloatingPointError
+        If a Decimal is given for a measure other than PMI and WPMI.
+
+    Examples
+    --------
+    >>> probability_distance(0.5, 0.25, measure="PMI")
+    1.0
+    >>> probability_distance(0.5, 0.25, measure="WPMI")
+    0.5
     """
     if alpha_measure is not None and measure is not None:
         raise ValueError(
@@ -180,28 +221,23 @@ def probability_distance(
 
 
 def account_distance(A1, A2):
-    """Return the distance between two accounts.
+    """Return the total α of one causal account minus that of another.
 
-    Defined as the difference in total α: ``sum(α over A1) - sum(α over A2)``.
-    This is signed, and for the unpartitioned-minus-partitioned pairing used in
-    the AC system analysis it gives the account's big-α (𝒜).
+    For the account of a transition and its account after the minimum information
+    partition, this is 𝒜 (Albantakis et al. 2019, Eqs. A1-A3).
 
     Parameters
     ----------
-    A1 : Account
+    A1 : Account or DirectedAccount
         The first account.
-    A2 : Account
-        The second account.
-
-    Returns
-    -------
-    float
-        The distance between the two accounts.
+    A2 : Account or DirectedAccount
+        The account whose total α is subtracted.
     """
     return A1._sum_alpha - A2._sum_alpha
 
 
 def _resolve_mechanism_scheme(scheme):
+    """Return ``scheme``, or the configured one if it is None."""
     if scheme is None:
         return partition_types[
             config.formalism.actual_causation.mechanism_partition_scheme
@@ -210,13 +246,12 @@ def _resolve_mechanism_scheme(scheme):
 
 
 def _ac_mechanism_partitions(mechanism, purview, unit_labels=None, scheme=None):
-    """Yield mechanism partitions under the actual-causation partition scheme.
+    """Return the partitions of a mechanism and a purview for actual causation.
 
-    Public requests supply the scheme selected by the AC formalism.
-    Direct calls default to the active AC configuration. The default
-    ``JOINT_PARTITION_ALL`` enumerates the family in Albantakis et al.
-    (2019), Eq. 7 and Fig. 3B. For first-order occurrences, only the full
-    cut is permitted.
+    ``scheme`` is the function that generates them, by default the configured one.
+    The default setting, ``JOINT_PARTITION_ALL``, gives those of Albantakis et al.
+    (2019), Eqs. 7 and 9 and Fig. 3. For a mechanism of one unit, that is only the
+    partition that separates it from the whole purview.
     """
     return _resolve_mechanism_scheme(scheme)(mechanism, purview, unit_labels)
 
@@ -232,42 +267,35 @@ def _find_mip(
     partitioned_repertoire_scheme=None,
     mechanism_partition_scheme=None,
 ):
-    """Find the ratio minimum information partition for a mechanism
-    over a purview.
+    """Return the analysis of a mechanism over a purview, with its α.
 
-    Evaluates every mechanism partition, scores each by α (the
-    ``alpha_measure`` distance between the unpartitioned and partitioned
-    probabilities), and returns the partition of minimum α. The search
-    returns a null analysis on the first nonpositive partition score when
-    ``allow_neg`` is false. Signed analysis considers every partition,
-    including those with a zero score.
+    α is the smallest value of :func:`probability_distance` over the partitions. Unless
+    ``allow_neg`` is True, the search stops at the first partition with a value of 0 or
+    less and returns an analysis with α = 0.
 
     Parameters
     ----------
+    transition : Transition
+        The transition.
     direction : Direction
-        The temporal direction, ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    mechanism : tuple[int]
-        A mechanism.
-    purview : tuple[int]
-        A purview.
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    mechanism : tuple[int, ...]
+        The unit indices of the mechanism.
+    purview : tuple[int, ...]
+        The unit indices of the purview.
     allow_neg : bool
-        If true, α is allowed to be negative. Otherwise, negative values of α
-        are treated as if they were zero.
-    alpha_measure : DistributionMeasure, optional
-        Resolved alpha measure callable. When ``None``,
-        ``config.formalism.actual_causation.alpha_measure`` is resolved at the
-        call boundary.
-    mechanism_partition_scheme : optional
-        Resolved scheme enumerating eligible partitions.
-    partitioned_repertoire_scheme : optional
-        Resolved partitioned-repertoire scheme callable. When ``None``,
-        ``config.formalism.actual_causation.partitioned_repertoire_scheme`` is
-        resolved at the call boundary.
+        Whether α can be negative.
+    alpha_measure : callable, optional
+        The measure of α. Defaults to the configured one.
+    partitioned_repertoire_scheme : callable, optional
+        The rule for the partitioned repertoire. Defaults to the configured one.
+    mechanism_partition_scheme : callable, optional
+        The function that generates the partitions. Defaults to the configured one.
 
     Returns
     -------
     AcRepertoireIrreducibilityAnalysis
-        The irreducibility analysis for the mechanism.
+        The analysis for the minimum information partition.
     """
     if not purview:
         return _null_ac_ria(
@@ -334,7 +362,7 @@ def _find_mip(
 
 
 def _keep_alpha(alpha: float, allow_neg: bool) -> bool:
-    """Whether a nonzero α can contribute a causal link."""
+    """Return whether a link with this α belongs in a causal account."""
     if allow_neg:
         return not numerics.eq(alpha, 0)
     return numerics.is_positive(alpha)
@@ -351,44 +379,33 @@ def _find_causal_link(
     partitioned_repertoire_scheme=None,
     mechanism_partition_scheme=None,
 ):
-    """Return the maximally irreducible cause or effect ratio for a
-    mechanism.
+    """Return the actual cause or effect of a mechanism.
 
-    Runs :func:`_find_mip` over every candidate purview and returns the causal
-    link of maximum α, resolving ties via :mod:`pyphi.resolve_ties`. The
-    returned :class:`~pyphi.models.actual_causation.CausalLink` records the tied
-    purviews as its extended purview.
+    This is the purview with the largest α. If several tie, the link lists them in its
+    ``extended_purview``; :mod:`pyphi.resolve_ties` determines which is its
+    ``purview``.
 
     Parameters
     ----------
+    transition : Transition
+        The transition.
     direction : Direction
-        The temporal direction, specifying cause or effect.
-    mechanism : tuple[int]
-        The mechanism to be tested for irreducibility.
-    purviews : tuple[int], optional
-        Restrict the possible purviews to a subset of the system. This is
-        useful, for example, for finding only causal links that are "about" a
-        certain subset of nodes.
+        ``Direction.CAUSE`` for the actual cause, ``Direction.EFFECT`` for the
+        actual effect.
+    mechanism : tuple[int, ...]
+        The unit indices of the mechanism.
+    purviews : Iterable[tuple[int, ...]], optional
+        The unit indices of each purview to consider. All of them by default.
     allow_neg : bool
-        If true, α is allowed to be negative. Otherwise, negative values of α
-        are treated as if they were zero.
-    alpha_measure : DistributionMeasure, optional
-        Resolved alpha measure callable. When ``None``,
-        ``config.formalism.actual_causation.alpha_measure`` is resolved at the
-        call boundary.
-    mechanism_partition_scheme : optional
-        Resolved scheme enumerating eligible partitions.
-    partitioned_repertoire_scheme : optional
-        Resolved partitioned-repertoire scheme callable. When ``None``,
-        ``config.formalism.actual_causation.partitioned_repertoire_scheme`` is
-        resolved at the call boundary.
+        Whether α can be negative.
+    alpha_measure, partitioned_repertoire_scheme, mechanism_partition_scheme : optional
+        As in :func:`_find_mip`.
 
     Returns
     -------
     CausalLink
-        The link with maximum α among eligible purviews. Zero scores are
-        excluded, and negative scores are eligible when ``allow_neg`` is
-        true. A null link is returned when no purview is eligible.
+        The link. Its α is 0 and its purview is None if there is no actual cause or
+        effect. A purview with α = 0 is never one.
     """
     purviews = transition._potential_purviews(direction, mechanism, purviews)
 
@@ -452,17 +469,12 @@ def _directed_account(
     algorithms: _Algorithms | None = None,
     **options,
 ):
-    """Return the set of all
-    :class:`~pyphi.models.actual_causation.CausalLink` of the specified
-    direction.
+    """Return the causal links of a transition in one direction.
 
-    One causal link is found per candidate mechanism (the whole non-empty
-    powerset of mechanism indices when ``mechanisms`` is ``None``); links with
-    zero α are dropped from the returned
-    :class:`~pyphi.models.DirectedAccount`.
-
-    The formalism supplies the resolved algorithms separately from
-    the parallel execution options.
+    ``mechanisms`` and ``purviews`` restrict the search to these sets of unit indices.
+    Links with α = 0 are left out, and so are those with a negative α unless
+    ``allow_neg`` is True. ``algorithms`` holds the measure and partition rules, and
+    ``options`` the options of parallel computation.
     """
     mechanism_indices = transition.mechanism_indices(direction)
     if mechanisms is None:
@@ -495,7 +507,7 @@ def _directed_account(
 
 
 def _evaluate_causal_link(mechanism, *, transition, direction, **kwargs):
-    """Evaluate one mechanism in a directed account sweep."""
+    """Return the causal link of one mechanism."""
     return _find_causal_link(transition, direction, mechanism, **kwargs)
 
 
@@ -505,24 +517,11 @@ def _account(
     allow_neg=False,
     **kwargs,
 ):
-    """Return the set of all causal links for a
-    :class:`~pyphi.actual.Transition`.
+    """Return the causal links of a transition, in both directions or in one.
 
-    A bidirectional account (the default) is the union of the cause-side and
-    effect-side directed accounts, returned as an
-    :class:`~pyphi.models.Account`; a directional call returns the single
-    :class:`~pyphi.models.DirectedAccount`.
-
-    Parameters
-    ----------
-    transition : Transition
-        The transition of interest.
-    direction : Direction
-        By default (``Direction.BIDIRECTIONAL``) the account contains actual
-        causes and actual effects.
-    allow_neg : bool
-        If true, α is allowed to be negative. Otherwise, negative values of α
-        are treated as if they were zero.
+    The result is an :class:`~pyphi.models.Account` for ``Direction.BIDIRECTIONAL``,
+    the default, and a :class:`~pyphi.models.DirectedAccount` otherwise. The other
+    arguments are those of :func:`_directed_account`.
     """
 
     def directed(d):
@@ -540,11 +539,7 @@ def _evaluate_partition(
     direction=Direction.BIDIRECTIONAL,
     algorithms: _Algorithms | None = None,
 ):
-    """Find the system irreducibility analysis for a given partition.
-
-    Returns the :class:`~pyphi.models.AcSystemIrreducibilityAnalysis` for the
-    transition under ``partition``.
-    """
+    """Return the irreducibility analysis of a transition for one partition."""
     partitioned_transition = transition.apply_partition(partition)
     # Inside the partition sweep, so sequential and without its own bar.
     partitioned_account = _account(
@@ -575,7 +570,11 @@ def _evaluate_partition(
 
 
 def _get_partitions(transition, direction, mechanism_partition_scheme=None):
-    """Yield each severance pattern once, including across the two directions."""
+    """Yield the partitions of a transition, without repetition.
+
+    Two partitions are the same if they sever the same connections, even if one was
+    generated for causes and the other for effects.
+    """
     directions = (
         Direction.both() if direction is Direction.BIDIRECTIONAL else (direction,)
     )
@@ -614,26 +613,28 @@ def _sia(
     algorithms: _Algorithms | None = None,
     **options,
 ):
-    """Return the minimal information partition of a transition in a specific
-    direction.
+    """Return the irreducibility analysis of a transition, with its 𝒜.
 
-    Computes the unpartitioned account, then evaluates every system partition
-    and selects the one of minimum big-α (𝒜), the account distance between the
-    unpartitioned and partitioned accounts. A null analysis is returned
-    immediately when the transition is empty, is not at least weakly connected,
-    or has an empty unpartitioned account.
+    𝒜 is the smallest value of :func:`account_distance` over the partitions, between
+    the accounts before and after the partition. It is 0, and no partition is
+    evaluated, if the transition is empty, is not weakly connected or has no causal
+    links.
 
     Parameters
     ----------
     transition : Transition
-        The candidate system.
+        The transition.
+    direction : Direction
+        ``Direction.CAUSE``, ``Direction.EFFECT`` or ``Direction.BIDIRECTIONAL``.
+    algorithms : _Algorithms, optional
+        The measure and partition rules. Defaults to the configured ones.
+    **options
+        Options of parallel computation.
 
     Returns
     -------
     AcSystemIrreducibilityAnalysis
-        A nested structure containing all the data from the intermediate
-        calculations. The top level contains the basic irreducibility
-        information for the given system.
+        The analysis for the minimum information partition.
     """
     log.info("Calculating big-alpha for %s...", transition)
 

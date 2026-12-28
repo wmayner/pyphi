@@ -1,7 +1,5 @@
 # models/complex.py
-"""The :class:`~pyphi.models.complex.Complex` — an irreducible system accepted
-by recursive exclusion (the exclusion postulate) — and the lightweight record
-of a candidate excluded in its favor."""
+"""Complexes, and the overlapping systems that they exclude."""
 
 from __future__ import annotations
 
@@ -22,33 +20,32 @@ from .pandas import ToPandasMixin
 
 
 class ExcludedCandidate(Displayable, ToPandasMixin):
-    """A candidate system that overlaps a complex and is not itself a
-    complex: it was beaten (or Φ-outranked) by an overlapping accepted
-    complex, or belonged to a Φ-tied clique that failed exclusion.
+    """A candidate system that is not a complex because it shares units with one.
 
-    An excluded candidate may carry higher φₛ than a complex whose record
-    it appears in, when it was carved away by a different overlapping
-    complex. Holds plain values only, never a back-reference to the
-    excluding :class:`~pyphi.models.complex.Complex`, so the heavy analysis
-    graph is not retained.
+    Each :class:`Complex` lists such candidates in ``excluded``. By the exclusion
+    postulate, overlapping systems cannot all be complexes.
+
+    A candidate can have a higher φₛ than the complex that lists it. In that case
+    a third system ruled it out: either another complex that shares units with it,
+    or a system that tied with it in both φₛ and Φ (under IIT 3.0, in Φ), so that
+    neither is a complex.
 
     Attributes
     ----------
     unit_indices : tuple[int, ...]
-        The excluded candidate's micro units.
+        The indices of the candidate's micro units.
     phi : float or None
-        The candidate's φₛ value, or ``None`` for a gated candidate —
-        one whose partition sweep was skipped because its certified
-        ceiling is strictly below the excluding complex's φₛ.
-    units : tuple or None
-        The candidate's macro unit structure; ``None`` for a candidate
-        system of micro units.
+        φₛ of the candidate, or ``None`` if it was not computed.
+    macro_units : tuple or None
+        The candidate's units, each with its constituents and grain, if it comes from
+        a grain search. A micro unit is then a unit with a single constituent.
+        ``None`` if the search did not consider grains.
     ii_ceiling : float or None
-        The certified upper bound on φₛ, when the certified prune
-        computed one.
+        An upper bound on φₛ, if the grain search computed one (see
+        :func:`pyphi.macro.complexes <pyphi.macro.search.complexes>`).
     gated : bool
-        Whether the candidate was gated; ``phi`` is ``None`` exactly
-        when this is True.
+        True if φₛ was not computed, because its upper bound was below the φₛ of
+        a complex that shares units with the candidate.
     """
 
     def __init__(
@@ -120,30 +117,43 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
 
 
 class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
-    """An irreducible system accepted as a complex by recursive exclusion (the
-    exclusion postulate): the candidate with the highest φₛ is accepted, every
-    candidate that overlaps it is excluded, and the rule repeats on the rest.
+    """A system that exists as one whole according to IIT, with what it excludes.
 
-    Wraps the system irreducibility analysis and records whether it is the
-    φₛ-maximal complex of its substrate, the candidates excluded in its favor,
-    and the substrate that selected it. Ordered by φₛ like the wrapped
-    analysis.
+    The candidate system with the highest φₛ is a complex. Every candidate that
+    shares units with it is excluded, and the rule is repeated among the rest
+    (Albantakis et al. 2023, Eq. 25).
+    :meth:`Substrate.complexes() <pyphi.substrate.Substrate.complexes>` returns
+    all the complexes of a substrate, and :meth:`Substrate.maximal_complex()
+    <pyphi.substrate.Substrate.maximal_complex>` the one with the highest φₛ.
+
+    To compute the Φ-structure of a complex of micro units, pass its
+    :attr:`unit_indices` as the ``subset`` argument of :func:`pyphi.analyze`. Use
+    :meth:`explain` for what determined φₛ, ``to_pandas()`` for a table and
+    ``save()`` to write the complex to a file.
 
     Attributes
     ----------
-    sia
-        The wrapped system irreducibility analysis.
+    sia : SystemIrreducibilityAnalysis
+        The analysis of the system, with φₛ, the minimum partition and the
+        specified state.
     substrate : Substrate
-        The substrate this complex was selected from.
+        The substrate that the complex is part of.
     is_maximal : bool
-        Whether this is the φₛ-maximal complex.
+        Whether it has the highest φₛ of the substrate's complexes.
     excluded : tuple[ExcludedCandidate, ...]
-        Overlapping candidates excluded in this complex's favor. A complex
-        from the grain search under ``prune="certified"`` also lists gated
-        candidates (``gated=True``, ``phi=None``): their φₛ is bounded by
-        a certified ceiling below this complex's φₛ but was
-        never computed, so some of them may be reducible (φₛ = 0) and would
-        not be listed by a full evaluation.
+        The other candidate systems with φₛ > 0 that share units with it. A
+        grain search can also list candidates whose φₛ was not computed
+        (``gated``), which might turn out to be 0.
+    macro_units : tuple or None
+        The units of the complex, each with its constituents and grain, if it comes
+        from a grain search. A micro unit is then a unit with a single constituent.
+        ``None`` if the search did not consider grains.
+
+    Notes
+    -----
+    A complex is true in a boolean test when φₛ > 0. If a substrate has no
+    complex, ``maximal_complex`` returns one that is false and has no units.
+    ``<``, ``>`` and ``max()`` compare φₛ.
     """
 
     def __init__(
@@ -168,10 +178,10 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
 
     @property
     def unit_indices(self) -> tuple[int, ...]:
-        """The micro units of this complex (``()`` for a null complex).
+        """The indices of the micro units that make up the complex.
 
-        For a complex of macro units this is the union of the units' micro
-        constituents, not the macro units' own indices.
+        For a complex of macro units, these are all the micro units inside them.
+        It is empty if the substrate has no complex.
         """
         if self._unit_indices is not None:
             return self._unit_indices
@@ -182,31 +192,25 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
     @property
     # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
     def phi(self) -> Any:  # pyright: ignore[reportIncompatibleVariableOverride]
-        """The system integrated information φₛ of this complex.
+        """φₛ, the system integrated information of the complex.
 
-        For a complex computed under IIT 3.0 (see
-        :doc:`/howto/earlier-versions`), this is that version's Φ.
+        Under IIT 3.0, it is that version's Φ.
         """
         return self.sia.phi
 
     @property
     def exclusion_margin(self) -> float | None:
-        """The gap in φₛ between this complex and the best overlapping
-        rival it beat, or ``None`` when it beat none.
+        """How far the nearest overlapping system was from excluding this one.
 
-        Rivals are the excluded candidates whose φₛ is less than or
-        precision-equal to this complex's own. Because condensation is
-        recursive, ``excluded`` may also contain overlapping candidates
-        with higher φₛ — carved away by a different complex before this
-        one was accepted — and those do not enter the margin. A margin
-        of zero indicates an overlapping rival within ``precision`` of
-        this complex's own φₛ: the selection was decided beyond φₛ,
-        either by escalation within the tie clique or by the rival's
-        overlap with another complex. A gated rival (see
-        :func:`pyphi.macro.complexes`) has no exact φₛ and does not enter
-        the margin; the grain search evaluates every gated rival whose
-        ceiling could exceed the best rival, so the margin equals a full
-        evaluation's.
+        The difference between φₛ here and the highest φₛ among the
+        ``excluded`` candidates that do not exceed it, or ``None`` if there are
+        none. It is 0 when an overlapping system has the same φₛ. In that case
+        either Φ decided between them, or a third system ruled the other one out
+        (see :class:`ExcludedCandidate`).
+
+        Candidates with a higher φₛ, which a third system ruled out, do not
+        count. Neither do candidates whose φₛ was not computed, but the grain
+        search computes φₛ for every candidate that could change the margin.
         """
         phi = float(self.phi)
         precision = _recorded_precision(self.sia)
@@ -221,9 +225,9 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether the exclusion margin is within ``precision`` of zero.
+        """Whether an overlapping system has the same φₛ.
 
-        ``False`` when the margin is ``None`` (no beaten rival).
+        Values are compared at the precision of the analysis.
         """
         margin = self.exclusion_margin
         return margin is not None and numerics.is_zero(
@@ -231,7 +235,15 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         )
 
     def explain(self) -> Any:
-        """Explain this complex's SIA together with its exclusion context."""
+        """Explain what determined φₛ, and what the complex excluded.
+
+        Returns
+        -------
+        Explanation
+            The explanation of ``sia``, followed by whether this is the
+            maximal complex, the number of systems it excluded and
+            :attr:`exclusion_margin`.
+        """
         from dataclasses import replace
 
         from .explanation import Finding
@@ -256,14 +268,14 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         return record
 
     def order_by(self) -> Any:
+        """Return the value that comparison operators use, which is φₛ."""
         return self.sia.order_by()
 
     def __bool__(self) -> bool:
-        """Return whether the system is irreducible under its formalism.
+        """Return whether φₛ is positive, at the precision of the analysis.
 
-        A null complex is falsy, and so is a complex whose value is negative
-        (possible only for IIT 3.0 with ``ces_measure="SUM_SMALL_PHI"``),
-        matching the truth value of the analysis it wraps.
+        It is false for the result of a search that found no complex. Under IIT
+        3.0 with ``ces_measure="SUM_SMALL_PHI"``, a negative Φ is false too.
         """
         if hasattr(type(self.sia), "__bool__"):
             return bool(self.sia)

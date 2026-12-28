@@ -1,4 +1,4 @@
-"""Inclusion-lattice (Hasse) renderer for CES projections."""
+"""The ``"lattice"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ _N_BARYCENTRIC_SWEEPS = 4
 
 
 def _spread(order: dict[int, list[int]]) -> dict[int, tuple[float, float]]:
-    """Place each rank's nodes evenly spaced and centered, y = rank."""
+    """Place the distinctions of each rank evenly on a horizontal line at that height."""
     positions: dict[int, tuple[float, float]] = {}
     for rank, members in order.items():
         width = len(members) - 1
@@ -33,7 +33,7 @@ def _spread(order: dict[int, list[int]]) -> dict[int, tuple[float, float]]:
 def _spread_level(
     rank: int, members: list[int], positions: dict[int, tuple[float, float]]
 ) -> None:
-    """Update ``positions`` in place for one rank level."""
+    """Set the positions of the distinctions of one rank."""
     width = len(members) - 1
     y = float(rank)
     for k, i in enumerate(members):
@@ -46,14 +46,12 @@ def _positions(
     layout: str = "barycentric",
     rank: str = "chain",
 ) -> dict[int, tuple[float, float]]:
-    """Node positions: y = inclusion level, x spread within each level.
+    """Return the position of each distinction.
 
-    ``rank="chain"`` places each node at its longest-down-chain rank
-    (compact); ``rank="size"`` at the cardinality of its unit set, leaving
-    gaps at sizes with no distinctions. ``layout="sorted"`` orders each
-    level by label. ``layout="barycentric"`` starts from label order, then
-    repeatedly reorders each level by the mean x of each node's cover
-    neighbors, reducing edge crossings.
+    Height is the inclusion rank (``rank="chain"``) or the number of units
+    (``rank="size"``). From left to right, distinctions at the same height are in the
+    order of their labels (``layout="sorted"``), or in one that puts them near those they
+    are connected to, so that fewer lines cross (``layout="barycentric"``).
     """
     check_choice("layout", layout, ("barycentric", "sorted"))
     check_choice("rank", rank, ("chain", "size"))
@@ -113,7 +111,27 @@ def render_lattice(
     size_by: str | None = "sum_phi_relations",
     color_by: str = "phi",
 ) -> go.Figure:
-    """Draw an inclusion partial order as a 2-D Hasse diagram."""
+    """Draw which distinctions of a structure include which others.
+
+    This is the ``"lattice"`` view of :func:`~pyphi.visualize.plot_ces`, which explains
+    the figure.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+    layout, order, rank, size_by, color_by
+        As in :func:`~pyphi.visualize.plot_ces`.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+    """
     go = require_plotly()
     check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
     check_choice("color_by", color_by, tuple(CHANNEL_TITLES))

@@ -1,10 +1,8 @@
-"""Styled-HTML backend for the display description vocabulary.
+"""Summaries of results as HTML, for notebooks.
 
-Unlike the ASCII backend, this renders HTML-native structure: a header with a
-metric badge, sections as flex-wrapping panels (so cause/effect sit
-side-by-side), and real ``<table>`` elements for both key/value rows and
-collections, so converting the card to plain text preserves the pairing of
-each label with its value.
+A summary has a header with the title, and its sections below. Rows and
+collections are HTML tables, so that copying a summary as plain text keeps each
+value next to its label.
 """
 
 from __future__ import annotations
@@ -274,10 +272,20 @@ def _section_html(section: Section) -> str:
 
 
 def render(description: Description, verbosity: int) -> str:  # noqa: ARG001
-    """Render a description as an HTML-native styled card.
+    """Return a description as HTML.
 
-    If the description has no sections, renders as a small inline leaf element
-    instead of a full card.
+    Parameters
+    ----------
+    description : Description
+        What to show.
+    verbosity : int
+        Not used.
+
+    Returns
+    -------
+    str
+        HTML with its style sheet. If the description has no sections, it is a
+        single line.
     """
     if not description.sections:
         text = description.compact or description.title

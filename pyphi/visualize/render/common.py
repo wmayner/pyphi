@@ -1,4 +1,4 @@
-"""Helpers shared by the render backends."""
+"""Functions that several of the interactive figures use."""
 
 from __future__ import annotations
 
@@ -14,12 +14,21 @@ CHANNEL_TITLES = {"phi": "φ", "sum_phi_relations": "Σφ_r"}
 
 
 def check_choice(name: str, value: Any, choices: Any) -> None:
-    """Raise unless ``value`` is one of ``choices``.
+    """Raise an error if ``value`` is not one of ``choices``.
+
+    Parameters
+    ----------
+    name : str
+        The name of the argument, for the error message.
+    value : Any
+        The value given.
+    choices : Collection
+        The values accepted.
 
     Raises
     ------
     ValueError
-        Naming the argument, the value given, and the values accepted.
+        If ``value`` is not one of them. The message lists the values accepted.
     """
     if not isinstance(value, (str, type(None))) or value not in choices:
         expected = ", ".join(repr(choice) for choice in choices)
@@ -27,12 +36,22 @@ def check_choice(name: str, value: Any, choices: Any) -> None:
 
 
 def normalize_degrees(degrees: Any) -> tuple[int, ...] | None:
-    """Relation-face degrees as a tuple; a single integer selects one degree.
+    """Return the degrees of relation faces to draw as a tuple.
+
+    Parameters
+    ----------
+    degrees : int, iterable of int, or None
+        One degree, several, or None for all.
+
+    Returns
+    -------
+    tuple of int or None
+        The degrees, or None for all.
 
     Raises
     ------
     TypeError
-        If ``degrees`` is neither an integer nor an iterable of integers.
+        If ``degrees`` is anything else.
     """
     if degrees is None:
         return None
@@ -54,15 +73,21 @@ def normalize_degrees(degrees: Any) -> tuple[int, ...] | None:
 
 
 def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
-    """Element classes to draw, as a tuple of names from ``elements``.
+    """Return the names of the elements to draw as a tuple.
+
+    Parameters
+    ----------
+    show : iterable of str
+        The names.
+    elements : tuple of str
+        The names accepted.
 
     Raises
     ------
     TypeError
-        If ``show`` is a single string (a name must be wrapped in a tuple)
-        or not an iterable of names.
+        If ``show`` is a single string or not an iterable.
     ValueError
-        If a name is not one of ``elements``.
+        If a name is not in ``elements``.
     """
     expected = ", ".join(repr(element) for element in elements)
     if isinstance(show, str):
@@ -86,7 +111,15 @@ def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def unit_labels_str(unit_labels: Any, indices: tuple[int, ...]) -> str:
-    """Format unit indices using the configured label separator (``∅`` if empty)."""
+    """Return the labels of units as one string.
+
+    Parameters
+    ----------
+    unit_labels : UnitLabels
+        The labels of all units.
+    indices : tuple of int
+        The units. If there are none, the result is ``∅``.
+    """
     if not indices:
         return EMPTY_SET
     separator = config.infrastructure.label_separator
@@ -94,11 +127,23 @@ def unit_labels_str(unit_labels: Any, indices: tuple[int, ...]) -> str:
 
 
 def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
-    """The cause and effect purview labels of a distinction, for hover text.
+    """Return the labels of the cause purview and the effect purview of a distinction.
 
-    Taken from the projection's endpoints, which case each unit by the state
-    the distinction specifies for it, so every view shows a purview the same
-    way. A projection without endpoints gives the bare unit labels.
+    Units are in upper case for ON and lower case for OFF in the state that the
+    distinction specifies.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure. If it has no ``endpoints``, the case of the labels does not show
+        the state.
+    node : DistinctionNode
+        The distinction.
+
+    Returns
+    -------
+    tuple of str
+        The two labels.
     """
     if len(projection.endpoints) > 2 * node.id + 1:
         return (
@@ -117,7 +162,17 @@ def distinction_hover_text(
     *,
     role: str | None = None,
 ) -> str:
-    """Format rich HTML hover text for a distinction node."""
+    """Return the text shown when the pointer is over a distinction, as HTML.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure.
+    node : DistinctionNode
+        The distinction.
+    role : str, optional
+        A word to add after the label, in parentheses.
+    """
     cause, effect = purview_labels(projection, node)
     header = (
         f"<b>{node.label}</b> ({role})" if role is not None else f"<b>{node.label}</b>"
@@ -131,17 +186,23 @@ def distinction_hover_text(
 
 
 def rescale(values: list[float], lo: float, hi: float) -> list[float]:
-    """Map values linearly onto ``[lo, hi]``; midpoint if they are all equal.
+    """Map numbers linearly onto the range from ``lo`` to ``hi``.
 
-    Handles non-finite values safely so saturated analytical relation totals
-    (``+inf``) never produce ``NaN`` marker sizes:
+    The smallest becomes ``lo`` and the largest ``hi``. If all are equal, or if a number
+    is ``NaN``, the result is the middle of the range. Infinite numbers become ``lo`` or
+    ``hi``, and the finite ones then keep a distance of 10% of the range from that end.
 
-    - Empty input returns ``[]``.
-    - All-finite input uses the exact linear map
-      ``lo + (v - vmin) / (vmax - vmin) * (hi - lo)``.
-    - When ``+inf`` or ``-inf`` appears alongside finite values, finite values
-      span the interior band while ``-inf`` pins to ``lo``, ``+inf`` pins to
-      ``hi``, and ``NaN`` maps to the midpoint ``(lo + hi) / 2``.
+    Parameters
+    ----------
+    values : list of float
+        The numbers.
+    lo, hi : float
+        The ends of the range.
+
+    Examples
+    --------
+    >>> rescale([1.0, 2.0, 3.0], 10.0, 20.0)
+    [10.0, 15.0, 20.0]
     """
     if not values:
         return []
@@ -181,10 +242,19 @@ def rescale(values: list[float], lo: float, hi: float) -> list[float]:
 
 
 def spread_coincident(coords: np.ndarray, radius: float) -> np.ndarray:
-    """Spread points sharing (numerically) the same spot onto a small xy circle.
+    """Move points that have the same position apart, onto a small circle around it.
 
-    Points whose coordinates round to the same bucket are nudged apart on a
-    circle of ``radius`` in the xy-plane, leaving any further axes untouched.
+    Parameters
+    ----------
+    coords : numpy.ndarray
+        The points, one per row. Only the first two coordinates are changed.
+    radius : float
+        The radius of the circle.
+
+    Returns
+    -------
+    numpy.ndarray
+        The new points.
     """
     span = float(np.max(np.abs(coords))) or 1.0
     quantum = span * 1e-6

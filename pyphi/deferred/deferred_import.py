@@ -1,6 +1,12 @@
 # pyright: strict
 # deferred_import.py
-"""Lazy proxies for optional third-party modules."""
+"""Optional packages, which are imported when they are first used.
+
+``plotly`` and ``networkx`` in this module can be used like the packages
+themselves. They make it possible to import PyPhi without them. If a package is
+not installed, using it raises
+:class:`~pyphi.exceptions.MissingOptionalDependenciesError`.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +18,10 @@ from pyphi.exceptions import MissingOptionalDependenciesError
 
 
 class _DeferredModule:
-    """Import an optional module on first attribute access."""
+    """Takes the place of a package until one of its attributes is used.
+
+    ``extra`` is the extra of PyPhi that installs the package.
+    """
 
     __slots__ = ("_extra", "_module", "_name")
 

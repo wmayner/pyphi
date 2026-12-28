@@ -1,5 +1,5 @@
 # pyright: strict
-"""Shared in-process registries, argument validators, and configuration helpers."""
+"""The stored substrates and results of the server, and checks of tool arguments."""
 
 from __future__ import annotations
 
@@ -50,10 +50,10 @@ results = Registry(
 
 
 def register_substrate(substrate: Any, origin: str, key: Any = None) -> str:
-    """Hold a substrate and return its handle.
+    """Store a substrate and return its handle.
 
-    A substrate that a held result was computed from is not dropped to make
-    room, so the call that recomputes the result stays usable.
+    If a stored result was computed from a substrate, that substrate is not dropped to
+    make room, so that the call that computes the result again keeps working.
     """
     pinned = {
         handle
@@ -70,27 +70,28 @@ def register_result(
     substrate: str | None = None,
     summary: dict[str, Any] | None = None,
 ) -> str:
-    """Hold a result and return its ``result_ref``.
+    """Store a result and return its handle.
 
-    ``summary`` is the summary the result was reported with, for ``inspect``:
-    a bare distinctions result does not record the formalism that computed
-    it. ``substrate`` is the handle the result was computed from.
+    ``substrate`` is the handle of the substrate that it was computed from. ``summary``
+    is the summary that was returned with the result. It is stored for ``inspect``,
+    because it cannot always be made again from the result. For example, distinctions do
+    not record the version of IIT they were computed with.
     """
     return results.add(result, origin, key, substrate=substrate, summary=summary)
 
 
 def get_substrate(handle: str) -> Any:
-    """Return the stored substrate for ``handle``, marking it recently used."""
+    """Return the substrate with this handle, and count it as used."""
     return substrates.entry(handle).value
 
 
 def get_result(result_ref: str) -> Any:
-    """Return the stored result for ``result_ref``, marking it recently used."""
+    """Return the result with this handle, and count it as used."""
     return results.entry(result_ref).value
 
 
 def call_text(tool: str, **arguments: Any) -> str:
-    """Format a tool call as a caller would write it, omitting unset args."""
+    """Return a tool call as text, without the arguments that are ``None``."""
     given = ", ".join(
         f"{name}={value!r}" for name, value in arguments.items() if value is not None
     )
@@ -103,13 +104,11 @@ def parallel_overrides_for_tool(
     *,
     default_levels: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    """Build ``pyphi.config`` option values from tool-level parallel arguments.
+    """Return the configuration options for a tool's arguments about parallel work.
 
-    Declarative: an explicit level selection determines the full enabled set,
-    switching the named levels on and every other level off. ``None`` leaves
-    the current configuration untouched (except ``parallel_workers`` when
-    ``workers`` is given); ``False`` closes the global gate, which forces
-    every level sequential.
+    Naming levels turns those on and all others off. ``None`` changes nothing, except the
+    number of processes if ``workers`` is given. ``False`` turns parallel work off at
+    every level.
     """
     overrides: dict[str, Any] = (
         parallel_overrides(parallel, default_levels=default_levels)
@@ -122,7 +121,7 @@ def parallel_overrides_for_tool(
 
 
 def parallel_state() -> dict[str, Any]:
-    """Summarize the current parallelization configuration."""
+    """Return the current settings for parallel work."""
     infra = pyphi.config.infrastructure
     return {
         "parallel": infra.parallel,
@@ -149,7 +148,10 @@ def parallel_state() -> dict[str, Any]:
 def formalism_overrides(
     formalism: str | None, mip_search: str | None = None
 ) -> tuple[str | None, dict[str, Any]]:
-    """Canonicalize ``formalism`` and build config overrides with ``mip_search``."""
+    """Return the full name of a version of IIT, and the options that select it.
+
+    The options include ``mip_search`` if it is given.
+    """
     canonical = presets.canonical(formalism)
     overrides: dict[str, Any] = (
         dict(presets.by_name[canonical]) if canonical is not None else {}
@@ -160,7 +162,7 @@ def formalism_overrides(
 
 
 def compute_arg(compute: str) -> Product | None:
-    """Convert a tool's ``compute`` string into ``pyphi.analyze``'s value."""
+    """Return the value of ``compute`` in :func:`pyphi.analyze` for that of a tool."""
     if compute not in ("full", "sia", "ces", "distinctions"):
         raise ValueError(
             f"unknown compute: {compute!r}; expected 'full', 'sia', 'ces' or "
@@ -182,17 +184,22 @@ def _reject_bool_state(value: Any) -> Any:
 
 
 UnitIndex = Annotated[int, BeforeValidator(_reject_bool)]
-"""A unit index from JSON: an integer, or a float with no fractional part
-(some clients send ``1.0``); a boolean is rejected, since a mask such as
-``[false, true]`` would otherwise be read as the indices 0 and 1."""
+"""The index of a unit, as a client sends it.
+
+This is an integer, or a float without a fractional part, since some clients send
+``1.0``. A boolean is rejected. Otherwise a mask such as ``[false, true]`` would be read
+as the indices 0 and 1.
+"""
 
 StateValue = Annotated[int, BeforeValidator(_reject_bool_state)]
-"""A unit state entry from JSON: an integer (or integral float), never a
-boolean."""
+"""The state of a unit, as a client sends it.
+
+This is an integer, or a float without a fractional part. A boolean is rejected.
+"""
 
 
 def coerce_state(state: Sequence[Any]) -> list[int]:
-    """Validate and convert a state sequence to plain ints, rejecting bools."""
+    """Return a state as a list of integers, and reject truth values."""
     result: list[int] = []
     for value in state:
         if isinstance(value, bool):
@@ -204,7 +211,7 @@ def coerce_state(state: Sequence[Any]) -> list[int]:
 def subset_indices(
     substrate: Any, subset: list[UnitIndex | str] | None
 ) -> tuple[int, ...] | None:
-    """Unit indices for a tool's ``subset`` (indices or labels), or ``None``."""
+    """Return the unit indices for a tool's ``subset``, or ``None`` if there is none."""
     if subset is None:
         return None
     if len(subset) == 0:
@@ -216,13 +223,13 @@ def subset_indices(
 
 
 def rectangular(values: Any, what: str) -> np.ndarray[Any, np.dtype[np.float64]]:
-    """Convert a nested list of numbers to a float64 array.
+    """Return nested lists of numbers as an array.
 
     Raises
     ------
     ValueError
-        If the lists are ragged, hold something other than numbers, or are
-        empty; the message names ``what``.
+        If the lists are empty, have different lengths, or contain anything but numbers.
+        The message calls them ``what``.
     """
     try:
         array = np.asarray(values, dtype=float)
@@ -242,7 +249,7 @@ def substrate_key(
     unit_labels: list[str] | None,
     alphabet: list[int] | None,
 ) -> tuple[Any, ...]:
-    """Deduplication key for ``build_substrate`` arguments."""
+    """Return what identifies a call of ``build_substrate``."""
     digest = hashlib.sha256()
     for array in (tpm, cm):
         if array is None:
@@ -264,7 +271,7 @@ def sparse_substrate_key(
     unit_labels: list[str] | None,
     alphabet: list[int] | None,
 ) -> tuple[Any, ...]:
-    """Deduplication key for ``build_sparse_substrate`` arguments."""
+    """Return what identifies a call of ``build_sparse_substrate``."""
     digest = hashlib.sha256()
     for factor in factors:
         digest.update(repr(factor.shape).encode())
@@ -284,7 +291,7 @@ def generated_substrate_key(
     unit_labels: list[str] | None,
     params: dict[str, Any] | None,
 ) -> tuple[Any, ...]:
-    """Deduplication key for ``generate_substrate`` arguments."""
+    """Return what identifies a call of ``generate_substrate``."""
     digest = hashlib.sha256()
     digest.update(repr(weights.shape).encode())
     digest.update(np.ascontiguousarray(weights).tobytes())

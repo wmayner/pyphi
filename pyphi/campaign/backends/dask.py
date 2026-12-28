@@ -1,11 +1,8 @@
-"""Coordinator-checkpointed Dask Distributed execution backend.
+"""Run a campaign's tasks on a Dask cluster.
 
-Submits each campaign task to a :class:`distributed.Client` via
-:func:`~pyphi.campaign.runner.execute_task_in_memory`, scattering substrates
-and shared payloads once. Workers do not need a shared filesystem: the
-coordinator atomically checkpoints every returned
-:class:`~pyphi.campaign.models.CampaignTaskOutput` under ``outputs/`` as each
-future completes.
+The session that calls :meth:`DaskBackend.run` sends the inputs to the workers
+and saves each output when it arrives, so the workers don't need access to the
+campaign directory.
 """
 
 from __future__ import annotations
@@ -87,14 +84,19 @@ def _worker_crash_output(task: Any, exc: BaseException) -> CampaignTaskOutput:
 
 @dataclass(frozen=True)
 class DaskBackend:
-    """Execute campaign tasks on a Dask Distributed cluster with local checkpointing.
+    """Run the tasks of a campaign on a Dask cluster.
+
+    The workers need the same version of PyPhi as this session, but no access to
+    the campaign directory. This session sends them the inputs and saves each
+    result when it arrives, so it has to stay connected until the run ends.
 
     Parameters
     ----------
     client : distributed.Client, optional
-        Explicit Dask client. When omitted, uses ``distributed.get_client()``.
+        The connection to the cluster. By default, the active one, from
+        ``distributed.get_client()``.
     progress : bool, optional
-        Display a progress bar on the coordinator as tasks complete.
+        Whether to show a progress bar. Default True.
     """
 
     client: Any = None
@@ -102,7 +104,7 @@ class DaskBackend:
     name: str = field(default="dask", init=False)
 
     def stage(self, campaign: Campaign) -> list[Path]:  # noqa: ARG002
-        """No scheduler files are required for Dask execution."""
+        """Return an empty list, since Dask needs no job files."""
         return []
 
     def run(
@@ -111,7 +113,27 @@ class DaskBackend:
         *,
         task_ids: Sequence[int] | None = None,
     ) -> CampaignStatus:
-        """Scatter inputs once, run tasks on Dask, and checkpoint every output."""
+        """Run the tasks of a campaign that are not done.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+        task_ids : sequence of int, optional
+            The tasks to run. By default, all that are failed or pending.
+
+        Returns
+        -------
+        CampaignStatus
+            The task numbers in each state afterwards.
+
+        Raises
+        ------
+        ImportError
+            If the ``distributed`` package is not installed.
+        ValueError
+            If no client was given and none is active.
+        """
         try:
             import distributed
         except ImportError as exc:

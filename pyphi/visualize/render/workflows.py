@@ -1,11 +1,4 @@
-"""Theme-aware Plotly renderers for PyPhi 2.0 workflow results.
-
-Covers :class:`~pyphi.landscape.LandscapeSection`,
-:class:`~pyphi.optimization.OptimizationResult`,
-:class:`~pyphi.estimate.PhiPosterior`, :class:`~pyphi.estimate.CoverageReport`,
-edge-probability matrices, :class:`~pyphi.sweeps.SweepResult`, and
-:class:`~pyphi.analysis.TrajectoryAnalysis`.
-"""
+"""Plots of sweeps, trajectories, landscapes, optimizations and estimates from data."""
 
 from __future__ import annotations
 
@@ -91,7 +84,7 @@ def _select_numeric_column(
     exclude: frozenset[str],
     caller: str,
 ) -> str:
-    """Resolve or validate the plotted numeric column name on a DataFrame."""
+    """Return the column to plot: ``y`` if it is a column, or else a numeric one."""
     if y is not None:
         if y not in df.columns:
             available = ", ".join(map(str, df.columns))
@@ -133,32 +126,34 @@ def plot_landscape(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a 1-D :class:`~pyphi.landscape.LandscapeSection`.
+    """Plot φₛ against a parameter of the substrate.
 
-    Draws one or more landscape quantities against ``theta``, marking
-    selection-regime boundaries (where the winning partition, specified
-    states, or binding term switches), effectively-tied grid points, and
-    unreachable (skipped) parameter values.
+    The line shows φₛ, or the columns in ``y``, at each parameter value θ. Dashed
+    vertical lines mark where the regime changes: another partition becomes the minimum
+    partition, another state is specified, or another term becomes the smallest and so
+    determines φₛ. The curve can bend or jump there. Open diamonds mark values at which
+    two partitions or two states are effectively tied, and gray crosses at 0 mark values
+    at which the state cannot be reached.
 
     Parameters
     ----------
     section : LandscapeSection
-        Result from :func:`pyphi.landscape_section`.
+        The result of :func:`pyphi.landscape_section`. Its attributes explain the terms
+        used here.
     y : str or Sequence[str], optional
-        Column name(s) of ``section.df`` to plot (default ``"phi"``).
-        Common choices are ``"phi"``, ``"signed_phi"``,
-        ``"normalized_phi"``, and ``"signed_normalized_phi"``.
+        One or more columns of ``section.df``. The default is ``"phi"``. Use
+        ``"signed_phi"`` to see how the integration varies where it is negative and φₛ is
+        therefore 0.
     show_boundaries : bool, optional
-        Draw vertical dashed lines at the midpoints of ``section.boundaries``.
+        Whether to mark where the regime changes. Default True.
     show_margins : bool, optional
-        Add a synchronized lower panel showing selection margins
-        (``partition_margin``, ``cause_state_margin``, ``effect_state_margin``)
-        against ``theta``.
+        Whether to add a second panel that shows how far the next best partition, cause
+        state and effect state were from being selected. Default False.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into (ignored when ``show_margins=True``
-        and a subplot grid must be created).
+        A figure to add the plot to. By default, or with ``show_margins``, a new one is
+        made.
 
     Returns
     -------
@@ -168,7 +163,7 @@ def plot_landscape(
     Raises
     ------
     ValueError
-        If a requested ``y`` column is not present in ``section.df``.
+        If ``y`` is empty or contains something that is not a column.
     """
     go = require_plotly()
     df = section.df
@@ -343,21 +338,23 @@ def plot_optimization(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot the search trajectory of an :class:`~pyphi.optimization.OptimizationResult`.
+    """Plot the candidates that a search tried, and the best value so far.
 
-    Shows the running best objective across evaluations, optionally overlaid
-    with individual candidate evaluations and unreachable points.
+    Candidates are in the order in which they were tried. Each gray dot shows the value
+    of the optimized quantity for one of them. The line shows the best value so far, and
+    the star the best of all. A red cross is a candidate whose state cannot be reached.
+    It has no value, and is drawn at the level of the lowest one.
 
     Parameters
     ----------
-    result : pyphi.optimization.OptimizationResult
-        Result from :func:`pyphi.optimize`.
+    result : pyphi.OptimizationResult
+        The result of :func:`pyphi.optimize`.
     show_population : bool, optional
-        Overlay every individual evaluation as a translucent scatter marker.
+        Whether to show each candidate, and not only the best value so far. Default True.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
@@ -514,34 +511,44 @@ def plot_phi_posterior(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a :class:`~pyphi.estimate.PhiPosterior` mixture distribution.
+    """Plot the distribution of φₛ over the substrates that are compatible with the data.
 
-    Separates the point mass at φₛ = 0 from the positive continuous draws,
-    marks the 5th/50th/95th conditional percentiles (and an optional
-    ``threshold``), and when complex-identity samples are recorded, adds a
-    companion bar panel showing each candidate complex's posterior frequency.
+    The gray bar at 0 shows the fraction of substrates in which φₛ is 0, and the green
+    histogram shows how φₛ is distributed in the others. The heights add up to 1.
+    Vertical lines mark the median (solid) and the 5% and 95% quantiles (dotted) of the
+    positive values alone. Substrates in which the state cannot be reached are left out,
+    and the title says how many there are.
+
+    A second panel shows how often each set of units is the maximal complex, as a
+    fraction of all substrates drawn.
 
     Parameters
     ----------
     posterior : PhiPosterior
-        Result from :func:`pyphi.phi_posterior`.
+        The result of :func:`pyphi.phi_posterior`.
     threshold : float, optional
-        Optional nonnegative cutoff to draw as a vertical reference line and
-        use with ``complex_identity_above`` when available.
+        A value of φₛ to mark with a dashed line. In the second panel, only complexes
+        whose φₛ exceeds it are then counted, if their φₛ was recorded.
     show_complexes : bool, optional
-        Include a side panel of maximal-complex frequencies when available.
+        Whether to add the second panel. Default True. It is left out if the search for
+        the maximal complex was skipped (``posterior.screened``).
     bins : int, optional
-        Maximum number of histogram bins for positive draws.
+        The largest number of bars in the histogram. Default 30.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into (used only when rendering a
-        single-panel figure).
+        A figure to add the plot to. By default, or if there is a second panel, a new one
+        is made.
 
     Returns
     -------
     plotly.graph_objects.Figure
         The figure.
+
+    Raises
+    ------
+    ValueError
+        If ``threshold`` is negative or not a number.
     """
     go = require_plotly()
     if threshold is not None and (
@@ -703,20 +710,22 @@ def plot_coverage(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot per-state transition counts from a :class:`~pyphi.estimate.CoverageReport`.
+    """Plot how many transitions were observed from each state.
 
-    States with zero observations are highlighted distinctly so coverage gaps
-    stand out immediately.
+    Each bar is a current state, written as the states of the units, first unit first. A
+    state without a bar was never observed, so the data say nothing about the transitions
+    from it. For more than 64 states, the counts are drawn as a line, with a red dot for
+    each state that was never observed.
 
     Parameters
     ----------
     coverage : CoverageReport
-        Coverage report from :func:`pyphi.estimate_substrate` or
-        :attr:`SubstratePosterior.coverage`.
+        The counts: the ``coverage`` of the :class:`~pyphi.estimate.SubstratePosterior`
+        that :func:`pyphi.estimate_substrate` returns.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
@@ -787,24 +796,33 @@ def plot_edge_probability(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot an ``(n, n)`` edge-firing probability matrix as a heatmap.
+    """Plot how probable it is that each unit affects each other unit.
+
+    Each row is the unit that affects and each column the unit that is affected. Color
+    shows the probability, on a scale from 0 to 1.
 
     Parameters
     ----------
     matrix : array_like
-        Square matrix of edge-firing probabilities in ``[0, 1]``, as returned
-        by :meth:`~pyphi.estimate.SubstratePosterior.edge_probability`.
+        The probabilities, from :meth:`SubstratePosterior.edge_probability
+        <pyphi.estimate.SubstratePosterior.edge_probability>`. This is a square array in
+        which ``matrix[i][j]`` is the probability that unit ``i`` affects unit ``j``.
     unit_labels : Sequence[str], optional
-        Unit names for rows (sources) and columns (targets).
+        Labels of the units. By default they are numbered.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
     plotly.graph_objects.Figure
         The figure.
+
+    Raises
+    ------
+    ValueError
+        If ``matrix`` is not square, or ``unit_labels`` has another length.
     """
     go = require_plotly()
     arr = np.asarray(matrix, dtype=float)
@@ -855,36 +873,50 @@ def plot_sweep(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a :class:`~pyphi.sweeps.SweepResult` automatically by varying axes.
+    """Plot one column of a sweep's table against what differs between its rows.
 
-    - 0 or 1 varying axis: bar chart (or line chart if > 32 categories).
-    - 2 varying axes (when ``x`` and ``color`` are unset): heatmap with
-      ``theme.colorscale``.
-    - 3 or more varying axes (or when ``color`` is explicit): grouped series
-      over ``x`` colored by ``color``.
+    Rows can differ in ``substrate``, ``formalism``, ``subset`` (the system) and
+    ``state``. How many of these take more than one value determines what is drawn:
+
+    - One: a bar for each row.
+    - Two: a heatmap, in which color shows the values of ``y``.
+    - Three or four: bars, in a different color for each value of the first. The others
+      are combined in the labels of the horizontal axis.
+
+    Where there would be more than 32 bars of one color, a line is drawn instead.
 
     Parameters
     ----------
-    result : pyphi.sweeps.SweepResult
-        Result from :func:`pyphi.sweep` or a collected sweep campaign.
+    result : pyphi.SweepResult
+        The result of :func:`pyphi.sweep`, or the collected results of a campaign that
+        ran a sweep.
     y : str, optional
-        Numeric quantity column to plot. Defaults to the first present among
+        The column to plot. The default is the first of these that the table has:
         ``"phi"``, ``"big_phi"``, ``"signed_phi"``, ``"normalized_phi"``,
-        ``"n_distinctions"``, ``"sum_phi_d"``, ``"sum_phi_r"``, ``"value"``.
+        ``"n_distinctions"``, ``"sum_phi_d"``, ``"sum_phi_r"``, ``"value"``. If it has
+        none of them, the first column of numbers is used.
     x : str, optional
-        Axis column to place on the horizontal axis.
+        The column on the horizontal axis. For a heatmap, choose one of the two columns
+        that vary; the default is the second. For bars, rows with the same value are
+        drawn at the same place, one over the other, unless ``color`` separates them.
     color : str, optional
-        Axis column to encode as separate traces / color groups (or heatmap
-        y-axis when plotting a 2-axis sweep).
+        The column that determines the color of the bars. If it is given, bars are drawn
+        instead of a heatmap.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
     plotly.graph_objects.Figure
         The figure.
+
+    Raises
+    ------
+    ValueError
+        If ``y``, ``x`` or ``color`` is not a column, or if ``y`` is omitted and the
+        table has no column of numbers.
     """
     go = require_plotly()
     figure = go.Figure() if fig is None else fig
@@ -1033,30 +1065,38 @@ def plot_trajectory(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a :class:`~pyphi.analysis.TrajectoryAnalysis` over time.
+    """Plot the results for a sequence of states against time.
 
-    Draws one or more analyzed quantities against time, marking unreachable
-    time steps and optionally displaying a synchronized state-raster heatmap
-    underneath.
+    Each line shows one column of the table, by default φₛ if it was computed. Red
+    crosses at 0 mark the time steps that were not analyzed because their state cannot be
+    reached. A second panel shows the state of each unit at each time step, by color.
+    There the units are called ``u0``, ``u1`` and so on.
 
     Parameters
     ----------
-    trajectory : pyphi.analysis.TrajectoryAnalysis
-        Result from :func:`pyphi.analyze_trajectory`.
+    trajectory : pyphi.TrajectoryAnalysis
+        The result of :func:`pyphi.analyze_trajectory`.
     y : str or Sequence[str], optional
-        Column name(s) of ``trajectory.df`` to plot. Defaults to the primary
-        computed numeric quantity (e.g. ``"phi"``).
+        One or more columns of ``trajectory.df``. The default is chosen as in
+        :func:`plot_sweep`.
     show_states : bool, optional
-        Include a synchronized unit-by-time state raster below the time series.
+        Whether to add the second panel. Default True.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into (used only when ``show_states=False``).
+        A figure to add the plot to. By default, or with ``show_states``, a new one is
+        made.
 
     Returns
     -------
     plotly.graph_objects.Figure
         The figure.
+
+    Raises
+    ------
+    ValueError
+        If ``y`` is empty or contains something that is not a column, or if it is omitted
+        and the table has no column of numbers.
     """
     go = require_plotly()
     df = trajectory.df

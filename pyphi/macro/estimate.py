@@ -1,19 +1,7 @@
-"""Analytic pre-flight for the bounded intrinsic-unit search.
+"""The number of candidate systems in a search across grains, counted beforehand.
 
-Counts the candidate systems a :func:`pyphi.macro.complexes` sweep would
-evaluate, without constructing macro TPMs or computing φₛ. The counting
-walk mirrors the search's own control flow and drives the search's own
-enumeration functions with lightweight stand-in units, so the counts
-reflect the implementation exactly.
-
-Because the search prunes adaptively — only decompositions that pass the
-intrinsic-unit criteria spawn mapped variants — counts beyond the first
-macroing level assume every candidate passes: an exact worst case. At
-``max_depth=0`` no judgment happens and the enumeration is exact. Even
-then, a candidate whose state is unreachable under its own TPM is
-discarded at run time, which the enumeration cannot predict, so counts
-bound the candidates *enumerated*, and ``ComplexesResult.records`` can be
-smaller.
+:func:`estimate_search` counts the systems that :func:`pyphi.macro.complexes`
+would consider, without computing any TPM or φₛ.
 """
 
 from __future__ import annotations
@@ -108,52 +96,53 @@ def _variant_standins(V, W, bounds: SearchBounds, base: int) -> list[_StandIn]:
 
 @dataclass(frozen=True)
 class SearchEstimate(Displayable, ToPandasMixin):
-    """The size and shape of a grain search, before running it.
+    """How many candidate systems a search across grains would consider.
 
-    All quantities are exact worst cases under the assumption that every
-    judged decomposition passes the intrinsic-unit criteria; the search
-    itself can only do less. See the module docstring for what "exact"
-    can and cannot promise.
+    :func:`estimate_search` returns one. A search only uses the macro units that
+    :func:`~pyphi.macro.search.is_intrinsic_unit` would accept. Which ones those are is
+    not known beforehand, so the counts are upper bounds that assume all of them. They
+    include the systems that a search leaves out because no earlier state could have led
+    to their current one.
 
     Attributes
     ----------
     n : int
-        Micro universe size the estimate was computed for.
+        The number of micro units.
     bounds : SearchBounds
-        The bounds the estimate describes.
+        The limits of the search.
     judgments_by_level : tuple[int, ...]
-        Judgments per macroing level, one per candidate decomposition and
-        update grain (the first level's count is exact; deeper levels are
-        worst-case).
+        For each level of macro units, how many candidates have to be checked. A
+        candidate is a set of constituents with an update grain and a background
+        apportionment.
     worst_case_pool_by_level : tuple[int, ...]
-        Concrete units in the pool after each level, all-pass.
+        For each level, how many units there are after it, including the micro units.
     assemblies_upper_bound : int
-        Candidate systems the final sweep assembles (Eq. 19).
+        How many systems can be formed from those units (Marshall et al. 2026, Eq. 19).
     distinct_systems_upper_bound : int
-        Deduplicated candidate systems across judgment candidates,
-        judgment competitors, and the final sweep — the number to compare
-        with ``len(ComplexesResult.records)``.
+        How many different systems the whole search considers, including those that are
+        needed only to check macro units. Compare this one with
+        ``len(ComplexesResult.records)``.
     systems_by_unit_count : dict[int, int]
-        Final-sweep candidates bucketed by macro unit count m.
+        The systems of ``assemblies_upper_bound``, by their number of units.
     partitions_by_unit_count : dict[int, int]
-        Partitions per system irreducibility analysis at each m, under
-        the active system partition scheme.
+        The number of partitions of one system, by its number of units, in the
+        configured partition scheme.
     partition_sweeps_upper_bound : int
-        Σ over m of systems × partitions — the SIA-cost axis.
+        The total number of partitions of all those systems. This many have to be
+        evaluated to compute φₛ of every one.
     construction_keys_upper_bound : int
-        Distinct (footprint, grain) pairs. The cost per pair depends on
-        apportionment and the number of histories the mapping reads.
+        How many different combinations of micro constituents and micro grain the units
+        have. Units with the same combination share part of the computation of their
+        TPMs.
     is_exact : bool
-        Whether the enumeration is exact rather than an upper bound
-        (``max_depth == 0`` and not truncated).
+        Whether the counts are exact rather than upper bounds. They are when
+        ``bounds.max_depth`` is 0 and ``truncated`` is false.
     truncated : bool
-        The counting hit its ``limit``; counts are then lower bounds of
-        the bound.
+        Whether counting stopped at the limit, so that the counts are too low.
     partitions_capped : bool
-        At least one bucket has a macro unit count m above the
-        partition-count cap and so has no partition count;
-        ``partition_sweeps_upper_bound`` then covers only the counted
-        buckets. Independent of ``truncated`` and ``is_exact``.
+        Whether ``partition_sweeps_upper_bound`` leaves out systems with many units.
+        This happens only with a partition scheme that is not built in, whose partitions
+        have to be listed to be counted.
     """
 
     n: int
@@ -229,44 +218,50 @@ def estimate_search(
     formalism: str | None = None,
     limit: int = 1_000_000,
 ) -> SearchEstimate:
-    """Count the candidate systems a grain search over ``substrate`` would
-    evaluate under ``bounds``, without running it.
+    """Count the candidate systems in a search across grains, without running it.
 
-    The same estimate as :meth:`SearchBounds.estimate
-    <pyphi.macro.search.SearchBounds.estimate>`. Only the substrate's size is
-    read: no TPM is constructed and no φₛ is computed.
+    The number grows extremely fast with the size of the substrate, so check it before a
+    search over more than a few units.
+    :meth:`SearchBounds.estimate() <pyphi.macro.search.SearchBounds.estimate>` does the
+    same.
 
     Parameters
     ----------
     substrate : Substrate
-        The micro substrate the search would run over.
+        The substrate to search. Only its number of units matters.
     bounds : SearchBounds, optional
-        The search bounds. ``None`` uses the default ``SearchBounds()``, as
-        :func:`pyphi.macro.complexes` does.
-    formalism : str or None, optional
-        Leave unset to count under the active configuration. A version name
-        applies that preset for this call only, matching
-        :func:`pyphi.estimate_analysis`.
+        The limits of the search. By default, ``SearchBounds()``, as in
+        :func:`pyphi.macro.complexes`.
+    formalism : str, optional
+        The version of IIT to count for, such as ``"IIT_4_0_2023"``. By default, the
+        configuration decides.
     limit : int, optional
-        The count at which the walk stops and the estimate is reported as
-        truncated.
+        Stop counting soon after this many candidates. The default is 1,000,000.
 
     Returns
     -------
     SearchEstimate
-        The counts of candidate systems and partitions.
+        The counts.
 
-    Notes
-    -----
-    ``limit`` bounds the *reported counts* and stops the walk at
-    enumeration-phase granularity (``truncated=True``): one
-    ``_assemble_systems`` call completes before the limit is checked, so
-    wall time is not strictly bounded by ``limit``.
+    Raises
+    ------
+    ValueError
+        If ``bounds.mappings`` is ``"EXHAUSTIVE"`` and a macro unit within the bounds
+        has more than ``bounds.exhaustive_cap`` sequences of constituent states. (The
+        search itself raises this error only if the constituents of such a unit meet the
+        requirements.) Also if macro units are not defined for the configuration, as
+        under IIT 3.0.
 
-    ``mappings="EXHAUSTIVE"`` above ``exhaustive_cap`` raises a
-    ``ValueError``. The search itself raises only when such a
-    decomposition passes judgment; the estimate assumes every
-    decomposition passes, so it raises unconditionally.
+    Examples
+    --------
+    >>> import pyphi
+    >>> from pyphi.macro import SearchBounds
+    >>> substrate = pyphi.examples.basic_substrate()
+    >>> estimate_search(substrate).distinct_systems_upper_bound
+    50
+    >>> bounds = SearchBounds(max_depth=2)
+    >>> estimate_search(substrate, bounds=bounds).distinct_systems_upper_bound
+    125
     """
     with presets.use(formalism):
         return _estimate_search(substrate, bounds=bounds, limit=limit)

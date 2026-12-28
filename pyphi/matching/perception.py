@@ -1,4 +1,4 @@
-"""Perception: the portion of a cause-effect structure triggered by a stimulus."""
+"""How much of a system's cause-effect structure a stimulus triggered."""
 
 from __future__ import annotations
 
@@ -37,25 +37,27 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, repr=False)
 class Perception(Displayable, ToPandasMixin, Serializable):
-    """The triggering coefficients and perception values for one stimulus.
+    """A cause-effect structure weighted by how far a stimulus triggered it.
 
-    A view over a cause-effect structure that computes how much of the
-    structure's cause-effect power was triggered by ``stimulus``, without
-    modifying the structure. ``ces`` must be the structure triggered by
-    ``stimulus``: its system state must be a state the stimulus triggers
-    (one of ``triggered_tpm.argmax_states(stimulus)``, which holds several
-    states when the most probable ones are tied), which ``__post_init__``
-    checks against ``triggered_tpm``.
+    The paper calls this a *perceptual structure* (Mayner, Juel & Tononi 2024,
+    Section 2.3.2). Each distinction and relation has a *perception value*, which
+    is its φ times its triggering coefficient, and :attr:`richness` is their sum.
+    Obtain perceptions from :meth:`.PerceptualSystem.perceptions`.
 
     Attributes
     ----------
     ces : CauseEffectStructure
-        The Φ-structure unfolded from the triggered system state. An analytical
-        relation summary is materialized on first use of any per-relation quantity.
+        The structure the system specifies in its response to the stimulus.
     triggered_tpm : TriggeredTPM
-        The fixed-lag response distribution supplying triggering coefficients.
-    stimulus : tuple of int
-        The sensory-interface state that triggered ``ces``.
+        The probability of each response of the system to each stimulus.
+    stimulus : tuple[int, ...]
+        The state of each unit of the sensory interface.
+
+    Raises
+    ------
+    ValueError
+        If ``ces`` belongs to other units than ``triggered_tpm``, or if its state
+        is not a most probable response to ``stimulus``.
     """
 
     ces: CauseEffectStructure
@@ -78,11 +80,7 @@ class Perception(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def triggering_coefficients(self) -> dict:
-        """Mapping ``{mechanism: TriggeringCoefficient}``, one per distinction.
-
-        Keyed by each distinction's mechanism, evaluated at that distinction's
-        mechanism state for this stimulus.
-        """
+        """The triggering coefficient of each distinction, keyed by its mechanism."""
         return {
             d.mechanism: triggering_coefficient(
                 self.triggered_tpm, d.mechanism, d.mechanism_state, self.stimulus
@@ -108,29 +106,59 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         return relations  # pyright: ignore[reportReturnType]
 
     def distinction_perception(self, distinction) -> float:
-        """Perception value of a distinction, t(x, m) · φ_d (Eq. 8)."""
+        """p(x, d), the perception value of a distinction.
+
+        This is φ_d times the triggering coefficient of the distinction's mechanism
+        (Mayner, Juel & Tononi 2024, Eq. 8).
+
+        Parameters
+        ----------
+        distinction : Distinction
+            A distinction in ``ces``.
+
+        Returns
+        -------
+        float
+        """
         t = self.triggering_coefficients[distinction.mechanism].value
         return t * float(distinction.phi)
 
     def relation_perception(self, relation) -> float:
-        """Perception value of a relation, t(x, r(d)) · φ_r (Eqs. 9-10).
+        """p(x, r), the perception value of a relation.
 
-        The relation's triggering coefficient t(x, r(d)) is the unweighted mean
-        of the triggering coefficients of the distinctions it binds (Eq. 9), so
-        the perception value is the full relation φ_r times that mean (Eq. 10).
+        This is φ_r times the mean triggering coefficient of the distinctions that
+        the relation binds (Mayner, Juel & Tononi 2024, Eqs. 9 and 10).
+
+        Parameters
+        ----------
+        relation : Relation
+            A relation among distinctions in ``ces``.
+
+        Returns
+        -------
+        float
         """
         tc = self.triggering_coefficients
         mean_t = math.fsum(tc[rel.mechanism].value for rel in relation) / len(relation)
         return float(relation.phi) * mean_t
 
     def fold_perception(self, fold: PhiFold) -> float:
-        """Perception value of a single distinction's Φ-fold (Eq. 11).
+        """P_d(x, m), the perception value of a distinction's Φ-fold.
 
-        For the Φ-fold of a mechanism m — the distinction and every relation
-        involving it — returns the seed's triggering coefficient t(x, m)
-        times the fold's contribution to Φ (Eq. 3): the distinction's φ plus
-        each incident relation's φ divided by its degree. ``fold`` must
-        contain exactly one distinction (its seed).
+        The Φ-fold of a distinction is the distinction together with every relation
+        that involves it. The value is the distinction's triggering coefficient times
+        Φ_d, the Φ-fold's contribution to Φ: φ_d plus the φ_r of each relation divided
+        by the number of distinctions it binds (Mayner, Juel & Tononi 2024, Eqs. 3 and
+        11). Summed over all distinctions it gives :attr:`richness` (Eq. 14).
+
+        Parameters
+        ----------
+        fold : PhiFold
+            The Φ-fold of a single distinction in ``ces``.
+
+        Returns
+        -------
+        float
         """
         (seed,) = fold.distinctions
         t = self.triggering_coefficients[seed.mechanism].value
@@ -176,37 +204,20 @@ class Perception(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def richness(self) -> float:
-        """Total perceptual richness P(x, y), summed over the structure (Eq. 13).
+        """P(x, y), the perceptual richness of the structure.
 
-        The sum of the perception values of every distinction and relation in
-        ``ces``: the quantity of intrinsic meaning the stimulus triggered.
+        This is the sum of the perception values of all the distinctions and relations
+        in ``ces`` (Mayner, Juel & Tononi 2024, Eq. 13). It is at most Φ, and equal to
+        Φ when every triggering coefficient is 1.
 
         Notes
         -----
-        When ``ces`` holds a closed-form relation summary, no relation is
-        enumerated. Write q_d for the density of a distinction d (φ_d divided
-        by the number of units in the union of its purviews) and Z(n) for the
-        distinctions whose purviews contain the state-tagged unit n. A set of
-        two or more distinctions is a relation when some Z(n) contains it,
-        with φ_r equal to the number of such units times the smallest density
-        in the set [1]_, so the relation term of Eq. 13 is, for each n, the
-        sum over the subsets S of Z(n) of ``min q(S) · mean t(S)``. Ranking
-        the densities of Z(n) as v₁ ≤ … ≤ v_m, with a = m − i distinctions
-        ranked above position i and T_i the sum of their triggering
-        coefficients, the subsets whose minimum is at position i contribute
-
-        .. math::
-
-            v_i \\left( t_i \\, \\frac{2^{a+1} - a - 2}{a + 1}
-            + T_i \\, \\frac{(a - 1)\\, 2^a + 1}{a (a + 1)} \\right)
-
-        (the coefficients are derived in
-        :func:`pyphi.combinatorics.accumulate_marked_share_of_minimum_among_subsets`).
-        Every term is non-negative. The cost is one sort of each Z(n), and
-        the result equals Eq. 14, the sum of the Φ-fold perception values.
-
-        With an enumerated relation set the sum runs over the relations the
-        structure holds.
+        If ``ces`` was computed with ``relation_computation="ANALYTICAL"``, the
+        default, no relation is enumerated. φ_r is a sum over the purview units that
+        the distinctions share, in which each unit contributes the smallest φ_d per
+        purview unit among them [1]_. The relations' perception values are therefore
+        summed unit by unit over sets of distinctions, which has a closed form. The
+        cost is that of sorting the distinctions on each unit.
 
         References
         ----------
@@ -301,17 +312,16 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         )
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this perception with :func:`pyphi.visualize.plot_perception`.
+        """Plot the perception with :func:`pyphi.visualize.plot_perception`.
 
         Parameters
         ----------
-        **kwargs : Any
+        **kwargs
             Passed to :func:`pyphi.visualize.plot_perception`.
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_perception`.
+        plotly.graph_objects.Figure
         """
         from pyphi.visualize import plot_perception
 
@@ -320,22 +330,23 @@ class Perception(Displayable, ToPandasMixin, Serializable):
 
 @dataclass(frozen=True)
 class DistinctionInstance:
-    """What one structure's perception values need of one of its distinctions.
+    """The quantities of one distinction that its perception values depend on.
 
     Attributes
     ----------
     distinction : Distinction
         The distinction.
     triggering : float
-        Its triggering coefficient for the structure's stimulus (Eq. 7).
+        Its triggering coefficient for the structure's stimulus.
     phi : float
         Its φ_d.
     atoms : frozenset
-        The union of its cause and effect purviews, as units tagged with
-        their specified states.
+        The union of its cause and effect purviews, as units with their specified
+        states.
     self_overlap : int
-        The number of units its cause and effect specify in a common state:
-        the purview of its self-relation, which is empty when this is 0.
+        The number of units that its cause and its effect specify in the same
+        state. These are the purview of its self-relation, which exists only if
+        there are any.
     """
 
     distinction: object
@@ -356,7 +367,9 @@ class DistinctionInstance:
 
 
 def closed_form_richness(instances) -> float:
-    """Perceptual richness (Eq. 13) of a structure holding every relation.
+    """Perceptual richness P of a structure that holds every relation.
+
+    :attr:`Perception.richness` is the same quantity for a perception.
 
     Parameters
     ----------
@@ -366,10 +379,9 @@ def closed_form_richness(instances) -> float:
     Returns
     -------
     float
-        The summed perception of the distinctions, their self-relations and
-        every relation among two or more of them, with no relation
-        enumerated; see :attr:`Perception.richness`. ``inf`` when the sum
-        exceeds the floating-point range.
+        The sum of the perception values of the distinctions, their
+        self-relations and every relation among two or more of them. ``inf`` when
+        it exceeds the floating-point range.
     """
     instances = tuple(instances)
     total = combinatorics.ScaledSum()

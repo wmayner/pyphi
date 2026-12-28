@@ -1,11 +1,13 @@
-"""Cartesian batch driver: run an IIT computation across substrates, states,
-and candidate subsets, and collect the results into one long-format DataFrame.
+"""Run one IIT computation over many states, systems and substrates.
 
-``sweep`` takes one or more substrates and further axes (states, candidate
-subsets, and optionally earlier versions of IIT), runs the chosen computation
-on the cartesian product, and returns a :class:`SweepResult` holding a
-long-format DataFrame and the aligned raw result objects. Each result carries
-its own configuration snapshot, so a row is independently reproducible.
+:func:`sweep` analyzes every combination of the substrates, systems and
+states it is given and returns a :class:`SweepResult`: a table with one row
+per combination, and the full result behind each row.
+
+To analyze one system in one state, use :func:`pyphi.analyze`. For a recorded
+time series, use :func:`pyphi.analyze_trajectory`, which analyzes each distinct
+state once. To vary a parameter of the substrate, use
+:func:`pyphi.landscape_section`. See :doc:`/howto/sweep` for a guide.
 """
 
 from __future__ import annotations
@@ -62,7 +64,7 @@ from pyphi.system import System
 
 @dataclass(frozen=True)
 class _Skipped:
-    """Sentinel returned for a cell whose state is uncomputable (unreachable)."""
+    """Marks a combination that was skipped because its state is unreachable."""
 
     cell: tuple[Any, Any, Any]
 
@@ -72,17 +74,98 @@ _AXIS_NAMES = ("substrate", "formalism", "subset", "state")
 
 @dataclass(frozen=True, eq=False, repr=False)
 class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """A sweep's long-format table plus the raw results behind it.
+    """The table and the full results returned by :func:`pyphi.sweep`.
 
-    ``df`` has one row per computed cell and a default ``RangeIndex``. Its
-    first four columns are the axes, ``substrate``, ``formalism``,
-    ``subset`` and ``state``, whatever the number of values on each; the
-    computed quantities follow. ``results`` holds the raw result objects
-    aligned 1:1 with ``df`` rows. ``skipped`` lists the ``(substrate,
-    formalism, subset, state)`` cells dropped because their state is
-    dynamically unreachable (only when an axis is enumerated via ``"all"``;
-    explicit cells fail loud instead). ``provenance`` records the execution
-    environment and wall time when captured.
+    Indexing, iterating and ``len()`` apply to ``results``, so ``result[i]`` is
+    the full result behind row ``i`` of ``result.df``.
+
+    Attributes
+    ----------
+    df : pandas.DataFrame
+        One row per combination of a substrate, a version of IIT, a system and a
+        state. The state changes fastest from row to row, then the system, the
+        substrate and the version. The columns are listed under Notes.
+    results : list
+        The full result behind each row of ``df``: what :func:`pyphi.analyze`
+        returns for the same ``compute``.
+    skipped : list of tuple
+        The ``(substrate, formalism, subset, state)`` combinations left out of
+        ``df`` because the state cannot be reached from any state, and so cannot
+        be analyzed.
+    provenance : Provenance or None
+        The software, the machine and the running time of the sweep.
+
+    Notes
+    -----
+    The first four columns of ``df`` identify the row:
+
+    - ``substrate``: the substrate's label. This is its key if the substrates were
+      given as a mapping, its position if they were given as a sequence, and 0 for
+      a single substrate.
+    - ``formalism``: the version of IIT, such as ``"IIT_4_0_2026"``.
+    - ``subset``: the units of the system, as sorted indices.
+    - ``state``: the state of the whole substrate, as the index of each unit's
+      state.
+
+    The values that follow depend on ``compute``. With ``"sia"`` they are:
+
+    - ``phi``: φₛ, the system integrated information. Under IIT 3.0, that
+      version's Φ.
+    - ``normalized_phi``: φₛ divided by the capacity of the minimum partition.
+    - ``is_irreducible``: whether φₛ is positive at the configured precision.
+    - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``: how
+      far the next best candidate was from being selected as the minimum partition,
+      the specified cause state or the specified effect state.
+    - ``effectively_tied``: whether one of these margins is zero at the configured
+      precision.
+
+    With ``"ces"`` or ``None`` they are ``phi``, ``normalized_phi`` and:
+
+    - ``big_phi``: Φ, the structure integrated information.
+    - ``n_distinctions``: the number of distinctions.
+    - ``sum_phi_d``, ``sum_phi_r``: the sum of φ over the distinctions and over the
+      relations. Together they add up to Φ.
+
+    With ``"distinctions"`` they are ``n_distinctions``, ``sum_phi_d`` and:
+
+    - ``congruence``: ``"resolved"`` if the distinctions are those congruent with
+      the system's specified state. If ``"unresolved"``, they were not filtered,
+      and their number and sum are upper bounds on those of the cause-effect
+      structure.
+
+    With a function, there is a ``value`` column if it returns a number or a
+    string, and the columns of the returned object's ``to_pandas()`` if that has
+    one row. Any other return value is only in ``results``.
+
+    The remaining columns say how the values were obtained. A value that does not
+    apply, or was not recorded, is missing.
+
+    - ``precision``: the number of decimal places used to compare φ values.
+    - ``mip_search``, ``mechanism_mip_search``: how the minimum partitions of the
+      system and of the mechanisms were found. ``"EXACT"``, or ``"UPPER_BOUND"``
+      for the heuristic search.
+    - ``specified_state_certified``: whether the system's specified state is proven
+      to be the only maximum. Recorded only with ``"UPPER_BOUND"`` for systems with
+      more than 2²⁴ states, where the state is also found by a search.
+    - ``search_domain``: ``"configured"`` if every candidate that the
+      configuration allows was considered.
+    - ``null_reason``: why φₛ is zero, such as ``"NO_STRONG_CONNECTIVITY"``. It is
+      missing if the minimum partition makes no difference, or if the intrinsic
+      information ii(s) of the system is zero, as in a deterministic substrate. For
+      these, ``explain()`` on the item in ``results`` says which one applies.
+    - ``scope``: the restriction given by the ``scope`` argument.
+    - ``big_phi_is_lower_bound``: with ``scope``, whether ``big_phi`` is proven
+      to be a lower bound on the full Φ.
+    - ``system_fingerprint``: a hash of the transition probabilities, connections,
+      units and state. Equal values mean the same system, whatever its labels.
+    - ``system_phi_symbol``: the symbol of the quantity in ``phi``.
+    - ``state_tie_status``: how a tie between specified states of the system was
+      settled.
+    - ``reading_selection``, ``reading_status`` and the ``composition_*`` columns:
+      how ties between the causes or effects that a mechanism could specify were
+      settled, and whether the choice is proven to maximize Φ.
+
+    :doc:`/howto/tie-breaking` explains the ties and their settlement.
     """
 
     df: pd.DataFrame
@@ -111,17 +194,18 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         return self.df.copy()
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this sweep with :func:`pyphi.visualize.plot_sweep`.
+        """Plot a column of the table over the axes that vary.
 
         Parameters
         ----------
         **kwargs : Any
-            Passed to :func:`pyphi.visualize.plot_sweep`.
+            Options of :func:`pyphi.visualize.plot_sweep`, such as the column to
+            plot (``y``).
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_sweep`.
+        plotly.graph_objects.Figure
+            The figure.
         """
         from pyphi.visualize import plot_sweep
 
@@ -283,10 +367,10 @@ def _enumerates(axis: Any) -> bool:
 
 
 def _normalize_formalisms(formalisms: Any) -> list[str | None]:
-    """Normalize the formalisms axis; ``None`` means the ambient config.
+    """The versions of IIT to run, each named once; ``None`` is the active config.
 
-    ``None`` means the ambient config; a version name applies its complete
-    preset. Duplicates, including two spellings of one version, are dropped.
+    A version name applies its complete preset, and ``None`` applies nothing.
+    Duplicates, including two names of one version, are dropped.
     """
     if formalisms is None:
         return [None]
@@ -337,10 +421,10 @@ def _enumerate_cells(
     subsets: Any,
     formalisms_: list[str | None],
 ) -> list[tuple[Any, str | None, tuple, tuple]]:
-    """Enumerate ``(label, formalism, subset, state)`` cells in canonical order.
+    """List the ``(label, formalism, subset, state)`` cells in the order of the rows.
 
-    Explicit ``states``/``subsets`` apply to every substrate; ``"all"`` is
-    enumerated per substrate, so substrates of different sizes coexist.
+    Explicit ``states`` and ``subsets`` apply to every substrate. ``"all"`` is
+    enumerated for each substrate, so the substrates can differ in size.
     """
     cells = []
     for formalism in formalisms_:
@@ -365,12 +449,11 @@ def _run_cell(
     scope: Any = None,
     congruent: bool = True,
 ) -> Any:
-    """Build the system for one (label, subset, state) cell and run its computation.
+    """Analyze the system of one ``(label, subset, state)`` cell.
 
-    Module-level and config-free so it is picklable for the process backend;
-    the active formalism is installed in the worker via the propagated config
-    snapshot, not set here. When ``skip`` is true, an unreachable (uncomputable)
-    state yields a :class:`_Skipped` sentinel instead of raising.
+    The active formalism comes from the configuration of the process it runs in.
+    When ``skip`` is true, an unreachable state gives a :class:`_Skipped` instead
+    of an error.
     """
     label, subset, state = cell
     try:
@@ -497,12 +580,12 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
 
 
 def _long_format(df: pd.DataFrame, results: list[Any]) -> pd.DataFrame:
-    """Bring a loaded sweep table to the current layout.
+    """Convert a table loaded from a file to the layout of :class:`SweepResult`.
 
     Files saved by 2.0.0rc1 to rc3 indexed the axes that varied and kept the
     others as trailing columns, and their ``compute="ces"`` rows had only
-    ``phi``, ``n_distinctions`` and ``sum_phi_r``; tables in the current
-    layout pass through unchanged.
+    ``phi``, ``n_distinctions`` and ``sum_phi_r``. Tables in the current layout
+    pass through unchanged.
     """
     if not isinstance(df.index, pd.RangeIndex):
         df = df.reset_index()
@@ -547,7 +630,7 @@ def _run_cells(
     scope: Any = None,
     congruent: bool = True,
 ) -> list[Any]:
-    """Run ``cells`` under one formalism through the shared batch driver."""
+    """Analyze ``cells`` under one version of IIT, in order."""
     cell_fn = partial(
         _run_cell,
         substrates=substrates,
@@ -616,8 +699,7 @@ def _build_df(
     columns: Sequence[str] = (),
     numeric_columns: frozenset[str] = frozenset(),
 ) -> pd.DataFrame:
-    """The long-format table: one column per axis, then the computed
-    quantities, with a default ``RangeIndex``."""
+    """The table of a sweep: one column per axis, then the computed values."""
     axes = pd.DataFrame(
         {name: [key[i] for key in keys] for i, name in enumerate(_AXIS_NAMES)}
     )
@@ -640,97 +722,82 @@ def sweep(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> SweepResult:
-    """Run a computation across the cartesian product of axes into a
-    long-format table.
+    """Run one IIT computation for every combination of substrates, systems and states.
 
     Parameters
     ----------
-    substrates
-        A single substrate, a sequence of substrates (labeled by position),
-        or a mapping of label to substrate.
-    states
-        A state tuple, an iterable of states (such as the rows of a 2-D
-        array or an iterator), or ``"all"``. Explicit states apply to every
-        substrate; ``"all"`` enumerates per substrate. The ``state`` column
-        holds each state as unit-state indices. Use
-        :meth:`Substrate.state_from_indices` for positional inputs when
-        labels are integers. A state given more than once
-        gives one row each time, so states sampled with replacement can be
-        averaged over the rows.
-    subsets
-        ``"full"`` or ``None`` (whole system), ``"all"`` (non-empty
-        powerset), one subset as a tuple of node indices or of labels, or an
-        iterable of subsets. Explicit subsets apply to every substrate;
-        ``"full"`` and ``"all"`` are resolved per substrate. The ``subset``
-        column holds each subset as sorted node indices, however it was
-        given, and subsets that name the same units run once.
-    formalisms
-        Leave unset to compute IIT under the active configuration, honored
-        exactly as :func:`pyphi.analyze` honors it (no preset is applied, so
-        runtime customizations survive). To reproduce published results,
-        pass an iterable of version names (``"IIT_4_0_2023"``, ``"IIT_3_0"``,
-        or ``"IIT_4_0_2026"`` for the current version), each of which applies
-        its complete preset. A version named more than once, under any of
-        its names, runs once. See :doc:`/howto/earlier-versions`.
-    compute
-        What to compute in each cell, as in :func:`pyphi.analyze`:
-        ``"sia"`` (the default), ``"ces"``, ``"distinctions"``, ``None``
-        for the full :class:`~pyphi.analysis.Analysis`, or a callable taking
-        a ``System``. The default differs from ``analyze``'s because a sweep
-        multiplies the cost of one analysis by the number of cells, and the
-        system irreducibility analysis is the cheapest. A callable's return
-        value is stored in ``results``; the table gets a ``value`` column
-        when it is a scalar, or the columns of its ``to_pandas()`` when that
-        is one row.
-    scope : CESScope or None, optional
-        Restrict which mechanisms and purviews are evaluated for ``compute``
-        in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
-        Incompatible with ``compute="sia"`` or a callable ``compute``.
+    substrates : Substrate, iterable of Substrate, or mapping of str to Substrate
+        The substrates to analyze. The table labels a single substrate 0, a
+        sequence by position and a mapping by key. Keys can contain letters,
+        digits, ``-`` and ``_``.
+    states : "all", sequence, or iterable of sequences
+        The states to analyze: every state of each substrate (``"all"``), one
+        state, or several, such as the rows of a 2-D array. A state has one label
+        per unit of the whole substrate, as in :class:`~pyphi.system.System`; to
+        give indices where the labels are other integers, use
+        :meth:`Substrate.state_from_indices
+        <pyphi.substrate.Substrate.state_from_indices>`. A state given more than
+        once has one row each time, so averages over the rows of a random sample
+        are averages over the sample.
+    subsets : {"full", "all"}, sequence, or iterable of sequences, optional
+        The systems to analyze: the whole substrate (``"full"``, the default),
+        every nonempty subset of its units (``"all"``), one subset, or several. A
+        subset is a sequence of unit indices or labels. Subsets of the same units
+        are analyzed once.
+    formalisms : str or iterable of str, optional
+        The versions of IIT to use, such as ``"IIT_4_0_2023"`` or ``"IIT_3_0"``,
+        each with its complete preset. By default, the active configuration is
+        used as it is. See :doc:`/howto/earlier-versions`.
+    compute : {"sia", "ces", "distinctions", "full"}, callable or None, optional
+        What to compute for each combination, as in :func:`pyphi.analyze`: the
+        system irreducibility analysis (``"sia"``, the default and the cheapest),
+        the cause-effect structure (``"ces"``), only its distinctions
+        (``"distinctions"``), an :class:`~pyphi.analysis.Analysis` that holds
+        everything (``None`` or ``"full"``), or the return value of a function of
+        a :class:`~pyphi.system.System`.
+    scope : CESScope, optional
+        The mechanisms and purviews to evaluate, by default all of them. It
+        applies to cause-effect structures and distinctions, and is an error with
+        ``"sia"`` or a function.
     congruent : bool, optional
-        Only used with ``compute="distinctions"`` (default ``True``); pass
-        ``False`` to skip system-level congruence filtering, as in
-        :func:`pyphi.analyze`.
-    on_unreachable : {"skip", "raise"} or None, optional
-        How to handle dynamically unreachable cells. ``None`` (the default)
-        skips unreachable cells when an axis is enumerated via ``"all"`` and
-        raises when every axis is given explicitly; ``"skip"`` always skips
-        and records them in :attr:`SweepResult.skipped`; ``"raise"`` always
-        raises :class:`~pyphi.exceptions.StateUnreachableError`.
-    parallel : bool or None, optional
-        ``None`` follows ``config.infrastructure.parallel``; ``True`` or
-        ``False`` forces.
-    progress : bool or None, optional
-        ``None`` follows config; ``True`` or ``False`` forces.
+        Whether ``compute="distinctions"`` keeps only the distinctions congruent
+        with the system's specified state. ``True`` by default.
+    on_unreachable : {"skip", "raise"}, optional
+        What to do with a state that cannot be reached from any state: leave it
+        out of the table and list it in ``skipped``, or raise an error. By default
+        it is skipped if ``states`` or ``subsets`` is ``"all"`` and is an error
+        otherwise.
+    parallel : bool, optional
+        Whether to analyze the combinations in parallel processes. By default,
+        ``config.infrastructure.parallel`` decides.
+    progress : bool, optional
+        Whether to show a progress bar. By default,
+        ``config.infrastructure.progress_bars`` decides.
 
     Returns
     -------
     SweepResult
-        The long-format table, the aligned raw result objects, and the
-        list of cells skipped because their state is dynamically unreachable.
+        The table (``df``), the full result behind each row (``results``) and the
+        combinations left out (``skipped``). :class:`SweepResult` lists the
+        columns, which depend on ``compute``.
 
     Raises
     ------
     ValueError
-        Before any computation, if an axis is empty, a string axis is not one
-        of its modes, a subset or state is invalid for a substrate, a
-        formalism is unknown, ``compute`` is not one of the values above, or
-        ``on_unreachable`` is not ``"skip"``, ``"raise"``, or ``None``.
+        If an axis is empty, an option or a version is unknown, or a state or
+        subset does not fit a substrate. Nothing is computed in that case.
+    StateUnreachableError
+        If a state cannot be reached and such states are not skipped.
 
-    Notes
-    -----
-    By default (``on_unreachable=None``), cells are skipped (rather than
-    raising) only when an axis is enumerated via ``"all"``; when every axis
-    is given explicitly, an uncomputable cell raises.
-
-    The table's columns after the axes depend on ``compute``. ``"sia"``
-    rows hold φₛ (``phi``), ``normalized_phi``, ``is_irreducible`` and the
-    selection margins. ``"ces"`` and ``None`` rows hold the columns of
-    :meth:`Analysis.to_pandas <pyphi.analysis.Analysis.to_pandas>`: φₛ
-    (``phi``), ``normalized_phi``, Φ (``big_phi``), ``n_distinctions``,
-    ``sum_phi_d`` and ``sum_phi_r``. ``"distinctions"`` rows hold
-    ``n_distinctions``, ``sum_phi_d`` and ``congruence``; where
-    ``congruence`` is ``"unresolved"`` the system's specified state is tied,
-    so the count and the sum are upper bounds on the structure's.
+    Examples
+    --------
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> result = pyphi.sweep(substrate, states=[(0, 0, 0), (1, 0, 0)])
+    >>> result.df[["subset", "state", "phi"]].round(3)
+          subset      state    phi
+    0  (0, 1, 2)  (0, 0, 0)  0.067
+    1  (0, 1, 2)  (1, 0, 0)  0.134
     """
     start = time.perf_counter()
     compute = _normalize_compute(compute, scope=scope, congruent=congruent)

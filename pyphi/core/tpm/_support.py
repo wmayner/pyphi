@@ -1,4 +1,4 @@
-"""Exact predecessor checks for observed states of factored TPMs."""
+"""Tests of whether any previous state of a substrate can lead to a given state."""
 
 from __future__ import annotations
 
@@ -22,10 +22,16 @@ type _Uses = list[tuple[int, tuple[slice, ...]]]
 def _split(
     rows: list[np.ndarray], uses: dict[int, _Uses]
 ) -> tuple[_Uses, tuple[int, ...]]:
-    """Choose an input and order its even and odd remaining labels.
+    """Choose an input whose values to divide into halves, and which half to try first.
 
-    Only a zero local support count rules out a branch. Products of these
-    counts rank the choices but need not count compatible assignments.
+    The halves are the values at even and at odd positions. A half is ruled out only if
+    it leaves a table without a true entry. If no input has such a half, the choice is
+    the input whose halves differ most in the product of the tables' numbers of true
+    entries.
+
+    Returns where the input occurs in the tables, and the halves to try, as 0 for even
+    and 1 for odd. The half to try first is the last one. There is none if both are ruled
+    out. Both results are empty if no input is left to divide.
     """
     # NumPy counts can be fixed-width. Their products can exceed 2**64.
     totals = [int(np.count_nonzero(row)) for row in rows]
@@ -55,12 +61,11 @@ def _split(
 
 
 def _search(factors: list[_Factor]) -> bool:
-    """Search partial assignments without forming a joint table.
+    """Return whether some state of the inputs is true in every table, by a search.
 
-    Every split restricts one input identically in all its tables. The
-    branches partition its remaining values, including for odd alphabet
-    sizes. A nonempty row in every table at a leaf gives a common input.
-    Views share the original data. Worst-case running time is exponential.
+    Each step divides the values of one input into halves, in every table that has this
+    input (:func:`_split`). No table is copied. The time can grow exponentially with the
+    number of inputs.
     """
     uses: dict[int, _Uses] = {}
     for i, (scope, _) in enumerate(factors):
@@ -81,7 +86,12 @@ def _search(factors: list[_Factor]) -> bool:
 
 
 def _eliminate(factors: list[_Factor]) -> bool:
-    """Conjoin factors sharing an input, then quantify it with an OR reduction."""
+    """Return whether some state of the inputs is true in every table.
+
+    The inputs are removed one at a time (variable elimination): the tables that have the
+    input are combined, and an entry of the new table is true if it is true for any value
+    of the input. If this table would be too large, :func:`_search` is used instead.
+    """
     sizes = {
         var: size
         for scope, support in factors
@@ -116,7 +126,21 @@ def _eliminate(factors: list[_Factor]) -> bool:
 
 
 def has_predecessor(tpm: Any, state: Sequence[int]) -> bool:
-    """Return whether one input simultaneously supports every observed output."""
+    """Return whether some previous state can lead to a given state of the substrate.
+
+    Parameters
+    ----------
+    tpm : FactoredTPM or JointTPM
+        The TPM of the substrate.
+    state : sequence of int
+        The state of every unit of the substrate.
+
+    Returns
+    -------
+    bool
+        True if at least one state of the substrate gives every unit's entry of
+        ``state`` a positive probability.
+    """
     compact = getattr(tpm, "compact_factor", None)
     parents = getattr(tpm, "parents", None)
     if compact is None and not hasattr(tpm, "factor"):
@@ -159,7 +183,20 @@ def has_predecessor(tpm: Any, state: Sequence[int]) -> bool:
 
 
 def require_predecessor(tpm: Any, state: Sequence[int]) -> None:
-    """Reject a zero normalizer before cancelling an unused background."""
+    """Raise an error unless some previous state can lead to the given state.
+
+    Parameters
+    ----------
+    tpm : FactoredTPM or JointTPM
+        The TPM of the substrate.
+    state : sequence of int
+        The state of every unit of the substrate.
+
+    Raises
+    ------
+    pyphi.exceptions.StateUnreachableBackwardsError
+        If no previous state leads to ``state``.
+    """
     from pyphi.validate import state_length
 
     state_length(state, tpm.n_units)

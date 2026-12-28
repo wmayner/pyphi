@@ -1,8 +1,7 @@
 # pyright: strict
-"""Concrete IIT 3.0 formalism class.
+"""The class that defines IIT 3.0 for the configuration.
 
-Delegates to the IIT 3.0 SIA algorithms in :mod:`pyphi.formalism.iit3`
-(distribution-distance-based, bipartition-only).
+The computations are in :mod:`pyphi.formalism.iit3`.
 """
 
 from __future__ import annotations
@@ -20,7 +19,16 @@ from pyphi.formalism.base import check_sia_tie_strategy_compatible
 
 @dataclass(frozen=True)
 class IIT3Formalism:
-    """IIT 3.0 (Oizumi et al. 2014) — distribution-distance phi computation."""
+    """IIT 3.0, the version of the theory of Oizumi et al. (2014).
+
+    To select it, use ``pyphi.config.override(**pyphi.iit3)`` or the ``formalism``
+    argument of :func:`pyphi.analyze`. The methods below also require this, because
+    parts of the computation follow the version in the configuration.
+
+    φ is a distance between repertoires, and Φ a distance between cause-effect
+    structures. The class attributes list the measures, partitions and tie rules that
+    can be used; see :class:`~pyphi.formalism.base.PhiFormalism`.
+    """
 
     name: ClassVar[str] = "IIT_3_0"
     exact: ClassVar[Literal[True]] = True
@@ -83,9 +91,29 @@ class IIT3Formalism:
         purview: Any,
         **kwargs: Any,
     ) -> Any:
-        """Public mechanism-level evaluation. Calls back through
-        ``queries.find_mip`` to preserve the short-circuit logic
-        (empty purview, unreachable state) the public dispatcher owns."""
+        """Return the irreducibility analysis of a mechanism over a purview.
+
+        The same as :func:`pyphi.formalism.queries.find_mip`.
+
+        Parameters
+        ----------
+        system : System
+            The system.
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism.
+        purview : tuple[int, ...]
+            The unit indices of the purview.
+        **kwargs
+            Further options of :func:`~pyphi.formalism.queries.find_mip`. ``state``
+            raises a ValueError, because mechanisms do not specify states in IIT 3.0.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The analysis for the minimum information partition.
+        """
         from pyphi.formalism.queries import find_mip
 
         return find_mip(system, direction, mechanism, purview, **kwargs)
@@ -102,14 +130,12 @@ class IIT3Formalism:
         parallel_kwargs: Any = None,
         **kwargs: Any,
     ) -> Any:
-        """Internal mechanism-MIP search. Called by ``queries.find_mip``
-        after its short-circuit checks.
+        """Return the irreducibility analysis of a mechanism over a purview.
 
-        Unlike IIT 4.0, IIT 3.0 has no candidate specified-state phase: a
-        single search over the mechanism partitions minimizes φ for the fixed
-        (mechanism, purview) pair. Passing ``state`` therefore raises
-        :class:`ValueError`. Partitions that tie on minimum φ are resolved by
-        :mod:`pyphi.resolve_ties`.
+        :func:`pyphi.formalism.queries.find_mip` calls this after it has dealt with empty
+        purviews and unreachable states. Partitions that tie for the smallest φ are
+        resolved by :mod:`pyphi.resolve_ties`. Raises a ``ValueError`` if ``state`` is
+        given, because mechanisms do not specify states in IIT 3.0.
         """
         from pyphi.formalism.queries import (
             _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
@@ -148,12 +174,44 @@ class IIT3Formalism:
         partitioned_repertoire_kwargs: Any = None,
         **kwargs: Any,
     ) -> Any:
-        """IIT 3.0 mechanism-partition integration: distribution-distance
-        between unpartitioned and partitioned repertoires.
+        """Return the irreducibility analysis of a mechanism for one partition.
 
-        ``repertoire_distance`` is a Protocol-typed measure callable
-        (resolved here from config if not provided); ``mechanism_measure``
-        is threaded through to the partitioned-repertoire helper.
+        Its ``phi`` is the distance between the repertoires before and after the
+        partition.
+
+        Parameters
+        ----------
+        system : System
+            The system.
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism, in ascending order.
+        purview : tuple[int, ...]
+            The unit indices of the purview, in ascending order.
+        partition : JointPartition
+            The partition of the mechanism and the purview.
+        repertoire : numpy.ndarray, optional
+            The repertoire of the mechanism over the purview, if already computed.
+        partitioned_repertoire : numpy.ndarray, optional
+            The repertoire after the partition, if already computed.
+        repertoire_distance : callable, optional
+            The measure, as a function. Defaults to the one that
+            ``config.formalism.iit.mechanism_phi_measure`` names.
+        partitioned_repertoire_kwargs : dict, optional
+            Options for computing the partitioned repertoire.
+        **kwargs
+            Further arguments for the measure. Those that it does not take are ignored.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The analysis for this partition.
+
+        Raises
+        ------
+        ~pyphi.formalism.base.MeasureNotCompatibleError
+            If IIT 3.0 does not define the configured measure.
         """
         from pyphi import validate
         from pyphi.measures.distribution import (
@@ -226,16 +284,31 @@ class IIT3Formalism:
         )
 
     def evaluate_system(self, system: Any, **kwargs: Any) -> Any:
-        """Delegate to the IIT 3.0 ``sia`` in :mod:`pyphi.formalism.iit3`.
+        """Return the irreducibility analysis of a system, with its Φ.
 
-        IIT 3.0 has no specified-state phase, so measure kwargs are not
-        threaded through this method. The system-level measure is read
-        from ``config.formalism.iit.mechanism_phi_measure`` inside the
-        underlying ``sia`` implementation; compatibility is checked
-        against the active formalism's ``compatible_measures`` here.
-        Callers attempting to pass ``system_measure`` /
-        ``specification_measure`` receive a :class:`TypeError` rather
-        than a silent no-op.
+        The same as :func:`pyphi.formalism.iit3.sia`, after a check that IIT 3.0 allows
+        the configured mechanism measure, mechanism partitions and tie rule.
+
+        Parameters
+        ----------
+        system : System
+            The system.
+        **kwargs
+            ``parallel``, ``progress`` and the other keys of
+            ``config.infrastructure.parallel_partition_evaluation`` override that
+            option. Any other name raises a TypeError.
+
+        Returns
+        -------
+        IIT3SystemIrreducibilityAnalysis
+            The analysis for the minimum information partition.
+
+        Raises
+        ------
+        ~pyphi.formalism.base.MeasureNotCompatibleError
+            If IIT 3.0 does not define the configured measure.
+        ConfigurationError
+            If IIT 3.0 does not allow another of these settings, or is not selected.
         """
         check_measure_compatible(self, config.formalism.iit.mechanism_phi_measure)
         check_sia_tie_strategy_compatible(self, config.formalism.iit.sia_tie_resolution)
@@ -247,10 +320,26 @@ class IIT3Formalism:
         return _sia(system, **kwargs)
 
     def build_ces(self, system: Any, **kwargs: Any) -> Any:
-        """IIT 3.0 CES is exactly the set of distinctions (no relations).
+        """Return the concepts of a system, without its Φ.
 
-        Returns the distinctions specified by the system; this is the IIT
-        3.0 cause-effect structure.
+        ``system.ces()`` returns both, as :func:`pyphi.formalism.iit3.ces` does.
+
+        Parameters
+        ----------
+        system : System
+            The system.
+        **kwargs
+            Options for computing the concepts, such as ``mechanisms`` or ``parallel``.
+
+        Returns
+        -------
+        UnresolvedDistinctions
+            The concepts.
+
+        Raises
+        ------
+        ConfigurationError
+            If IIT 3.0 is not the selected version.
         """
         from pyphi.formalism import iit3
 

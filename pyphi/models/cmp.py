@@ -1,40 +1,29 @@
 # models/cmp.py
-"""Utilities for comparing phi-objects.
+"""How results are compared: equality, hashing and order.
 
-Result objects follow one policy for equality, hashing and ordering.
+All result classes follow the same rules.
 
 Equality
-    Two results are equal when they have the same mathematical content.
-    Numeric fields compare within a tolerance (``config.numerics.precision``
-    for φ values, :data:`EQUALITY_TOLERANCE` for repertoires). Three things
-    never affect equality: node labels, which are names for display; the
-    representation in which the content is stored (the order of the rows of
-    an edge cut's matrix, or relations held in closed form versus
-    enumerated); and provenance (the configuration snapshot, timestamps,
-    tie bookkeeping and selection margins).
+    Two results are equal if they have the same content. Numbers are compared
+    within a tolerance: φ at the configured precision, and repertoires within
+    :data:`EQUALITY_TOLERANCE`. Labels, settings, provenance, recorded ties
+    and margins are not compared. Neither is the form in which the content is
+    stored, such as the order of the rows of a cut matrix.
 
-    The class matters only where it changes what the object is. A view of a
-    cause-effect structure (a Φ-fold or an induced substructure) is not
-    equal to a complete structure with the same contents, and a cause is
-    not equal to an effect. The marker classes of a collection of
-    distinctions (resolved or unresolved) record how far the computation
-    has progressed and are not part of the collection's value: two
-    collections with equal members are equal.
+    A part of a cause-effect structure, such as a Φ-fold, is not equal to a
+    whole structure with the same content, and a cause is not equal to an
+    effect. Resolved and unresolved distinctions with the same members are
+    equal.
 
 Hashing
-    ``a == b`` implies ``hash(a) == hash(b)``. A hash is therefore computed
-    only from fields that equality compares exactly (indices, states,
-    partitions), never from a field compared within a tolerance, and never
-    from the representation.
+    Equal results have the same hash. It is computed only from content that is
+    compared exactly, such as indices, states and partitions.
 
-Ordering
-    ``<``, ``<=``, ``>`` and ``>=`` are defined between results of the same
-    kind: two instances of one result class, or of classes that share a
-    result base class (a system irreducibility analysis and its null
-    variant; a cause and an effect). Between results of different kinds the
-    comparison is undefined and raises :class:`TypeError`. Ordering compares
-    :meth:`Orderable.order_by` values exactly, while equality is tolerant;
-    see :class:`Orderable`.
+Order
+    ``<``, ``<=``, ``>`` and ``>=`` compare results of the same kind, such as
+    two system irreducibility analyses, or a cause and an effect. For other
+    results they raise :class:`TypeError`. The order is exact, without a
+    tolerance; see :class:`Orderable`.
 """
 
 from __future__ import annotations
@@ -57,12 +46,19 @@ T = TypeVar("T")
 
 
 def sametype(func: Callable[[T, T], bool]) -> Callable[[T, object], bool | Any]:
-    """Method decorator to return ``NotImplemented`` if the args of the wrapped
-    method are of different types.
+    """Make a comparison method return ``NotImplemented`` for another type.
 
-    When wrapping a rich model comparison method this will delegate (reflect)
-    the comparison to the right-hand-side object, or fallback by passing it up
-    the inheritance tree.
+    Python then tries the comparison method of the other object.
+
+    Parameters
+    ----------
+    func : Callable
+        A comparison method, with the arguments ``self`` and ``other``.
+
+    Returns
+    -------
+    Callable
+        The decorated method.
     """
 
     @functools.wraps(func)
@@ -75,29 +71,20 @@ def sametype(func: Callable[[T, T], bool]) -> Callable[[T, object], bool | Any]:
 
 
 class Orderable:
-    """Base mixin for implementing rich object comparisons on phi-objects.
+    """Base class of results that can be compared with ``<`` and ``>``.
 
-    Both ``__eq__`` and ``order_by`` need to be implemented on the subclass.
-    The ``order_by`` method returns a list of attributes which are compared
-    to implement the ordering.
+    A subclass implements :meth:`order_by`, which gives the values to compare, and
+    ``__eq__``. Results are of the same kind if their classes are the same or
+    inherit from the same result class. Comparing results of different kinds raises
+    :class:`TypeError`.
 
-    Two objects can be ordered only when they are of the same kind: their
-    classes are the same, or descend from the same result class (the first
-    class in their ancestry that mixes in :class:`Orderable`). A comparison
-    between objects of different kinds returns ``NotImplemented``, so Python
-    raises :class:`TypeError`.
-
-    Subclasses can optionally override ``is_orderable_with`` to enforce
-    further constraints (for example, ``AcSystemIrreducibilityAnalysis``
-    requires both operands to have the same ``direction``).
-
-    Ordering (``<``/``>``) compares ``order_by()`` values exactly, while ``__eq__`` on
-    phi-objects is typically tolerance-aware (see :func:`numpy_aware_eq`). Exact ordering
-    keeps selection (max/min/sort) deterministic — with genuine ties handled explicitly
-    by :mod:`pyphi.resolve_ties` — while tolerant equality absorbs float drift in
-    structural comparison. A consequence is that ``<=``/``>=`` (defined as strict
-    ordering *or* tolerant equality) can both hold for two objects whose values differ by
-    less than the equality tolerance.
+    Notes
+    -----
+    The order is exact, but equality allows a small difference. Two results that
+    differ by less than the tolerance are therefore equal although one of them may
+    be less than the other, and both ``<=`` and ``>=`` hold between them. When
+    PyPhi chooses a maximum or a minimum itself, :mod:`pyphi.resolve_ties` handles
+    such ties.
     """
 
     # The result class that an instance's kind is named after: the most
@@ -113,24 +100,34 @@ class Orderable:
             cls._ordering_family = cls
 
     def _same_kind(self, other: Orderable) -> bool:
-        """Whether ``other`` is a result of the same kind as ``self``."""
+        """Return whether ``other`` is a result of the same kind as this one."""
         family = type(self)._ordering_family
         return family is not None and type(other)._ordering_family is family
 
     def order_by(self) -> Any:
-        """Return a list of values to compare for ordering.
+        """Return the values that comparison operators use.
 
-        The first value in the list has the greatest priority; if the first
-        objects are equal the second object is compared, etc.
+        Returns
+        -------
+        Any
+            One value, or a list in which each value matters only if all the
+            values before it are equal.
         """
         raise NotImplementedError
 
     def is_orderable_with(self, other: object) -> bool:  # noqa: ARG002
-        """Whether ``self`` and ``other`` are mutually orderable.
+        """Return whether a result of the same kind can be compared with this one.
 
-        Called only for two results of the same kind. Default: any two
-        such instances are orderable. Override in subclasses that need
-        cross-instance guards.
+        Parameters
+        ----------
+        other : object
+            A result of the same kind.
+
+        Returns
+        -------
+        bool
+            True, unless a subclass has a further condition. Results of actual
+            causation, for example, must have the same direction.
         """
         return True
 
@@ -173,15 +170,12 @@ class Orderable:
 
 
 class OrderableByPhi(Orderable, ordering_mixin=True):
-    """Mixin for implementing rich object comparisons on phi-objects that are
-    ordered solely by their phi values.
-
-    Inherits from Orderable.
-    """
+    """Base class of results that are compared by their φ alone."""
 
     phi: float  # Must be provided by subclass
 
     def order_by(self) -> Any:
+        """Return the value that comparison operators use, which is φ."""
         return self.phi
 
 
@@ -190,26 +184,34 @@ class OrderableByPhi(Orderable, ordering_mixin=True):
 
 
 EQUALITY_TOLERANCE = 1e-13
-"""Tolerance for structural equality on IIT quantities. Absorbs op-order
-drift in float64 arithmetic on IIT measures while distinguishing real
-math regressions. Used by `numpy_aware_eq` (model `__eq__`) and by
-golden-fixture comparisons in the test suite. Independent of
-`config.numerics.precision`, which governs user-configurable phi
-comparison via `numerics.eq`."""
+"""The largest difference between repertoires that count as equal.
+
+It is both a relative and an absolute tolerance, and allows for the rounding
+that depends on the order of floating-point operations. It is separate from
+``config.numerics.precision``, at which φ is compared.
+"""
 
 
 _EXACT_SCALAR_TYPES = frozenset((int, bool, str, bytes, bytearray, type(None)))
 
 
 def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
-    """Return whether two objects are equal via recursion, with float
-    leaves compared up to ``EQUALITY_TOLERANCE``.
+    """Return whether two objects are equal, with a tolerance for floats.
 
-    Arrays compare via :func:`numpy.allclose`; float scalars via
-    :func:`math.isclose`; sets and frozensets by set equality; mappings by
-    key-set equality with values compared recursively; other ordered
-    iterables element-wise; remaining types via ``==``. Shape-mismatched or
-    non-numeric arrays compare unequal rather than raising.
+    Parameters
+    ----------
+    a : Any
+        The first object. It can be an array, or contain arrays, floats and other
+        containers.
+    b : Any
+        The second object.
+
+    Returns
+    -------
+    bool
+        True if both have the same structure and equal values. Floats and arrays
+        are compared within :data:`EQUALITY_TOLERANCE`, sets without a tolerance,
+        and anything else with ``==``. Arrays of different shapes are not equal.
     """
     ta = type(a)
     tb = type(b)

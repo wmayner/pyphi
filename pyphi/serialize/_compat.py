@@ -1,4 +1,4 @@
-"""Read the layouts and names used by earlier PyPhi result writers."""
+"""Read files saved by earlier versions of PyPhi 2."""
 
 import ast
 import math
@@ -11,11 +11,11 @@ from . import schema
 
 
 def sweep_scalars(results: list[Any], frame: Any, v2: tuple[Any, ...]) -> None:
-    """Recover a legacy JSON null only from a corresponding numeric table cell.
+    """Restore infinities and NaN that a sweep's JSON file stored as null.
 
-    The first sweep writer allowed bare floats but no missing results.
-    The later format 2 campaign writer tagged scalars and allowed None.
-    Its missing rows can have NaN in the table when mixed with numbers.
+    The values are taken from the table that comes with the results. This
+    changes ``results``. If a value could be either None or NaN, it stays None,
+    with a warning.
     """
     if not any(result is None for result in results):
         return
@@ -59,7 +59,12 @@ def sweep_scalars(results: list[Any], frame: Any, v2: tuple[Any, ...]) -> None:
 
 
 def trajectory_scalars(results: dict, frame: Any) -> None:
-    """Recover nonfinite scalars in earlier trajectories when unambiguous."""
+    """Restore infinities and NaN that a trajectory's JSON file stored as null.
+
+    The values are taken from the table that comes with the results. This
+    changes ``results``. If a value could be either None or NaN, it stays None,
+    with a warning.
+    """
     if "value" not in frame or not any(x is None for x in results.values()):
         return
     for state, value in zip(frame["state"], frame["value"], strict=True):
@@ -80,7 +85,7 @@ def trajectory_scalars(results: dict, frame: Any) -> None:
 
 
 def _same_value(a: Any, b: Any) -> bool:
-    """Compare duplicate fields, including NaNs in legacy MessagePack records."""
+    """Compare two stored values, counting NaN as equal to NaN."""
     if a is b:
         return True
     if type(a) is not type(b):
@@ -99,7 +104,7 @@ def _same_value(a: Any, b: Any) -> bool:
 
 
 def renamed(row: Any, current: str, former: str, *, default: Any = msgspec.UNSET) -> Any:
-    """Read a field that had a different name through 2.0.0rc3."""
+    """Read a field that had another name in 2.0.0rc1 to rc3."""
     value, previous = getattr(row, current), getattr(row, former)
     if previous is not msgspec.UNSET:
         if value is not msgspec.UNSET and not _same_value(value, previous):
@@ -113,10 +118,10 @@ def renamed(row: Any, current: str, former: str, *, default: Any = msgspec.UNSET
 
 
 def shared_sia(outer: Any, embedded: Any) -> Any:
-    """Reconcile both SIA records before constructing a single live analysis.
+    """Combine the two copies of a system analysis that a file can hold.
 
-    Domain equality omits fields such as provenance and tied alternatives.
-    Compare all stored fields, retaining metadata recorded on just one copy.
+    The settings and provenance may be missing from one of them. Any other
+    difference raises ValueError.
     """
     if type(outer) is not type(embedded):
         raise ValueError("conflicting SIA types in analysis and structure")
@@ -134,7 +139,7 @@ def shared_sia(outer: Any, embedded: Any) -> Any:
 
 
 def analysis_ces(doc: schema.AnalysisSchema, version: int | None) -> schema.CESSchema:
-    """Resolve the two legacy layouts to a CES that owns its SIA."""
+    """Return the structure of a stored analysis, with its system analysis inside."""
     if doc.sia is msgspec.UNSET:
         if not isinstance(doc.ces, schema.CESSchema) or (
             version is not None and version < 3
@@ -156,10 +161,9 @@ def analysis_ces(doc: schema.AnalysisSchema, version: int | None) -> schema.CESS
 
 
 def config_snapshot(data: Any) -> Any:
-    """Decode a stored configuration to a ``ConfigSnapshot``.
+    """Convert a stored configuration to a ``ConfigSnapshot``.
 
-    Options that a result was saved with and that the configuration no
-    longer has are dropped, so the result still loads.
+    Options that no longer exist are left out, so that the result still loads.
     """
     if data is None:
         return None

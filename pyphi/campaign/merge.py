@@ -1,11 +1,10 @@
-"""Exact, tie-preserving merges of campaign shard outputs.
+"""Combine the outputs of tasks that each did part of a search.
 
-Each partition stride transmits a compact :class:`~pyphi.campaign.models.StrideSummary`
-carrying its deterministic stride bounds, earliest zero-φ ``stop_index``,
-selectable tie/prefix contenders, two lowest normalized-φ scores (for exact
-cross-stride ``partition_margin``), and bounded runner-up candidates (for exact
-SIA ``runner_up``). Restoring global enumeration order lets the merge replay
-any early exit and run the identical tie cascade as an unsharded search.
+The result is the same as that of a search that was not divided. Each task
+returns a :class:`~pyphi.campaign.models.StrideSummary` with every partition
+that could win or tie. The functions here put these back in their original
+order, stop where the undivided search would have stopped, and resolve ties in
+the same way.
 """
 
 from __future__ import annotations
@@ -39,11 +38,11 @@ def _pin_key(ria: Any) -> str:
 def _global_sweep(
     entries: list[tuple[Any, StrideSummary]], tie_attr: str
 ) -> tuple[list[tuple[int, Any]], list[tuple[int, float]], bool, bool]:
-    """Restore the unsharded partition prefix and its selectable candidates.
+    """Put the candidates of all the tasks in order, up to where the search stops.
 
-    Validates that every stride ``0 .. k-1`` is present exactly once and
-    evaluated every assigned partition before the earliest global zero-φ stop.
-    Returns ``(indexed_candidates, all_min_scores, all_scores_present, complete)``.
+    Raises RuntimeError unless every part ``0`` to ``k - 1`` is present once and
+    evaluated all its partitions up to that point. Returns
+    ``(indexed_candidates, all_min_scores, all_scores_present, complete)``.
     """
     if not entries:
         raise RuntimeError("cannot merge empty stride entries")
@@ -126,7 +125,7 @@ def _exact_margin(
     min_scores: list[tuple[int, float]],
     all_scores_present: bool,
 ) -> float | None:
-    """Compute exact global partition margin from each stride's top-2 scores."""
+    """Return the gap in normalized φ between the winner and the next partition."""
     if winner_score is None or not all_scores_present:
         return None
     rivals = [score for index, score in min_scores if index != winner_index]
@@ -142,7 +141,7 @@ def _refined_margin(
     present: bool,
     replay: scores.Replay | None,
 ) -> float | None:
-    """Use retained contenders if the two rounded scores may overlap."""
+    """Return the margin, computed again if rounding could affect it."""
     index = next(i for i, c in indexed if c is winner)
     gap = _exact_margin(index, winner.normalized_phi, minima, present)
     if (
@@ -160,11 +159,23 @@ def _refined_margin(
 def merge_stride_rias(
     entries: list[tuple[Any, StrideSummary]], *, system: Any = None
 ) -> Any:
-    """Merge the partition strides of one ``(mechanism, direction, purview)``.
+    """Combine the parts of one search over a mechanism's partitions.
 
-    Takes the cross-stride minimum per specified-state pin first (restoring
-    global enumeration order), then runs the state cascade over the per-pin
-    global winners — identical to the unsharded search.
+    The minimum over partitions is found for each specified state first. The
+    state is then chosen among these, as in an undivided search.
+
+    Parameters
+    ----------
+    entries : list of tuple
+        The ``(analysis, summary)`` of each part and specified state.
+    system : System, optional
+        The system. If given, partitions whose φ differ by less than rounding
+        error are compared again.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        The analysis of the mechanism over the purview.
     """
     per_pin: dict[str, list[tuple[Any, StrideSummary]]] = {}
     for pin, summary in entries:
@@ -207,7 +218,26 @@ def merge_purview_rias(
     system: Any = None,
     mechanism: tuple[int, ...] | None = None,
 ) -> Any:
-    """Merge per-purview RIAs into the winning MICE via :func:`finalize_mice`."""
+    """Choose a mechanism's cause or effect from its analyses over the purviews.
+
+    Parameters
+    ----------
+    direction : Direction
+        Cause or effect.
+    rias : list of RepertoireIrreducibilityAnalysis
+        The analysis over each purview.
+    canonical_purviews : list of tuple
+        The purviews in the order of an undivided search.
+    system : System, optional
+        The system.
+    mechanism : tuple of int, optional
+        The unit indices of the mechanism.
+
+    Returns
+    -------
+    MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+        The cause or effect with the highest φ, along with any ties.
+    """
     return finalize_mice(
         direction,
         rias,
@@ -218,7 +248,7 @@ def merge_purview_rias(
 
 
 def build_distinction(mechanism: Any, mic: Any, mie: Any) -> Any:
-    """Assemble a distinction from a merged MIC and MIE."""
+    """Return the distinction with the given mechanism, cause and effect."""
     from pyphi.models import Distinction
 
     return Distinction(mechanism=tuple(mechanism), cause=mic, effect=mie)
@@ -227,7 +257,7 @@ def build_distinction(mechanism: Any, mic: Any, mie: Any) -> Any:
 def _system_runner_up(
     winner: Any, entries: list[tuple[Any, StrideSummary]], replay: scores.Replay | None
 ) -> Any:
-    """Compute the exact global SIA runner-up from bounded per-stride candidates."""
+    """Find the runner-up of the whole system search."""
     key, normalized = sia_runner_up_key(config.formalism.iit.sia_tie_resolution)
     ranked = sorted(
         (rc for _, summary in entries for rc in summary.runner_candidates),
@@ -253,7 +283,7 @@ def _system_runner_up(
 def _merge_sia_partition_candidates(
     entries: list[tuple[Any, StrideSummary]], system: Any
 ) -> Any:
-    """Cross-stride minimum over one system-partition sweep (one state pair)."""
+    """Find the minimum over a system's partitions for one pair of specified states."""
     indexed, min_scores, all_scores_present, complete = _global_sweep(entries, "ties")
     candidates = [c for _, c in indexed]
     state = getattr(candidates[0], "system_state", None)
@@ -286,7 +316,20 @@ def _merge_sia_partition_candidates(
 def merge_sia_strides(
     entries: list[tuple[Any, StrideSummary]], system: Any = None
 ) -> Any:
-    """Merge SIA outputs (either a single whole-SIA task or interleaved strides)."""
+    """Combine the parts of the search for a system's φₛ.
+
+    Parameters
+    ----------
+    entries : list of tuple
+        The ``(analysis, summary)`` of each part.
+    system : System, optional
+        The system. Required if there are several specified states.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis
+        The analysis of the system.
+    """
     from pyphi.formalism._reuse import record_search
 
     result = _merge_sia_strides(entries, system)

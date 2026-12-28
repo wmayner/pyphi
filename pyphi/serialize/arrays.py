@@ -1,12 +1,12 @@
 # pyright: strict
-"""Exact, compact serialization of numpy arrays as ``.npy`` bytes.
+"""Convert NumPy arrays to bytes and back without changing them.
 
-The ``.npy`` format records dtype, shape, byte order, and Fortran/C order, so an
-array round-trips bit-identically and loads correctly across platforms. Stored in
-a ``bytes`` schema field, msgspec emits it as base64 in JSON and as raw bytes in
-msgpack. Only numeric arrays are written and read; an array of Python objects
-is refused in both directions, so a serialized file can never execute code on
-load.
+The bytes are those of a ``.npy`` file, which records the type, shape and memory
+order of an array, so it is the same on every platform. JSON stores them as
+base64 text and MessagePack as they are.
+
+Only numeric arrays are written or read. An array of Python objects could run
+code when it is loaded, so it is refused.
 """
 
 import functools
@@ -45,7 +45,7 @@ _write_header_2_0: Callable[[io.BytesIO, dict[str, Any]], None] = (
 
 @functools.lru_cache(maxsize=512)
 def _npy_header(dtype_str: str, shape: tuple[int, ...], fortran_order: bool) -> bytes:
-    """Build and cache a ``.npy`` header prefix for ``(dtype, shape, order)``."""
+    """Return the header of a ``.npy`` file for a type, shape and memory order."""
     buffer = io.BytesIO()
     header_dict: dict[str, Any] = {
         "descr": dtype_str,
@@ -64,12 +64,29 @@ def _npy_header(dtype_str: str, shape: tuple[int, ...], fortran_order: bool) -> 
 def _parse_npy_header(
     version: tuple[int, int], raw_header: bytes
 ) -> tuple[tuple[int, ...], bool, np.dtype[Any]]:
-    """Parse and cache a ``.npy`` header via NumPy's own versioned reader."""
+    """Read the header of a ``.npy`` file with NumPy's own reader."""
     _, read_header = _HEADER_READERS[version]
     return read_header(io.BytesIO(raw_header))
 
 
 def array_to_bytes(arr: np.ndarray[Any, Any]) -> bytes:
+    """Convert a numeric array to the bytes of a ``.npy`` file.
+
+    Parameters
+    ----------
+    arr : numpy.ndarray
+        The array.
+
+    Returns
+    -------
+    bytes
+        The converted array, for :func:`bytes_to_array` to read.
+
+    Raises
+    ------
+    ValueError
+        If ``arr`` holds Python objects.
+    """
     if arr.dtype.kind not in _NUMERIC_KINDS:
         # Delegate to NumPy so object/structured dtypes raise the exact same error.
         buffer = io.BytesIO()
@@ -81,7 +98,7 @@ def array_to_bytes(arr: np.ndarray[Any, Any]) -> bytes:
 
 
 def bytes_to_array(data: bytes) -> np.ndarray[Any, Any]:
-    """Decode the ``.npy`` bytes written by :func:`array_to_bytes`.
+    """Convert the bytes written by :func:`array_to_bytes` back to an array.
 
     Parameters
     ----------
@@ -91,21 +108,18 @@ def bytes_to_array(data: bytes) -> np.ndarray[Any, Any]:
     Returns
     -------
     numpy.ndarray
-        The array, with the dtype, shape, and memory order it was saved with.
+        The array, with its original type, shape and memory order.
 
     Raises
     ------
     ValueError
-        If ``data`` is not ``.npy`` bytes, declares a dtype other than a
-        boolean, integer, floating-point, or complex one (an array of Python
-        objects in particular), or does not hold exactly the bytes its
-        header declares.
+        If ``data`` is not in ``.npy`` format, is not numeric, or is not as long
+        as its header says.
 
     Notes
     -----
-    The header is checked against the length of ``data`` before any array is
-    allocated, so a header that declares more elements than the bytes that
-    follow is rejected without reserving memory for them.
+    The length is checked before any memory is reserved, so a damaged header
+    can't cause a very large allocation.
     """
     try:
         if len(data) < 10 or not data.startswith(_MAGIC_PREFIX):

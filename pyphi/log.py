@@ -1,6 +1,11 @@
 # pyright: strict
 # log.py
-"""Utilities for logging and progress bars."""
+"""Display of PyPhi's log messages.
+
+PyPhi uses Python's :mod:`logging`, with the logger ``"pyphi"``. Its messages
+are not shown unless the program sets up logging, for which
+:func:`enable_logging` is a shortcut.
+"""
 
 from __future__ import annotations
 
@@ -14,11 +19,10 @@ _LOG_FORMAT = "%(asctime)s [%(name)s] %(levelname)s %(processName)s: %(message)s
 
 
 class TqdmHandler(logging.StreamHandler[Any]):
-    """Logging handler that writes through ``tqdm`` in order to not break
-    progress bars.
-    """
+    """A :mod:`logging` handler that does not break progress bars."""
 
     def emit(self, record: logging.LogRecord) -> None:
+        """Print one message."""
         try:
             msg = self.format(record)
             tqdm.write(msg, file=self.stream, end=self.terminator)
@@ -28,20 +32,26 @@ class TqdmHandler(logging.StreamHandler[Any]):
 
 
 def enable_logging(level: str = "INFO", file: str | Path | None = None) -> None:
-    """Route PyPhi's logs to the console or a file.
+    """Show PyPhi's log messages, or write them to a file.
 
-    With no arguments, ``INFO``-and-above messages from the ``pyphi`` logger
-    are written to stderr through a progress-bar-safe handler. Pass ``file`` to
-    write to that path instead. Calling this again replaces the handler a
-    previous call installed (handlers do not stack).
+    Call the function again to change the level or the file. It replaces any
+    other handler of the logger ``"pyphi"``, and the handlers of the root logger
+    no longer receive PyPhi's messages. A program that sets up logging itself
+    does not need it.
 
     Parameters
     ----------
     level : str, optional
-        A standard level name (``"DEBUG"``, ``"INFO"``, ``"WARNING"``,
-        ``"ERROR"``, ``"CRITICAL"``). An unknown name raises ``ValueError``.
-    file : str or Path or None, optional
-        A path to log to. If ``None``, logs go to stderr.
+        The least severe messages to include: ``"DEBUG"``, ``"INFO"`` (default),
+        ``"WARNING"``, ``"ERROR"`` or ``"CRITICAL"``.
+    file : str or Path, optional
+        A file to add the messages to. By default, they are printed to standard
+        error, without breaking progress bars.
+
+    Raises
+    ------
+    ValueError
+        If there is no such level.
     """
     logger = logging.getLogger("pyphi")
     for installed in list(logger.handlers):

@@ -1,9 +1,9 @@
-"""Scheduler Protocol and policy types for the parallelization layer.
+"""What a parallel backend has to provide, and the choice of the backend.
 
-The Protocol abstracts process / thread / dask backends behind a single
-``map_reduce`` entry point. Policies bundle the parameters that the public
-``pyphi.parallel.map_reduce`` function passes as flat kwargs so backends share
-a stable surface.
+:func:`pyphi.parallel.map_reduce` gets the backend from
+:func:`default_scheduler` and passes its arguments on, some of them grouped in a
+:class:`ChunkingPolicy`, a :class:`ProgressPolicy` and a
+:class:`ShortcircuitPolicy`.
 """
 
 from __future__ import annotations
@@ -22,15 +22,27 @@ T = TypeVar("T")
 
 
 def _never_short_circuit(_result: Any) -> bool:
+    """Return ``False``, so that a computation never stops early."""
     return False
 
 
 @dataclass(frozen=True)
 class ChunkingPolicy:
-    """Controls how items are batched for a worker.
+    """How items are divided among the workers.
 
-    ``chunksize=None`` selects cost-sampling at the scheduler. Provide a value
-    to bypass sampling.
+    Parameters
+    ----------
+    chunksize : int, optional
+        How many items a worker receives at a time. By default, the backend
+        chooses.
+    sequential_threshold : int, optional
+        The number of items below which no workers are used.
+    size_func : callable, optional
+        An estimate of how long an item takes, in any unit. The items are then
+        divided so that each chunk takes about the same time.
+    target_seconds : float, optional
+        How long a chunk should take if the backend chooses its size by timing a
+        few items.
     """
 
     chunksize: int | None = None
@@ -41,6 +53,18 @@ class ChunkingPolicy:
 
 @dataclass(frozen=True)
 class ProgressPolicy:
+    """Whether to show a progress bar, and what it says.
+
+    Parameters
+    ----------
+    enabled : bool, optional
+        Whether to show one.
+    desc : str, optional
+        Its label.
+    total : int, optional
+        The number of items, if it is known.
+    """
+
     enabled: bool = False
     desc: str = ""
     total: int | None = None
@@ -48,22 +72,34 @@ class ProgressPolicy:
 
 @dataclass(frozen=True)
 class ShortcircuitPolicy:
+    """When a computation stops before every item is evaluated.
+
+    Parameters
+    ----------
+    func : callable, optional
+        Called with each result. The computation stops if it returns true. By
+        default, it never does.
+    callback : callable, optional
+        Called once if the computation stops early.
+    args : object, optional
+        The argument for ``callback``. By default, a list of the results so far.
+    """
+
     func: Callable[[Any], bool] = field(default=_never_short_circuit)
     callback: Callable[[Iterable[Any]], None] | None = None
     args: Any = None
 
     def fire(self, default: Any) -> None:
-        """Invoke the callback with ``args``, or ``default`` when unset."""
+        """Call ``callback``, if there is one, with ``args`` or else with ``default``."""
         if self.callback is not None:
             self.callback(self.args if self.args is not None else default)
 
     @property
     def active(self) -> bool:
-        """Whether a real short-circuit predicate is set.
+        """Whether ``func`` is a function that can stop the computation.
 
-        ``False`` when ``func`` is either no-predicate sentinel: this
-        class's default, or :func:`pyphi.parallel.false` (the public
-        ``map_reduce`` default that backends receive).
+        It is ``False`` for the default of this class and for
+        :func:`pyphi.parallel.false`.
         """
         from pyphi.parallel import false
 
@@ -72,7 +108,10 @@ class ShortcircuitPolicy:
 
 @runtime_checkable
 class Scheduler(Protocol):
-    """Backend-agnostic map-reduce dispatcher."""
+    """A parallel backend, which applies a function to many items.
+
+    It is a protocol: any class with these members can be used as one.
+    """
 
     def map_reduce(
         self,
@@ -86,17 +125,63 @@ class Scheduler(Protocol):
         shortcircuit: ShortcircuitPolicy | None = None,
         ordered: bool = False,
         map_kwargs: dict[str, Any] | None = None,
-    ) -> T: ...
+    ) -> T:
+        """Apply a function to each item and combine the results.
+
+        Parameters
+        ----------
+        fn : callable
+            The function. It is called with one item from each iterable.
+        items, *more_items : iterable
+            The items.
+        reducer : callable or Fold, optional
+            A function that receives all the results. By default, they are
+            returned as a list.
+        config_snapshot : ConfigSnapshot, optional
+            The settings that the workers use. By default, the current ones.
+        chunking : ChunkingPolicy, optional
+            How the items are divided among the workers.
+        progress : ProgressPolicy, optional
+            Whether to show a progress bar.
+        shortcircuit : ShortcircuitPolicy, optional
+            When to stop early.
+        ordered : bool, optional
+            Whether the results have the order of the items.
+        map_kwargs : dict, optional
+            Keyword arguments for ``fn``.
+
+        Returns
+        -------
+        object
+            What ``reducer`` returns.
+        """
+        ...
 
     @property
-    def supports_shared_state(self) -> bool: ...
+    def supports_shared_state(self) -> bool:
+        """Whether the workers share the memory of the process that starts them."""
+        ...
 
 
 def default_scheduler(backend: str | None = None) -> Scheduler:
-    """Return the scheduler for ``backend`` (or ``config.parallel_backend``).
+    """Return the parallel backend with a given name.
 
-    ``"auto"`` resolves to ``LocalThreadScheduler`` on free-threaded runtimes
-    and ``LocalProcessScheduler`` otherwise.
+    Parameters
+    ----------
+    backend : str, optional
+        ``"local"``, ``"process"``, ``"thread"``, ``"auto"`` or ``"dask"``, as
+        described in :mod:`pyphi.parallel`. By default,
+        ``pyphi.config.parallel_backend``.
+
+    Returns
+    -------
+    Scheduler
+        The backend.
+
+    Raises
+    ------
+    ValueError
+        If there is no backend with this name.
     """
     import sys
 

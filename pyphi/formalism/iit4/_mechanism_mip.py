@@ -1,8 +1,15 @@
 """Exact search for the minimum partition of a mechanism over a purview.
 
-A disintegrating partition θ of a mechanism M and purview Z (Albantakis et
-al. 2023, Eq. 38) is a set of parts, each a subset of M paired with a subset
-of Z. Its partitioned probability is the product of the parts' forward
+For a given specified state, the minimum partition is the disintegrating
+partition of the mechanism M and purview Z (Albantakis et al. 2023, Eq. 38)
+with the least normalized φ (Eq. 43). The general search in
+:mod:`pyphi.formalism.queries` evaluates the partitions one at a time. This
+module finds the same minimum partition, ties and margin from the per-unit
+factor tables of :mod:`pyphi.formalism.iit4._kernels`, whenever
+:func:`applicable` holds.
+
+A disintegrating partition is a set of parts, each a subset of M paired with a
+subset of Z. Its partitioned probability is the product of the parts' forward
 probabilities (Eq. 39), and each part's probability is in turn a product over
 units:
 
@@ -15,22 +22,42 @@ So the partitioned effect probability depends on the partition only through,
 for each purview unit, the set of mechanism units that share its part; and
 the partitioned cause probability only through, for each mechanism unit, the
 set of purview units that share its part. Every probability can therefore be
-read from the per-unit factor tables of :mod:`pyphi.formalism.iit4._kernels`,
-without building a repertoire for each part of each partition.
+read from the tables, without building a repertoire for each part of each
+partition.
 
-A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
-partitions has all of them tabulated, in the order of
-:func:`pyphi.partition.all_joint_partitions`, and every one evaluated. A
-larger pair can use :mod:`pyphi.formalism.iit4._few_targets_mip` for up
-to three targets, :mod:`pyphi.formalism.iit4._separable_mip` for up
-to ten sources, or :mod:`pyphi.formalism.iit4._mask_mip` for larger
-binary pairs. :mod:`pyphi.formalism.iit4._lagrangian_mip` handles larger
-mixed alphabets and binary searches that exhaust the mask and block
-budgets. Where the search cannot decide, a pair with at most
-:data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
-many candidates survive in a larger binary search, a direct call may still
-share repeated products and scores via :mod:`pyphi.formalism.iit4._mechanism_sweep`.
-Each search stops where the general search stops and breaks ties as it does.
+Call the units at the earlier end of the connections *sources* (the mechanism
+for effects, the purview for causes) and those at the later end *targets*. The
+method depends on their numbers:
+
+- a pair with at most :data:`SEARCH_ABOVE_PARTITIONS` partitions has all of
+  them tabulated and evaluated, in the order of
+  :func:`pyphi.partition.all_joint_partitions`;
+- with up to three targets, :mod:`pyphi.formalism.iit4._few_targets_mip`
+  searches the sets of sources that each target keeps (for three targets, only
+  from ten sources up);
+- with up to ten sources, :mod:`pyphi.formalism.iit4._separable_mip` searches
+  the set partitions of the sources;
+- with 11 to 16 sources and at least four targets,
+  :mod:`pyphi.formalism.iit4._mask_mip` is used if every unit is binary, and
+  :mod:`pyphi.formalism.iit4._lagrangian_mip` otherwise or if the first finds
+  too many candidates.
+
+With ``mip_search="UPPER_BOUND"``, :mod:`pyphi.formalism.iit4._upper_bound_mip`
+replaces these searches, though not the tabulation of small pairs. The
+partition it finds need not be the minimum.
+
+If a search finds too many candidates, a whole family of partitions may still
+be proved to have φ = 0 (:mod:`pyphi.formalism.iit4._product_bounds`), and a
+single pair of up to six binary units on each side is evaluated by sharing
+repeated products (:mod:`pyphi.formalism.iit4._mechanism_sweep`). A pair with
+at most :data:`MAX_TABULATED_PARTITIONS` partitions is otherwise tabulated
+after all. For a larger one :func:`find_minimum_partition` returns ``None`` and
+the caller runs the general search. Every exact method stops where the general
+search stops and breaks ties as it does.
+
+:func:`find_mice_from_tables` compares the candidate purviews of a mechanism.
+It skips a purview whose upper bound on φ shows that it can be neither the
+winner nor the runner-up.
 """
 
 from __future__ import annotations
@@ -101,12 +128,11 @@ over six have 1,444,149."""
 SEARCH_ABOVE_PARTITIONS = 10_000
 """Number of partitions above which a pair is searched before it is tabulated.
 
-Tabulating a pair costs time in proportion to its number of partitions, once
-for each pair of sizes; the search of
-:mod:`pyphi.formalism.iit4._separable_mip` costs far less than that for a
-pair of this size. Four mechanism units over five purview units have 9,195
-partitions and are tabulated; five over five have 48,001 and are searched,
-and tabulated only if the search cannot decide."""
+Tabulating takes time in proportion to the number of partitions, and a search
+takes much less. Four mechanism units over five purview units have 9,195
+partitions and are tabulated; five over five have 48,001 and are searched, and
+tabulated only if the search cannot decide.
+"""
 
 _SUPPORTED_STRATEGIES = frozenset(
     {
@@ -157,7 +183,7 @@ def _may_search(
 
 
 def _configuration_is_reproduced(mechanism_measure: Any) -> bool:
-    """Whether the configured search is one the kernels reproduce."""
+    """Whether the factor tables reproduce the search that is configured."""
     iit = config.formalism.iit
     return (
         iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
@@ -169,10 +195,10 @@ def _configuration_is_reproduced(mechanism_measure: Any) -> bool:
 
 
 def config_uses_fast_mechanism_kernel() -> bool:
-    """Whether the active IIT configuration routes mechanism MIPs to fast kernels.
+    """Whether the active configuration allows the table search for mechanisms.
 
-    Shared by :mod:`pyphi.cost` and :mod:`pyphi.campaign.shards` so workload
-    estimation mirrors the solver dispatch without constructing a ``System``.
+    Lets :mod:`pyphi.cost` and :mod:`pyphi.campaign.shards` estimate the work
+    without constructing a system.
     """
     from pyphi.measures.distribution import composite_measures
     from pyphi.measures.distribution import state_aware_measures
@@ -193,10 +219,23 @@ def config_mechanism_solver(
     *,
     fast_kernel_enabled: bool | None = None,
 ) -> str:
-    """Classify the mechanism-MIP solver used for one ``(mechanism, purview)`` size.
+    """Name the method that finds the minimum partition for given sizes.
 
-    Returns one of ``"upper_bound"``, ``"few_targets"``, ``"separable"``,
-    ``"tabulated"``, or ``"enumerated"``.
+    Parameters
+    ----------
+    n_mechanism, n_purview : int
+        The number of mechanism units and of purview units.
+    direction : Direction, optional
+        When omitted, the more expensive direction is assumed.
+    fast_kernel_enabled : bool, optional
+        The value of :func:`config_uses_fast_mechanism_kernel`, if already known.
+
+    Returns
+    -------
+    str
+        ``"tabulated"``, ``"few_targets"``, ``"separable"``, ``"upper_bound"`` or
+        ``"enumerated"``. A pair with 11 to 16 sources and at least four targets
+        counts as ``"enumerated"``, because its search can end in the general one.
     """
     if fast_kernel_enabled is None:
         fast_kernel_enabled = config_uses_fast_mechanism_kernel()
@@ -252,21 +291,18 @@ def applicable(
     purview: Sequence[int],
     mechanism_measure: Any,
 ) -> bool:
-    """Whether the search reproduces the general search for a pair.
+    """Whether the search gives the same result as the general search for a pair.
 
-    It does for a plain, unpartitioned system and a non-empty mechanism and
-    purview given in ascending order, under the scheme of all joint
-    partitions, when partitions are compared by the generalized intrinsic
-    difference normalized by the number of connections cut, and when every
-    component of ``mip_tie_resolution`` is a built-in strategy. A pair too
-    large to tabulate also requires normalized φ first in
-    ``mip_tie_resolution``. Exact search groups up to ten sources
-    (mechanism for effects, purview for causes) and sixteen targets.
-    With more sources, a subset search for up to three targets and a
-    bounded search over binary masks for larger target sets can handle
-    up to sixteen sources. Upper-bound search supports up to sixteen
-    on each side.
-    Anything else is left to the general search.
+    It does for an unpartitioned system and a nonempty mechanism and purview in
+    ascending order, under the scheme of all joint partitions, when partitions are
+    compared by the generalized intrinsic difference normalized by the number of
+    connections cut, and every component of ``mip_tie_resolution`` is a built-in
+    one. A pair with more than :data:`MAX_TABULATED_PARTITIONS` partitions must
+    also have at most sixteen units on each side, and normalized φ must be the
+    first component.
+
+    Under ``mip_search="UPPER_BOUND"`` this says only that the search can be used,
+    since the partition it finds need not be the minimum.
     """
     return (
         _kernels.enabled()
@@ -481,9 +517,9 @@ def _select(
     inv_max_phi : numpy.ndarray, optional
         Precomputed ``1.0 / maximum_possible_phi`` for binary tabulated rows.
     replay : callable, optional
-        Refine a row from the unaveraged likelihoods.
+        Returns the exact φ of a row.
     roundoff : float, optional
-        Guard band for a decision that could change with evaluation order.
+        How close to the minimum a value must be to be recomputed exactly.
 
     Returns
     -------
@@ -521,7 +557,7 @@ def _select(
 
 @dataclass(frozen=True, slots=True)
 class _PendingSelection:
-    """Factor-table MIP score with lazy partition and margin materialization."""
+    """The φ of a minimum partition, whose partitions and margin are built on request."""
 
     signed_phi_0: float
     signed_normalized_0: float
@@ -545,7 +581,7 @@ class _PendingSelection:
         return self._winner_partition()
 
     def to_selection(self) -> Selection | None:
-        """Materialize ties, nearest neighbors, and optional ``beyond()``."""
+        """Build the partitions that tie and those that may set the margin."""
         return self._to_selection()
 
 
@@ -555,7 +591,7 @@ def _partition_reader(
     purview: tuple[int, ...],
     labels: Any,
 ) -> Callable[[int], JointPartition]:
-    """Materialize each requested partition once, often none for a losing state."""
+    """Return a function that builds the partition of a row once, on first use."""
     by_row: dict[int, JointPartition] = {}
 
     def partition(row: int) -> JointPartition:
@@ -572,7 +608,7 @@ def _regrouped_binary_score(
     masks: NDArray[np.integer],
     partition: _separable_mip.PositionalPartition,
 ) -> float | None:
-    """Rescore one binary cut only if grouping its factors changes the product."""
+    """Return φ with factors multiplied part by part, if that changes the product."""
     # Binary means and the intact product already agree with the general
     # sweep. For a single row we need none of the multi-row scorer's caches.
     factors = [float(values.factors[i, mask]) for i, mask in enumerate(masks)]
@@ -593,7 +629,10 @@ def _regrouped_binary_score(
 
 
 def _score_roundoff(n_targets: int, sizes: Sequence[int]) -> float:
-    """Allow for both ends of a comparison, including log and normalization."""
+    """Return the rounding allowance for comparing two values of φ.
+
+    It covers both values, including the logarithm and the normalization.
+    """
     steps = 1 + sum(k for k in sizes if k > 2)
     return (16 + 4 * n_targets * steps) * math.ulp(1.0)
 
@@ -610,7 +649,12 @@ def _select_pending(
     phi_cutoff: float | None = None,
     compare_states: bool = False,
 ) -> _PendingSelection | None:
-    """Select winning partitions from factor tables, deferring materialization."""
+    """Find the minimum partition from the tables, deferring the partition objects.
+
+    With ``phi_cutoff``, the search raises
+    :exc:`pyphi.formalism.iit4._separable_mip.BelowCutoff` as soon as φ is proved
+    to be smaller.
+    """
     direct = values is None
     if values is None:
         values = mechanism_factors(
@@ -802,7 +846,7 @@ def find_minimum_partition(
     specified_state: tuple[int, ...],
     repertoire: Any,
 ) -> Selection | None:
-    """Search the partitions of a mechanism and purview for the minimum.
+    """Find the minimum partition of a mechanism over a purview.
 
     Parameters
     ----------
@@ -820,17 +864,15 @@ def find_minimum_partition(
     Returns
     -------
     Selection or None
-        The selected partitions, as partition objects, or ``None`` if the
-        search cannot decide. The general search handles unrepresentable
-        products and large searches that exceed the limits on candidates,
-        distinct probabilities or selected ties.
+        The selected partitions, or ``None`` if the search cannot decide because a
+        product of probabilities could underflow or too many partitions are close
+        to the minimum. The caller then runs the general search.
 
     Notes
     -----
-    Resolve ties in the same order as the general search. With
-    ``shortcircuit_sia``, only partitions up to and including the first
-    whose signed φ is nonpositive are eligible. This cut minimizes
-    normalized φ (Albantakis et al. 2023, Eq. 43).
+    Ties are resolved as in the general search. With ``shortcircuit_sia``, only the
+    partitions up to the first over which signed φ is zero or negative can be
+    selected; that partition has the least possible normalized φ, zero.
     """
     pending = _select_pending(
         system, direction, mechanism, purview, specified_state, repertoire
@@ -867,11 +909,17 @@ _Found = tuple[
     Callable[[], Sequence[_separable_mip.PositionalPartition] | None],
     NDArray[np.float64] | None,
 ]
-"""The partitions to select among: their rows of bitmasks, their φ before
-the positive-part operator, a function from a row to its partition, whether
-they stand for every partition, a function returning the partitions nearest
-above the minimum partition when it is the only row, and optional cached
-``1.0 / maximum_possible_phi`` for binary tabulated rows."""
+"""The partitions to select among, as a tuple of six items.
+
+1. The bitmasks of the partitions, one row for each.
+2. φ of each partition, before the positive-part operator.
+3. A function from a row to its partition.
+4. Whether they stand for every partition, so that the margin is known.
+5. A function that returns the partitions nearest above the minimum partition, for
+   use when that is the only row, or ``None`` if they can't be determined.
+6. The reciprocal of the maximum possible φ of each partition, or ``None``. It is
+   given only for binary units, when all partitions were tabulated.
+"""
 
 
 def _tabulated(
@@ -883,7 +931,7 @@ def _tabulated(
     *,
     review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
-    """Score the pair's partitions and retain the rows through any early stop."""
+    """Evaluate every partition of the pair, up to the first that stops the search."""
     table = joint_partition_table(n_mechanism, n_purview)
     shared: NDArray[np.integer] = (
         table.mechanism_of if direction == Direction.EFFECT else table.purview_of
@@ -908,10 +956,12 @@ def _score_rows(
     last: _separable_mip.PositionalPartition | None = None,
     review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
-    """Score ordered rows containing the minimum and all possible rivals.
+    """Evaluate rows that include the minimum partition and all its possible rivals.
 
-    For a subset of the sweep, ``last`` identifies the final partition of
-    the full enumeration. A stop there still leaves the margin available.
+    The rows are in enumeration order. With ``shortcircuit`` they end at the first
+    over which φ is zero or negative. If they are only some of the partitions,
+    ``last`` is the final partition of the full enumeration: a search that stops
+    there still covers every partition, so its margin is known.
     """
     signed_phi = values.signed_phi(shared)
     if signed_phi is None:
@@ -936,11 +986,11 @@ def _score_rows(
 
 
 def _may_stop_at_complete_cut(values: MechanismFactors, tolerance: float) -> bool:
-    """Screen for a possible early stop before scoring the complete cut.
+    """Whether φ over the complete cut might be small enough to stop the search.
 
-    For p >= q, log2(p / q) >= 1 - q / p. Allow a factor of two in
-    this lower bound. The ordinary score still decides whether to stop,
-    and skipping the probe simply sends the pair to the full search.
+    This is a cheap test before the complete cut is evaluated. For p ≥ q,
+    log₂(p / q) ≥ 1 − q / p, and the test allows a factor of two in this lower
+    bound. The evaluated φ still decides whether the search stops.
     """
     p = float(values.probability)
     q = math.prod(values.factors[:, 0].tolist())
@@ -962,7 +1012,11 @@ def _resolve_too_many_partitions(
     direct: bool,
     replay: scores.Replay,
 ) -> _PendingSelection | None:
-    """Resolve a search-budget deferral via symbolic zero-ties or direct replay."""
+    """Settle a pair whose search found too many candidates, or return ``None``.
+
+    It succeeds if a family of partitions is proved to have φ = 0, or if repeated
+    products let every partition of a small binary pair be evaluated.
+    """
     precision = int(config.numerics.precision)
     strategy = _strategy()
     zero_cert = (
@@ -1017,7 +1071,14 @@ def _cutoff_ratio(
     tolerance: float,
     shortcircuit: bool,
 ) -> float | None:
-    """Convert a purview φ floor into a padded normalized-φ cutoff, if active."""
+    """Return the normalized φ that proves a purview to be below a cutoff.
+
+    φ over the minimum partition is its normalized φ times its maximum possible φ,
+    which is at most ``k_max``. Any partition whose normalized φ is below the
+    returned value therefore proves that φ over the purview is below
+    ``phi_cutoff``. Returns ``None`` if there is no cutoff, or if it is within
+    rounding of zero.
+    """
     if phi_cutoff is None:
         return None
     k_max = values.n_targets * (
@@ -1040,7 +1101,7 @@ def _pending_from_zero_cert(
     purview: tuple[int, ...],
     unit_labels: Any,
 ) -> _PendingSelection:
-    """Build a :class:`_PendingSelection` from a certified zero-tie family."""
+    """Build the selection for a family of partitions proved to have φ = 0."""
     if cert.single_prefix_stop:
         if cert.components is None:
             winner_partition = AllJointPartitionsFamily(
@@ -1115,7 +1176,7 @@ def _searched(
     roundoff: float = 0.0,
     replay: scores.Replay | None = None,
 ) -> _Found | None:
-    """Find the partitions of a large pair that a sweep could select."""
+    """Find the partitions of a large pair that the general search could select."""
     if not (
         np.all(values.factors > 0)
         and math.isfinite(values.selectivity)
@@ -1206,7 +1267,12 @@ def _score_large(
     prefix_only: bool,
     replay: scores.Replay | None = None,
 ) -> _Found | None:
-    """Run the binary search first and use subset DP for remaining large pairs."""
+    """Search a pair with more than ten sources or targets, first by masks.
+
+    Lagrangian bounds follow if some unit is not binary or there are too many
+    candidates. With ``prefix_only``, only the first partitions are tested, in case
+    the search stops there.
+    """
     if values.source_sizes is None:
         try:
             return _score_masks(
@@ -1251,7 +1317,7 @@ def _score_lagrangian(
     *,
     replay: scores.Replay | None = None,
 ) -> _Found | None:
-    """Score candidates from the Lagrangian subset-partition DP."""
+    """Evaluate the candidates found by :mod:`pyphi.formalism.iit4._lagrangian_mip`."""
     result = _lagrangian_mip.search(
         values,
         direction,
@@ -1298,7 +1364,11 @@ def _score_masks(
     prefix_only: bool,
     replay: scores.Replay | None = None,
 ) -> _Found | None:
-    """Score the mask rows, accepting a prefix only after an early stop."""
+    """Evaluate the candidates found by :mod:`pyphi.formalism.iit4._mask_mip`.
+
+    A batch that holds only the first partitions is accepted only if the search
+    stops within it.
+    """
     for shared, parts, prefix in _mask_mip.batches(
         values,
         direction,
@@ -1328,7 +1398,11 @@ def _score_separable(
     cutoff_ratio: float | None,
     review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
-    """Score a separable search, deferring the runner-up probe if needed."""
+    """Evaluate the candidates found by :mod:`pyphi.formalism.iit4._separable_mip`.
+
+    The partitions nearest above a unique minimum are searched for only when the
+    margin is needed.
+    """
     values = search.values
     candidates = search.candidates(
         shortcircuit=shortcircuit, cutoff_ratio=cutoff_ratio, review_stop=review_stop
@@ -1376,7 +1450,10 @@ def _evaluate_selection(
     mechanism_measure: Any,
     selection: Selection,
 ) -> Any:
-    """Materialize a :class:`Selection` via ``evaluate_partition`` with self-check."""
+    """Evaluate the selected partitions in full and check them against the tables.
+
+    Returns ``None``, with a ``RuntimeWarning``, if they disagree.
+    """
 
     def evaluate(partition: Any) -> Any:
         return evaluate_partition(
@@ -1455,12 +1532,12 @@ def _same_cause_factors(
     purview: tuple[int, ...],
     specified_states: Sequence[StateSpecification],
 ) -> bool:
-    """Whether every binary mask gives identical factors for all specified states.
+    """Whether the tied cause states have the same factors under every partition.
 
-    If changing a source leaves every target likelihood identical for every
-    setting of all other inputs, fixing or averaging any subset of inputs
-    preserves that identity, including after the successive binary means.
-    Callers separately verify selectivity and unpartitioned probability.
+    If changing an input leaves every target's probability unchanged for every
+    setting of the other inputs, it still does when any of the inputs are fixed or
+    averaged. Only a large binary pair under the exact search is tested. The caller
+    compares the selectivity and the unpartitioned probability separately.
     """
     if (
         direction != Direction.CAUSE
@@ -1505,7 +1582,12 @@ def shared_zero_selection(
     specified_states: Sequence[StateSpecification],
     repertoire: Any,
 ) -> Selection | None:
-    """Share only the zero selection. Evaluate each state and its ties separately."""
+    """Return one selection with φ = 0 for all tied specified states, or ``None``.
+
+    It holds only if every factor, the selectivity and the unpartitioned
+    probability are identical for all the states. Each state and its ties are still
+    evaluated separately.
+    """
     if not _same_cause_factors(system, direction, mechanism, purview, specified_states):
         return None
     first = tuple(specified_states[0].state)
@@ -1617,7 +1699,7 @@ def _strategy_tuple(strategy: str | Sequence[str]) -> tuple[str, ...]:
 
 
 def _supported_purview_strategy(strategy: tuple[str, ...]) -> bool:
-    """Whether the deferred search supports all purview comparison keys."""
+    """Whether the table search can apply a purview tie-resolution rule."""
     return (
         bool(strategy)
         and strategy[0] in _DEFERRED_PURVIEW_LEADERS
@@ -1626,11 +1708,12 @@ def _supported_purview_strategy(strategy: tuple[str, ...]) -> bool:
 
 
 def certifies_zeros() -> bool:
-    """Whether a partition without any loss settles a pair at φ = 0.
+    """Whether a partition that changes nothing proves φ = 0 for a purview.
 
-    It does if the configured minimum over all joint partitions is led by φ
-    or normalized φ. Ranking the purviews by φ then never prefers this pair
-    to one with positive φ.
+    It does if the configured minimum over all joint partitions compares φ or
+    normalized φ first. The purview can then be left out of the search, provided
+    that the purviews are ranked so that a positive φ always beats zero. Both
+    conditions are tested.
     """
     iit = config.formalism.iit
     purview = _strategy_tuple(iit.purview_tie_resolution)
@@ -1646,7 +1729,7 @@ def certifies_zeros() -> bool:
 
 @dataclass(frozen=True, slots=True)
 class _PendingState:
-    """One specified state's factor-table score, exposing tie-resolution fields."""
+    """The φ of one specified state, before any analysis object is built."""
 
     specified_state: Any
     pending: _PendingSelection
@@ -1671,7 +1754,7 @@ class _PendingState:
 
 @dataclass(frozen=True, slots=True)
 class _PendingPurview:
-    """One candidate purview scored from factor tables before materialization."""
+    """The φ of one candidate purview, before any analysis object is built."""
 
     purview: tuple[int, ...]
     repertoire: Any
@@ -1713,7 +1796,7 @@ def _materialize_pending_purview(
     mice_class: Any,
     tolerance: float,
 ) -> Any:
-    """Materialize a winning :class:`_PendingPurview` into a full MICE object."""
+    """Build the full analysis of a candidate purview that may win."""
     from pyphi.formalism.queries import find_mip as general_find_mip
 
     state_strategy = _strategy_tuple(config.formalism.iit.state_tie_resolution)
@@ -1767,7 +1850,7 @@ def _verified_rival_phi(
     entry: _PendingPurview,
     mechanism_measure: Any,
 ) -> float:
-    """Verify the winning φ of a non-winning rival purview via one evaluation."""
+    """Return the φ of a losing purview, evaluated in full."""
     from pyphi.formalism.queries import find_mip as general_find_mip
 
     best = entry.best_state
@@ -1795,12 +1878,15 @@ def _total_cut_phi_upper_bound(
     p_total: float,
     k_max: float,
 ) -> tuple[float, float]:
-    """Return ``(phi_total, k_max)`` for the total-cut upper bound on φ(θ*).
+    """Bound φ over a purview from above by φ over its complete cut.
 
-    The total cut ``{(M, ∅), (∅, Z)}`` belongs to ``JOINT_PARTITION_ALL`` with
-    the maximum possible denominator ``k_max >= K(θ)``. Under a minimizing
-    ``NORMALIZED_PHI`` or ``PHI`` MIP strategy, every MIP therefore satisfies
-    ``φ(θ*) <= φ(θ_total) + k_max * tol``.
+    The complete cut ``{(M, ∅), (∅, Z)}`` severs every connection, so its maximum
+    possible φ, ``k_max``, is the largest of all partitions. The minimum partition
+    has at most its normalized φ (or at most its φ, if φ is compared first), and
+    therefore at most its φ, up to ``k_max`` times the tolerance for ties.
+
+    Returns φ over the complete cut and ``k_max``. The bound is infinite if a
+    probability is too small to rely on.
     """
     if not (
         p_total >= ra._SMALLEST_NORMAL
@@ -1822,7 +1908,7 @@ def _total_cut_phi_upper_bound(
 
 @dataclass(frozen=True, slots=True)
 class _PreparedState:
-    """One specified state with pre-extracted selectivity and forward probability."""
+    """One specified state, with its selectivity and forward probability."""
 
     specified_state: Any
     selectivity: float
@@ -1831,7 +1917,7 @@ class _PreparedState:
 
 @dataclass(frozen=True, slots=True)
 class _DeferredCauseStates:
-    """Keep a large tie family as arrays until the purview needs scoring."""
+    """A large family of tied cause states, kept as arrays until it is needed."""
 
     forward: np.ndarray
     unconstrained: np.ndarray
@@ -1845,7 +1931,7 @@ class _DeferredCauseStates:
     def materialize(
         self, purview: tuple[int, ...], labels: Any
     ) -> tuple[_PreparedState, ...]:
-        """Restore every member, including states that share the same bound."""
+        """Return every state of the family."""
         ties = ra._specification_from_maxima(
             Direction.CAUSE, purview, self.forward, self.unconstrained, self.maxima
         ).ties
@@ -1862,7 +1948,7 @@ class _DeferredCauseStates:
 
 @dataclass(frozen=True, slots=True)
 class _PreparedPurview:
-    """One candidate purview prepared for scoring and optional total-cut pruning."""
+    """One candidate purview, with its specified states and an upper bound on its φ."""
 
     orig_idx: int
     purview: tuple[int, ...]
@@ -1949,7 +2035,11 @@ def _gid_states(
     values: np.ndarray,
     search: extensions.Search | None = None,
 ) -> tuple[StateSpecification, ...] | _DeferredCauseStates:
-    """Defer large cause families only when all intact products are normal."""
+    """Return the specified states that tie for one purview.
+
+    A large family of cause states is kept as arrays, provided that none of its
+    probabilities is subnormal.
+    """
     maxima = ra._state_maxima(values)
     if search is not None:
         search.record(purview, rep, fwd, ue, values, maxima)
@@ -1968,7 +2058,7 @@ def _gid_specifications(
     rows: list[_GIDRow],
     search: extensions.Search | None = None,
 ) -> Iterator[_PurviewSpecification]:
-    """Split the pointwise scores before resolving each purview's state ties."""
+    """Yield the specified states of several small purviews, scored together."""
     if len(rows) == 1:
         _, rep, fwd, ue = rows[0]
         scores = generalized_intrinsic_difference(fwd, ue, rep).ravel()
@@ -2004,7 +2094,7 @@ def _purview_specifications(
     cause_forward: _cause_purviews.ForwardCause | None,
     search: extensions.Search | None = None,
 ) -> Iterator[_PurviewSpecification]:
-    """Yield selectivity, forward and tied states in the original purview order."""
+    """Yield each purview's repertoire, forward probabilities and specified states."""
     pending: list[_GIDRow] = []
     for purview in purviews:
         rep, fwd, ue = _purview_repertoires(
@@ -2074,7 +2164,11 @@ def _prepare_purviews(
     search: extensions.Search | None = None,
     indices: Sequence[int] | None = None,
 ) -> list[_PreparedPurview]:
-    """Prepare purviews, reusing shared repertoires and deferring ``intact_factors``."""
+    """Compute each purview's repertoire, specified states and upper bound on φ.
+
+    With ``compute_bounds``, the purviews are returned in decreasing order of the
+    bound.
+    """
     tables = _kernels.factor_tables(system)
     all_sizes = tables.alphabet_sizes
     binary = all(size == 2 for size in all_sizes)
@@ -2248,7 +2342,11 @@ def _score_prepared_purview(
     phi_cutoff: float | None = None,
     core_positions: tuple[int, ...] | None = None,
 ) -> Any:
-    """Evaluate one surviving prepared purview via factor tables or general fallback."""
+    """Compute φ over one candidate purview from the tables or by the general search.
+
+    Returns ``_PRUNED_PURVIEW`` if φ is proved to be below ``phi_cutoff`` for every
+    specified state.
+    """
     from pyphi.formalism.queries import find_mip as general_find_mip
 
     purview = item.purview
@@ -2386,7 +2484,12 @@ def _score_purviews(
     guard: float,
     show_progress: bool,
 ) -> list[Any]:
-    """Score potential winners and runners-up, returning them in the original order."""
+    """Compute φ over the purviews that could win or be the runner-up.
+
+    They are returned in their original order. A purview is skipped only if an
+    upper bound on its φ is below the second-largest φ found so far, so the margin
+    between these purviews stays exact.
+    """
     mip_leader = _strategy()[0]
     ranks_phi = purview_leader == "PHI" and mip_leader in ("NORMALIZED_PHI", "PHI")
     can_prune_by_total = ranks_phi and len(purviews) > 2
@@ -2512,18 +2615,46 @@ def find_mice_from_tables(
     show_progress: bool = False,
     skipped_zeros: bool = False,
 ) -> Any | None:
-    """Search candidate purviews from factor tables, materializing only winners.
+    """Find the candidate purview with the largest φ from the factor tables.
 
-    Avoids running ``_separable_mip.beyond()`` and ``evaluate_partition`` on
-    losing purviews whose φ is strictly below the winning purview, and skips
-    partition searches for purviews whose complete cut or linked core puts
-    them strictly below the current runner-up φ. This gives the
-    same winner, ties, partition margin, and purview margin as evaluating every
-    purview in full. With ``skipped_zeros`` set, purviews that are certain to
-    have φ = 0 were left out of ``purviews`` and still count in the margin.
+    This is the maximally irreducible cause or effect of the mechanism (Albantakis
+    et al. 2023, Eq. 45).
 
-    Returns ``None`` outside the certified IIT 4.0 factor-table domain so
-    :func:`pyphi.formalism.queries.find_mice` runs its general path.
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism : tuple[int, ...]
+        The mechanism.
+    purviews : Sequence[tuple[int, ...]]
+        The candidate purviews, in the order of the general search.
+    mice_class : type
+        The class of the result, a maximally irreducible cause or effect.
+    no_purviews : object
+        The result if no purview is selected.
+    show_progress : bool, optional
+        Whether to show a progress bar.
+    skipped_zeros : bool, optional
+        Whether purviews that are certain to have φ = 0 were left out of
+        ``purviews``. They still count as rivals in the purview margin.
+
+    Returns
+    -------
+    MaximallyIrreducibleCauseOrEffect or None
+        The result, or ``None`` if the configuration or the system is not one that
+        the tables support. The caller then runs the general search.
+
+    Notes
+    -----
+    A purview is skipped if its complete cut, or the units in it that the mechanism
+    is connected to, show that its φ is below that of the runner-up. Only the
+    purviews that may win, and a rival that may set the margin, are evaluated in
+    full. The winner, its ties, the partition margin and the purview margin are the
+    same as when each of ``purviews`` is evaluated in full. Some purviews are left
+    out before this search
+    (:func:`pyphi.formalism.iit4._dependence.candidate_purviews`).
     """
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.formalism.iit4.formalism import _resolve_mip_measures

@@ -1,5 +1,32 @@
 # resolve_ties.py
-"""Resolve ties between IIT objects."""
+"""How PyPhi chooses between candidates, and what it does when they tie.
+
+At several points an analysis selects the best of many candidates, and small,
+symmetric or deterministic systems often have more than one. Four options under
+``config.formalism.iit`` control the choice:
+
+- ``state_tie_resolution``: the state that a mechanism specifies for a purview.
+  Keeps the candidates with the largest value.
+- ``purview_tie_resolution``: the purview of a mechanism. Keeps the largest.
+- ``mip_tie_resolution``: the minimum partition of a mechanism. Keeps the
+  smallest.
+- ``sia_tie_resolution``: the minimum partition of a system. Keeps the
+  smallest.
+
+The value that is compared comes from a named strategy, such as ``"PHI"`` for φ
+or ``"PURVIEW_SIZE"`` for the number of units in the purview.
+:class:`PhiObjectTieResolutionRegistry` lists them and shows how to add one. An
+option can hold several names: the candidates that are best by the first are
+compared by the second, and so on. If several remain at the end, the first in
+PyPhi's fixed order is used, and the result records them all (for example in
+``mice.purview_ties``).
+
+Other ties follow a fixed rule. Tied specified states of a system are compared
+by φₛ and then by Φ, and tied causes or effects of a mechanism are chosen so that
+the Φ of the whole structure is largest (Albantakis et al. 2023, S1 Text).
+
+See :doc:`/howto/tie-breaking` for worked examples.
+"""
 
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -28,7 +55,7 @@ from .utils import iter_with_default
 T = TypeVar("T")
 
 POSITIVE_BEATS_ZERO = frozenset({"PHI", "NORMALIZED_PHI"})
-"""IIT 4.0 maximization keys that separate zero from every positive value."""
+"""Strategies for which a positive largest value never ties with zero in IIT 4.0."""
 
 
 # ---------------------------------------------------------------------------
@@ -88,13 +115,22 @@ CascadeOp = Literal["argmax", "argmin", "filter"]
 
 @dataclass(frozen=True)
 class CascadeLevel:
-    """A single named step in a cascade.
+    """One comparison in a sequence that narrows down tied candidates.
 
-    ``postulate`` names the IIT postulate this step instantiates;
-    used to consult the ``ResolutionContext``'s escalation budget.
-    ``op`` is the reduction (argmax / argmin / filter). ``key`` is a
-    callable returning the comparison value for a candidate (or a
-    bool for ``filter``).
+    :func:`cascade` applies a sequence of these.
+
+    Parameters
+    ----------
+    postulate : str
+        The IIT postulate that the comparison belongs to, such as
+        ``"Integration"`` for a comparison of φₛ or ``"Composition"`` for one of
+        Φ. ``"Determinism"``, which is not a postulate, marks a comparison that
+        only makes the choice reproducible, such as the order of unit indices.
+    op : {"argmax", "argmin", "filter"}
+        Keep the candidates with the largest key, those with the smallest key, or
+        those whose key is true.
+    key : Callable
+        A function of one candidate that returns its key.
     """
 
     postulate: Postulate
@@ -118,12 +154,24 @@ CascadeOutcomeStatus = Literal[
 
 @dataclass(frozen=True)
 class CascadeOutcome[U]:
-    """The outcome of running a cascade.
+    """The result of narrowing down tied candidates.
 
-    ``resolved`` is the unique winner when ``outcome == 'RESOLVED'``;
-    ``None`` otherwise. ``tied_set`` is the set of candidates that
-    survived to the final level the cascade reached. ``cascade_level``
-    names that postulate.
+    Attributes
+    ----------
+    resolved : object or None
+        The chosen candidate, or None if the tie remains.
+        :func:`resolve_ac_causal_link_tie` and :func:`resolve_iit3_complex_tie`
+        give one of the tied candidates as a representative instead of None.
+    tied_set : tuple
+        If the tie remains, the candidates still tied. If not, the candidates that
+        the deciding comparison chose from or, for the partitions and transitions
+        of actual causation, all those with the same α.
+    cascade_level : str
+        The postulate of the last comparison made (see :class:`CascadeLevel`).
+    outcome : {"RESOLVED", "UNRESOLVED_WITHIN_BUDGET"}
+        Whether one candidate was left after the comparisons allowed.
+    failure_reason : str or None
+        An explanation of why the tie remains, if there is one.
     """
 
     resolved: U | None
@@ -134,10 +182,19 @@ class CascadeOutcome[U]:
 
 
 class NotAComplex(Exception):
-    """Raised when a cascade reaches its final level with a tie and
-    ``on_unresolved='fail'``. Indicates that the substrate fails the
-    postulate at which the tie persists; downstream callers convert
-    to a Null* sentinel for the public API.
+    """Raised when a tie that disqualifies the candidates remains unresolved.
+
+    Only functions called with ``on_unresolved="fail"`` raise it. An analysis
+    reports such a tie in its result instead.
+
+    Attributes
+    ----------
+    tied_set : tuple
+        The candidates still tied.
+    cascade_level : str
+        The postulate of the last comparison made.
+    failure_reason : str or None
+        An explanation of why the tie remains, if there is one.
     """
 
     def __init__(
@@ -160,10 +217,19 @@ class NotAComplex(Exception):
 
 
 class ResolutionContext:
-    """Per-computation context for cascade tie resolution.
+    """A limit on how far :func:`cascade` may go to resolve a tie.
 
-    Carries the entry-point function's escalation budget and a
-    memoization cache shared across nested cascade calls.
+    Comparing Φ requires a cause-effect structure for every candidate, which costs
+    far more than comparing φₛ. The limit lets a caller stop before that.
+
+    Parameters
+    ----------
+    max_escalation_level : str
+        The last postulate whose comparison is allowed, in the order Existence,
+        Intrinsicality, Information, Integration, Exclusion, Composition,
+        Determinism.
+    memo : dict, optional
+        Values to reuse in :meth:`memoize`, by key. Starts empty by default.
     """
 
     def __init__(
@@ -176,18 +242,31 @@ class ResolutionContext:
         self._memo: dict[Any, Any] = memo if memo is not None else {}
 
     def can_escalate_to(self, postulate: Postulate) -> bool:
-        """True iff ``postulate`` is at or below ``max_escalation_level``
-        in the postulate order."""
+        """Whether a comparison that belongs to a postulate is allowed.
+
+        Parameters
+        ----------
+        postulate : str
+            The postulate, as in :class:`CascadeLevel`.
+        """
         return _postulate_rank(postulate) <= _postulate_rank(self.max_escalation_level)
 
     def memoize[V](self, key: Any, fn: Callable[[], V]) -> V:
-        """Return ``memo[key]``, computing via ``fn()`` if absent."""
+        """Return the value stored under ``key``, computing it the first time.
+
+        Parameters
+        ----------
+        key : Hashable
+            The key to store the value under.
+        fn : Callable
+            A function without arguments that computes the value.
+        """
         if key not in self._memo:
             self._memo[key] = fn()
         return self._memo[key]
 
     def child(self) -> "ResolutionContext":
-        """Return a child context inheriting parent budget and memo cache."""
+        """Return a context with the same limit that shares the stored values."""
         return ResolutionContext(
             max_escalation_level=self.max_escalation_level,
             memo=self._memo,
@@ -228,17 +307,15 @@ def _tied_with_extremum[U](
 
     Notes
     -----
-    The choice between the two comparisons depends on the whole key
-    sequence, not on the type of the extremum alone. An integer extremum
-    among floating-point keys (a literal ``0`` beside ``1e-15``) still ties
-    within tolerance, so the surviving set does not depend on which of two
-    numerically equal keys happens to be the integer. Keys that are all
-    integers never tie within tolerance, so two distinct large integers
-    (``10**15`` and ``10**15 + 1``) stay distinct.
+    The choice between the two comparisons depends on all the keys, not only on
+    the type of the extremum. An integer extremum among floating-point keys (a
+    literal ``0`` beside ``1e-15``) still ties within tolerance, so the result
+    does not depend on which of two numerically equal keys happens to be the
+    integer.
 
-    Because the comparison is against the exact extremum, the surviving set
-    is independent of the order of ``objects``, although tolerance equality
-    itself is not transitive.
+    Every key is compared with the exact extremum, so the result does not depend
+    on the order of ``objects``, although equality within a tolerance is not
+    transitive.
     """
     if _is_inexact(extremum) or any(_is_inexact(k) for k in keys):
         return tuple(
@@ -251,7 +328,7 @@ def _apply_level[U](
     candidates: Sequence[U],
     level: CascadeLevel,
 ) -> tuple[U, ...]:
-    """Apply ``level``'s op to ``candidates`` and return the winners."""
+    """Return the candidates that are best by the level's key."""
     if level.op == "filter":
         return tuple(c for c in candidates if level.key(c))
     keys = [level.key(c) for c in candidates]
@@ -274,18 +351,31 @@ def cascade[U](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[U]:
-    """Walk a cascade of postulate-level reductions.
+    """Narrow down tied candidates with a sequence of comparisons.
 
-    At each level, apply ``level.op`` with ``level.key`` to identify
-    surviving candidates. If a single candidate remains, the cascade
-    resolves. If multiple remain and the next level is within budget,
-    recurse on that level. Otherwise:
+    Each comparison keeps the candidates that are best by its key, and passes them
+    to the next one until a single candidate is left. Floating-point keys tie at
+    ``config.numerics.precision``; other keys tie only when they are equal.
 
-    - ``on_unresolved='defer'`` (default): return
-      ``UNRESOLVED_WITHIN_BUDGET`` carrying the tied set for downstream
-      surfacing.
-    - ``on_unresolved='fail'``: raise :class:`NotAComplex`.
-    - ``on_unresolved='warn'``: emit a warning and return as 'defer'.
+    Parameters
+    ----------
+    candidates : Iterable
+        The candidates.
+    levels : Sequence[CascadeLevel]
+        The comparisons, in the order to make them.
+    context : ResolutionContext
+        The last postulate whose comparison is allowed.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do if several candidates remain after the last allowed
+        comparison. ``"defer"``, the default, reports them in the outcome,
+        ``"warn"`` also warns, and ``"fail"`` raises :class:`NotAComplex`.
+
+    Raises
+    ------
+    ValueError
+        If there are no candidates.
+    NotAComplex
+        If several candidates remain and ``on_unresolved`` is ``"fail"``.
     """
     survivors: tuple[U, ...] = tuple(candidates)
     if not survivors:
@@ -350,11 +440,9 @@ def cascade[U](
 
 
 class _StateMIP(Protocol):
-    """Structural type for a per-state MIP result consumed by the state-tie cascade.
+    """An analysis of a system for one candidate state, with its φₛ as ``phi``.
 
-    Requires ``phi`` (the Integration-level cascade key). ``big_phi``
-    (Composition-level key) is read only when the cascade escalates
-    past Integration.
+    ``big_phi`` is also needed when ties in φₛ are resolved by comparing Φ.
     """
 
     @property
@@ -362,10 +450,7 @@ class _StateMIP(Protocol):
 
 
 class _ComplexCandidate(Protocol):
-    """Structural type for a candidate complex consumed by the
-    substrate-exclusion cascade. Requires ``big_phi`` (Composition-level
-    integrated information of the cause-effect structure).
-    """
+    """A candidate complex, with the Φ of its cause-effect structure as ``big_phi``."""
 
     @property
     def big_phi(self) -> float: ...
@@ -377,22 +462,22 @@ def resolve_complex_tie[V: _ComplexCandidate](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[V]:
-    """Resolve a substrate-exclusion tie via the Composition cascade.
+    """Choose between overlapping candidate complexes that tie in φₛ.
 
-    Per Albantakis et al. 2023 S1 Text: when overlapping substrates tie
-    at maximum ``φ_s``, the exclusion postulate is resolved by
-    escalating to ``Φ`` (Composition). The substrate with maximum ``Φ``
-    qualifies as the complex; overlapping losers are excluded. If
-    multiple substrates also tie at ``Φ``, the exclusion postulate
-    fails for that group and they do not qualify as complexes — under
-    ``on_unresolved='fail'`` this raises :exc:`NotAComplex`; under
-    ``'defer'`` the outcome is ``UNRESOLVED_WITHIN_BUDGET`` carrying
-    the tied set so the caller can proceed to the next-best by
-    ``φ_s``.
+    The candidate whose cause-effect structure has the largest Φ is chosen. If Φ
+    ties too, none of the candidates is a complex, and the search for complexes
+    goes on to the unique candidate with the next largest φₛ (Albantakis et al.
+    2023, S1 Text).
 
-    Callers are expected to pre-filter candidates to a single
-    ``φ_s``-tied overlap-clique; this function only walks the
-    Composition step.
+    Parameters
+    ----------
+    candidates : Iterable
+        Overlapping candidates with the same φₛ, each with its Φ as ``big_phi``.
+    context : ResolutionContext
+        The last postulate whose comparison is allowed; ``"Composition"`` or later
+        is needed to compare Φ.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do if the tie remains, as in :func:`cascade`.
     """
     return cascade(
         candidates,
@@ -409,11 +494,7 @@ def resolve_complex_tie[V: _ComplexCandidate](
 
 
 class _CongruentMice(Protocol):
-    """Structural type for a MICE consumed by the distinction-state cascade.
-
-    Requires ``is_congruent`` (against a per-direction state spec) and
-    ``purview`` (used by the cross-purview heuristic).
-    """
+    """A cause or effect of a mechanism, with its purview and a congruence test."""
 
     @property
     def purview(self) -> Sequence[int]: ...
@@ -426,24 +507,32 @@ def congruent_distinction_readings[V: _CongruentMice](
     purview_ties: "Sequence[V] | None",
     system_state_spec: Any,
 ) -> list[V]:
-    """Every tied reading of a distinction's cause or effect that is
-    congruent with the system's specified state.
+    """Return a mechanism's tied causes or effects that agree with the system's state.
 
-    The candidate set is every tied reading: the union of the state ties
-    carried by each purview-tied MICE (state ties are same-purview
-    readings tied at maximum ``ii(m, z)``; purview ties are cross-purview
-    readings tied at maximum ``φ_d(m, Z)``).
+    A mechanism can have several causes or several effects that tie: different
+    states of one purview, or different purviews. Only those that specify a state
+    congruent with the cause-effect state of the system can be part of its
+    cause-effect structure (Albantakis et al. 2023, Eq. 48, S1 Text). If none is
+    congruent, the structure does not contain a distinction for the mechanism. If
+    several are,
+    :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` chooses
+    among them.
 
-    Congruence with ``system_state_spec`` — the direction-specific
-    component of the system's specified cause-effect state — is a
-    requirement, not a tie-break (Albantakis et al. 2023 S1 Text): a
-    non-congruent reading cannot enter the cause-effect structure, and a
-    distinction with no congruent reading is excluded from it. Selection
-    among the congruent readings is the Composition appeal — performed
-    jointly across the structure's distinctions by
-    :meth:`pyphi.models.distinctions.Distinctions.resolve_congruence`,
-    which selects the readings that maximize the structure integrated
-    information Φ, per S1's principle of maximal existence.
+    Parameters
+    ----------
+    state_ties : Sequence or None
+        The tied causes (or effects) with the same purview and different specified
+        states.
+    purview_ties : Sequence or None
+        Those with different purviews. Their own ``state_ties`` are considered
+        too.
+    system_state_spec : StateSpecification
+        The cause state (or effect state) that the system specifies.
+
+    Returns
+    -------
+    list
+        The congruent causes (or effects), each listed once.
     """
     # The supplied state ties already enumerate one purview. Expanding
     # each of them again would create a quadratic number of MICE wrappers.
@@ -471,11 +560,7 @@ class _AcAnalysis(Protocol):
 def _resolve_ac_search[V: _AcAnalysis](
     candidates: Iterable[V], resolver: Callable[..., CascadeOutcome[V]]
 ) -> CascadeOutcome[V] | None:
-    """Run a complete AC comparison on a stream, leaving nulls to the caller.
-
-    Each search has its own reason for an empty candidate set. The first
-    candidate can itself have zero strength, so test for absence explicitly.
-    """
+    """Resolve ties among a stream of analyses, or return None if it is empty."""
     stream = iter(candidates)
     first = next(stream, None)
     if first is None:
@@ -487,11 +572,10 @@ def _resolve_ac_search[V: _AcAnalysis](
 def _ac_alpha_ties[V: _AcAnalysis](
     candidates: Iterable[V], *, maximize: bool
 ) -> tuple[V, ...]:
-    """Keep only contenders for the extremal α, in input order.
+    """Return the candidates whose α ties the largest (or smallest), in input order.
 
-    Tolerance equality is not transitive. Track the exact extremum even
-    when the improvement is within tolerance, then check the remaining
-    contenders against that final value once.
+    Equality within a tolerance is not transitive, so the exact extremum is
+    tracked, and the remaining candidates are compared with its final value.
     """
     best = None
     contenders: list[V] = []
@@ -521,7 +605,11 @@ def _ac_cascade[V: _AcAnalysis](
     context: ResolutionContext,
     on_unresolved: OnUnresolved,
 ) -> CascadeOutcome[V]:
-    """Resolve an AC extremum, retaining its entire α group on success."""
+    """Apply the comparisons to analyses of actual causation.
+
+    When the tie is resolved, the outcome's ``tied_set`` holds every candidate
+    with the best α.
+    """
     if not context.can_escalate_to("Integration"):
         return cascade(candidates, levels, context=context, on_unresolved=on_unresolved)
     tied = _ac_alpha_ties(candidates, maximize=levels[0].op == "argmax")
@@ -538,7 +626,7 @@ def _ac_cascade[V: _AcAnalysis](
 
 
 class _AcRIALike(_AcAnalysis, Protocol):
-    """Structural type for an AC repertoire-irreducibility analysis."""
+    """An analysis of a mechanism and purview in actual causation."""
 
     @property
     def purview(self) -> Sequence[int]: ...
@@ -550,45 +638,29 @@ def resolve_ac_partition_tie[V: _AcRIALike](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[V]:
-    """Resolve a tie among per-partition AcRIAs at minimal signed α.
+    """Choose the minimum information partition of a candidate cause or effect.
 
-    The minimum information partition of an actual-causation link is the
-    partition that minimizes the signed difference between the cause or
-    effect information without the partition and with it (Albantakis et al.
-    2019 [1]_, Section 2.4, the definition that precedes Eqs. 15 and 16).
-    The cascade walks Integration (``argmin`` of the signed ``alpha``) and
-    falls through to a PyPhi-specific Determinism level (the
-    lexicographically smallest partition), so partitions tied at α resolve
-    reproducibly across iteration orders.
+    The partition with the smallest signed α is chosen: α is the difference
+    between the cause or effect information without the partition and with it
+    (Albantakis et al. 2019 [1]_, Section 2.4). The paper gives no rule for ties.
+    PyPhi takes the first tied partition in lexicographic order.
 
     Parameters
     ----------
     rias : Iterable
-        The per-partition analyses of one mechanism-purview pair. Each
-        exposes ``alpha`` (that difference for its partition) and
-        ``partition``.
+        The analyses of one mechanism and purview for different partitions, each
+        with its ``alpha`` and ``partition``.
     context : ResolutionContext
-        The escalation budget of the calling computation.
+        The last postulate whose comparison is allowed; ``"Determinism"`` is
+        needed to resolve ties in α.
     on_unresolved : {"defer", "fail", "warn"}, optional
-        What to do when a tie survives every level within budget.
-
-    Returns
-    -------
-    CascadeOutcome
-        The outcome whose ``resolved`` field is the minimum information
-        partition's analysis.
+        What to do if the tie remains, as in :func:`cascade`.
 
     Notes
     -----
-    α is signed. A partition under which the occurrence is more probable
-    than without the partition has a negative difference, and it is the minimum
-    whenever no partition has a smaller difference; the paper's definition
-    takes no absolute value. Minimizing ``|alpha|`` instead would prefer a
-    partition with a small positive difference over one with a negative
-    difference of larger magnitude, and so would report a positive α for a
-    link whose α is negative by the definition. The paper does not specify
-    how ties at the minimum are broken; the Determinism level is a
-    canonicalization.
+    α is negative for a partition that makes the candidate cause or effect more
+    probable. The definition takes no absolute value, so such a partition is
+    preferred to one with a positive α, however small.
 
     References
     ----------
@@ -616,12 +688,11 @@ def resolve_ac_partition_tie[V: _AcRIALike](
 
 
 def _ac_minimal_purviews[V: _AcRIALike](rias: "Sequence[V]") -> tuple[V, ...]:
-    """Filter to minimal-purview AcRIAs — drop strict supersets.
+    """Drop the analyses whose purview strictly contains another one's purview.
 
-    Implements the Exclusion postulate's minimality condition from
-    Albantakis et al. 2019 (Definition 1 condition 2 / "AC3" clause):
-    among candidates tied at alpha_max, an actual cause cannot contain
-    another tied candidate as a strict subset.
+    This is condition 2 of Definitions 1 and 2 in Albantakis et al. (2019): among the
+    candidates with the largest α, no subset of an actual cause or effect may also
+    be a candidate.
     """
     purview_sets = [set(r.purview) for r in rias]
     keep = []
@@ -640,24 +711,28 @@ def resolve_ac_causal_link_tie[V: _AcRIALike](
     *,
     context: ResolutionContext,  # noqa: ARG001
 ) -> CascadeOutcome[V]:
-    """Resolve a causal-link tie per the 2019 AC paper Definition 1.
+    """Choose the actual cause or effect among candidate purviews.
 
-    Three-step cascade:
+    The candidates with the largest α are kept, except those whose purview
+    contains the purview of another one (Albantakis et al. 2019, Definitions 1 and
+    2). If several are left, the actual cause or effect is indeterminate:
+    ``tied_set`` holds them all, ``outcome`` is ``"UNRESOLVED_WITHIN_BUDGET"``, and
+    ``resolved`` is the one whose purview comes first in the order of its unit
+    indices, as a representative.
 
-    1. **Information**: ``argmax`` over ``alpha`` selects candidates at
-       ``alpha_max``.
-    2. **Exclusion**: minimality filter drops any candidate whose
-       purview is a strict superset of another tied candidate's — no
-       actual cause contains another actual cause as a strict subset.
-    3. **Determinism** (pyphi canonicalization): when multiple minimal
-       candidates remain (genuine symmetric over-determination per
-       Def. 1 outcome 2), pick the lex-smallest purview as the
-       representative; the full minimal set is the tied set.
+    Parameters
+    ----------
+    rias : Iterable
+        The analyses of one mechanism for different purviews, each with its
+        ``alpha`` and ``purview``.
+    context : ResolutionContext
+        Not used. It is accepted so that all these functions can be called in the
+        same way.
 
-    A surviving tied set of size > 1 signals an "indeterminate" actual
-    cause in paper terms; the cascade outcome is
-    ``UNRESOLVED_WITHIN_BUDGET`` with ``tied_set`` carrying every
-    minimal candidate.
+    Raises
+    ------
+    ValueError
+        If there are no analyses.
     """
     info_tied = _ac_alpha_ties(rias, maximize=True)
     if not info_tied:
@@ -680,7 +755,7 @@ def resolve_ac_causal_link_tie[V: _AcRIALike](
 
 
 class _AcSIALike(_AcAnalysis, Protocol):
-    """Structural type for an AC system-irreducibility analysis."""
+    """An analysis of a transition in actual causation."""
 
     @property
     def size(self) -> int: ...
@@ -692,13 +767,22 @@ def resolve_ac_sia_tie[V: _AcSIALike](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[V]:
-    """Resolve a tie among per-partition AC system analyses at min 𝒜.
+    """Choose the minimum information partition of a transition.
 
-    The system-level MIP is the partition of minimum 𝒜 (Albantakis et
-    al. 2019, Appendix A, Eqs. A1-A3). The paper leaves ties unspecified.
-    The cascade walks Integration (argmin 𝒜) and falls through to a
-    pyphi-specific Determinism level (lex-canonical partition) so
-    equal-𝒜 partitions resolve reproducibly across iteration orderings.
+    The partition with the smallest 𝒜 is chosen (Albantakis et al. 2019,
+    Appendix A, Eqs. A1-A3). The paper gives no rule for ties. PyPhi takes the first
+    tied partition in lexicographic order.
+
+    Parameters
+    ----------
+    sias : Iterable
+        The analyses of the transition for different partitions, each with 𝒜 as
+        ``alpha`` and its ``partition``.
+    context : ResolutionContext
+        The last postulate whose comparison is allowed; ``"Determinism"`` is
+        needed to resolve ties in 𝒜.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do if the tie remains, as in :func:`cascade`.
     """
     return _ac_cascade(
         sias,
@@ -725,11 +809,21 @@ def resolve_ac_nexus_tie[V: _AcSIALike](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[V]:
-    """Resolve a tie among candidate transitions for the causal nexus.
+    """Choose the causal nexus among candidate transitions.
 
-    The causal nexus is the transition of maximal 𝒜. Ties escalate to
-    the larger transition, then to a pyphi-specific Determinism level
-    (lex-smallest cause/effect index sets) for reproducibility.
+    The transition with the largest 𝒜 is chosen. If several tie, the one with the
+    most units is; if they tie too, the one whose cause and effect unit indices
+    come first.
+
+    Parameters
+    ----------
+    sias : Iterable
+        The analyses of the candidate transitions, each with 𝒜 as ``alpha``.
+    context : ResolutionContext
+        The last postulate whose comparison is allowed; ``"Determinism"`` is
+        needed to compare unit indices.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do if the tie remains, as in :func:`cascade`.
     """
     return _ac_cascade(
         sias,
@@ -759,7 +853,7 @@ def resolve_ac_nexus_tie[V: _AcSIALike](
 
 
 class _IIT3SiaLike(Protocol):
-    """Structural type for an IIT 3.0 SIA consumed by the cross-subsystem cascade."""
+    """An IIT 3.0 analysis of a system, with its unit indices."""
 
     @property
     def unit_indices(self) -> Sequence[int]: ...
@@ -771,14 +865,29 @@ def resolve_iit3_complex_tie[V: _IIT3SiaLike](
     context: ResolutionContext,  # noqa: ARG001
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[V]:
-    """Resolve a cross-subsystem complex tie on the IIT 3.0 path.
+    """Report a tie between overlapping IIT 3.0 systems with the same Φ.
 
-    The IIT 3.0 formalism (Oizumi et al. 2014) does not prescribe a
-    system-level tie-break, and no further postulate provides a
-    paper-canonical escalation. Returns a lex-smallest candidate as
-    a diagnostic representative and flags
-    ``UNRESOLVED_WITHIN_BUDGET`` so callers treat the clique as
-    failing the exclusion postulate.
+    Oizumi et al. (2014) give no rule for choosing between them, so none of them
+    is a complex. ``tied_set`` holds them all, ``outcome`` is
+    ``"UNRESOLVED_WITHIN_BUDGET"``, and ``resolved`` is the one whose unit indices
+    come first, as a representative.
+
+    Parameters
+    ----------
+    sias : Iterable
+        The analyses of the systems, each with its ``unit_indices``.
+    context : ResolutionContext
+        Not used. It is accepted so that all these functions can be called in the
+        same way.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do about the tie, as in :func:`cascade`.
+
+    Raises
+    ------
+    ValueError
+        If there are no analyses.
+    NotAComplex
+        If there is more than one and ``on_unresolved`` is ``"fail"``.
     """
     survivors = tuple(sias)
     if not survivors:
@@ -822,25 +931,27 @@ def resolve_state_tie[K, V: _StateMIP](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[K]:
-    """Resolve a state tie via the per-state max-min cascade.
+    """Choose among cause-effect states that tie as the state a system specifies.
 
-    Per Albantakis et al. 2023 S1 Text + Eq 20 parenthetical: among states
-    tied at maximal intrinsic specification, the canonical winner is
-    the state whose per-state ``φ_s`` (the value of integrated information
-    at that state's MIP) is greatest. If ``φ_s`` ties too, the cascade
-    escalates to per-state ``Φ`` (the cause-effect structure's integrated
-    information at Composition). If ``Φ`` ties as well, the substrate
-    fails the information postulate — :exc:`NotAComplex` is raised under
-    ``on_unresolved='fail'``.
+    The state with the largest φₛ is chosen. If φₛ ties too, the state whose
+    cause-effect structure has the largest Φ is (Albantakis et al. 2023, S1 Text).
+    States with φₛ = 0 are considered only when no state has a positive φₛ.
 
-    ``per_state_mips`` maps each candidate state spec to a per-state MIP
-    result object (typically a :class:`SystemIrreducibilityAnalysis` or
-    similar). The object must expose ``.phi``; ``.big_phi`` is consulted
-    only when Composition escalation fires.
+    Parameters
+    ----------
+    per_state_mips : Mapping
+        The analysis of the system for each candidate state. Each analysis has φₛ
+        as ``phi``, and Φ as ``big_phi`` if the context allows comparing it.
+    context : ResolutionContext
+        The last postulate whose comparison is allowed: ``"Integration"`` compares
+        only φₛ, and ``"Composition"`` also Φ.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do if the tie remains, as in :func:`cascade`.
 
-    Returns a :class:`CascadeOutcome` whose ``resolved`` field is the
-    winning key from ``per_state_mips`` (or ``None`` when budget caps
-    escalation short of resolution).
+    Returns
+    -------
+    CascadeOutcome
+        The outcome, in which the candidates are the keys of ``per_state_mips``.
     """
     keys = list(per_state_mips)
     positive = [key for key in keys if per_state_mips[key].phi > 0]
@@ -864,46 +975,102 @@ def resolve_state_tie[K, V: _StateMIP](
 
 
 class PhiObjectTieResolutionRegistry(Registry):
-    """Storage for functions for resolving ties among phi-objects."""
+    """The strategies for choosing between candidates, by name.
+
+    :data:`phi_object_tie_resolution_strategies` holds the names that can be used
+    in ``state_tie_resolution``, ``purview_tie_resolution``, ``mip_tie_resolution``
+    and ``sia_tie_resolution`` under ``config.formalism.iit``. A strategy gives the
+    value to compare for a candidate. The state and purview options keep the
+    candidates with the largest value, and the two partition options those with
+    the smallest:
+
+    - ``"PHI"``: φ.
+    - ``"NORMALIZED_PHI"``: φ divided by the largest value possible for the
+      partition, which for binary units is the number of connections it cuts.
+    - ``"SIGNED_NORMALIZED_PHI"``: normalized φ before negative values are set to
+      zero. It distinguishes partitions that tie at zero.
+    - ``"PURVIEW_SIZE"``: the number of units in the purview.
+    - ``"PARTITION_LEX"``: the partition's place in a fixed order. Partitions tie
+      only if they cut the same connections.
+    - ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"`` and
+      ``"NEGATIVE_PURVIEW_SIZE"``: the same with the sign reversed, which reverses
+      the preference.
+    - ``"NONE"``: keeps every candidate. On its own it does not even select the
+      best φ, so use it only after another name.
+
+    To add a strategy, register a function of one candidate that returns the value
+    to compare, and put its name in the option after the one that makes the main
+    choice. Registration applies only to the current process, so the new name
+    cannot be used with ``config.infrastructure.parallel = True``.
+
+    Examples
+    --------
+    One mechanism of the basic example system has two effect purviews with the
+    same φ. By default the first is used. This strategy prefers one that includes
+    unit 0:
+
+    >>> from pyphi import config, examples
+    >>> system = examples.basic_system()
+    >>> system.mie((2,)).purview
+    (1,)
+    >>> @phi_object_tie_resolution_strategies.register("INCLUDES_UNIT_0")
+    ... def includes_unit_0(mice):
+    ...     return 0 in mice.purview
+    >>> with config.override(purview_tie_resolution=["PHI", "INCLUDES_UNIT_0"]):
+    ...     system.mie((2,)).purview
+    (0, 1)
+
+    Remove it again:
+
+    >>> del phi_object_tie_resolution_strategies.store["INCLUDES_UNIT_0"]
+    """
 
     desc = "functions for resolving ties among phi-objects"
 
 
 phi_object_tie_resolution_strategies = PhiObjectTieResolutionRegistry()
+"""The rules for choosing among tied candidates, by name."""
 
 
 @phi_object_tie_resolution_strategies.register("PURVIEW_SIZE")
 def _(m):
+    """The number of units in the purview."""
     return len(m.purview)
 
 
 @phi_object_tie_resolution_strategies.register("NEGATIVE_PURVIEW_SIZE")
 def _(m):
+    """The number of units in the purview, with its sign reversed."""
     return -len(m.purview)
 
 
 @phi_object_tie_resolution_strategies.register("PHI")
 def _(m):
+    """φ."""
     return m.phi
 
 
 @phi_object_tie_resolution_strategies.register("NEGATIVE_PHI")
 def _(m):
+    """φ with its sign reversed."""
     return -m.phi
 
 
 @phi_object_tie_resolution_strategies.register("NORMALIZED_PHI")
 def _(m):
+    """φ divided by the largest value possible for the partition."""
     return m.normalized_phi
 
 
 @phi_object_tie_resolution_strategies.register("NEGATIVE_NORMALIZED_PHI")
 def _(m):
+    """Normalized φ with its sign reversed."""
     return -m.normalized_phi
 
 
 @phi_object_tie_resolution_strategies.register("SIGNED_NORMALIZED_PHI")
 def _(m):
+    """Normalized φ before negative values are set to zero."""
     # Normalized φ before the positive-part clamp |·|⁺. Among partitions
     # whose clamped normalized φ is positive this key equals NORMALIZED_PHI,
     # so it only separates partitions tied at a clamped value of zero. An
@@ -915,6 +1082,7 @@ def _(m):
 
 @phi_object_tie_resolution_strategies.register("NONE")
 def _(m):
+    """Keep every candidate. :func:`resolve` handles this name itself."""
     raise NotImplementedError(
         'tie resolution strategy "NONE" should never be called; '
         "it must be special-cased in the resolve() function"
@@ -923,6 +1091,7 @@ def _(m):
 
 @phi_object_tie_resolution_strategies.register("PARTITION_LEX")
 def _(m):
+    """The partition's place in a fixed order."""
     return m.partition.lex_key()
 
 
@@ -935,37 +1104,41 @@ def resolve[T](
     partition_replay: Any = None,
     exact_partition: bool = False,
 ) -> Iterator[T]:
-    """Filter φ-objects to those extremal under ``strategy``.
+    """Yield the candidates that are best by one or more strategies.
 
-    Strategy components apply lexicographically: for each component in
-    order, the exact extremum of the component's key is computed over
-    the surviving objects, and every object whose key ties it survives
-    (float keys tie up to ``config.numerics.precision``; other key
-    types compare exactly). Later components only see the survivors of
-    earlier ones. The surviving set is independent of input order.
+    :func:`states`, :func:`purviews`, :func:`partitions` and :func:`sias` call this
+    with the configured strategies. The candidates that are best by the first
+    strategy are compared by the second, and so on. The order of the candidates
+    does not affect which are kept.
 
     Parameters
     ----------
     objects : Iterable
-        The φ-objects to filter.
+        The candidates.
     strategy : str or list of str
-        A tie-resolution strategy name, or a list of names applied
-        lexicographically. The special value ``"NONE"`` disables
-        filtering and yields every object.
+        One or more names from :data:`phi_object_tie_resolution_strategies`.
+        ``"NONE"`` keeps every candidate.
     operation : callable
-        The extremum function applied per component — :func:`max` or
-        :func:`min`.
+        :func:`max` to keep the largest values, or :func:`min` for the smallest.
     default : Any, optional
-        Yielded when ``objects`` is empty.
+        What to yield when there are no candidates.
     partition_replay : callable, optional
-        Reconstruct ambiguous IIT 4.0 scores from the fixed-state law.
+        For fixed-state IIT 4.0 partitions, a function of a partition that returns
+        the probabilities needed to compute its φ. When given, values too close to
+        tell apart in floating point are compared from these.
     exact_partition : bool, optional
-        Compare supplied partition scores directly when no law is available.
+        Whether values must be equal to tie. By default, floating-point values tie
+        at ``config.numerics.precision``.
 
-    Yields
+    Raises
     ------
-    object
-        Each φ-object extremal under ``strategy``.
+    ValueError
+        If there are no candidates and no ``default``.
+
+    Notes
+    -----
+    Under IIT 4.0, a positive value of ``"PHI"`` or ``"NORMALIZED_PHI"`` never ties
+    with zero when the largest is kept.
     """
     if strategy == "NONE":
         yield from iter_with_default(objects, default=default)
@@ -1030,9 +1203,17 @@ def resolve[T](
 def states[T](
     rias: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
 ) -> Iterator[T]:
-    """Resolve ties among states (RIAs).
+    """Yield the best analyses among those that specify different states.
 
-    Controlled by the ``state_tie_resolution`` configuration option.
+    Parameters
+    ----------
+    rias : Iterable
+        The analyses of one mechanism and purview, one for each candidate state.
+    strategy : str or list of str, optional
+        How to choose; see :class:`PhiObjectTieResolutionRegistry`. The largest
+        values are kept. Defaults to ``config.formalism.iit.state_tie_resolution``.
+    **kwargs
+        Passed to :func:`resolve`.
     """
     strategy = fallback(strategy, config.formalism.iit.state_tie_resolution)
     assert strategy is not None, "STATE_TIE_RESOLUTION config must be set"
@@ -1042,9 +1223,17 @@ def states[T](
 def partitions[T](
     mips: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
 ) -> Iterator[T]:
-    """Resolve ties among mechanism partitions (MIPs).
+    """Yield the analyses of the minimum partition of a mechanism.
 
-    Controlled by the ``mip_tie_resolution`` configuration option.
+    Parameters
+    ----------
+    mips : Iterable
+        The analyses of one mechanism and purview, one for each partition.
+    strategy : str or list of str, optional
+        How to choose; see :class:`PhiObjectTieResolutionRegistry`. The smallest
+        values are kept. Defaults to ``config.formalism.iit.mip_tie_resolution``.
+    **kwargs
+        Passed to :func:`resolve`.
     """
     strategy = fallback(strategy, config.formalism.iit.mip_tie_resolution)
     assert strategy is not None, "MIP_TIE_RESOLUTION config must be set"
@@ -1060,9 +1249,18 @@ def partitions[T](
 def purviews[T](
     mice: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
 ) -> Iterator[T]:
-    """Resolve ties among purviews (MICEs).
+    """Yield the best causes or effects of a mechanism among different purviews.
 
-    Controlled by the ``purview_tie_resolution`` configuration option.
+    Parameters
+    ----------
+    mice : Iterable
+        The causes or the effects of one mechanism, one for each purview.
+    strategy : str or list of str, optional
+        How to choose; see :class:`PhiObjectTieResolutionRegistry`. The largest
+        values are kept. Defaults to
+        ``config.formalism.iit.purview_tie_resolution``.
+    **kwargs
+        Passed to :func:`resolve`.
     """
     strategy = fallback(strategy, config.formalism.iit.purview_tie_resolution)
     assert strategy is not None, "purview_tie_resolution config must be set"
@@ -1072,9 +1270,19 @@ def purviews[T](
 def sias[T](
     analyses: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
 ) -> Iterator[T]:
-    """Resolve ties among system-level SIAs.
+    """Yield the analyses of the minimum partition of a system.
 
-    Controlled by the ``sia_tie_resolution`` configuration option.
+    For IIT 3.0, use :func:`iit3_sias`.
+
+    Parameters
+    ----------
+    analyses : Iterable
+        The analyses of one system, one for each partition.
+    strategy : str or list of str, optional
+        How to choose; see :class:`PhiObjectTieResolutionRegistry`. The smallest
+        values are kept. Defaults to ``config.formalism.iit.sia_tie_resolution``.
+    **kwargs
+        Passed to :func:`resolve`.
     """
     strategy = fallback(strategy, config.formalism.iit.sia_tie_resolution)
     assert strategy is not None, "sia_tie_resolution config must be set"
@@ -1090,50 +1298,34 @@ def sias[T](
 def iit3_sias[T](
     analyses: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
 ) -> Iterator[T]:
-    """Resolve ties among the per-partition analyses of an IIT 3.0 system.
+    """Yield the analyses of the minimum information partition of an IIT 3.0 system.
 
-    The minimum information partition of an IIT 3.0 system is the partition
-    whose Φ is smallest in absolute value. The partitions that tie at the
-    smallest ``|Φ|`` (up to ``config.numerics.precision``) are then resolved by
-    the ``sia_tie_resolution`` configuration option, as in :func:`sias`.
+    That is the partition whose Φ is smallest in absolute value. Partitions that
+    tie at ``config.numerics.precision`` are then compared as in :func:`sias`.
 
     Parameters
     ----------
     analyses : Iterable
-        The analyses of the candidate partitions; each exposes ``phi``.
+        The analyses of one system, one for each partition.
     strategy : str or list of str, optional
-        The strategy applied among the partitions of smallest ``|Φ|``. Defaults
-        to ``config.formalism.iit.sia_tie_resolution``.
+        How to choose among the partitions with the smallest absolute Φ; see
+        :class:`PhiObjectTieResolutionRegistry`. Defaults to
+        ``config.formalism.iit.sia_tie_resolution``.
     **kwargs
-        Passed to :func:`resolve` (``default``).
-
-    Yields
-    ------
-    object
-        Each analysis of smallest ``|Φ|`` that is extremal under ``strategy``.
+        Passed to :func:`resolve`.
 
     Notes
     -----
-    Oizumi et al. (2014) define Φ as a distance between cause-effect
-    structures, which is never negative, so for the earth mover's distance
-    the rule is the plain minimum. It differs from the signed minimum only
-    for ``ces_measure="SUM_SMALL_PHI"``, the difference between the summed
-    φ of the unpartitioned and of the partitioned cause-effect structure
-    (the measure of Gómez et al. 2020, Section 5.2, who evaluate Φ from
-    "the absolute sum of ϕ lost"), which is negative for a partition under
-    which the summed φ increases.
+    Oizumi et al. (2014) define Φ as a distance between cause-effect structures,
+    which is never negative. The absolute value matters only for
+    ``ces_measure="SUM_SMALL_PHI"``, the summed φ of the whole system's
+    cause-effect structure minus that of the partitioned one, which is negative when
+    a partition increases the summed φ. This is the measure of Gómez et al. (2020,
+    Section 5.2), who evaluate Φ from "the absolute sum of ϕ lost". A partition with
+    Φ = 0 is then preferred to one with a negative Φ. The reported Φ keeps its sign.
 
-    Under this rule a partition with Φ = 0 always beats one with Φ < 0, so a
-    system with a partition that leaves the summed φ unchanged is reducible
-    whatever the order in which partitions are evaluated; a signed minimum
-    would instead report the most negative value found before the sweep
-    reached a zero. The Φ reported for the selected partition keeps its
-    sign, exactly as the measure returns it.
-
-    The rule is the one PyPhi adopted in September 2020 for system-level
-    measures that can be negative. The released 1.x series (through 1.2.1)
-    minimized the signed value, so for a system that has a partition with
-    negative Φ the two can select different partitions.
+    PyPhi 1.x minimized the signed value, so it can select a different partition
+    for a system that has one with negative Φ.
     """
     survivors = list(analyses)
     if len(survivors) > 1:

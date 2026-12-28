@@ -34,9 +34,10 @@ BASIC_BIG_PHI = 2.0501249975961455
 
 def test_list_examples_descriptions_are_whole_sentences():
     examples = srv.list_examples()
-    assert examples["actual_causation"] == (
-        "The actual causation example substrate, consisting of an OR and AND "
-        "gate with self-loops."
+    assert examples["propagation_delay"] == (
+        "The OR-AND-XOR network of the IIT 3.0 paper with a COPY gate on each "
+        "connection. Every signal takes one step longer than in "
+        "iit3_2014_fig4_substrate, so one step of that network takes two steps here."
     )
     assert all("``" not in text and "\n" not in text for text in examples.values())
 

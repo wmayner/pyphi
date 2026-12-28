@@ -1,5 +1,9 @@
 # pyright: strict
-"""CLI entry point for campaigns (``pyphi-campaign`` / ``python -m pyphi.campaign``)."""
+"""The ``pyphi-campaign`` command, for running and checking campaigns from a shell.
+
+``python -m pyphi.campaign`` does the same. ``pyphi-campaign --help`` lists the
+subcommands.
+"""
 
 from __future__ import annotations
 
@@ -253,6 +257,19 @@ def _cmd_sync(camp: Campaign, args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the ``pyphi-campaign`` command.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        The arguments. By default, those of the current process.
+
+    Returns
+    -------
+    int
+        The exit code. ``run`` and ``run-remaining`` return 1 if a task failed,
+        and ``errors`` returns 1 if there are any errors.
+    """
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "run":

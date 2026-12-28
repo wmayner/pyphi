@@ -1,18 +1,22 @@
-"""The four-step macro TPM construction (Marshall et al. 2026, Eqs. 26-40).
+"""The cause and effect TPMs of a system of macro units.
 
-Step 1 discounts micro connections extrinsic to the macro unit being
-updated (Eqs. 26-30). Step 2 chains the modified probabilities into
-micro-update sequences (Eq. 31). Step 3 causally marginalizes the
-background, conditioning on the current micro state for effects (Eq. 33)
-and Bayesian-weighting the pre-window background state for causes
-(Eq. 34). Step 4 compresses sequences into macro states via the mapping
-preimages and the sequence-proportion weights ``r(u^S, s)``
-(Eqs. 35-40). Steps 2 and 4 are fused: sequence probabilities are
-accumulated per chaining step into per-update state classes of the
-unit's constituents. Mapping-independent intermediates are cached per
-substrate content fingerprint, footprint, grain and apportionment. A
-temporal unit over one-step macro units can group micro states by their
-joint constituent letter. Only the transition is shared in that case.
+:func:`macro_tpms` computes them from the TPM of the micro units, in the four
+steps of Marshall et al. (2026), Eqs. 26-40. For each macro unit:
+
+1. Change how the micro units respond, so that no effect reaches the macro unit
+   by way of another one. Its own micro constituents respond as before. A
+   background unit that is apportioned to a macro unit responds only to the
+   micro constituents of that unit and to the background units apportioned to
+   it. All other micro units respond as if to noise (Eqs. 26-30).
+2. Compute the probability of every sequence of micro states in the course of
+   one update of the macro unit (Eq. 31).
+3. Account for the background. The effect TPM fixes it at its current state (Eq.
+   33). The cause TPM averages over its possible states just before the update,
+   each weighted by its probability given the state that was observed next (Eq.
+   34).
+4. Add up the probabilities of the sequences that the mapping assigns to each
+   state of the macro unit, and average over the micro states that correspond to
+   each state of the system (Eqs. 35-40).
 """
 
 from __future__ import annotations
@@ -1091,47 +1095,53 @@ def _normalize_history(units, substrate, micro_history):
 
 
 def macro_tpms(substrate, units, micro_history):
-    """The macro cause and effect TPMs ``(T_c, T_e)`` (Eqs. 26-42).
+    """Compute the cause TPM and the effect TPM of a system of macro units.
+
+    :meth:`MacroSystem.from_micro() <pyphi.macro.system.MacroSystem.from_micro>` calls
+    this function. Call it directly to look at the TPMs without analyzing the system.
 
     Parameters
     ----------
     substrate : Substrate
-        A binary :class:`~pyphi.substrate.Substrate` for the micro
-        universe.
+        The substrate of the micro units, all of which must be binary.
     units : sequence of MacroUnit
-        The system's macro units. Their ``U^J union W^J`` must be
-        pairwise disjoint (Eq. 19).
-    micro_history : sequence of universe states
-        Observed universe micro states, oldest first. The construction uses
-        the trailing ``max(tau_J)`` entries.
+        The units of the system. No two can have a micro constituent or an apportioned
+        background unit in common (Marshall et al. 2026, Eq. 19).
+    micro_history : sequence
+        The states of the whole substrate at successive updates, oldest first and ending
+        with the current state. As many are needed as the largest
+        :attr:`~pyphi.macro.units.MacroUnit.micro_grain` among the units. If that is 1,
+        the current state by itself is enough.
 
     Returns
     -------
     tuple[FactoredTPM, FactoredTPM]
-        ``(T_c, T_e)`` with one factor per macro unit over the macro
-        system's states.
+        The cause TPM (Eq. 41) and the effect TPM (Eq. 42). Each has one factor for each
+        macro unit, with the probability of its next state given the states of all the
+        macro units.
 
     Raises
     ------
     ValueError
-        If the substrate is not binary, the units are not pairwise
-        disjoint (Eq. 19), or ``micro_history`` has fewer than
-        ``max(tau_J)`` entries.
+        If the substrate is not binary, the units cannot form a system in it, or
+        ``micro_history`` is too short.
     pyphi.exceptions.TransitionUnreachableError
-        If consecutive states have zero transition probability.
+        If a state in ``micro_history`` cannot follow the one before it.
+    pyphi.exceptions.StateUnreachableError
+        If no earlier state could have led to the first one used of ``micro_history``.
     pyphi.exceptions.IntractableCauseInversionError
-        If a background contraction exceeds the intermediate-size cap
-        or a macro probability near the subnormal range requires
-        an integer replay that exceeds the posterior budget.
+        If averaging over the background needs too large an array. Also if a probability
+        is so small that floating-point arithmetic is not reliable, and computing it
+        with integers is too costly.
     pyphi.exceptions.IntractableMacroTransitionError
-        If a temporal transition near the subnormal range requires
-        an integer replay that exceeds the forward budget.
+        If there is such a small probability for a macro unit that takes several micro
+        updates, and computing it with integers is too costly.
 
     Notes
     -----
-    Units at different grains use separate trailing windows. A unit's
-    cause-side background weights are conditioned on the earliest state
-    in its own window.
+    For each macro unit, only the last states of ``micro_history`` are used, as many as
+    its micro grain. For the cause TPM, the background is averaged over its states one
+    update before the first of these.
     """
     units = tuple(units)
     _validate_units(substrate, units)

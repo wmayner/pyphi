@@ -1,5 +1,5 @@
 # pyright: strict
-"""Visualization rendering and temporary plot-directory lifecycle for MCP."""
+"""The ``plot`` tool of the server, and the temporary folder for its files."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ STALE_PLOT_SECONDS = 24 * 60 * 60
 
 
 def check_tpm_plot_size(substrate: Any) -> None:
-    """Raise unless the substrate's state-by-state TPM is small enough to draw."""
+    """Raise an error if the state-by-state TPM of a substrate is too large to draw."""
     sizes = tuple(int(k) for k in substrate.factored_tpm.alphabet_sizes)
     num_states = math.prod(sizes)
     if num_states > TPM_PLOT_MAX_STATES:
@@ -62,13 +62,11 @@ def check_tpm_plot_size(substrate: Any) -> None:
 
 
 def state_by_state(substrate: Any) -> Any:
-    """Return a substrate's 2-D state-by-state transition probability matrix.
+    """Return the state-by-state transition probability matrix of a substrate.
 
-    Valid for any per-unit alphabet: the (current, next) entry is the product
-    over units of each unit's next-state probability given the current joint
-    state, with states enumerated in little-endian mixed-radix order
-    (``pyphi.utils.all_states``). The matrix is built by
-    :func:`pyphi.visualize.connectivity.state_by_state`, which needs the
+    Each row is a current state and each column a next state, both in little-endian
+    order. An entry is the product, over the units, of the probability of the unit's next
+    state given the current state. Units can have any number of states. This needs the
     ``visualize`` extra.
 
     Raises
@@ -83,7 +81,7 @@ def state_by_state(substrate: Any) -> Any:
 
 
 def require_agg_pyplot() -> Any:
-    """Import Matplotlib with the headless Agg backend for static figures."""
+    """Import Matplotlib so that it draws to files and needs no display."""
     import matplotlib
 
     from pyphi.visualize._deps import require_matplotlib
@@ -93,17 +91,15 @@ def require_agg_pyplot() -> Any:
 
 
 def plot_repertoires(result: pyphi.Analysis, target: str) -> Any:
-    """Draw a full analysis's repertoire comparison under its own configuration.
+    """Plot the repertoires of a system with and without its minimum partition.
 
-    The partition in a result is the one found under the formalism that
-    computed it, so the repertoires are evaluated under that same
-    configuration, not the one in force when the plot is requested.
+    They are computed with the settings that were used for the analysis, because the
+    minimum partition was found with those, and not with the current settings.
 
     Raises
     ------
     ValueError
-        If the result was computed under a formalism with no forward
-        repertoires to compare (IIT 3.0).
+        If the analysis is for IIT 3.0, which has no such repertoires.
     """
     if result.formalism == "IIT_3_0":
         raise ValueError(
@@ -117,10 +113,9 @@ def plot_repertoires(result: pyphi.Analysis, target: str) -> Any:
 
 
 def process_is_running(pid: int) -> bool:
-    """Whether a process with this id exists.
+    """Return whether a process with this ID exists.
 
-    False on a platform where asking is not safe: only POSIX defines signal
-    0 as a probe that delivers nothing.
+    This is always False on systems other than POSIX, where there is no safe way to ask.
     """
     if os.name != "posix":
         return False
@@ -136,17 +131,17 @@ def process_is_running(pid: int) -> bool:
 
 
 def remove_stale_plot_directories(root: Path, now: float | None = None) -> list[Path]:
-    """Remove the plot folders that servers which no longer run left in ``root``.
+    """Remove the plot folders of servers that are no longer running.
 
-    A server removes its own folder when it exits, which a killed server
-    does not get to do. A folder is removed here when it is a real directory
-    with a plot-folder name, belongs to the current user, was last written
-    more than a day ago, and names a process that no longer runs.
+    A server removes its folder when it exits, but not if it is killed. A folder is
+    removed here if it has the name of a plot folder, belongs to the current user, was
+    last changed more than a day ago, and is that of a process that no longer exists.
+    Symbolic links are not followed.
 
     Returns
     -------
     list of Path
-        The folders removed.
+        The folders that were removed.
     """
     now = time.time() if now is None else now
     name = re.compile(rf"{re.escape(PLOT_DIRECTORY_PREFIX)}([0-9]+)-.+")
@@ -172,8 +167,11 @@ def remove_stale_plot_directories(root: Path, now: float | None = None) -> list[
 
 
 def remove_plot_directory(path: Path, owner: int) -> None:
-    """Remove a plot folder at exit, in the process that created it only: a
-    worker process forked from the server must not remove the server's."""
+    """Remove a plot folder, if this is the process that created it.
+
+    Worker processes that were forked from the server also run this when they exit, and
+    must not remove the server's folder.
+    """
     if os.getpid() == owner:
         shutil.rmtree(path, ignore_errors=True)
 
@@ -185,12 +183,12 @@ def plot_directory(
     register_exit: Callable[..., Any] = atexit.register,
     on_exit: Callable[[Path, int], None] = remove_plot_directory,
 ) -> Path:
-    """Return this server process's folder for plot files.
+    """Return the folder in which this server process saves its plots.
 
-    The folder is created on first use, under the system's temporary
-    directory and readable by the current user only, and removed when the
-    process exits. Creating it also removes the folders that servers which
-    no longer run left behind (see :func:`remove_stale_plot_directories`).
+    It is created when it is first needed, in the system's temporary directory, and only
+    the current user can read it. It is removed when the process exits. Creating it also
+    removes the folders of servers that are no longer running (see
+    :func:`remove_stale_plot_directories`).
     """
     pid = os.getpid()
     path = directories.get(pid)
@@ -210,11 +208,11 @@ def render_figure(
     out_dir: Path,
     plt: Any = None,
 ) -> Any:
-    """Write a plotly or matplotlib figure to disk and return it for the client.
+    """Save a figure to a file and return the reply of the ``plot`` tool.
 
-    Interactive (plotly) figures are returned as an HTML path only, with no
-    inline image. Static (matplotlib) figures are returned as an inline PNG,
-    closing the Matplotlib figure even if saving fails.
+    A Plotly figure is saved as an interactive HTML page, and the reply is its path. A
+    Matplotlib figure is saved as a PNG image and closed, and the reply has its path and
+    the image itself.
     """
     from mcp.server.fastmcp import Image
 
@@ -261,7 +259,7 @@ def render_plot(
     get_plot_dir: Callable[[], Path],
     require_pyplot: Callable[[], Any] = require_agg_pyplot,
 ) -> Any:
-    """Validate arguments, build a PyPhi figure, and write it for MCP."""
+    """Check the arguments of the ``plot`` tool, draw the figure and return the reply."""
     from pyphi.exceptions import MissingOptionalDependenciesError
 
     if kind != "ces" and (view != "lattice" or max_relations is not None):

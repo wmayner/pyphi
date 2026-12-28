@@ -1,6 +1,6 @@
 # pyright: strict
 # labels.py
-"""Helper class representing labels of substrate nodes."""
+"""Labels of units, and how they are written."""
 
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -18,24 +18,31 @@ _SUBSCRIPT_DIGITS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"
 
 
 def subscript(n: int) -> str:
-    """Render a non-negative integer as Unicode subscript digits."""
+    """Return a non-negative integer in subscript digits, such as ``₁₂`` for 12."""
     return str(n).translate(_SUBSCRIPT_DIGITS)
 
 
 def label_with_state(label: str | int, state: int) -> str:
-    """Render one node label together with its state.
+    """Return the label of a unit in a form that shows its state.
 
-    State ``0`` lowercases the label and state ``1`` uppercases it (the
-    binary on/off convention). Any state ``≥ 2`` uppercases the label and
-    appends the state value as a Unicode subscript, so the representation
-    stays unambiguous for k-ary units: ``a`` (0), ``A`` (1), ``A₂`` (2),
-    ``A₃`` (3).
+    Parameters
+    ----------
+    label : str or int
+        The label.
+    state : int
+        The state of the unit.
 
-    Notes
-    -----
-    Binary substrates render exactly as the plain upper/lower casing does;
-    the subscript appears only where casing alone cannot distinguish the
-    state.
+    Returns
+    -------
+    str
+        The label in lower case for state 0 and in upper case for state 1. For
+        higher states, the label in upper case followed by the state as a
+        subscript.
+
+    Examples
+    --------
+    >>> [label_with_state("A", state) for state in (0, 1, 2)]
+    ['a', 'A', 'A₂']
     """
     text = str(label)
     if state == 0:
@@ -46,32 +53,56 @@ def label_with_state(label: str | int, state: int) -> str:
 
 
 def _is_sequence(x: object) -> bool:
-    """Whether ``x`` is a sequence of values rather than one index or label."""
+    """Return whether ``x`` is a sequence of values, not one index or label."""
     return isinstance(x, Iterable) and not isinstance(x, str)
 
 
 def default_label(index: int) -> str:
-    """Default label for a unit."""
+    """Return the label that a unit has if none is given, such as ``"u0"``."""
     return f"u{index}"
 
 
 def default_labels(indices: Sequence[int]) -> tuple[str, ...]:
-    """Default labels for several units."""
+    """Return the labels that units have if none are given, such as ``"u0"``."""
     return tuple(default_label(i) for i in indices)
 
 
 class UnitLabels(Sequence[str]):
-    """Text labels for nodes in a substrate.
+    """The labels of the units of a substrate.
 
-    Labels can either be instantiated as a tuple of strings:
+    ``substrate.unit_labels`` is one. It converts between labels and indices, and
+    writes sets of units as text. Iterating over it gives the labels.
 
-        >>> UnitLabels(('A', 'IN'), (0, 1))
-        UnitLabels(('A', 'IN'))
+    Parameters
+    ----------
+    labels : str or Sequence[str] or None
+        One label for each unit, all different. A string gives one single-letter
+        label for each character. ``None`` gives ``u0``, ``u1`` and so on.
+    unit_indices : Sequence[int]
+        The indices of the units, in the same order.
 
-    Or, if all labels are a single character, as a string:
+    Attributes
+    ----------
+    labels : tuple[str, ...]
+        The labels.
+    unit_indices : tuple[int, ...]
+        The indices.
 
-        >>> UnitLabels('AB', (0, 1))
-        UnitLabels(('A', 'B'))
+    Raises
+    ------
+    ValueError
+        If a label is not a string, if labels or indices repeat, or if their
+        numbers differ.
+
+    Examples
+    --------
+    >>> labels = UnitLabels(("A", "IN"), (0, 1))
+    >>> labels
+    UnitLabels(('A', 'IN'))
+    >>> labels.labels2indices(["IN"])
+    (1,)
+    >>> UnitLabels("AB", (0, 1))
+    UnitLabels(('A', 'B'))
     """
 
     def __init__(
@@ -123,13 +154,43 @@ class UnitLabels(Sequence[str]):
         return self._hash
 
     def index2label(self, index: int) -> str:
+        """Return the label of the unit with this index.
+
+        Raises
+        ------
+        KeyError
+            If no unit has the index.
+        """
         return self._i2l[index]
 
     def label2index(self, label: str) -> int:
+        """Return the index of the unit with this label.
+
+        Raises
+        ------
+        KeyError
+            If no unit has the label.
+        """
         return self._l2i[label]
 
     def labels2indices(self, labels: Sequence[str]) -> tuple[int, ...]:
-        """Convert a tuple of unit labels to unit indices."""
+        """Return the indices of the units with these labels, in the same order.
+
+        Parameters
+        ----------
+        labels : Sequence[str]
+            The labels.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The indices.
+
+        Raises
+        ------
+        ValueError
+            If no unit has one of the labels.
+        """
         unknown = [label for label in labels if label not in self._l2i]
         if unknown:
             raise ValueError(
@@ -138,30 +199,55 @@ class UnitLabels(Sequence[str]):
         return tuple(self._l2i[label] for label in labels)
 
     def indices2labels(self, indices: Sequence[int]) -> tuple[str, ...]:
-        """Convert a tuple of node indices to node labels."""
+        """Return the labels of the units with these indices, in the same order.
+
+        Parameters
+        ----------
+        indices : Sequence[int]
+            The indices.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The labels.
+
+        Raises
+        ------
+        KeyError
+            If no unit has one of the indices.
+        """
         return tuple(self._i2l[index] for index in indices)
 
     def coerce_to_indices(
         self,
         nodes: Iterable[int | str | np.integer] | None,
     ) -> tuple[int, ...]:
-        """Return the sorted node indices for ``nodes``, which may be given
-        either as integer indices or as node labels.
+        """Return the indices of units given by index or by label, in ascending order.
+
+        Parameters
+        ----------
+        nodes : Iterable[int or str] or None
+            The units, each given by its index or its label. ``None`` stands for
+            all the units.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Their indices, sorted.
 
         Raises
         ------
         TypeError
-            If ``nodes`` is not iterable, or is a string (a label must be
-            given inside a tuple, such as ``("A",)``).
+            If ``nodes`` is a single index or a string. Write one unit as
+            ``("A",)`` or ``(0,)``.
         ValueError
-            If ``nodes`` contains booleans,
-            non-integer numbers, or nested sequences, names an unknown label
-            or an out-of-range index, or names a unit more than once.
+            If an index or label is unknown, if a unit is given twice, or if an
+            element is neither an integer nor a string.
         """
         return tuple(sorted(self._ordered_indices(nodes)))
 
     def _ordered_indices(self, nodes: Iterable[object] | None) -> tuple[int, ...]:
-        """Resolve a sequence of units while preserving its order."""
+        """Return the indices of units given by index or label, in the order given."""
         if nodes is None:
             return self.unit_indices
         if not isinstance(nodes, Iterable) or isinstance(nodes, str):  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -204,8 +290,23 @@ class UnitLabels(Sequence[str]):
         self,
         nodes: Iterable[int | str | np.integer] | None,
     ) -> tuple[str, ...]:
-        """Return the node labels for ``nodes``, which may be given either as
-        labels or as integer indices.
+        """Return the labels of units given by index or by label, in the same order.
+
+        Parameters
+        ----------
+        nodes : Iterable[int or str] or None
+            The units, each given by its index or its label. ``None`` stands for
+            all the units.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Their labels.
+
+        Raises
+        ------
+        TypeError, ValueError
+            As for :meth:`coerce_to_indices`.
         """
         return self.indices2labels(self._ordered_indices(nodes))
 
@@ -215,7 +316,38 @@ class UnitLabels(Sequence[str]):
         state: Sequence[int],
         sep: str | None = None,
     ) -> str:
-        """Return a single string labeling the nodes."""
+        """Return the labels of several units as one string that shows their state.
+
+        A label is in lower case if the unit's state is 0 (OFF) and in upper case
+        if it is 1 (ON). For higher states it is in upper case, with the state as
+        a subscript.
+
+        Parameters
+        ----------
+        nodes : Iterable[int or str] or None
+            The units, each given by its index or its label. ``None`` stands for
+            all the units.
+        state : Sequence[int]
+            The state of each of those units, in the same order.
+        sep : str, optional
+            The text to put between labels. By default,
+            ``config.infrastructure.label_separator``, which is empty by default.
+
+        Returns
+        -------
+        str
+            The labels.
+
+        Raises
+        ------
+        ValueError
+            If ``nodes`` and ``state`` differ in length, or a unit is unknown.
+
+        Examples
+        --------
+        >>> UnitLabels("ABC", (0, 1, 2)).label_string((0, 1), (1, 0))
+        'Ab'
+        """
         separator = fallback(
             sep,
             config.infrastructure.label_separator,
@@ -230,7 +362,20 @@ class UnitLabels(Sequence[str]):
         labels: Sequence[str | int],
         states: Sequence[int],
     ) -> list[str]:
-        """Return a list of labels with case set by the corresponding state."""
+        """Return labels in the form that shows each unit's state.
+
+        Parameters
+        ----------
+        labels : Sequence[str or int]
+            The labels.
+        states : Sequence[int]
+            The state of each unit, in the same order.
+
+        Returns
+        -------
+        list[str]
+            Each label as :func:`label_with_state` writes it.
+        """
         return [
             label_with_state(label, state)
             for label, state in zip(labels, states, strict=True)

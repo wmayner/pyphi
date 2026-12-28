@@ -1,22 +1,9 @@
-"""Content-addressed cache with refcounted eviction and a byte-weighted bound.
+"""A cache for results that belong to a system or a substrate.
 
-Entries are keyed on ``(fingerprint, args)``, where ``fingerprint`` is a
-label-free content digest of a source object (a ``System`` or ``Substrate``).
-Distinct objects that share a fingerprint share entries. An entry set is
-evicted when the last live source object carrying its fingerprint is
-garbage-collected, so prompt release is preserved while equivalent objects
-reuse results.
-
-A second eviction path bounds occupancy while a source object stays alive: the
-entries are held in a :class:`~pyphi.cache.cache_utils.ByteBoundedStore`, which
-holds its byte weight steady once resident memory reaches the cache ceiling and
-admits new entries by evicting least recently used ones. Occupancy is measured
-in bytes rather than entries because cached repertoires vary in size by orders
-of magnitude across purview orders.
-
-Lookup, eviction, invalidation and byte accounting share the governor lock.
-Misses compute outside the lock. Invalidation prevents a pending computation
-from repopulating the cache with an entry from an earlier generation.
+Results are stored under a checksum of the system or substrate, its
+*fingerprint*, which does not depend on the labels of the units. Equal systems
+therefore share their results. These are removed when none of the systems exists
+any more, or earlier if memory is short.
 """
 
 from __future__ import annotations
@@ -32,6 +19,21 @@ from pyphi.cache.registry import register as _register_policy
 
 
 class ContentCache:
+    """A cache for results that belong to a system or a substrate.
+
+    Parameters
+    ----------
+    name : str
+        The name under which :func:`pyphi.cache.info` lists the cache.
+
+    Attributes
+    ----------
+    hits : int
+        How often a result was found in the cache.
+    misses : int
+        How often it was not.
+    """
+
     def __init__(self, name: str) -> None:
         self.name = name
         self.hits = 0
@@ -63,7 +65,7 @@ class ContentCache:
         )
 
     def _on_lru_evict(self, key: Any) -> None:
-        """Drop an LRU-evicted key from the per-fingerprint index (lock held)."""
+        """Forget the fingerprint of a removed entry. The lock must be held."""
         if key:
             bucket = self._keys_by_fp.get(key[0])
             if bucket is not None:
@@ -73,20 +75,29 @@ class ContentCache:
 
     @property
     def size(self) -> int:
+        """The number of results in the cache."""
         return len(self._cache)
 
     @property
     def nbytes(self) -> int:
-        """Estimated bytes held by this cache's entries."""
+        """The estimated size of the results, in bytes."""
         return self._store.nbytes
 
     @property
     def evictions(self) -> int:
-        """Entries discarded to stay within the byte bound."""
+        """How many results were removed to make room for others."""
         return self._store.evictions
 
     def observe(self, source: Any, fingerprint: bytes) -> None:
-        """Register ``source`` as a live carrier of ``fingerprint``."""
+        """Keep the results for ``fingerprint`` for as long as ``source`` exists.
+
+        Parameters
+        ----------
+        source : object
+            The system or substrate. The cache does not keep it alive.
+        fingerprint : bytes
+            Its fingerprint.
+        """
         sid = id(source)
         # Fast lock-free check: caller holds a strong reference to ``source``,
         # so its id cannot be reclaimed by ``_on_death`` during this check.
@@ -120,15 +131,25 @@ class ContentCache:
         *,
         store: bool = True,
     ) -> Any:
-        """Return the cached value for ``(fingerprint, args)``, else compute it.
+        """Return a result from the cache, or compute it and add it.
 
-        On a miss, ``compute`` is called and its result returned. An exception
-        from ``compute`` propagates and no entry is added. The result is stored
-        when ``store`` is true, evicting least recently used entries to stay
-        within the cache's byte bound once resident memory has reached the
-        configured ceiling.
+        Parameters
+        ----------
+        fingerprint : bytes
+            The fingerprint of the system or substrate.
+        args : tuple
+            What distinguishes this result from others for the same system. It
+            must be hashable.
+        compute : callable
+            A function without arguments that computes the result. If it raises
+            an error, nothing is added.
+        store : bool, optional
+            Whether to add a computed result to the cache (default ``True``).
 
-        Hits are lock-free and mark the entry recently used for eviction.
+        Returns
+        -------
+        object
+            The result.
         """
         key = (fingerprint, args)
         value = self._store.lookup(key)
@@ -159,6 +180,7 @@ class ContentCache:
         return result
 
     def evict(self, fingerprint: bytes) -> None:
+        """Remove the results for ``fingerprint``."""
         with self._lock:
             self._evict_locked(fingerprint)
 
@@ -170,6 +192,7 @@ class ContentCache:
                 self._store.discard(key)
 
     def clear(self) -> None:
+        """Remove every result and reset the statistics."""
         with self._store.lock, self._lock:
             for handle in self._finalizers.values():
                 handle.detach()

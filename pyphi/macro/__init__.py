@@ -1,11 +1,31 @@
-"""Intrinsic-units macro framework (Marshall et al. 2026).
+"""Macro units, and the grain at which a system's φₛ is highest.
 
-Macro units are defined by sliding-window state mappings over their
-micro constituents; macro cause and effect TPMs are built by the
-four-step construction (Eqs. 26-40) and analyzed by the same pipeline
-as micro systems. The intrinsic-unit criteria
-(Eqs. 16-17) and the bounded grain search (Eq. 20) decide which units
-and which grain are intrinsic for a substrate in a state.
+Implements Marshall et al. (2026). The units of a substrate are its *micro
+units*. A *macro unit* is made of micro units, and its state, 0 or 1, is a
+function of their states over one or more updates. The *grain* of a unit is
+which micro units it is made of, and how many of their updates make up one of
+its own. A system of macro units can have a higher φₛ than the system of the
+micro units that they are made of. The units of a complex are the ones, at
+whatever grain, that make its φₛ highest. The paper calls them *intrinsic
+units*.
+
+To find the complexes of a substrate across grains, use
+``pyphi.analyze(substrate, state, grains=True)`` or :func:`complexes`. A
+:class:`SearchBounds` says which macro units to consider, and
+:func:`estimate_search` counts the candidate systems before you start.
+
+To analyze macro units of your own choice, create each one as a
+:class:`MacroUnit`, with a mapping from :func:`coarse_grain` or
+:func:`blackbox`, and combine them with :meth:`MacroSystem.from_micro`. The
+result can be analyzed like any other system. :func:`is_intrinsic_unit` checks
+whether a macro unit meets the requirements for a unit of a complex.
+
+Equation numbers in this package refer to the published article. Some of them
+differ from those in the 2024 preprint.
+
+Marshall W, Findlay G, Albantakis L, Tononi G (2026). Intrinsic units:
+identifying a system's causal grain. *Neuroscience of Consciousness* 2026(1):
+niag013.
 """
 
 from pyphi.macro.criteria import Reason

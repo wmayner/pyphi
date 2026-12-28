@@ -1,24 +1,17 @@
 # relabel.py
-"""Relabel result objects through a node-index bijection.
+"""Renumber the units in a result.
 
-Relabeling rewrites every node index in a result object through a
-bijective mapping, reordering position-aligned state tuples and
-transposing purview-shaped arrays to match the re-sorted index order.
-No φ value changes: relabeling is an isomorphism of the frame, not a
-recomputation.
+The functions here give each unit a new index everywhere in a result: in
+mechanisms, purviews, partitions, states and repertoires. No value of φ
+changes. This makes it possible to compare results whose units are numbered
+differently, such as those of a substrate and of the same substrate with its
+units in another order.
 
-Contract:
+:meth:`CauseEffectStructure.relabel()
+<pyphi.models.ces.CauseEffectStructure.relabel>` renumbers a whole structure.
 
-- Pass a complete structure or its resolved distinctions. Structure views
-  (folds, induced substructures) raise — relabel the parent and
-  re-derive the view. IIT 3.0 SIAs raise ``NotImplementedError``.
-- Tie back-references are dropped: each relabeled object records only
-  itself as its tie. Tie resolution is unaffected (the resolved member
-  is what gets relabeled).
-- ``unit_labels`` for the target coordinates may be passed; when
-  omitted, the structure's existing labels are reused, so the label of
-  index ``j`` after relabeling is whatever the original labeling assigns
-  to ``j``.
+Ties are not carried over: each renumbered specified state, cause, effect or
+partition is recorded as if nothing tied with it. The margins are kept.
 """
 
 from __future__ import annotations
@@ -45,8 +38,10 @@ from pyphi.relations import Relation
 
 
 def _argsorted_map(indices, mapping):
-    """Map an index tuple, returning it re-sorted ascending together with
-    the positional order that re-sorts any aligned tuple identically."""
+    """Return the new indices in ascending order, and the order that sorts them.
+
+    The order also puts a state tuple aligned with ``indices`` in the new order.
+    """
     mapped = [mapping[i] for i in indices]
     order = sorted(range(len(mapped)), key=lambda k: mapped[k])
     return tuple(mapped[k] for k in order), order
@@ -59,12 +54,12 @@ def _reorder(aligned, order):
 
 
 def _transpose(array, purview_order, mapping):
-    """Reorder the axes of a repertoire array to the re-sorted index order.
+    """Return a repertoire with its axes in the order of the new indices.
 
-    Compact arrays use one axis per purview or system unit, in ascending
-    index order. Substrate-shaped arrays retain a singleton axis for each
-    background unit. Scalars and ``None`` pass through. ``mapping`` covers
-    exactly the system's node indices.
+    The array has an axis for each unit of the purview, of the system, or of the
+    substrate, in ascending order of index. In the last case the axes of units
+    outside the system have length 1. Scalars and ``None`` are returned as they
+    are. ``mapping`` has exactly the units of the system.
     """
     if array is None:
         return None
@@ -92,6 +87,23 @@ def _transpose(array, purview_order, mapping):
 
 
 def relabel_state_specification(spec, mapping, unit_labels=None):
+    """Return a specified state with its units renumbered.
+
+    Parameters
+    ----------
+    spec : StateSpecification or None
+        The specified state.
+    mapping : Mapping[int, int]
+        The new index of each unit of the system, keyed by its current index.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the result has no
+        labels.
+
+    Returns
+    -------
+    StateSpecification or None
+        The renumbered specified state, or ``None`` if ``spec`` is ``None``.
+    """
     if spec is None:
         return None
     purview, order = _argsorted_map(spec.purview, mapping)
@@ -111,6 +123,24 @@ def relabel_state_specification(spec, mapping, unit_labels=None):
 
 
 def relabel_system_state(system_state, mapping, unit_labels=None):
+    """Return the specified states of a system with its units renumbered.
+
+    Parameters
+    ----------
+    system_state : SystemStateSpecification or None
+        The specified cause and effect states.
+    mapping : Mapping[int, int]
+        The new index of each unit of the system, keyed by its current index.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the result has no
+        labels.
+
+    Returns
+    -------
+    SystemStateSpecification or None
+        The renumbered specified states, or ``None`` if ``system_state`` is
+        ``None``.
+    """
     if system_state is None:
         return None
     return dataclasses.replace(
@@ -121,6 +151,24 @@ def relabel_system_state(system_state, mapping, unit_labels=None):
 
 
 def relabel_joint_partition(partition, mapping, unit_labels=None):
+    """Return a partition of a mechanism and purview with its units renumbered.
+
+    Parameters
+    ----------
+    partition : JointPartition or None
+        The partition.
+    mapping : Mapping[int, int]
+        The new index of each unit in it, keyed by its current index.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the result has no
+        labels.
+
+    Returns
+    -------
+    JointPartition or None
+        The renumbered partition, of the same class, or ``None`` if ``partition``
+        is ``None``.
+    """
     if partition is None:
         return None
     parts = tuple(
@@ -135,8 +183,10 @@ def relabel_joint_partition(partition, mapping, unit_labels=None):
 
 
 def _relabel_partition(partition, mapping, unit_labels=None):
-    """Relabel either partition kind: mechanism-level ``JointPartition``
-    (a sequence of ``Part`` blocks) or a system-level edge cut."""
+    """Return a partition with its units renumbered.
+
+    It can be a partition of a mechanism and purview or a partition of a system.
+    """
     from pyphi.models.partitions import JointPartition
 
     if partition is None:
@@ -147,6 +197,23 @@ def _relabel_partition(partition, mapping, unit_labels=None):
 
 
 def relabel_ria(ria, mapping, unit_labels=None):
+    """Return an analysis of a mechanism and purview with its units renumbered.
+
+    Parameters
+    ----------
+    ria : RepertoireIrreducibilityAnalysis
+        The analysis.
+    mapping : Mapping[int, int]
+        The new index of each unit of the system, keyed by its current index.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the result has no
+        labels.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        The renumbered analysis, with the same φ.
+    """
     mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
     purview, purview_order = _argsorted_map(ria.purview, mapping)
     return RepertoireIrreducibilityAnalysis(
@@ -176,12 +243,46 @@ def relabel_ria(ria, mapping, unit_labels=None):
 
 
 def relabel_mice(mice, mapping, unit_labels=None):
+    """Return a maximally irreducible cause or effect with its units renumbered.
+
+    Parameters
+    ----------
+    mice : MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+        The cause or effect.
+    mapping : Mapping[int, int]
+        The new index of each unit of the system, keyed by its current index.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the result has no
+        labels.
+
+    Returns
+    -------
+    MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+        The renumbered cause or effect, with the same φ.
+    """
     relabeled = type(mice)(relabel_ria(mice._ria, mapping, unit_labels))
     relabeled.purview_margin = mice.purview_margin
     return relabeled
 
 
 def relabel_distinction(distinction, mapping, unit_labels=None):
+    """Return a distinction with its units renumbered.
+
+    Parameters
+    ----------
+    distinction : Distinction
+        The distinction.
+    mapping : Mapping[int, int]
+        The new index of each unit of the system, keyed by its current index.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the result has no
+        labels.
+
+    Returns
+    -------
+    Distinction
+        The renumbered distinction, with the same φ_d.
+    """
     return Distinction(
         mechanism=tuple(sorted(mapping[i] for i in distinction.mechanism)),
         cause=relabel_mice(distinction.cause, mapping, unit_labels),
@@ -216,8 +317,10 @@ def _relabel_system_partition(partition, mapping, unit_labels=None):
 
 
 def _relabel_runner_up(runner_up, mapping, unit_labels=None):
-    """Return a runner-up record with its partition rewritten through
-    ``mapping``. Its φ values and gap are unchanged."""
+    """Return the partition that came second, with its units renumbered.
+
+    Its φ and gap are unchanged.
+    """
     if runner_up is None:
         return None
     return dataclasses.replace(
@@ -241,11 +344,13 @@ def _coerce_mapping(mapping):
 
 
 def _validate_mapping(mapping, indices):
-    """Validate that ``mapping`` is injective and covers ``indices``,
-    returning the mapping restricted to ``indices``.
+    """Return the mapping as a dictionary with only the units in ``indices``.
 
-    ``mapping`` may be a mapping from old to new index, or a sequence
-    permutation whose ``i``-th entry is the new index of old index ``i``.
+    Raises
+    ------
+    ValueError
+        If the mapping leaves out one of them, or gives two units the same new
+        index.
     """
     mapping = _coerce_mapping(mapping)
     if not set(mapping) >= set(indices):
@@ -258,10 +363,32 @@ def _validate_mapping(mapping, indices):
 
 
 def relabel_sia(sia, mapping, unit_labels=None):
-    """Relabel an IIT 4.0 SIA by mapping each old unit index to its new index.
+    """Return a system irreducibility analysis with its units renumbered.
 
-    Pass a mapping or a permutation whose entry at index i gives the new
-    index of unit i. Extra indices are allowed for a subsystem.
+    Parameters
+    ----------
+    sia : SystemIrreducibilityAnalysis
+        An analysis under IIT 4.0.
+    mapping : Mapping[int, int] or Sequence[int]
+        The new index of each unit, keyed by its current index, or a permutation
+        whose entry ``i`` is the new index of unit ``i``. Units outside the
+        system may be included, and are ignored.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis
+        The renumbered analysis, with the same φₛ.
+
+    Raises
+    ------
+    NotImplementedError
+        If ``sia`` is an analysis under IIT 3.0.
+    ValueError
+        If ``mapping`` leaves out a unit of the system, or gives two units the
+        same new index.
     """
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
@@ -396,7 +523,11 @@ def _relabel_composition(evidence, mapping):
 
 
 def _distinction_indices(distinctions, mapping):
-    """Use the recorded system frame, including units absent from the readings."""
+    """Return the indices of the system's units, or of those that are known.
+
+    Distinctions loaded from an older file may not record the system. The units
+    in the distinctions and in ``mapping`` are then used.
+    """
     if distinctions.resolution_state is not None:
         return tuple(i for i, _, _ in distinctions.resolution_state)
     # Older files can lack a frame. Retain any additional axes supplied
@@ -424,11 +555,34 @@ def relabel_ces(
 def relabel_ces(
     ces: CauseEffectStructure | ResolvedDistinctions, mapping, unit_labels=None
 ) -> CauseEffectStructure | ResolvedDistinctions:
-    """Relabel a complete Φ-structure or its resolved distinctions.
+    """Return a cause-effect structure, or its distinctions, with units renumbered.
 
-    Pass an injective mapping covering the system, or a permutation whose
-    entry at index i gives the new index of unit i. The result has the
-    same kind as the input. See the module docstring for ties and labels.
+    Parameters
+    ----------
+    ces : CauseEffectStructure or ResolvedDistinctions
+        A complete structure, or the distinctions of one, under IIT 4.0.
+    mapping : Mapping[int, int] or Sequence[int]
+        The new index of each unit, keyed by its current index, or a permutation
+        whose entry ``i`` is the new index of unit ``i``. Units outside the
+        system may be included, and are ignored.
+    unit_labels : UnitLabels, optional
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index. They are needed if
+        some new index has no label at present.
+
+    Returns
+    -------
+    CauseEffectStructure or ResolvedDistinctions
+        The renumbered object, of the same type, with the same values of φ.
+
+    Raises
+    ------
+    NotImplementedError
+        If ``ces`` is a structure under IIT 3.0.
+    ValueError
+        If ``mapping`` leaves out a unit of the system or gives two units the
+        same new index, or if ``ces`` is a part of a structure, such as a Φ-fold.
+        Renumber the whole structure first, and then take the part again.
     """
     from pyphi.condensation import _sia_unit_indices
 

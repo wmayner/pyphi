@@ -1,18 +1,18 @@
-"""Analytic workload counting for single-system analyses.
+"""Estimate the work of an analysis before running it.
 
-Counts the work a :func:`pyphi.analyze` call would perform — system
-partitions swept by the system irreducibility analysis, candidate
-mechanisms, connectivity-pruned purview evaluations, and mechanism
-partitions per (mechanism, purview) pair — without computing any φ.
-Built-in partition counts use exact combinatorial formulas. The connectivity
-walk is budgeted and reports lower bounds when capped.
+:func:`estimate_analysis` counts what :func:`pyphi.analyze` would have to
+evaluate for one system: its partitions, its mechanisms and their purviews, and
+the partitions of each mechanism. It computes no φ and usually takes a few
+seconds at most. The work grows faster than exponentially with the number of
+units, so make an estimate before analyzing more than a handful of them. See
+:doc:`/howto/estimate-cost`.
 
-Counts are turned into work units by weighting each axis by its measured
-relative cost, so a unit is the same amount of work whatever mix of
-purview evaluations and partition sweeps produces it. One further
-constant, :data:`SECONDS_PER_UNIT`, converts units to CPU seconds on
-reference hardware; :func:`units_for_runtime` inverts it, which is how a
-per-shard runtime target becomes a ``units_per_job`` budget.
+To add up different kinds of work, the counts are converted to *work units*.
+One work unit is about the work of evaluating one partition of a mechanism.
+:func:`runtime_seconds` converts work units to CPU seconds and
+:func:`units_for_runtime` converts back, both approximately. The remaining
+functions help to divide a large analysis into the tasks of a
+:mod:`pyphi.campaign`.
 """
 
 from __future__ import annotations
@@ -61,37 +61,27 @@ __all__ = [
 _PARTITION_COUNT_CAP = 6
 
 PURVIEW_EVALUATION_UNITS = 100
-"""Work units one purview evaluation costs, taking one partition as the unit.
+"""Work units for evaluating a mechanism over one purview in one direction.
 
-Each mechanism, direction and purview requires an unpartitioned repertoire
-and a search over specified states. On the reference workloads this setup
-costs about as much CPU time as evaluating 100 partitions. The resulting
-runtime per unit differs by a factor of about 1.4 between whole-mechanism
-and purview-range shards.
+This covers the repertoire and the search for the specified state, which take
+about as long as evaluating 100 partitions. The partitions of the mechanism are
+counted separately.
 """
 
 SECONDS_PER_UNIT = 4.4e-5
-"""CPU seconds one work unit costs on reference hardware.
+"""CPU seconds per work unit on the reference processor.
 
-The `reference measurements <https://github.com/wmayner/pyphi/blob/3736b83c6b506216711729bc6fc396ad665ac324/experiments/units_runtime_model/results/pair_cost_n14_r2_o3_m6_s3_seed1.json>`_
-use CPython 3.13.13 on ARM64. Eleven shards on 16- and 21-unit Ising
-substrates span both payload kinds, 0.2 to 20 million units, one to 66
-mechanisms and a range of cache ceilings. Cost per unit ranges from 41 to
-51 µs. Early stopping can reduce the actual partition count.
-
-Hardware differs, so treat this as the reference for
-:func:`units_for_runtime` and re-derive it from a campaign's own recorded
-metrics (``CampaignTaskOutput.metrics``) when planning against a hard
-runtime deadline.
+The value describes large tasks of campaigns. Other processors differ, and a
+system of a few units can take much less time per work unit. To measure the
+value on another machine, run some tasks of a campaign there and call
+:meth:`Campaign.calibrate <pyphi.campaign.Campaign.calibrate>`.
 """
 
 SYSTEM_PARTITION_UNITS = 17
-"""Approximate mechanism work units per evaluated system partition.
+"""Work units for evaluating one system partition, if they are evaluated singly.
 
-Applies to enumerated / strided system-partition sweeps (systems up to
-``MAX_TABULATED_UNITS``, non-DP schemes, or IIT 3.0). The fig7 system sweep
-took 5.07 s for 1,061 partitions on tononi-1 (Intel Xeon Gold 6138); at
-286 µs per evaluated mechanism partition on that host, the ratio is about 17.
+The searches that IIT 4.0 uses by default need much less work for each
+partition. See ``system_solver`` in :class:`AnalysisEstimate`.
 """
 
 _TABULATED_SIA_BASE_UNITS = 200
@@ -104,43 +94,46 @@ _DP_SIA_BASE_UNITS = 4500
 """Setup baseline for the exact Dinkelbach-DP system MIP solver (``n >= 9``)."""
 
 _DP_SIA_UNITS_DIVISOR = 30
-"""Scale factor turning ``3**n`` into mechanism work units for the exact
-Dinkelbach-DP system MIP solver (calibrated against 9-16 unit Ising rings and
-dense substrates: predicts ~0.23 s at 9u, ~7.2 s at 14u, ~63 s at 16u at
-:data:`SECONDS_PER_UNIT`)."""
+"""Number by which ``3**n`` is divided to give the work units of the exact
+Dinkelbach-DP system MIP solver, besides :data:`_DP_SIA_BASE_UNITS`. Fitted to
+systems of 9 to 16 units.
+"""
 
 _UPPER_BOUND_SIA_UNITS_PER_N2 = 4
-"""Approximate mechanism work units per ``n²`` for IIT 4.0 ``UPPER_BOUND``
-sensitivity-guided local search (~0.06 s at 18u, ~1.8 s at 100u, ~7 s at 200u)."""
+"""Approximate work units per ``n²`` for the IIT 4.0 ``UPPER_BOUND`` local search
+over system partitions.
+"""
 
 _SPECIFIED_STATE_UNITS_DIVISOR = 128
 """Candidate states scored per work unit in vectorized specified-state search."""
 
 _TABULATED_PAIR_EXACT_CUTOFF = 250
-"""Small tabulated pairs (up to 3-unit mechanisms/purviews) keep 1 unit/cut."""
+"""Number of tabulated mechanism partitions that count as one work unit each."""
 
 _TABULATED_PAIR_DIVISOR = 40
-"""Vectorized mechanism partitions per work unit above the small-pair cutoff."""
+"""Tabulated mechanism partitions per work unit above that number."""
 
 _IIT3_PER_CUT_STATE_SQUARED_FACTOR = 20
 """Fallback per-cut work multiplier when estimating IIT 3.0 SIA without a CES walk."""
 
 REPERTOIRE_FACTOR = 4
-"""Repertoires concurrently alive during a mechanism-partition sweep."""
+"""Number of repertoires held in memory while the partitions of a mechanism are
+evaluated.
+"""
 
 BASE_MEMORY_BYTES = 1 << 30
-"""Per-task overhead: interpreter, imports, substrate TPM, task payload."""
+"""Memory allowed for each campaign task apart from repertoires, in bytes.
+
+This is for Python, the imported packages, the substrate and the inputs of the
+task.
+"""
 
 CACHE_HEADROOM_BYTES = 1 << 30
-"""Memory a shard's request grants its repertoire caches.
+"""Memory allowed for the repertoires that a campaign task caches, in bytes.
 
-A shard evaluates every mechanism it carries against one long-lived
-``System``, whose cached repertoires are released only when that ``System``
-is collected, so cache occupancy grows with the number of mechanisms packed
-into a shard rather than with the size of any one repertoire. Granting the
-allowance in the request and enforcing it during execution (see
-:func:`shard_cache_budget_bytes`) bounds that growth whatever the shard
-packs.
+A task keeps the repertoires of all its mechanisms, so its caches grow with the
+number of mechanisms. :func:`shard_cache_budget_bytes` gives the size at which
+they stop growing.
 """
 
 _CACHE_RESERVE_BYTES = 256 * 1024**2
@@ -150,12 +143,17 @@ _MEMORY_STEP_BYTES = 512 * 1024**2
 
 @dataclass(frozen=True)
 class MechanismWorkload:
-    """One mechanism's scoped workload and peak-memory driver.
+    """The work and memory needed to evaluate one mechanism.
 
-    ``units`` counts purview evaluations plus mechanism-partition sweeps;
-    ``max_repertoire_cells`` is the state-space size of the largest scoped
-    purview (the product of its units' state counts), which sets the
-    mechanism's peak repertoire memory.
+    Returned by :func:`mechanism_workloads`.
+
+    Attributes
+    ----------
+    units : int
+        Work units for all the purviews of the mechanism, in both directions.
+    max_repertoire_cells : int
+        The number of states of the largest purview, which is the size of the
+        largest repertoire. :func:`shard_memory_bytes` converts it to bytes.
     """
 
     units: int
@@ -163,14 +161,19 @@ class MechanismWorkload:
 
 
 def shard_memory_bytes(max_repertoire_cells: int) -> int:
-    """Estimated peak memory of a shard from its largest repertoire.
+    """Estimate the memory that one campaign task needs.
 
-    ``REPERTOIRE_FACTOR × 8 bytes × max_repertoire_cells +
-    BASE_MEMORY_BYTES + CACHE_HEADROOM_BYTES``. The factor and base are
-    calibration constants; the headroom is the cache allowance that
-    :func:`shard_cache_budget_bytes` enforces during execution. Requests
-    derived from this estimate are rounded with
-    :func:`round_memory_bytes`.
+    Parameters
+    ----------
+    max_repertoire_cells : int
+        The number of states in the largest repertoire of the task, as given by
+        :class:`MechanismWorkload`.
+
+    Returns
+    -------
+    int
+        The memory in bytes. This is the size of four such repertoires, plus 1 GiB
+        for cached repertoires and 1 GiB for everything else.
     """
     return (
         REPERTOIRE_FACTOR * 8 * max_repertoire_cells
@@ -180,26 +183,63 @@ def shard_memory_bytes(max_repertoire_cells: int) -> int:
 
 
 def shard_cache_budget_bytes(memory_bytes: int) -> int:
-    """Cache ceiling for a shard whose memory request is ``memory_bytes``.
+    """Return the size at which the caches of one campaign task stop growing.
 
-    The request less a reserve for the allocations in flight when the
-    ceiling is reached, since the caches stop storing at the ceiling but
-    the computation continues to allocate above it.
+    It is 256 MiB less than the memory of the task, because the task continues to
+    allocate memory for its computations after the caches are full.
+
+    Parameters
+    ----------
+    memory_bytes : int
+        The memory requested for the task, in bytes.
+
+    Returns
+    -------
+    int
+        The size in bytes, at least 0.
     """
     return max(0, memory_bytes - _CACHE_RESERVE_BYTES)
 
 
 def round_memory_bytes(n: int) -> int:
-    """Round a byte count up to the next 512 MB request boundary."""
+    """Round a number of bytes up to a multiple of 512 MiB.
+
+    Parameters
+    ----------
+    n : int
+        The number of bytes.
+
+    Returns
+    -------
+    int
+        The rounded number, at least 512 MiB.
+    """
     return max(1, math.ceil(n / _MEMORY_STEP_BYTES)) * _MEMORY_STEP_BYTES
 
 
 def system_partition_stride_units(total: int, stride: tuple[int, int] = (0, 1)) -> int:
-    """Estimated work units for one strided slice of a system partition sweep.
+    """Estimate the work of evaluating system partitions singly.
 
-    ``stride=(offset, step)`` selects the partition indices
-    ``offset, offset + step, ...`` below ``total``. Each selected partition
-    costs :data:`SYSTEM_PARTITION_UNITS` mechanism work units.
+    The partitions can be divided among several tasks by giving each task every
+    ``step``-th partition, from a different ``offset``.
+
+    Parameters
+    ----------
+    total : int
+        The number of system partitions.
+    stride : tuple of int, optional
+        ``(offset, step)`` for the partitions ``offset``, ``offset + step`` and so
+        on. By default, all of them.
+
+    Returns
+    -------
+    int
+        Work units: :data:`SYSTEM_PARTITION_UNITS` for each partition.
+
+    Raises
+    ------
+    ValueError
+        If ``total`` is negative, or ``offset`` is not between 0 and ``step - 1``.
     """
     offset, step = stride
     if total < 0 or not 0 <= offset < step:
@@ -209,7 +249,17 @@ def system_partition_stride_units(total: int, stride: tuple[int, int] = (0, 1)) 
 
 
 def runtime_seconds(units: float) -> float:
-    """Estimated CPU seconds to compute ``units`` work units.
+    """Convert work units to CPU seconds on the reference processor.
+
+    Parameters
+    ----------
+    units : float
+        The number of work units, such as :attr:`AnalysisEstimate.total_units`.
+
+    Returns
+    -------
+    float
+        The approximate time on one core. See :data:`SECONDS_PER_UNIT`.
 
     Examples
     --------
@@ -220,25 +270,36 @@ def runtime_seconds(units: float) -> float:
 
 
 def units_for_runtime(seconds: float) -> float:
-    """The ``units_per_job`` budget targeting ``seconds`` of CPU per shard.
+    """Convert CPU seconds on the reference processor to work units.
 
-    Pass the result to :func:`pyphi.campaign.prepare_ces` to plan shards
-    against a runtime deadline rather than an abstract work count. The
-    estimate depends on the hardware, early stopping, and cache hit rate.
+    Use the result as ``units_per_job`` in :func:`pyphi.campaign.prepare_ces` to
+    get tasks of about this length. When some tasks have run, the method of the
+    same name on the result of :meth:`Campaign.calibrate
+    <pyphi.campaign.Campaign.calibrate>` converts for the machine that ran them.
+
+    Parameters
+    ----------
+    seconds : float
+        The running time on one core.
+
+    Returns
+    -------
+    float
+        The approximate number of work units.
 
     Examples
     --------
-    >>> round(units_for_runtime(3600))  # a one-hour shard
+    >>> round(units_for_runtime(3600))
     81818182
     """
     return seconds / SECONDS_PER_UNIT
 
 
 class _LimitReached(Exception):
-    """The counting walk exceeded its work budget.
+    """Counting needed more steps than the limit.
 
-    ``lower_bound`` is a known lower bound on the count being taken when the
-    budget ran out, or ``None``.
+    ``lower_bound`` is a known lower bound on the count being taken at that point,
+    or ``None``.
     """
 
     def __init__(self, lower_bound: int | None = None) -> None:
@@ -258,7 +319,7 @@ class _Counter:
 
 
 def _enumerated_count(partitions: Any, counter: _Counter) -> int:
-    """Budgeted fallback for an extension's partition generator."""
+    """Count the partitions of a custom scheme by generating them, within the limit."""
     count = 0
     for _ in partitions:
         count += 1
@@ -287,11 +348,10 @@ def _system_scheme_is_closed_form() -> bool:
 
 
 def _partition_counts(ms) -> dict[int, int]:
-    """System partition counts for the sizes covered by the macro estimator.
+    """The number of system partitions for each size in ``ms``.
 
-    Built-in schemes use exact closed-form formulas at every size; custom
-    extension schemes that enumerate partitions remain capped at
-    :data:`_PARTITION_COUNT_CAP`.
+    Built-in schemes have formulas, so every size is included. A custom scheme has
+    to be enumerated, so sizes above :data:`_PARTITION_COUNT_CAP` are left out.
     """
     closed_form = _system_scheme_is_closed_form()
     return {
@@ -365,14 +425,27 @@ def pair_work_units(
     raw_sweeps: int | None = None,
     fast_kernel_enabled: bool | None = None,
 ) -> int:
-    """Solver-aware work units for one ``(mechanism, direction, purview)`` triple.
+    """Estimate the work of evaluating a mechanism over one purview in one direction.
 
-    Combines per-purview setup (:data:`PURVIEW_EVALUATION_UNITS`) with the
-    partition search cost of the solver that actually executes for this pair:
-    vectorized tabulated sweep, exact few-targets subset search, exact
-    separable ratio search, ``UPPER_BOUND`` local search, or scalar
-    enumeration. Shared by :func:`estimate_analysis`,
-    :func:`mechanism_workloads`, and :mod:`pyphi.campaign.shards`.
+    The number depends on the method that the active configuration uses to find the
+    minimum partition at these sizes.
+
+    Parameters
+    ----------
+    mechanism_size, purview_size : int
+        The number of units in the mechanism and in the purview.
+    direction : Direction, optional
+        The direction. The work can differ between causes and effects. By default,
+        the larger of the two is returned.
+    raw_sweeps : int, optional
+        The number of mechanism partitions, if already counted.
+    fast_kernel_enabled : bool, optional
+        Whether the configuration allows the vectorized methods, if already known.
+
+    Returns
+    -------
+    int
+        Work units, including :data:`PURVIEW_EVALUATION_UNITS`.
     """
     from pyphi.direction import Direction
     from pyphi.formalism.iit4._mechanism_mip import config_mechanism_solver
@@ -426,7 +499,18 @@ def pair_work_units(
 
 
 def format_count(value: int) -> str:
-    """Format a workload count, displaying huge values as a power of ten."""
+    """Format a count for display, as a power of ten from 10¹⁵ upward.
+
+    Parameters
+    ----------
+    value : int
+        The count.
+
+    Returns
+    -------
+    str
+        The text, such as ``"1,061"`` or ``"~10^22"``.
+    """
     if value < 10**15:
         return f"{value:,}"
     return f"~10^{math.floor(math.log10(value))}"
@@ -434,90 +518,83 @@ def format_count(value: int) -> str:
 
 @dataclass(frozen=True)
 class AnalysisEstimate(Displayable, ToPandasMixin):
-    """The workload of a single-system analysis, before running it.
+    """The amount of work in an analysis, returned by :func:`estimate_analysis`.
 
-    Work axes reflect the active partition schemes and connectivity. ``None``
-    marks an axis outside the estimate's scope: excluded by ``compute``, not applicable
-    under the active configuration, or not reached before the work budget
-    (``capped=True``).
+    Every count is for one system. A count is ``None`` if the analysis has no such
+    step, or if counting stopped before reaching it.
 
     Attributes
     ----------
     n_units : int
-        Number of units in the candidate system.
+        The number of units in the system.
     state_space_size : int
-        Product of the candidate units' alphabet sizes — the scale of one
-        repertoire evaluation. Reported as a weight, never multiplied into
-        the counts.
+        The number of states of the system, which is the size of its repertoires.
     compute : str or None
-        What the estimate covers, as the ``compute`` argument of
-        :func:`pyphi.analyze` names it: ``None`` for the full analysis, or
-        ``"sia"``, ``"ces"`` or ``"distinctions"``.
+        The analysis that was counted: ``"sia"``, ``"ces"``, ``"distinctions"`` or,
+        for the full analysis, ``None``.
     system_partitions : int or None
-        Partitions the system irreducibility analysis sweeps, under the
-        active system partition scheme. Counted for a ``"ces"`` analysis,
-        whose cause-effect structure embeds a system irreducibility
-        analysis.
+        The number of partitions of the system to compare. ``None`` also for the
+        heuristic search over more than 64 units.
     specified_state_evaluations : int or None
-        Work of the IIT 4.0 specified-state search. Dense searches score
-        each state in both directions. Factored searches use an estimate
-        of elimination table entries in both directions. If elimination
-        exceeds its budget, the dense count indicates the size of the
-        infeasible search. A distinctions-only analysis needs the specified
-        state for congruence filtering unless ``congruent=False``.
+        The size of the search for the system's specified state: the number of
+        states, counted once for causes and once for effects. If the system has too
+        many states to list, it is the number of table entries that the search
+        computes instead.
     mechanisms : int or None
-        Candidate mechanisms: 2ⁿ − 1 for n units.
+        The number of candidate mechanisms: 2ⁿ − 1 for n units, unless a ``scope``
+        restricts them.
     purview_evaluations : int or None
-        Connectivity-pruned (mechanism, direction, purview) triples — the
-        repertoire-computation axis.
+        The number of combinations of a mechanism, a purview and a direction to
+        evaluate. Combinations that the connections alone rule out are left out.
     mechanism_partition_sweeps : int or None
-        Mechanism partitions summed over all counted triples, under the
-        active mechanism partition scheme — the dominant cost of unfolding
-        a cause-effect structure.
+        The number of mechanism partitions to compare, added up over these
+        combinations.
     relations_closed_form : bool or None
-        Whether the active relation backend computes relations in closed
-        form (``ANALYTICAL``) rather than by enumeration (``CONCRETE``).
-        ``None`` when relations are outside the estimate's scope.
+        Whether the sum of φ over the relations is computed with a formula
+        (``True``, the default) or by listing the relations.
     possible_distinctions : int or None
-        Candidate distinctions (2ⁿ − 1) — the size ceiling of the
-        cause-effect structure. Present only for binary units.
+        The largest number of distinctions that the system could have, 2ⁿ − 1.
+        ``None`` if a unit has more than two states.
     possible_relations : int or None
-        Candidate relations (2^(2ⁿ−1) − 1) — the size ceiling of the
-        relation set, and the enumeration worst case when
-        ``relations_closed_form`` is ``False``. Present only for binary
-        units.
+        The largest number of relations that it could have. ``None`` if a unit has
+        more than two states, or if the number is too long to write out.
     capped : bool
-        The counting walk hit its work budget; walked counts are lower
-        bounds (rendered with a ``≥`` qualifier) and axes never reached
-        are ``None``.
-
-    system_solver : str or None
-        Which system-partition solver handles the analysis: ``"tabulated"``
-        (vectorized IIT 4.0 kernel, ``n <= 8``), ``"dp"`` (exact
-        Dinkelbach-DP, ``n >= 9``), ``"upper_bound"`` (local search),
-        ``"upper_bound_factored"`` (factored elimination + local search),
-        ``"iit3"`` (per-cut IIT 3.0 CES), ``"enumerated"`` (scalar cut
-        enumeration), or ``None`` when system partitions are outside scope.
-    mechanism_solver : str or None
-        Which mechanism-MIP solver regime handles the distinction axis:
-        ``"fast"`` (vectorized tabulated / few-targets / separable kernels),
-        ``"upper_bound"`` (heuristic local search), ``"enumerated"`` (scalar
-        enumeration), or ``None`` when distinctions are outside scope.
+        Whether a count is incomplete, because of ``walk_capped`` or because
+        ``possible_relations`` is too long to write out.
     walk_capped : bool or None
-        Whether the counting walk itself hit ``limit`` (independent of
-        ``possible_relations`` representation capping).
+        Whether counting stopped at ``limit``. The counts are then lower bounds
+        that can be far too low (see Notes).
+    system_solver : str or None
+        How the minimum partition of the system is found:
+
+        - ``"tabulated"``: all partitions are evaluated together (up to 8 units).
+        - ``"dp"``: an exact search that does not list the partitions (9 to 20
+          units).
+        - ``"upper_bound"`` and ``"upper_bound_factored"``: the heuristic search
+          chosen with ``mip_search="UPPER_BOUND"``.
+        - ``"iit3"``: under IIT 3.0, the cause-effect structure is computed again
+          for every partition.
+        - ``"enumerated"``: the partitions are evaluated one by one.
+    mechanism_solver : str or None
+        How the minimum partitions of the mechanisms are found: ``"fast"`` (exact
+        vectorized methods), ``"upper_bound"`` (the heuristic search) or
+        ``"enumerated"`` (one by one).
     solver_distinction_units : int or None
-        Solver-aware distinction work units accumulated across counted
-        ``(mechanism, direction, purview)`` triples via
-        :func:`pair_work_units`.
+        The work units for the mechanisms. Use :attr:`distinction_units`.
+    iit3_per_cut_units : int or None
+        Under IIT 3.0, the work units for each partition of the system.
 
     Notes
     -----
-    For an estimate made under an earlier version of IIT (see
-    :doc:`/howto/earlier-versions`): IIT 3.0 has no specified state and no
-    relations, so under it ``specified_state_evaluations``,
-    ``relations_closed_form``, ``possible_distinctions``, and
-    ``possible_relations`` are ``None``.
+    If ``walk_capped`` is ``True``, the work for mechanisms includes only the
+    mechanisms of one unit, and the mechanism of all units over the purview of all
+    units. With a ``scope`` or a custom partition scheme, it is 0. A small
+    ``total_units`` or ``estimated_seconds`` then does not mean that the analysis is
+    feasible. Estimate again with a larger ``limit``.
+
+    IIT 3.0 has no specified state of the system and no relations, so the counts
+    for them are ``None``, as are ``possible_distinctions`` and
+    ``possible_relations``.
     """
 
     n_units: int
@@ -540,18 +617,21 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     @property
     def conditional_composition(self) -> bool:
-        """Whether a state tie may require a full distinction search."""
+        """Whether a tie between specified states could add work that is not counted.
+
+        If specified states of the system tie with φₛ > 0, their Φ decides between
+        them. This takes the distinctions and relations of the system, even for
+        ``compute="sia"``. Ties depend on the state, which is not part of the estimate,
+        so this is ``True`` whenever φₛ is computed under IIT 4.0. To see how much work
+        it could be, estimate ``compute="distinctions"`` with ``congruent=False``.
+        """
         return self.system_solver not in (None, "iit3")
 
     @property
     def distinction_units(self) -> int | None:
-        """Solver-aware work units on the distinction axis, or ``None``.
+        """Work units for the mechanisms, or ``None`` if they are not evaluated.
 
-        Matches the weighted sum :func:`mechanism_workloads` charges via
-        :func:`pair_work_units`, so :func:`runtime_seconds` applies to it
-        consistently across exact kernels, ``UPPER_BOUND``, and enumerated
-        runs. The system-partition sweep has its own weight in
-        :attr:`system_partition_units`.
+        This is the sum of the work units given by :func:`mechanism_workloads`.
         """
         if self.solver_distinction_units is not None:
             return self.solver_distinction_units
@@ -564,14 +644,10 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     @property
     def system_partition_units(self) -> int | None:
-        """Estimated work units for the system partition search.
+        """Work units for finding the minimum partition of the system, or ``None``.
 
-        Priced per active solver: ``"tabulated"`` prices vectorized IIT 4.0
-        table evaluation (``n <= 8``); ``"dp"`` prices exact Dinkelbach-DP
-        (``n >= 9``); ``"upper_bound"`` and ``"upper_bound_factored"`` price
-        ``O(n²)`` sensitivity-guided local search; ``"iit3"`` prices one
-        cause-effect structure per system cut; otherwise bills
-        :data:`SYSTEM_PARTITION_UNITS` per enumerated partition.
+        They depend on the method (``system_solver``), and are not proportional to the
+        number of partitions for every method.
         """
         if self.system_solver in ("upper_bound", "upper_bound_factored"):
             return max(1, _UPPER_BOUND_SIA_UNITS_PER_N2 * self.n_units * self.n_units)
@@ -603,7 +679,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     @property
     def specified_state_units(self) -> int | None:
-        """Estimated work units for the IIT 4.0 specified-state search."""
+        """Work units for finding the specified state of the system, or ``None``."""
         if self.specified_state_evaluations is None:
             return None
         if self.specified_state_evaluations == 0:
@@ -615,7 +691,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     @property
     def total_units(self) -> int:
-        """Total estimated work units across all active axes."""
+        """The work units of all the steps together."""
         return (
             (self.system_partition_units or 0)
             + (self.specified_state_units or 0)
@@ -624,9 +700,11 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     @property
     def estimated_seconds(self) -> float:
-        """Estimated single-core CPU seconds on reference hardware.
+        """The approximate running time on one core, in CPU seconds.
 
-        Converts :attr:`total_units` using :func:`runtime_seconds`.
+        This is :attr:`total_units` converted by :func:`runtime_seconds`. Use it to
+        tell seconds from days, not to predict a running time. See
+        :data:`SECONDS_PER_UNIT`.
         """
         return runtime_seconds(self.total_units)
 
@@ -739,81 +817,78 @@ def estimate_analysis(
     limit: int = 1_000_000,
     scope: Any | None = None,
 ) -> Any:
-    """Count the workload of an analysis or grain search, without running it.
+    """Count the work of an analysis without running it.
 
-    Counts the system partitions, connectivity-pruned purviews, and mechanism
-    partitions considered under the active configuration or ``formalism``. Each
-    count is state-independent. When ``grains`` is ``True`` or a
-    :class:`~pyphi.macro.SearchBounds`, mirrors :func:`pyphi.analyze` by
-    delegating to :func:`pyphi.macro.estimate.estimate_search`.
+    Give the arguments that :func:`pyphi.analyze` would take. If the estimate is too
+    large, analyze fewer units (``subset``), compute less (``compute="sia"``) or
+    restrict the mechanisms and purviews (``scope``).
 
     Parameters
     ----------
     substrate : Substrate
         The substrate to analyze.
-    state : optional
-        Accepted so the call can mirror ``analyze(substrate, state)``. The
-        counts do not depend on it; it is only checked to have one entry per
-        unit (or a valid micro-state history when ``grains`` raises the
-        update grain).
-    subset : optional
-        Node indices (or labels) of the candidate system; ``None`` uses
-        the whole substrate. Incompatible with ``grains``.
-    formalism : str or None, optional
-        Leave unset to count under the active configuration. A version name
-        counts the analysis that ``analyze(..., formalism=...)`` would run;
-        it applies to this call only.
-    compute : str or None, optional
-        ``None`` and ``"full"`` estimate the full analysis. ``"sia"``
-        includes the system search, ``"distinctions"`` skips system
-        partitions, and ``"ces"`` includes both the system search and
-        distinctions. To estimate a callable, name the computation it runs.
-        Incompatible with ``grains``.
+    state : sequence, optional
+        The state. The counts do not depend on it, and only its length is checked.
+    subset : sequence of int or str, optional
+        The units of the system, as indices or labels. By default, the whole
+        substrate.
+    formalism : str, optional
+        The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
+        configuration is used.
+    compute : {"sia", "ces", "distinctions", "full"} or None, optional
+        The analysis to estimate. ``None`` and ``"full"`` stand for the full
+        analysis. A function cannot be estimated.
     congruent : bool, optional
-        As in :func:`~pyphi.analyze`. Under IIT 4.0 a distinctions-only
-        analysis includes the specified-state search by default. Pass
-        ``False`` with ``compute="distinctions"`` to estimate unfiltered
-        distinctions without this search.
-    grains : bool or SearchBounds or None, optional
-        ``None`` or ``False`` estimates a single-system analysis. ``True``
-        or a :class:`~pyphi.macro.SearchBounds` instance estimates the
-        bounded grain search via :func:`pyphi.macro.estimate.estimate_search`
-        and returns a :class:`~pyphi.macro.estimate.SearchEstimate`.
+        Whether ``compute="distinctions"`` keeps only the distinctions congruent
+        with the system's specified state (the default). If ``False``, the search
+        for the specified state is left out.
+    grains : bool or SearchBounds, optional
+        ``True`` or a :class:`~pyphi.macro.SearchBounds` to estimate the search over
+        grains instead of the analysis of one system. It cannot be combined with
+        ``subset``, ``compute`` or ``scope``.
     limit : int, optional
-        Candidate mechanisms, candidate purviews (including rejected ones),
-        and partitions enumerated by extension schemes each cost one unit.
-        Built-in partition counts and dense, unscoped counts are analytical.
-        When an unscoped connectivity walk exceeds the budget, singleton
-        mechanisms and the whole-system pair give lower bounds. The relation
-        ceiling is omitted when its integer representation alone requires more
-        than ``limit`` Python integer digits.
-    scope : :class:`~pyphi.scope.CESScope`, optional
-        Restrict the counted mechanisms and purviews to the scope's
-        feasibility surface. Affects only the distinction axis; the
-        system-partition count and the structural ceilings
-        (``possible_distinctions``, ``possible_relations``) are properties
-        of the full system. Incompatible with ``grains``.
+        The largest number of mechanisms and purviews to go through while counting,
+        10⁶ by default. If a system needs more, counting stops, and the result has
+        ``walk_capped`` set and is too low. Fully connected systems are counted
+        with a formula unless there is a ``scope``, so the limit does not affect
+        them.
+    scope : CESScope, optional
+        The mechanisms and purviews to evaluate. By default, all of them.
 
     Returns
     -------
     AnalysisEstimate or SearchEstimate
-        The counted workload.
+        The counts, their total in work units (``total_units``) and an approximate
+        running time (``estimated_seconds``). With ``grains``, a
+        :class:`~pyphi.macro.estimate.SearchEstimate`.
 
     Raises
     ------
+    TypeError
+        If ``substrate`` is not a :class:`~pyphi.substrate.Substrate`, or ``scope``
+        is not a :class:`~pyphi.scope.CESScope`.
     ValueError
-        If the computation is unknown, is a callable, or conflicts with
-        ``scope``, ``congruent``, or ``grains``. Also raised for an unknown
-        formalism or a state with the wrong shape.
+        If ``compute`` or ``formalism`` is unknown, ``compute`` is a function,
+        arguments that exclude each other are combined, or ``state`` or ``subset``
+        does not fit the substrate.
+
+    Notes
+    -----
+    The counts follow from the connections, the numbers of states and the
+    configuration. The transition probabilities can change the work in ways that
+    are not counted. A search may stop early at a partition with φ = 0, and some
+    purviews are ruled out before they are evaluated. A tie between specified
+    states adds work (see :attr:`AnalysisEstimate.conditional_composition`). Memory,
+    and the time saved by caching or by parallel processes, are not estimated.
 
     Examples
     --------
     >>> from pyphi import examples
-    >>> est = estimate_analysis(examples.basic_substrate())
-    >>> est.mechanisms
-    7
-    >>> est.system_partitions
-    22
+    >>> estimate = estimate_analysis(examples.basic_substrate())
+    >>> estimate.system_partitions, estimate.mechanisms
+    (22, 7)
+    >>> estimate.walk_capped
+    False
     """
     from pyphi.analysis import AnalysisRequest
     from pyphi.substrate import Substrate as _Substrate
@@ -946,7 +1021,20 @@ def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks
 
 
 def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
-    """Exact count of candidate mechanisms admitted by ``mech_axis`` over ``indices``."""
+    """Count the mechanisms of a system that a scope allows.
+
+    Parameters
+    ----------
+    indices : tuple of int
+        The units of the system.
+    mech_axis : AxisScope
+        The restriction on mechanisms, with units given as indices.
+
+    Returns
+    -------
+    int
+        The number of mechanisms.
+    """
     idx_set = frozenset(indices)
     if mech_axis.explicit is not None:
         return sum(1 for m in mech_axis.explicit if m and idx_set.issuperset(m))
@@ -1074,7 +1162,7 @@ def _count_scoped_distinctions(
     *,
     fast_mech: bool,
 ) -> tuple[int, int, int, int]:
-    """Count ``(mechanisms, purview_evaluations, sweeps, work_units)`` under scope."""
+    """Count ``(mechanisms, purview_evaluations, sweeps, work_units)`` under a scope."""
     from pyphi.direction import Direction
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
@@ -1453,8 +1541,20 @@ def _estimate_analysis(
 
 
 def partition_sweep_count(mechanism_size: int, purview_size: int) -> int:
-    """Memoized mechanism-partition count for one (mechanism, purview) pair
-    under the active mechanism partition scheme."""
+    """Count the partitions of a mechanism over one purview.
+
+    The count is for the active ``mechanism_partition_scheme``.
+
+    Parameters
+    ----------
+    mechanism_size, purview_size : int
+        The number of units in the mechanism and in the purview.
+
+    Returns
+    -------
+    int
+        The number of partitions.
+    """
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
     if formula is not None:
@@ -1475,31 +1575,36 @@ def mechanism_workloads(
     scope: Any | None = None,
     limit: int = 10_000_000,
 ) -> dict[tuple[int, ...], MechanismWorkload]:
-    """Per-mechanism workload under a scope, keyed by mechanism.
+    """Estimate the work and memory of each mechanism of a system.
 
-    Each mechanism's :class:`MechanismWorkload` prices its scoped
-    ``(direction, purview)`` triples using :func:`pair_work_units`, and
-    records the state-space size of its largest scoped purview. Summed over
-    all mechanisms, the units equal the scoped
-    :attr:`AnalysisEstimate.distinction_units`.
+    Use this to see which mechanisms are expensive, or to divide a cause-effect
+    structure among the tasks of a campaign.
 
     Parameters
     ----------
     substrate : Substrate
         The substrate to analyze.
-    subset : optional
-        Node indices (or labels) of the candidate system; ``None`` uses
-        the whole substrate.
-    scope : :class:`~pyphi.scope.CESScope`, optional
-        Restrict the counted mechanisms and purviews.
+    subset : sequence of int or str, optional
+        The units of the system, as indices or labels. By default, the whole
+        substrate.
+    scope : CESScope, optional
+        The mechanisms and purviews to evaluate. By default, all of them.
     limit : int, optional
-        Work budget for the counting walk.
+        The largest number of mechanisms and purviews to go through while counting,
+        10⁷ by default.
+
+    Returns
+    -------
+    dict of tuple of int to MechanismWorkload
+        The estimate for each mechanism, given by its unit indices, from small to
+        large. Mechanisms whose purviews are all reducible because of the
+        connections are left out, unless ``scope`` lists them explicitly.
 
     Raises
     ------
     ValueError
-        If the counting walk exceeds ``limit`` — the workload is then too
-        large to plan; narrow the scope or raise the limit.
+        If counting needs more than ``limit`` steps. Raise the limit or narrow the
+        scope.
     """
     from pyphi.direction import Direction
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel

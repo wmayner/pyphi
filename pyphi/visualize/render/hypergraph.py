@@ -1,4 +1,4 @@
-"""3-D hypergraph renderer for CES projections."""
+"""The ``"hypergraph"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ __all__ = [
 def _segments(
     paths: Iterable[tuple[Point, ...]],
 ) -> tuple[list[float | None], list[float | None], list[float | None]]:
-    """None-separated coordinate arrays from point paths."""
+    """Join paths into one list per coordinate, with ``None`` where a path ends."""
     xs: list[float | None] = []
     ys: list[float | None] = []
     zs: list[float | None] = []
@@ -85,7 +85,7 @@ _SPOKE_ARC_SEGMENTS = 8
 
 
 def _unit_perp(d: Point) -> Point:
-    """A unit vector perpendicular to ``d`` (deterministic; zero if ``d`` is)."""
+    """Return a vector of length 1 perpendicular to ``d``, or zero if ``d`` is zero."""
     dx, dy, dz = d
     ref = (0.0, 1.0, 0.0) if abs(dx) < 1e-9 and abs(dy) < 1e-9 else (0.0, 0.0, 1.0)
     px = dy * ref[2] - dz * ref[1]
@@ -98,9 +98,10 @@ def _unit_perp(d: Point) -> Point:
 
 
 def _arc(p0: Point, p1: Point, curvature: float) -> tuple[Point, ...]:
-    """Sample a quadratic-Bezier arc from ``p0`` to ``p1``, bowed perpendicular
-    to the chord by ``curvature`` times its length. Straight (the two
-    endpoints) when ``curvature`` is zero.
+    """Return points along a curve from ``p0`` to ``p1``.
+
+    The curve is a quadratic Bézier curve, bent sideways by ``curvature`` times its
+    length. With a curvature of 0, only the two ends are returned.
     """
     if curvature <= 0.0:
         return (p0, p1)
@@ -129,12 +130,12 @@ def _arc(p0: Point, p1: Point, curvature: float) -> tuple[Point, ...]:
 
 
 def _basic_endpoint_hover(e):
-    """Fallback hover for a purview endpoint when no projection is supplied."""
+    """Return the hover text of a cause or effect if there is no projection."""
     return f"<b>{e.label}</b> ({e.direction}) · φ = {e.phi:.4g}"
 
 
 def _basic_distinction_hover(n):
-    """Fallback hover for a distinction when no projection is supplied."""
+    """Return the hover text of a distinction if there is no projection."""
     return f"<b>{n.label}</b> · φ_d = {n.phi:.4g}"
 
 
@@ -205,23 +206,22 @@ _RELATION_COLORBAR = {"title": "relation φ", "x": 1.14, "len": 0.6}
 
 
 def _relation_colorscale(theme):
-    """A fixed-hue scale whose opacity (not lightness) tracks φ, so low-φ
-    relations fade toward transparency.
-    """
+    """Return a scale of one color, from transparent for low φ to opaque for high φ."""
     r, g, b = theme.relation_rgb
     lo, hi = theme.relation_alpha_range
     return [[0.0, f"rgba({r}, {g}, {b}, {lo})"], [1.0, f"rgba({r}, {g}, {b}, {hi})"]]
 
 
 def _basic_face_hover(face):
-    """Fallback hover when no endpoint/label lookups are supplied."""
+    """Return the hover text of a relation face if there is no projection."""
     return f"{face.degree}-face · φ = {face.phi:.4g}"
 
 
 def _face_hover_fn(projection):
-    """A callable giving rich hover text for a relation face: degree, φ, the
-    labelled overlap units, and each relatum (its distinction's mechanism,
-    direction, and state-cased purview).
+    """Return a function that gives the hover text of a relation face.
+
+    The text has the degree, φ, the units that overlap, and each cause and effect in the
+    face.
     """
     endpoint_by_id = {e.id: e for e in projection.endpoints}
     node_by_did = {n.id: n for n in projection.nodes}
@@ -245,9 +245,9 @@ def _face_hover_fn(projection):
 
 
 def _endpoint_hover_fn(projection):
-    """Rich hover for a purview endpoint (one side of a distinction): the
-    state-cased purview and direction, this side's φ, and the parent
-    distinction (mechanism, φ_d, and the opposite purview).
+    """Return a function that gives the hover text of a cause or effect.
+
+    The text has the purview, its φ, and the distinction that it belongs to.
     """
     nodes_by_id = {n.id: n for n in projection.nodes}
     endpoints = projection.endpoints
@@ -266,9 +266,10 @@ def _endpoint_hover_fn(projection):
 
 
 def _distinction_hover_fn(projection):
-    """Rich hover for a distinction (its mechanism marker): the mechanism, φ_d,
-    the cause and effect purviews (state-cased, each with its φ), and the total
-    relation φ the distinction carries.
+    """Return a function that gives the hover text of a distinction.
+
+    The text has the mechanism, φ_d, both purviews with their φ, and the sum of φ_r over
+    the relations that contain the distinction.
     """
     endpoints = projection.endpoints
 
@@ -355,11 +356,10 @@ def _higher_face_trace(
     cmax=None,
     hover_for_face=_basic_face_hover,
 ):
-    """Star expansion for a face of any degree: a hub at the face's centroid,
-    sized and colored by phi (opacity tracking phi, so low-phi hubs fade), with
-    neutral grey spokes to each endpoint (straight by default; bowed when
-    ``theme.spoke_curvature`` is set). Two merged traces (the hub markers and
-    the spoke lines).
+    """Draw relation faces as diamonds, connected by lines to their causes and effects.
+
+    A diamond is at the mean position of these. It is larger and more opaque the higher φ
+    is. The result has one trace for the diamonds and one for the lines.
     """
     go = require_plotly()
     hubs = []
@@ -418,29 +418,44 @@ def render_hypergraph(
     star_min_degree: int = 2,
     incident_faces: bool = False,
 ) -> go.Figure:
-    """Draw the cause-effect structure as a 3-D hypergraph.
+    """Draw the causes, effects and relations of a structure in three dimensions.
 
-    Purview endpoints are vertices. By default (``star_min_degree=2``) every
-    relation face is drawn as a star expansion (a hub at the face centroid with
-    spokes to each endpoint), so no degree is given special visual weight.
-    Raising ``star_min_degree`` restores geometric forms for the lower degrees:
-    ``3`` draws degree-2 faces as line segments, ``4`` additionally draws
-    degree-3 faces as filled triangles. All relation faces share one
-    ``relation φ`` colorbar, and colour opacity tracks φ so low-φ relations
-    fade rather than obscure the high-φ ones. Geometry is computed from the
-    full projection regardless of ``only_distinctions``, so successive calls
-    with different subsets align; this is what lets
-    :func:`~pyphi.visualize.highlight_phi_fold` overlay a highlighted subset on
-    the dimmed full structure.
+    This is the ``"hypergraph"`` view of :func:`~pyphi.visualize.plot_ces`, which
+    explains the figure. If ``projection.edges`` has only the strongest relations, the
+    title says how many there are in all.
 
-    With ``only_distinctions``, a relation face is drawn when every one of its
-    relata belongs to one of those distinctions; with ``incident_faces`` set,
-    when at least one does. The second is the set of faces of the relations
-    incident to the subset, which is what a Φ-fold consists of.
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+    geometry, show, layout, degrees, star_min_degree
+        As in :func:`~pyphi.visualize.plot_ces`.
+    only_distinctions : set of int, optional
+        Draw only these distinctions, given by their ``DistinctionNode.id``. Their
+        positions are the same as in a figure of the whole structure, so that one can be
+        drawn over the other. By default, all are drawn.
+    show_colorbars : bool, optional
+        Whether to show the color scales. Default True.
+    incident_faces : bool, optional
+        Which relation faces to draw with ``only_distinctions``. If True, those that
+        contain at least one of the distinctions, as in a Φ-fold. If False, the default,
+        those that contain no others.
 
-    A projection that carries fewer relations than its structure has (the
-    ``max_relations`` limit of :func:`~pyphi.visualize.project_ces`) is
-    titled with the number drawn and the total.
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+
+    Raises
+    ------
+    TypeError
+        If ``show`` or ``degrees`` has the wrong type.
+    ValueError
+        If ``show``, ``layout`` or ``star_min_degree`` is not one of the values accepted.
     """
     go = require_plotly()
     show = normalize_show(show, _ELEMENTS)

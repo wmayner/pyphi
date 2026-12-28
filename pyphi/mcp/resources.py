@@ -1,11 +1,9 @@
 # pyright: strict
-"""IIT reference material, exposed as resources and a tool.
+"""The reference documents on IIT and PyPhi, as resources and as a tool.
 
-The same Markdown documents are surfaced two ways so an agent can reach them
-regardless of client support: as ``pyphi://theory/<topic>`` resources (the
-canonical Model Context Protocol mechanism for background documents) and
-through the ``get_iit_reference`` tool (callable in every client, for those
-that do not surface resources to the model).
+The server offers each document of :mod:`pyphi.mcp.content` in two ways: as the resource
+``pyphi://theory/<topic>``, and through the tool ``get_iit_reference``, for clients that
+do not show resources to the assistant.
 """
 
 from __future__ import annotations
@@ -16,12 +14,12 @@ from . import content
 
 
 def register(mcp: Any) -> None:
-    """Register the theory resources and the ``get_iit_reference`` tool.
+    """Add the reference documents and the ``get_iit_reference`` tool to a server.
 
     Parameters
     ----------
     mcp : FastMCP
-        The server application to register on.
+        The server.
     """
 
     def _make_reader(topic: str) -> Any:
@@ -40,20 +38,19 @@ def register(mcp: Any) -> None:
 
     @mcp.tool()
     def get_iit_reference(topic: str = "") -> str:  # pyright: ignore[reportUnusedFunction]
-        """Read the grounded IIT reference the server ships with.
+        """Read the reference on IIT and PyPhi that comes with the server.
 
-        Read the relevant topic *before* building substrates or interpreting Φ,
-        so the analysis rests on the actual theory rather than guesswork.
+        Read the relevant topic before you build a substrate or interpret φₛ and Φ.
 
         Parameters
         ----------
         topic : str
-            One of the available topics. Leave empty to list them.
+            The topic, such as ``"theory"``. Leave it empty for a list of the topics.
 
         Returns
         -------
         str
-            The requested document, or the list of topics when none is given.
+            The document, in Markdown, or the topics with a description of each.
         """
         if not topic:
             lines = ["Available IIT reference topics:", ""]

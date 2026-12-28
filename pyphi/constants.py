@@ -1,6 +1,6 @@
 # pyright: strict
 # constants.py
-"""Package-wide constants."""
+"""Constants that several modules of PyPhi use."""
 
 import pickle
 from pathlib import Path

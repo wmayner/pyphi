@@ -1,9 +1,72 @@
-"""Repertoire calculations on a System.
+"""Cause and effect repertoires, and quantities computed from them.
 
-Each memoized function has a :class:`pyphi.cache.ContentCache`. Systems
-with the same content fingerprint share entries. The cache releases them
-when the last carrier of that fingerprint is collected and can evict them
-earlier under memory pressure. Cached arrays are read-only.
+A *repertoire* is a probability distribution over the states of some units of a
+system, the *purview*, given the current state of other units, the *mechanism*. A
+cause repertoire is over the purview's previous states and an effect repertoire is
+over its next states. φ values are computed by comparing repertoires.
+
+The usual way to call these functions is through :class:`~pyphi.system.System`,
+which has a method of the same name for each of the following:
+
+- ``cause_repertoire``, ``effect_repertoire``: the probability of each previous or
+  next state of the purview, given the mechanism's state.
+- ``unconstrained_cause_repertoire``, ``unconstrained_effect_repertoire``: the same
+  without a mechanism.
+- ``partitioned_repertoire``: the same when a partition cuts the mechanism and
+  purview into independent parts.
+- ``expand_cause_repertoire``, ``expand_effect_repertoire``: a repertoire extended to
+  more units.
+- ``forward_cause_repertoire``: the probability of the mechanism's current state,
+  given each previous state of the purview. Bayes' rule turns it into the cause
+  repertoire. ``forward_effect_repertoire`` is the effect repertoire itself.
+- ``unconstrained_forward_cause_repertoire``,
+  ``unconstrained_forward_effect_repertoire``: averages of the forward probabilities
+  over all states of the units that they are conditional on.
+- ``forward_cause_probability``, ``forward_effect_probability``: single entries of the
+  forward repertoires.
+- ``intrinsic_specification``: the purview state that the mechanism specifies.
+- ``potential_purviews``: the purviews that a mechanism could be irreducible over.
+- ``cause_info``, ``effect_info``, ``cause_effect_info``: the information measures of
+  IIT 3.0.
+
+``repertoire``, ``unconstrained_repertoire`` and other functions without "cause" or
+"effect" in their names take the :class:`~pyphi.direction.Direction` as an argument.
+
+In these functions the system comes first, as ``cs``, and the mechanism and purview
+are tuples of unit indices in ascending order. The methods of ``System`` also accept
+unit labels, in any order.
+
+Notes
+-----
+A repertoire is an array with one axis per unit of the *substrate*. The axis of a
+purview unit has one entry for each of its states, and every other axis has size 1.
+Because a NumPy array can have at most 64 axes, the substrate can have at most 63
+units. For larger substrates the ``compact_*`` functions return arrays with axes for
+the purview's units only.
+
+Results are cached, and systems with equal contents share them. They are deleted when
+the last such system is, or earlier if memory runs short. Cached arrays are read-only.
+The option ``config.infrastructure.cache_repertoires`` turns caching off.
+
+Averages over the states of many units are computed one unit at a time, without ever
+building a table of all states (variable elimination). The functions that do this
+represent a product as a list of *factors*. A factor is an array paired with the
+variables that its axes range over: ``("m", i)`` for the state of mechanism unit
+``i``, and ``("z", j)`` for that of purview unit ``j``.
+
+Examples
+--------
+Unit 0 of this system is an OR gate with units 1 and 2 as inputs. It is ON, so they
+cannot both have been off:
+
+>>> import pyphi
+>>> system = pyphi.examples.basic_system()
+>>> repertoire = system.cause_repertoire((0,), (1, 2))
+>>> repertoire.shape
+(1, 2, 2)
+>>> repertoire.squeeze().round(3)
+array([[0.   , 0.333],
+       [0.333, 0.333]])
 """
 
 from __future__ import annotations
@@ -61,7 +124,7 @@ type _Tail = tuple[_Probabilities, NDArray[np.int64], tuple[int, ...]]
 
 
 class _CauseInputs(Protocol):
-    """The indexed evidence required to form a cause likelihood."""
+    """The parts of a system that are needed to compute a cause repertoire."""
 
     @property
     def state(self) -> tuple[int, ...]: ...
@@ -77,10 +140,10 @@ _UNSET: Any = object()
 
 
 def _background_conditioning(cs: Any) -> str:
-    """Return the cause-side background convention in effect for ``cs``.
+    """Return how a system treats the previous states of its background units.
 
-    The convention the system pins, or the configured one when it pins
-    none. Read once per memoized call, since it is part of every cache key.
+    This is the system's own setting or, if it has none, the configured one
+    (``config.formalism.iit.background_conditioning``). It is part of every cache key.
     """
     pinned = getattr(cs, "background_conditioning", _UNSET)
     if pinned is _UNSET:
@@ -95,26 +158,16 @@ _transient: ContextVar[bool] = ContextVar("pyphi_transient_repertoires", default
 
 @contextlib.contextmanager
 def transient_repertoires() -> Iterator[None]:
-    """Compute repertoires without storing them in the kernel cache.
+    """Do not store the repertoires that are computed in a ``with`` block.
 
-    Within this scope every memoized kernel function returns its value
-    without admitting it, leaving the cache's occupancy unchanged. Reads
-    still hit entries admitted outside the scope.
+    Repertoires that were stored before are still used. This applies only to the current
+    thread, or the current task under ``asyncio``.
 
     Notes
     -----
-    A sweep that evaluates a repertoire at every state of a mechanism or
-    purview reads each of its intermediates exactly once, while the
-    intermediates themselves are full repertoires. Admitting them costs
-    the product of the state count and the repertoire size — for an
-    n-unit system, order 4ⁿ cells to answer 2ⁿ single-use questions — for
-    a hit rate of zero within the sweep. A later single-state probe of the
-    same repertoire recomputes rather than
-    hitting a retained entry, which is one evaluation against the state
-    count's worth of retained cells.
-
-    Scoped to the calling thread (and to the current task under asyncio),
-    so a worker suppressing admission does not disturb the others.
+    Use this for a loop over every state of a mechanism or purview, in which each
+    repertoire is needed only once. For ``n`` binary units, storing them all could take
+    4ⁿ entries that would never be read again.
     """
     token = _transient.set(True)
     try:
@@ -124,29 +177,23 @@ def transient_repertoires() -> Iterator[None]:
 
 
 def _freeze(result: Any) -> Any:
-    """Make an ndarray result read-only; other values pass through."""
+    """Make an array read-only. Any other value is returned as it is."""
     if isinstance(result, np.ndarray):
         return _utils.np_immutable(result)
     return result
 
 
 def _memoize(fn: Callable, *, cache_name: str | None = None) -> Callable:
-    """Memoize a function over System instances by content fingerprint.
+    """Cache a function of a system, sharing the results between equal systems.
 
-    Distinct-but-equivalent Systems (re-constructed, or label-distinct) share
-    entries via :class:`~pyphi.cache.content.ContentCache`. A fingerprint's
-    entries are evicted when its last live carrier is garbage-collected. Once
-    resident memory reaches the configured cache ceiling, occupancy is held
-    steady by evicting least recently used entries; setting
-    ``cache_repertoires`` to false stops caching entirely, in which case
-    computed values are returned but not stored, as does the narrower
-    :func:`transient_repertoires` scope. Returned arrays are read-only;
-    callers that need a mutable copy must copy explicitly.
+    Systems are equal if they have the same content, whatever their unit labels. Their
+    results are deleted when the last of them is, and the least recently used ones
+    earlier if memory reaches the configured limit. Nothing is stored if
+    ``config.infrastructure.cache_repertoires`` is false or within
+    :func:`transient_repertoires`. Returned arrays are read-only.
 
-    Cache keys carry the resolved cause-side background convention, so
-    cause-side entries never cross conventions (effect-side entries are
-    duplicated per convention, which only costs anything when a process
-    actually flips the option).
+    The way that background units are treated is part of the key, so results for one
+    setting are never used for another.
     """
     name = cache_name or fn.__name__
     cache = ContentCache(f"kernel.{name}")
@@ -170,12 +217,26 @@ def _memoize(fn: Callable, *, cache_name: str | None = None) -> Callable:
 
 
 def cache_info() -> dict[str, dict[str, int]]:
-    """Return per-function cache size."""
+    """Return the number of cached results of each function.
+
+    Returns
+    -------
+    dict
+        For each function's name, a dictionary with the number of results as
+        ``"size"``.
+    """
     return {name: {"size": c.size} for name, c in _kernel_caches.items()}
 
 
 def clear_caches(cs: Any | None = None) -> None:
-    """Clear cache entries. If ``cs`` given, clear only that instance's entries."""
+    """Delete cached results.
+
+    Parameters
+    ----------
+    cs : System, optional
+        Delete only the results of this system, which it shares with any equal
+        ones. ``None`` deletes all results.
+    """
     if cs is None:
         for c in _kernel_caches.values():
             c.clear()
@@ -192,20 +253,12 @@ def clear_caches(cs: Any | None = None) -> None:
 def _single_unit_cause_repertoire(
     cs: _CauseInputs, mechanism_node_index: int, purview_set: frozenset[int]
 ) -> _Probabilities:
-    """Single-node cause repertoire — building block for full cause
-    repertoires.
+    """Return the probability of a mechanism unit's state given each purview state.
 
-    Indexes the mechanism node's per-unit cause factor at
-    ``mechanism_node.cause_marginal[..., mechanism_node.state]`` to extract
-    the slice corresponding to the node's observed state, then
-    marginalizes out the node's inputs that are not in the purview.
-    The returned array is the unnormalized per-node contribution;
-    normalization is applied in :func:`_cause_repertoire_inner` after
-    the per-node contributions are multiplied.
-
-    Alphabet-generic: ``mechanism_node.state`` is an integer index into
-    the trailing per-node alphabet axis, so the indexing works
-    uniformly for any per-node alphabet size.
+    The unit's inputs outside the purview are averaged out. The result is not
+    normalized. :func:`_cause_repertoire_inner` multiplies the results for all units of
+    the mechanism and normalizes the product. The axis of a purview unit that is not an
+    input has size 1.
     """
     mechanism_node = cs._index2unit[mechanism_node_index]
     tpm = mechanism_node.cause_marginal[..., mechanism_node.state]
@@ -225,18 +278,11 @@ def _single_unit_effect_repertoire(
     purview_node_index: int,
     direction: Direction,
 ) -> Any:
-    """Single-node effect repertoire — building block for full effect
-    repertoires.
+    """Return the distribution of a purview unit's next state given a mechanism's state.
 
-    Conditions the purview node's per-unit marginal on the mechanism state
-    (``condition``), marginalizes out the node's inputs that are not part of
-    the mechanism, then reshapes to the canonical purview shape. Unlike
-    :func:`_single_unit_cause_repertoire`, the result is self-describingly
-    canonical (this purview node at full alphabet, every other axis size 1),
-    so it does not rely on the caller's allocation to broadcast.
-
-    ``direction`` selects whether the effect (``EFFECT``) or cause
-    (``CAUSE``) per-unit marginal supplies the factor.
+    ``condition`` gives the state of each mechanism unit. The unit's other inputs are
+    averaged out. The result has the shape of a repertoire over this one unit.
+    ``direction`` selects the cause or the effect side's transition probabilities.
     """
     purview_node = cs._index2unit[purview_node_index]
     if direction == Direction.CAUSE:
@@ -270,37 +316,33 @@ subnormal and has lost some or all of its significant bits."""
 def _rescaled_product(
     shape: tuple[int, ...], factors: Sequence[_Probabilities], *, max_exponent: int = 0
 ) -> _Probabilities:
-    """Product of non-negative arrays rescaled by a common power of two.
+    """Return a product of nonnegative arrays, multiplied by a power of two.
 
-    The default places the largest positive entry in ``[0.5, 1)``. The
-    product can be normalized even when every entry would underflow at
-    its original scale. An entirely zero product stays zero.
+    By default its largest entry is at least 0.5 and less than 1. The product can then be
+    normalized even if all its entries would be too small for a float. A product that is
+    0 everywhere stays 0.
 
     Parameters
     ----------
-    shape : tuple[int, ...]
-        The shape the factors broadcast to.
-    factors : list[numpy.ndarray]
-        Non-negative arrays that broadcast to ``shape``.
+    shape : tuple of int
+        The shape of the product.
+    factors : sequence of numpy.ndarray
+        The arrays, which can be broadcast to ``shape``.
     max_exponent : int, optional
-        Binary exponent of the largest rescaled entry. Raising it keeps
-        small terms representable when summing before normalization.
+        The binary exponent of the largest entry. A larger exponent keeps small entries
+        from becoming 0 if they are to be added up first.
 
     Returns
     -------
     numpy.ndarray
-        The product of ``factors`` times ``2**(max_exponent - e)``,
-        where ``e`` is the binary exponent of its largest entry.
+        The product times ``2**(max_exponent - e)``, where ``e`` is the binary exponent
+        of its largest entry.
 
     Notes
     -----
-    Each factor is split into a mantissa in ``[0.5, 1)`` and a binary
-    exponent. The mantissas are multiplied, renormalizing after each step,
-    and the exponents are added as integers, so the only rounding is that of
-    the mantissa products: about half a unit in the last place per factor.
-    Summing logarithms instead would lose precision in proportion to the
-    size of the logarithm (a relative error near 1e-13 for a product near
-    1e-310).
+    The mantissas are multiplied and the exponents are added as integers, so the only
+    rounding is that of the mantissas. Adding logarithms instead would lose more accuracy
+    the smaller the product is.
     """
     mantissa = np.ones(shape)
     exponent = np.zeros(shape, dtype=np.int64)
@@ -316,32 +358,30 @@ def _rescaled_product(
 
 
 def _probability_product(probabilities: list[float]) -> float:
-    """Product of probabilities, never reporting an underflow as zero.
+    """Return the product of some probabilities, which is 0 only if one of them is.
 
     Parameters
     ----------
-    probabilities : list[float]
-        Probabilities in ``[0, 1]``.
+    probabilities : list of float
+        Probabilities between 0 and 1.
 
     Returns
     -------
     float
-        Their product. It is zero only when some factor is zero.
+        Their product.
 
     Raises
     ------
     FloatingPointError
-        If every factor is positive but the product is below the smallest
-        normal float (about 2.2e-308), where it is zero or has lost
-        significant bits.
+        If every probability is positive but the product is below the smallest
+        normal float (about 2.2e-308), where it is 0 or has lost accuracy.
 
     Notes
     -----
-    A product of positive probabilities is positive: the event is possible,
-    however improbable. Returned as ``0.0`` it would be indistinguishable
-    from an impossible event, and a measure that compares it with another
-    probability by their ratio would report no difference where the true
-    logarithm of the ratio is finite and can be large.
+    A product of positive probabilities is the probability of a possible event, however
+    improbable. If it were returned as 0, it could not be told from the probability of
+    an impossible event, and a measure based on the ratio of two probabilities would
+    give 0 where the logarithm of the ratio is finite and can be large.
     """
     # Multiply Python floats in part order. A true zero may follow a tiny
     # partial product even when NumPy raises on underflow.
@@ -354,11 +394,12 @@ def _probability_product(probabilities: list[float]) -> float:
 
 
 def _cause_tail(cs: _CauseInputs, unit: int, value: int) -> _Tail | None:
-    """Recover a cause likelihood before a marginal rounded to binary64.
+    """Return a unit's cause probabilities before any average could round them to 0.
 
-    Eq. 4 can have a positive result below the least representable
-    probability. A uniform mean over severed or noisy inputs can too.
-    Start from the likelihood before each of these averages.
+    The average over background units (Albantakis et al. 2023, Eq. 4) and the average
+    over inputs that are cut can both give results too small for a float. This returns
+    the mantissas, the exponents, and the units that index them. It returns ``None`` if
+    neither average applies, so that the ordinary table has lost nothing.
     """
     from pyphi.core.tpm.marginalization import _frexp_from_array
     from pyphi.core.tpm.marginalization import _frexp_sum
@@ -402,11 +443,11 @@ def _cause_tail(cs: _CauseInputs, unit: int, value: int) -> _Tail | None:
 
 
 def _safe_cause_normalization(joint: np.ndarray, total: float, n: int) -> bool:
-    """Can division by the likelihood sum recover an accurate posterior?
+    """Return whether dividing the probabilities by their sum gives accurate values.
 
-    A sum of at least one only shrinks each cell. Otherwise even a
-    representable posterior can come from a subnormal likelihood or
-    a positive likelihood rounded to zero during an earlier average.
+    It does if the sum is at least 1, because the entries then only become smaller. If
+    it is less, an entry of the result could come from a probability that had lost
+    accuracy, or had been rounded to 0, before the division.
     """
     if total >= 1.0:
         return True
@@ -437,7 +478,7 @@ def _cause_product(
     shape: tuple[int, ...],
     sums: Sequence[_Probabilities],
 ) -> _Probabilities:
-    """Retain the scale of small cause factors through the final product."""
+    """Return the cause repertoire for probabilities too small to multiply as floats."""
     tails = [_cause_tail(cs, u, cs.state[u]) for u in mechanism]
     if all(tail is None for tail in tails):
         with np.errstate(under="ignore"):
@@ -456,7 +497,7 @@ def _scaled_cause_likelihoods(
     sums: Sequence[_Probabilities],
     tails: Sequence[_Tail | None],
 ) -> _Scaled:
-    """Multiply likelihoods while retaining each state's own binary scale."""
+    """Return each state's product of probabilities, as a mantissa and an exponent."""
     from pyphi.core.tpm.marginalization import _frexp_from_array
     from pyphi.core.tpm.marginalization import _frexp_mul
     from pyphi.core.tpm.marginalization import _frexp_sum
@@ -475,11 +516,10 @@ def _scaled_cause_likelihoods(
 
 
 def _sum_cause_inputs(array: _Probabilities, axes: Sequence[int]) -> _Probabilities:
-    """Sum nonnegative entries before normalizing a tiny cause likelihood.
+    """Sum over some inputs, where an average could round the least float to 0.
 
-    Averaging can round half the least positive float to zero. The number
-    of assignments averaged out for each unit is independent of the
-    purview state, so these divisors cancel in the normalized product.
+    The number of states summed over is the same for every state of the purview, so it
+    cancels when the repertoire is normalized.
     """
     for axis in axes:
         array = _unit_ops.sum_input(array, axis)
@@ -489,7 +529,7 @@ def _sum_cause_inputs(array: _Probabilities, axes: Sequence[int]) -> _Probabilit
 def _cause_input_sums(
     cs: _CauseInputs, mechanism: tuple[int, ...], purview_set: frozenset[int]
 ) -> list[_Probabilities]:
-    """Unaveraged factors for a normalized cause distribution."""
+    """Sum each mechanism unit's probabilities over its inputs outside the purview."""
     sums = []
     for m in mechanism:
         node = cs._index2unit[m]
@@ -505,10 +545,9 @@ def _scaled_cause_probability(
     shape: tuple[int, ...],
     index: tuple[int, ...],
 ) -> tuple[float, int]:
-    """An observed cause probability as a mantissa and binary exponent.
+    """Return one entry of the cause repertoire, as a mantissa and a binary exponent.
 
-    Unlike a normalized array, a single entry can keep its own scale even
-    when it is too small to be represented relative to the modal state.
+    It is accurate even when it is too small to be represented as a float.
     """
     from pyphi.core.tpm.marginalization import _frexp_sum_all
 
@@ -526,19 +565,15 @@ def _scaled_cause_probability(
 def _cause_repertoire_inner(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> Any:
-    """Joint cause repertoire for non-empty mechanism and purview.
+    """Return the cause repertoire of a mechanism and purview that are not empty.
 
-    The joint distribution is the (normalized) product of the per-node
-    cause repertoires.
+    It is the normalized product of one factor per mechanism unit.
 
     Notes
     -----
-    When the per-node likelihoods are so small that their product leaves the
-    float range (a current state that is possible but extremely improbable
-    under every cause state), the product is rescaled by a power of two
-    before it is normalized, so the repertoire is still the correct
-    distribution rather than an array of zeros or of subnormal numbers that
-    kept only a few significant bits.
+    The mechanism's state can be possible and yet so improbable, given every state of the
+    purview, that the product is too small for a float. The product is then rescaled by
+    a power of two before it is normalized, so that the repertoire is still correct.
     """
     purview_set: frozenset[int] = frozenset(purview)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
@@ -574,6 +609,7 @@ def _effect_repertoire_inner(
     purview: tuple[int, ...],
     direction: Direction,
 ) -> Any:
+    """Return the effect repertoire over a purview that is not empty."""
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
         _raise_repertoire_ndim_error(len(alphabet_sizes))
@@ -590,6 +626,11 @@ def _effect_repertoire_inner(
 
 _MAX_REPERTOIRE_SUBSTRATE_SIZE = 63
 MAX_REPERTOIRE_SUBSTRATE_SIZE = _MAX_REPERTOIRE_SUBSTRATE_SIZE
+"""The largest substrate, in units, for which there are repertoire arrays.
+
+NumPy arrays can have at most 64 axes. A unit's transition probabilities have one
+axis per unit and one more for the unit's own state.
+"""
 
 
 _COMPACT_FACTORS_CACHE: dict[
@@ -607,7 +648,7 @@ _COMPACT_DIR_FACTORS_CACHE: dict[
 
 
 def _compact_mean(table: np.ndarray, axes: tuple[int, ...]) -> np.ndarray:
-    """Average inputs in scalar axis order and drop only those dimensions."""
+    """Return the average of a table over some of its axes, without those axes."""
     if not axes:
         return table
     return _unit_ops.marginalize_out(table, axes).squeeze(axis=axes)
@@ -618,7 +659,10 @@ def _extract_compact_from_proper_tpm(
     unit_indices: tuple[int, ...],
     cm: Any,
 ) -> tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]]:
-    """Extract per-unit ``(tables, inputs)`` in global node indices from a proper TPM."""
+    """Return each unit's table and inputs, from a TPM over the system's units only.
+
+    The inputs are given by their indices in the substrate.
+    """
     tables: dict[int, np.ndarray] = {}
     inputs: dict[int, tuple[int, ...]] = {}
     for slot, unit in enumerate(unit_indices):
@@ -656,13 +700,23 @@ def compact_directional_unit_factors(
     ]
     | None
 ):
-    """Return ``(eff_tables, eff_inputs, cause_tables, cause_inputs)`` without
-    NumPy's 64-axis limit.
+    """Return the system units' effect and cause probabilities, as tables over inputs.
 
-    Extends :func:`compact_unit_factors` to partitioned systems and proper
-    subsets under ``CAUSAL_MARGINALIZATION`` (IIT 4.0 Eq. 4) by reading
-    ``proper_effect_marginal`` and ``proper_cause_marginal`` directly in
-    compact form and averaging out severed ``cs.cm`` edges.
+    These tables have no axes for units that are not inputs, so they exist for substrates
+    of any size. Connections that the system's partition cuts are averaged out.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+
+    Returns
+    -------
+    tuple or None
+        ``(effect_tables, effect_inputs, cause_tables, cause_inputs)``. For each
+        unit, the tables have one axis per input unit and a last axis for the unit's
+        own state, and the inputs are the units that those axes stand for. ``None``
+        if ``cs`` is of another class, such as a system of macro units.
     """
     shared = compact_unit_factors(cs)
     if shared is not None:
@@ -699,16 +753,22 @@ def compact_directional_unit_factors(
 def compact_unit_factors(
     cs: Any,
 ) -> tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]] | None:
-    """Return compact per-unit ``(tables, inputs)`` avoiding NumPy's 64-axis limit.
+    """Return the system units' transition probabilities, if equal in both directions.
 
-    Applies to unpartitioned micro :class:`~pyphi.system.System` instances backed
-    by a :class:`~pyphi.core.tpm.factored.FactoredTPM` when either the system
-    spans the whole substrate (no background units) or its cause-side background
-    convention is ``CONDITION_CURRENT_STATE`` (where cause and effect marginals
-    both condition external units at the background reference state).
+    They are the same if the system is not partitioned and either has no background
+    units or holds them in their current states for causes as well
+    (``"CONDITION_CURRENT_STATE"``).
 
-    Returns ``None`` outside that domain. Cached per ``System`` instance via
-    weakref finalization so callers share one extraction.
+    Parameters
+    ----------
+    cs : System
+        The system.
+
+    Returns
+    -------
+    tuple or None
+        ``(tables, inputs)``, as for :func:`compact_directional_unit_factors`, or
+        ``None`` if the two directions differ.
     """
     from pyphi.core.tpm.factored import FactoredTPM
     from pyphi.system import System
@@ -767,7 +827,7 @@ def _compact_unit_effect_vec(
     inputs: tuple[int, ...],
     fixed_state: dict[int, int],
 ) -> np.ndarray:
-    """Condition inputs present in ``fixed_state`` and average all others."""
+    """Return a unit's distribution with some inputs held and the others averaged."""
     # Conditioning removes fixed axes. Every axis left except the last
     # is an input. A single multi-axis sum can exceed the φ tolerance
     # even on a binary table with identical rows.
@@ -782,13 +842,24 @@ def compact_cause_repertoire_bundle(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute ``(forward, selectivity, unconstrained)`` cause repertoires in
-    compact purview-only shape ``tuple(alphabet_sizes[u] for u in sorted(purview))``.
+    """Return a mechanism's forward, cause and unconstrained forward cause repertoires.
 
-    Mathematically identical to ``(forward_cause_repertoire, cause_repertoire,
-    unconstrained_forward_cause_repertoire)`` squeezed to the purview axes,
-    without allocating one NumPy axis per substrate unit (so sparse substrates
-    scale past NumPy's 64-axis limit).
+    They are the same as :func:`forward_cause_repertoire`, :func:`cause_repertoire` and
+    :func:`unconstrained_forward_cause_repertoire`, but have axes for the purview's units
+    only. They therefore exist for substrates with more than 63 units.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism, purview : tuple of int
+        The indices of the units.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        The three repertoires, each with one axis per purview unit, in ascending
+        order.
     """
     extracted = compact_directional_unit_factors(cs)
     if extracted is None:
@@ -845,7 +916,10 @@ def compact_effect_repertoire(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> np.ndarray:
-    """Compute the effect repertoire in compact purview-only shape."""
+    """Return the effect repertoire, with axes for purview units only.
+
+    See :func:`effect_repertoire` and :func:`compact_cause_repertoire_bundle`.
+    """
     extracted = compact_directional_unit_factors(cs)
     if extracted is None:
         _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
@@ -876,7 +950,10 @@ def compact_repertoire(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> np.ndarray:
-    """Compute cause or effect repertoire in compact purview-only shape."""
+    """Return the cause or effect repertoire, with axes for purview units only.
+
+    See :func:`repertoire` and :func:`compact_cause_repertoire_bundle`.
+    """
     if direction == Direction.CAUSE:
         return compact_cause_repertoire_bundle(cs, mechanism, purview)[1]
     if direction == Direction.EFFECT:
@@ -890,7 +967,10 @@ def compact_unconstrained_forward_effect_repertoire(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> np.ndarray:
-    """Compute unconstrained forward effect repertoire in compact purview shape."""
+    """Return the unconstrained effect repertoire, with axes for purview units only.
+
+    See :func:`unconstrained_forward_effect_repertoire`.
+    """
     extracted = compact_directional_unit_factors(cs)
     if extracted is None:
         _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
@@ -965,7 +1045,7 @@ def compact_unconstrained_forward_effect_repertoire(
 
 
 def _raise_repertoire_ndim_error(n: int) -> Never:
-    """Raise a clear error when repertoire axes exceed NumPy's 64-axis limit."""
+    """Raise the error for a substrate with too many units for repertoire arrays."""
     raise ValueError(
         f"repertoire computation requires at most "
         f"{_MAX_REPERTOIRE_SUBSTRATE_SIZE} substrate units (got {n}), "
@@ -984,18 +1064,35 @@ def cause_repertoire(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> Any:
-    """Cause repertoire πc(z | m) of a mechanism over a purview.
+    """Return the cause repertoire, the probability of each previous purview state.
 
-    The distribution over purview (cause) states specified by the mechanism,
-    obtained by Bayesian inversion of the per-node cause factors under a
-    uniform prior over cause states (Albantakis et al. 2023, Eq. 33).
+    The cause repertoire π_c(z | m) is conditional on the mechanism's current state. It
+    follows by Bayes' rule from the probability of that state given each purview state
+    (:func:`forward_cause_repertoire`), with every purview state equally probable
+    beforehand (Albantakis et al. 2023, Eq. 33).
+    :meth:`System.cause_repertoire <pyphi.system.System.cause_repertoire>` calls this
+    function.
+
+    Parameters
+    ----------
+    cs : System
+        The system, whose current state gives the mechanism's state.
+    mechanism, purview : tuple of int
+        The indices of the units.
 
     Returns
     -------
     numpy.ndarray
-        The normalized cause repertoire. An empty purview yields
-        ``array([1.0])``; an empty mechanism yields the maximum-entropy
-        (unconstrained) distribution over the purview.
+        The distribution, with one axis per unit of the substrate. Axes of units
+        outside the purview have size 1. It is uniform for an empty mechanism, and
+        ``array([1.0])`` for an empty purview. It is all zeros if no purview state can
+        lead to the mechanism's state.
+
+    Raises
+    ------
+    ValueError
+        If the substrate has more than 63 units, or the repertoire more than
+        :data:`MAX_FORWARD_ARRAY_ENTRIES` entries.
     """
     if kwargs:
         raise TypeError(
@@ -1025,14 +1122,40 @@ def effect_repertoire(
     mechanism_state: Any | None = None,
     direction: Direction = Direction.EFFECT,
 ) -> Any:
-    """Effect repertoire πe(z | m) of a mechanism over a purview.
+    """Return the effect repertoire, the probability of each next purview state.
 
-    The distribution over purview (effect) states specified by the mechanism,
-    formed as the product of the per-node effect factors conditioned on the
-    mechanism state (Albantakis et al. 2023, Eq. 29). An empty purview yields
-    ``array([1.0])``. When ``mechanism_state`` is ``None`` it is read from
-    ``cs.state``; ``direction`` selects which per-node marginal (effect or
-    cause) supplies the factors.
+    The effect repertoire π_e(z | m) is conditional on the mechanism's current state.
+    Purview units are independent given that state, so it is the product of one
+    distribution per purview unit, with the unit's inputs outside the mechanism averaged
+    out (Albantakis et al. 2023, Eq. 29).
+    :meth:`System.effect_repertoire <pyphi.system.System.effect_repertoire>` calls this
+    function.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    mechanism_state : tuple of int, optional
+        The state of each mechanism unit. ``None`` uses the system's current state.
+    direction : Direction, optional
+        Which transition probabilities to use. ``CAUSE`` uses those for causes, in
+        which the background units are averaged over instead of held in their current
+        states.
+
+    Returns
+    -------
+    numpy.ndarray
+        The distribution, with one axis per unit of the substrate. Axes of units
+        outside the purview have size 1. It is ``array([1.0])`` for an empty purview.
+
+    Raises
+    ------
+    ValueError
+        If ``mechanism_state`` has the wrong length, the substrate has more than 63
+        units, or the repertoire has more than :data:`MAX_FORWARD_ARRAY_ENTRIES`
+        entries.
     """
     if not purview:
         return np.array([1.0])
@@ -1057,6 +1180,25 @@ def repertoire(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> Any:
+    """Return the cause or effect repertoire of a mechanism over a purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` for :func:`cause_repertoire` or ``EFFECT`` for
+        :func:`effect_repertoire`.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    **kwargs
+        Further arguments for :func:`effect_repertoire`.
+
+    Returns
+    -------
+    numpy.ndarray
+        The repertoire.
+    """
     if direction == Direction.CAUSE:
         return cause_repertoire(cs, mechanism, purview, **kwargs)
     if direction == Direction.EFFECT:
@@ -1068,14 +1210,62 @@ def repertoire(
 def unconstrained_repertoire(
     cs: Any, direction: Direction, purview: tuple[int, ...]
 ) -> Any:
+    """Return the cause or effect repertoire of an empty mechanism.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    purview : tuple of int
+        The indices of the units.
+
+    Returns
+    -------
+    numpy.ndarray
+        The repertoire. See :func:`unconstrained_cause_repertoire` and
+        :func:`unconstrained_effect_repertoire`.
+    """
     return repertoire(cs, direction, (), purview)
 
 
 def unconstrained_cause_repertoire(cs: Any, purview: tuple[int, ...]) -> Any:
+    """Return the cause repertoire of an empty mechanism, a uniform distribution.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    purview : tuple of int
+        The indices of the units.
+
+    Returns
+    -------
+    numpy.ndarray
+        The distribution, laid out as for :func:`cause_repertoire`.
+    """
     return cause_repertoire(cs, (), purview)
 
 
 def unconstrained_effect_repertoire(cs: Any, purview: tuple[int, ...]) -> Any:
+    """Return the effect repertoire of an empty mechanism.
+
+    It is the product of the purview units' distributions, each averaged over all states
+    of the unit's inputs. It is not uniform in general.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    purview : tuple of int
+        The indices of the units.
+
+    Returns
+    -------
+    numpy.ndarray
+        The distribution, laid out as for :func:`effect_repertoire`.
+    """
     return effect_repertoire(cs, (), purview)
 
 
@@ -1086,6 +1276,32 @@ def expand_repertoire(
     *,
     new_purview: tuple[int, ...] | None = None,
 ) -> Any:
+    """Return a repertoire extended to a larger purview.
+
+    The repertoire is multiplied by the unconstrained repertoire of the added units, so
+    these are independent of the original ones.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``, the kind of repertoire.
+    repertoire_array : numpy.ndarray or None
+        The repertoire. ``None`` gives ``None``.
+    new_purview : tuple of int, optional
+        The larger purview. ``None`` uses all units of the system.
+
+    Returns
+    -------
+    numpy.ndarray or None
+        The distribution over ``new_purview``.
+
+    Raises
+    ------
+    ValueError
+        If ``new_purview`` does not contain the original purview.
+    """
     if repertoire_array is None:
         return None
     purview = _dist.purview(repertoire_array)
@@ -1106,6 +1322,10 @@ def expand_repertoire(
 def expand_cause_repertoire(
     cs: Any, repertoire_array: Any, *, new_purview: tuple[int, ...] | None = None
 ) -> Any:
+    """Return a cause repertoire extended to a larger purview.
+
+    See :func:`expand_repertoire`.
+    """
     return expand_repertoire(
         cs, Direction.CAUSE, repertoire_array, new_purview=new_purview
     )
@@ -1114,6 +1334,10 @@ def expand_cause_repertoire(
 def expand_effect_repertoire(
     cs: Any, repertoire_array: Any, *, new_purview: tuple[int, ...] | None = None
 ) -> Any:
+    """Return an effect repertoire extended to a larger purview.
+
+    See :func:`expand_repertoire`.
+    """
     return expand_repertoire(
         cs, Direction.EFFECT, repertoire_array, new_purview=new_purview
     )
@@ -1132,21 +1356,39 @@ def partitioned_repertoire(
     ),
     **kwargs: Any,
 ) -> Any:
-    """Compute the repertoire of a partitioned mechanism and purview.
+    """Return the repertoire when a partition cuts the mechanism and purview into parts.
 
-    For composite measures (multi-argument signature consuming forward,
-    partitioned, and selectivity repertoires at a specific state), the
-    result is a scalar product of forward probabilities evaluated at the
-    purview state. For other measure shapes, the result is the product
-    of per-part repertoires as a distribution.
+    The units in each part of the purview depend only on the mechanism units in the same
+    part, so the result is the product of the parts' own repertoires.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    partition : iterable of Part
+        The parts, each with a ``mechanism`` and a ``purview``.
+    mechanism_measure : callable
+        The measure that the result is for, which determines what is returned.
+    **kwargs
+        ``state``, the purview state, is required for composite measures.
+        ``mechanism_state`` replaces the mechanism's current state.
+
+    Returns
+    -------
+    float or numpy.ndarray
+        For a composite measure, as in IIT 4.0, the product of the parts' forward
+        probabilities for the purview state ``state``. For any other measure, the
+        distribution over all purview states.
 
     Raises
     ------
+    ValueError
+        If a composite measure is given without a ``state``.
     FloatingPointError
-        For a composite measure, if every part's forward probability is
-        positive but their product is below the smallest normal float. The
-        partitioned probability can then lose significant bits or round
-        to zero, making a possible event look impossible.
+        If the probability for a composite measure is positive but too small to be
+        accurate as a float.
     """
     mechanism_state = kwargs.get("mechanism_state")
     if satisfies_composite_measure(mechanism_measure):
@@ -1219,46 +1461,37 @@ def forward_cause_repertoire(
     purview_state: tuple[int, ...] | None = None,
     mechanism_state: tuple[int, ...] | None = None,
 ) -> Any:
-    """Forward cause repertoire: the probability of the mechanism's state
-    given each state of the purview.
+    """Return the probability of a mechanism's state given each previous purview state.
+
+    This is the forward cause repertoire p_c(m | z). It is the product of one probability
+    per mechanism unit, with the unit's inputs outside the purview averaged out
+    (Albantakis et al. 2023, Eq. 30). Normalized over the purview states, it is the cause
+    repertoire.
 
     Parameters
     ----------
     cs : System
         The system.
-    mechanism : tuple[int, ...]
-        The mechanism units.
-    purview : tuple[int, ...]
-        The purview units.
-    purview_state : tuple[int, ...], optional
-        A single purview state, in the order of ``purview``. When given,
-        only the entry at that state is computed and every other entry is
+    mechanism, purview : tuple of int
+        The indices of the units.
+    purview_state : tuple of int, optional
+        A single purview state to evaluate. All other entries of the result are then
         ``NaN``.
-    mechanism_state : tuple[int, ...], optional
-        The mechanism's state, in the order of ``mechanism``. Defaults to
-        its current state.
+    mechanism_state : tuple of int, optional
+        The state of each mechanism unit. ``None`` uses the system's current state.
 
     Returns
     -------
     numpy.ndarray
-        The likelihoods p_c(m | z) over the purview states z, in the
-        canonical repertoire shape. They are not normalized over z; the
-        cause repertoire (Albantakis et al. 2023, Eq. 33) is their
-        normalization.
+        The probabilities, with one axis per unit of the substrate. Axes of units
+        outside the purview have size 1. In general they do not sum to 1.
 
-    Notes
-    -----
-    The units are conditionally independent given the previous state, so
-    the likelihood is a product of one factor per mechanism unit,
-
-    .. math::
-        p_c(m \\mid z) = \\prod_{a \\in M} p_c(m_a \\mid z),
-
-    in which each factor is the unit's cause conditional with its inputs
-    outside the purview averaged. The whole repertoire is therefore the
-    product of the per-unit arrays that :func:`cause_repertoire` normalizes,
-    and costs one multiplication per mechanism unit rather than one
-    repertoire per purview state.
+    Raises
+    ------
+    ValueError
+        If ``mechanism_state`` has the wrong length, the substrate has more than 63
+        units, or the array would have more than :data:`MAX_FORWARD_ARRAY_ENTRIES`
+        entries.
     """
     # Convert Boolean letters before caching. A Boolean mask and an integer
     # index have the same hash but select different entries in NumPy.
@@ -1279,6 +1512,7 @@ def _forward_cause_repertoire_inner(
     purview_state: tuple[int, ...] | None,
     mechanism_state: tuple[int, ...] | None,
 ) -> Any:
+    """Return the cached calculation of :func:`forward_cause_repertoire`."""
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
@@ -1326,8 +1560,10 @@ def _forward_cause_repertoire_inner(
 def _forward_cause_factor(
     cs: Any, unit: int, unit_state: int, purview_set: frozenset[int]
 ) -> Any:
-    """Probability of one unit's state given each purview state, with the
-    unit's inputs outside the purview averaged."""
+    """Return the probability of one unit's state, given each state of the purview.
+
+    The unit's inputs outside the purview are averaged out.
+    """
     node = cs._index2unit[unit]
     if unit_state == node.state:
         return _single_unit_cause_repertoire(cs, unit, purview_set)
@@ -1342,7 +1578,10 @@ def forward_effect_repertoire(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> Any:
-    """Forward effect repertoire is identical to the effect repertoire."""
+    """Return the forward effect repertoire, which is the effect repertoire.
+
+    See :func:`effect_repertoire`.
+    """
     return effect_repertoire(cs, mechanism, purview, **kwargs)
 
 
@@ -1354,6 +1593,28 @@ def forward_repertoire(
     purview_state: tuple[int, ...] | None = None,
     **kwargs: Any,
 ) -> Any:
+    """Return the forward cause or effect repertoire of a mechanism over a purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` for :func:`forward_cause_repertoire` or ``EFFECT`` for
+        :func:`forward_effect_repertoire`.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    purview_state : tuple of int, optional
+        For ``CAUSE``, a single purview state to evaluate. It is ignored for
+        ``EFFECT``.
+    **kwargs
+        Further arguments for the function of that direction.
+
+    Returns
+    -------
+    numpy.ndarray
+        The probabilities.
+    """
     if direction == Direction.CAUSE:
         return forward_cause_repertoire(cs, mechanism, purview, purview_state, **kwargs)
     if direction == Direction.EFFECT:
@@ -1363,24 +1624,24 @@ def forward_repertoire(
 
 
 _MAX_FORWARD_SWEEP_STATES = 2**18
-"""Largest number of mechanism states that the chunked split-purview BLAS
-unconstrained forward effect repertoire will sweep.
+"""The most mechanism states over which an effect repertoire is averaged state by state.
 
-Taken only when factor elimination (direct or split-purview) exceeds
-:data:`_MAX_FORWARD_ARRAY_ENTRIES`. Working memory is bounded at ~16 MiB
-and 18 binary dense units finish in ~10-20 s; above this bound it raises
-instead of grinding for minutes or hours."""
+:func:`unconstrained_forward_effect_repertoire` does this only if averaging over one
+unit at a time would need an array with more than :data:`MAX_FORWARD_ARRAY_ENTRIES`
+entries. With more states than this, it raises an error, because it would take too long.
+"""
 
 _MAX_FORWARD_ARRAY_ENTRIES = 2**24
 MAX_FORWARD_ARRAY_ENTRIES = _MAX_FORWARD_ARRAY_ENTRIES
-"""Entry limit for a dense repertoire, including expanded and partitioned outputs.
+"""The largest number of entries in a repertoire or in an intermediate table.
 
-Also bounds individual elimination tables. At eight bytes per entry the
-limit is 128 MiB per array. Scalar probabilities require no joint output."""
+At eight bytes per entry, this is 128 MiB. The probability of a single state does not
+need such an array.
+"""
 
 
 def _validate_sweep_size(states: int, what: str, over: tuple[int, ...]) -> None:
-    """Raise when a full-state sweep would walk more states than it can finish."""
+    """Raise an error if there are too many states to go through one by one."""
     if states > _MAX_FORWARD_SWEEP_STATES:
         raise ValueError(
             f"{what} over {over} is infeasible at this size: it walks "
@@ -1390,7 +1651,7 @@ def _validate_sweep_size(states: int, what: str, over: tuple[int, ...]) -> None:
 
 
 def _validate_array_size(entries: int, what: str, over: tuple[int, ...]) -> None:
-    """Raise when a computation would build an array larger than it may."""
+    """Raise an error if a calculation needs too large an array."""
     if entries > _MAX_FORWARD_ARRAY_ENTRIES:
         raise ValueError(
             f"{what} over {over} is infeasible at this size: it needs an "
@@ -1407,7 +1668,10 @@ _EFFECT_FACTOR_CACHE: dict[
 def _marginalized_effect_factor(
     cs: Any, unit: int, kept_inputs: frozenset[int]
 ) -> tuple[Any, tuple[Any, ...], dict[Any, int]]:
-    """Return cached marginalized effect table for ``unit`` keeping ``kept_inputs``."""
+    """Average a unit's effect probabilities over all inputs but ``kept_inputs``.
+
+    Returns the table as a factor: the array, its variables and their sizes.
+    """
     cs_id = id(cs)
     per_system = _EFFECT_FACTOR_CACHE.get(cs_id)
     if per_system is None:
@@ -1433,56 +1697,45 @@ def _marginalized_effect_factor(
 def unconstrained_forward_effect_repertoire(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> Any:
-    """Unconstrained forward effect repertoire: the forward effect repertoire
-    averaged uniformly over the mechanism's states.
+    """Return the effect repertoire averaged over all states of the mechanism.
+
+    Every state of the mechanism has equal weight (Albantakis et al. 2023, Eq. 31). It is
+    the probability that intrinsic information compares the effect repertoire with. It
+    differs from :func:`unconstrained_effect_repertoire` in general, because averaging
+    over the mechanism's states together keeps the dependence between purview units that
+    share an input.
 
     Parameters
     ----------
     cs : System
         The system.
-    mechanism : tuple[int, ...]
-        The mechanism units.
-    purview : tuple[int, ...]
-        The purview units.
+    mechanism, purview : tuple of int
+        The indices of the units.
 
     Returns
     -------
     numpy.ndarray
-        The read-only array of
-
-        .. math::
-            \\frac{1}{|Ω_M|} \\sum_{m \\in Ω_M} \\prod_{j \\in Z}
-            p_e(z_j \\mid m),
-
-        in the canonical repertoire shape.
+        The distribution, laid out as for :func:`effect_repertoire`.
 
     Raises
     ------
     ValueError
-        If the purview has more than :data:`_MAX_FORWARD_ARRAY_ENTRIES`
-        states, or if the purview units' inputs are too densely coupled to
-        sum out within that many entries and the mechanism has more than
-        :data:`_MAX_FORWARD_SWEEP_STATES` states.
+        If the repertoire is too large, or if the purview units share so many inputs
+        that the average cannot be computed one unit at a time and there are too many
+        mechanism states to go through.
 
     Notes
     -----
-    Each purview unit's factor depends only on the mechanism units that are
-    its inputs, so the sum over mechanism states is a sum over a product of
-    small tables. It is evaluated by summing out one mechanism unit at a
-    time: the factors that depend on the unit are multiplied, the product
-    is averaged over the unit's states, and the result replaces them
-    (variable elimination). The unit summed out next is the one whose
-    product is smallest. The cost is the size of the largest product, which
-    for sparsely connected units is far below the number of mechanism
-    states: a ring of n units needs arrays of a few dozen entries where
-    averaging state by state needs 2ⁿ repertoires.
+    Each purview unit depends only on its own inputs, so the average is over a product of
+    small tables. It is computed by averaging out one mechanism unit at a time, each time
+    the unit whose tables have the smallest product (variable elimination). The largest
+    of these products determines the cost. In a ring of 10 binary units, each with itself
+    and its two neighbors as inputs, it has 2¹⁴ entries if the mechanism and the purview
+    are the whole ring. Going through the mechanism's states would take 2¹⁰ repertoires
+    of 2¹⁰ entries each.
 
-    Averaging one unit at a time keeps the rounding error at a few units in
-    the last place per mechanism unit, whatever the number of states. The
-    result can differ from a single mean over all states in the final bits;
-    downstream comparisons are tolerance-based.
-
-    Results are not memoized.
+    The rounding error grows with the number of mechanism units, not of states. The
+    result is not cached.
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     shape = repertoire_shape(
@@ -1555,19 +1808,19 @@ def unconstrained_forward_effect_repertoire(
 def _multiply(
     factors: Sequence[tuple[Any, tuple[Any, ...]]], sizes: dict[Any, int]
 ) -> tuple[Any, tuple[Any, ...]]:
-    """Multiply labelled arrays, aligning their axes by variable.
+    """Return the product of some factors, with their axes matched by variable.
 
     Parameters
     ----------
-    factors : Sequence[tuple[numpy.ndarray, tuple]]
-        Arrays, each with the variable that every axis ranges over.
+    factors : sequence of tuple
+        The factors, each an array and the variables of its axes.
     sizes : dict
         The number of states of each variable.
 
     Returns
     -------
-    tuple[numpy.ndarray, tuple]
-        The product, and its variables in order of first appearance.
+    tuple
+        The product, as a factor. Its variables are in order of first appearance.
     """
     variables = tuple(dict.fromkeys(v for _, labels in factors for v in labels))
     position = {variable: axis for axis, variable in enumerate(variables)}
@@ -1586,10 +1839,10 @@ def _multiply(
 def _sum_out(
     factors: list[tuple[Any, tuple[Any, ...]]], variable: Any, sizes: dict[Any, int]
 ) -> list[tuple[Any, tuple[Any, ...]]]:
-    """Average a variable out of a list of labelled arrays.
+    """Average a product of factors over one variable.
 
-    The arrays that depend on ``variable`` are replaced by the mean over it
-    of their product; the others are returned unchanged.
+    The factors that depend on ``variable`` are replaced by the average of their product.
+    The others are returned as they are.
     """
     touched = [factor for factor in factors if variable in factor[1]]
     if not touched:
@@ -1608,11 +1861,11 @@ def _small_elimination_order(
     entries: Callable[[set[Any]], int],
     max_entries: int,
 ) -> tuple[list[Any], int] | None:
-    """Find a feasible order for a small full contraction, if one exists.
+    """Return an order for averaging out few variables within a size limit, if any.
 
-    A path through eliminated vertices connects its surviving endpoints.
-    Thus the remaining vertices determine all edges, regardless of the
-    order so far. Visit each failed subset just once.
+    This tries every order. The variables that remain determine the size of the next
+    table whatever the order so far, so each set of remaining variables is tried only
+    once.
     """
     failed: set[frozenset[Any]] = set()
 
@@ -1653,15 +1906,15 @@ def _elimination_order_with_cost(
     eliminate: frozenset[Any] | None = None,
     _retry: bool = False,
 ) -> tuple[list[Any], int] | None:
-    """Find a bounded elimination order and count total table entries.
+    """Return an order for averaging out variables, and the total size of its tables.
 
-    Return ``None`` if no order was found within the per-table limit.
+    Returns ``None`` if no order was found that keeps each table within ``max_entries``.
     """
 
     binary = all(k == 2 for k in sizes.values())
 
     def entries(variables: set[Any]) -> int:
-        """Size of a product, stopping once it exceeds the limit."""
+        """Return the size of a table, or a number above the limit if it is too large."""
         if binary:
             return 1 << len(variables)
         count = 1
@@ -1699,7 +1952,7 @@ def _elimination_order_with_cost(
     costs = {v: entries(neighbors[v]) for v in sorted(neighbors)}
 
     def retry_choice() -> Any:
-        """Minimize the peak over the next two steps, then new edges."""
+        """Return the variable that keeps the next two tables smallest."""
         ranked = sorted(costs, key=costs.__getitem__)
         over = max_entries + 1
 
@@ -1770,39 +2023,35 @@ def _elimination_order(
     *,
     eliminate: frozenset[Any] | None = None,
 ) -> list[Any] | None:
-    """Choose the order in which to sum the mechanism variables out.
+    """Return an order for averaging out variables that keeps each table within a limit.
 
     Parameters
     ----------
-    scopes : Sequence[tuple]
-        The variables of each factor. A mechanism variable is ``("m", i)``;
-        a purview variable ``("z", j)`` is never summed out.
+    scopes : sequence of tuple
+        The variables of each factor. Purview variables ``("z", j)`` are never
+        averaged out.
     sizes : dict
         The number of states of each variable.
     max_entries : int
-        The largest product, in entries, that may be formed.
+        The largest number of entries in a product of tables.
     eliminate : frozenset, optional
-        Specific ``("m", ...)`` variables to eliminate; defaults to all
-        ``("m", ...)`` variables in ``scopes``.
+        The mechanism variables ``("m", i)`` to average out. ``None`` means all of
+        them.
 
     Returns
     -------
     list or None
-        The mechanism variables in elimination order, or ``None`` if the
-        planner finds no order within the limit.
+        The variables in order, or ``None`` if no order was found.
 
     Notes
     -----
-    At each step, sum out the variable whose remaining factors form the
-    smallest product by entry count. Break ties by lowest unit index.
-    If a full contraction fails after introducing new edges, retry once.
-    Minimize the peak size over the next two eliminations. Break ties by
-    the total size of new pairwise tables, then the second product size
-    and finally unit index. On a cycle with alphabet sizes (3, 2, 3, 4)
-    this reduces the peak from 36 to 24 entries. If both heuristics
-    fail on a full contraction of at most 12 variables, check feasibility
-    by subset search. A larger problem can still have a feasible order
-    when the planner declines.
+    Each step takes the variable whose tables have the smallest product, and the lowest
+    index among equals. If that fails when all variables are to be averaged out, a second
+    attempt looks two steps ahead: it minimizes the larger of the next two products, then
+    the number of pairs of variables that come into a common table for the first time,
+    then the second product. If this also fails and
+    there are at most 12 variables, all orders are tried. For more variables an order can
+    exist even if none is found.
     """
     result = _elimination_order_with_cost(
         scopes, sizes, max_entries, eliminate=eliminate
@@ -1815,7 +2064,23 @@ def elimination_work_entries(
     sizes: dict[Any, int],
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> int | None:
-    """Count the chosen order's entries, or return ``None`` if planning fails."""
+    """Return the total size of the tables for averaging out all mechanism variables.
+
+    Parameters
+    ----------
+    scopes : sequence of tuple
+        The variables of each factor.
+    sizes : dict
+        The number of states of each variable.
+    max_entries : int, optional
+        The largest number of entries in one table.
+
+    Returns
+    -------
+    int or None
+        The number of entries, or ``None`` if no order was found that keeps every
+        table within ``max_entries``.
+    """
     result = _elimination_order_with_cost(scopes, sizes, max_entries)
     return None if result is None else result[1]
 
@@ -1828,7 +2093,10 @@ def _split_purview_halves(
     list[tuple[Any, tuple[Any, ...]]],
     list[Any],
 ]:
-    """Partition purview factors into two balanced halves minimizing shared ``m``."""
+    """Divide the purview's factors into halves that share few mechanism variables.
+
+    Returns the two halves and the variables that they share.
+    """
     n = len(factors)
     mid = n // 2
     by_unit = sorted(range(n), key=lambda idx: factors[idx][1][-1][1])
@@ -1873,12 +2141,11 @@ def _unconstrained_forward_effect_split_elim(
     shape: Sequence[int],
     max_entries: int,
 ) -> Any | None:
-    """Exact unconstrained forward effect via balanced split-purview elimination + BLAS.
+    """Average over mechanism states, computing the halves of the purview separately.
 
-    Eliminates private mechanism variables independently inside each half of
-    the purview, keeping only the shared boundary ``B`` open, then contracts
-    ``(L @ R) / |Ω_B|`` via BLAS. Returns ``None`` if any intermediate or
-    output tensor would exceed ``max_entries``.
+    In each half, the mechanism variables that the other does not depend on are averaged
+    out. A matrix product then averages over the shared ones. Returns ``None`` if a table
+    would have more than ``max_entries`` entries.
     """
     if len(factors) < 2 or math.prod(shape) > max_entries:
         return None
@@ -1934,24 +2201,21 @@ def contract_factor_mean(
     *,
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> float | None:
-    """Average out all ``("m", ...)`` variables in a factor list by elimination.
+    """Return the average of a product of factors over all of its variables.
 
     Parameters
     ----------
-    factors : Sequence[tuple[numpy.ndarray, tuple]]
-        Arrays paired with their variable labels (every label must be an
-        ``("m", ...)`` variable to be summed out).
+    factors : sequence of tuple
+        The factors, each an array and its ``("m", i)`` variables.
     sizes : dict
-        Number of states of each variable.
+        The number of states of each variable.
     max_entries : int, optional
-        Largest intermediate array permitted during elimination (defaults to
-        :data:`_MAX_FORWARD_ARRAY_ENTRIES`).
+        The largest number of entries in an intermediate table.
 
     Returns
     -------
     float or None
-        The mean of the product of ``factors`` over all variables, or ``None``
-        if the elimination order would exceed ``max_entries``.
+        The average, or ``None`` if it needs a larger table.
     """
     order = _elimination_order(
         [variables for _, variables in factors], sizes, max_entries
@@ -1968,7 +2232,7 @@ def _align_log_factors(
     touched: Sequence[tuple[Any, tuple[Any, ...]]],
     sizes: dict[Any, int],
 ) -> tuple[Any, tuple[Any, ...]]:
-    """Sum aligned log-probability arrays across ``touched``."""
+    """Return the sum of some factors, with their axes matched by variable."""
     variables = tuple(dict.fromkeys(v for _, labels in touched for v in labels))
     pos = {variable: axis for axis, variable in enumerate(variables)}
     total: Any = None
@@ -1987,24 +2251,25 @@ def contract_log_sum_exp(
     *,
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> float | None:
-    """Compute ``ln Σ_x exp(Σ_f log_factor_f(x))`` via log-space elimination.
+    """Return the natural logarithm of a product of factors summed over all variables.
+
+    The factors are given by their logarithms, so that very small products are not lost.
 
     Parameters
     ----------
-    log_factors : Sequence[tuple[numpy.ndarray, tuple]]
-        Natural-log factor arrays paired with their ``("m", ...)`` variable
-        labels. Zero probabilities are represented by ``-inf``.
+    log_factors : sequence of tuple
+        The factors, each an array of natural logarithms and its ``("m", i)``
+        variables. A probability of 0 is ``-inf``.
     sizes : dict
-        Number of states of each ``("m", ...)`` variable in the full space.
+        The number of states of each variable, including those that no factor
+        depends on.
     max_entries : int, optional
-        Largest intermediate array permitted during elimination (defaults to
-        :data:`_MAX_FORWARD_ARRAY_ENTRIES`).
+        The largest number of entries in an intermediate table.
 
     Returns
     -------
     float or None
-        Exact natural log of the full partition function over ``sizes``, or
-        ``None`` if the elimination order exceeds ``max_entries``.
+        The logarithm of the sum, or ``None`` if it needs a larger table.
     """
     order = _elimination_order(
         [variables for _, variables in log_factors], sizes, max_entries
@@ -2040,39 +2305,39 @@ def contract_log_posteriors(
     at: dict[Any, int] | None = None,
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> tuple[float, float, dict[Any, int], float] | None:
-    """Normalize a product of likelihoods and find its two largest posteriors.
+    """Return the two most probable states under a normalized product of factors.
 
     Parameters
     ----------
-    factors : sequence of pairs
-        Each pair contains a likelihood and its ordered ``("m", i)`` axes.
-        A likelihood is a nonnegative array or a pair of mantissa and
-        exponent arrays as returned by ``frexp``.
+    factors : sequence of tuple
+        The factors, each with its ``("m", i)`` variables. A factor is an array of
+        nonnegative numbers, or a pair of arrays with their mantissas and exponents
+        (:obj:`numpy.frexp`).
     sizes : dict
-        Alphabet sizes, including those of variables absent from all factors.
+        The number of states of each variable, including those that no factor
+        depends on.
     at : dict, optional
-        A full assignment at which to evaluate the posterior instead of
-        searching for the largest two values.
+        A state of all variables to evaluate, instead of searching for the most
+        probable ones.
     max_entries : int, optional
-        Maximum number of entries in each intermediate table.
+        The largest number of entries in an intermediate table.
 
     Returns
     -------
-    tuple[float, float, dict, float] or None
-        The two largest log posteriors, an assignment attaining the first,
-        and the log of the total unnormalized mass. With ``at``, the first
-        value is its log posterior and the second is ``-inf``. Zero mass
-        gives ``-inf`` for all three logs. Return ``None`` when the chosen
-        elimination order exceeds the table limit.
+    tuple or None
+        The natural logarithms of the two largest probabilities, a state that has the
+        first, and the logarithm of the product's sum. With ``at``, the first value is
+        the logarithm of that state's probability and the second is ``-inf``. If the
+        product is 0 everywhere, all three logarithms are ``-inf``. ``None`` if a
+        larger table is needed.
 
     Notes
     -----
-    At each step, summing out a variable gives the remaining likelihood.
-    Dividing by this sum gives the conditional distribution of the variable
-    given its remaining neighbors. These conditionals multiply to the
-    posterior, with a uniform factor for each absent variable. Taking logs
-    only after division preserves small differences between likely states
-    even when every joint likelihood is tiny.
+    Summing out a variable leaves a factor for the other variables. Dividing by this
+    sum gives the variable's distribution conditional on them, and the product of these
+    conditional distributions is the normalized product. Logarithms are taken only
+    after each division, which preserves small differences between probable states even
+    when the unnormalized products are tiny.
     """
     from pyphi.core.tpm.marginalization import _frexp_from_array
     from pyphi.core.tpm.marginalization import _frexp_mul
@@ -2090,7 +2355,10 @@ def contract_log_posteriors(
     ]
 
     def conditional(variable: Any) -> tuple[Any, tuple[Any, ...]]:
-        """Pass on the marginal and return a log conditional or one entry."""
+        """Sum out a variable and return the logarithms of its conditional distribution.
+
+        With ``at``, only the logarithm for that state is returned.
+        """
         nonlocal current
         touched = [f for f in current if variable in f[1]]
         current = [f for f in current if variable not in f[1]]
@@ -2147,27 +2415,25 @@ def contract_log_max_top2(
     *,
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> tuple[float, float, dict[Any, int]] | None:
-    """Compute exact global top-1 and top-2 log-sums plus the argmax assignment.
+    """Return the two largest values of a product of factors, and where the first is.
 
     Parameters
     ----------
-    log_factors : Sequence[tuple[numpy.ndarray, tuple]]
-        Natural-log factor arrays paired with their ``("m", ...)`` variable
-        labels. Zero probabilities are represented by ``-inf``.
+    log_factors : sequence of tuple
+        The factors, each an array of natural logarithms and its ``("m", i)``
+        variables. A probability of 0 is ``-inf``.
     sizes : dict
-        Number of states of each ``("m", ...)`` variable in the full space.
+        The number of states of each variable, including those that no factor
+        depends on.
     max_entries : int, optional
-        Largest intermediate array permitted during elimination (defaults to
-        :data:`_MAX_FORWARD_ARRAY_ENTRIES`).
+        The largest number of entries in an intermediate table.
 
     Returns
     -------
-    tuple[float, float, dict] or None
-        ``(top1, top2, assignment)`` where ``top1`` and ``top2`` are the exact
-        highest and second-highest values over the entire state space (with
-        ``top2 == top1`` when there is a tie) and ``assignment`` maps every
-        variable in ``sizes`` to an argmax state; or ``None`` if the
-        elimination order exceeds ``max_entries``.
+    tuple or None
+        ``(largest, second, state)``. The first two are logarithms, equal if two
+        states tie, and ``state`` gives the state of every variable. ``None`` if a
+        larger table is needed.
     """
     order = _elimination_order(
         [variables for _, variables in log_factors], sizes, max_entries
@@ -2184,11 +2450,10 @@ def _log_max_top2_in_order(
     *,
     conditional: Callable[[Any], tuple[Any, tuple[Any, ...]]] | None = None,
 ) -> tuple[float, float, dict[Any, int]]:
-    """Reduce log scores, optionally streaming one conditional per variable.
+    """Return the two largest values of a product, for a given order of the variables.
 
-    A conditional can depend only on its own variable and later variables
-    in the supplied order. This permits joint sum and top-two elimination
-    without storing a conditional table for each intermediate clique.
+    With ``conditional``, each variable's table is computed when it is needed instead of
+    all at once. It can depend only on that variable and later ones in ``order``.
     """
     # Each factor carries (top1_arr, top2_arr, variables); raw inputs have no
     # eliminated subtree yet so their runner-up array is -inf.
@@ -2267,7 +2532,7 @@ _UNCONSTRAINED_BLAS_BUFFER_FLOATS = 2_000_000
 
 
 def _c_strides(sizes: tuple[int, ...]) -> tuple[int, ...]:
-    """Return C-order element strides for a tuple of axis lengths."""
+    """Return how many entries apart neighbors along each axis are, in C order."""
     strides = [1] * len(sizes)
     acc = 1
     for i in range(len(sizes) - 1, -1, -1):
@@ -2284,18 +2549,16 @@ def _unconstrained_forward_effect_repertoire_by_states(
     _factors: list[tuple[Any, tuple[Any, ...]]] | None = None,
     _shape: tuple[int, ...] | None = None,
 ) -> Any:
-    """Unconstrained forward effect repertoire via chunked split-purview BLAS.
+    """Return the average over mechanism states, going through the states in batches.
 
-    Splits ``purview`` into two balanced halves ``Z_L`` and ``Z_R`` and
-    accumulates ``(1 / |Ω_M|) Σ_m P_L(z_L | m) P_R(z_R | m)`` via chunked
-    matrix multiplication ``A @ B`` so working memory stays bounded (~16 MiB)
-    while avoiding per-state Python loops.
+    The purview is divided into two halves. For each batch of states, one matrix product
+    multiplies the two halves' probabilities and adds up the results, so the memory
+    needed does not depend on the number of states.
 
     Raises
     ------
     ValueError
-        If the mechanism has more than :data:`_MAX_FORWARD_SWEEP_STATES`
-        states.
+        If the mechanism has more than :data:`_MAX_FORWARD_SWEEP_STATES` states.
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     shape = (
@@ -2426,14 +2689,24 @@ def _unconstrained_forward_effect_repertoire_by_states(
 def unconstrained_forward_cause_repertoire(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> Any:
-    """Unconstrained forward cause repertoire — see Eq. 32 of the IIT 4.0 paper.
+    """Return the forward cause probability averaged over all states of the purview.
 
-    Since ``m`` is fixed and we average over ``Z``, the per-state
-    probabilities are all equal to the mean — fill with that value.
+    Every purview state has equal weight (Albantakis et al. 2023, Eq. 32). It is the
+    probability that intrinsic information compares the forward cause repertoire with.
+    The result is not cached.
 
-    Results are not memoized. Callers request each ``(mechanism, purview)``
-    once, and the work this depends on is cached by
-    :func:`forward_cause_repertoire`.
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism, purview : tuple of int
+        The indices of the units.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array laid out as for :func:`forward_cause_repertoire`, with the same
+        average as every entry.
     """
     mean_forward_cause_probability = forward_cause_repertoire(
         cs, mechanism, purview, None
@@ -2456,6 +2729,23 @@ def unconstrained_forward_repertoire(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> Any:
+    """Return the unconstrained forward cause or effect repertoire.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` for :func:`unconstrained_forward_cause_repertoire` or ``EFFECT``
+        for :func:`unconstrained_forward_effect_repertoire`.
+    mechanism, purview : tuple of int
+        The indices of the units.
+
+    Returns
+    -------
+    numpy.ndarray
+        The probabilities.
+    """
     if direction == Direction.CAUSE:
         return unconstrained_forward_cause_repertoire(cs, mechanism, purview)
     if direction == Direction.EFFECT:
@@ -2472,7 +2762,7 @@ def _forward_factors(
     purview: tuple[int, ...],
     direction: Direction,
 ) -> tuple[Any, ...]:
-    """Reuse the same immutable vectors for every queried outcome."""
+    """Return each purview unit's distribution, given a mechanism's state."""
     fixed = FrozenMap(zip(mechanism, mechanism_state, strict=True))
     return tuple(
         _single_unit_effect_repertoire(cs, fixed, unit, direction) for unit in purview
@@ -2488,7 +2778,28 @@ def forward_effect_probability(
     mechanism_state: Any | None = None,
     direction: Direction = Direction.EFFECT,
 ) -> float:
-    """Multiply one entry per target in the order of the supplied units."""
+    """Return the probability of one next purview state given the mechanism's state.
+
+    This is one entry of :func:`effect_repertoire`, computed without the rest.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    purview_state : tuple of int
+        The next state of each purview unit.
+    mechanism_state : tuple of int, optional
+        The state of each mechanism unit. ``None`` uses the system's current state.
+    direction : Direction, optional
+        Which transition probabilities to use, as for :func:`effect_repertoire`.
+
+    Returns
+    -------
+    float
+        The probability, which is 1 for an empty purview.
+    """
     if not purview:
         return 1.0
     if mechanism_state is None:
@@ -2526,7 +2837,26 @@ def forward_cause_probability(
     purview_state: Any,
     mechanism_state: Any | None = None,
 ) -> float:
-    """Evaluate the mechanism receivers using the cause-side input marginals."""
+    """Return the probability of the mechanism's state given one previous purview state.
+
+    This is one entry of :func:`forward_cause_repertoire`, computed without the rest.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    purview_state : tuple of int
+        The previous state of each purview unit.
+    mechanism_state : tuple of int, optional
+        The state of each mechanism unit. ``None`` uses the system's current state.
+
+    Returns
+    -------
+    float
+        The probability.
+    """
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
     return forward_effect_probability(
@@ -2547,6 +2877,27 @@ def forward_probability(
     purview_state: Any,
     **kwargs: Any,
 ) -> float:
+    """Return the forward cause or effect probability for one state of the purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` for :func:`forward_cause_probability` or ``EFFECT`` for
+        :func:`forward_effect_probability`.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    purview_state : tuple of int
+        The state of each purview unit.
+    **kwargs
+        Further arguments for the function of that direction.
+
+    Returns
+    -------
+    float
+        The probability.
+    """
     if direction == Direction.CAUSE:
         return forward_cause_probability(cs, mechanism, purview, purview_state, **kwargs)
     if direction == Direction.EFFECT:
@@ -2565,7 +2916,7 @@ def _forward_possible(
     purview_state: Any,
     mechanism_state: Any | None = None,
 ) -> bool:
-    """Check support on each conditioned unit slice before any averaging."""
+    """Return whether a forward probability is positive before any rounding."""
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
     mechanism_state = map(_state_index, mechanism_state)
@@ -2615,7 +2966,7 @@ def _forward_possible(
 
 
 def _raise_forward_underflow(quantity: str = "the forward probability") -> Never:
-    """Report a supported event below the normal floating-point range."""
+    """Raise the error for a positive probability that is too small for a float."""
     raise FloatingPointError(
         f"{quantity} is below the smallest normal float ({_SMALLEST_NORMAL:.3g}). "
         "The true probability is not zero. Computing a likelihood ratio "
@@ -2630,12 +2981,28 @@ def checked_forward_probability(
     purview: tuple[int, ...],
     purview_state: Any,
 ) -> float:
-    """Return the forward probability for a scalar likelihood ratio.
+    """Return a forward probability, or raise an error if it is too small for a float.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    purview_state : tuple of int
+        The state of each purview unit.
+
+    Returns
+    -------
+    float
+        The probability. It is 0 only if the state is impossible.
 
     Raises
     ------
     FloatingPointError
-        If the product of positive factors is below the smallest normal float.
+        If the probability is positive but below the smallest normal float.
     """
     probability = forward_probability(cs, direction, mechanism, purview, purview_state)
     if probability >= _SMALLEST_NORMAL:
@@ -2653,7 +3020,27 @@ def checked_forward_probability(
 def cause_info(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
 ) -> float:
-    """Cause information — distance between cause repertoire and unconstrained."""
+    """Return the cause information of a mechanism over a purview, in IIT 3.0.
+
+    It is the difference between the cause repertoire and the unconstrained one (Oizumi
+    et al. 2014, Eq. 1). :meth:`System.cause_info <pyphi.system.System.cause_info>` calls
+    this function with the configured measure.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    **kwargs
+        ``repertoire_distance``, the measure of the difference, is required. See
+        :func:`pyphi.measures.distribution.repertoire_distance`.
+
+    Returns
+    -------
+    float
+        The cause information.
+    """
     return _repertoire_distance(
         cause_repertoire(cs, mechanism, purview),
         unconstrained_cause_repertoire(cs, purview),
@@ -2665,7 +3052,11 @@ def cause_info(
 def effect_info(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
 ) -> float:
-    """Effect information — distance between effect repertoire and unconstrained."""
+    """Return the effect information of a mechanism over a purview, in IIT 3.0.
+
+    It is the difference between the effect repertoire and the unconstrained one (Oizumi
+    et al. 2014, Eq. 2). See :func:`cause_info` for the parameters.
+    """
     return _repertoire_distance(
         effect_repertoire(cs, mechanism, purview),
         unconstrained_effect_repertoire(cs, purview),
@@ -2677,7 +3068,10 @@ def effect_info(
 def cause_effect_info(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
 ) -> float:
-    """Cause-effect information — minimum of cause and effect information."""
+    """Return the lesser of the cause and effect information, in IIT 3.0.
+
+    See Oizumi et al. (2014), Eq. 3, and :func:`cause_info` for the parameters.
+    """
     return min(
         cause_info(cs, mechanism, purview, **kwargs),
         effect_info(cs, mechanism, purview, **kwargs),
@@ -2691,7 +3085,11 @@ def _composite_specification_values(
     unconstrained: Any,
     measure: CompositeMeasure,
 ) -> Any:
-    """Evaluate the specification without losing the cause likelihood ratio."""
+    """Return the value of a composite measure for every purview state.
+
+    If the cause probabilities are too small for a float, their ratios are taken from the
+    cause repertoire instead, which keeps them.
+    """
     if (
         direction == Direction.CAUSE
         and measure is generalized_intrinsic_difference
@@ -2714,10 +3112,27 @@ def intrinsic_specification_from_repertoires(
     *,
     specification_measure: CompositeMeasure,
 ) -> Any:
-    """Find the specified state and its tie family from precomputed repertoires.
+    """Return the specified state of a purview, from repertoires that are already known.
 
-    Evaluates a composite ``specification_measure`` vectorized over the full
-    purview state space without recomputing its three input repertoires.
+    Parameters
+    ----------
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    purview : tuple of int
+        The indices of the units.
+    selectivity_repertoire : numpy.ndarray
+        The cause or effect repertoire.
+    forward_repertoire : numpy.ndarray
+        The forward repertoire of the same direction.
+    unconstrained_repertoire : numpy.ndarray
+        The unconstrained forward repertoire of the same direction.
+    specification_measure : callable
+        The composite measure to maximize.
+
+    Returns
+    -------
+    StateSpecification
+        The specified state, as for :func:`intrinsic_specification`.
     """
     dist = _composite_specification_values(
         direction,
@@ -2739,7 +3154,21 @@ def intrinsic_specification_from_repertoires(
 
 
 class _StateMaxima(NamedTuple):
-    """One purview's scores and the indices tied at their maximum."""
+    """The states of a purview with the largest value, and the next largest value.
+
+    Attributes
+    ----------
+    shape : tuple of int
+        The number of states of each purview unit.
+    indices : numpy.ndarray
+        The numbers of the tied states, in little-endian order.
+    scores : numpy.ndarray
+        Their values.
+    runner_index : int or None
+        The number of the state with the largest value apart from the first tied state.
+    runner_information : float or None
+        Its value.
+    """
 
     shape: tuple[int, ...]
     indices: np.ndarray
@@ -2749,7 +3178,7 @@ class _StateMaxima(NamedTuple):
 
 
 def _state_maxima(dist: np.ndarray) -> _StateMaxima:
-    """Find ties once in little-endian order, before building state objects."""
+    """Find the states with the largest value, and the next largest value."""
     dist = np.asarray(dist, dtype=float).squeeze()
     flat = dist.ravel(order="F")
     tied_indices = np.flatnonzero(numerics.eq_mask(flat, float(flat.max())))
@@ -2782,7 +3211,7 @@ def _specification_from_maxima(
     unconstrained_repertoire: Any,
     maxima: _StateMaxima,
 ) -> StateSpecification:
-    """Build the family from the original scores, including the raw runner-up."""
+    """Return the specified state and its ties, from their numbers and values."""
 
     def flat_state(index: int) -> tuple[int, ...]:
         coords: list[int] = []
@@ -2820,18 +3249,34 @@ def intrinsic_specification(
     ),
     states: Any | None = None,
 ) -> Any:
-    """Find the specified state: the purview state that maximizes
-    ``specification_measure``, the intrinsic specification under IIT 4.0
-    (Mayner et al. 2026, Eq. 12).
+    """Return the purview state that a mechanism specifies.
 
-    Composite measures take the multi-argument path (forward, partitioned,
-    selectivity repertoires evaluated at a state); other measure shapes
-    fall through to :func:`repertoire_distance`.
+    This is the state for which the mechanism's state makes the most difference, as
+    measured by ``specification_measure`` (Mayner et al. 2026, Eq. 12).
+    :meth:`System.intrinsic_specification <pyphi.system.System.intrinsic_specification>`
+    calls this function.
 
-    States whose intrinsic specification ties the maximum within
-    ``config.numerics.precision`` form the tie family (available via the
-    returned specification's ``ties``); the returned specification is the
-    first tied state in enumeration order.
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism, purview : tuple of int
+        The indices of the units.
+    specification_measure : callable
+        The measure to maximize. A composite measure, as in IIT 4.0, compares the
+        forward repertoire with the unconstrained forward repertoire. Any other
+        measure compares the repertoire with the unconstrained one.
+    states : iterable of tuple of int, optional
+        The purview states to consider. ``None`` considers all of them.
+
+    Returns
+    -------
+    StateSpecification
+        The specified state and its intrinsic specification. If several states have the
+        largest value to within ``config.numerics.precision``, this is the first of them
+        in little-endian order, and ``ties`` holds them all.
     """
     full_state_space = states is None
 
@@ -2943,7 +3388,7 @@ def _build_state_specification(
     runner_up_state: tuple[int, ...] | None,
     runner_up_information: float | None,
 ) -> Any:
-    """Build the tie family of state specifications and return the winner."""
+    """Return the specified state, linked to all states that are tied with it."""
     # set_ties freezes its input with tuple(). Share one immutable family
     # across all k members instead of copying k references for each member.
     ties = tuple(
@@ -2968,13 +3413,14 @@ def _build_state_specification(
 
 
 _PURVIEW_CACHE = ContentCache("kernel.potential_purviews")
-"""Candidate purviews, keyed on what they depend on: a system's connectivity
-and units. Shared by every system with the same connectivity and units,
-whatever its state or transition probabilities."""
+"""Potential purviews, cached for all systems with the same connectivity and units.
+
+They do not depend on the system's state or transition probabilities.
+"""
 
 
 def _purview_fingerprint(cs: Any) -> bytes:
-    """Identify the connectivity and units of a system."""
+    """Return a hash of a system's connectivity and units."""
     fp = getattr(cs, "_purview_fingerprint", None)
     if fp is not None:
         return fp
@@ -2993,10 +3439,26 @@ def _purview_fingerprint(cs: Any) -> bytes:
 def reachable_units(
     cm: Any, direction: Direction, mechanism: tuple[int, ...], units: tuple[int, ...]
 ) -> tuple[int, ...]:
-    """Return the units connected to any mechanism unit in ``direction``.
+    """Return the units that a mechanism has connections to or from.
 
-    Any other unit is isolated from the mechanism, so it cannot belong to an
-    irreducible purview.
+    No other unit can be in a purview over which the mechanism is irreducible.
+
+    Parameters
+    ----------
+    cm : numpy.ndarray
+        The connectivity matrix.
+    direction : Direction
+        ``CAUSE`` for units with a connection to the mechanism, or ``EFFECT`` for units
+        with a connection from it.
+    mechanism : tuple of int
+        The indices of the mechanism's units.
+    units : tuple of int
+        The units to consider.
+
+    Returns
+    -------
+    tuple of int
+        Those of ``units`` that are connected to at least one mechanism unit.
     """
     rows, bits = _connectivity._cm_masks(cm)
     if direction == Direction.EFFECT:
@@ -3022,52 +3484,46 @@ def potential_purviews(
     *,
     purview_indices: tuple[int, ...] | None = None,
 ) -> tuple[tuple[int, ...], ...]:
-    """Return all purviews that could belong to the MIC or MIE.
+    """Return the candidates for the purview of a mechanism's cause or effect.
 
-    A purview is a candidate for the maximally irreducible cause (MIC) or
-    effect (MIE) only if it is not trivially reducible. Purviews that are
-    trivially reducible against the (possibly cut) connectivity matrix of
-    this candidate system are filtered out.
+    A purview is left out if its connections with the mechanism split into separate
+    blocks (:func:`pyphi.connectivity.block_reducible`). It can't be the best. Either φ
+    is zero, or a purview unit has no connection with the mechanism, and φ is at least
+    as large without this unit.
+
+    :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>` calls this
+    function.
 
     Parameters
     ----------
     cs : System
-        The candidate system.
+        The system. Connections cut by its partition do not count.
     direction : Direction
         ``CAUSE`` or ``EFFECT``.
-    mechanism : tuple[int, ...]
-        The mechanism.
-    purviews : Iterable[tuple[int, ...]], optional
-        Restrict the candidates to these purviews.
+    mechanism : tuple of int
+        The indices of the mechanism's units.
+    purviews : iterable of tuple of int, optional
+        Consider only these purviews. Those with units outside the system are left
+        out.
     max_order : int, optional
-        Restrict the candidates to purviews of at most this many units.
-    purview_indices : tuple[int, ...], optional
-        Eligible units on the purview side of a transition. Applied before
-        enumerating subsets, independently of mechanism membership.
+        Consider only purviews of at most this many units.
+    purview_indices : tuple of int, optional
+        Consider only purviews of these units.
 
     Returns
     -------
-    tuple[tuple[int, ...], ...]
-        The candidate purviews in canonical order: by size, then
-        lexicographically by unit indices. The order does not depend on the
-        order of an explicit ``purviews`` argument.
+    tuple of tuple of int
+        The purviews, ordered by size and then by unit indices.
 
     Notes
     -----
-    Only subsets of the system's own units are enumerated. An explicit
-    list restricts connectivity checks to the named purviews, intersected
-    with the system and any order cap, without enumerating other subsets.
+    The order matters when several purviews are tied for the largest φ, because the first
+    one is reported: the smallest and, among those of equal size, the first by unit
+    indices.
 
-    The search for a maximally irreducible cause or effect reports the first
-    of several purviews tied at the maximum, so the order of the candidates
-    decides which tied purview is the reported one. A canonical order makes
-    that choice a stated rule (the smallest tied purview, and among equally
-    small ones the lexicographically first) rather than an accident of set
-    iteration order.
-
-    With ``cache_potential_purviews`` set, systems with the same connectivity
-    and units share the immutable tuple of unrestricted candidates at each
-    order cap. Explicit requests bypass this cache.
+    If the option ``config.infrastructure.cache_potential_purviews`` is set, the result
+    is cached for all systems with the same connectivity and units, unless ``purviews``
+    is given.
     """
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason
@@ -3128,8 +3584,22 @@ def potential_purviews(
 
 
 def null_distinction(cs: Any) -> Any:
-    """Return the null distinction — the point identified with the
-    unconstrained cause and effect repertoires of the candidate system.
+    """Return the distinction of an empty mechanism, with φ = 0.
+
+    Its cause and effect have empty purviews. In IIT 3.0, it is the point in concept
+    space for the unconstrained repertoires.
+    :attr:`System.null_distinction <pyphi.system.System.null_distinction>` calls this
+    function.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+
+    Returns
+    -------
+    Distinction
+        The null distinction.
     """
     cause_rep = cause_repertoire(cs, (), ())
     effect_rep = effect_repertoire(cs, (), ())
@@ -3139,13 +3609,24 @@ def null_distinction(cs: Any) -> Any:
 
 
 def indices2units(cs: Any, indices: tuple[int, ...]) -> Any:
-    """Return the :class:`~pyphi.models.state_specification.UnitState` objects
-    for these indices.
+    """Return the units of a system that have the given indices.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    indices : tuple of int
+        The indices of the units in the substrate.
+
+    Returns
+    -------
+    tuple of UnitState
+        The units with their states, in the same order.
 
     Raises
     ------
     ValueError
-        If ``indices`` is not a subset of the System's unit indices.
+        If an index is not that of a unit of the system.
     """
     if set(indices) - set(cs.unit_indices):
         raise ValueError("`indices` must be a subset of the System's indices.")

@@ -1,5 +1,5 @@
 # pyright: strict
-"""Restricted dotted/indexed attribute inspection for stored MCP results."""
+"""Reading parts of stored results by their paths, for the tools of the server."""
 
 from __future__ import annotations
 
@@ -48,20 +48,19 @@ PATH_GRAMMAR = (
 
 
 class PathError(ValueError):
-    """An ``inspect`` path that cannot be read or does not lead anywhere."""
+    """Raised for a path that cannot be read or that leads to nothing."""
 
 
 def parse_path(path: str) -> list[tuple[str | None, tuple[int, ...]]]:
-    """Split an ``inspect`` path into steps of a name and its indices.
+    """Split a path into steps, each with a name and the indices that follow it.
 
-    Only the first step may consist of indices alone, which index the result
-    itself.
+    Only the first step can have indices without a name. They index the result itself.
 
     Raises
     ------
     PathError
-        If the path does not follow the grammar. Names that begin with an
-        underscore do not, so no path reaches a private or special attribute.
+        If the path does not have the right form. A name that begins with an underscore
+        does not, so a path cannot lead to a private or special attribute.
     """
     steps: list[tuple[str | None, tuple[int, ...]]] = []
     for position, step in enumerate(path.split(".")):
@@ -74,17 +73,16 @@ def parse_path(path: str) -> list[tuple[str | None, tuple[int, ...]]]:
 
 
 def resolve_path(obj: Any, path: str) -> Any:
-    """Follow a dotted, optionally indexed path into a result object.
+    """Return the part of a result to which a path leads.
 
-    Each step reads one data attribute or indexes by position. Nothing is
-    called: a step that names a method, a class or a module is refused.
+    Each step reads an attribute or takes an item by its position. Nothing is called.
 
     Raises
     ------
     PathError
-        If the path does not follow the grammar, names an attribute the
-        object lacks, names something callable, or indexes out of range or
-        into something that is not a sequence.
+        If the path does not have the right form, names an attribute that does not exist
+        or that is a method, a class or a module, or has an index that is out of range or
+        follows something that is not a sequence.
     """
     where = ""
     for name, indices in parse_path(path):
@@ -129,8 +127,13 @@ def resolve_path(obj: Any, path: str) -> Any:
 
 
 def inspectable(result: Any) -> tuple[list[str], dict[str, int]]:
-    """The paths of ``result`` that ``inspect`` can read, and its sequences
-    with their lengths."""
+    """Return the paths that ``inspect`` can read in a result, and its sequences.
+
+    Returns
+    -------
+    tuple of list and dict
+        The paths, and the length of each sequence by its path.
+    """
 
     def resolves(path: str) -> bool:
         try:
@@ -155,7 +158,7 @@ def inspect_result(
     *,
     max_chars: int = INSPECT_MAX_CHARS,
 ) -> dict[str, Any]:
-    """Inspect a stored result or a dotted/indexed path inside it."""
+    """Return the reply of the ``inspect`` tool for a stored result or a part of it."""
     entry = _results.entry(result_ref)
     result = entry.value
     obj = resolve_path(result, path) if path else result

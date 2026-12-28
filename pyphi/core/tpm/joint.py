@@ -1,21 +1,10 @@
-"""The joint (dense) form of a substrate TPM.
+"""A substrate's transition probabilities as one dense, read-only array.
 
-The joint peer of :class:`~pyphi.core.tpm.factored.FactoredTPM` under the
-:class:`~pyphi.core.tpm.base.TPM` Protocol. A read-only snapshot of the joint
-conditional ``P(sₜ₊₁ | sₜ)`` materialized as one ndarray in the
-explicit-alphabet layout ``(*alphabet_sizes, n_units, max_alphabet)``: per
-output unit ``i``, the distribution over its next state occupies slots
-``[:alphabet_sizes[i]]`` of the trailing axis, and trailing slots are zero when
-alphabets are heterogeneous. Produced by
-:meth:`~pyphi.core.tpm.factored.FactoredTPM.to_joint` and
-:meth:`~pyphi.substrate.Substrate.joint_tpm`.
-
-Notes
------
-The array is copied at construction; the view holds no reference to its source
-and does not track later mutation of it. ``FactoredTPM`` is the canonical
-stored representation — this is a derived view for serialization, inspection,
-and display, not for computation.
+:meth:`Substrate.joint_tpm <pyphi.substrate.Substrate.joint_tpm>` returns a
+:class:`JointTPM`. It is meant for inspecting, displaying and exporting a TPM.
+PyPhi itself computes with the :class:`~pyphi.core.tpm.factored.FactoredTPM`
+that a substrate stores, whose size does not grow exponentially with the number
+of units.
 """
 
 from __future__ import annotations
@@ -43,7 +32,50 @@ from ._unit_ops import resolve_fixed_map as _resolve_fixed_map
 
 
 class JointTPM(Displayable, ToPandasMixin):
-    """Read-only joint (dense) form of a substrate TPM. See module docstring."""
+    """A substrate's transition probabilities as one dense, read-only array.
+
+    Entry ``[*s, i, v]`` is the probability that unit ``i`` is in state ``v`` next
+    when the current state of the substrate is ``s``. Index the object directly to
+    read it, or take the whole array with ``np.asarray(joint)``.
+    :meth:`Substrate.joint_tpm <pyphi.substrate.Substrate.joint_tpm>` returns one.
+
+    Parameters
+    ----------
+    data : array_like
+        The probabilities, with shape
+        ``(*alphabet_sizes, n_units, max(alphabet_sizes))``. Entries past a
+        unit's own number of states are 0. The data is copied, and its values
+        are not checked.
+    unit_labels : sequence of str, optional
+        One display label per unit.
+    alphabet_sizes : sequence of int, optional
+        The number of states of each unit. ``None`` reads them from the sizes of
+        the first ``n_units`` axes of ``data``. Give them when some of those
+        axes have size 1 because a unit is held in one state.
+
+    Notes
+    -----
+    The array gives the next state of each unit separately. For the probability
+    of each next state of the whole substrate, use the state-by-state form
+    (:func:`pyphi.convert.state_by_unit2state_by_state`).
+
+    Two instances are equal when their arrays are equal, whatever their labels.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> substrate = pyphi.Substrate(
+    ...     [[0, 0], [0, 1], [1, 0], [1, 1]], unit_labels=("A", "B")
+    ... )
+    >>> joint = substrate.joint_tpm()
+    >>> joint.shape
+    (2, 2, 2, 2)
+
+    When A is in state 1 and B in state 0, B is in state 1 next:
+
+    >>> joint[1, 0, 1].tolist()
+    [0.0, 1.0]
+    """
 
     __slots__ = ("_alphabet_sizes", "_array", "_unit_labels")
 
@@ -65,10 +97,15 @@ class JointTPM(Displayable, ToPandasMixin):
 
     @property
     def shape(self) -> tuple[int, ...]:
+        """The shape of the array, ``(*alphabet_sizes, n_units, max(alphabet_sizes))``.
+
+        An axis has size 1 instead if :meth:`condition` holds its unit in one state.
+        """
         return tuple(int(s) for s in self._array.shape)
 
     @property
     def n_units(self) -> int:
+        """The number of units."""
         # Explicit-alphabet layout: the second-to-last axis is the unit axis.
         return int(self._array.shape[-2])
 
@@ -77,24 +114,24 @@ class JointTPM(Displayable, ToPandasMixin):
 
     @property
     def unit_labels(self) -> tuple[str, ...] | None:
-        """Per-unit display labels (node names), or ``None`` for integer indices."""
+        """The units' display labels, or ``None`` if they were not given."""
         return self._unit_labels
 
     @property
     def alphabet_sizes(self) -> tuple[int, ...]:
-        """The per-unit output alphabet sizes.
+        """The number of states of each unit, in unit order.
 
-        Unchanged by :meth:`condition`, which collapses input axes to
-        singletons but leaves each unit's output distribution intact.
+        :meth:`condition` does not change them.
         """
         return self._alphabet_sizes
 
     @property
     def _input_axis_sizes(self) -> tuple[int, ...]:
-        """Sizes of the input-state axes (conditioned axes are singletons)."""
+        """The sizes of the axes for the current state, which are 1 for held units."""
         return tuple(int(s) for s in self._array.shape[: self.n_units])
 
     def to_array(self) -> NDArray[np.float64]:
+        """Return the read-only array of probabilities, without copying it."""
         return self._array
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> NDArray[np.float64]:
@@ -105,13 +142,26 @@ class JointTPM(Displayable, ToPandasMixin):
         return self._array[key]
 
     def condition(self, fixed: FixedStates) -> JointTPM:
-        """Return the joint view with the given input units fixed to a state.
+        """Return the TPM with some units held in given current states.
 
-        Keys may be integer unit indices or string unit labels (when
-        :attr:`unit_labels` is set). The conditioned axes collapse to
-        singletons; the number of dimensions is unchanged, and
-        :attr:`alphabet_sizes` still reports the true per-unit output
-        alphabets.
+        Parameters
+        ----------
+        fixed : mapping of int or str to int
+            The units to hold, as indices or labels, each with the index of the
+            state it is held in.
+
+        Returns
+        -------
+        JointTPM
+            A TPM over the same units, whose array has an axis of size 1 for each
+            fixed unit's current state.
+
+        Raises
+        ------
+        IndexError
+            If a unit or state index is out of range.
+        ValueError
+            If a unit label is unknown or the TPM has no ``unit_labels``.
         """
         checked = _resolve_fixed_map(fixed, self._alphabet_sizes, self._unit_labels)
         return JointTPM(
@@ -121,6 +171,18 @@ class JointTPM(Displayable, ToPandasMixin):
         )
 
     def array_equal(self, other: object) -> bool:
+        """Return whether an array has the same shape and values as this TPM's array.
+
+        Parameters
+        ----------
+        other : array_like
+            The array to compare with. ``==`` compares only with another
+            ``JointTPM``.
+
+        Returns
+        -------
+        bool
+        """
         return np.array_equal(self._array, np.asarray(other))
 
     def __eq__(self, other: object) -> bool:
@@ -136,15 +198,19 @@ class JointTPM(Displayable, ToPandasMixin):
     # ---- display ----
 
     def unit_labels_for_display(self) -> list[str]:
+        """Return the units' labels, or their indices as strings if they have none."""
         return list(self._unit_labels or (str(i) for i in range(self.n_units)))
 
     def grid_section(self) -> Section:
-        """The transition grid as a labeled display :class:`Section`.
+        """Return the table of probabilities shown when the TPM is displayed.
 
-        Mirrors :meth:`~pyphi.core.tpm.factored.FactoredTPM.grid_section`,
-        reading each unit's per-state distribution from the explicit-alphabet
-        array. Binary substrates get one ``P(on)`` column per unit; non-binary
-        ones get one column per ``(unit, next-state)`` pair.
+        Binary TPMs have one column per unit, the probability that it is in state 1
+        next. Others have one column for each state of each unit.
+
+        Returns
+        -------
+        pyphi.display.Section
+            The labeled table, with one row per current state.
         """
         n = self.n_units
         a = self.alphabet_sizes
@@ -215,12 +281,21 @@ class JointTPM(Displayable, ToPandasMixin):
         return pd.DataFrame(rows)
 
     def to_xarray(self) -> Any:
-        """Return the joint as a labeled :class:`xarray.DataArray`.
+        """Return the TPM as a labeled :class:`xarray.DataArray`.
 
-        Dims are ``("u0", ..., "u{N-1}", "unit", "out")``: the leading axes
-        index each unit's current state, ``unit`` selects the output unit, and
-        ``out`` its next state. Values are the explicit-alphabet joint. Requires
-        the optional ``xarray`` dependency.
+        This needs the optional ``xarray`` dependency.
+
+        Returns
+        -------
+        xarray.DataArray
+            The array with dimensions ``u0`` to ``u{N-1}`` for the units' current
+            states, ``unit`` for the unit whose next state is described and ``out``
+            for that next state. The coordinates are integer indices.
+
+        Raises
+        ------
+        ImportError
+            If ``xarray`` is not installed.
         """
         xr = _display.require_xarray()
         n = self.n_units

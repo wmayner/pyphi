@@ -1,17 +1,10 @@
-"""Formalism queries — operations whose math depends on the active formalism.
+"""The quantities that each version of IIT defines in its own way.
 
-These are free functions taking a ``System`` as the first argument.
-The kernel (``pyphi.core.repertoire_algebra``) holds pure repertoire math;
-this module holds the operations whose definition is *formalism-policy*
-(each version of IIT defines the MIP, MICE, and SIA differently).
-
-The dispatch path is::
-
-    queries.X(cs, ...)
-        → FORMALISM_REGISTRY[config.formalism.iit.version].evaluate_X(cs, ...)
-        → concrete formalism's algorithm
-
-The kernel never imports this module.
+These functions compute φ, causes and effects, distinctions and φₛ as the version
+in ``config.formalism.iit.version`` defines them. They are also methods of
+:class:`~pyphi.system.System`, which is the usual way to call them: for example,
+``system.mic(mechanism)`` is ``mic(system, mechanism)``. Unlike these functions,
+the methods reject options they do not know and accept measures by name.
 """
 
 from __future__ import annotations
@@ -59,11 +52,11 @@ if TYPE_CHECKING:
 
 
 def _never_shortcircuit(_result: Any) -> bool:
-    """Predicate that never short-circuits a partition sweep.
+    """Return False, so that a search evaluates every partition.
 
-    Distinct from :func:`pyphi.parallel.false`: backends collect results in
-    completion order when no predicate is set, while an installed predicate
-    preserves enumeration order, which MIP tie resolution requires.
+    With this function, parallel results arrive in the order of the partitions, which
+    resolving ties requires. With :func:`pyphi.parallel.false`, which returns the same,
+    they can arrive in the order in which they are completed.
     """
     return False
 
@@ -72,7 +65,7 @@ def _never_shortcircuit(_result: Any) -> bool:
 
 
 def _check_state(cs: System, purview: Purview, state: Any) -> None:
-    """Check the supplied positions against the actual target units."""
+    """Raise an error if ``state`` does not give a possible state of ``purview``."""
     if not isinstance(state, StateSpecification):
         raise TypeError(
             f"state must be a StateSpecification, got {type(state).__name__}"
@@ -92,12 +85,47 @@ def evaluate_partition(
     partitioned_repertoire_kwargs: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Evaluate a mechanism partition's φ.
+    """Return the irreducibility analysis of a mechanism for one partition.
 
-    Dispatches to the active formalism's ``evaluate_mechanism_partition``.
-    The caller is expected to thread ``mechanism_measure`` (and any other
-    measure kwargs) through ``**kwargs``; the active formalism's method
-    forwards them to its internal helper.
+    Its ``phi`` is the difference that the partition makes. :func:`find_mip` finds
+    the partition that makes the least difference.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    mechanism : tuple[int, ...]
+        The unit indices of the mechanism, in ascending order.
+    purview : tuple[int, ...]
+        The unit indices of the purview, in ascending order.
+    partition : JointPartition
+        The partition of the mechanism and the purview.
+    repertoire : numpy.ndarray, optional
+        The repertoire of the mechanism over the purview, if already computed.
+    partitioned_repertoire : numpy.ndarray or float, optional
+        The repertoire after the partition, if already computed. Under IIT 4.0,
+        this is the probability of the specified state only.
+    partitioned_repertoire_kwargs : dict, optional
+        Options for computing the partitioned repertoire. Used by IIT 3.0 only.
+    **kwargs
+        ``state``: the specified state of the purview, as a
+        :class:`~pyphi.models.state_specification.StateSpecification`. Required
+        under IIT 4.0. ``mechanism_measure``: a measure to use in place of the
+        configured one, as an object.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        The analysis for this partition.
+
+    Raises
+    ------
+    TypeError
+        If ``state`` is not a specified state.
+    ~pyphi.formalism.base.MeasureNotCompatibleError
+        If the version of IIT does not define the configured measure.
     """
     if kwargs.get("state") is not None and config.formalism.iit.version != "IIT_3_0":
         _check_state(cs, purview, kwargs["state"])
@@ -116,7 +144,11 @@ def evaluate_partition(
 
 
 def _partition_replay(cs: System, candidates: list[Any], measure: Any = None) -> Any:
-    """Return the likelihoods for an IIT 4.0 partition sweep."""
+    """Return the probabilities for comparing nearly tied partitions, or None.
+
+    These are defined for one specified state under IIT 4.0 with the generalized
+    intrinsic difference.
+    """
     if not candidates or config.formalism.iit.version == "IIT_3_0":
         return None
     from pyphi.formalism.iit4._partition_scores import Replay
@@ -139,12 +171,11 @@ def _partition_replay(cs: System, candidates: list[Any], measure: Any = None) ->
 def _partition_total(
     known: int | None, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> int:
-    """The number of partitions a complete sweep would evaluate.
+    """Return the number of partitions that a complete search evaluates.
 
-    ``known`` is the length of a caller-supplied partition list; ``None`` means
-    the partitions came from the active scheme, whose count depends only on the
-    mechanism and purview sizes and is memoized, so a lazily consumed sweep can
-    still tell a complete pass from one the short-circuit truncated.
+    ``known`` is the number of partitions that the caller supplied. None means that
+    the partitions are those of the configured scheme, whose number depends only on
+    the sizes of the mechanism and the purview.
     """
     if known is not None:
         return known
@@ -164,7 +195,7 @@ def _eval_mechanism_partition(
     state: Any,
     eval_kwargs: dict[str, Any],
 ) -> Any:
-    """Top-level picklable evaluator for mechanism-partition sweeps."""
+    """Evaluate one partition. Defined at module level so that workers can receive it."""
     return evaluate_partition(
         cs,
         direction,
@@ -186,7 +217,10 @@ def _mechanism_replay_spec(
     repertoire: Any,
     measure: Any = None,
 ) -> ReplaySpec | None:
-    """Build a picklable IIT 4.0 likelihood-replay spec for one pin, if applicable."""
+    """Return what a worker needs to compare nearly tied partitions, or None.
+
+    See :func:`_partition_replay` for when this is defined.
+    """
     if config.formalism.iit.version == "IIT_3_0" or specified_state is None:
         return None
     from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -216,12 +250,11 @@ def _find_mip_single_state(
     parallel_kwargs: dict[str, Any],
     **kwargs: Any,
 ) -> Any:
-    """Find the MIP for a single specified-state pin.
+    """Find the minimum partition of a mechanism for one specified state.
 
-    Streams candidate mechanism partitions through a bounded-memory
-    selection fold so peak memory depends on the surviving tie set rather
-    than the total number of partitions evaluated, while preserving exact
-    selection, ties, partition margins, and short-circuit semantics.
+    Partitions are evaluated one after the other and only those tied for the
+    minimum are kept, so memory does not grow with the number of partitions. The
+    search stops at a partition with φ = 0 if ``shortcircuit_sia`` is on.
     """
     # The sweep below stops at the first reducible partition, so the scheme's
     # partitions are consumed lazily and their construction stops with it. A
@@ -291,27 +324,32 @@ def _find_mip_single_state(
 
 
 def _sorted_units(nodes: Any) -> UnitIndices:
-    """Fallback for query providers without substrate label handling."""
+    """Return the units in ascending order, for an object that cannot convert labels."""
     return tuple(sorted(nodes))
 
 
 def _units(cs: Any, nodes: Any, seen: _Seen | None = None) -> UnitIndices:
-    """``nodes`` as sorted node indices of ``cs``, given in any order and,
-    for a System, as indices or labels."""
+    """Return the indices of a group of units, in ascending order.
+
+    If ``cs`` is a system, the units can also be labels.
+    """
     if seen is not None:
         nodes = read_once(nodes, seen)
     return getattr(cs, "_coerce_units", _sorted_units)(nodes)
 
 
 def _unit_pair(cs: Any, mechanism: Any, purview: Any) -> tuple[Mechanism, Purview]:
-    """Coerce both arguments, consuming a shared iterator just once."""
+    """Return the indices of a mechanism and a purview.
+
+    They may be the same iterator, which is then read only once.
+    """
     return unit_pair(getattr(cs, "_coerce_units", _sorted_units), mechanism, purview)
 
 
 def _mechanism_and_purviews(
     cs: Any, mechanism: Any, purviews: Any
 ) -> tuple[Mechanism, Any]:
-    """Read a mechanism and any candidates with one shared iterator cache."""
+    """Return the indices of a mechanism and of each purview to consider for it."""
     if purviews is None:
         return _units(cs, mechanism), None
     seen: _Seen = {}
@@ -335,11 +373,12 @@ def _candidate_purviews(
     purviews: Any,
     options: Iterable[str] = (),
 ) -> tuple[tuple[tuple[int, ...], ...], bool]:
-    """Return the purviews to search, and whether certain zeros were left out.
+    """Return the purviews to search, and whether some with φ = 0 were left out.
 
-    Connectivity rules out some purviews. Where the active formalism allows
-    it, those over which the transition probabilities make φ zero in every
-    specified state are left out as well.
+    Purviews that the connections rule out are always left out (see
+    :func:`~pyphi.core.repertoire_algebra.potential_purviews`). If the version of IIT
+    allows it, so are those over which the transition probabilities make φ zero in
+    every state. The second value tells whether there were any of these.
     """
     if config.formalism.iit.version != "IIT_3_0" and not any(
         option in _CUSTOM_MIP_OPTIONS for option in options
@@ -354,15 +393,14 @@ def _candidate_purviews(
 def _null_mice_reason(
     cs: Any, mechanism: tuple[int, ...], purviews: Any, skipped_zeros: bool
 ) -> NullResultReason:
-    """Why a MICE search found nothing to evaluate.
+    """Return why there was no purview to evaluate for a mechanism.
 
-    An empty mechanism, or an explicit list that names no purview of this
-    system, is :attr:`NullResultReason.NO_PURVIEWS`. If the transition
-    probabilities ruled out a purview that connectivity allows, it is
-    :attr:`NullResultReason.TPM_REDUCIBLE`. Every other empty result is the
-    connectivity shortcut: no unit is linked to the mechanism in this
-    direction, or every linked purview is block-reducible. In the last two
-    cases φ is 0 and no repertoire is computed.
+    - :attr:`NullResultReason.NO_PURVIEWS`: the mechanism is empty, or none of the
+      purviews given belongs to the system.
+    - :attr:`NullResultReason.TPM_REDUCIBLE`: the transition probabilities rule out
+      a purview that the connectivity allows.
+    - :attr:`NullResultReason.CONNECTIVITY_REDUCIBLE`: the connectivity rules out
+      every purview.
     """
     if skipped_zeros:
         return NullResultReason.TPM_REDUCIBLE
@@ -381,7 +419,10 @@ def _directional_purviews(
     *,
     seen: _Seen | None = None,
 ) -> tuple[Any, Any]:
-    """Resolve shared iterables once, including candidates in both lists."""
+    """Return the purviews to consider for causes and for effects.
+
+    An iterator that is given for both is read only once.
+    """
     cause = purviews if cause_purviews is None else cause_purviews
     effect = purviews if effect_purviews is None else effect_purviews
     if seen is None:
@@ -405,11 +446,48 @@ def find_mip(
     state: Any | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Return the minimum partition for a mechanism over a purview.
+    """Return the irreducibility analysis of a mechanism over a purview.
 
-    The mechanism and purview may be given in any order and, for a
-    :class:`~pyphi.system.System`, as labels; the result is that of the
-    sorted indices. The same holds for the other mechanism queries here.
+    It gives φ and the minimum partition, the one that makes the least difference to
+    the cause or effect of the mechanism over the purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    partitions : Iterable[JointPartition], optional
+        The partitions to evaluate. Defaults to those that
+        ``config.formalism.iit.mechanism_partition_scheme`` names.
+    state : StateSpecification, optional
+        The state of the purview for which to evaluate φ. By default, the state
+        that the mechanism specifies. Not available under IIT 3.0.
+    **kwargs
+        ``mechanism_measure`` and ``specification_measure`` replace the
+        configured measures under IIT 4.0, as objects. ``parallel``, ``progress``
+        and the other keys of
+        ``config.infrastructure.parallel_mechanism_partition_evaluation``
+        override that option.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        The analysis for the minimum partition. Its φ is 0 if the purview is
+        empty, or if no state of a cause purview can lead to the state of the
+        mechanism.
+
+    Raises
+    ------
+    TypeError
+        If ``state`` is not a specified state.
+    ValueError
+        If ``direction`` is neither cause nor effect, a unit does not exist or is
+        repeated, or ``state`` is given under IIT 3.0.
     """
     mechanism, purview = _unit_pair(cs, mechanism, purview)
     if state is not None:
@@ -472,6 +550,24 @@ def cause_mip(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> Any:
+    """Return the irreducibility analysis of a mechanism's cause over a purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mip`.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        The analysis for the minimum partition.
+    """
     return find_mip(cs, Direction.CAUSE, mechanism, purview, **kwargs)
 
 
@@ -481,6 +577,24 @@ def effect_mip(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> Any:
+    """Return the irreducibility analysis of a mechanism's effect over a purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mip`.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        The analysis for the minimum partition.
+    """
     return find_mip(cs, Direction.EFFECT, mechanism, purview, **kwargs)
 
 
@@ -490,6 +604,19 @@ def phi_cause_mip(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> float:
+    """Return the φ of a mechanism's cause over a purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mip`.
+    """
     mip = cause_mip(cs, mechanism, purview, **kwargs)
     return mip.phi if mip else 0
 
@@ -500,6 +627,19 @@ def phi_effect_mip(
     purview: tuple[int, ...],
     **kwargs: Any,
 ) -> float:
+    """Return the φ of a mechanism's effect over a purview.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mip`.
+    """
     mip = effect_mip(cs, mechanism, purview, **kwargs)
     return mip.phi if mip else 0
 
@@ -510,9 +650,22 @@ def phi(
     purview: Iterable[int | str],
     **kwargs: Any,
 ) -> float:
-    """Return the φ of a mechanism over a purview: the minimum of the cause
-    and effect MIP φ values. The effect MIP is not evaluated when the cause
-    MIP's φ is already 0, since φ values are non-negative."""
+    """Return the smaller of a mechanism's cause and effect φ over one purview.
+
+    Here the cause and the effect have the same purview. In a distinction each has
+    its own; use :func:`phi_max` for the φ_d of a distinction.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mip` for each direction.
+    """
     # Both directions must see the same inputs, including one-shot iterators.
     mechanism, purview = _unit_pair(cs, mechanism, purview)
     if purview and (partitions := kwargs.get("partitions")) is not None:
@@ -534,12 +687,12 @@ def _eval_purview_mice(
     mechanism: tuple[int, ...],
     mice_class: type[Any],
 ) -> Any:
-    """Evaluate one candidate purview and wrap its MIP in ``mice_class``."""
+    """Return the cause or effect of a mechanism over one purview."""
     return mice_class(find_mip(system, direction, mechanism, purview))
 
 
 def _purview_cost(purview: tuple[int, ...]) -> int:
-    """Cheap per-purview work proxy (repertoire state count ``2**|purview|``)."""
+    """Estimate the work for a purview by its number of states, for binary units."""
     return 1 << len(purview)
 
 
@@ -550,26 +703,45 @@ def find_mice(
     purviews: Any | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Return the maximally irreducible cause or effect for a mechanism.
+    """Return the maximally irreducible cause or effect of a mechanism.
 
-    The result is a :class:`~pyphi.models.MaximallyIrreducibleCause` or
-    :class:`~pyphi.models.MaximallyIrreducibleEffect`.
+    This is the cause or effect over the purview with the largest φ.
+    ``config.formalism.iit.purview_tie_resolution`` determines what happens if
+    several purviews tie.
 
-    Over the given ``direction``, searches the candidate purviews for the one
-    whose φ (irreducibility) is maximal, resolving ties via
-    :mod:`pyphi.resolve_ties`. When connectivity leaves no irreducible
-    purview, the returned MICE has φ = 0, an empty purview, and reason
-    :attr:`~pyphi.models.explanation.NullResultReason.CONNECTIVITY_REDUCIBLE`.
-    Under the IIT 4.0 presets, the search skips purviews that the
-    transition probabilities prove reducible in every state. Skipped
-    purviews count as zero rivals for exact margins and are absent
-    from ties at zero. If none remain, the reason is
-    :attr:`~pyphi.models.explanation.NullResultReason.TPM_REDUCIBLE`.
-    When ``config.infrastructure.validate_phi_bounds``
-    is set and a purview is found, the winning φ is checked against the
-    distinction and partition upper bounds. The bounds are certified for
-    binary units under IIT 4.0 with the generalized intrinsic difference;
-    outside that domain the check is skipped.
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider. By default, all those in the system.
+    **kwargs
+        ``parallel``, ``progress`` and the other keys of
+        ``config.infrastructure.parallel_purview_evaluation`` override that
+        option. Other names are ignored.
+
+    Returns
+    -------
+    MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+        The cause or effect. If there is no purview to evaluate, its φ is 0, its
+        purview is empty and ``reasons`` tells why.
+
+    Raises
+    ------
+    ValueError
+        If ``direction`` is neither cause nor effect, or a unit does not exist or
+        is repeated.
+
+    Notes
+    -----
+    Purviews that the connections rule out are not evaluated (see
+    :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>`). Under
+    IIT 4.0, neither are those that the transition probabilities make reducible in every
+    state. If the largest φ is 0, such purviews are therefore missing from the ties.
     """
     mechanism, purviews = _mechanism_and_purviews(cs, mechanism, purviews)
     purviews_list, skipped_zeros = _candidate_purviews(
@@ -681,14 +853,59 @@ def find_mice(
 
 
 def mic(cs: System, mechanism: tuple[int, ...], **kwargs: Any) -> Any:
+    """Return the maximally irreducible cause of a mechanism.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mice`.
+
+    Returns
+    -------
+    MaximallyIrreducibleCause
+        The cause over the purview with the largest φ.
+    """
     return find_mice(cs, Direction.CAUSE, mechanism, **kwargs)
 
 
 def mie(cs: System, mechanism: tuple[int, ...], **kwargs: Any) -> Any:
+    """Return the maximally irreducible effect of a mechanism.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    **kwargs
+        Passed to :func:`find_mice`.
+
+    Returns
+    -------
+    MaximallyIrreducibleEffect
+        The effect over the purview with the largest φ.
+    """
     return find_mice(cs, Direction.EFFECT, mechanism, **kwargs)
 
 
 def phi_max(cs: System, mechanism: Iterable[int | str]) -> float:
+    """Return φ_d, the integrated information of the distinction of a mechanism.
+
+    This is the smaller of the φ of the mechanism's maximally irreducible cause and
+    that of its maximally irreducible effect. It is 0 if the mechanism does not
+    specify a distinction.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    """
     mechanism = _units(cs, mechanism)
     # numerics: exact — φ is the minimum of the MIC and MIE φ.
     return min(mic(cs, mechanism).phi, mie(cs, mechanism).phi)
@@ -710,46 +927,40 @@ def distinction(
     effect_purviews: Any | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Return the distinction specified by a mechanism.
+    """Return the distinction that a mechanism specifies.
 
-    A distinction pairs the mechanism's maximally irreducible cause (its
-    MIC) with its maximally irreducible effect (its MIE). The empty
-    mechanism specifies the null distinction.
+    It consists of the mechanism's maximally irreducible cause and its maximally
+    irreducible effect, and its φ_d is the smaller of their φ. The mechanism does
+    not specify a distinction if φ_d is 0. The object returned is then false in a
+    condition such as ``if distinction:``.
 
     Parameters
     ----------
     cs : System
-        The system the mechanism belongs to.
-    mechanism : tuple[int]
-        The mechanism for which to determine the distinction.
-    purviews : tuple[tuple[int]], optional
-        A list of purviews to consider in both directions.
-    cause_purviews : tuple[tuple[int]], optional
-        A list of cause purviews to consider, overriding ``purviews``.
-    effect_purviews : tuple[tuple[int]], optional
-        A list of effect purviews to consider, overriding ``purviews``.
-    **kwargs : Any
-        Passed to :func:`find_mice` for each direction evaluated. ``parallel``,
-        ``progress`` and the other keys of
-        ``config.infrastructure.parallel_purview_evaluation`` override that
-        option for the evaluation of the candidate purviews. Keywords that
-        are not options of :func:`~pyphi.parallel.map_reduce` are ignored.
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider for the cause and for the effect. By default, all
+        those in the system.
+    cause_purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider for the cause, in place of ``purviews``.
+    effect_purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider for the effect, in place of ``purviews``.
+    **kwargs
+        Passed to :func:`find_mice` for each direction.
 
     Returns
     -------
     Distinction
-        The distinction specified by the mechanism.
+        The distinction.
 
     Notes
     -----
-    When ``config.formalism.iit.shortcircuit_distinctions`` is set,
-    evaluation stops as soon as the distinction is known to be reducible:
-    if the effect direction has no candidate purviews, or once the cause
-    MICE comes out with φ = 0, the remaining search is skipped and the
-    unevaluated direction is a null MICE carrying the
-    :attr:`~pyphi.models.explanation.NullResultReason.OTHER_DIRECTION_REDUCIBLE`
-    reason. The distinction's φ (the minimum across directions) is
-    unaffected.
+    If ``config.formalism.iit.shortcircuit_distinctions`` is on, the effect is not
+    computed once the cause is found to have φ = 0, and the cause is not computed if
+    the mechanism has no effect purview to evaluate. The part left out has the
+    reason ``OTHER_DIRECTION_REDUCIBLE``. φ_d is the same either way.
     """
     explicit = (
         purviews is not None or cause_purviews is not None or effect_purviews is not None
@@ -808,7 +1019,10 @@ def distinction(
 
 
 def _reports_purview_margin() -> bool:
-    """A difference of heuristic upper bounds cannot certify a margin."""
+    """Whether differences in φ between purviews are exact.
+
+    They are not with ``mip_search="UPPER_BOUND"``, which gives upper bounds of φ.
+    """
     iit = config.formalism.iit
     return iit.version == "IIT_3_0" or iit.mip_search != "UPPER_BOUND"
 
@@ -822,12 +1036,32 @@ def finalize_mice(
     mechanism: tuple[int, ...] | None = None,
     default: Any = None,
 ) -> Any:
-    """Assemble the winning MICE from per-purview RIAs in canonical order.
+    """Return the best cause or effect from the analyses of different purviews.
 
-    Restores ``canonical_purviews`` order, resolves purview ties, computes the
-    ``purview_margin`` for exact searches, and runs ``validate_phi_bounds``
-    when ``system`` is supplied. Shared by :func:`find_mice` and sharded
-    campaign merges.
+    This selects as :func:`find_mice` does, for analyses that were computed
+    separately, such as by the tasks of a campaign.
+
+    Parameters
+    ----------
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    rias : Iterable[RepertoireIrreducibilityAnalysis]
+        The analysis of the mechanism over each purview.
+    canonical_purviews : Iterable[tuple[int, ...]]
+        All of the purviews, in the order in which :func:`find_mice` evaluates
+        them. If several still tie, the first of them is returned.
+    system : System, optional
+        The system. If given, and ``config.infrastructure.validate_phi_bounds`` is
+        on, φ is checked against its upper bounds.
+    mechanism : tuple[int, ...], optional
+        The mechanism, for the same check. Defaults to that of the best analysis.
+    default : optional
+        What to return if there are no analyses.
+
+    Returns
+    -------
+    MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+        The cause or effect with the largest φ.
     """
     mice_cls = (
         MaximallyIrreducibleCause
@@ -889,15 +1123,51 @@ def evaluate_mechanism_partition_stride(
     *,
     state: Any | None = None,
 ) -> tuple[Any, list[int], list[Any]]:
-    """Evaluate a mechanism-partition stride for one specified-state pin.
+    """Evaluate a share of the partitions of a mechanism and its purview.
 
-    Returns ``(winner, evaluated_indices, evaluated_candidates)`` ordered by
-    increasing global partition index, matching the exact prefix a sequential
-    sweep evaluates. When ``indices`` are supplied out of ascending order
-    (e.g. ``bottleneck_first``) and ``shortcircuit_sia`` is enabled, any
-    remaining partition whose global index exceeds the smallest zero-φ index
-    already found is skipped without evaluation, preserving bit-identical
-    results while still pruning reducible tails.
+    Campaigns divide a search among tasks in this way.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    partitions : Iterable[JointPartition]
+        The partitions in this share.
+    indices : Iterable[int]
+        The position of each of them in the complete list of partitions.
+    state : StateSpecification, optional
+        The specified state of the purview. Required under IIT 4.0 and not
+        available under IIT 3.0.
+
+    Returns
+    -------
+    winner : RepertoireIrreducibilityAnalysis
+        The analysis for the minimum partition in this share.
+    evaluated_indices : list[int]
+        The positions of the partitions that were evaluated, in ascending order.
+    evaluated_candidates : list[RepertoireIrreducibilityAnalysis]
+        Their analyses, in the same order.
+
+    Raises
+    ------
+    TypeError
+        If ``state`` is not a specified state.
+    ValueError
+        If ``partitions`` and ``indices`` differ in length, ``direction`` is neither
+        cause nor effect, a unit does not exist or is repeated, or ``state`` is given
+        under IIT 3.0.
+
+    Notes
+    -----
+    If ``config.formalism.iit.shortcircuit_sia`` is on, the partitions after the
+    first one with φ = 0 are left out, as in :func:`find_mip`. The order is that of
+    their positions, even if the partitions are given in another order.
     """
     mechanism, purview = _unit_pair(cs, mechanism, purview)
     if state is not None:
@@ -1023,12 +1293,48 @@ def evaluate_mechanism_partition_stride_summary(
     stride: tuple[int, int],
     state: Any | None = None,
 ) -> tuple[Any, Any]:
-    """Evaluate a mechanism-partition stride and return ``(winner, StrideSummary)``.
+    """Evaluate a share of the partitions of a mechanism and summarize the result.
 
-    Streams ascending strides through :class:`~pyphi._selection.StrideSummaryFold`
-    so dominated partition analyses are discarded immediately. Reordered
-    (``bottleneck_first``) strides delegate to
-    :func:`evaluate_mechanism_partition_stride` and summarize the sorted prefix.
+    This is :func:`evaluate_mechanism_partition_stride` without keeping the analysis
+    of every partition, which can need much less memory.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purview : Iterable[int or str]
+        The units of the purview, as indices or labels in any order.
+    partitions : Iterable[JointPartition]
+        The partitions in this share.
+    indices : Iterable[int]
+        The position of each of them in the complete list of partitions.
+    scheme : str
+        The name of the partition scheme, for the summary.
+    stride : tuple[int, int]
+        Which share this is, for the summary.
+    state : StateSpecification, optional
+        The specified state of the purview. Required under IIT 4.0 and not
+        available under IIT 3.0.
+
+    Returns
+    -------
+    winner : RepertoireIrreducibilityAnalysis
+        The analysis for the minimum partition in this share.
+    summary : StrideSummary
+        What is needed to combine this share with the others.
+
+    Raises
+    ------
+    TypeError
+        If ``state`` is not a specified state.
+    ValueError
+        If ``partitions`` and ``indices`` differ in length, ``direction`` is neither
+        cause nor effect, a unit does not exist or is repeated, or ``state`` is given
+        under IIT 3.0.
     """
     from pyphi.campaign.merge import _pin_key
     from pyphi.campaign.models import StrideSummary
@@ -1173,11 +1479,25 @@ def evaluate_mechanism_partition_stride_summary(
 
 
 def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:
-    """Return the distinctions over all nonempty mechanisms or a given scope.
+    """Return the distinctions of a system.
 
-    Use a :class:`~pyphi.scope.CESScope` to restrict mechanisms or
-    purviews. Keyword overrides for parallel distinction evaluation follow
-    ``config.infrastructure.parallel_distinction_evaluation``.
+    Parameters
+    ----------
+    cs : System
+        The system.
+    scope : CESScope, optional
+        The mechanisms and purviews to consider. All of them by default.
+    **kwargs
+        ``parallel``, ``progress`` and the other keys of
+        ``config.infrastructure.parallel_distinction_evaluation`` override that
+        option.
+
+    Returns
+    -------
+    UnresolvedDistinctions
+        Every distinction with φ_d > 0. Under IIT 4.0, these include distinctions
+        that are not congruent with the cause and effect states that the system
+        specifies. They are not part of its cause-effect structure.
     """
     from pyphi.formalism import _distinctions
 
@@ -1193,7 +1513,21 @@ def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> 
 
 
 def sia(cs: System, **kwargs: Any) -> Any:
-    """Run system irreducibility analysis via the active formalism."""
+    """Return the irreducibility analysis of a system, including φₛ.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    **kwargs
+        The options of :meth:`System.sia() <pyphi.system.System.sia>`, except
+        ``formalism``.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis
+        The analysis for the minimum partition.
+    """
     import time
 
     from pyphi.provenance import stamp_wall_time

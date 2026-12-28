@@ -15,88 +15,77 @@
 PyPhi
 =====
 
-PyPhi is a Python library for computing integrated information.
+PyPhi computes the quantities of Integrated Information Theory (IIT).
 
-Usage
-~~~~~
+You describe a network by the probability of each unit's next state, given the current
+state of all units. For any set of the units in a state, PyPhi computes whether it exists
+as one whole, and the structure of causes and effects that it specifies::
 
-A :class:`~pyphi.substrate.Substrate` is the causal model: a set of units and
-the probability of each unit's next state given the current state of all of
-them. A :class:`~pyphi.system.System` is a candidate subset of a substrate's
-units in a state; integrated information is a property of systems.
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> analysis = pyphi.analyze(substrate, state=(0, 1, 1), subset=("A", "B"))
+    >>> round(analysis.phi, 4)
+    0.0405
+    >>> round(analysis.big_phi, 4)
+    1.5627
 
-:func:`~pyphi.analyze` is the entry point. Given a substrate and a
-state it returns an :class:`~pyphi.Analysis` whose ``phi`` is φₛ, the
-system integrated information (whether the system exists as one whole), whose
-``ces`` is the Φ-structure the system specifies, and whose ``big_phi`` is Φ,
-the structure integrated information (how much structure it specifies). The
-two quantities are different and must not be reported as one another.
+These are two different quantities:
 
-PyPhi computes IIT as stated by Albantakis et al. (2023) and Mayner, Marshall &
-Tononi (2026). To reproduce results published under earlier versions of IIT,
-see `Reproduce results from earlier versions of IIT
+- ``phi`` is φₛ, the *system integrated information*. It measures how much the units
+  specify as one whole, over and above their parts.
+- ``big_phi`` is Φ, the *structure integrated information*. It is the sum of φ over the
+  distinctions and relations of the cause-effect structure.
+
+What to use
+~~~~~~~~~~~
+
+- :class:`~pyphi.substrate.Substrate` describes a network. :mod:`pyphi.examples` has
+  networks from the papers, :mod:`pyphi.substrate_generator` builds one from connection
+  weights or logic gates, and :func:`~pyphi.estimate.estimate_substrate` estimates one
+  from data.
+- :func:`~pyphi.analyze` analyzes one system, and
+  :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the complexes
+  of a network.
+- :func:`~pyphi.sweep` analyzes many states, systems or networks, and
+  :func:`~pyphi.analyze_trajectory` a sequence of states.
+- :func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before you start
+  it. The work grows faster than exponentially with the number of units.
+- :class:`~pyphi.scope.CESScope` restricts an analysis of a larger network to a part of
+  its structure.
+- :mod:`pyphi.macro` finds the grain of units at which φₛ is highest, and
+  :mod:`pyphi.actual` analyzes the causes and effects of a transition between states.
+- :mod:`pyphi.visualize` plots networks and results, and :func:`~pyphi.serialize.save`
+  and :func:`~pyphi.serialize.load` store them.
+- ``pyphi.config`` holds the settings. Change one for a block of code with
+  ``with pyphi.config.override(precision=6):``. A file ``pyphi_config.yml`` in the
+  working directory changes the defaults. See the `list of settings
+  <https://pyphi.readthedocs.io/en/latest/reference/configuration.html>`_.
+
+PyPhi follows IIT 4.0 (Albantakis et al. 2023), with the definition of φₛ by Mayner,
+Marshall & Tononi (2026). It can also `reproduce results from earlier versions of IIT
 <https://pyphi.readthedocs.io/en/latest/howto/earlier-versions.html>`_.
-
-:meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the
-complexes of a substrate in a state. :func:`~pyphi.sweep` runs one
-computation over many states or subsets, and
-:func:`~pyphi.analyze_trajectory` deduplicates states along a time series.
-:func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before
-it runs. :class:`~pyphi.scope.CESScope` restricts distinctions to a
-tractable subset on large sparse systems, and
-:class:`~pyphi.core.tpm.factored.FactoredTPM` stores sparse and multi-valued
-TPMs over per-unit parents. :func:`~pyphi.landscape.landscape_section`,
-:func:`~pyphi.optimize`, and :func:`~pyphi.estimate.estimate_substrate` support
-parameter sweeps, optimization, and Bayesian estimation from data.
-:func:`~pyphi.serialize.save` and :func:`~pyphi.serialize.load` persist
-results. To search across macro grains, pass ``grains=True`` to
-:func:`~pyphi.analyze` or use :mod:`pyphi.macro`.
-
-Configuration
-~~~~~~~~~~~~~
-
-Options are read from a ``pyphi_config.yml`` in the working directory, with
-the layers ``formalism``, ``infrastructure``, and ``numerics``; without one,
-the defaults apply. At runtime, assign an option (``pyphi.config.precision =
-6``) or scope a change with ``pyphi.config.override(...)``. The repository's
-`pyphi_config.yml
-<https://raw.githubusercontent.com/wmayner/pyphi/main/pyphi_config.yml>`_
-shows the override file structure; :mod:`pyphi.conf` and the
-`Configuration options reference
-<https://pyphi.readthedocs.io/en/latest/reference/configuration.html>`_
-document every option and its default.
 
 Citation and support
 ~~~~~~~~~~~~~~~~~~~~
 
-If you use this software in your research, please cite the software paper
-and the papers that state IIT:
+If you use PyPhi in your research, please cite the software and the papers that state the
+theory:
 
-    Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G.
-    (2018). PyPhi: A toolbox for integrated information theory.
-    PLOS Computational Biology 14(7): e1006343.
-    https://doi.org/10.1371/journal.pcbi.1006343
+- Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G. (2018). PyPhi: A
+  toolbox for integrated information theory. PLOS Computational Biology 14(7): e1006343.
+  https://doi.org/10.1371/journal.pcbi.1006343
+- Albantakis L, Barbosa L, Findlay G, Grasso M, Haun AM, Marshall W, Mayner WGP,
+  Zaeemzadeh A, Boly M, Juel BE, Sasai S, Fujii K, David I, Hendren J, Lang JP, Tononi G.
+  (2023). Integrated information theory (IIT) 4.0: Formulating the properties of
+  phenomenal existence in physical terms. PLOS Computational Biology 19(10): e1011465.
+  https://doi.org/10.1371/journal.pcbi.1011465
+- Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause-effect power: the tradeoff
+  between differentiation and specification. Entropy 28(4): 410.
+  https://doi.org/10.3390/e28040410
 
-    Albantakis L, Barbosa L, Findlay G, Grasso M, Haun AM, Marshall W,
-    Mayner WGP, Zaeemzadeh A, Boly M, Juel BE, Sasai S, Fujii K, David I,
-    Hendren J, Lang JP, Tononi G. (2023). Integrated information theory
-    (IIT) 4.0: Formulating the properties of phenomenal existence in
-    physical terms. PLOS Computational Biology 19(10): e1011465.
-    https://doi.org/10.1371/journal.pcbi.1011465
-
-    Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause-effect power:
-    the tradeoff between differentiation and specification. Entropy 28(4):
-    410. https://doi.org/10.3390/e28040410
-
-Online documentation is available at `<https://pyphi.readthedocs.io/>`_,
-with BibTeX entries on its citing page.
-
-For questions and general discussion, use `GitHub Discussions
-<https://github.com/wmayner/pyphi/discussions>`_.
-
-To report issues, please use the issue tracker on the `GitHub repository
-<https://github.com/wmayner/pyphi>`_. Bug reports and pull requests are
-welcome.
+The documentation is at https://pyphi.readthedocs.io. Ask questions in `GitHub
+Discussions <https://github.com/wmayner/pyphi/discussions>`_, and report bugs in the
+`issue tracker <https://github.com/wmayner/pyphi/issues>`_.
 """
 
 import importlib

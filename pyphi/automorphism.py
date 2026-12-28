@@ -1,15 +1,29 @@
-"""Behavior-aware substrate canonicalization.
+"""Comparison of substrates and cause-effect structures up to the order of units.
 
-A substrate's identity is its connectivity, its per-node TPM, and its
-per-node alphabet sizes. A node permutation is a substrate **automorphism**
-only when it preserves all three -- so a node implementing one mechanism is
-never identified with a node implementing a different one, even when their
-wiring is identical.
+Two substrates are isomorphic if reordering the units of one gives the other,
+with the same connectivity, transition probabilities and numbers of states. An
+automorphism of a substrate is an order of its units that leaves all three
+unchanged. Units with the same connections but different mechanisms are therefore
+never exchanged.
 
-Canonicalization is exact: directed 1-WL color refinement partitions nodes
-by exact permutation-invariant connectivity and local-mechanism signatures,
-and exact backtracking with prefix pruning finds the canonical form and full
-automorphism group.
+- :func:`are_substrates_isomorphic` and :func:`are_structures_isomorphic` compare
+  two substrates or two cause-effect structures.
+- :func:`substrate_automorphisms` lists a substrate's symmetries.
+- :func:`substrate_canonical_form` and :func:`canonical_state` give one
+  representative for all isomorphic substrates, and for all equivalent states.
+
+An order of the units is written as a tuple ``perm``. Unit ``i`` in the new order is
+unit ``perm[i]`` in the old one.
+
+Notes
+-----
+TPM entries are compared after rounding to ``config.numerics.precision`` decimal
+places. Otherwise the comparison is exact. It first divides the units into classes
+by color refinement (the one-dimensional Weisfeiler-Leman algorithm for directed
+graphs), starting from each unit's connections and transition probabilities, and
+then searches the orders that respect these classes. If many units are
+interchangeable, the number of equivalent orders can grow as the factorial of
+their number.
 """
 
 from __future__ import annotations
@@ -56,16 +70,14 @@ type _StatePair = tuple[tuple[int, ...] | None, tuple[int, ...] | None]
 
 
 class _TooManyRelabelingsError(Exception):
-    """More relabelings tie than the caller allows."""
+    """More orders of the units are equivalent than the caller allows."""
 
 
 def _round_digits() -> int:
-    """Decimal places used when byte-keying TPM arrays for cross-substrate
-    comparison, to make canonical-form equality robust to float round-off.
+    """Return the number of decimal places to which TPM entries are compared.
 
-    Tracks :data:`pyphi.conf.numerics.NumericsConfig.precision` rather than a
-    fixed constant, so canonicalization is exact at whatever resolution the
-    rest of the numerical stack is configured for.
+    This is ``config.numerics.precision``. Rounding keeps two substrates from comparing
+    as different because of floating-point error.
     """
     from pyphi.conf import config
 
@@ -73,14 +85,11 @@ def _round_digits() -> int:
 
 
 def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
-    """Relabel a joint TPM array under ``perm`` (destination ``i`` <- source
-    ``perm[i]``).
+    """Return a joint TPM array with its units in a new order.
 
-    ``arr`` has shape ``(*alphabet_sizes, n_units, max_alphabet)``: the first
-    ``n`` axes are input-state axes, axis ``-2`` is the output-node axis, and
-    axis ``-1`` is the per-node next-state distribution (which travels with its
-    node). Permuting the input axes and reindexing the node axis relabels the
-    nodes.
+    ``arr`` has shape ``(*alphabet_sizes, n_units, max(alphabet_sizes))``. Its first
+    ``n_units`` axes and the entries of its second-to-last axis are reordered. Unit
+    ``i`` of the result is unit ``perm[i]`` of ``arr``.
     """
     n = len(perm)
     return arr.transpose((*perm, n, n + 1))[..., list(perm), :]
@@ -89,12 +98,12 @@ def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
 def _rounded_essential_factors(
     ftpm: Any, precision: int
 ) -> tuple[tuple[tuple[int, ...], ...], tuple[np.ndarray, ...]]:
-    """Round each unit's compact factor and drop axes constant after rounding.
+    """Return each unit's rounded transition probabilities over the parents that matter.
 
-    Two TPMs agree at ``precision`` decimal places on every state iff they
-    have the same alphabet sizes, identical rounded essential parents, and
-    identical reduced tables — independent of whether the substrate was built
-    from a dense joint array or sparse per-unit factors.
+    A parent whose state makes no difference after rounding is dropped. Two TPMs then
+    agree to ``precision`` decimal places in every state exactly when they have the
+    same numbers of states, the same remaining parents and the same tables, whether
+    they were built from one joint array or from a table per unit.
     """
     ess_parents: list[tuple[int, ...]] = []
     reduced: list[np.ndarray] = []
@@ -122,7 +131,10 @@ def _rounded_essential_factors(
 
 
 def _unit_behavior_signature(reduced_table: np.ndarray, alphabet_size: int) -> bytes:
-    """Representation-independent multiset signature of a reduced unit table."""
+    """Return a hash of a unit's transition probabilities that ignores input order.
+
+    It depends on each distinct row of the table and the fraction of rows equal to it.
+    """
     rows = reduced_table.reshape(-1, alphabet_size)
     total = int(rows.shape[0])
     counts = Counter(row.tobytes() for row in rows)
@@ -140,11 +152,18 @@ def _refine_colors(
     cm: np.ndarray,
     initial_keys: list[tuple[Any, ...]],
 ) -> tuple[list[int], list[tuple[Any, ...]]]:
-    """Directed 1-WL color refinement over ``cm`` starting from ``initial_keys``.
+    """Divide units into classes by the classes of the units they connect to.
 
-    Returns ``(colors, class_keys)`` where ``colors[u]`` is a canonical integer
-    in ``0..len(class_keys)-1`` ordered lexicographically by stable signature
-    (identical across isomorphic substrates).
+    This is one-dimensional Weisfeiler-Leman color refinement for a directed graph,
+    starting from ``initial_keys``.
+
+    Returns
+    -------
+    colors : list of int
+        The class of each unit. Classes are numbered in the order of their keys, so
+        corresponding units of isomorphic substrates have the same number.
+    class_keys : list of tuple
+        The key of each class.
     """
     n = len(initial_keys)
     in_nbrs = [tuple(int(i) for i in np.flatnonzero(cm[:, u])) for u in range(n)]
@@ -179,7 +198,7 @@ def _refine_colors(
 
 
 def _structural_colors(cm: np.ndarray, alphabet: tuple[int, ...]) -> list[int]:
-    """1-WL color partition using only alphabet sizes and connectivity."""
+    """Return classes of units with the same state counts and matching connections."""
     n = len(alphabet)
     in_deg = cm.sum(axis=0)
     out_deg = cm.sum(axis=1)
@@ -197,7 +216,11 @@ def _behavior_colors(
     ess_parents: tuple[tuple[int, ...], ...],
     reduced_tables: tuple[np.ndarray, ...],
 ) -> tuple[list[int], list[tuple[Any, ...]]]:
-    """1-WL color partition incorporating alphabet, connectivity, and local TPMs."""
+    """Return classes of units with matching connections and transition probabilities.
+
+    The arguments ``ess_parents`` and ``reduced_tables`` come from
+    :func:`_rounded_essential_factors`. See :func:`_refine_colors` for the return value.
+    """
     n = len(alphabet)
     in_deg = cm.sum(axis=0)
     out_deg = cm.sum(axis=1)
@@ -219,11 +242,11 @@ def _behavior_colors(
 def _backtrack_cm_automorphisms(
     cm: np.ndarray, colors: list[int]
 ) -> tuple[tuple[int, ...], ...]:
-    """Exact backtracking search for all permutations preserving ``cm`` and ``colors``.
+    """Return every order of the units that preserves the connections and the classes.
 
-    Orders search positions by smallest color bucket and maximum adjacency to
-    already-placed positions so sparse symmetric graphs (such as rings or
-    grids, even with scrambled indices) prune immediately.
+    Units are placed one at a time, those in small classes and with many connections to
+    units already placed first. A mismatch in a sparse symmetric graph, such as a ring
+    or a grid, is then found early.
     """
     n = len(colors)
     buckets: dict[int, list[int]] = {}
@@ -284,11 +307,9 @@ def _backtrack_cm_automorphisms(
 
 
 def _candidate_perms(substrate: Substrate) -> tuple[tuple[int, ...], ...]:
-    """Node permutations preserving connectivity and alphabet sizes.
+    """Return every order of the units that preserves connections and state counts.
 
-    Every automorphism preserves these positions. A relabeling to another
-    substrate can move them, so canonicalization uses the least prefix
-    of the serialization over color-ordered relabelings.
+    These include every automorphism of the substrate.
     """
     cm = np.asarray(substrate.cm, dtype=int)
     alphabet = tuple(int(k) for k in substrate.tpm.alphabet_sizes)
@@ -301,7 +322,11 @@ def _factored_essential_key(
     reduced_tables: tuple[np.ndarray, ...],
     perm: tuple[int, ...],
 ) -> tuple[tuple[tuple[int, ...], ...], bytes]:
-    """Representation-independent TPM key under relabeling ``perm``."""
+    """Return a key for the transition probabilities of the units in the order ``perm``.
+
+    Two orders with equal keys give the same TPM to the rounding of
+    :func:`_rounded_essential_factors`, which provides the other two arguments.
+    """
     n = len(perm)
     inv_perm = [0] * n
     for dst, src in enumerate(perm):
@@ -329,11 +354,27 @@ def _factored_essential_key(
 def substrate_automorphisms(
     substrate: Substrate,
 ) -> tuple[tuple[int, ...], ...]:
-    """All node permutations preserving connectivity, TPM, and alphabet sizes.
+    """Return every order of a substrate's units that leaves the substrate unchanged.
 
-    Always contains the identity permutation. TPM entries are compared at
-    ``config.numerics.precision`` decimal places, consistent with
-    :func:`are_substrates_isomorphic` and :func:`substrate_canonical_form`.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+
+    Returns
+    -------
+    tuple of tuple of int
+        The automorphisms. In each, unit ``i`` takes the place of unit ``perm[i]``.
+        The original order ``(0, 1, ..., n - 1)`` is always one of them.
+
+    Examples
+    --------
+    Two units that copy each other can be exchanged:
+
+    >>> import pyphi
+    >>> copies = pyphi.Substrate([[0, 0], [0, 1], [1, 0], [1, 1]])
+    >>> substrate_automorphisms(copies)
+    ((0, 1), (1, 0))
     """
     precision = _round_digits()
     cm = np.asarray(substrate.cm, dtype=int)
@@ -357,12 +398,10 @@ def substrate_automorphisms(
 
 
 def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) -> tuple:
-    """A relabeling-applied, byte-comparable key for ``substrate`` under
-    ``perm``.
+    """Return a key for a substrate with its units in the order ``perm``.
 
-    Rounding to ``precision`` decimal places makes cross-substrate equality
-    robust to float round-off; the ``+ 0.0`` normalizes ``-0.0`` to ``0.0``
-    so equal values compare equal byte-for-byte.
+    Two substrates with equal keys have the same numbers of states, connectivity and
+    transition probabilities, the last to ``precision`` decimal places.
     """
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
@@ -378,14 +417,14 @@ def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) 
 def _best_color_ordered_cm_perms(
     cm: np.ndarray, colors: list[int], limit: int | None = None
 ) -> list[tuple[int, ...]]:
-    """All color-ordered permutations attaining the lexicographically largest
-    shell-ordered connectivity matrix.
+    """Return every order of the units that gives the largest connectivity matrix.
 
-    Maximizing the shell (connected-first, ``1 > 0``) traces edges greedily
-    instead of enumerating maximum independent sets, collapsing sparse
-    symmetric graphs (e.g. a 20-unit ring) from ``O((n/2)!)`` to ``O(n)``
-    leaves while remaining strictly isomorphism-invariant. Raises
-    :class:`_TooManyRelabelingsError` if more than ``limit`` permutations tie.
+    Units are placed class by class. Matrices are compared one unit at a time, by the
+    connections between that unit and those already placed, where a connection counts
+    as larger than none. Following connections in this way avoids comparing many large
+    sets of unconnected units. A ring of 20 units, for example, then leaves a number of
+    orders proportional to 20, not to the factorial of 10. Raises
+    :class:`_TooManyRelabelingsError` if more than ``limit`` orders tie.
     """
     n = len(colors)
     classes_by_color: dict[int, list[int]] = {}
@@ -463,7 +502,7 @@ def _serialization_from_joint(
     rounded_joint: np.ndarray,
     perm: tuple[int, ...],
 ) -> tuple[tuple[int, ...], bytes, bytes]:
-    """Relabeling-applied byte-comparable key from a pre-rounded joint array."""
+    """Return a key for a substrate in the order ``perm``, from a rounded joint TPM."""
     n = len(perm)
     arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm), dtype="<f8")
     cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)])
@@ -477,8 +516,11 @@ def _exact_lex_joint_canonical(
     alphabet: tuple[int, ...],
     precision: int,
 ) -> tuple[tuple[Any, ...], tuple[tuple[int, ...], ...]]:
-    """Exact lexicographically smallest ``(alpha_p, cm_p, joint_p)`` key for
-    small substrates (``n <= _EXACT_LEX_MAX_NODES``)."""
+    """Return the smallest key of a small substrate over every order of its units.
+
+    Also returns every order that attains it. This is used for at most
+    ``_EXACT_LEX_MAX_NODES`` units.
+    """
     n = len(alphabet)
     sorted_alpha = tuple(sorted(alphabet))
     cm_rows = [[int(cm[i, j]) for j in range(n)] for i in range(n)]
@@ -518,15 +560,11 @@ def _exact_lex_joint_canonical(
 def _canonical(
     substrate: Substrate, precision: int, limit: int | None = None
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
-    """Return ``(canonical_key, achievers)``.
+    """Return a substrate's canonical key and every order of its units that attains it.
 
-    For small substrates (at most ``_EXACT_LEX_MAX_NODES`` units and
-    ``_EXACT_LEX_MAX_STATES`` joint states), ``canonical_key`` is the
-    lexicographically smallest joint serialization; for larger substrates, it
-    is the lexicographically smallest essential-factor serialization over
-    color-ordered, shell-maximal-CM permutations. ``achievers`` is every
-    permutation attaining ``canonical_key``. ``limit`` bounds the search over
-    larger substrates.
+    For at most ``_EXACT_LEX_MAX_NODES`` units and ``_EXACT_LEX_MAX_STATES`` states, the
+    key is the smallest over all orders. For larger substrates it is the smallest over
+    the orders of :func:`_best_color_ordered_cm_perms`, which ``limit`` bounds.
     """
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
@@ -561,11 +599,22 @@ _register_cache(_FunctoolsCacheAdapter("automorphism.canonical", _canonical))
 def substrate_canonical_form(
     substrate: Substrate,
 ) -> tuple[Substrate, tuple[int, ...]]:
-    """Return ``(canonical_substrate, canonical_permutation)``.
+    """Return the substrate with its units in a canonical order, and that order.
 
-    ``canonical_substrate`` is the canonical relabeling of ``substrate``;
-    ``canonical_permutation`` is the smallest permutation attaining it
-    (unique by construction).
+    All substrates that differ only in the order of their units have the same
+    canonical form.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+
+    Returns
+    -------
+    canonical : Substrate
+        The reordered substrate. It has default unit labels, not the original ones.
+    perm : tuple of int
+        The order. Unit ``i`` of ``canonical`` is unit ``perm[i]`` of ``substrate``.
     """
     from pyphi.substrate import Substrate
 
@@ -602,8 +651,29 @@ def substrate_canonical_form(
 
 
 def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
-    """Whether some node permutation maps ``s1``'s connectivity, TPM, and
-    alphabet sizes onto ``s2``'s."""
+    """Return whether two substrates differ only in the order of their units.
+
+    Parameters
+    ----------
+    s1, s2 : Substrate
+        The substrates to compare. Their unit labels are ignored.
+
+    Returns
+    -------
+    bool
+        True if some order of the units of ``s1`` gives the connectivity, transition
+        probabilities and numbers of states of ``s2``.
+
+    Examples
+    --------
+    In both substrates one unit copies the other, which negates it:
+
+    >>> import pyphi
+    >>> s1 = pyphi.Substrate([[0, 1], [0, 0], [1, 1], [1, 0]])
+    >>> s2 = pyphi.Substrate([[1, 0], [1, 1], [0, 0], [0, 1]])
+    >>> are_substrates_isomorphic(s1, s2)
+    True
+    """
     if sorted(s1.tpm.alphabet_sizes) != sorted(s2.tpm.alphabet_sizes):
         return False
     precision = _round_digits()
@@ -611,14 +681,31 @@ def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
 
 
 def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, ...]:
-    """Map ``state`` into canonical coordinates, reduced over the automorphism
-    orbit.
+    """Return a representative of all states that are equivalent to a given state.
 
-    For substrates related by a node permutation, corresponding states'
-    canonical-coordinate images agree only up to an automorphism, so the
-    permutation-invariant identity of ``state`` is the lexicographically
-    smallest image over every permutation that carries ``substrate`` to its
-    canonical form.
+    Two states of a substrate are equivalent if one of its automorphisms turns one into
+    the other. States of two isomorphic substrates are equivalent if some reordering
+    turns one substrate and its state into the other.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple of int
+        The state of each unit.
+
+    Returns
+    -------
+    tuple of int
+        The same state for all equivalent states: the lexicographically smallest
+        one, in the unit order of :func:`substrate_canonical_form`.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> copies = pyphi.Substrate([[0, 0], [0, 1], [1, 0], [1, 1]])
+    >>> canonical_state(copies, (1, 0)) == canonical_state(copies, (0, 1))
+    True
     """
     _, achievers = _canonical(substrate, _round_digits())
     return min(tuple(state[perm[i]] for i in range(len(perm))) for perm in achievers)
@@ -627,7 +714,7 @@ def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, 
 def _sorted_state_pair_key(
     current: tuple[int, ...], pair: tuple[tuple[int, ...], ...]
 ) -> list[tuple[int, ...]]:
-    """Fallback comparison key: sorted per-unit (current, cause, effect) states."""
+    """Return the units' current, cause and effect states, sorted to lose unit order."""
     return sorted(zip(current, *pair, strict=True))
 
 
@@ -635,11 +722,10 @@ def _fallback_state_pair(
     filled: dict[tuple[tuple[int, ...], ...], _StatePair],
     current: tuple[int, ...],
 ) -> tuple[_StatePair, bool]:
-    """Choose among ``filled`` by sorted per-unit states, then input order.
+    """Choose a state pair by its units' sorted states, and then by input order.
 
-    Returns ``(pair, unresolved)``. ``unresolved`` is true when more than one
-    remaining candidate shares the least fallback key, so the choice is the
-    first of those pairs in input order.
+    Returns the pair and whether several pairs shared the smallest key, in which case
+    the choice depends on the input order.
     """
     candidates = iter(filled.items())
     first, chosen = next(candidates)
@@ -657,7 +743,7 @@ def _fallback_state_pair(
 def _canonical_state_pair_choice(
     system: System, pairs: Sequence[_StatePair]
 ) -> tuple[_StatePair, bool]:
-    """Return ``(pair, unresolved)`` for :func:`canonical_state_pair`."""
+    """Return :func:`canonical_state_pair`, and whether input order decided it."""
     from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
     from pyphi.substrate import Substrate
 
@@ -706,52 +792,64 @@ def _canonical_state_pair_choice(
 
 
 def canonical_state_pair_unresolved(system: System, pairs: Sequence[_StatePair]) -> bool:
-    """Whether the 5,040-relabeling fallback cannot distinguish ``pairs``.
+    """Return whether :func:`canonical_state_pair` must choose by input order.
 
-    True only when the automorphism search hits the relabeling cap (or the
-    dense repertoire limit) and more than one candidate shares the least
-    sorted per-unit (current, cause, effect) key. In that case
-    :func:`canonical_state_pair` falls back to input order, which can change
-    Φ. The search itself, and a fallback that uniquely ranks the candidates,
-    return False.
-    """
-    _, unresolved = _canonical_state_pair_choice(system, pairs)
-    return unresolved
-
-
-def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StatePair:
-    """Choose one (cause, effect) state pair independently of unit order.
+    This happens when too many orders of the units are equivalent to compare them all,
+    and several candidates also have the same current, cause and effect states apart from
+    the order of the units. The choice can then change Φ.
 
     Parameters
     ----------
     system : System
         The system that specifies the states.
     pairs : sequence of tuple
-        The candidate (cause state, effect state) pairs over the system's
+        The candidates, as for :func:`canonical_state_pair`.
+
+    Returns
+    -------
+    bool
+    """
+    _, unresolved = _canonical_state_pair_choice(system, pairs)
+    return unresolved
+
+
+def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StatePair:
+    """Choose one of several tied cause and effect states, independently of unit order.
+
+    PyPhi uses this when several states of a system have the same intrinsic
+    information, so that the choice does not depend on how the units are numbered.
+
+    Parameters
+    ----------
+    system : System
+        The system that specifies the states.
+    pairs : sequence of tuple
+        The candidates, each a cause state and an effect state of the system's
         units. ``None`` marks a direction that was not evaluated.
 
     Returns
     -------
     tuple
-        The pair with the least :func:`canonical_state` of the cause, then of
-        the effect, over the connections the effect TPM uses.
+        The candidate whose cause state has the smallest :func:`canonical_state`,
+        and then whose effect state has, for the connections that the effect TPM
+        uses.
+
+    Warns
+    -----
+    pyphi.warnings.StateTieFallbackWarning
+        If the choice depends on the order of ``pairs``
+        (:func:`canonical_state_pair_unresolved`).
 
     Notes
     -----
-    Remaining ties go to the least joint image under the relabelings that also
-    minimize the current state, cause TPM and declared connectivity. Pairs
-    that still tie are related by an automorphism of the whole system, so they
-    support isomorphic structures.
+    Candidates that still tie are compared together with the system's current state,
+    cause TPM and connectivity. Any that remain tied after that are related by a symmetry
+    of the whole system, so the structures they lead to are isomorphic.
 
-    Exact invariance under unit order holds while at most 5,040 relabelings
-    tie, and when more relabelings tie but the fallback invariants still
-    distinguish the remaining candidates. With more than 5,040 tied
-    relabelings, or beyond the dense repertoire limit, the pairs are compared
-    by their sorted per-unit (current, cause, effect) states. If that
-    comparison still leaves a tie, the first remaining pair in input order is
-    returned, :func:`canonical_state_pair_unresolved` is true, and a
-    :class:`~pyphi.warnings.StateTieFallbackWarning` is emitted. That
-    index-order choice can still change Φ.
+    If more than 5,040 orders of the units are equivalent, or the TPM is too large, the
+    candidates are compared by each unit's current, cause and effect states instead,
+    sorted so that the order of the units does not matter. If this does not decide, the
+    first remaining candidate is returned.
     """
     chosen, unresolved = _canonical_state_pair_choice(system, pairs)
     if unresolved:
@@ -767,8 +865,7 @@ def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StateP
 
 
 def _map_aligned(indices, aligned, mapping):
-    """Map an index tuple through ``mapping`` and re-sort it ascending,
-    reordering the position-aligned tuple ``aligned`` identically."""
+    """Renumber and sort the units in ``indices``, reordering ``aligned`` with them."""
     if aligned is None:
         return tuple(sorted(mapping[i] for i in indices)), None
     pairs = sorted(zip((mapping[i] for i in indices), aligned, strict=True))
@@ -776,36 +873,27 @@ def _map_aligned(indices, aligned, mapping):
 
 
 class StructureSignature:
-    """The value of a cause-effect structure under a node-index mapping.
+    """The contents of a cause-effect structure, for comparing it with another.
 
-    Two signatures are equal when their discrete records are identical and
-    their φ values, listed in the order the records fix, are pairwise equal
-    up to ``config.numerics.precision`` (:func:`pyphi.numerics.eq`).
+    :func:`structure_signature` returns one. Two are equal when they have the same
+    distinctions and relations, with φ values that are equal to within
+    ``config.numerics.precision``.
 
-    Parameters
+    Attributes
     ----------
     records : tuple
-        The discrete content of the structure in canonical order: each
-        distinction's mechanism, mechanism state, and cause and effect
-        purviews with their specified states, then each relation's relata
-        mechanisms (or, for relations that cannot be enumerated, their
-        number).
-    phis : tuple[float, ...]
+        The mechanism of each distinction, its state, and its cause and effect
+        purviews with their specified states. Then the mechanisms that each relation
+        binds, or the number of relations if they cannot be listed.
+    phis : tuple of float
         The φ values that belong to ``records``, in the same order.
 
     Notes
     -----
-    φ values are compared with a tolerance, not rounded to a grid. Rounding
-    to ``precision`` decimal places separates two values that straddle a
-    rounding boundary however close they are (0.12345678901235 − 3e-16 and
-    0.12345678901235 + 3e-16 round to different 13-digit values), so two
-    structures that differ only by floating-point error could compare
-    unequal. Comparing each pair of corresponding values directly has no
-    such boundary.
-
-    The hash covers ``records`` only, so signatures that compare equal hash
-    equal. Tolerance equality is not transitive, so equality of signatures
-    is not either.
+    The φ values are compared directly rather than after rounding, because two values
+    that differ only by floating-point error can round to different numbers. Equality
+    within a tolerance is not transitive, so neither is equality of signatures. The
+    hash depends only on ``records``, so equal signatures have equal hashes.
     """
 
     __slots__ = ("phis", "records")
@@ -831,20 +919,17 @@ class StructureSignature:
 
 
 def _all_close(values1, values2) -> bool:
-    """Whether two equally long sequences are pairwise equal up to
-    ``config.numerics.precision``."""
+    """Return whether two sequences of equal length are equal to within the precision."""
     from pyphi import numerics
 
     return all(numerics.eq(a, b) for a, b in zip(values1, values2, strict=True))
 
 
 def _distinction_record(distinction, mapping):
-    """Return ``(record, phis)`` for one distinction under ``mapping``.
+    """Return the contents of one distinction, with its units renumbered by ``mapping``.
 
-    ``record`` is the discrete content (mapped mechanism, mechanism state,
-    and each direction's purview with its specified state); ``phis`` is the
-    distinction's φ followed by the φ of each direction that has a
-    specified state.
+    Returns its mechanism, state and purviews with their specified states, and
+    separately its φ followed by the φ of its cause and its effect.
     """
     from pyphi.direction import Direction
 
@@ -866,6 +951,7 @@ def _distinction_record(distinction, mapping):
 
 
 def _structure_unit_indices(ces):
+    """Return the indices of the units of the system that specifies a structure."""
     from pyphi.condensation import _sia_unit_indices
 
     indices = _sia_unit_indices(ces.sia)
@@ -875,34 +961,21 @@ def _structure_unit_indices(ces):
 
 
 def structure_signature(ces, mapping=None) -> StructureSignature:
-    """Return the order-independent value of a cause-effect structure under
-    a node-index mapping.
+    """Return the contents of a cause-effect structure in a form that can be compared.
 
     Parameters
     ----------
     ces : CauseEffectStructure
         The structure.
-    mapping : dict[int, int], optional
-        Maps each node index of the structure to the index it is compared
-        under. Defaults to the identity.
+    mapping : dict of int to int, optional
+        The new index of each unit of the structure. ``None`` keeps the indices.
 
     Returns
     -------
     StructureSignature
-        Each distinction's mechanism, mechanism state, cause and effect
-        purviews with their specified states, and φ values, plus each
-        relation's relata mechanisms and φ. Repertoires and partitions are
-        not included. When the relations cannot be enumerated (analytical
-        relations), their number and Σφ_r stand in for the per-relation
-        records.
-
-    Notes
-    -----
-    The order of the records is fixed by their discrete content alone:
-    distinctions by mapped mechanism, relations by their mapped relata.
-    φ breaks the order only between records with identical discrete
-    content, so corresponding φ values of two structures that are equal up
-    to floating-point error occupy the same positions.
+        The structure's distinctions and relations, with their φ values.
+        Repertoires and partitions are not included. For relations that are
+        computed analytically and cannot be listed, only their number and Σφ_r are.
     """
     if mapping is None:
         mapping = {i: i for i in _structure_unit_indices(ces)}
@@ -948,11 +1021,11 @@ def structure_signature(ces, mapping=None) -> StructureSignature:
 def _unit_structure_profiles(
     ces: Any, indices: tuple[int, ...]
 ) -> dict[int, tuple[Any, ...]]:
-    """Exact discrete per-node invariant profile for structure isomorphism.
+    """Return what each unit takes part in, in a structure, without any φ values.
 
-    Depends only on discrete membership, order, and discrete states (no φ
-    values), so any bijection preserving :func:`structure_signature` must map
-    each node to one with the identical profile.
+    For each unit, this lists the sizes and states of the mechanisms and purviews that
+    contain it. A renumbering that makes two structures equal can only map a unit to one
+    with the same profile.
     """
     from pyphi.direction import Direction
 
@@ -993,8 +1066,7 @@ def _unit_structure_profiles(
 
 
 def are_structures_isomorphic(ces1, ces2) -> bool:
-    """Whether two cause-effect structures are equal up to a bijection of
-    their node indices.
+    """Return whether two cause-effect structures differ only in their unit order.
 
     Parameters
     ----------
@@ -1004,17 +1076,18 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     Returns
     -------
     bool
-        Whether some bijection of node indices makes the
-        :func:`structure_signature` of ``ces1`` equal to that of ``ces2``:
-        identical discrete content, and φ values equal up to
+        True if some renumbering of the units of ``ces1`` gives the same
+        distinctions and relations as ``ces2``, with φ values equal to within
         ``config.numerics.precision``.
 
     Notes
     -----
-    Exact search over index bijections constrained by exact per-node discrete
-    invariant buckets, after inexpensive necessary conditions: equal numbers
-    of units and of distinctions, matching discrete node-profile multisets,
-    and sorted distinction φ values agreeing within tolerance.
+    Only the units are renumbered. Structures that become the same if the two states of
+    a unit are also exchanged count as different.
+
+    Units are matched only with units that take part in mechanisms and purviews of the
+    same sizes and states. If many units are alike in this way, the number of
+    renumberings to try can grow as the factorial of their number.
     """
     indices1 = tuple(_structure_unit_indices(ces1))
     indices2 = tuple(_structure_unit_indices(ces2))

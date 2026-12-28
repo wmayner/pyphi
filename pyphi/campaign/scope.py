@@ -1,4 +1,4 @@
-"""Compatibility re-export of :mod:`pyphi.scope`."""
+"""The scope classes of :mod:`pyphi.scope`, importable from here as well."""
 
 from __future__ import annotations
 

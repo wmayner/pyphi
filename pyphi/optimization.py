@@ -1,31 +1,15 @@
-"""Black-box optimization of IIT quantities over substrate parameters.
+"""Search for the parameters of a substrate that maximize φₛ.
 
-Where :mod:`pyphi.landscape` analyzes the φ landscape along one axis, this
-module searches it: :func:`optimize` runs a seeded population method over a
-bounded box of connection weights, looking for a substrate that maximizes an
-IIT quantity — by default the signed normalized system integrated information
-φₛ, the normalized value before the positive-part clamp.
-
-:func:`weight_axes` builds the search space for the common case: a map from a
-parameter vector to a :func:`~pyphi.substrate_generator.build_substrate`
-substrate, varying a chosen set of weight-matrix entries.
-
-Notes
------
-Under the default tie rules with exact comparisons, signed normalized
-φₛ is continuous when the minimum partition switches while cause or
-effect integration sets φₛ. The raw value can jump there. A change of
-specified state or a partition switch while the intrinsic information
-sets φₛ can introduce a jump even in the normalized value. Numerical
-ties can also shift a switch. A population method needs no continuity,
-but flat regions in the clamped objective can hide useful differences
-between candidates.
-
-A sweep that stops at a nonpositive signed φ can select a
-different partition and report different signed values. :func:`optimize`
-therefore disables ``shortcircuit_sia`` for signed quantities and callables.
-For the clamped quantities it keeps the active setting. See the notes of
+:func:`optimize` varies parameters such as connection weights within bounds,
+analyzes a system for each combination that it tries, and returns the best one
+with a table of all of them. It can also minimize, or use another number that is
+computed from the analysis. To see how φₛ changes along a single parameter, use
 :mod:`pyphi.landscape`.
+
+The parameters are defined by a *builder*, a function that takes an array of
+numbers and returns the :class:`~pyphi.substrate.Substrate` for them.
+:func:`weight_axes` makes a builder that varies chosen connection weights. Any
+other function can be used too, as in the example for :func:`optimize`.
 """
 
 from __future__ import annotations
@@ -110,53 +94,57 @@ def weight_axes(
     indices: Sequence[tuple[int, int]],
     **kwargs: Any,
 ) -> Callable[[NDArray[Any]], Any]:
-    """Return a parameter axis varying several weights of a generated substrate.
+    """Return a builder that varies several connection weights of a substrate.
 
-    The vector analogue of :func:`pyphi.landscape.weight_axis`.
+    For a single weight, use :func:`pyphi.landscape.weight_axis`.
 
     Parameters
     ----------
-    unit_functions : str or Callable or Iterable
-        Unit function(s), as accepted by
+    unit_functions : str, callable, or iterable of either
+        How each unit's input determines its probability of being ON, as in
         :func:`pyphi.substrate_generator.build_substrate`.
-    weights : ArrayLike
-        The base weight matrix; ``weights[i, j]`` is the connection from unit
-        ``i`` to unit ``j``. Copied on every call — never mutated.
-    indices : Sequence[tuple[int, int]]
-        The ``(i, j)`` entries to vary, each a pair of integers, in the order
-        the parameter vector indexes them.
+    weights : array_like
+        The square matrix of weights. ``weights[i, j]`` is the weight of the
+        connection from unit ``i`` to unit ``j``.
+    indices : sequence of tuple of int
+        The entries ``(i, j)`` to vary, in the order of the parameters.
     **kwargs : Any
-        Keyword arguments for the unit functions, passed to
-        :func:`pyphi.substrate_generator.build_substrate` on every call of
-        the returned axis. They are checked when the axis is created: a
-        keyword that no unit function takes raises :class:`TypeError`.
+        Parameters of the unit functions, such as ``temperature``.
 
     Returns
     -------
-    _WeightAxis
-        A picklable callable mapping a length-``len(indices)`` vector θ to the
-        substrate built from the weight matrix with ``weights[indices[k]] =
-        θ[k]``. Additional keyword arguments forward to ``build_substrate`` on
-        every call.
+    callable
+        A function that takes an array with one weight for each entry of ``indices``
+        and returns the :class:`~pyphi.substrate.Substrate` with these weights. The
+        other weights are unchanged.
 
     Raises
     ------
     ValueError
-        If an entry of ``indices`` is not a pair, or ``weights`` is not a
-        matrix.
+        If ``indices`` is empty or contains something other than pairs, or
+        ``weights`` is not a matrix.
     TypeError
-        If a member of an entry is not an integer.
+        If ``indices`` does not contain integers, or no unit function takes one of
+        the keyword arguments.
     IndexError
-        If an entry lies outside ``weights``.
+        If an entry of ``indices`` is outside ``weights``.
 
     Notes
     -----
-    The returned axis is a picklable object, not a closure, so a population can
-    be evaluated across worker processes (``optimize(..., parallel=True)``).
+    With a weight of exactly 0, there is no connection. If the system is then not
+    strongly connected, ``signed_phi`` is 0, although it can be negative for weights
+    just above and below.
 
-    Setting a weight to exactly 0 removes the connection from the derived
-    connectivity matrix (``cm = weights != 0``), a discrete topology change,
-    exactly as for :func:`pyphi.landscape.weight_axis`.
+    Examples
+    --------
+    >>> import pyphi
+    >>> from pyphi.substrate_generator import ising
+    >>> weights = [[0.0, 0.7], [0.7, 0.0]]
+    >>> builder = weight_axes(
+    ...     [ising.probability] * 2, weights, [(0, 1), (1, 0)], temperature=0.5
+    ... )
+    >>> round(pyphi.analyze(builder([0.8, 0.9]), (1, 1), compute="sia").phi, 3)
+    0.486
     """
     from pyphi.substrate_generator import _check_unit_function_kwargs
 
@@ -246,44 +234,62 @@ def _eval_one(
 
 @dataclass(frozen=True, eq=False, repr=False)
 class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """The outcome of an :func:`~pyphi.optimize` run.
+    """The best parameters that a search found, and every candidate it tried.
+
+    Returned by :func:`optimize`.
 
     Attributes
     ----------
-    best_params : NDArray
-        The winning parameter vector.
+    best_params : numpy.ndarray
+        The parameters of the best candidate.
     best_objective : float
-        Its objective value.
+        Its value of the optimized quantity.
     best_substrate : Substrate
-        ``builder(best_params)``.
-    best_sia : SystemIrreducibilityAnalysis
-        The analysis at the best point — its selection identity and margins say
-        how robust the winning substrate is. ``None`` when no candidate was
-        reachable.
-    trajectory : pd.DataFrame
-        One row per evaluation: ``eval``, ``generation``, one column per
-        parameter dimension (``p0``, ``p1``, …), ``objective``,
-        ``reachable``, the selection identity (``partition``,
-        ``cause_state``, ``effect_state``) and the selection margins
-        (``partition_margin``, ``cause_state_margin``, ``effect_state_margin``).
-    bounds : list[tuple[float, float]]
-        The search box.
+        The substrate with these parameters.
+    best_sia : SystemIrreducibilityAnalysis or None
+        Its analysis. The margins show how close other partitions and states came to
+        being selected.
+    trajectory : pandas.DataFrame
+        One row per candidate, in the order they were tried. The columns are:
+
+        - ``eval``, ``generation``: the number of the candidate and of its
+          generation, both counted from 0.
+        - ``p0``, ``p1`` and so on: the parameters.
+        - ``objective``: the optimized quantity.
+        - ``reachable``: whether the state can be reached. If not, the remaining
+          columns and ``objective`` are empty.
+        - ``partition``, ``cause_state``, ``effect_state``: the minimum partition
+          and the specified states.
+        - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``:
+          how far the next best candidate for each was from being selected.
+    bounds : list of tuple of float
+        The lower and upper bound of each parameter.
     seed : int
-        The seed driving the run.
+        The seed of the search.
     goal : str
         ``"maximize"`` or ``"minimize"``.
     quantity_name : str
-        The optimized quantity's name, or ``"<callable>"``.
+        The name of the optimized quantity, or ``"<callable>"`` for a function.
     settings : dict
-        Backend and budget: ``backend``, ``popsize``, ``maxiter``, ``tol``.
+        The settings of the search (``backend``, ``popsize``, ``maxiter``, ``tol``)
+        and how the best candidate was selected (``selection``,
+        ``verified_mip_search``).
     config_snapshot : dict
-        The configuration the candidates were analyzed under: ``precision``,
-        ``formalism`` (the version name, whether it was passed as
-        ``formalism=`` or was the active one) and ``shortcircuit_sia``.
+        The numerical precision, the version of IIT and the value of
+        ``shortcircuit_sia`` in the analyses.
     n_evaluations : int
-        Total candidate evaluations.
+        The number of candidates tried.
     n_unreachable : int
-        How many candidates had a dynamically unreachable state.
+        The number of candidates whose state could not be reached.
+    config : ConfigSnapshot or None
+        The full configuration of the analyses.
+    provenance : Provenance or None
+        The software, the machine and the running time.
+
+    Notes
+    -----
+    If the state could not be reached with any candidate, ``best_sia`` is ``None``
+    and ``best_objective`` is ``NaN``.
     """
 
     best_params: NDArray[Any]
@@ -331,25 +337,25 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
 
     @property
     def df(self) -> pd.DataFrame:
-        """Alias for :attr:`trajectory`, matching :attr:`SweepResult.df`,
-        :attr:`LandscapeSection.df`, and :attr:`TrajectoryAnalysis.df`."""
+        """The table of candidates. The same table as ``trajectory``."""
         return self.trajectory
 
     def _to_pandas(self) -> pd.DataFrame:
         return self.trajectory.copy()
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this trajectory with :func:`pyphi.visualize.plot_optimization`.
+        """Plot the candidates and the best value so far, in the order they were tried.
 
         Parameters
         ----------
         **kwargs : Any
-            Passed to :func:`pyphi.visualize.plot_optimization`.
+            Options of :func:`pyphi.visualize.plot_optimization`, such as
+            ``show_population=False`` to leave out the individual candidates.
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_optimization`.
+        plotly.graph_objects.Figure
+            The figure.
         """
         from pyphi.visualize import plot_optimization
 
@@ -495,113 +501,120 @@ def optimize(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> OptimizationResult:
-    """Search a substrate's weights for a maximizer of an IIT quantity.
+    """Search for the substrate parameters that maximize φₛ or another quantity.
 
-    Runs a seeded, population-based black-box optimizer
-    (:func:`scipy.optimize.differential_evolution`) over a bounded box of
-    parameters, evaluating each candidate as one system irreducibility
-    analysis. The default quantity, signed normalized φₛ, is negative where
-    the clamped φₛ is flat at zero, so reducible candidates still rank against
-    one another (see Notes for where it is and is not continuous).
+    By default, the *normalized* φₛ is maximized. It usually changes more smoothly
+    with the parameters, but the result can have a much lower φₛ than other
+    candidates that were tried. For the largest φₛ itself, use ``quantity="phi"``
+    (see Notes).
+
+    The search is :func:`scipy.optimize.differential_evolution`. It starts from
+    random candidates within the bounds and combines the better ones to propose
+    others. It returns the best candidate that it tried, which need not be the best
+    possible. Repeat the search with other seeds, or with a larger ``popsize`` or
+    ``maxiter``, to see whether the result changes.
 
     Parameters
     ----------
-    builder : Callable[[NDArray], Substrate]
-        The parameter axis: a vector → substrate map. :func:`weight_axes` builds
-        one for the single-substrate weight case.
-    state : tuple[int, ...]
-        The substrate state analyzed at every candidate.
-    bounds : Sequence[tuple[float, float]]
-        ``(low, high)`` per parameter dimension. ``len(bounds)`` fixes the
-        search dimension.
+    builder : callable
+        A function that takes a one-dimensional array of parameters and returns a
+        :class:`~pyphi.substrate.Substrate`. :func:`~pyphi.optimization.weight_axes`
+        makes one that varies connection weights. It must give the same substrate
+        each time it is called with the same parameters.
+    state : sequence
+        The state of the substrate, the same for every candidate.
+    bounds : sequence of tuple of float
+        The lower and upper bound of each parameter, as ``(low, high)``.
     seed : int
-        Seeds an isolated ``np.random.default_rng`` driving the optimizer, and
-        is recorded on the result. Required; a non-negative integer.
-    quantity : str or Callable
-        The quantity to optimize: ``"signed_normalized_phi"`` (default),
-        ``"phi"``, ``"signed_phi"``, or ``"normalized_phi"`` by name, as in
-        :func:`~pyphi.landscape.perturb`, or a callable ``SIA → float`` for
-        any other quantity. Candidates are analyzed with
-        ``shortcircuit_sia=False`` unless the quantity is ``"phi"`` or
-        ``"normalized_phi"`` by name (see Notes).
-    goal : str
-        ``"maximize"`` (default) or ``"minimize"``.
-    x0 : NDArray, optional
-        Seeds one member of the initial population, e.g. a known-good
-        substrate's weights.
-    popsize : int
-        Differential-evolution population multiplier (at least 1).
-    maxiter : int
-        Maximum number of generations after the initial population (at least 0).
-    tol : float
-        Relative convergence tolerance (non-negative and finite).
-    subset : Sequence[int], optional
-        Candidate system node indices; ``None`` uses the whole substrate.
+        The seed of the random numbers, at least 0. The same seed gives the same
+        result.
+    quantity : str or callable, optional
+        What to optimize: ``"phi"``, ``"normalized_phi"``, ``"signed_phi"`` or
+        ``"signed_normalized_phi"`` (the default), or a function that takes the
+        :class:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis` of a candidate
+        and returns a number, or ``NaN`` to rule the candidate out. IIT 3.0 has only
+        ``"phi"``, which then has to be given.
+    goal : {"maximize", "minimize"}, optional
+        Whether to look for the largest value (the default) or the smallest.
+    x0 : array_like, optional
+        Parameters within ``bounds`` to include in the first generation, such as the
+        best ones known.
+    popsize : int, optional
+        The number of candidates per generation for each parameter, 15 by default.
+        A generation has at least 5 candidates.
+    maxiter : int, optional
+        The largest number of generations after the first, 100 by default. The
+        search analyzes up to ``popsize × (number of parameters) × (maxiter + 1)``
+        candidates.
+    tol : float, optional
+        The search stops early when the candidates that it keeps have nearly the
+        same value: when the standard deviation is at most ``tol`` times the size of
+        the mean. The default is 0.01.
+    subset : sequence of int or str, optional
+        The units of the system, as indices or labels. By default, the whole
+        substrate.
     formalism : str, optional
-        Leave unset to compute IIT under the active configuration. Pass an
-        earlier version's name only to reproduce published results; it
-        applies to these evaluations only, as in :func:`pyphi.analyze`.
+        The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
+        configuration is used.
     on_unreachable : {"skip", "raise"}, optional
-        How to handle a candidate whose state is dynamically unreachable.
-        ``"skip"`` (default) penalizes and logs the candidate as unreachable
-        (``reachable=False``) and continues the search; ``"raise"`` ends the
-        call with :class:`~pyphi.exceptions.StateUnreachableError`.
+        What to do with a candidate whose state cannot be reached: rank it below all
+        others and continue (the default), or raise an error.
     parallel : bool, optional
-        Evaluate each generation's population through ``map_reduce``; defaults to
-        ``config.infrastructure.parallel``. Requires ``builder`` and a callable
-        ``quantity`` to be picklable (:func:`weight_axes` and the named
-        quantities are).
+        Whether to analyze the candidates of a generation in parallel processes. By
+        default, ``config.infrastructure.parallel`` decides.
     progress : bool, optional
-        Show a progress bar that advances once per generation, whether the
-        population is evaluated sequentially or in parallel; defaults to
-        ``config.infrastructure.progress_bars``. Its total is ``maxiter + 1``
-        generations, and it ends early when the search converges.
+        Whether to show a progress bar, which advances once per generation. By
+        default, ``config.infrastructure.progress_bars`` decides.
 
     Returns
     -------
     OptimizationResult
+        The best parameters (``best_params``), the value reached
+        (``best_objective``), the substrate and its analysis (``best_substrate``,
+        ``best_sia``), and the table of all candidates (``trajectory``).
 
     Raises
     ------
     ValueError
-        If ``quantity`` is a name that is not one of the four φₛ variants, or
-        one the formalism does not define; if ``goal`` is neither
-        ``"maximize"`` nor ``"minimize"``; if ``on_unreachable`` is unknown;
-        if ``seed``, ``popsize``, ``maxiter``, ``tol``, ``bounds``, or ``x0``
-        are out of range; or if ``builder`` cannot build a substrate from
-        ``len(bounds)`` parameters, or ``state`` or ``subset`` does not fit
-        that substrate. The last three are checked once, at the midpoint of
-        ``bounds``, before the search.
+        If an argument is unknown or out of range, this version of IIT does not
+        define ``quantity``, ``builder`` does not accept ``len(bounds)`` parameters,
+        ``state`` or ``subset`` does not fit the substrate, or ``builder`` returns
+        different substrates for the same parameters.
     TypeError
-        If ``seed``, ``popsize`` or ``maxiter`` is not an integer. These are
-        checked before the search, so a run never completes with a seed it
-        cannot record.
+        If ``seed``, ``popsize`` or ``maxiter`` is not an integer, or ``quantity``
+        is neither a name nor a function.
+    StateUnreachableError
+        If the state of a candidate cannot be reached and ``on_unreachable`` is
+        ``"raise"``.
 
     Notes
     -----
-    With the default tie rules and exact comparisons, signed normalized
-    φₛ is continuous at a partition switch while cause or effect integration
-    sets φₛ. A change of specified state or a partition switch while the
-    intrinsic information sets φₛ can introduce a jump.
+    The default quantity, ``"signed_normalized_phi"``, is φₛ divided by the capacity
+    of the minimum partition, before a negative value is replaced by 0. Candidates
+    with φₛ = 0 therefore still differ from each other, which shows where to look
+    next, and the value usually does not jump where another partition becomes the
+    minimum partition. φₛ can jump there, so two candidates with nearly the same
+    normalized value can differ in φₛ by a factor of 2 or more. The notes of
+    :mod:`pyphi.landscape` describe how each quantity changes with a parameter.
 
-    A signed quantity or a callable can depend on the selected partition
-    even when φₛ = 0. For these objectives the search sets
-    ``shortcircuit_sia=False`` to avoid a truncated partition sweep.
-    With ``quantity="phi"`` or ``"normalized_phi"`` the search keeps the
-    active setting (the preset's when ``formalism`` is given).
-    To compare signed values with a landscape section, use the same preset and
-    disable the early stop. The result records the setting in
-    ``config_snapshot`` and ``config``. See :mod:`pyphi.landscape`.
+    With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_sia`` setting
+    applies, so an analysis can stop early where φₛ = 0. With other quantities, every
+    partition is evaluated (``shortcircuit_sia=False``).
 
-    The driver reads only the scalar objective to choose a move. It never
-    branches on a selection identity (the chosen partition or state), because
-    that identity flips between near-tied candidates from one grid point to the
-    next even where the objective is smooth. Selection identities and margins
-    are logged for inspection only.
+    Examples
+    --------
+    Two units copy each other. The parameters are the probabilities that each of
+    them fails to:
 
-    With ``parallel=True`` the ``builder`` and ``quantity`` are sent to worker
-    processes, so both must be picklable. A closure builder or a lambda
-    quantity must be run with ``parallel=False``.
+    >>> import pyphi
+    >>> def copy_each_other(noise):
+    ...     a, b = noise
+    ...     # One row for each of the states (0, 0), (1, 0), (0, 1) and (1, 1).
+    ...     return pyphi.Substrate([[a, b], [a, 1 - b], [1 - a, b], [1 - a, 1 - b]])
+    >>> bounds = [(0.05, 0.45), (0.05, 0.45)]
+    >>> result = optimize(copy_each_other, (1, 1), bounds, seed=0, popsize=5, maxiter=5)
+    >>> round(result.best_objective, 1)
+    0.5
     """
     from scipy.optimize import differential_evolution
 

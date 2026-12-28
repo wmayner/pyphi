@@ -1,5 +1,5 @@
 # pyright: strict
-"""The progress bar PyPhi uses."""
+"""The progress bar that PyPhi uses."""
 
 import warnings
 from typing import Any
@@ -18,7 +18,7 @@ DELAY: float = 1.0
 
 
 class tqdm(_tqdm):
-    """``tqdm.auto.tqdm`` that appears only once work has run for ``DELAY``."""
+    """A progress bar that appears only if the work takes more than ``DELAY`` seconds."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("delay", DELAY)

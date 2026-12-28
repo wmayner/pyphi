@@ -1,26 +1,32 @@
 # pyright: strict
-"""Search over source blocks, letting each target take its cheapest block.
+"""List the low-φ partitions of a large mechanism and purview by source blocks.
 
-A legal partition gives each target one mask of sources. Different masks
-are disjoint, so the nonempty masks are blocks of a partition of some of
-the sources. Once these blocks are fixed the targets no longer interact.
-Each one independently keeps a block or nothing, whichever costs least.
+:mod:`pyphi.formalism.iit4._mask_mip` uses this search when choosing each
+target's sources separately takes too many steps. *Sources* are the units at
+the earlier end of the connections (the mechanism for effects, the purview for
+causes) and *targets* those at the later end.
 
-It therefore suffices to branch on the blocks. Take the sources in order.
-The lowest undecided source is either retained by no target or belongs to
-a new block of undecided sources. A state holds the undecided sources R
-and the least cost v of each target over the blocks so far. The cheapest
-completion costs at least the sum over targets of the smaller of v and
-the least cost of any mask inside R. Subset minima give the latter for
-every R at once.
+A valid partition gives each target one set of sources, written as a mask.
+Different masks are disjoint, so the nonempty masks are blocks of a partition
+of some of the sources. Once these blocks are fixed the targets no longer
+interact. Each one independently keeps a block or nothing, whichever costs
+least.
 
-This bound keeps targets from combining incompatible masks with blocks
-already chosen. The bound in :mod:`pyphi.formalism.iit4._mask_mip` treats
-every target separately, which is loose when targets have overlapping
-inputs and each prefers a different mask.
+It therefore suffices to branch on the blocks. The sources are taken in order.
+The lowest undecided source is either kept by no target or belongs to a new
+block of undecided sources. A partial choice holds the undecided sources R and
+the least cost v of each target over the blocks so far. Completing it costs at
+least the sum over targets of the smaller of v and the least cost of any mask
+inside R. Subset minima give the latter for every R at once.
 
-There are at most as many block choices as partitions of s + 1 items,
-independent of the number of targets.
+This bound keeps targets from combining incompatible masks with blocks already
+chosen. The bound in :mod:`pyphi.formalism.iit4._mask_mip` treats every target
+separately, which is loose when targets have overlapping inputs and each
+prefers a different mask. A partial choice is discarded only if its bound is
+above the ceiling, so the list is complete unless the search reaches a limit.
+
+There are at most as many choices of blocks as partitions of s + 1 items, for s
+sources, whatever the number of targets.
 """
 
 from __future__ import annotations
@@ -34,16 +40,19 @@ from . import _kernels
 from . import _separable_mip
 
 MAX_NODES = 1 << 26
-"""Maximum partial choices, including target assignments, across restarts."""
+"""Largest number of partial choices examined, including restarts.
+
+Each assignment of a target to a block counts as one.
+"""
 
 _MAX_OPEN = 1 << 18
-"""Cap the total number of waiting states, independent of the node budget."""
+"""Largest number of partial choices waiting to be extended."""
 
 _PAIRS = 1 << 18
-"""Partial choices priced together."""
+"""Number of partial choices whose bounds are computed together."""
 
 _STATES = 4096
-"""Partial choices extended together. Smaller groups are explored first."""
+"""Number of partial choices extended together, those with the least bounds first."""
 
 type _Row = tuple[int, ...]
 type _Costs = NDArray[np.float64]
@@ -52,12 +61,12 @@ type _Masks = NDArray[np.intp]
 
 @dataclass(slots=True)
 class Budget:
-    """Count the work of one search, including attempts to improve its ceiling."""
+    """The number of partial choices examined in one search, including restarts."""
 
     visited: int = 0
 
     def charge(self, count: int) -> None:
-        """Decline the entire collection if any choices cannot be priced."""
+        """Add ``count`` partial choices, and raise if the limit is exceeded."""
         self.visited += count
         if self.visited > MAX_NODES:
             raise _separable_mip.TooManyPartitions
@@ -71,18 +80,32 @@ def collect(
     *,
     budget: Budget | None = None,
 ) -> tuple[set[_Row], bool]:
-    """Find the legal rows whose total cost is at most a ceiling.
+    """Find the valid partitions whose total cost is at most a ceiling.
+
+    Parameters
+    ----------
+    costs : numpy.ndarray
+        Shape ``(targets, 2**sources)``: the cost to each target of keeping
+        each set of sources.
+    cause : bool
+        Whether the targets are mechanism units, which cannot all keep the same
+        nonempty set. Otherwise no target can keep every source.
+    ceiling : float
+        The largest total cost to include.
+    limit : int
+        The search stops once it holds more partitions than this.
+    budget : Budget, optional
+        The work already done in earlier calls, to which this call adds.
 
     Returns
     -------
     tuple[set[tuple[int, ...]], bool]
-        The rows, and whether they are all of them. The search stops once
-        it holds more than ``limit`` rows.
+        Each partition as one mask per target, and whether these are all of them.
 
     Raises
     ------
     TooManyPartitions
-        If the search exceeds its work or storage budget.
+        If the search exceeds its work or storage limit.
     """
     size = costs.shape[1]
     sources = size.bit_length() - 1
@@ -171,7 +194,10 @@ def _assign(
     found: set[_Row],
     budget: Budget,
 ) -> bool:
-    """Add each row within the ceiling that uses all blocks and no others."""
+    """Add each assignment within the ceiling that uses all blocks and no others.
+
+    Returns ``False`` once there are more than ``limit``.
+    """
     used = [int(block) for block in blocks if block]
     if len(used) > len(costs):
         return True

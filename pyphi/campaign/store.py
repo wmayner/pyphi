@@ -1,10 +1,9 @@
-"""Atomic filesystem store for campaign manifests, tasks, outputs, and status.
+"""Read and write the files of a campaign directory.
 
-Read-only status inspection (:func:`inspect_status`) never mutates files or
-creates locks. State transitions — promoting finished incoming transfers and
-rewriting ``remaining.txt`` — happen explicitly through :func:`sync` (and
-automatically during collection or backend staging/submission) using atomic
-temp-file replacement.
+:func:`inspect_status` only reads. :func:`sync_directory` also moves the outputs
+that HTCondor has returned from ``outputs/incoming/`` to ``outputs/`` and
+updates ``remaining.txt``. Every file is replaced in one step, so a reader never
+sees part of one.
 """
 
 from __future__ import annotations
@@ -56,17 +55,17 @@ _INCOMING_RE = re.compile(r"task-(\d+)\.\d+\.\d+\.json\.gz")
 
 
 def task_filename(task_id: int) -> str:
-    """Canonical filename for task ``task_id``."""
+    """Return the file name of a task, which is also that of its output."""
     return f"task-{task_id:04d}.json.gz"
 
 
 def substrate_filename(label: str | int) -> str:
-    """Canonical filename for a serialized substrate under ``substrates/``."""
+    """Return the file name of a substrate in ``substrates/``."""
     return f"substrate-{label}.msgpack.gz"
 
 
 def atomic_write_text(path: Path, content: str) -> None:
-    """Write ``content`` to ``path`` atomically via a sibling temporary file."""
+    """Write a text file in one step, so that a reader never sees part of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
@@ -82,7 +81,7 @@ def atomic_write_text(path: Path, content: str) -> None:
 
 
 def save_manifest(directory: Path, manifest: CampaignManifest) -> Path:
-    """Serialize ``manifest`` to ``directory / 'manifest.json'`` atomically."""
+    """Write ``manifest.json`` in a directory and return its path."""
     encoded = msgspec.json.format(msgspec.json.encode(manifest), indent=2)
     path = directory / "manifest.json"
     atomic_write_text(path, encoded.decode("utf-8") + "\n")
@@ -95,7 +94,15 @@ class _ManifestHeader(msgspec.Struct):
 
 
 def load_manifest(directory: Path) -> CampaignManifest:
-    """Load and validate ``directory / 'manifest.json'``."""
+    """Read ``manifest.json`` from a campaign directory.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the directory has no manifest.
+    ValueError
+        If the manifest has another version of the campaign format.
+    """
     path = Path(directory) / "manifest.json"
     if not path.is_file():
         raise FileNotFoundError(f"no campaign manifest found at {path}")
@@ -133,12 +140,20 @@ def _archive_existing(final: Path, attempt: Path) -> None:
 
 
 def promote_output(staged: Path, output: CampaignTaskOutput, outputs_dir: Path) -> None:
-    """Publish a complete result and retain every replaced or failed attempt.
+    """Move a complete output file into ``outputs/``, keeping any earlier one.
 
-    Locks are placed under ``outputs_dir / '.locks'`` so the canonical
-    ``outputs/`` directory stays free of lock files. An existing canonical
-    success is never overwritten by a failed retry; the failed retry is
-    archived under an ``attempt-N`` name instead.
+    An earlier output is kept with ``attempt-N`` in its name. If the earlier one
+    succeeded and the new one failed, the new one is stored under that name
+    instead, so a failed retry never replaces a success.
+
+    Parameters
+    ----------
+    staged : Path
+        The complete file to move.
+    output : CampaignTaskOutput
+        Its contents.
+    outputs_dir : Path
+        The ``outputs`` directory of the campaign.
     """
     outputs_dir.mkdir(parents=True, exist_ok=True)
     locks_dir = outputs_dir / ".locks"
@@ -170,7 +185,7 @@ def promote_output(staged: Path, output: CampaignTaskOutput, outputs_dir: Path) 
 
 
 def write_output(output: CampaignTaskOutput, outputs_dir: Path) -> Path:
-    """Atomically write ``output`` into ``outputs_dir`` and return its path."""
+    """Write a task's output to ``outputs_dir`` and return the path."""
     outputs_dir = Path(outputs_dir)
     outputs_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=outputs_dir, prefix=".write-") as staging:
@@ -181,7 +196,11 @@ def write_output(output: CampaignTaskOutput, outputs_dir: Path) -> Path:
 
 
 def checkpoint_output(output: CampaignTaskOutput, outputs_dir: Path) -> bool:
-    """Write the result, recording unsupported return values as per-item errors."""
+    """Write a task's output and return whether all of it succeeded.
+
+    A result that can't be saved, such as an object of an unsupported type, is
+    recorded as an error in its place. The other results of the task are kept.
+    """
     encoding_errors = (
         TypeError,
         ValueError,
@@ -216,7 +235,7 @@ def _task_input_files(
     manifest: CampaignManifest,
     extra_inputs: Sequence[str] = (),
 ) -> str:
-    """Comma-separated relative input paths needed by a single worker task."""
+    """List the input files of one task, as paths separated by commas."""
     paths: list[str] = [
         f"tasks/{task_filename(record.task_id)}",
         *(f"substrates/{sub_file}" for sub_file in record.substrates),
@@ -228,7 +247,7 @@ def _task_input_files(
 
 
 def read_remaining_memory(path: Path) -> dict[int, str]:
-    """Read manually edited memory requests from an existing ``remaining.txt``."""
+    """Return the memory requests in ``remaining.txt``, which users may have edited."""
     if not path.is_file():
         return {}
     requests: dict[int, str] = {}
@@ -256,7 +275,22 @@ def remaining_lines(
     edited_memory: dict[int, str] | None = None,
     extra_inputs: Sequence[str] = (),
 ) -> str:
-    """Format ``remaining.txt`` rows: ``task_id, memory, input_files``."""
+    """Return the contents of ``remaining.txt``.
+
+    Each line has the number of a task, its memory request and its input files,
+    separated by commas.
+
+    Parameters
+    ----------
+    manifest : CampaignManifest
+        The manifest of the campaign.
+    task_ids : iterable of int
+        The tasks to list.
+    edited_memory : dict, optional
+        Memory requests by task number, to use instead of those in the manifest.
+    extra_inputs : sequence of str, optional
+        Input files to add to every line.
+    """
     overrides = edited_memory or {}
     lines: list[str] = []
     for task_id in sorted(task_ids):
@@ -274,7 +308,19 @@ def write_remaining(
     *,
     extra_inputs: Sequence[str] = (),
 ) -> Path:
-    """Atomically write ``remaining.txt``, preserving edited memory requests."""
+    """Write ``remaining.txt``, keeping memory requests that the user has edited.
+
+    Parameters
+    ----------
+    directory : Path
+        The campaign directory.
+    manifest : CampaignManifest
+        The manifest of the campaign.
+    task_ids : iterable of int
+        The tasks to list.
+    extra_inputs : sequence of str, optional
+        Input files to add to every line.
+    """
     remaining_path = directory / "remaining.txt"
     edited = read_remaining_memory(remaining_path)
     content = remaining_lines(
@@ -290,7 +336,7 @@ def write_remaining(
 def _scan_incoming_readonly(
     directory: Path, manifest: CampaignManifest
 ) -> tuple[int, ...]:
-    """Return sorted task IDs currently sitting in ``outputs/incoming/``."""
+    """Return the numbers of the tasks with an output in ``outputs/incoming/``."""
     incoming_dir = directory / "outputs" / "incoming"
     if not incoming_dir.is_dir():
         return ()
@@ -307,7 +353,7 @@ def _scan_incoming_readonly(
 
 
 def _ingest_transfers(directory: Path, manifest: CampaignManifest) -> None:
-    """Promote complete validated transfers from ``outputs/incoming/``."""
+    """Move the complete, valid outputs in ``outputs/incoming/`` to ``outputs/``."""
     outputs = directory / "outputs"
     incoming_dir = outputs / "incoming"
     if not incoming_dir.is_dir():
@@ -339,7 +385,7 @@ def _classify_tasks(
     list[int],
     dict[int, CampaignTaskOutput],
 ]:
-    """Scan ``outputs/`` once and return ``(done, failed, pending, outputs)``."""
+    """Read the outputs and return ``(done, failed, pending, outputs)``."""
     done: list[int] = []
     failed: list[int] = []
     pending: list[int] = []
@@ -382,7 +428,20 @@ def inspect_status(
     *,
     manifest: CampaignManifest | None = None,
 ) -> CampaignStatus:
-    """Inspect a campaign's task ledger purely read-only (no filesystem writes)."""
+    """Return the state of a campaign's tasks without changing any file.
+
+    Parameters
+    ----------
+    directory : Path or str
+        The campaign directory.
+    manifest : CampaignManifest, optional
+        The manifest, if it is already loaded.
+
+    Returns
+    -------
+    CampaignStatus
+        The task numbers in each state.
+    """
     directory = Path(directory)
     manifest = manifest if manifest is not None else load_manifest(directory)
     incoming = _scan_incoming_readonly(directory, manifest)
@@ -407,11 +466,26 @@ def sync_directory(
     write_remaining_file: bool = True,
     return_outputs: bool = False,
 ) -> CampaignStatus | tuple[CampaignStatus, dict[int, CampaignTaskOutput]]:
-    """Promote incoming transfers, classify tasks, and refresh ``remaining.txt``.
+    """Take in returned outputs, find each task's state and update ``remaining.txt``.
 
-    Writes are atomic. When ``return_outputs`` is true, also returns the
-    validated :class:`CampaignTaskOutput` objects loaded during the scan so
-    callers such as :func:`collect` perform single-pass deserialization.
+    Parameters
+    ----------
+    directory : Path or str
+        The campaign directory.
+    manifest : CampaignManifest, optional
+        The manifest, if it is already loaded.
+    extra_inputs : sequence of str, optional
+        Input files to add to every line of ``remaining.txt``.
+    write_remaining_file : bool, optional
+        Whether to update ``remaining.txt``. Even if True (the default), it is
+        written only in a directory that already has it or a job file.
+    return_outputs : bool, optional
+        If True, also return the outputs that were read, by task number.
+
+    Returns
+    -------
+    CampaignStatus or tuple
+        The task numbers in each state, or ``(status, outputs)``.
     """
     directory = Path(directory)
     manifest = manifest if manifest is not None else load_manifest(directory)

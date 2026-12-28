@@ -1,4 +1,4 @@
-"""Register matching domain codecs on first use of the shared wire registry."""
+"""Convert perceptions and the results of matching."""
 
 from collections.abc import Mapping
 from typing import Any

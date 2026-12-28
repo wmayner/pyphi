@@ -1,11 +1,15 @@
-"""Typed, compact (de)serialization of PyPhi results via msgspec.
+"""Save PyPhi objects to files and load them back.
 
-Supports two wire formats from one schema: ``"json"`` (default, readable
-structure) and ``"msgpack"`` (binary, compact). The document carries a single
-top-level ``format_version`` and a node-labels frame written once per
-document: nested objects whose labels match the frame store none and inherit
-it on decode. A path ending in ``.gz`` is transparently gzip-compressed on
-save and decompressed on load.
+:func:`save` and :func:`load` are also available as ``pyphi.save`` and
+``pyphi.load``. :func:`dumps` and :func:`loads` do the same with bytes in
+memory.
+
+A file is either JSON, which other programs can read, or MessagePack, which is
+smaller. The content is the same: a ``format_version``, the unit labels, and the
+object with all its parts. Arrays are stored bit for bit, so numbers don't
+change.
+
+See :doc:`/howto/save-load` for a guide with examples.
 """
 
 import gzip
@@ -26,16 +30,17 @@ from . import convert
 from . import schema
 
 FORMAT_VERSION = 5
-"""The ``format_version`` that :func:`dumps` writes."""
+"""The version of the file format that :func:`save` and :func:`dumps` write."""
 
 SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5})
-"""The ``format_version`` values that :func:`loads` reads. Version 1 stores
-every TPM factor in full. Version 2 permits storing a binary factor by
-its on-probability slice alone. Version 3 adds explicit nonfinite numbers
-and shared references for repeated analyses, repertoires and ties.
-Version 4 records system identity, search domain, numerical precision
-and evidence of ties at the system and mechanism levels. Version 5 adds
-symbolic partition families with references to their winning members."""
+"""The versions of the file format that :func:`load` and :func:`loads` read.
+
+Version 1 stores the TPM of every unit in full. In version 2, half of a binary
+unit's TPM can be left out, since it follows from the other half. Version 3
+marks infinities and NaN explicitly and stores repeated analyses, repertoires
+and ties once. Version 4 records the system, the search and the precision behind
+a result, along with the evidence for ties. Version 5 can store a large set of
+tied partitions as a rule that generates them."""
 
 
 class _Document(msgspec.Struct, frozen=True, omit_defaults=True):
@@ -91,7 +96,7 @@ def _decode(data: bytes, fmt: str) -> _Document:
 
 
 def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
-    """Say why ``data`` is not a document this version of PyPhi can read."""
+    """Say why ``data`` is not a document that this version of PyPhi can read."""
     try:
         content = _codec(fmt).decode(data)
     except msgspec.MsgspecError:
@@ -129,32 +134,53 @@ def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
 
 
 def dumps(obj: Any, *, format: str = "json") -> bytes:
+    """Convert a PyPhi object to bytes, in the format that :func:`save` writes.
+
+    Parameters
+    ----------
+    obj : object
+        The object. :func:`save` lists the types that are supported.
+    format : {"json", "msgpack"}, optional
+        The format of the bytes. Default ``"json"``.
+
+    Returns
+    -------
+    bytes
+        The converted object, for :func:`loads` to read.
+
+    Raises
+    ------
+    TypeError
+        If objects of this type can't be saved.
+    """
     payload, frame = convert.encode_document(obj, format=format)
     doc = _Document(format_version=FORMAT_VERSION, payload=payload, unit_labels=frame)
     return _codec(format).encode(doc)
 
 
 def loads(data: bytes, *, format: str = "json", unit_labels: Any = None) -> Any:
-    """Deserialize a document produced by :func:`dumps`.
+    """Convert bytes written by :func:`dumps` back to an object.
 
     Parameters
     ----------
     data : bytes
-        The serialized document.
+        The converted object.
     format : {"json", "msgpack"}, optional
-        Wire format. Defaults to ``"json"``.
+        The format of the bytes. Default ``"json"``.
     unit_labels : UnitLabels, optional
-        Replacement label frame. If given, it is used in place of the
-        document's stored frame; objects carrying their own per-object
-        labels keep them.
+        Labels to use instead of those that the object was saved with. Any part
+        of it that has labels of its own keeps them.
+
+    Returns
+    -------
+    object
+        The object, with the type that it was saved with.
 
     Raises
     ------
     ValueError
-        If ``data`` is not a document produced by :func:`dumps` in a format
-        this version reads, including a ``format_version`` outside
-        :data:`SUPPORTED_FORMAT_VERSIONS`; the message says what the data
-        appears to be.
+        If ``data`` was not written by PyPhi 2, is damaged, or comes from a
+        newer version. The message says which.
     """
     doc = _decode(data, format)
     if doc.format_version not in SUPPORTED_FORMAT_VERSIONS:
@@ -210,31 +236,59 @@ def _infer_format(target: Any, format: str | None) -> str:
 
 
 def save(obj: Any, target: Any, *, format: str | None = None) -> None:
-    """Serialize ``obj`` to ``target``.
+    """Save a PyPhi object to a file, for :func:`load` to read.
 
     Parameters
     ----------
-    obj : Any
-        A registered PyPhi object, a boolean, integer, float or string,
-        or a tuple or list of these. Corresponding NumPy scalars load as
-        Python values.
-    target : str or os.PathLike or file object
-        Destination path, or an open binary file object to write to.
+    obj : object
+        A substrate, a system or a result: an :class:`~pyphi.analysis.Analysis`,
+        a system irreducibility analysis, a cause-effect structure,
+        distinctions, relations, an actual-causation account, a set of
+        complexes, a sweep, and so on. Numbers, strings and booleans can be
+        saved too, as can a list or tuple of any of these. A list can also hold
+        NumPy arrays and dictionaries.
+    target : str, os.PathLike, or binary file object
+        Where to save it. A file that exists is replaced once the new one is
+        complete.
     format : {"json", "msgpack"}, optional
-        Wire format. If None (the default), it is inferred from a path's
-        extension: ``.json`` gives ``"json"``; ``.msgpack`` or ``.mpk`` give
-        ``"msgpack"``; any other extension, or a non-path target, gives
-        ``"json"``.
+        The format of the file. By default it follows from the name: MessagePack
+        for ``.msgpack`` and ``.mpk``, and JSON for any other.
+
+    Raises
+    ------
+    TypeError
+        If objects of this type can't be saved.
+    NotImplementedError
+        If ``obj`` is a part of a cause-effect structure, such as a Φ-fold. Save
+        the whole structure instead.
+    ValueError
+        If ``obj`` has something that can't be stored in this format. The
+        message says what to change.
+    OverflowError
+        If ``obj`` has an integer that is too large for MessagePack. Use JSON
+        instead.
+    MissingOptionalDependenciesError
+        If ``obj`` has a table, as a sweep does, and ``pyarrow`` is not
+        installed. To install it, use ``pip install "pyphi[parquet]"``.
 
     Notes
     -----
-    Both formats preserve nonfinite scientific values. Free-form metadata
-    containing nonfinite numbers requires MessagePack.
+    If the name ends in ``.gz``, as in ``result.json.gz``, the file is
+    compressed.
 
-    Path destinations are replaced only after the new file is complete.
-    A path ending in ``.gz`` is gzip-compressed, with the wire format taken
-    from the inner suffix (``result.json.gz`` yields gzip-compressed JSON).
-    Compression is applied only to path targets, not to file objects.
+    A version of PyPhi older than this one may not be able to read the file.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> from pathlib import Path
+    >>> import pyphi
+    >>> substrate = pyphi.examples.basic_substrate()
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     path = Path(folder) / "substrate.json"
+    ...     pyphi.save(substrate, path)
+    ...     pyphi.load(path) == substrate
+    True
     """
     data = dumps(obj, format=_infer_format(target, format))
     if not isinstance(target, (str, os.PathLike)):
@@ -252,30 +306,46 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
 
 
 def load(target: Any, *, format: str | None = None) -> Any:
-    """Deserialize a PyPhi domain object from ``target``.
+    """Load an object that was saved with :func:`save`.
+
+    To check the type at the same time, use the ``load`` method of a class, as
+    in ``pyphi.Analysis.load(path)``.
 
     Parameters
     ----------
-    target : str or os.PathLike or file object
-        Source path, or an open binary file object to read from.
+    target : str, os.PathLike, or binary file object
+        The file to read.
     format : {"json", "msgpack"}, optional
-        Wire format. If None (the default), it is inferred from a path's
-        extension exactly as in :func:`save`.
+        The format of the file. By default it follows from the name, as in
+        :func:`save`.
 
     Returns
     -------
-    Any
-        The reconstructed PyPhi domain object.
+    object
+        The object, with the type that it was saved with. A NumPy number comes
+        back as a Python number.
 
     Raises
     ------
     ValueError
-        If the data is not a document saved by :func:`save`, for example a
-        PyPhi 1.x ``jsonify`` file. The error's notes give the path.
+        If the file was not saved by PyPhi 2, is damaged, or comes from a newer
+        version. The message says which. Results from PyPhi 1.x can't be loaded,
+        so they have to be computed again.
+    MissingOptionalDependenciesError
+        If the file has a table, as that of a sweep does, and ``pyarrow`` is not
+        installed. To install it, use ``pip install "pyphi[parquet]"``.
 
     Notes
     -----
-    A path ending in ``.gz`` is transparently decompressed.
+    Files saved by any earlier version of PyPhi 2 can be loaded, including those
+    of its release candidates. An exception is a JSON file in which a release
+    candidate had to write an infinite number or NaN. It wrote ``null`` instead,
+    so the value is lost, and loading the file raises a ``ValueError``.
+
+    Loading a file doesn't run any code from it: only PyPhi's own types and
+    plain data are created, and nothing is unpickled. The amount of data is not
+    limited, though, so a file from someone you don't trust could use up the
+    memory.
     """
     fmt = _infer_format(target, format)
     try:

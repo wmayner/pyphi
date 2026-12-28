@@ -1,4 +1,4 @@
-"""Execution backend protocol and shared staging helpers for campaigns."""
+"""The interface of campaign backends, and functions they share."""
 
 from __future__ import annotations
 
@@ -56,32 +56,57 @@ _RESERVED_CAMPAIGN_NAMES = frozenset(
 
 @runtime_checkable
 class CampaignBackend(Protocol):
-    """Protocol implemented by every campaign execution backend.
+    """The interface that a class needs in order to run campaigns.
 
-    Backends either execute tasks directly (implementing ``run`` — e.g.
-    :class:`LocalBackend`, :class:`DaskBackend`) or generate scheduler
-    submission artifacts (implementing ``stage`` and optionally ``submit`` —
-    e.g. :class:`HTCondorBackend`, :class:`SlurmBackend`). All backends
-    operate over the same scheduler-agnostic campaign directory.
+    Every backend has a ``name`` and a ``stage`` method. One that runs tasks
+    from this Python session, such as :class:`~pyphi.campaign.LocalBackend`,
+    also has ``run(campaign, *, task_ids=None)``, which returns a
+    :class:`~pyphi.campaign.CampaignStatus`. One that submits jobs, such as
+    :class:`~pyphi.campaign.SlurmBackend`, can have ``submit(campaign)``, which
+    returns a message.
     """
 
     @property
     def name(self) -> str:
-        """Short identifier for this backend (e.g. ``'local'``, ``'htcondor'``)."""
+        """A short name for the backend, such as ``"local"``."""
         ...
 
     def stage(self, campaign: Campaign) -> list[Path]:
-        """Write scheduler artifacts for ``campaign`` and return their paths."""
+        """Write the job files for a campaign's remaining tasks.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        list of Path
+            The files written. Empty if the backend doesn't need any.
+        """
         ...
 
 
 def format_env_pairs(env: Mapping[str, str]) -> str:
-    """Format environment key/value pairs as space-separated ``K=V`` tokens."""
+    """Join environment variables as ``NAME=value`` pairs separated by spaces."""
     return " ".join(f"{key}={value}" for key, value in env.items())
 
 
 def resolve_task_ids(campaign: Campaign, task_ids: Sequence[int] | None) -> list[int]:
-    """Resolve explicit or remaining task IDs to a sorted, validated list."""
+    """Return the tasks to run, in order.
+
+    Parameters
+    ----------
+    campaign : Campaign
+        The campaign.
+    task_ids : sequence of int or None
+        The tasks requested. None stands for all that are failed or pending.
+
+    Raises
+    ------
+    ValueError
+        If the campaign has no task with one of the numbers.
+    """
     if task_ids is None:
         st = campaign.sync()
         return sorted(set(st.pending) | set(st.failed))
@@ -102,7 +127,34 @@ def stage_extra_files(
     code_files: Sequence[Path | str] = (),
     extra_files: Sequence[Path | str] = (),
 ) -> tuple[list[str], list[str]]:
-    """Pin the first submission's code and data for all jobs and retries."""
+    """Copy the code and data that jobs need into the campaign directory.
+
+    The first call records a checksum of each file. Later calls, for retries,
+    have to give the same files, so that all the tasks of a campaign use the
+    same ones.
+
+    Parameters
+    ----------
+    directory : Path
+        The campaign directory.
+    code_files : sequence of Path or str, optional
+        Python modules or packages, copied to ``code/``.
+    extra_files : sequence of Path or str, optional
+        Data files, copied to the campaign directory.
+
+    Returns
+    -------
+    tuple of (list of str, list of str)
+        The copied code and data files, relative to ``directory``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If one of the files doesn't exist.
+    ValueError
+        If the files differ from those of the first call, if they are added
+        after some tasks have run, or if the name of one is already taken.
+    """
     directory = directory.resolve()
     sources: dict[str, Path] = {}
     code: list[str] = []
@@ -185,7 +237,15 @@ def warn_unshipped_callables(
     manifest: CampaignManifest,
     code_files: Sequence[Path | str] = (),
 ) -> None:
-    """Warn if a callable comes from a local module missing from ``code_files``."""
+    """Warn if a campaign calls a function from a module that the jobs won't have.
+
+    Parameters
+    ----------
+    manifest : CampaignManifest
+        The manifest of the campaign.
+    code_files : sequence of Path or str, optional
+        The modules and packages that are sent with the jobs.
+    """
     refs = [ref for ref in (manifest.compute_ref, manifest.fn_ref) if ref]
     if not refs:
         return

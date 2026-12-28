@@ -1,13 +1,9 @@
 # parallel/backends/local_process.py
-"""Process-pool scheduler backed by loky.
+"""The parallel backend that uses processes on this computer.
 
-Uses loky (via joblib) instead of ``ProcessPoolExecutor`` for cloudpickle
-support, allowing functions defined in ``__main__`` (e.g., Jupyter notebooks)
-to be serialized and sent to worker processes.
-
-Also exports :class:`LocalProcessScheduler`, the Protocol-conforming
-wrapper around :class:`LocalMapReduce` that delivers a ``ConfigSnapshot``
-to workers via closure.
+The processes are managed by loky, which comes with joblib. Unlike
+``concurrent.futures.ProcessPoolExecutor``, it can send them functions that are
+defined in a notebook or in ``__main__``.
 """
 
 from __future__ import annotations
@@ -55,7 +51,7 @@ log = logging.getLogger(__name__)
 
 
 def _process_with_budget(share: int | None, *args: Any) -> Any:
-    """Scope the cache allowance to this dispatch, even on a reused worker."""
+    """Evaluate a chunk, with ``share`` as the memory limit of the worker's caches."""
     token = cache_utils._worker_share.set(share)
     try:
         return _process_chunk(*args)
@@ -64,7 +60,7 @@ def _process_with_budget(share: int | None, *args: Any) -> Any:
 
 
 def _process_fold_with_budget(share: int | None, *args: Any) -> Any:
-    """Scope the cache allowance for a folded chunk on a reused worker."""
+    """Evaluate a chunk of a fold, with ``share`` as the memory limit of the caches."""
     token = cache_utils._worker_share.set(share)
     try:
         return _process_chunk_fold(*args)
@@ -73,17 +69,35 @@ def _process_fold_with_budget(share: int | None, *args: Any) -> Any:
 
 
 class LocalMapReduce:
-    """Single-machine parallelization using loky's reusable executor.
+    """One parallel computation in processes on this computer.
 
-    Items are grouped into chunks (evenly, or cost-balanced when a
-    ``size_func`` is given), each chunk is submitted to a worker as one
-    future, and the per-chunk result lists are concatenated and reduced.
-    Loky's cloudpickle support lets functions defined in ``__main__`` (e.g.
-    in a Jupyter notebook) be serialized to workers, and its reusable pool
-    keeps per-task overhead low (roughly 1-5 ms). A short-circuit predicate
-    stops collection early and cancels the remaining futures. Progress is
-    reported through :class:`~pyphi.parallel.backends.progress.LocalProgressBar`,
-    which renders in both terminals and notebooks.
+    :func:`pyphi.parallel.map_reduce` creates and runs it. Each chunk of items
+    is sent to a worker process. When all have finished, their results are
+    combined.
+
+    Parameters
+    ----------
+    map_func : callable
+        The function to apply.
+    iterables : tuple of iterable
+        The items, with one iterable for each argument of ``map_func``.
+    reduce_func : callable or Fold
+        What combines the results.
+    reduce_kwargs : dict
+        Keyword arguments for ``reduce_func``.
+    chunksize : int or None
+        How many items a worker receives at a time. It can only be ``None`` if
+        ``reduce_func`` is a :class:`~pyphi.parallel.fold.Fold`.
+    snapshot : ConfigSnapshot, optional
+        The settings that the workers use. By default, the current ones.
+    target_seconds : float, optional
+        How long a chunk should take if ``chunksize`` is ``None``.
+    sequential_threshold, size_func, ordered, map_kwargs : optional
+        As for :func:`pyphi.parallel.map_reduce`.
+    shortcircuit_func, shortcircuit_callback, shortcircuit_callback_args : optional
+        As for :func:`pyphi.parallel.map_reduce`.
+    progress, desc, total : optional
+        As for :func:`pyphi.parallel.map_reduce`.
     """
 
     def __init__(
@@ -138,7 +152,7 @@ class LocalMapReduce:
         )
 
     def _get_chunks(self, num_workers: int) -> Iterator[tuple]:
-        """Chunk iterables for parallel processing."""
+        """Yield the items in chunks."""
         # Materialize iterables if needed for chunking
         materialized: list[Sequence[Any]] = [
             iterable if isinstance(iterable, Sequence) else list(iterable)
@@ -156,17 +170,11 @@ class LocalMapReduce:
         )
 
     def _should_run_parallel(self, num_workers: int) -> bool:
-        """Parallelize whenever the chunker would produce more than one chunk.
+        """Whether there are enough items to use workers.
 
-        ``sequential_threshold`` is the dispatch gate: below it, per-item
-        cost is assumed too small to amortize process dispatch. At or above
-        it, the chunker's ``num_workers`` chunk-count floor spreads the
-        workload across cores even when it fits within a single
-        ``chunksize`` — the chunksize governs chunk granularity, not
-        dispatch. (When the chunksize was cost-sampled rather than
-        explicitly configured, the scheduler folds it into
-        ``sequential_threshold``, since a sampled chunksize estimates the
-        number of items per ~1 s of work.)
+        There are if their number is at least ``sequential_threshold`` and they
+        make more than one chunk. ``chunksize`` alone does not decide this,
+        because there are at least as many chunks as workers.
         """
         if self.total is None:
             return True  # unknown length; let the executor chunk and dispatch
@@ -179,7 +187,10 @@ class LocalMapReduce:
         return min(k, self.total) > 1
 
     def run(self) -> Any:
-        """Execute the parallel computation."""
+        """Run the computation and return its result.
+
+        Calling it again returns the same result.
+        """
         if self.done:
             return self.result
 
@@ -229,7 +240,7 @@ class LocalMapReduce:
                 self.progress_bar.close()
 
     def _run_sequential(self) -> Any:
-        """Run computation sequentially."""
+        """Run the computation in this process."""
         self.result = run_sequential(
             self.map_func,
             self.iterables,
@@ -242,12 +253,7 @@ class LocalMapReduce:
         return self.result
 
     def _run_parallel(self) -> Any:
-        """Run computation in parallel using loky reusable executor.
-
-        Uses loky instead of ProcessPoolExecutor for cloudpickle support,
-        allowing functions defined in __main__ (e.g., Jupyter notebooks) to
-        be serialized and sent to worker processes.
-        """
+        """Run the computation in worker processes."""
         num_workers = get_num_processes()
 
         if self._fold_stream is not None:
@@ -339,15 +345,16 @@ class LocalMapReduce:
 
 
 class LocalProcessScheduler:
-    """Scheduler backed by loky's reusable process executor.
+    """The parallel backend that uses processes on this computer.
 
-    Workers receive a ``ConfigSnapshot`` via closure and apply it to their
-    own execution context at chunk start. Cache state is per-worker (fresh
-    process, empty caches at start).
+    ``pyphi.config.parallel_backend = "local"`` selects it. The processes are
+    used again for later computations. They receive the current settings with
+    each chunk of items. Each has its own caches.
     """
 
     @property
     def supports_shared_state(self) -> bool:
+        """``False``, because each process has its own memory."""
         return False
 
     def map_reduce(
@@ -363,6 +370,10 @@ class LocalProcessScheduler:
         ordered: bool = False,
         map_kwargs: dict[str, Any] | None = None,
     ) -> Any:
+        """Apply a function to each item in worker processes and combine the results.
+
+        The parameters are those of :meth:`.Scheduler.map_reduce`.
+        """
         from pyphi.parallel.scheduler import ChunkingPolicy
         from pyphi.parallel.scheduler import ProgressPolicy
         from pyphi.parallel.scheduler import ShortcircuitPolicy

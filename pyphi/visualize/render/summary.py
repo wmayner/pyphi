@@ -1,9 +1,4 @@
-"""Theme-aware Plotly renderers for structural comparison, complexes, and matching.
-
-Covers :class:`~pyphi.macro.search.ComplexesResult`,
-:class:`~pyphi.models.diff.ResultDiff`, and
-:class:`~pyphi.matching.matching.MatchingResult`.
-"""
+"""Plots of complexes, differences between results, perception and matching."""
 
 from __future__ import annotations
 
@@ -25,7 +20,7 @@ if TYPE_CHECKING:
 
 
 def _unit_decomposition_label(units: Any, unit_indices: tuple[int, ...]) -> str:
-    """Human-readable label for a macro/micro candidate system."""
+    """Label a system with the micro units and the update grain of each of its units."""
     if not units:
         return str(unit_indices)
     parts = [
@@ -51,28 +46,34 @@ def plot_complexes(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot identified complexes and candidate systems from a
-    :class:`~pyphi.macro.search.ComplexesResult`.
+    """Plot the complexes that a search found, and the candidates that are not complexes.
 
-    Accepted complexes are highlighted in ``theme.effect_color``; evaluated
-    non-complex candidates appear in neutral grey, and gated candidates (whose
-    partition sweep was pruned by a certified ceiling) are marked with open
-    diamonds at their certified ceiling.
+    Each row is a candidate system. A green bar shows the φₛ of a complex, and a gray bar
+    the φₛ of a candidate that is not a complex. An open diamond shows an upper bound on
+    φₛ, for a candidate whose φₛ was not computed because the bound is below the φₛ of an
+    overlapping complex.
+
+    A row is labeled with the micro units that each unit of the system consists of, by
+    index: ``{0,1} {2}`` is a system of two units, one that consists of the micro units
+    0 and 1 and one that is the micro unit 2. ``@τ=2`` after a unit means that its update
+    grain is two micro updates.
 
     Parameters
     ----------
     result : ComplexesResult
-        Result from :func:`pyphi.macro.complexes` or
-        :func:`pyphi.analyze` with ``grains=...``.
+        The result of :func:`pyphi.macro.complexes`, or of :func:`pyphi.analyze` with
+        ``grains``.
     show_candidates : bool, optional
-        Include non-complex evaluated and gated candidates from
-        ``result.records`` alongside accepted complexes.
+        Whether to show the candidates that are not complexes. Default True. Those whose
+        units consist of the same micro units as the units of a complex are left out,
+        even if their update grain is different.
     max_candidates : int, optional
-        Maximum total bars shown (accepted complexes are always shown first).
+        The largest number of rows. Default 25. All complexes are shown, even if there
+        are more, and then the candidates with the highest values.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
@@ -217,7 +218,10 @@ def plot_complexes(
 
 
 def _numeric_delta(change: Any) -> float | None:
-    """Signed numeric delta ``b - a`` for one :class:`Change`, or None."""
+    """Return the value in ``b`` minus the value in ``a``, or None if not numbers.
+
+    A value that one of the results lacks counts as 0.
+    """
     a_val = change.a_value
     b_val = change.b_value
     a_num = (
@@ -245,20 +249,25 @@ def plot_diff(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot element-level numeric changes in a :class:`~pyphi.models.diff.ResultDiff`.
+    """Plot the differences between two results, as one bar for each.
 
-    Draws a diverging horizontal bar chart of ``b - a`` across headline
-    quantities (``Δφ``, ``ΔΦ``) and element-level changes (distinctions,
-    relations, or links gained, lost, or shifted).
+    A green bar to the right means that the value is higher in the second result, and a
+    red bar to the left that it is lower. The bars at the top show the differences in φₛ
+    and Φ, or in the quantity by which such results are compared. The others show the
+    distinctions, relations or causal links that were gained, lost or changed. One that
+    is in only one of the results counts with its full value.
+
+    Differences that are not numbers, such as a different purview, are not in the plot.
+    Display the :class:`~pyphi.models.diff.ResultDiff` to see them.
 
     Parameters
     ----------
     diff : ResultDiff
-        Result from ``a.diff(b)``.
+        The differences, from ``a.diff(b)``.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
@@ -349,25 +358,28 @@ def plot_matching(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a :class:`~pyphi.matching.MatchingResult` or
-    :class:`~pyphi.matching.ExactMatchingResult`.
+    """Plot a matching result: perceptual differentiation for the world and for noise.
 
-    For a sampled :class:`MatchingResult`, displays per-trial world vs. noise
-    perceptual differentiation; for an :class:`ExactMatchingResult`, displays
-    expected world vs. noise perceptual differentiation as a bar comparison.
-    When ``result.gap_by_length`` is present, adds a companion subplot of the
-    matching gap across window lengths with the winning length highlighted.
+    Matching is the difference between the two. For a
+    :class:`~pyphi.matching.MatchingResult`, there is a point for each trial: the
+    perceptual differentiation D_p of its world sequence (green) and of its noise
+    sequence (brown, dashed). The title gives matching with its standard error. For an
+    :class:`~pyphi.matching.ExactMatchingResult`, two bars show the expected values of
+    D_p.
+
+    If windows of different lengths were compared, a second panel shows the difference
+    for each length, with a star at the length that was chosen.
 
     Parameters
     ----------
     result : MatchingResult or ExactMatchingResult
-        Result from :meth:`MatchingAnalysis.matching` or
-        :meth:`MatchingAnalysis.exact_matching`.
+        The result of :func:`pyphi.matching.matching` or
+        :func:`pyphi.matching.exact_matching`.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into (used only when
-        ``result.gap_by_length`` is ``None``).
+        A figure to add the plot to. By default, or if there is a second panel, a new one
+        is made.
 
     Returns
     -------
@@ -501,21 +513,23 @@ def plot_perception(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot per-distinction φ_d and triggered perception for a
-    :class:`~pyphi.matching.Perception`.
+    """Plot how strongly a stimulus triggered each distinction of a structure.
 
-    Draws horizontal bars comparing each distinction's raw φ_d against its
-    stimulus-triggered perception value ``t(x, m) · φ_d``, colored by the
-    triggering coefficient ``t(x, m)`` in ``[0, 1]``.
+    Each row is a distinction, labeled with its mechanism (by index) and the state of the
+    mechanism. The gray bar shows φ_d, and the colored bar over it the perception value,
+    which is φ_d times the triggering coefficient t(x, m). Color shows the triggering
+    coefficient, on a scale from 0 to 1. Distinctions with a higher perception value are
+    higher up. The title gives the perceptual richness P of the structure.
 
     Parameters
     ----------
     perception : Perception
-        A single-stimulus perception view.
+        The structure that a stimulus triggered, from :meth:`PerceptualSystem.perceptions
+        <pyphi.matching.PerceptualSystem.perceptions>`.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------
@@ -603,17 +617,22 @@ def plot_differentiation(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot per-structure perceptual richness and pooled differentiation for a
-    :class:`~pyphi.matching.Differentiation`.
+    """Plot the perceptual richness of each structure, and the differentiation of all.
+
+    Each bar shows the perceptual richness P of the structure that one stimulus
+    triggered. The solid line shows the perceptual differentiation D_p of all the
+    structures together, and the dotted line their differentiation D. To avoid
+    enumerating relations, the plot can use bounds on D_p instead of its value. The line
+    is then midway between them, and its label gives both.
 
     Parameters
     ----------
     differentiation : Differentiation
-        A pooled differentiation view over stimulus perceptions.
+        The structures, such as those for a sequence of stimuli.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        Existing Plotly figure to draw into.
+        A figure to add the plot to. By default, a new one is made.
 
     Returns
     -------

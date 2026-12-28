@@ -1,10 +1,23 @@
-"""Mechanism and purview constraints for cause-effect analyses.
+"""Limits on which mechanisms and purviews an analysis considers.
 
-A scope states which mechanisms and purviews a computation considers.
-The constraints are data, so a scope can be saved with a result and
-shared across batch jobs. Partition search and tie resolution are
-separate from these constraints. Check ``ces.big_phi_is_lower_bound``
-before using a scoped result as a bound.
+A complete cause-effect structure takes every mechanism and every purview into
+account, which is not feasible for large systems. A :class:`CESScope` limits
+both. Pass it as ``scope=`` to :func:`pyphi.analyze`, ``system.ces()``,
+``system.distinctions()``, :func:`pyphi.estimate_analysis` or a campaign.
+
+A scope changes what the result means:
+
+- φₛ, the minimum partition of the system and the state it specifies stay the
+  same.
+- Distinctions of mechanisms outside the scope are missing, and so are their
+  relations, so Φ covers only part of the structure.
+- If purviews are limited, each distinction uses the best of the allowed
+  purviews. Its purviews and its φ_d can differ from those in the complete
+  structure.
+
+``ces.scope`` records the limits. ``ces.big_phi_is_lower_bound`` tells whether
+the Φ of the partial structure is certain not to exceed that of the complete
+one.
 """
 
 from __future__ import annotations
@@ -41,16 +54,28 @@ def _check_dict_keys(data: Mapping[str, Any], cls: type, where: str) -> None:
 
 @dataclass(frozen=True)
 class AxisScope:
-    """A constraint on one axis of unit sets (mechanisms or purviews).
+    """A limit on mechanisms, or on cause or effect purviews, for :class:`CESScope`.
 
-    Unit references can be labels or indices. Campaigns preserve labels
-    and resolve them separately for each substrate.
+    A set of units is allowed if it meets every limit given. By default all sets
+    are allowed. Units can be given as labels or as indices.
 
-    Constraint fields combine by intersection. ``explicit`` is exclusive:
-    an explicit list *is* the axis, so combining it with any other field
-    raises :class:`ValueError`. The default (all fields ``None``) admits
-    every candidate. Repeated explicit sets count once, including sets that
-    name the same units in a different order or by label and index.
+    Parameters
+    ----------
+    explicit : tuple[tuple[int or str, ...], ...], optional
+        Allow only these sets of units. Cannot be combined with the other limits.
+    min_order : int, optional
+        The smallest number of units in a set.
+    max_order : int, optional
+        The largest number of units in a set.
+    containing : tuple[int or str, ...], optional
+        Units that every set must include.
+    within : tuple[int or str, ...], optional
+        Units that a set may include. Sets with any other unit are left out.
+
+    Raises
+    ------
+    ValueError
+        If ``explicit`` is combined with another limit.
     """
 
     explicit: tuple[tuple[int | str, ...], ...] | None = None
@@ -71,7 +96,20 @@ class AxisScope:
     def from_dict(
         cls, data: Mapping[str, Any] | None, *, where: str = "axis scope"
     ) -> AxisScope:
-        """Build an :class:`AxisScope` from a JSON-style mapping."""
+        """Return the limit described by a dictionary, such as one read from JSON.
+
+        Parameters
+        ----------
+        data : Mapping or None
+            The values of the fields, by name. Fields that are missing set no limit.
+        where : str, optional
+            What to call the dictionary in error messages.
+
+        Raises
+        ------
+        ValueError
+            If a key is not the name of a field.
+        """
         if not data:
             return cls()
         _check_dict_keys(data, cls, where)
@@ -91,6 +129,7 @@ class AxisScope:
 
     @property
     def unconstrained(self) -> bool:
+        """Whether every set of units is allowed."""
         return (
             self.explicit is None
             and self.min_order is None
@@ -100,6 +139,14 @@ class AxisScope:
         )
 
     def admits(self, units: tuple[int, ...]) -> bool:
+        """Whether a set of units is allowed.
+
+        Parameters
+        ----------
+        units : tuple[int, ...]
+            The indices of the units. The limit must also be given as indices;
+            :func:`resolve_scope` converts labels.
+        """
         if self.explicit is not None:
             return tuple(sorted(units)) in {tuple(sorted(e)) for e in self.explicit}
         if self.min_order is not None and len(units) < self.min_order:
@@ -111,12 +158,10 @@ class AxisScope:
         return self.within is None or set(units) <= set(self.within)
 
     def order_bound(self) -> int | None:
-        """The tightest order bound derivable from this axis, or None.
+        """Return the largest number of units an allowed set can have, or None.
 
-        Every admitted tuple has at most this many units, so an enumeration
-        restricted to this bound followed by :meth:`select` yields exactly
-        what an unbounded enumeration would — without constructing the
-        larger candidates.
+        None means that there is no such limit. An enumeration can stop at this size
+        without missing any set that :meth:`select` would keep.
         """
         if self.explicit is not None:
             return max((len(e) for e in self.explicit), default=0)
@@ -133,7 +178,25 @@ class AxisScope:
     def potential_purviews(
         self, system: Any, direction: Direction, mechanism: tuple[int, ...]
     ) -> tuple[tuple[int, ...], ...]:
-        """Apply this resolved axis to the system's irreducible purviews."""
+        """Return the allowed purviews of a mechanism.
+
+        These are the purviews of ``system.potential_purviews()`` that also meet this
+        limit.
+
+        Parameters
+        ----------
+        system : System
+            The system.
+        direction : Direction
+            Whether to return cause or effect purviews.
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism.
+
+        Returns
+        -------
+        tuple[tuple[int, ...], ...]
+            The unit indices of each purview.
+        """
         if self.explicit is not None:
             return system.potential_purviews(
                 direction, mechanism, purviews=self.explicit
@@ -147,7 +210,14 @@ class AxisScope:
     _potential_purviews = potential_purviews
 
     def select(self, candidates: Iterable[tuple[int, ...]]) -> Iterator[tuple[int, ...]]:
-        """Yield the candidates this scope admits, preserving their order."""
+        """Yield the allowed sets among ``candidates``, in the same order.
+
+        Parameters
+        ----------
+        candidates : Iterable[tuple[int, ...]]
+            Sets of units, as indices. The limit must also be given as indices;
+            :func:`resolve_scope` converts labels.
+        """
         if self.explicit is not None:
             allowed = {tuple(sorted(e)) for e in self.explicit}
             for candidate in candidates:
@@ -161,14 +231,53 @@ class AxisScope:
 
 @dataclass(frozen=True)
 class CESScope:
-    """The feasibility surface of a cause-effect structure computation.
+    """The mechanisms and purviews to consider in a cause-effect structure.
 
-    ``max_purview_order_by_mechanism_order`` is an explicit table of
-    ``(mechanism order, max purview order)`` pairs applying to both purview
-    directions on top of the static axes; mechanism orders absent from the
-    table fall back to the static constraints alone. This expresses
-    order-tied purview bounds (e.g. purview order ≤ 2·order + 1) exactly
-    while the scope remains callable-free named data.
+    :meth:`up_to_order` is enough for most uses: it limits the number of units in a
+    mechanism and, optionally, in a purview. Pass the scope as ``scope=`` to
+    ``system.ces()`` or :func:`pyphi.analyze`.
+
+    Φ then covers only the distinctions of the mechanisms in the scope and the
+    relations among them. φₛ does not change. Check ``ces.big_phi_is_lower_bound``
+    before you use this Φ as a lower bound on that of the complete structure.
+
+    Parameters
+    ----------
+    mechanisms : AxisScope, optional
+        The mechanisms to consider. All of them by default.
+    cause_purviews : AxisScope, optional
+        The cause purviews to consider for each mechanism. All by default.
+    effect_purviews : AxisScope, optional
+        The effect purviews to consider for each mechanism. All by default.
+    max_purview_order_by_mechanism_order : tuple[tuple[int, int], ...], optional
+        A further limit on purviews that depends on the size of the mechanism, as
+        pairs of the number of units in the mechanism and the largest number of
+        units in its purviews. Sizes that are not listed have no further limit.
+
+    Raises
+    ------
+    ValueError
+        If ``max_purview_order_by_mechanism_order`` lists a mechanism size twice or
+        has a number below 1.
+
+    Examples
+    --------
+    >>> from pyphi import AxisScope, CESScope, examples
+    >>> system = examples.grid3_system()
+    >>> complete = system.ces()
+    >>> partial = system.ces(scope=CESScope.up_to_order(2))
+    >>> len(complete.distinctions), len(partial.distinctions)
+    (7, 6)
+    >>> partial.sia.phi == complete.sia.phi
+    True
+    >>> partial.big_phi < complete.big_phi, partial.big_phi_is_lower_bound
+    (True, True)
+
+    Consider only mechanisms of at most two units that include unit A:
+
+    >>> scope = CESScope(mechanisms=AxisScope(containing=("A",), max_order=2))
+    >>> system.ces(scope=scope).distinctions.mechanisms
+    ((0,), (0, 1), (0, 2))
     """
 
     mechanisms: AxisScope = field(default_factory=AxisScope)
@@ -188,7 +297,20 @@ class CESScope:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any] | None) -> CESScope:
-        """Build a :class:`CESScope` from a JSON-style mapping."""
+        """Return the scope described by a dictionary, such as one read from JSON.
+
+        ``dataclasses.asdict(scope)`` gives a dictionary in this form.
+
+        Parameters
+        ----------
+        data : Mapping or None
+            The values of the fields, by name. Fields that are missing set no limit.
+
+        Raises
+        ------
+        ValueError
+            If a key is not the name of a field.
+        """
         if data is None:
             return cls()
         _check_dict_keys(data, cls, "scope")
@@ -216,20 +338,24 @@ class CESScope:
         max_purview_order: int | None = None,
         min_mechanism_order: int | None = None,
     ) -> CESScope:
-        """Build a scope capping mechanism order (and optionally purview order).
+        """Return a scope of the mechanisms with at most a given number of units.
 
         Parameters
         ----------
         max_mechanism_order : int
-            Largest mechanism size ``|M|`` to evaluate (must be positive).
+            The largest number of units in a mechanism.
         max_purview_order : int, optional
-            Largest purview size ``|Z|`` to evaluate in both cause and effect
-            directions (must be positive when given). Leaving this ``None``
-            evaluates every candidate purview for each included mechanism.
-            A bound on the full result additionally requires exact MIPs
-            and readings that remain fixed as mechanisms are added.
+            The largest number of units in a cause or effect purview. By default,
+            purviews are not limited, which is necessary for Φ to be a lower bound on
+            that of the complete structure.
         min_mechanism_order : int, optional
-            Smallest mechanism size ``|M|`` to evaluate.
+            The smallest number of units in a mechanism.
+
+        Raises
+        ------
+        ValueError
+            If a number is below 1, or the smallest mechanism size exceeds the
+            largest.
         """
         if max_mechanism_order < 1:
             raise ValueError(
@@ -262,7 +388,7 @@ class CESScope:
 
     @property
     def is_unconstrained(self) -> bool:
-        """Whether every axis and cap table is completely unconstrained."""
+        """Whether the scope allows every mechanism and every purview."""
         return (
             self.mechanisms.unconstrained
             and self.cause_purviews.unconstrained
@@ -272,10 +398,11 @@ class CESScope:
 
     @property
     def purviews_unconstrained(self) -> bool:
-        """Whether both cause and effect purviews are unconstrained.
+        """Whether the scope allows every cause and effect purview.
 
-        With exact MIPs, all optimal readings are available per mechanism.
-        Joint resolution can still change a reading when the scope expands.
+        If so, each mechanism in the scope has the same candidate causes and effects
+        as in a complete analysis. The choice among tied ones can still depend on
+        which other mechanisms are in the scope.
         """
         return (
             self.cause_purviews.unconstrained
@@ -284,7 +411,10 @@ class CESScope:
         )
 
     def summary(self) -> str:
-        """Concise human-readable description of the scope constraints."""
+        """Return a short description of the scope, such as ``"|M| ≤ 2"``.
+
+        M stands for the mechanism and Z for the purview.
+        """
         parts: list[str] = []
 
         def _fmt_axis(name: str, axis: AxisScope) -> str | None:
@@ -330,6 +460,13 @@ class CESScope:
         return "; ".join(parts) if parts else "unconstrained"
 
     def purviews(self, direction: Direction) -> AxisScope:
+        """Return the limit on cause purviews or on effect purviews.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        """
         if direction == Direction.CAUSE:
             return self.cause_purviews
         return self.effect_purviews
@@ -337,12 +474,17 @@ class CESScope:
     def purview_axis(
         self, direction: Direction, mechanism: tuple[int, ...]
     ) -> AxisScope:
-        """The effective purview constraint for one mechanism.
+        """Return the limit on the purviews of one mechanism.
 
-        The static axis for ``direction``, intersected with the cap table's
-        bound for ``len(mechanism)`` when one is listed. Every purview
-        selection — planning, counting, execution, and collection — goes
-        through this method, so they cannot disagree about the scope.
+        It combines the limit for ``direction`` with the one that
+        ``max_purview_order_by_mechanism_order`` sets for the size of the mechanism.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism.
         """
         axis = self.purviews(direction)
         if self.max_purview_order_by_mechanism_order is None:
@@ -374,7 +516,24 @@ def _resolve_axis(scope: AxisScope, unit_labels: Any) -> AxisScope:
 
 
 def resolve_scope(scope: CESScope, unit_labels: Any) -> CESScope:
-    """Return the scope with every unit reference normalized to indices."""
+    """Return the scope with unit labels replaced by unit indices.
+
+    Functions that take a ``scope=`` argument do this themselves.
+
+    Parameters
+    ----------
+    scope : CESScope
+        The scope.
+    unit_labels : UnitLabels
+        The labels to look up, such as ``substrate.unit_labels``.
+
+    Raises
+    ------
+    TypeError
+        If ``scope`` is not a :class:`CESScope`.
+    ValueError
+        If a label or an index is not that of a unit.
+    """
     if not isinstance(scope, CESScope):
         raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
     return CESScope(
@@ -388,7 +547,7 @@ def resolve_scope(scope: CESScope, unit_labels: Any) -> CESScope:
 
 
 def _normalize_scope(scope: Any, unit_labels: Any) -> CESScope | None:
-    """Normalize optional user scopes for estimation, planning and analysis."""
+    """Return the scope with unit indices, or None if it sets no limit."""
     if scope is None:
         return None
     resolved = resolve_scope(scope, unit_labels)
@@ -425,13 +584,13 @@ def _enumerate_connected_subgraphs(
 ) -> list[int]:
     """Enumerate all connected induced subgraphs of ``adj`` of size in ``[lo, hi]``.
 
-    Uses Wernicke's (2006) exact ESU neighbor-expansion over local vertex
-    indices ``0 .. m - 1``: each connected induced subgraph is visited once
-    without duplicates and without touching disconnected subsets. When
-    ``secondary_adj`` is given, only subgraphs also connected in
-    ``secondary_adj`` are emitted; when ``req_mask`` is nonzero, only
-    supersets of ``req_mask`` are emitted. When ``on_step`` is provided, it
-    is called once per visited search node so budgeted callers can cap the walk.
+    Uses the neighbor-expansion algorithm of Wernicke (2006) over local vertex
+    indices ``0 .. m - 1``: each connected induced subgraph is visited once,
+    and disconnected subsets are never visited. When ``secondary_adj`` is given,
+    only subgraphs also connected in ``secondary_adj`` are returned; when
+    ``req_mask`` is nonzero, only supersets of ``req_mask``. ``on_step`` is called
+    once per visited search node, so that a caller can limit the search by
+    raising an exception.
     """
     m = len(adj)
     results: list[int] = []
@@ -532,7 +691,12 @@ def _connected_mechanism_adjacencies(
     need_cause: bool,
     need_effect: bool,
 ) -> tuple[tuple[int, ...], list[int], list[int] | None, int] | None:
-    """Build primary/secondary co-neighbor bitmask graphs for ``pool``."""
+    """Return which units of ``pool`` share an input, and which share an output.
+
+    Each is an adjacency list of bitmasks over the units that have the inputs or
+    outputs required, which come first in the result. The graph with fewer edges
+    is given first. None means that no mechanism can meet the requirements.
+    """
     rows, unit_bits = _connectivity._cm_masks(cm)
     sys_mask = 0
     for u in sys_units:
@@ -611,14 +775,31 @@ def enumerate_scoped_mechanisms_from_cm(
     only_positive_phi: bool = True,
     on_step: Any | None = None,
 ) -> tuple[tuple[int, ...], ...]:
-    """Return mechanisms admitted by ``scope`` given a connectivity matrix.
+    """Return the mechanisms in a scope, given a connectivity matrix.
 
-    Pass the output of :func:`resolve_scope`. A connectivity matrix has
-    no labels, so the unit references here are already indices.
+    This is :func:`enumerate_scoped_mechanisms` without the need for a
+    :class:`~pyphi.system.System`, for example to estimate the cost of an analysis.
 
-    Shared by :func:`enumerate_scoped_mechanisms` and :mod:`pyphi.cost` so
-    workload estimation and analysis evaluate the exact same connected
-    mechanism set without building a :class:`~pyphi.system.System`.
+    Parameters
+    ----------
+    cm : numpy.ndarray
+        The connectivity matrix of the substrate.
+    unit_indices : Iterable[int]
+        The indices of the units in the system.
+    scope : CESScope
+        The scope, with units given as indices (see :func:`resolve_scope`).
+    directions : Iterable[Direction], optional
+        As in :func:`enumerate_scoped_mechanisms`.
+    only_positive_phi : bool, optional
+        As in :func:`enumerate_scoped_mechanisms`.
+    on_step : Callable, optional
+        A function without arguments that is called for each step of the search.
+        It can raise an exception to stop a search that takes too long.
+
+    Returns
+    -------
+    tuple[tuple[int, ...], ...]
+        The unit indices of each mechanism, ordered by size and then by index.
     """
     mech_axis = scope.mechanisms
     sys_units = tuple(sorted(unit_indices))
@@ -699,16 +880,29 @@ def enumerate_scoped_mechanisms(
     directions: Iterable[Direction] | None = None,
     only_positive_phi: bool = True,
 ) -> tuple[tuple[int, ...], ...]:
-    """Return every mechanism admitted by ``scope`` that can specify a distinction.
+    """Return the mechanisms in a scope that could have a distinction.
 
-    When ``only_positive_phi`` is true, mechanisms that are guaranteed to have
-    no irreducible purview in a required direction (disconnected in the
-    co-input graph for cause or co-output graph for effect) are never
-    generated: on sparse substrates this enumerates only connected induced
-    subgraphs in ``O(1)`` amortized time per surviving mechanism, avoiding
-    ``C(n, k)`` enumeration of disconnected combinations.
+    By default this leaves out mechanisms that are reducible whatever the
+    transition probabilities, because their units fall into groups that have no
+    inputs in common (for causes) or no outputs in common (for effects).
+    Mechanisms listed in ``explicit`` are never left out.
 
-    Returns mechanisms in canonical order ``(len(m), m)``.
+    Parameters
+    ----------
+    system : System
+        The system.
+    scope : CESScope
+        The scope, with units given as indices (see :func:`resolve_scope`).
+    directions : Iterable[Direction], optional
+        The directions in which a mechanism must be able to be irreducible. Both
+        by default.
+    only_positive_phi : bool, optional
+        If False, return every mechanism in the scope.
+
+    Returns
+    -------
+    tuple[tuple[int, ...], ...]
+        The unit indices of each mechanism, ordered by size and then by index.
     """
     return enumerate_scoped_mechanisms_from_cm(
         system.cm,

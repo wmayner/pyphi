@@ -1,6 +1,6 @@
 # pyright: strict
 # parallel/backends/progress.py
-"""Progress tracking for parallel computation."""
+"""The progress bar of parallel computations."""
 
 from __future__ import annotations
 
@@ -8,10 +8,18 @@ from pyphi._progress import tqdm
 
 
 class LocalProgressBar:
-    """Simple progress bar wrapper around tqdm.
+    """A progress bar for a terminal or a notebook.
 
-    Provides a consistent interface for progress tracking that works
-    in both terminal and Jupyter notebook environments.
+    It can be used in a ``with`` statement, which closes it at the end.
+
+    Parameters
+    ----------
+    total : int, optional
+        The number of items, if it is known.
+    desc : str, optional
+        A label.
+    mininterval : float, optional
+        The shortest time between two updates of the display, in seconds.
     """
 
     def __init__(
@@ -21,33 +29,17 @@ class LocalProgressBar:
         *,
         mininterval: float = 0.1,
     ):
-        """Initialize the progress bar.
-
-        Parameters
-        ----------
-        total : int or None
-            Total number of items to process, or ``None`` when unknown.
-        desc : str
-            Description shown as a label on the progress bar.
-        mininterval : float, optional
-            Minimum display update interval in seconds (default ``0.1``).
-        """
+        """Show the bar."""
         self._bar: tqdm | None = tqdm(total=total, desc=desc, mininterval=mininterval)
         self._closed = False
 
     def update(self, n: int = 1) -> None:
-        """Advance the bar by ``n`` items.
-
-        Parameters
-        ----------
-        n : int
-            Number of items completed since the last update.
-        """
+        """Add ``n`` to the number of finished items."""
         if not self._closed and self._bar is not None:
             self._bar.update(n)
 
     def close(self) -> None:
-        """Close the progress bar."""
+        """Close the bar. Calling it again does nothing."""
         if self._closed:
             return
         self._closed = True
@@ -55,9 +47,9 @@ class LocalProgressBar:
             self._bar.close()
 
     def __enter__(self) -> LocalProgressBar:
-        """Context manager entry."""
+        """Return the bar."""
         return self
 
     def __exit__(self, *args: object) -> None:
-        """Context manager exit."""
+        """Close the bar."""
         self.close()

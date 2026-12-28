@@ -1,8 +1,8 @@
-"""Pure projection of IIT result objects into plot-ready data.
+"""Convert a cause-effect structure into the numbers and labels that a figure needs.
 
-This package is the only part of :mod:`pyphi.visualize` that touches
-result-object internals (:class:`Distinction`, :class:`Relation`). It imports
-no plotting libraries; renderers consume the dataclasses defined here.
+:func:`~pyphi.visualize.plot_ces` calls :func:`project_ces` and draws the result, a
+:class:`CESProjection`. Use these directly to draw a structure in your own way. No
+plotting package is needed.
 """
 
 from __future__ import annotations
@@ -25,8 +25,10 @@ from pyphi.labels import UnitLabels
 from pyphi.models.fmt import EMPTY_SET
 
 DEFAULT_MAX_ANALYTICAL_RELATIONS = 1000
-"""Relations rendered when ``max_relations`` is None and the relation set is
-not enumerable (the analytical backend): the strongest this-many by φ_r."""
+"""How many relations :func:`~pyphi.visualize.project_ces` includes by default.
+
+This applies to structures that do not hold a list of their relations.
+"""
 
 __all__ = [
     "DEFAULT_MAX_ANALYTICAL_RELATIONS",
@@ -42,12 +44,11 @@ __all__ = [
 
 
 class LazyTuple[T](Sequence[T]):
-    """A read-only sequence whose items are computed on first use.
+    """A read-only sequence whose items are computed when they are first needed.
 
-    Reading it in any way (indexing, iterating, taking its length, comparing
-    it) calls ``factory`` once and keeps the resulting tuple. A projection
-    carries its relation data in this form, so a view that never reads the
-    relations never pays for them.
+    Any use of it (indexing, iterating, taking its length, comparing it) computes the
+    items once and keeps them. The relations in a :class:`CESProjection` have this form,
+    so that figures that do not draw them do not have to wait for them.
 
     Parameters
     ----------
@@ -128,7 +129,30 @@ def _computed_lazy_tuple(items: tuple) -> LazyTuple:
 
 @dataclass(frozen=True)
 class DistinctionNode:
-    """Plot-ready data for one distinction."""
+    """One distinction in a :class:`~pyphi.visualize.projection.CESProjection`.
+
+    Attributes
+    ----------
+    id : int
+        Position of the distinction in ``CESProjection.nodes``.
+    mechanism : tuple of int
+        Units of the mechanism, by index.
+    label : str
+        Labels of those units, in upper case for ON and lower case for OFF.
+    cause_purview, effect_purview : tuple of int
+        Units of the purviews, by index.
+    mechanism_state : tuple of int
+        State of the mechanism.
+    phi : float
+        φ_d of the distinction.
+    sum_phi_relations : float
+        Sum of φ_r over all relations that contain the distinction.
+    includes : bool
+        Whether the units in its purviews include all those of another distinction and
+        more.
+    included : bool
+        Whether another distinction includes this one in that sense.
+    """
 
     id: int
     mechanism: tuple[int, ...]
@@ -144,7 +168,19 @@ class DistinctionNode:
 
 @dataclass(frozen=True)
 class RelationEdge:
-    """Plot-ready data for one relation."""
+    """One relation in a :class:`~pyphi.visualize.projection.CESProjection`.
+
+    Attributes
+    ----------
+    relata : tuple of int
+        The distinctions in the relation, by their ``DistinctionNode.id``.
+    degree : int
+        The number of distinctions.
+    phi : float
+        φ_r of the relation.
+    overlap : tuple of int
+        Units of the relation's purview, by index.
+    """
 
     relata: tuple[int, ...]
     degree: int
@@ -154,7 +190,27 @@ class RelationEdge:
 
 @dataclass(frozen=True)
 class EndpointNode:
-    """Plot-ready data for one side (cause or effect) of a distinction."""
+    """One cause or effect in a :class:`~pyphi.visualize.projection.CESProjection`.
+
+    Attributes
+    ----------
+    id : int
+        Position in ``CESProjection.endpoints``: twice the ``distinction_id`` for a
+        cause, and one more for an effect.
+    distinction_id : int
+        The distinction, by its ``DistinctionNode.id``.
+    direction : str
+        ``"cause"`` or ``"effect"``.
+    purview : tuple of int
+        Units of the purview, by index.
+    specified_state : tuple of int or None
+        The state that the distinction specifies for those units. ``None`` under IIT 3.0.
+    phi : float
+        φ of the cause or effect.
+    label : str
+        Labels of the units, in upper case for ON and lower case for OFF in the specified
+        state.
+    """
 
     id: int
     distinction_id: int
@@ -167,7 +223,19 @@ class EndpointNode:
 
 @dataclass(frozen=True)
 class RelationFaceEdge:
-    """Plot-ready data for one relation face (any degree)."""
+    """One relation face in a :class:`~pyphi.visualize.projection.CESProjection`.
+
+    Attributes
+    ----------
+    endpoints : tuple of int
+        The causes and effects that overlap, by their ``EndpointNode.id``.
+    degree : int
+        The number of causes and effects.
+    phi : float
+        φ_r of the relation that the face belongs to.
+    overlap : tuple of int
+        Units that all of their purviews contain, by index.
+    """
 
     endpoints: tuple[int, ...]
     degree: int
@@ -177,15 +245,22 @@ class RelationFaceEdge:
 
 @dataclass(frozen=True)
 class InclusionOrder:
-    """An inclusion partial order over distinctions.
+    """Which distinctions include which others.
 
-    ``covers[i]`` lists the node ids that node ``i`` directly down-includes
-    (the transitive reduction); ``rank[i]`` is the length of the longest
-    down-chain below ``i`` (minimal elements have rank 0, the "whole"
-    distinction the maximum), so it is monotonic in the partial order and
-    suitable as a vertical layout coordinate. ``size[i]`` is the cardinality
-    of the underlying unit set, an alternative vertical coordinate that
-    leaves gaps at sizes with no distinctions.
+    One distinction includes another if its units (of the mechanism, or of both purviews)
+    are all those of the other and at least one more. Distinctions are given by their
+    ``DistinctionNode.id``.
+
+    Attributes
+    ----------
+    covers : tuple of tuple of int
+        For each distinction, those that it includes directly, with no third distinction
+        in between.
+    rank : tuple of int
+        For each distinction, the length of the longest series of distinctions below it,
+        each including the next; 0 if it includes none.
+    size : tuple of int
+        For each distinction, the number of units compared.
     """
 
     covers: tuple[tuple[int, ...], ...]
@@ -195,38 +270,45 @@ class InclusionOrder:
 
 @dataclass(frozen=True)
 class CESProjection:
-    """Everything a renderer needs to draw a cause-effect structure.
+    """A cause-effect structure as plain numbers and labels, ready to be drawn.
 
-    Two inclusion orders are carried: ``mechanism_inclusion`` orders
-    distinctions by strict subset relation on their mechanisms (the
-    region/location order of Haun & Tononi 2019, Fig 9), and
-    ``purview_union_inclusion`` by strict subset relation on the unions of
-    their cause and effect purviews.
+    :func:`project_ces` returns this.
 
-    ``endpoints`` carries one node per distinction side, interleaved so
-    that ``endpoints[2 * d + 0]`` is distinction ``d``'s cause and
-    ``endpoints[2 * d + 1]`` its effect. ``faces`` carries the relation
-    faces at every degree present, referencing endpoints by id; renderers
-    choose how to draw each degree.
+    Attributes
+    ----------
+    nodes : tuple of DistinctionNode
+        The distinctions.
+    edges : Sequence of RelationEdge
+        The relations, or the strongest of them if ``max_relations`` in
+        :func:`project_ces` is lower than their number.
+    mechanism_inclusion : InclusionOrder
+        Which distinctions include which others, comparing the units of their mechanisms.
+    purview_union_inclusion : InclusionOrder
+        The same, comparing the units of their cause and effect purviews combined.
+    unit_labels : UnitLabels
+        Labels of the units.
+    endpoints : tuple of EndpointNode
+        The cause and the effect of each distinction: those of distinction ``i`` are at
+        positions ``2*i`` and ``2*i + 1``.
+    faces : Sequence of RelationFaceEdge
+        The faces of the relations in ``edges``.
+    degree_spectrum : dict of int to tuple of int and float
+        For each degree, the number of relations and the sum of their φ_r.
+    pair_sum_phi : Sequence of Sequence of float or None
+        ``pair_sum_phi[i][j]`` is the sum of φ_r over the relations that contain both
+        distinction ``i`` and distinction ``j``. ``pair_sum_phi[i][i]`` is the φ_r of the
+        relation of distinction ``i`` with itself, or 0.
+    related : Sequence of int or None
+        The distinctions that have a relation with at least one other.
 
-    Two kinds of relation data are carried, and they answer different
-    questions. ``edges`` and ``faces`` hold individual relations, and are
-    limited to the strongest ``max_relations`` of :func:`project_ces`; only
-    the hypergraph view draws them. ``sum_phi_relations`` on each node,
-    ``degree_spectrum``, ``pair_sum_phi`` and ``related`` are totals over
-    every relation of the structure, whatever that limit is.
+    Notes
+    -----
+    ``edges`` and ``faces`` can be limited to the strongest relations. All other
+    attributes are computed from every relation. ``edges``, ``faces``, ``pair_sum_phi``
+    and ``related`` are computed when they are first used (see :class:`LazyTuple`).
 
-    ``pair_sum_phi[i][j]`` is, for ``i != j``, the sum of φ_r over the
-    relations that contain both distinction ``i`` and distinction ``j``, and
-    ``pair_sum_phi[i][i]`` is the φ_r of distinction ``i``'s self-relation
-    (0 if it has none). ``related`` lists the ids of the distinctions that
-    share a relation with at least one other distinction. Both are None on a
-    projection assembled by hand without them; the matrix and scatter views
-    then derive them from ``edges``, taken to be every relation.
-
-    :func:`project_ces` supplies ``edges``, ``faces``, ``pair_sum_phi`` and
-    ``related`` as :class:`LazyTuple` instances, each computed when a
-    renderer first reads it.
+    If you construct a projection without ``pair_sum_phi`` or ``related``, the figures
+    that need them take ``edges`` to be all the relations.
     """
 
     nodes: tuple[DistinctionNode, ...]
@@ -242,28 +324,32 @@ class CESProjection:
 
     @property
     def num_relations(self) -> int | None:
-        """The number of relations in the whole structure, from the degree
-        spectrum; None when the projection carries no spectrum."""
+        """The number of relations in the whole structure.
+
+        ``None`` if ``degree_spectrum`` is empty.
+        """
         if not self.degree_spectrum:
             return None
         return sum(count for count, _ in self.degree_spectrum.values())
 
     def inclusion(self, order: str) -> InclusionOrder:
-        """The inclusion order named by ``order``.
+        """Return one of the two inclusion orders, by name.
 
         Parameters
         ----------
-        order : str
-            ``"mechanism"`` or ``"purview_union"``.
+        order : {"mechanism", "purview_union"}
+            ``"mechanism"`` for ``mechanism_inclusion``, ``"purview_union"`` for
+            ``purview_union_inclusion``.
 
         Returns
         -------
         InclusionOrder
+            The order.
 
         Raises
         ------
         ValueError
-            If ``order`` is neither ``"mechanism"`` nor ``"purview_union"``.
+            If ``order`` is neither of these.
         """
         if order == "mechanism":
             return self.mechanism_inclusion
@@ -341,8 +427,10 @@ def _unit_indices(units) -> tuple[int, ...]:
 
 
 def _plain_label(indices, unit_labels) -> str:
-    """The unit labels of ``indices`` joined by the configured separator,
-    with no state casing; the empty-set symbol for no units."""
+    """Return the joined labels of the units, or the empty-set symbol for no units.
+
+    The case of the letters is not changed to show the states of the units.
+    """
     separator = config.infrastructure.label_separator
     return separator.join(map(str, unit_labels.indices2labels(indices))) or EMPTY_SET
 
@@ -648,40 +736,43 @@ def _validated_max_relations(max_relations):
 
 
 def project_ces(ces, unit_labels=None, max_relations=None) -> CESProjection:
-    """Project a :class:`~pyphi.models.ces.CauseEffectStructure` into plot-ready data.
+    """Convert a cause-effect structure into plain numbers and labels, ready to be drawn.
+
+    :func:`~pyphi.visualize.plot_ces` uses this. Call it to draw a structure in your own
+    way.
 
     Parameters
     ----------
     ces : CauseEffectStructure
-        The cause-effect structure to project. Must be relation-closed.
+        The structure.
     unit_labels : UnitLabels, optional
-        Labels for substrate units. Defaults to the labels carried by the first
-        distinction.
+        Labels to use instead of those of the substrate.
     max_relations : int, optional
-        Carry only the ``max_relations`` strongest relations as ``edges`` (and
-        their ``faces``), in descending φ_r order. If None, carry every
-        relation when the set is enumerable; when it is not (the analytical
-        backend), carry the strongest ``DEFAULT_MAX_ANALYTICAL_RELATIONS``.
-        The limit applies to ``edges`` and ``faces`` only: node marker sizes,
-        the degree spectrum, ``pair_sum_phi`` and ``related`` are always
-        computed over the full structure.
+        How many relations to include in ``edges`` and ``faces``. If there are more,
+        those with the highest φ_r are included. The default is 1000, unless the
+        structure holds a list of its relations
+        (:class:`~pyphi.relations.ConcreteRelations`), which are then all included. The
+        sums in the result always cover every relation.
 
     Returns
     -------
     CESProjection
-        Its ``edges``, ``faces``, ``pair_sum_phi`` and ``related`` are
-        computed when first read, so a view that does not draw them does not
-        pay for them.
+        The numbers and labels.
 
     Raises
     ------
     TypeError
-        If ``ces`` is not relation-closed (e.g. a :class:`PhiFold`, whose
-        relations may reference distinctions outside it), or if
-        ``max_relations`` is not an integer.
+        If ``ces`` is a Φ-fold, whose relations can contain distinctions outside it, or
+        if ``max_relations`` is not an integer.
     ValueError
-        If the structure has no distinctions, or ``max_relations`` is
-        negative.
+        If the structure has no distinctions, or ``max_relations`` is negative.
+
+    Examples
+    --------
+    >>> from pyphi import examples
+    >>> projection = project_ces(examples.grid3_system().ces())
+    >>> [node.mechanism for node in projection.nodes]
+    [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)]
     """
     if not getattr(ces, "relation_closed", True):
         raise TypeError(

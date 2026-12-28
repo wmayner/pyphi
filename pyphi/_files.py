@@ -1,4 +1,4 @@
-"""Publish completed result files in a single filesystem operation."""
+"""Writing of files so that an incomplete file is never seen under the final name."""
 
 import os
 import stat
@@ -15,12 +15,31 @@ def write_atomic(
     *,
     next_path: Callable[[], Path] | None = None,
 ) -> Path:
-    """Write beside the destination, then publish the closed file.
+    """Write a file so that other processes see either all of it or nothing.
 
-    A caller-selected checkpoint replaces its predecessor. For a series of
-    experiment outputs, supply ``next_path`` to choose another name if one is
-    already taken. A hard link publishes the complete file only if that name
-    is free, even if several processes chose the same name at once.
+    The contents are first written to a temporary file in the same folder.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Where to write the file.
+    write : callable
+        A function that writes the contents to the binary file that it is given.
+    next_path : callable, optional
+        A function that returns another path to try if there already is a file.
+        Two processes that try the same path at once then get different ones.
+        Without it, an existing file is replaced.
+
+    Returns
+    -------
+    pathlib.Path
+        The path of the file.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be written, or if ``path`` is something other than a
+        file.
     """
     mode = None
     if next_path is None:

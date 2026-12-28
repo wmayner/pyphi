@@ -5,7 +5,8 @@ Averaging an input can remove a dependence that the connectivity declares.
 An XOR unit with one averaged input, for example, reveals nothing about the
 inputs that remain. This module finds the pairs of a mechanism and a purview
 for which that happens to enough connections that φ is zero in every
-specified state.
+specified state. The purview search leaves these purviews out before it computes
+any repertoire (:func:`candidate_purviews`).
 
 The factorization of a partitioned repertoire has *targets* (purview units
 for effects, mechanism units for causes) and *sources* (the units on the
@@ -19,7 +20,7 @@ dependence, φ is zero if
 
 In both cases some disintegrating partition (Albantakis et al. 2023, Eq. 38)
 severs only pairs without a link. It leaves every target's likelihood
-unchanged, so the pair loses nothing.
+unchanged, so φ over it is zero.
 
 A purview unit without a link is different. No disintegrating partition keeps
 the whole mechanism in one part with a proper subset of the purview, so
@@ -63,7 +64,7 @@ MAX_CELLS = 1 << 16
 every declared input."""
 
 _BLOCK = 1 << 16
-"""Candidate purviews tested together."""
+"""Number of candidate purviews tested together."""
 
 type _Masks = NDArray[np.int64]
 type Reads = tuple[tuple[int, ...], _Masks | None]
@@ -73,12 +74,12 @@ entry is None for a table above :data:`MAX_CELLS`."""
 
 
 def applies(system: Any) -> bool:
-    """Whether a pair without a loss is certain to have φ = 0 under the settings.
+    """Whether the configuration lets purviews with certain φ = 0 be left out.
 
-    It is for the generalized intrinsic difference over all joint partitions
-    when the minimum partition is chosen by φ or normalized φ. The purviews
-    must be ranked by one of these scores too, so that a purview with φ = 0
-    never displaces one with positive φ.
+    This requires the generalized intrinsic difference over all joint partitions,
+    with the minimum partition chosen by φ or normalized φ. The purviews must be
+    ranked by one of these too, so that a purview with φ = 0 never displaces one
+    with positive φ.
     """
     from . import _mechanism_mip
 
@@ -92,11 +93,11 @@ def applies(system: Any) -> bool:
 def _likelihoods(
     system: Any, tables: _kernels.FactorTables, unit: int, direction: Direction
 ) -> list[NDArray[np.object_]]:
-    """Collect every integer likelihood that the partition scores can read.
+    """Collect every integer likelihood from which φ may be computed.
 
-    The rounded table of a cause can lose a dependence that the scores
-    recover from the counts before a background is averaged, or from the
-    likelihood before it underflows.
+    The rounded table of a cause can lose a dependence that the exact
+    evaluation recovers from the counts before a background is averaged, or from
+    the likelihood before it underflows.
     """
     if direction == Direction.EFFECT:
         return [
@@ -258,7 +259,7 @@ def certain_zeros(
 
 
 def _unlinked_effect_max(tables: _kernels.FactorTables, unit: int) -> float:
-    """Return ``max_z p_e(z | ∅)`` without materializing a full subset table."""
+    """Return ``max_z p_e(z | ∅)`` for one unit without building its subset table."""
     likelihood = tables.effect_likelihood
     n = likelihood(unit, 0).size
     if n > MAX_CELLS:
@@ -285,11 +286,12 @@ def purview_extensions(
     When a purview ``Z`` splits into linked units ``Z_0`` and unlinked units
     ``F``, every disintegrating partition ``θ`` of ``(M, Z)`` restricts to a
     disintegrating partition ``θ|_{Z_0}`` of ``(M, Z_0)`` with
-    ``φ(M, Z, z, θ) = p(z_F) · φ(M, Z_0, z_0, θ|_{Z_0})`` and cut capacity at
-    most ``K(θ|_{Z_0}) + Δ``, achieving ``K(θ|_{Z_0}) + Δ`` when ``F`` joins
-    the empty-mechanism part. Under exact raw or normalized MIP selection, this
-    gives the bound in :mod:`pyphi.formalism.iit4._purview_extensions`
-    for each fixed state. Changing the specified state can break the bound.
+    ``φ(M, Z, z, θ) = p(z_F) · φ(M, Z_0, z_0, θ|_{Z_0})``. The maximum possible φ
+    over ``θ`` is at most that over ``θ|_{Z_0}`` plus a constant ``Δ``, and equals
+    this sum when ``F`` joins the part with no mechanism units. If the minimum
+    partition is chosen by φ or normalized φ, this gives the bound in
+    :mod:`pyphi.formalism.iit4._purview_extensions` for each fixed state. Changing
+    the specified state can break the bound.
 
     Parameters
     ----------
@@ -409,7 +411,7 @@ def candidate_purviews(
     mechanism: tuple[int, ...],
     purviews: Iterable[Purview] | None = None,
 ) -> tuple[tuple[Purview, ...], bool]:
-    """Return the purviews whose φ the transition probabilities leave open.
+    """Return the purviews that could be the cause or effect of a mechanism.
 
     Parameters
     ----------
@@ -432,9 +434,15 @@ def candidate_purviews(
 
     Notes
     -----
-    Without an explicit list, subsets are tested as bitmasks and only those
-    that remain become tuples. A mechanism that is reducible over nearly every
-    purview then needs little memory.
+    :func:`~pyphi.core.repertoire_algebra.potential_purviews` also leaves out a
+    purview with a unit that has no connection with the mechanism. φ over it can be
+    positive, but is at most φ over the purview without that unit, so the largest φ
+    is still found. Such a purview is not counted in the purview margin, and a tie
+    with it is not reported.
+
+    Without an explicit list, subsets are tested as bitmasks and only those that
+    remain become tuples. A mechanism with φ = 0 over nearly every purview then
+    needs little memory.
     """
     if purviews is not None:
         return _named_purviews(system, direction, mechanism, purviews)

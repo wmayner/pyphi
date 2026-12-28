@@ -1,13 +1,4 @@
-"""Thread-pool scheduler.
-
-Workers share memory and caches with the caller. Each chunk runs with a
-copy of the caller's execution context and a scoped worker configuration.
-
-Best suited for free-threaded Python (3.13t+) where multiple OS threads can
-execute Python concurrently. Under standard CPython the GIL limits the
-throughput benefit but the scheduler still avoids pickle overhead and is
-useful for IO-bound work.
-"""
+"""The parallel backend that uses threads."""
 
 from __future__ import annotations
 
@@ -49,6 +40,7 @@ _thread_pools: dict[tuple[int, int], ThreadPoolExecutor] = {}
 
 
 def _shutdown_thread_pools() -> None:
+    """Close the thread pools when Python exits."""
     with _pool_lock:
         pools = list(_thread_pools.values())
         _thread_pools.clear()
@@ -60,7 +52,7 @@ atexit.register(_shutdown_thread_pools)
 
 
 def _reusable_thread_pool(max_workers: int) -> ThreadPoolExecutor:
-    """Return a PID-scoped reusable ``ThreadPoolExecutor`` of size ``max_workers``."""
+    """Return the thread pool of this process for a number of workers."""
     key = (os.getpid(), max_workers)
     with _pool_lock:
         pool = _thread_pools.get(key)
@@ -71,10 +63,17 @@ def _reusable_thread_pool(max_workers: int) -> ThreadPoolExecutor:
 
 
 class LocalThreadScheduler:
-    """Scheduler backed by a reusable ``concurrent.futures.ThreadPoolExecutor``."""
+    """The parallel backend that uses threads.
+
+    ``pyphi.config.parallel_backend = "thread"`` selects it. The threads share
+    the memory and the caches of this process, so nothing has to be pickled.
+    They are most useful with free-threaded Python. Otherwise only one thread at
+    a time runs Python code, which limits how much time they save.
+    """
 
     @property
     def supports_shared_state(self) -> bool:
+        """``True``, because the threads share the memory of this process."""
         return True
 
     def map_reduce(
@@ -90,6 +89,10 @@ class LocalThreadScheduler:
         ordered: bool = False,
         map_kwargs: dict[str, Any] | None = None,
     ) -> Any:
+        """Apply a function to each item in threads and combine the results.
+
+        The parameters are those of :meth:`.Scheduler.map_reduce`.
+        """
         chunking = chunking or ChunkingPolicy()
         progress = progress or ProgressPolicy()
         shortcircuit = shortcircuit or ShortcircuitPolicy()

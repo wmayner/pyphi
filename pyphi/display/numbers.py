@@ -1,4 +1,4 @@
-"""Display-time formatting of numeric values."""
+"""How numbers are written in summaries of results."""
 
 import math
 from numbers import Integral
@@ -9,11 +9,18 @@ _EXACT_COUNT_LIMIT = 10**12
 
 
 def format_count(n: int) -> str:
-    """Format a nonnegative integer count; huge counts use scientific notation.
+    """Return a count as text, in scientific notation if it is very large.
 
-    Exact decimal below ``10**12``; at or above that, ``~m.mme+exp`` via
-    :func:`math.log10` so counts like ``2**1000`` stay readable and never hit
-    float overflow or Python's integer-to-string digit limit.
+    Parameters
+    ----------
+    n : int
+        A non-negative integer of any size.
+
+    Returns
+    -------
+    str
+        All the digits if ``n`` is less than 10¹², otherwise a rounded form such
+        as ``"~1.07e+301"``.
     """
     if n < _EXACT_COUNT_LIMIT:
         return str(int(n))
@@ -24,13 +31,21 @@ def format_count(n: int) -> str:
 
 
 def format_value(value, sig_figs: int = SIG_FIGS) -> str:
-    """Format a value for display.
+    """Return a value as text.
 
-    Real (non-integer) numbers are rounded to ``sig_figs`` significant figures
-    and always keep a decimal point (so continuous quantities read
-    consistently). Integers — counts, indices — render without one. Everything
-    else is rendered with ``str``. The exact numeric value remains available on
-    the source object's attribute.
+    Parameters
+    ----------
+    value : Any
+        The value.
+    sig_figs : int, optional
+        The number of significant figures for a number that is not an integer.
+
+    Returns
+    -------
+    str
+        A number that is not an integer is rounded, and keeps its decimal point
+        even if it is whole, as in ``"3.0"``. Anything else is written by
+        ``str()``.
     """
     if isinstance(value, bool):
         return str(value)
@@ -48,13 +63,20 @@ def format_value(value, sig_figs: int = SIG_FIGS) -> str:
 
 
 def format_column(values, sig_figs: int = SIG_FIGS) -> list[str]:
-    """Format one table column, aligning numbers on the decimal point.
+    """Return the cells of a table column as text, with the decimal points aligned.
 
-    If every value is a real number, each formatted string is padded with
-    spaces so that the decimal points (or the ends of integers) share a
-    character position and all strings have equal length; in a monospace font
-    the column then reads as decimal-aligned under any text alignment. A column
-    containing any non-numeric value is formatted cell by cell, unpadded.
+    Parameters
+    ----------
+    values : Iterable
+        The values in the column.
+    sig_figs : int, optional
+        The number of significant figures for numbers that are not integers.
+
+    Returns
+    -------
+    list[str]
+        The cells. If all values are numbers, spaces are added so that all cells
+        have the same length and their decimal points are in the same position.
     """
     strings: list[str] = []
     all_numeric = True

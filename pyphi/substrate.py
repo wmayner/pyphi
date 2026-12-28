@@ -1,8 +1,9 @@
 # substrate.py
-"""Represents the substrate of interest.
+"""The substrate: a network of units and their transition probabilities.
 
-This is the primary object of PyPhi and the context of all φ and Φ
-computation.
+Every analysis starts from a :class:`Substrate`. This module also has the functions that
+search a substrate for its complexes, such as :func:`complexes`. They are methods of the
+class as well.
 """
 
 from __future__ import annotations
@@ -69,13 +70,13 @@ _PURVIEW_CACHE = ContentCache("substrate.potential_purviews")
 
 
 class _StateIndices(tuple[int, ...]):
-    """A substrate state already expressed in the TPM's positional indices."""
+    """A state given by the position of each unit's state in its list of states."""
 
     __slots__ = ()
 
 
 def _state_index(value: Any, labels: tuple[Any, ...], unit: int) -> int:
-    """Resolve a public state value against one unit's alphabet."""
+    """Return the position of a state in a unit's list of states."""
     if value in labels:
         return labels.index(value)
     if (
@@ -94,10 +95,11 @@ def _coerce_state_to_indices(
     state: Sequence[Any],
     state_space: tuple[tuple[Any, ...], ...],
 ) -> _StateIndices:
-    """Resolve user state labels once and preserve explicitly indexed states.
+    """Return a state as positions in each unit's list of states.
 
-    An integer-valued alphabet uses its declared labels. For a string
-    alphabet, either a label or its zero-based index identifies a state.
+    A state given in this form already is returned as it is. For units whose states are
+    integers, the values are read as state labels. For units whose states are strings,
+    they can be labels or positions.
     """
     validate.state_length(state, len(state_space))
     if isinstance(state, _StateIndices):
@@ -110,8 +112,7 @@ def _coerce_state_to_indices(
 
 
 def _has_multivalued_unit(state_space: StateSpace) -> bool:
-    """Whether ``state_space`` (any accepted spelling) gives a unit more than
-    two states. ``None`` means binary."""
+    """Return whether any unit has more than two states."""
     if state_space is None:
         return False
     if isinstance(state_space, int):
@@ -122,7 +123,7 @@ def _has_multivalued_unit(state_space: StateSpace) -> bool:
 
 
 def _alphabet_to_state_space(alphabet: int | Sequence[int]) -> StateSpace:
-    """Translate the ``alphabet=`` shortcut to an integer ``state_space``."""
+    """Return the list of integer states for each unit, given their number."""
     per_unit = isinstance(alphabet, Sequence)
     sizes = alphabet if per_unit else (alphabet,)
     if not all(isinstance(k, (int, np.integer)) and k >= 2 for k in sizes):
@@ -146,67 +147,69 @@ def _reject_unknown_options(caller: str, method: Any, options: dict[str, Any]) -
 
 
 class Substrate(Displayable, ToPandasMixin, Serializable):
-    """A substrate of nodes.
+    """A network of units, described by its transition probabilities.
 
-    Represents the substrate under analysis and holds auxiliary data about it.
-
-    The TPM is stored canonically as a :class:`~pyphi.core.tpm.factored.FactoredTPM`
-    (per-node-factored conditional). ``substrate.tpm`` returns this
-    ``FactoredTPM`` directly. The joint conditional ndarray is available on
-    demand via :meth:`joint_tpm`.
-
-    Two mutually exclusive forms of TPM input are accepted — exactly one must
-    be supplied:
-
-    * **Joint form** (``tpm=``): a standard joint conditional array.  Accepted
-      shapes are 2-D state-by-unit ``(s, n)``, 2-D state-by-state ``(s, s)``,
-      or multidimensional state-by-unit ``[2]*n + [n]``.  Row indices follow
-      the little-endian convention (see :ref:`little-endian-convention`).
-      An existing :class:`~pyphi.core.tpm.factored.FactoredTPM` can also be
-      passed directly, preserving its state space and unit names.
-
-    * **Factored form** (``marginals=``): a sequence of per-node conditional
-      arrays, one per node.  Each factor has shape
-      ``(*alphabet_sizes, alphabet_size_i)``.
+    The transition probabilities give, for each state of the network, the probability of
+    each unit's next state. They are the causal model that the analysis is about, so
+    they must hold for every state, whether or not the network visits it by itself. See
+    :doc:`/howto/build-substrate`.
 
     Parameters
     ----------
-    tpm : numpy.ndarray or FactoredTPM
-        The transition probabilities as an array or a factored TPM.
-    cm : numpy.ndarray, optional
-        A square binary adjacency matrix indicating the connections between
-        nodes in the substrate. ``cm[i][j] == 1`` means that node ``i`` is
-        connected to node ``j`` (see :ref:`cm-conventions`). If no connectivity
-        matrix is given, PyPhi assumes that every node is connected to every
-        node (including itself).
-    unit_labels : tuple[str] or :class:`~pyphi.labels.UnitLabels`, optional
-        Human-readable labels for each node in the substrate.
-    marginals : sequence of numpy.ndarray or FactoredTPM, optional
-        Per-node conditional arrays (factored form). Mutually exclusive with
-        ``tpm``.
-    state_space : optional
-        The state space for the substrate nodes. Accepts a uniform-flat integer
-        alphabet size, a tuple of per-node label tuples ``((labels_0, ...),
-        (labels_1, ...), ...)``, or a single flat tuple of labels applied
-        uniformly to every node. When ``None``, defaults to binary ``(0, 1)``
-        per node.
-    alphabet : int or sequence of int, optional
-        Shortcut for integer state labels. An integer gives every unit that
-        many states, ``state_space=tuple(range(alphabet))``; a sequence gives
-        one size per unit. Mutually exclusive with ``state_space``.
+    tpm : array_like or FactoredTPM
+        The transition probabilities. For ``n`` binary units, the usual form is an array
+        with one row for each of the ``2**n`` states and one column for each unit, which
+        holds the probability that the unit is ON next. The state of the first unit
+        changes fastest from row to row (see :ref:`little-endian-convention`). An array
+        with one row and one column for each state, and one with an axis for each unit,
+        are accepted too. See :doc:`/conventions`.
+    cm : array_like, optional
+        The connectivity matrix. ``cm[i][j]`` is 1 if unit ``i`` is an input to unit
+        ``j``, and 0 if not. By default, every connection is considered possible, which
+        is slower but gives the same results, with
+        :ref:`one exception <substrate-connections>`.
+    unit_labels : Sequence of str, optional
+        A name for each unit. By default, ``u0``, ``u1`` and so on.
+    marginals : Sequence of array_like or FactoredTPM, optional
+        The transition probabilities of each unit separately, instead of ``tpm``. Each
+        array has one axis for each unit's current state and a last axis for the unit's
+        next state. :meth:`from_factors` takes smaller arrays, over the inputs only.
+    state_space : Sequence, optional
+        The names of each unit's states, if they are not 0 and 1. A single sequence
+        applies to all units.
+    alphabet : int or Sequence of int, optional
+        The number of states of the units, or of each unit, instead of ``state_space``.
+        The states are then 0, 1, 2 and so on.
+
+    Raises
+    ------
+    ValueError
+        If the array has an invalid shape or contains values that are not
+        probabilities, or if ``cm`` lacks a connection that the probabilities imply.
+    ~pyphi.exceptions.ConditionallyDependentError
+        If the units' next states depend on each other, given the current state. See
+        :doc:`/theory/conditional-independence`.
 
     See Also
     --------
-    from_factored : Build a ``Substrate`` directly from an existing
-        :class:`~pyphi.core.tpm.factored.FactoredTPM`.
+    from_factors : For large networks in which each unit has few inputs.
+    pyphi.substrate_generator : Substrates from connection weights or logic gates.
+    pyphi.estimate.estimate_substrate : A substrate estimated from recorded data.
 
     Examples
     --------
-    In a 3-node binary substrate, ``the_substrate.joint_tpm()[(0, 0, 1)]``
-    gives, for each node at *t*, the per-alphabet-value distribution given that
-    the state at *t* − 1 was N₀ = 0, N₁ = 0, N₂ = 1; e.g.
-    ``the_substrate.joint_tpm()[(0, 0, 1)][i, 1]`` is the probability that node
-    ``i`` at *t* takes value 1.
+    Two units that copy each other, each with a probability of error of 0.1:
+
+    >>> import pyphi
+    >>> tpm = [
+    ...     [0.1, 0.1],  # A and B are OFF
+    ...     [0.1, 0.9],  # A is ON, B is OFF
+    ...     [0.9, 0.1],  # A is OFF, B is ON
+    ...     [0.9, 0.9],  # A and B are ON
+    ... ]
+    >>> substrate = pyphi.Substrate(tpm, cm=[[0, 1], [1, 0]], unit_labels=("A", "B"))
+    >>> round(pyphi.analyze(substrate, (0, 0)).phi, 4)
+    0.304
     """
 
     def __init__(
@@ -268,15 +271,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         state_space: StateSpace = None,
         cm: ArrayLike | None = None,
     ) -> NDArray[np.float64]:
-        """Coerce supported ``tpm=`` argument forms to a joint ndarray.
+        """Return the transition probabilities as an array with one axis for each unit.
 
-        Accepts binary 2-D state-by-unit, 2-D state-by-state, and
-        multidimensional state-by-unit arrays, normalizing them to
-        a multidimensional form so callers need not
-        pre-reshape. Also accepts the explicit-alphabet shape
-        ``(*alphabet_sizes, n_units, max_alphabet)`` produced by
-        :meth:`joint_tpm`, which is forwarded as-is to ``FactoredTPM.from_joint``.
-        Probability validation happens downstream in ``FactoredTPM``.
+        All forms of ``tpm`` that :class:`Substrate` accepts are converted. The values
+        are checked later, when the :class:`~pyphi.core.tpm.factored.FactoredTPM` is
+        created.
         """
         if isinstance(tpm, dict):
             key = "_tpm" if "_tpm" in tpm else "tpm"
@@ -398,30 +397,42 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @property
     def tpm(self) -> FactoredTPM:
-        """The per-node-factored conditional TPM of the substrate."""
+        """The transition probabilities, stored separately for each unit.
+
+        For binary units, ``numpy.asarray(substrate.tpm)`` gives the table with one row
+        for each state and one column for each unit. :meth:`joint_tpm` gives the array
+        with one axis for each unit.
+        """
         return self._factored_tpm
 
     @property
     def factored_tpm(self) -> FactoredTPM:
-        """Alias for :attr:`tpm` — explicit per-node-factored access."""
+        """Another name for :attr:`tpm`."""
         return self._factored_tpm
 
     @property
     def state_space(self) -> tuple[tuple[Any, ...], ...]:
-        """Per-node label tuples, delegated from the underlying FactoredTPM."""
+        """The states of each unit. For binary units, this is ``(0, 1)``."""
         return self._factored_tpm.state_space
 
     def joint_tpm(self) -> JointTPM:
-        """The joint conditional TPM as a read-only :class:`JointTPM` view.
+        """Return the transition probabilities as one array.
 
-        The joint peer of :attr:`tpm` (the factored form). Materializes
-        ``P(sₜ₊₁ | sₜ)`` from the factored storage in the explicit-alphabet
-        layout ``[a_1, ..., a_N, N, max_alphabet]`` for both binary and k-ary
-        substrates: per row, axis ``-1`` holds factor ``i``'s distribution in
-        slots ``[:alphabet_sizes[i]]``, with trailing slots zero when alphabets
-        are heterogeneous. The returned view is array-convertible
-        (``numpy.asarray``) and indexable. Recomputes on every call (no cache);
-        callers needing it repeatedly should cache locally.
+        The array has one axis for each unit's current state, then an axis for the unit
+        and an axis for its next state. In a network of three units,
+        ``substrate.joint_tpm()[(0, 1, 1)][2, 1]`` is the probability that unit 2 is ON
+        after the state (0, 1, 1).
+
+        Returns
+        -------
+        JointTPM
+            A read-only array. Units with fewer states than others have entries of 0 at
+            the end of the last axis.
+
+        Notes
+        -----
+        The size of the array doubles with each binary unit. It is computed at each
+        call.
         """
         return JointTPM(self._factored_tpm.to_joint(), unit_labels=self._unit_labels)
 
@@ -432,7 +443,23 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         cm: ArrayLike | None = None,
         unit_labels: Sequence[str] | UnitLabels | None = None,
     ) -> Substrate:
-        """Construct a Substrate from an existing FactoredTPM."""
+        """Create a substrate from a :class:`~pyphi.core.tpm.factored.FactoredTPM`.
+
+        Parameters
+        ----------
+        factored : FactoredTPM
+            The transition probabilities.
+        cm : array_like, optional
+            The connectivity matrix. By default, a unit's inputs are those that its
+            table of probabilities has an axis for.
+        unit_labels : Sequence of str, optional
+            A name for each unit. By default, those of ``factored``.
+
+        Returns
+        -------
+        Substrate
+            The substrate.
+        """
         return cls(factored, cm=cm, unit_labels=unit_labels)
 
     @classmethod
@@ -446,24 +473,38 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         alphabet: int | Sequence[int] | None = None,
         unit_labels: Sequence[str] | UnitLabels | None = None,
     ) -> Substrate:
-        """Construct a Substrate directly from per-unit tables over their parents.
+        """Create a substrate from one table for each unit, over its inputs only.
 
-        This is the direct constructor for sparse substrates: memory and
-        construction time scale with each unit's in-degree rather than ``2**N``,
-        with no limit on the number of units. When ``cm`` is omitted,
-        connectivity is derived from ``parents``.
+        Use this for large networks in which each unit has few inputs. A table's size
+        depends on the number of inputs, and not on the size of the network.
 
         Parameters
         ----------
-        factors : Sequence[ArrayLike]
-            One table per unit, of shape ``(*(a_p for p in parents[i]), a_i)``.
-        parents : Sequence[Sequence[int]]
-            For each unit, the distinct units its table is indexed by.
-        cm : ArrayLike, optional
-            Explicit connectivity matrix. Defaults to the adjacency matrix
-            declared by ``parents``.
+        factors : Sequence of array_like
+            The table of each unit. It has one axis for the current state of each input
+            and a last axis for the unit's next state.
+        parents : Sequence of Sequence of int
+            The inputs of each unit, in the order of its table's axes.
+        cm : array_like, optional
+            The connectivity matrix. By default, it follows from ``parents``.
         state_space, alphabet, unit_labels : optional
             As for :class:`Substrate`.
+
+        Returns
+        -------
+        Substrate
+            The substrate.
+
+        Examples
+        --------
+        Three units in a ring, each of which copies the one before it with a probability
+        of error of 0.1:
+
+        >>> import pyphi
+        >>> copy = [[0.9, 0.1], [0.1, 0.9]]
+        >>> ring = pyphi.Substrate.from_factors([copy] * 3, parents=[(2,), (0,), (1,)])
+        >>> ring.cm.tolist()
+        [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
         """
         if alphabet is not None and state_space is not None:
             raise ValueError("Pass alphabet= or state_space=, not both")
@@ -473,10 +514,22 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return cls(factored, cm=cm, unit_labels=unit_labels)
 
     def state_from_indices(self, indices: Sequence[int]) -> tuple[int, ...]:
-        """Return a validated positional state for System, analyze or a trajectory.
+        """Return a state from the position of each unit's state in its list of states.
 
-        Use this for index-valued input such as a simulated trajectory when
-        the unit state labels are themselves integers in a different order.
+        This is only needed for units whose states are integers in another order than 0,
+        1, 2. For these, a plain tuple would be read as labels. States from
+        :meth:`simulate` can be used directly.
+
+        Parameters
+        ----------
+        indices : Sequence of int
+            The position of each unit's state.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The state, for :func:`pyphi.analyze`, :class:`~pyphi.system.System` or
+            :func:`pyphi.analyze_trajectory`.
         """
         validate.state_length(indices, self.size)
         if any(not isinstance(i, (int, np.integer)) for i in indices):
@@ -487,20 +540,18 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @property
     def cm(self) -> ConnectivityMatrix:
-        """np.ndarray: The substrate's connectivity matrix.
+        """The connectivity matrix.
 
-        A square binary adjacency matrix indicating the connections between
-        nodes in the substrate.
+        Entry ``[i, j]`` is 1 if unit ``i`` is an input to unit ``j``, and 0 if not.
         """
         return self._cm
 
     @cached_property
     def _cm_fingerprint(self) -> bytes:
-        """blake2b-256 digest of the connectivity matrix (label-free).
+        """A hash of the connectivity matrix.
 
-        The exact dependency of :meth:`potential_purviews`, which reads only
-        ``cm``; substrates that share a topology but differ in TPM weights
-        share this fingerprint and so share their potential-purview results.
+        Potential purviews depend only on the connections, so substrates with the same
+        connections share the cached result.
         """
         cm = np.ascontiguousarray(self._cm).astype(np.int8, copy=False)
         h = hashlib.blake2b(digest_size=32)
@@ -510,13 +561,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _fingerprint(self) -> bytes:
-        """blake2b-256 digest of the full label-free substrate math identity.
+        """A hash of everything that :meth:`__eq__` compares.
 
-        Covers exactly what :meth:`__eq__` compares: alphabet sizes, each
-        unit's essential parents and reduced factor bytes (``+ 0.0`` folds
-        ``-0.0``), and the connectivity. Excludes ``unit_labels`` /
-        ``state_space`` labels. Uses compact parent-indexed factors so it
-        scales past NumPy's 64-axis limit.
+        It does not include any labels.
         """
         ftpm = self._factored_tpm
         h = hashlib.blake2b(digest_size=32)
@@ -529,9 +576,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return h.digest()
 
     def _build_cm(self, cm: ArrayLike | None) -> tuple[ConnectivityMatrix, int]:
-        """Convert the passed CM to the proper format, or derive it from the
-        TPM's declared parents (all-ones for dense TPMs, sparse for factored
-        TPMs that declare fewer parents).
+        """Return the connectivity matrix and its hash.
+
+        Without a matrix, a unit's inputs are those that its table of probabilities has
+        an axis for. For an array over all units, these are all units.
         """
         cm_array: ConnectivityMatrix
         if cm is None:
@@ -548,40 +596,40 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @property
     def connectivity_matrix(self) -> ConnectivityMatrix:
-        """np.ndarray: Alias for ``cm``."""
+        """Another name for :attr:`cm`."""
         return self._cm
 
     @property
     def causally_significant_units(self) -> UnitIndices:
-        """See :func:`pyphi.connectivity.causally_significant_units`."""
+        """The units that have at least one input and at least one output.
+
+        A system with any other unit has φₛ = 0.
+        """
         return connectivity.causally_significant_units(self.cm)
 
     @property
     def size(self) -> int:
-        """int: The number of nodes in the substrate."""
+        """The number of units."""
         return len(self)
 
     @property
     def num_states(self) -> int:
-        """int: The number of possible states of the substrate."""
+        """The number of possible states, ``2**n`` for ``n`` binary units."""
         return math.prod(self._factored_tpm.alphabet_sizes)
 
     @property
     def unit_indices(self) -> UnitIndices:
-        """tuple[int]: The indices of nodes in the substrate.
-
-        This is equivalent to ``tuple(range(substrate.size))``.
-        """
+        """The indices of the units, from 0 to ``size - 1``."""
         return self._unit_indices
 
     @property
     def unit_labels(self) -> UnitLabels:
-        """tuple[str]: The labels of units in the substrate."""
+        """The names of the units. It also converts between names and indices."""
         return self._unit_labels
 
     @cached_property
     def units(self) -> tuple[Any, ...]:
-        """tuple[Unit, ...]: The atomic units of the substrate."""
+        """The units, each with its index, label and number of states."""
         from pyphi.core.unit import Unit
 
         return tuple(
@@ -599,31 +647,25 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         mechanism: Mechanism,
         max_order: int | None = None,
     ) -> list[Purview]:
-        """All purviews which are not clearly reducible for a mechanism.
+        """Return the candidates for the purview of a mechanism's cause or effect.
 
-        Depends only on connectivity, so the result is cached on
-        ``_cm_fingerprint`` and shared across every substrate with the same
-        ``cm`` (a parameter sweep over a fixed topology reuses it). The cache
-        key includes ``max_order``, so bounded and unbounded results never
-        alias.
+        Purviews are left out if their connections with the mechanism fall into separate
+        groups. They can't be the best: φ is zero, or a purview unit has no connection
+        with the mechanism and φ is at least as large without it.
 
         Parameters
         ----------
         direction : Direction
-            ``CAUSE`` or ``EFFECT``.
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
         mechanism : tuple[int, ...]
-            The mechanism which all purviews are checked for reducibility over.
+            The indices of the mechanism's units.
         max_order : int, optional
-            Enumerate only purviews of at most this many units. Since
-            reducibility is checked per purview, the result equals the
-            unbounded result filtered to the cap — but the enumeration never
-            constructs the larger candidates, which matters on large
-            substrates. If None, all orders are enumerated.
+            Consider only purviews of at most this many units. By default, all sizes.
 
         Returns
         -------
         list[tuple[int, ...]]
-            All purviews which are irreducible over ``mechanism``.
+            The purviews, as unit indices.
         """
         from pyphi.conf import config as _config
 
@@ -658,26 +700,26 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         formalism: Any = None,
         **options: Any,
     ) -> Any:
-        """Return the SIA of one candidate system over this substrate.
+        """Compute φₛ of one system, and what determines it.
+
+        This is the same as :func:`pyphi.analyze` with ``compute="sia"``.
 
         Parameters
         ----------
-        state : tuple
-            The state of the substrate's units.
-        subset : optional
-            The units of the candidate system, by index or label. ``None``
-            uses the whole substrate.
-        formalism : str, mapping, or None, optional
-            The version of IIT, selected as by :func:`pyphi.analyze`, for
-            this call only. ``None`` uses the active configuration.
-        **options
-            The options of :meth:`pyphi.system.System.sia`. Any other name
-            raises ``TypeError``.
+        state : Sequence
+            The current state of every unit, in order.
+        subset : Iterable of int or str, optional
+            The units of the system. By default, all units.
+        formalism : str, optional
+            An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
+        **options : Any
+            Further options of :meth:`System.sia <pyphi.system.System.sia>`.
 
         Returns
         -------
         SystemIrreducibilityAnalysis
-            The analysis of the candidate system.
+            φₛ (``phi``), the minimum partition, the specified state and the intrinsic
+            information.
         """
         from pyphi.conf import presets
         from pyphi.system import System
@@ -694,26 +736,25 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         formalism: Any = None,
         **options: Any,
     ) -> Any:
-        """Return the cause-effect structure of one candidate system.
+        """Compute the cause-effect structure of one system.
+
+        This is the same as :func:`pyphi.analyze` with ``compute="ces"``.
 
         Parameters
         ----------
-        state : tuple
-            The state of the substrate's units.
-        subset : optional
-            The units of the candidate system, by index or label. ``None``
-            uses the whole substrate.
-        formalism : str, mapping, or None, optional
-            The version of IIT, selected as by :func:`pyphi.analyze`, for
-            this call only. ``None`` uses the active configuration.
-        **options
-            The options of :meth:`pyphi.system.System.ces`. Any other name
-            raises ``TypeError``.
+        state : Sequence
+            The current state of every unit, in order.
+        subset : Iterable of int or str, optional
+            The units of the system. By default, all units.
+        formalism : str, optional
+            An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
+        **options : Any
+            Further options of :meth:`System.ces <pyphi.system.System.ces>`.
 
         Returns
         -------
         CauseEffectStructure
-            The cause-effect structure of the candidate system.
+            The distinctions and relations. Its ``big_phi`` is Φ.
         """
         from pyphi.conf import presets
         from pyphi.system import System
@@ -731,10 +772,30 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> list[Any]:
-        """Return SIAs for every candidate system; see :func:`all_sias`.
+        """Compute φₛ for every candidate system.
 
-        ``formalism`` selects the version of IIT for this call only, as on
-        :func:`pyphi.analyze`.
+        This includes systems with φₛ = 0. A system with φₛ > 0 is not necessarily a
+        complex. Use :meth:`complexes` for those.
+
+        Parameters
+        ----------
+        state : Sequence
+            The current state of every unit, in order.
+        candidates : Iterable of Sequence of int or str, optional
+            The systems to evaluate, each as a set of units. By default, all of them,
+            except for some that must have φₛ = 0.
+        formalism : str, optional
+            An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
+        parallel : bool, optional
+            Whether to evaluate systems in several processes. By default, the
+            configuration decides.
+        progress : bool, optional
+            Whether to show a progress bar. By default, the configuration decides.
+
+        Returns
+        -------
+        list[SystemIrreducibilityAnalysis]
+            The analysis of each system.
         """
         return all_sias(
             self,
@@ -754,10 +815,22 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> list[Any]:
-        """Return SIAs with φₛ > 0; see :func:`irreducible_sias`.
+        """Compute φₛ for every candidate system, and return those with φₛ > 0.
 
-        ``formalism`` selects the version of IIT for this call only, as on
-        :func:`pyphi.analyze`.
+        These systems can overlap, so they are not all complexes. Use :meth:`complexes`
+        for those.
+
+        Parameters
+        ----------
+        state : Sequence
+            The current state of every unit, in order.
+        candidates, formalism, parallel, progress : optional
+            As for :meth:`all_sias`.
+
+        Returns
+        -------
+        list[SystemIrreducibilityAnalysis]
+            The analysis of each system.
         """
         return irreducible_sias(
             self,
@@ -777,11 +850,38 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> tuple[Any, ...]:
-        """Return the substrate's complexes as
-        :class:`~pyphi.models.complex.Complex` objects; see :func:`complexes`.
+        """Find the complexes of the substrate in a state.
 
-        ``formalism`` selects the version of IIT for this call only, as on
-        :func:`pyphi.analyze`.
+        The system with the largest φₛ is a complex. All systems that share units with
+        it are excluded, and the rule is applied again to the rest (Albantakis et al.
+        2023, Eq. 25).
+
+        Parameters
+        ----------
+        state : Sequence
+            The current state of every unit, in order.
+        candidates, formalism, parallel, progress : optional
+            As for :meth:`all_sias`.
+
+        Returns
+        -------
+        tuple[Complex, ...]
+            The complexes, from the largest φₛ to the smallest. It is empty if no system
+            has φₛ > 0.
+
+        Notes
+        -----
+        Up to ``2**n - 1`` systems are analyzed for ``n`` units. See :func:`complexes`
+        for what happens if several systems tie.
+
+        Examples
+        --------
+        >>> import pyphi
+        >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+        >>> for found in substrate.complexes((0, 1, 1)):
+        ...     print(found.unit_indices, round(found.phi, 4))
+        (2,) 0.2122
+        (0, 1) 0.0405
         """
         return complexes(
             self,
@@ -801,11 +901,20 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> Any:
-        """Return the maximal :class:`~pyphi.models.complex.Complex`; see
-        :func:`maximal_complex`.
+        """Find the complex with the largest φₛ in a state.
 
-        ``formalism`` selects the version of IIT for this call only, as on
-        :func:`pyphi.analyze`.
+        Parameters
+        ----------
+        state : Sequence
+            The current state of every unit, in order.
+        candidates, formalism, parallel, progress : optional
+            As for :meth:`all_sias`.
+
+        Returns
+        -------
+        Complex
+            The complex. If there is none, it has no units and φₛ = 0, and is false in a
+            condition such as ``if found:``.
         """
         return maximal_complex(
             self,
@@ -817,7 +926,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         )
 
     def __len__(self) -> int:
-        """int: The number of nodes in the substrate."""
+        """The number of units."""
         return self.tpm.shape[-1]
 
     def _to_pandas(self):
@@ -872,15 +981,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         )
 
     def __eq__(self, other: object) -> bool:
-        """Return whether this substrate equals the other object.
+        """Return whether another substrate has the same probabilities and connections.
 
-        Substrates are equal if they have the same TPM dynamics and CM,
-        independent of whether the TPM is stored over all units or only over
-        each unit's parents. The transition probabilities are compared
-        exactly, as their hash requires, so the same dynamics built by two
-        routes (a state-by-state TPM and per-unit marginals, say) can differ
-        in the last bits and compare unequal; compare their factors with
-        :func:`numpy.allclose` to test equivalence.
+        Labels are ignored. The probabilities are compared exactly, so two substrates
+        that were built in different ways can be unequal because of rounding.
         """
         return (
             isinstance(other, Substrate)
@@ -892,11 +996,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return not self.__eq__(other)
 
     def __getstate__(self) -> dict[str, Any]:
-        """Exclude the process-local hash from worker payloads."""
+        """Leave out the hash, which is different in each process."""
         return {**self.__dict__, "_hash": None}
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        """Restore the immutable connectivity matrix after transport."""
+        """Restore the substrate, with a connectivity matrix that cannot be changed."""
         self.__dict__.update(state)
         self._hash = None
         utils.np_immutable(self._cm)
@@ -909,11 +1013,20 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return self._hash
 
     def to_networkx(self, connectivity: str = "inferred") -> Any:
-        """Return a node-labeled :class:`networkx.DiGraph` of the substrate.
+        """Return the connections as a NetworkX graph with the unit labels as nodes.
 
-        By default edges are the TPM-inferred causal connectivity; pass
-        ``connectivity="declared"`` to use the declared ``cm`` verbatim.
-        Requires the ``visualize`` extra (networkx).
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        connectivity : {"inferred", "declared"}, optional
+            ``"inferred"`` (the default) includes the connections that make a difference
+            to the transition probabilities. ``"declared"`` includes those of ``cm``.
+
+        Returns
+        -------
+        networkx.DiGraph
+            The graph.
         """
         from pyphi import graph
 
@@ -923,54 +1036,102 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def from_networkx(
         cls, graph: Any, tpm: Any, *, unit_labels: Any = None
     ) -> Substrate:
-        """Build a :class:`Substrate` from a networkx DiGraph topology and a TPM.
+        """Create a substrate from a NetworkX graph of its connections.
 
-        The graph supplies connectivity and node order; ``tpm`` supplies the
-        dynamics (required). A graph that omits an edge the TPM implies is
-        rejected. Only the presence of an edge is read: edge attributes such
-        as ``weight`` are ignored, so an edge of any weight (0 included) is a
-        connection, and parallel edges of a multigraph count as one.
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        graph : networkx.DiGraph
+            The connections, with one node for each unit. Edge attributes, such as
+            weights, are ignored.
+        tpm : array_like
+            The transition probabilities, as for :class:`Substrate`.
+        unit_labels : Sequence, optional
+            The nodes of the graph in the order of the units in ``tpm``. By default, the
+            order of the graph.
+
+        Returns
+        -------
+        Substrate
+            The substrate.
+
+        Raises
+        ------
+        ValueError
+            If the graph lacks a connection that the transition probabilities imply.
         """
         from pyphi import graph as graph_module
 
         return graph_module.substrate_from_networkx(graph, tpm, unit_labels=unit_labels)
 
     def to_graphml(self, path: str, connectivity: str = "inferred") -> None:
-        """Write the substrate graph to a GraphML file (see :meth:`to_networkx`)."""
+        """Write the connections to a GraphML file, which many graph programs can read.
+
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        path : str
+            The file to write.
+        connectivity : {"inferred", "declared"}, optional
+            Which connections to include, as for :meth:`to_networkx`.
+        """
         from pyphi import graph
 
         graph.to_graphml(self, path, connectivity)
 
     def to_adjacency(self, connectivity: str = "inferred") -> Any:
-        """Return the connectivity matrix as a node-labeled ``pandas.DataFrame``."""
+        """Return the connections as a table with the unit labels.
+
+        Parameters
+        ----------
+        connectivity : {"inferred", "declared"}, optional
+            Which connections to include, as for :meth:`to_networkx`.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A table with 1 in row ``A`` and column ``B`` if unit A is an input to unit
+            B.
+        """
         from pyphi import graph
 
         return graph.to_adjacency(self, connectivity)
 
     def to_dbn(self) -> Any:
-        """Return the substrate's 2-timeslice DBN as a ``networkx.DiGraph``.
+        """Return the substrate as a dynamic Bayesian network in NetworkX.
 
-        Each node ``X`` becomes ``(X, 0)`` and ``(X, 1)``; inter-slice edges
-        run ``(parent, 0) -> (child, 1)`` over the node's inferred parents, so
-        the graph is acyclic. ``(X, 1)`` nodes carry ``cpd`` and ``parents``
-        attributes. Requires the ``visualize`` extra (networkx).
+        This needs the ``visualize`` extra.
+
+        Returns
+        -------
+        networkx.DiGraph
+            A graph with two nodes for each unit ``X``: ``(X, 0)`` for its current state
+            and ``(X, 1)`` for its next state. The latter has the attributes ``parents``
+            and ``cpd``, its table of conditional probabilities.
         """
         from pyphi import graph
 
         return graph.substrate_to_dbn(self)
 
     def to_dbn_dict(self) -> dict:
-        """Return the substrate's 2-timeslice DBN as a plain dict.
+        """Return the substrate as a dynamic Bayesian network in a dictionary.
 
-        Keys ``"variables"``, ``"edges"`` (inter-slice ``(parent, child)``),
-        and ``"cpds"`` (label -> ``{"parents", "table"}``). Pure numpy; no
-        networkx import.
+        Returns
+        -------
+        dict
+            ``"variables"`` gives the number of states of each unit. ``"edges"`` lists
+            pairs of an input and the unit that it affects. ``"cpds"`` gives, for each
+            unit, its inputs as ``"parents"`` and its conditional probabilities as
+            ``"table"``.
         """
         from pyphi import graph
 
         return graph.substrate_to_dbn_dict(self)
 
     def _fixed_indices(self, fixed: Mapping[int | str, Any]) -> dict[int, int]:
+        """Return units and the states to fix them in, as indices."""
         indices = self.unit_labels._ordered_indices(fixed.keys())
         return {
             i: _state_index(state, self.state_space[i], i)
@@ -978,12 +1139,24 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         }
 
     def intervene(self, clamp: Mapping[int | str, Any]) -> Substrate:
-        """Replace the next-state distribution of each clamped unit by a point mass.
+        """Return a copy in which some units always go to a given state.
 
-        Keys are unit names or indices. Values follow the state-label
-        convention of System. The other units still respond to their inputs.
-        Starting in a state satisfying the clamp gives the same transitions
-        as applying the clamp at every step of a simulation.
+        These units no longer depend on their inputs, but still affect their outputs. In
+        a simulation, this has the same effect as holding the units in these states.
+
+        Parameters
+        ----------
+        clamp : Mapping[int or str, Any]
+            The units and the state to hold each in, such as ``{"A": 1}``.
+
+        Returns
+        -------
+        Substrate
+            The changed substrate.
+
+        See Also
+        --------
+        inactivate : Remove the units' effects as well.
         """
         fixed = self._fixed_indices(clamp)
         tables = [self.tpm.compact_factor(i) for i in self.unit_indices]
@@ -1004,27 +1177,34 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         *,
         sources: Iterable[int | str] | None = None,
     ) -> Substrate:
-        """Sever directed edges by uniformly averaging over their source states.
+        """Return a copy in which some connections are cut.
 
-        Pass an iterable of (source, target) pairs, or two collections of units
-        to sever every edge from the first collection to the second.
-        Units can be specified by name or index.
+        A unit whose input is cut behaves as if that input were in each of its states
+        with equal probability.
 
         Parameters
         ----------
-        edges : iterable of pairs, optional
-            Directed edges to sever, such as ``[("A", "B"), (2, "C")]``.
-        targets : iterable of units, optional
-            Targets of the connections from every source.
-        sources : iterable of units, optional
-            Sources for the two-collection form. These can also be given as
-            the first positional argument when ``targets`` is supplied.
+        edges : Iterable of pairs, optional
+            The connections to cut, each as an input and the unit that receives it, such
+            as ``[("A", "B"), ("C", "B")]``.
+        targets : Iterable of int or str, optional
+            With ``sources``, cut every connection from one of the sources to one of the
+            targets.
+        sources : Iterable of int or str, optional
+            See ``targets``.
 
         Returns
         -------
         Substrate
-            A substrate with the affected factors averaged over the removed
-            inputs and the corresponding connectivity entries zeroed.
+            The changed substrate.
+
+        Examples
+        --------
+        >>> import pyphi
+        >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+        >>> cut = substrate.lesion([("A", "B")])
+        >>> [found.unit_indices for found in cut.complexes((0, 1, 1))]
+        [(0, 1, 2)]
         """
         if sources is not None:
             if edges is not None or targets is None:
@@ -1062,7 +1242,21 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return type(self)(self.tpm._derive(tables, parents), cm=cm)
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot the state-by-state transition matrix in little-endian state order."""
+        """Plot the probability of each next state, given each current state.
+
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Options for :func:`pyphi.visualize.plot_tpm`.
+
+        Returns
+        -------
+        tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+            The figure and its axes. The states are listed with the first unit changing
+            fastest.
+        """
         from pyphi.visualize import plot_tpm
         from pyphi.visualize.connectivity import MAX_TPM_STATES
         from pyphi.visualize.connectivity import state_by_state
@@ -1078,46 +1272,42 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return plot_tpm(matrix, **kwargs)
 
     def inactivate(self, fixed: Mapping[int | str, Any]) -> Substrate:
-        """Return a copy with the given units frozen in a state.
+        """Return a copy in which some units are fixed in one state.
 
-        Each unit in ``fixed`` (by index or label) is conditioned into every
-        other unit's transition factor at the given state, so it has no
-        counterfactual states and cannot be intervened upon. Node labels
-        are preserved. Inputs from a frozen unit become fixed biases, and
-        its row of the connectivity matrix is cleared.
-
-        Albantakis et al. (2023, Fig 7) distinguish an *inactive* unit, in
-        its OFF state and still contributing distinctions and relations,
-        from an *inactivated* one, whose cause-effect power is abolished
-        (Fig 7C): the complex that contained it shrinks. Inactivation is
-        also distinct from holding a unit as a background condition of a
-        candidate system: a background unit is causally marginalized, held
-        at its current state for effects and with its past states weighted
-        by their probability given the current state for causes (2023,
-        Eqs. 3-4); an inactivated unit has no alternative states.
+        The other units behave as if an inactivated unit were always in that state, and
+        its outgoing connections are removed. It therefore has no cause-effect power,
+        and cannot be part of a complex.
 
         Parameters
         ----------
-        fixed : mapping
-            Units (indices or labels) mapped to their fixed state values,
-            using the same alphabets as System.
+        fixed : Mapping[int or str, Any]
+            The units and the state to fix each in, such as ``{"E": 0}``.
 
         Returns
         -------
         Substrate
+            The changed substrate. It has the same units and labels.
 
         Raises
         ------
         ValueError
-            If a unit index is out of range or a state is outside the unit's
-            alphabet.
+            If a unit or a state does not exist.
+
+        Notes
+        -----
+        An *inactivated* unit is not the same as an *inactive* one. An inactive unit is
+        off, but could have been on, so it can still contribute distinctions and
+        relations. Albantakis et al. (2023), Fig. 7, compare the two.
 
         Examples
         --------
-        >>> from pyphi import examples
-        >>> lesioned = examples.iit4_2023_fig7_substrate().inactivate({"E": 0})
-        >>> lesioned.size
-        5
+        After unit E is inactivated, it has no outputs:
+
+        >>> import pyphi
+        >>> substrate = pyphi.examples.iit4_2023_fig7_substrate()
+        >>> inactivated = substrate.inactivate({"E": 0})
+        >>> inactivated.cm[4].tolist()
+        [0, 0, 0, 0, 0]
         """
         frozen = self._fixed_indices(fixed)
         cm = np.array(self.cm, dtype=int)
@@ -1135,15 +1325,36 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         rng: np.random.Generator | None = None,
         seed: int | None = None,
     ) -> list[tuple[int, ...]]:
-        """Simulate a state trajectory directly from this substrate's dynamics.
+        """Simulate how the state changes over time.
 
-        Delegates to :func:`pyphi.dynamics.simulate`, sampling each step in
-        ``O(N)`` from the factored TPM without materializing the joint TPM.
-        ``initial_state`` and ``clamp`` accept unit labels and state labels;
-        returned states are positional index tuples. They can be passed
-        directly to ``analyze_trajectory`` and ``sweep``. If you convert them
-        to plain tuples or lists, use ``state_from_indices`` to restore their
-        meaning when state labels are integers.
+        At each step, every unit's next state is drawn at random from its probabilities.
+
+        Parameters
+        ----------
+        initial_state : Sequence, optional
+            The first state. By default, it is drawn at random.
+        timesteps : int, optional
+            The number of states to return, including the first. By default, 100.
+        clamp : Mapping or Iterable of Mapping, optional
+            Units to hold in a state, such as ``{"A": 1}``. To change this over time,
+            give one mapping for each time step.
+        rng : numpy.random.Generator, optional
+            The random number generator to use.
+        seed : int, optional
+            A seed for a new generator. The same seed gives the same states.
+
+        Returns
+        -------
+        list[tuple[int, ...]]
+            The state at each time step. :func:`pyphi.analyze_trajectory` accepts it
+            directly.
+
+        Examples
+        --------
+        >>> import pyphi
+        >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+        >>> len(substrate.simulate((0, 1, 1), timesteps=5, seed=0))
+        5
         """
         from pyphi.dynamics import simulate
 
@@ -1174,6 +1385,7 @@ __all__ = [
 # so Sphinx autosummary, help(), and pickle attribute them here rather than
 # to the private implementation module ``pyphi._substrate_search``.
 def _set_public_module() -> None:
+    """Show this module as the origin of the search functions."""
     for fn in (
         all_sias,
         complexes,

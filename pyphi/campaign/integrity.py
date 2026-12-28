@@ -1,7 +1,9 @@
-"""Configuration capture, content digests, callable refs, and output validation.
+"""Check that a campaign's inputs, settings and outputs belong together.
 
-Centralizes the integrity contract shared by planning, task execution,
-read-only status inspection, transfer ingestion, and collection.
+The manifest records checksums of every task, its input files and its
+configuration. An output is accepted only if it was computed from the same ones.
+This module also reads memory sizes such as ``"4GB"``, and turns functions into
+references that a worker can import.
 """
 
 from __future__ import annotations
@@ -56,7 +58,13 @@ _MEMORY_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(MB|GB)\s*$", re.IGNORECASE)
 
 
 def parse_memory(value: str) -> int:
-    """Parse a scheduler memory string (``"4GB"``, ``"512MB"``) to bytes."""
+    """Convert a memory size such as ``"4GB"`` or ``"512MB"`` to bytes.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a number followed by ``MB`` or ``GB``.
+    """
     match = _MEMORY_RE.match(value)
     if match is None:
         raise ValueError(
@@ -67,12 +75,19 @@ def parse_memory(value: str) -> int:
 
 
 def format_memory(n_bytes: int) -> str:
-    """Format a byte count as an integer-MB scheduler memory string."""
+    """Convert a number of bytes to a memory size in whole MB, such as ``"4096MB"``."""
     return f"{max(1, n_bytes // 1024**2)}MB"
 
 
 def check_packing(jobs: Any, units_per_job: Any) -> tuple[int | None, float | None]:
-    """Validate and coerce ``jobs`` and ``units_per_job`` packing controls."""
+    """Check the ``jobs`` and ``units_per_job`` arguments and return them as numbers.
+
+    Raises
+    ------
+    ValueError
+        If both are given, ``jobs`` is not a whole number of at least 1, or
+        ``units_per_job`` is not positive and finite.
+    """
     if jobs is not None and (
         isinstance(jobs, bool) or not isinstance(jobs, int | np.integer) or jobs < 1
     ):
@@ -97,7 +112,7 @@ def check_packing(jobs: Any, units_per_job: Any) -> tuple[int | None, float | No
 
 
 def wire_overrides() -> dict[str, Any]:
-    """Return the active configuration as JSON-compatible override kwargs."""
+    """Return the active configuration as options that can be saved as JSON."""
 
     def enc_hook(x: Any) -> Any:
         return dict(x) if isinstance(x, Mapping) else str(x)
@@ -109,7 +124,21 @@ def wire_overrides() -> dict[str, Any]:
 def execution_overrides(
     overrides: dict[str, Any], formalism: str | None
 ) -> dict[str, Any]:
-    """Combine a campaign's preparing configuration with a cell's formalism."""
+    """Return the options for running a cell under a version of IIT.
+
+    Parameters
+    ----------
+    overrides : dict
+        The configuration that was active when the campaign was planned.
+    formalism : str or None
+        The version of IIT, whose preset replaces those options. None keeps
+        them.
+
+    Returns
+    -------
+    dict
+        The options, with parallel computation and progress bars turned off.
+    """
     return {
         **overrides,
         **_formalism_preset(formalism),
@@ -124,7 +153,10 @@ def _digest(value: Any) -> str:
 
 
 def active_config_digest() -> str:
-    """Hash the result-affecting formalism and numerics configuration layers."""
+    """Return a checksum of the configuration options that can change a result.
+
+    These are the formalism and numerics options.
+    """
     snapshot = config.snapshot()
     return _digest(
         [dataclasses.asdict(snapshot.formalism), dataclasses.asdict(snapshot.numerics)]
@@ -134,7 +166,20 @@ def active_config_digest() -> str:
 def config_digests(
     overrides: dict[str, Any], formalisms: Iterable[str | None]
 ) -> dict[str, str]:
-    """Compute expected config digests for each formalism used in a campaign."""
+    """Return the checksum of the configuration for each version of IIT in a campaign.
+
+    Parameters
+    ----------
+    overrides : dict
+        The configuration that was active when the campaign was planned.
+    formalisms : iterable of str or None
+        The versions of IIT. None stands for that configuration as it is.
+
+    Returns
+    -------
+    dict
+        The checksums by version, with None written as ``"ambient"``.
+    """
     digests: dict[str, str] = {}
     for formalism in dict.fromkeys(formalisms):
         with config.override(**execution_overrides(overrides, formalism)):
@@ -143,13 +188,32 @@ def config_digests(
 
 
 def file_digest(path: Path) -> str:
-    """Return the SHA-256 hex digest of a file's raw bytes."""
+    """Return the SHA-256 checksum of a file."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def load_artifact(path: Path, *, expected: str | None = None) -> tuple[Any, str]:
-    """Hash and decode the same open file, even during an atomic replacement."""
+    """Load a saved object and return it with the checksum of its file.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+    expected : str, optional
+        The checksum that the file should have.
+
+    Returns
+    -------
+    tuple of (object, str)
+        The object and the checksum. Both come from the same version of the
+        file, even if it is replaced in the meantime.
+
+    Raises
+    ------
+    RuntimeError
+        If the checksum is not the expected one.
+    """
     fmt = serialize._infer_format(path, None)
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -166,7 +230,7 @@ STAGED_INPUTS = "staged-inputs.json"
 
 
 def staged_digest(path: Path) -> str:
-    """Hash a staged file or directory, ignoring generated Python bytecode."""
+    """Return a checksum of a file or directory, ignoring compiled Python files."""
     if not path.is_dir():
         return file_digest(path)
     return _digest(
@@ -179,7 +243,20 @@ def staged_digest(path: Path) -> str:
 
 
 def verify_staged_inputs(directory: Path, expected: str) -> None:
-    """Check the batch submission's staged files before importing a callable."""
+    """Check that the code and data sent with a job are those that were staged.
+
+    Parameters
+    ----------
+    directory : Path
+        The campaign directory on the worker.
+    expected : str
+        The checksum of ``staged-inputs.json``.
+
+    Raises
+    ------
+    RuntimeError
+        If a file has changed.
+    """
     path = directory / STAGED_INPUTS
     if file_digest(path) != expected:
         raise RuntimeError("staged input manifest digest mismatch")
@@ -189,17 +266,23 @@ def verify_staged_inputs(directory: Path, expected: str) -> None:
 
 
 def execution_digest(task_path: Path, input_digests: Mapping[str, str]) -> str:
-    """Hash a task file together with the digests of all input artifacts it reads."""
+    """Return a checksum of a task file and the inputs that it reads."""
     return combine_digests(file_digest(task_path), input_digests)
 
 
 def combine_digests(task_hash: str, input_digests: Mapping[str, str]) -> str:
-    """Bind a task's content hash to its named dependencies."""
+    """Combine the checksum of a task with those of its inputs."""
     return _digest([task_hash, dict(input_digests)])
 
 
 def resolve_callable_ref(ref: str) -> Any:
-    """Import and return the callable named by ``'module:qualname'``."""
+    """Import the function that a ``"module:name"`` reference stands for.
+
+    Raises
+    ------
+    ValueError
+        If ``ref`` doesn't have that form.
+    """
     module_name, sep, qualname = ref.partition(":")
     if not sep or not module_name or not qualname:
         raise ValueError(
@@ -212,7 +295,24 @@ def resolve_callable_ref(ref: str) -> Any:
 
 
 def validate_callable_ref(fn: Any, *, role: str = "callable") -> str:
-    """Return the verified ``'module:qualname'`` reference for a top-level callable."""
+    """Return a ``"module:name"`` reference to a function, after checking it.
+
+    Parameters
+    ----------
+    fn : callable
+        The function.
+    role : str, optional
+        What to call it in error messages.
+
+    Raises
+    ------
+    TypeError
+        If ``fn`` can't be called.
+    ValueError
+        If importing the reference doesn't give ``fn``. This is the case for
+        lambdas, functions defined inside others, and functions defined in a
+        notebook or script.
+    """
     if not callable(fn):
         raise TypeError(f"{role} must be callable; got {type(fn).__name__}")
     module_name = getattr(fn, "__module__", None)
@@ -237,7 +337,13 @@ def validate_callable_ref(fn: Any, *, role: str = "callable") -> str:
 
 
 def compute_spec(compute: Any) -> tuple[str | None, str | None]:
-    """Split a ``compute`` argument into ``(builtin_name, importable_ref)``."""
+    """Return a ``compute`` argument as a name or as a reference to a function.
+
+    Returns
+    -------
+    tuple of (str or None, str or None)
+        The name and the reference. One of them is None.
+    """
     _check_compute(compute)
     if compute is None:
         return FULL_COMPUTE, None
@@ -247,12 +353,12 @@ def compute_spec(compute: Any) -> tuple[str | None, str | None]:
 
 
 def compute_arg(name: str | None) -> Any:
-    """Convert a wire ``compute`` name back into the :func:`pyphi.analyze` value."""
+    """Convert the saved name of a computation to a ``compute`` argument."""
     return None if name == FULL_COMPUTE else name
 
 
 def is_successful_output(output: Any) -> bool:
-    """Whether ``output`` is a complete task output with zero errored entries."""
+    """Return whether an object is a task output without errors."""
     return (
         isinstance(output, CampaignTaskOutput)
         and bool(output.entries)
@@ -261,7 +367,7 @@ def is_successful_output(output: Any) -> bool:
 
 
 def is_error_output(output: Any) -> bool:
-    """Whether ``output`` is a structurally valid output recording at least one error."""
+    """Return whether an object is a task output with at least one error."""
     return (
         isinstance(output, CampaignTaskOutput)
         and bool(output.entries)
@@ -270,12 +376,28 @@ def is_error_output(output: Any) -> bool:
 
 
 def validate_output(output: Any, task_id: int, manifest: CampaignManifest) -> None:
-    """Validate an output against the campaign's manifest and execution digests.
+    """Check that a task output belongs to a campaign.
 
-    Outputs whose entries failed during pre-execution setup (e.g. a missing
-    substrate file on a worker node, before digests could be computed) are
-    allowed to carry ``task_digest=None`` so :func:`status` classifies them as
-    ``failed`` rather than aborting monitoring for the entire campaign.
+    Parameters
+    ----------
+    output : CampaignTaskOutput
+        The output.
+    task_id : int
+        The number of the task that it should come from.
+    manifest : CampaignManifest
+        The manifest of the campaign.
+
+    Raises
+    ------
+    RuntimeError
+        If the output comes from another task, version of PyPhi, input or
+        configuration.
+
+    Notes
+    -----
+    A task that failed before it could read its inputs has no checksums. It is
+    accepted, so that it counts as failed and doesn't stop the whole campaign
+    from being checked.
     """
     if not isinstance(output, CampaignTaskOutput) or output.task_id != task_id:
         raise RuntimeError(f"task ID mismatch for output of task {task_id}")

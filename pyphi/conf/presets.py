@@ -1,32 +1,28 @@
-"""Canonical IIT formalism presets.
+"""The settings of each version of IIT, to apply with ``pyphi.config.override``.
 
-Each preset is a read-only mapping consumable by :meth:`config.override`:
+- :data:`iit3`: IIT 3.0 (Oizumi et al. 2014).
+- :data:`iit4_2023`: IIT 4.0 (Albantakis et al. 2023).
+- :data:`iit4_2026`: IIT 4.0 with the intrinsic-information requirement (Mayner
+  et al. 2026). These are PyPhi's default settings.
 
-- :data:`iit3` — IIT 3.0 (Oizumi et al. 2014).
-- :data:`iit4_2023` — IIT 4.0 (Albantakis et al. 2023).
-- :data:`iit4_2026` — IIT 4.0 with the intrinsic-information requirement
-  (Mayner, Marshall, Tononi 2026).
+They are also available as ``pyphi.iit3`` and so on::
 
-Usage::
+    with pyphi.config.override(**pyphi.iit3):
+        analysis = pyphi.analyze(substrate, state)
 
-    from pyphi import config, iit3
+A preset sets every option of ``pyphi.config.formalism`` except
+``relation_computation``, which does not affect results. :data:`iit3` also sets
+``precision``. ``print(pyphi.iit3["iit"])`` shows the values.
 
-    with config.override(**iit3):
-        ...  # computations use the IIT 3.0 formalism
+A preset cannot be changed. To compute with one option of a version changed,
+write the option after the preset::
 
-A preset specifies its formalism sub-namespaces wholesale via
-:class:`~pyphi.conf.formalism.IITConfig` and
-:class:`~pyphi.conf.formalism.ActualCausationConfig` instances, so
-applying a preset resets every field in those sub-namespaces to its
-canonical value for that paper, except ``relation_computation``, which
-selects how relations are computed rather than their values, and which a
-preset leaves as it is. Fields outside the formalism layer (e.g.
-``precision``) appear as additional top-level keys when the paper's
-behavior depends on them.
+    pyphi.config.override(**pyphi.iit4_2023, shortcircuit_sia=False)
 
-The presets are read-only so that they always describe the published
-formalism; ``dict(pyphi.iit3)`` or ``{**pyphi.iit3, ...}`` gives a mutable
-copy to apply with :meth:`config.override`.
+An option that the preset already has as a key of its own is replaced in a
+copy::
+
+    pyphi.config.override(**{**pyphi.iit3, "precision": 8})
 """
 
 from __future__ import annotations
@@ -43,8 +39,10 @@ from pyphi.conf.formalism import IITConfig
 
 
 class _ReadOnlyMapping(Mapping[str, Any]):
-    """A mapping that cannot be changed in place but can be pickled and
-    copied (``types.MappingProxyType`` can be neither)."""
+    """A mapping that cannot be changed.
+
+    Unlike :class:`types.MappingProxyType`, it can be copied and pickled.
+    """
 
     __slots__ = ("_data",)
 
@@ -85,7 +83,7 @@ class _ReadOnlyMapping(Mapping[str, Any]):
 #      breaks ties among the partitions of minimal |Φ|: raw φ argmin
 #      with lex tie-break.
 #   4. Cross-subsystem complex selection — hard-coded via
-#      ``substrate._iit3_exclusion_cascade`` (no config knob).
+#      ``condensation.iit3_exclusion_cascade`` (no config knob).
 #      Multi-candidate cliques are exclusion-postulate failures;
 #      IIT 3.0 has no further postulate for escalation.
 #
@@ -146,6 +144,12 @@ iit3: Mapping[str, Any] = _ReadOnlyMapping(
         "precision": 6,
     }
 )
+"""The settings of IIT 3.0 (Oizumi et al. 2014).
+
+Its measure is the earth mover's distance, which needs the ``emd`` extra.
+``precision`` is set to 6, the default of PyPhi 1.x.
+
+:meta hide-value:"""
 
 # The measure fields are set explicitly, not left to the ``IITConfig`` dataclass
 # defaults: those defaults encode the *default* formalism (IIT 4.0 2026, whose
@@ -173,6 +177,11 @@ iit4_2023: Mapping[str, Any] = _ReadOnlyMapping(
         "actual_causation": ActualCausationConfig(),
     }
 )
+"""The settings of IIT 4.0 (Albantakis et al. 2023).
+
+φₛ = min(φ_c, φ_e), without the intrinsic-information requirement.
+
+:meta hide-value:"""
 
 iit4_2026: Mapping[str, Any] = _ReadOnlyMapping(
     {
@@ -195,6 +204,12 @@ iit4_2026: Mapping[str, Any] = _ReadOnlyMapping(
         "actual_causation": ActualCausationConfig(),
     }
 )
+"""The settings of IIT 4.0 with the intrinsic-information requirement.
+
+φₛ = min(φ_c, φ_e, ii(s)) (Mayner et al. 2026, Eq. 23). These are PyPhi's
+defaults.
+
+:meta hide-value:"""
 
 # Map a formalism version-name string (as stored in
 # ``config.formalism.iit.version``) to its preset dict, for callers that select
@@ -206,6 +221,10 @@ by_name: Mapping[str, Mapping[str, Any]] = _ReadOnlyMapping(
         "IIT_4_0_2026": iit4_2026,
     }
 )
+"""The presets by version, which is ``"IIT_3_0"``, ``"IIT_4_0_2023"`` or
+``"IIT_4_0_2026"``.
+
+:meta hide-value:"""
 
 # Options that choose how a quantity is computed, not its value. Applying a
 # preset keeps their current values, so a preset never undoes them.
@@ -228,25 +247,31 @@ _ALIASES: dict[str, str] = {
 
 
 def canonical(formalism: Any) -> str | None:
-    """Return the version name that ``formalism`` selects.
+    """Return the name of the version of IIT that a ``formalism`` argument selects.
 
     Parameters
     ----------
-    formalism : str, mapping, or None
-        A version name (``"IIT_3_0"``), the name a preset is exported under
-        (``"iit3"``), or a preset itself (``pyphi.iit3``), or an unmodified
-        copy of one. Names are matched without regard to case.
+    formalism : str, mapping or None
+        The name of a version (``"IIT_3_0"``) or of its preset (``"iit3"``), in
+        upper or lower case, or the preset itself (``pyphi.iit3``).
 
     Returns
     -------
     str or None
-        The version name, a key of ``by_name``. None if ``formalism`` is None.
+        The version, which is a key of :data:`by_name`, or ``None`` if
+        ``formalism`` is ``None``.
 
     Raises
     ------
     ValueError
-        If ``formalism`` selects no known version, or is a mapping that
-        differs from the preset of the version it names.
+        If there is no such version, or if ``formalism`` is a preset with
+        changes. Apply a changed preset with ``pyphi.config.override`` instead.
+
+    Examples
+    --------
+    >>> from pyphi.conf import presets
+    >>> presets.canonical("iit3")
+    'IIT_3_0'
     """
     if formalism is None:
         return None
@@ -269,24 +294,21 @@ def canonical(formalism: Any) -> str | None:
 
 
 def _keep_strategy(iit: Any, current: Any) -> Any:
-    """Return ``iit`` with the current strategy options if it is a preset's.
+    """Return the settings to apply for ``iit``, keeping ``relation_computation``.
 
     Parameters
     ----------
     iit : IITConfig
-        The IIT sub-namespace about to be applied.
+        The settings that are about to be applied.
     current : IITConfig
-        The IIT sub-namespace currently applied.
+        The settings that are in effect.
 
     Returns
     -------
     IITConfig
-        When ``iit`` is the ``"iit"`` entry of a preset (a copied or
-        unpickled preset counts), a copy carrying ``current``'s options that
-        choose how a quantity is computed rather than its value
-        (``relation_computation``); otherwise ``iit`` unchanged, so an
-        IITConfig built with ``dataclasses.replace`` or the constructor
-        applies as given, even when its values equal a preset's.
+        If ``iit`` belongs to a preset, or to a copy of one, it is returned with
+        the current value of ``relation_computation``. Any other ``IITConfig``
+        is returned unchanged, even if its values equal those of a preset.
     """
     if not getattr(iit, _PRESET_MARK, False):
         return iit
@@ -294,23 +316,22 @@ def _keep_strategy(iit: Any, current: Any) -> Any:
 
 
 def use(formalism: Any) -> AbstractContextManager[Any]:
-    """Return a context manager that applies the preset ``formalism`` selects.
+    """Return a context manager that applies the preset of a version of IIT.
 
     Parameters
     ----------
-    formalism : str, mapping, or None
-        Anything :func:`canonical` accepts.
+    formalism : str, mapping or None
+        The version, as for :func:`canonical`. ``None`` changes nothing.
 
     Returns
     -------
     contextlib.AbstractContextManager
-        ``config.override`` with the selected preset, or a context manager
-        that changes nothing when ``formalism`` is None.
+        The context manager.
 
     Raises
     ------
     ValueError
-        If :func:`canonical` rejects ``formalism``.
+        If ``formalism`` is not accepted by :func:`canonical`.
     """
     name = canonical(formalism)
     if name is None:

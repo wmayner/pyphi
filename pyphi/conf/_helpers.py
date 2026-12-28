@@ -1,13 +1,4 @@
-"""Small config helpers used throughout PyPhi.
-
-:func:`fallback` returns the first non-``None`` of its arguments — a tiny
-shorthand that shows up wherever a function accepts an optional override
-that should otherwise come from the global config.
-
-:func:`parallel_kwargs` builds the kwargs dict for a parallel-call site
-by overlaying user-provided kwargs onto a default option dict and
-respecting the global parallel + progress switches.
-"""
+"""Functions for arguments that take the place of an option."""
 
 from __future__ import annotations
 
@@ -22,10 +13,9 @@ import yaml
 
 
 def plain_builtins(value: Any) -> Any:
-    """Recursively convert to plain builtins for ``yaml.safe_dump``.
+    """Return ``value`` with its mappings as dicts and its sequences as lists.
 
-    Mappings (including ``FrozenMap``) become dicts; tuples and lists
-    become lists. Other values pass through unchanged.
+    ``yaml.safe_dump`` accepts the result. Other values are returned unchanged.
     """
     if isinstance(value, Mapping):
         return {key: plain_builtins(v) for key, v in value.items()}
@@ -35,26 +25,17 @@ def plain_builtins(value: Any) -> Any:
 
 
 def yaml_repr(self: Any) -> str:
-    """Render a frozen-dataclass config layer as nested YAML.
-
-    Used as ``__repr__`` on the five config-layer dataclasses
-    (``FormalismConfig``, ``IITConfig``, ``ActualCausationConfig``,
-    ``InfrastructureConfig``, ``NumericsConfig``) so a layer or
-    sub-namespace inspected in isolation renders the same way as
-    the top-level ``pyphi.config``.
-    """
+    """Return a group of options as YAML, which is how ``pyphi.config`` is printed."""
     return yaml.safe_dump(
         plain_builtins(asdict(self)), sort_keys=False, default_flow_style=False
     ).rstrip()
 
 
 def read_only[T: type](cls: T) -> T:
-    """Make assigning to an attribute of the frozen layer ``cls`` raise a
-    :class:`~pyphi.conf.ConfigurationError` that shows how to set the option
-    on ``pyphi.config``.
+    """Make an assignment to a frozen group of options explain how to set the option.
 
-    Applied over ``@dataclass(frozen=True)``, which constructs instances with
-    ``object.__setattr__`` and so is unaffected.
+    It then raises :class:`~pyphi.conf.ConfigurationError` in place of
+    ``dataclasses.FrozenInstanceError``. ``cls`` is the dataclass of the group.
     """
 
     def __setattr__(self: Any, name: str, value: Any) -> None:
@@ -68,7 +49,19 @@ def read_only[T: type](cls: T) -> T:
 
 
 def fallback(*args: Any) -> Any:
-    """Return the first argument that is not ``None``."""
+    """Return the first argument that is not ``None``, or ``None`` if every one is.
+
+    It is used for arguments whose default is an option, as in
+    ``fallback(precision, config.numerics.precision)``.
+
+    Examples
+    --------
+    >>> from pyphi.conf import fallback
+    >>> fallback(None, 6)
+    6
+    >>> fallback(3, 6)
+    3
+    """
     for arg in args:
         if arg is not None:
             return arg
@@ -98,12 +91,32 @@ _PARALLEL_KWARGS_SET = frozenset(PARALLEL_KWARGS)
 def parallel_kwargs(
     option_kwargs: Mapping[str, Any], **user_kwargs: Any
 ) -> dict[str, Any]:
-    """Build kwargs for a parallel function call.
+    """Return the arguments of :func:`~pyphi.parallel.map_reduce` for one level.
 
-    Applies the global parallel + progress switches as gates to the
-    option-level defaults (if either is off globally, the per-site default
-    is forced off), then overlays explicit user overrides — so a per-call
-    setting always wins over the global gate.
+    They come from the option for that level and from the arguments of the
+    current call.
+
+    Parameters
+    ----------
+    option_kwargs : mapping
+        The value of the option, such as
+        ``config.infrastructure.parallel_purview_evaluation``. Its ``parallel``
+        and ``progress`` are replaced by ``False`` if ``config.parallel`` or
+        ``config.progress_bars`` is off.
+    **user_kwargs
+        The arguments of the call, which take the place of those values.
+        ``parallel`` and ``progress`` are left out if they are ``None``, and
+        names that :func:`~pyphi.parallel.map_reduce` does not have are ignored.
+
+    Returns
+    -------
+    dict[str, object]
+        The arguments.
+
+    Raises
+    ------
+    TypeError
+        If ``parallel`` or ``progress`` is not a bool or ``None``.
     """
     from pyphi.conf import config
 
@@ -156,20 +169,20 @@ ON_UNREACHABLE_MODES = ("skip", "raise")
 
 
 def check_on_unreachable(value: Any, *, allow_none: bool = False) -> str | None:
-    """Validate an ``on_unreachable=`` policy across workflow entry points.
+    """Return an ``on_unreachable`` argument, or raise an error if it is not valid.
 
     Parameters
     ----------
     value : str or None
-        ``"skip"``, ``"raise"``, or (when ``allow_none`` is ``True``) ``None``.
+        ``"skip"`` or ``"raise"``, or ``None`` if ``allow_none`` is ``True``.
     allow_none : bool, optional
-        Whether ``None`` is accepted to mean the caller's context-dependent
-        default (e.g. :func:`pyphi.sweep`).
+        Whether ``None`` is accepted, for functions such as :func:`pyphi.sweep`
+        whose default depends on their other arguments.
 
     Raises
     ------
     ValueError
-        If ``value`` is not a recognized mode.
+        If ``value`` is anything else.
     """
     if value is None and allow_none:
         return None
@@ -192,23 +205,25 @@ def _check_flag(name: str, value: Any) -> bool | None:
 
 
 def check_parallel_flag(parallel: Any) -> bool | None:
-    """Return a ``parallel=`` argument as a bool, or None if it is None.
+    """Return a ``parallel`` argument as a bool, or ``None`` if it is ``None``.
 
     Raises
     ------
     TypeError
-        If ``parallel`` is not a bool (Python or NumPy) or None.
+        If ``parallel`` is anything but a bool, from Python or NumPy, or
+        ``None``.
     """
     return _check_flag("parallel", parallel)
 
 
 def check_progress_flag(progress: Any) -> bool | None:
-    """Return a ``progress=`` argument as a bool, or None if it is None.
+    """Return a ``progress`` argument as a bool, or ``None`` if it is ``None``.
 
     Raises
     ------
     TypeError
-        If ``progress`` is not a bool (Python or NumPy) or None.
+        If ``progress`` is anything but a bool, from Python or NumPy, or
+        ``None``.
     """
     return _check_flag("progress", progress)
 
@@ -218,30 +233,30 @@ def parallel_overrides(
     *,
     default_levels: tuple[str, ...] = ANALYSIS_PARALLEL_LEVELS,
 ) -> dict[str, Any]:
-    """Build ``config.override`` values that run one analysis in parallel.
+    """Return the options that a ``parallel`` argument of an analysis stands for.
 
     Parameters
     ----------
     parallel : bool, list or tuple of str, or None
-        ``None`` changes nothing. ``False`` closes the global gate, so every
-        level runs sequentially. ``True`` opens the gate and switches on
-        ``default_levels`` (:data:`ANALYSIS_PARALLEL_LEVELS` by default); a
-        list or tuple of names from :data:`PARALLEL_LEVELS` switches on those
-        levels instead. Either way every other level is switched off.
+        ``None`` changes nothing. ``False`` runs every level sequentially.
+        ``True`` runs the levels in ``default_levels`` in parallel, and a list
+        runs the levels that it names, which are keys of ``PARALLEL_LEVELS``.
+        The other levels then run sequentially.
     default_levels : tuple of str, optional
-        Levels enabled when ``parallel=True``.
+        The levels for ``parallel=True``. By default, the partitions of a
+        system, the purviews of a mechanism and the mechanisms of a system.
 
     Returns
     -------
-    dict
-        Option values for :meth:`pyphi.conf.config.override`.
+    dict[str, object]
+        Options for ``pyphi.config.override``.
 
     Raises
     ------
     TypeError
         If ``parallel`` is none of these, for example a string.
     ValueError
-        If a level name is not in :data:`PARALLEL_LEVELS`.
+        If a level is not in ``PARALLEL_LEVELS``.
     """
     from pyphi.conf import config
 
@@ -279,26 +294,27 @@ def reject_unknown_kwargs(
     kwargs: Mapping[str, Any],
     allowed: Iterable[str] = PARALLEL_KWARGS,
 ) -> None:
-    """Raise ``TypeError`` if ``kwargs`` holds a name outside ``allowed``.
+    """Raise ``TypeError`` if a keyword argument is not one that a function accepts.
 
-    For functions whose ``**kwargs`` reach code that would drop or ignore
-    unknown names: a misspelt or misplaced option then fails instead of being
-    ignored. The message names ``caller`` and suggests a close match, or,
-    when ``subset`` is allowed, ``subset=`` for an old name of that argument.
+    A function whose ``**kwargs`` go to code that ignores unknown names calls
+    this first, so that a misspelt argument raises an error. The message
+    suggests a similar name.
 
     Parameters
     ----------
     caller : str
-        The function name the message reports, such as ``"Substrate.sia"``.
-    kwargs : Mapping[str, Any]
-        The keyword arguments given.
-    allowed : Iterable[str], optional
-        The accepted names. Defaults to :data:`PARALLEL_KWARGS`.
+        The name of the function to show in the message, such as
+        ``"Substrate.sia"``.
+    kwargs : mapping
+        The keyword arguments that it was given.
+    allowed : iterable of str, optional
+        The names that it accepts. By default, the arguments of
+        :func:`~pyphi.parallel.map_reduce`.
 
     Raises
     ------
     TypeError
-        If a name in ``kwargs`` is not in ``allowed``.
+        If ``kwargs`` has a name that is not in ``allowed``.
     """
     if not kwargs:
         return

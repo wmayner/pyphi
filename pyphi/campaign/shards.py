@@ -1,21 +1,16 @@
-"""Shard planning for scoped cause-effect and system-level campaigns.
+"""Divide a cause-effect analysis into tasks of limited cost.
 
-The CES planner descends a three-rung ladder, splitting only where the per-job
-budget requires:
+:func:`plan_ces_shards` divides the search for distinctions, and divides each
+part further only if it exceeds the cost allowed for one task:
 
-1. Whole mechanisms packed by cost within each memory class.
-2. Purview ranges for any mechanism exceeding the budget, packed by memory class.
-3. Interleaved partition strides (shard ``i`` of ``k`` evaluates partitions
-   ``i, i + k, i + 2k, ...``) for any single ``(mechanism, direction, purview)``
-   pair exceeding the budget.
+1. Mechanisms, each with all its purviews. Several small ones share a task.
+2. The purviews of one mechanism.
+3. The partitions of one mechanism and purview. Task *i* of *k* takes partitions
+   *i*, *i* + *k*, *i* + 2*k* and so on.
 
-For system irreducibility analyses (SIA), planning is solver-aware: whenever
-the active configuration dispatches to the vectorized tabulated kernel
-(``n <= 8``), the exact Dinkelbach-DP solver (``n >= 9``), the
-``UPPER_BOUND`` local/factored solver, or a pin-less formalism (IIT 3.0), a
-single ``mode="whole"`` SIA task runs ``system.sia()`` directly rather than
-enumerating system partitions. Only explicit enumerated sweeps split into
-interleaved strides.
+:func:`plan_sia_shards` plans the search for φₛ. It is divided only when it
+evaluates the partitions of the system one by one. The faster methods, and IIT
+3.0, run as a single task.
 """
 
 from __future__ import annotations
@@ -74,10 +69,21 @@ def enumerate_partition_stride(
     i: int,
     k: int,
 ) -> tuple[list[Any], list[int]]:
-    """Materialize stride ``i`` of ``k`` of the mechanism-partition enumeration.
+    """Return every *k*-th partition of a mechanism and purview, starting from *i*.
 
-    Returns the partitions and their global enumeration indices. Only the
-    stride is materialized; the full enumeration is consumed lazily.
+    Parameters
+    ----------
+    mechanism, purview : tuple of int
+        The unit indices.
+    unit_labels : UnitLabels
+        The labels to give the partitions.
+    i, k : int
+        The position of the first partition, and the step.
+
+    Returns
+    -------
+    tuple of (list, list of int)
+        The partitions and their positions among all the partitions.
     """
     parts = list(
         islice(mechanism_partitions(mechanism, purview, unit_labels), i, None, k)
@@ -88,7 +94,22 @@ def enumerate_partition_stride(
 def enumerate_system_partition_stride(
     system: Any, scheme: str, i: int, k: int
 ) -> tuple[list[Any], list[int]]:
-    """Materialize stride ``i`` of ``k`` of the system-partition enumeration."""
+    """Return every *k*-th partition of a system, starting from *i*.
+
+    Parameters
+    ----------
+    system : System
+        The system to partition.
+    scheme : str
+        The name of the system partition scheme.
+    i, k : int
+        The position of the first partition, and the step.
+
+    Returns
+    -------
+    tuple of (list, list of int)
+        The partitions and their positions among all the partitions.
+    """
     filter_func = None
     if getattr(
         system_partition_types[scheme],
@@ -114,7 +135,18 @@ def enumerate_system_partition_stride(
 
 
 def cut_present_edges(partition: Any, cm: Any, direction: Direction) -> int:
-    """Count present-in-``cm`` connections severed by a mechanism partition."""
+    """Count the existing connections that a mechanism partition cuts.
+
+    Parameters
+    ----------
+    partition : JointPartition
+        The partition.
+    cm : numpy.ndarray
+        The connectivity matrix.
+    direction : Direction
+        ``EFFECT`` for connections from the mechanism to the purview, or
+        ``CAUSE`` for those from the purview to the mechanism.
+    """
     parts = list(partition)
     count = 0
     for a, part_a in enumerate(parts):
@@ -132,14 +164,28 @@ def cut_present_edges(partition: Any, cm: Any, direction: Direction) -> int:
 def bottleneck_order(
     partitions: list[Any], indices: list[int], cm: Any, direction: Direction
 ) -> tuple[list[Any], list[int]]:
-    """Reorder a partition slice so likely-reducible partitions come first.
+    """Sort partitions so that those that cut the fewest connections come first.
 
-    Sorts stably by ascending count of severed present connections. Paired
-    with index-bounded pruning in the runner, finding a zero-φ partition at
-    global index ``j*`` skips all remaining partitions with global index
-    greater than ``j*``. The merge restores the original stopping point
-    before resolving ties. Near zero, a different stopping point could
-    change the winner.
+    These are the most likely to have φ = 0. Once one is found, the partitions
+    that come after it in the original order don't have to be evaluated. The
+    order of evaluation doesn't change the result, because the search is cut off
+    at the same partition as in the original order before ties are resolved.
+
+    Parameters
+    ----------
+    partitions : list
+        The partitions.
+    indices : list of int
+        Their positions in the original order.
+    cm : numpy.ndarray
+        The connectivity matrix.
+    direction : Direction
+        The direction of the connections.
+
+    Returns
+    -------
+    tuple of (list, list of int)
+        The partitions and their positions, in the new order.
     """
     keyed = sorted(
         zip(partitions, indices, strict=True),
@@ -149,14 +195,14 @@ def bottleneck_order(
 
 
 def _memory_class(cells: int, floor: int) -> int:
-    """Rounded, floored memory request for a shard holding ``cells`` states."""
+    """Return the memory to request for a task with arrays of ``cells`` values."""
     return max(floor, round_memory_bytes(shard_memory_bytes(cells)))
 
 
 def _pack_mechanism_specs(
     items: list[MechanismsShardSpec], units_per_job: float
 ) -> list[MechanismsShardSpec]:
-    """Cost-balance whole-mechanism items within each memory class."""
+    """Combine small mechanism tasks that need the same memory, balancing their cost."""
     packed: list[MechanismsShardSpec] = []
     for memory in sorted({s.memory_bytes for s in items}):
         group = [s for s in items if s.memory_bytes == memory]
@@ -187,11 +233,29 @@ def plan_ces_shards(
     workloads: dict[tuple[int, ...], MechanismWorkload] | None = None,
     memory_floor_bytes: int = 0,
 ) -> list[CESShardSpec]:
-    """Plan the shards of a scoped cause-effect computation.
+    """Divide the search for a system's distinctions into tasks.
 
-    Descends mechanism → purview-range → partition-stride only where the
-    budget requires. Deterministic for fixed inputs; every spec carries its
-    estimated work units and its rounded memory request.
+    Parameters
+    ----------
+    system : System
+        The system to analyze.
+    scope : CESScope
+        The mechanisms and purviews to evaluate.
+    units_per_job : float
+        The most work units in one task. A single partition can't be divided, so
+        a smaller value than its cost gives a warning.
+    limit : int, optional
+        The most steps to spend counting the work.
+    workloads : dict, optional
+        The cost of each mechanism, if it has already been counted. Mechanisms
+        that are missing from it are left out.
+    memory_floor_bytes : int, optional
+        The least memory to request for a task.
+
+    Returns
+    -------
+    list of CESShardSpec
+        The tasks, with their estimated cost and memory.
     """
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
 
@@ -282,14 +346,14 @@ def plan_ces_shards(
 
 @dataclass(frozen=True)
 class _StateReserve:
-    """Additional work for competing specified states of one campaign cell."""
+    """The extra work that tied specified states can cause in one cell."""
 
     pairs: int = 1
     composition: int = 0
     capped: bool = False
 
     def extra_units(self, estimate: AnalysisEstimate) -> int:
-        """Charge one MIP per competing pair and at most one raw sweep."""
+        """Count one partition search for each extra pair and at most one full search."""
         return (self.pairs - 1) * (
             estimate.system_partition_units or 0
         ) + self.composition
@@ -298,11 +362,12 @@ class _StateReserve:
 def _state_reserve(
     system: Any, estimate: AnalysisEstimate, *, reuse: bool = False
 ) -> _StateReserve:
-    """Probe small cells for tied intrinsic specifications without computing φ.
+    """Look for tied intrinsic specifications in a small cell, without computing φ.
 
-    Keep planning bounded even for very large factored systems. A tie may
-    resolve at Integration. Reserve the full sweep only once and only if
-    the enclosing request hasn't already priced and retained it.
+    Cells with more than 4,096 states are not checked, so that planning stays
+    fast. A tie may be resolved by comparing φₛ alone. The unrestricted search
+    for distinctions that it may otherwise need is counted once, unless the
+    request already includes it.
     """
     from pyphi.formalism.iit4 import _has_no_cause_or_effect
     from pyphi.formalism.iit4 import _spec_candidates
@@ -354,14 +419,28 @@ def plan_sia_shards(
     *,
     force_strides: bool = False,
 ) -> list[SIAShardSpec]:
-    """Plan system irreducibility tasks for one system.
+    """Plan the tasks that search for φₛ of one system.
 
-    Solver-aware: when the active configuration uses the vectorized tabulated
-    kernel, the exact DP solver, ``UPPER_BOUND`` local/factored search, or a
-    pin-less formalism (IIT 3.0), or when an enumerated sweep fits inside one
-    job, returns a single ``mode="whole"`` task that executes
-    :meth:`System.sia` directly (preserving all fast solvers). Only
-    multi-shard enumerated sweeps emit interleaved ``mode="stride"`` tasks.
+    There is one task, which computes the system irreducibility analysis as
+    usual, unless the configuration evaluates the partitions one by one and that
+    costs more than ``units_per_job``.
+
+    Parameters
+    ----------
+    system : System
+        The system to analyze.
+    units_per_job : float
+        The most work units in one task.
+    memory_floor_bytes : int, optional
+        The least memory to request for a task.
+    force_strides : bool, optional
+        If True, evaluate the partitions one by one even if a faster method
+        applies. Default False.
+
+    Returns
+    -------
+    list of SIAShardSpec
+        The tasks, with their estimated cost and memory.
     """
     est = estimate_analysis(system.substrate, subset=system.unit_indices, compute="sia")
     specs = _base_sia_shards(
@@ -377,7 +456,7 @@ def _base_sia_shards(
     memory_floor_bytes: int,
     force_strides: bool = False,
 ) -> list[SIAShardSpec]:
-    """Group by partition scheme before reserving state-specific work."""
+    """Plan the search for φₛ before adding the work caused by tied states."""
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
     alphabet = system.substrate.factored_tpm.alphabet_sizes

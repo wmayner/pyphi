@@ -1,4 +1,4 @@
-"""Local execution backend (process pool, thread pool, or sequential)."""
+"""Run a campaign's tasks on this machine."""
 
 from __future__ import annotations
 
@@ -49,11 +49,28 @@ def _run_local_task(
 
 @dataclass(frozen=True)
 class LocalBackend:
-    """Execute campaign tasks locally using processes, threads, or sequentially.
+    """Run the tasks of a campaign on this machine.
 
-    Respects the active CPU budget (:func:`~pyphi.parallel._resources.cpu_budget`)
-    and pins single-threaded BLAS variables inside worker processes so parallel
-    tasks do not oversubscribe cores.
+    Parameters
+    ----------
+    workers : int, optional
+        The number of tasks to run at once, up to the number of CPUs that this
+        process may use. By default, as many as possible.
+    mode : {"process", "thread", "sequential"}, optional
+        Whether to run the tasks in separate processes (the default), in
+        threads, or one after another in this process.
+    progress : bool, optional
+        Whether to show a progress bar. Default True.
+
+    Raises
+    ------
+    ValueError
+        If ``workers`` is less than 1 or ``mode`` is unknown.
+
+    Notes
+    -----
+    In the ``"process"`` mode, numerical libraries use one thread in each
+    process, so that tasks don't compete for CPUs.
     """
 
     workers: int | None = None
@@ -74,7 +91,7 @@ class LocalBackend:
             )
 
     def stage(self, campaign: Campaign) -> list[Path]:  # noqa: ARG002
-        """No scheduler files are required for local execution."""
+        """Return an empty list, since local runs need no job files."""
         return []
 
     def run(
@@ -83,7 +100,20 @@ class LocalBackend:
         *,
         task_ids: Sequence[int] | None = None,
     ) -> CampaignStatus:
-        """Execute remaining (or explicit ``task_ids``) tasks and return fresh status."""
+        """Run the tasks of a campaign that are not done.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+        task_ids : sequence of int, optional
+            The tasks to run. By default, all that are failed or pending.
+
+        Returns
+        -------
+        CampaignStatus
+            The task numbers in each state afterwards.
+        """
         ids = resolve_task_ids(campaign, task_ids)
         if not ids:
             return campaign.status()

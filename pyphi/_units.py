@@ -1,5 +1,5 @@
 # pyright: strict
-"""Shared handling of units and explicit candidates at query boundaries."""
+"""Reading of the units, and groups of units, that users give as arguments."""
 
 from __future__ import annotations
 
@@ -22,28 +22,23 @@ type Seen = dict[int, tuple[Iterator[Any], tuple[Any, ...]]]
 
 
 def as_integer(name: str, value: Any, *, minimum: int | None = None) -> int:
-    """Coerce ``value`` to a Python ``int`` via ``__index__``, rejecting bools.
+    """Return ``value`` as a Python ``int``, or raise an error if it is not an integer.
 
     Parameters
     ----------
     name : str
-        Argument name for error messages.
-    value : Any
-        Integer-like value (Python ``int`` or NumPy integer).
-    minimum : int or None, optional
-        Inclusive lower bound to enforce when provided.
-
-    Returns
-    -------
-    int
-        Coerced Python integer.
+        The name of the argument, for error messages.
+    value : int or numpy.integer
+        The value.
+    minimum : int, optional
+        The smallest value allowed.
 
     Raises
     ------
     TypeError
-        If ``value`` is a bool or does not implement ``__index__``.
+        If ``value`` is not an integer. Booleans are not accepted.
     ValueError
-        If ``minimum`` is given and ``value < minimum``.
+        If ``value`` is less than ``minimum``.
     """
     if isinstance(value, (bool, np.bool_)):
         kind = type(cast(object, value)).__name__
@@ -62,7 +57,23 @@ def as_integer(name: str, value: Any, *, minimum: int | None = None) -> int:
 
 
 def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:
-    """Canonical indices of a required group of units, given by index or label."""
+    """Return the indices of a group of units, in ascending order.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate that has the units.
+    nodes : Iterable[int or str]
+        The units, as indices or labels.
+
+    Raises
+    ------
+    TypeError
+        If ``nodes`` is None, a single index or a string. One unit is written as
+        ``("A",)`` or ``(0,)``.
+    ValueError
+        If a unit is unknown or given twice.
+    """
     if nodes is None:
         raise TypeError(
             "expected a sequence of node indices or labels, such as (0, 1) "
@@ -85,13 +96,37 @@ def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:
 
 
 def unit_pair(coerce: _Coerce, left: Any, right: Any) -> tuple[_Indices, _Indices]:
-    """Read two unit sets, which may be the same iterator."""
+    """Return the indices of two groups of units, which may be the same iterator.
+
+    An iterator can be read only once, so if both arguments are the same object it is
+    read once and used for both.
+
+    Parameters
+    ----------
+    coerce : callable
+        Returns the indices of one group, as :func:`coerce_units` does.
+    left, right : Iterable[int or str]
+        A group of units, as indices or labels.
+    """
     first = coerce(left)
     return first, first if right is left else coerce(right)
 
 
 def read_once(value: Any, seen: Seen, *, nested: bool = False) -> Any:
-    """Share iterator contents within one request, even across argument roles."""
+    """Return the contents of an iterator as a tuple, and any other value as it is.
+
+    The contents are remembered in ``seen``, so an iterator that is given for several
+    arguments of one call has the same contents for each.
+
+    Parameters
+    ----------
+    value : Any
+        The value of the argument.
+    seen : dict
+        The iterators that this call has already read, with their contents.
+    nested : bool, optional
+        Whether the items may be iterators too, which are then read as well.
+    """
     if type(value) is tuple or not isinstance(value, Iterator):
         return cast(Any, value)
     iterator = cast(Iterator[Any], value)
@@ -111,7 +146,13 @@ def read_once(value: Any, seen: Seen, *, nested: bool = False) -> Any:
 
 @dataclass(frozen=True)
 class NonemptySubsets:
-    """A reusable lazy search over the nonempty subsets of canonical units."""
+    """All nonempty subsets of a set of units, generated as they are needed.
+
+    Attributes
+    ----------
+    units : tuple[int, ...]
+        The indices of the units.
+    """
 
     units: _Indices
 
@@ -122,14 +163,25 @@ class NonemptySubsets:
 
     @property
     def total(self) -> int:
-        """Number of candidates, which can exceed the limit on len()."""
+        """The number of subsets. It can be too large for ``len()``."""
         return 2 ** len(self.units) - 1
 
 
 def unit_groups(
     coerce: _Coerce, groups: Any, seen: Seen
 ) -> tuple[_Indices, ...] | NonemptySubsets | None:
-    """Read explicit AC candidates. A bare label or index denotes a singleton."""
+    """Return the mechanisms or purviews that a user gave for a search, as indices.
+
+    Parameters
+    ----------
+    coerce : callable
+        Returns the indices of one group, as :func:`coerce_units` does.
+    groups : Iterable, NonemptySubsets or None
+        The groups. An index or label that is not in a sequence counts as a group of
+        one unit. None and :class:`NonemptySubsets` are returned as they are.
+    seen : dict
+        The iterators that this call has already read (see :func:`read_once`).
+    """
     if groups is None or isinstance(groups, NonemptySubsets):
         return groups
     from pyphi.labels import _is_sequence  # pyright: ignore[reportPrivateUsage]

@@ -1,14 +1,26 @@
-"""Bounded exact maximization of the analytical relation sum over tied readings.
+"""Exact search for the tied causes and effects that give the largest Φ.
 
-At one unit-state atom, a subset contributes its minimum density. Split that
-minimum at each positive density threshold. If k readings reach a threshold,
-the increment since the preceding threshold contributes once to each of
-h(k) = 2**k − k − 1 subsets of size at least two. Self-relations are separate.
+If several causes or effects of a mechanism tie, each choice of one cause and
+one effect is called a *reading* of the mechanism. This module chooses a reading
+for each mechanism so that the sum of φ over the relations is as large as
+possible, without comparing every combination. The search has limits on its
+size and work, beyond which it does not give an answer.
 
-The convexity of h gives an upper bound for branch and bound and permits
-identical free rows to move together. Both reductions preserve a maximum.
-Recovering the canonical reading within tolerance requires a separate pass
-that can split those rows and reconsider even weakly dominated readings.
+Notes
+-----
+The density of a reading is φ_d divided by the number of unit states in its
+cause and effect purviews together. The sum of φ_r can be divided among unit
+states: each set of distinctions whose readings all contain a given unit state
+contributes the smallest density in the set. If k readings that contain it have
+at least a certain density, the difference from the next smaller density counts
+once for each of the 2ᵏ − k − 1 sets of two or more of them. Relations of a
+distinction with itself are added separately.
+
+That number is a convex function of k. This gives an upper bound for a branch
+and bound search, and means that mechanisms with identical readings can be given
+the same one without losing a maximum. Several choices can reach the maximum, at
+the precision of the comparison. A separate pass finds the first of them in a
+fixed order, and also considers different readings for such mechanisms.
 """
 
 import math
@@ -39,14 +51,33 @@ _FREE = -1
 
 @dataclass
 class SearchStats:
-    """Local effort and a finite ceiling on the native analytical relation sum."""
+    """How much a search did, and an upper limit on the sum that it maximized.
+
+    Attributes
+    ----------
+    nodes : int
+        How many partial choices were examined.
+    work : int
+        How many units of its work limit were used.
+    upper : float or None
+        A value that the sum of φ over the relations cannot exceed, or ``None`` if
+        none was found.
+    """
 
     nodes: int = 0
     work: int = 0
     upper: float | None = None
 
     def tighten(self, numerator: int, denominator: int) -> None:
-        """Retain a proven maximum even if canonical selection later stops."""
+        """Record a proved maximum as the upper limit.
+
+        Parameters
+        ----------
+        numerator : int
+            The maximum, as an exact fraction.
+        denominator : int
+            The denominator of the fraction.
+        """
         try:
             self.upper = numerator / denominator
         except OverflowError:
@@ -54,7 +85,19 @@ class SearchStats:
             return
 
     def gap(self, feasible: float) -> float | None:
-        """Round an upper bound on the difference of two native scores outward."""
+        """Return how far a sum can be from the maximum at most.
+
+        Parameters
+        ----------
+        feasible : float
+            The sum of φ over the relations for some choice of readings.
+
+        Returns
+        -------
+        float or None
+            An upper bound on the difference, rounded up. ``None`` if no upper limit
+            is known.
+        """
         if self.upper is None or not 0 <= feasible <= self.upper:
             return None
         if self.upper == feasible:
@@ -64,7 +107,7 @@ class SearchStats:
 
 
 class _Uncertified(Exception):
-    """The exact search cannot certify a reading within its limits."""
+    """Raised when the search cannot prove an answer within its limits."""
 
 
 def _integers(rows: Sequence[Sequence[_Reading]]) -> tuple[_Table, int]:
@@ -724,7 +767,24 @@ def _canonical(rows: Sequence[Sequence[_Reading]], stats: SearchStats) -> _Choic
 def select(
     rows: Sequence[Sequence[_Reading]], *, stats: SearchStats | None = None
 ) -> _Choice | None:
-    """Select canonical indices in sorted, merged rows, or decline certification."""
+    """Return the choice of readings that gives the largest sum over the relations.
+
+    Parameters
+    ----------
+    rows : Sequence[Sequence[tuple[frozenset, float, float]]]
+        For each mechanism, its readings in order. A reading is given as the unit
+        states in its cause and effect purviews, its density, and the φ of its
+        relation with itself.
+    stats : SearchStats, optional
+        An object in which to record how much the search did.
+
+    Returns
+    -------
+    tuple[int, ...] or None
+        The position of the chosen reading of each mechanism. If several choices
+        tie, this is the first in order. ``None`` if no choice could be proved to be
+        the best within the limits of the search.
+    """
     try:
         return _canonical(rows, stats if stats is not None else SearchStats())
     except (_Uncertified, OverflowError):

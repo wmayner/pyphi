@@ -1,7 +1,8 @@
 # models/distinction.py
-"""Distinction: the maximally irreducible cause and effect specified by a
-mechanism (Albantakis et al. 2023). The IIT 3.0 paper calls the same object
-a *concept*."""
+"""A distinction: the cause and effect that a mechanism specifies.
+
+IIT 3.0 calls the same object a *concept*.
+"""
 
 from __future__ import annotations
 
@@ -50,24 +51,34 @@ class Distinction(
     ToPandasMixin,
     Serializable,
 ):
-    """The maximally irreducible cause and effect specified by a mechanism.
+    """A distinction: a mechanism with its maximally irreducible cause and effect.
 
-    These can be compared with the built-in Python comparison operators (``<``,
-    ``>``, etc.). Comparison is by φ value (:meth:`order_by`).
+    Iterating over a cause-effect structure gives its distinctions, and
+    ``ces["A", "B"]`` is the one specified by the mechanism AB.
+    :meth:`System.distinction() <pyphi.system.System.distinction>` computes one
+    by itself.
 
-    A distinction is immutable: assigning to ``mechanism``, ``cause`` or
-    ``effect`` raises :class:`dataclasses.FrozenInstanceError`.
+    :attr:`phi` is φ_d, the smaller of the φ of the cause and the φ of the
+    effect. ``cause`` and ``effect`` hold the purviews, the states
+    specified for them and the minimum partitions; ``distinction[direction]``
+    selects one of them by :class:`~pyphi.direction.Direction`. Use
+    :meth:`explain` for what determined φ_d and :meth:`diff` to compare two
+    distinctions.
 
     Attributes
     ----------
-    mechanism : tuple[int]
-        The mechanism that the distinction consists of.
+    mechanism : tuple[int, ...]
+        The indices of the units in the mechanism.
     cause : MaximallyIrreducibleCause
-        The MIC representing the maximally-irreducible cause of this
-        distinction.
+        The cause purview, in its specified state, with the greatest φ.
     effect : MaximallyIrreducibleEffect
-        The MIE representing the maximally-irreducible effect of this
-        distinction.
+        The effect purview, in its specified state, with the greatest φ.
+
+    Notes
+    -----
+    A distinction is true in a boolean test when φ_d > 0. ``<``, ``>`` and
+    ``max()`` compare φ_d. Two distinctions are equal when their mechanisms,
+    purviews, states, φ_d and repertoires are equal. Distinctions are immutable.
     """
 
     # Declared here because the constructor writes them with ``set_fields``.
@@ -91,9 +102,12 @@ class Distinction(
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether any selection behind this distinction's cause or effect
-        (purview, mechanism partition, or specified state) is within
-        ``config.numerics.precision`` of a tie."""
+        """Whether a purview, state or partition was chosen from a tie.
+
+        True if, for the cause or the effect, some alternative scores the same as
+        the one chosen, at the precision of the analysis. The distinction could
+        then equally well have been another one.
+        """
         assert self.cause is not None
         assert self.effect is not None
         return self.cause.effectively_tied or self.effect.effectively_tied
@@ -168,9 +182,9 @@ class Distinction(
     @cached_property
     # ``OrderableByPhi`` declares ``phi`` as an attribute.
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
-        """float: The size of the distinction.
+        """φ_d, the integrated information of the distinction.
 
-        This is the minimum of the φ values of the distinction's MIC and MIE.
+        The smaller of the φ of its cause and the φ of its effect.
         """
         assert self.cause is not None
         assert self.effect is not None
@@ -178,9 +192,14 @@ class Distinction(
         return min(self.cause.phi, self.effect.phi)
 
     def explain(self) -> Explanation:
-        """A typed account of why this distinction's φ came out as it did:
-        which direction (cause or effect) binds, plus that direction's own
-        findings."""
+        """Explain which of the cause and the effect limits φ_d, and why.
+
+        Returns
+        -------
+        Explanation
+            The direction with the smaller φ, followed by the findings of
+            :meth:`explain` for that cause or effect.
+        """
         assert self.cause is not None
         assert self.effect is not None
         precision = self.cause.ria.precision
@@ -204,10 +223,26 @@ class Distinction(
         )
 
     def diff(self, other) -> ResultDiff:
-        """Structured delta from this distinction to ``other`` (``a.diff(b)``).
+        """Compare this distinction with another and return what changed.
 
-        A distinction carries no :class:`ConfigSnapshot`, so ``config_diff`` is
-        always empty.
+        Parameters
+        ----------
+        other : Distinction
+            The distinction to compare with, such as that of the same mechanism
+            under another setting.
+
+        Returns
+        -------
+        ResultDiff
+            The change in φ_d from this distinction to ``other``
+            (``delta_phi``), and whether the minimum partition of the cause or of
+            the effect changed (``mip_changed``). It lists no differences in
+            settings, because a distinction does not record its own.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` is not a distinction.
         """
         if not isinstance(other, Distinction):
             raise TypeError(
@@ -232,6 +267,23 @@ class Distinction(
         )
 
     def mice(self, direction):
+        """Return the cause or the effect.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+
+        Returns
+        -------
+        MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+            ``distinction.cause`` or ``distinction.effect``.
+
+        Raises
+        ------
+        ValueError
+            If ``direction`` is not a cause or effect direction.
+        """
         if direction is Direction.CAUSE:
             return self.cause
         if direction is Direction.EFFECT:
@@ -242,7 +294,7 @@ class Distinction(
     __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
 
     def __getitem__(self, direction: Direction) -> Any:
-        """Return the cause or effect MICE for ``direction``."""
+        """Return the cause or the effect, for ``distinction[direction]``."""
         if direction is Direction.CAUSE:
             return self.cause
         if direction is Direction.EFFECT:
@@ -251,28 +303,39 @@ class Distinction(
 
     @property
     def cause_purview(self):
-        """tuple[int]: The cause purview."""
+        """The cause purview, as unit indices."""
         return getattr(self.cause, "purview", None)
 
     @property
     def effect_purview(self):
-        """tuple[int]: The effect purview."""
+        """The effect purview, as unit indices."""
         return getattr(self.effect, "purview", None)
 
     @property
     def cause_purview_label(self):
-        """str: The cause purview node labels, cased by the specified cause
-        state (see :meth:`pyphi.labels.UnitLabels.label_string`)."""
+        """The labels of the cause purview, showing the state specified for each unit.
+
+        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
+        """
         return getattr(self.cause, "purview_label", None) or str(self.cause_purview)
 
     @property
     def effect_purview_label(self):
-        """str: The effect purview node labels, cased by the specified effect
-        state."""
+        """The labels of the effect purview, showing the state specified for each unit.
+
+        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
+        """
         return getattr(self.effect, "purview_label", None) or str(self.effect_purview)
 
     @cached_property
     def both_purview_unit_sets(self):
+        """The units of the cause and those of the effect, in their specified states.
+
+        A list of two sets of
+        :class:`~pyphi.models.state_specification.UnitState`.
+        """
         return [
             # ``mice`` returns ``None`` only for an invalid direction.
             set(self.mice(direction).purview_units)  # pyright: ignore[reportOptionalMemberAccess]
@@ -281,25 +344,27 @@ class Distinction(
 
     @cached_property
     def purview_union(self):
+        """The units, in their specified states, in the cause or the effect."""
         return set.union(*self.both_purview_unit_sets)
 
     @cached_property
     def purview_intersection(self):
+        """The units that the cause and the effect share, in the same specified state."""
         return set.intersection(*self.both_purview_unit_sets)
 
     @property
     def cause_repertoire(self):
-        """np.ndarray: The cause repertoire."""
+        """The unpartitioned cause probabilities, as in ``cause.repertoire``."""
         return getattr(self.cause, "repertoire", None)
 
     @property
     def effect_repertoire(self):
-        """np.ndarray: The effect repertoire."""
+        """The unpartitioned effect probabilities, as in ``effect.repertoire``."""
         return getattr(self.effect, "repertoire", None)
 
     @property
     def mechanism_state(self):
-        """tuple(int): The state of this mechanism."""
+        """The current state of each unit in the mechanism."""
         assert self.cause is not None
         assert self.effect is not None
         if self.cause.mechanism_state != self.effect.mechanism_state:
@@ -308,11 +373,31 @@ class Distinction(
 
     @cached_property
     def mechanism_label(self):
-        """tuple[str]: The labels of the mechanism nodes."""
+        """The labels of the mechanism, showing the current state of each unit.
+
+        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
+        """
         return self.unit_labels.label_string(self.mechanism, self.mechanism_state)
 
     def purview(self, direction):
-        """Return the purview in the given direction."""
+        """Return the cause purview or the effect purview.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The indices of the units in the purview.
+
+        Raises
+        ------
+        ValueError
+            If ``direction`` is not a cause or effect direction.
+        """
         assert self.cause is not None
         assert self.effect is not None
         if direction == Direction.CAUSE:
@@ -323,6 +408,7 @@ class Distinction(
 
     @property
     def unit_labels(self):
+        """The labels of the units, as a :class:`~pyphi.labels.UnitLabels`."""
         assert self.cause is not None
         assert self.effect is not None
         if self.cause.unit_labels != self.effect.unit_labels:
@@ -390,6 +476,22 @@ class Distinction(
         return bool(self.cause) and bool(self.effect)
 
     def is_congruent(self, system_state):
+        """Return whether the cause and effect agree with the system's specified state.
+
+        Parameters
+        ----------
+        system_state : SystemStateSpecification
+            The cause and effect states that the system specifies, such as
+            ``sia.system_state``.
+
+        Returns
+        -------
+        bool
+            True if the state specified for each unit of the cause purview is
+            that unit's state in the system's specified cause, and likewise for
+            the effect. Only congruent distinctions are part of the system's
+            cause-effect structure.
+        """
         return all(
             # ``mice`` returns ``None`` only for an invalid direction.
             self.mice(direction).is_congruent(system_state[direction])  # pyright: ignore[reportOptionalMemberAccess]
@@ -397,12 +499,20 @@ class Distinction(
         )
 
     def eq_repertoires(self, other):
-        """Return whether this distinction has the same repertoires as another.
+        """Return whether two distinctions have equal cause and effect repertoires.
 
-        .. warning::
-            This only checks if the cause and effect repertoires are equal as
-            arrays; mechanisms, purviews, or even the nodes that the mechanism
-            and purview indices refer to, might be different.
+        Only the probabilities are compared. The mechanisms and purviews may
+        differ.
+
+        Parameters
+        ----------
+        other : Distinction
+            The distinction to compare with.
+
+        Returns
+        -------
+        bool
+            True if both repertoires are equal.
         """
         return np.array_equal(
             self.cause_repertoire,  # pyright: ignore[reportArgumentType]
@@ -413,8 +523,21 @@ class Distinction(
         )
 
     def emd_eq(self, other):
-        """Return whether this distinction is equal to another in the context of
-        an EMD calculation.
+        """Return whether two distinctions are equal for the IIT 3.0 distance.
+
+        The earth mover's distance between two cause-effect structures moves φ
+        between the distinctions that they do not have in common.
+
+        Parameters
+        ----------
+        other : Distinction
+            The distinction to compare with.
+
+        Returns
+        -------
+        bool
+            True if the mechanism, φ and both repertoires are exactly equal,
+            without a numerical tolerance.
         """
         return (
             # Structural identity for EMD grouping: bitwise-equal φ alongside

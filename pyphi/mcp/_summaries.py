@@ -1,5 +1,5 @@
 # pyright: strict
-"""JSON-safe summaries for substrates, analyses, explanations, and diffs."""
+"""Summaries of substrates and results, in a form that can be sent as JSON."""
 
 from __future__ import annotations
 
@@ -33,18 +33,18 @@ SATURATING_KEYS = ("sum_phi_relations", "big_phi")
 
 
 def num_substrate_states(substrate: Any) -> int:
-    """Exact state-space cardinality of ``substrate`` without int64 overflow."""
+    """Return the exact number of states of a substrate, however large."""
     return math.prod(int(k) for k in substrate.factored_tpm.alphabet_sizes)
 
 
 def tpm_rows(substrate: Any) -> dict[str, Any]:
-    """The substrate's TPM in state-by-unit form, as JSON-ready rows.
+    """Return the TPM of a substrate as a row for each current state.
 
-    One row per current state, in little-endian order (the first unit varies
-    fastest). For binary units each row carries ``p_on``, the probability
-    that each unit is on at the next step; otherwise ``p_next``, each unit's
-    distribution over its own alphabet. Substrates with more than
-    ``TPM_MAX_STATES`` states get a note instead of the rows.
+    The rows are in little-endian order: the state of the first unit changes fastest. If
+    all units are binary, a row has ``p_on``, the probability that each unit is ON at the
+    next step. Otherwise it has ``p_next``, the probability of each state of each unit.
+    If there are more than ``TPM_MAX_STATES`` states, there is a note instead of the
+    rows.
     """
     factored = substrate.factored_tpm
     sizes = tuple(int(k) for k in factored.alphabet_sizes)
@@ -110,7 +110,7 @@ def tpm_rows(substrate: Any) -> dict[str, Any]:
 
 
 def substrate_summary(substrate: Any) -> dict[str, Any]:
-    """Compact JSON-safe summary of a substrate (safe for >63-unit substrates)."""
+    """Return the units, number of states, connectivity matrix and TPM of a substrate."""
     return {
         "num_units": substrate.size,
         "unit_labels": list(map(str, substrate.unit_labels)),
@@ -121,11 +121,13 @@ def substrate_summary(substrate: Any) -> dict[str, Any]:
 
 
 def requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None:
-    """The intrinsic information ii(s) of a system irreducibility analysis
-    and, when the intrinsic-information requirement set φₛ, the term and
-    direction that did. ``None`` when the result's formalism does not apply
-    the requirement (IIT 3.0, IIT 4.0 as published in 2023) and for bare
-    distinctions, so the summary omits ii(s) where the analysis card does."""
+    """Return ii(s) of a system analysis, and which term of it limits φₛ, if one does.
+
+    ii(s) is the intrinsic information of the specified state. The second value is
+    ``None`` if φₛ is not limited by it. Instead of the two values, ``None`` is returned
+    if the version of IIT does not have this requirement (IIT 3.0, and IIT 4.0 as
+    published in 2023), and for distinctions without a system analysis.
+    """
     ii = getattr(sia, "intrinsic_information", None)
     applies_requirement = getattr(sia, "_applies_requirement", None)
     if ii is None or applies_requirement is None or not applies_requirement():
@@ -143,7 +145,7 @@ def requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None:
 
 
 def json_scalar(value: Any) -> float | int | str | None:
-    """Convert a scalar numeric value into JSON-safe form (handling inf/nan)."""
+    """Return a number in a form that JSON has, with infinities and NaN as text."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -160,7 +162,7 @@ def json_scalar(value: Any) -> float | int | str | None:
 
 
 def json_value(value: Any) -> Any:
-    """Recursively coerce a PyPhi domain value into strictly JSON-safe data."""
+    """Return a value in a form that JSON has, converting everything that it contains."""
     if value is None or isinstance(value, (bool, str)):
         return value
     if isinstance(value, (int, float, np.integer, np.floating)):
@@ -189,13 +191,12 @@ def json_value(value: Any) -> Any:
 
 
 def report_saturation(summary: dict[str, Any], relations: Any) -> None:
-    """Report a Σφ_r beyond float range by its base-2 logarithm.
+    """Add the logarithm of Σφ_r to a summary if Σφ_r is too large for a float.
 
-    Σφ_r grows doubly exponentially with the number of units. Past the
-    largest 64-bit float, ``relations.sum_phi()`` returns ``inf``, and Φ with
-    it. An infinite float says nothing about the size of the sum and is not
-    valid JSON, so each saturated key is set to the string ``"inf"`` and
-    ``log2_sum_phi_relations`` carries log₂ Σφ_r, which stays finite.
+    Σφ_r grows doubly exponentially with the number of units. Beyond the largest 64-bit
+    float, ``relations.sum_phi()`` returns infinity, and so does Φ. JSON has no infinity,
+    and it would not say how large the sum is. The entry is therefore set to ``"inf"``,
+    and ``log2_sum_phi_relations`` is added with log₂ Σφ_r, which is finite.
     """
     saturated = [
         key
@@ -222,7 +223,11 @@ def distinctions_summary(
     *,
     congruent: bool = True,
 ) -> dict[str, Any]:
-    """Summarize a bare distinctions result, flagging unresolved congruence."""
+    """Return the number of distinctions and their Σφ, and whether they are congruent.
+
+    If they have not been compared with the state that the system specifies, the number
+    and the sum are only upper bounds, and a note says why.
+    """
     from pyphi.models.distinctions import UnresolvedDistinctions
 
     count = len(distinctions)
@@ -271,7 +276,7 @@ def distinctions_summary(
 
 
 def diff_summary(delta: ResultDiff) -> dict[str, Any]:
-    """Compact summary dict stored on a ``ResultDiff`` registry entry."""
+    """Summarize the comparison of two results."""
     out: dict[str, Any] = {
         "type": "ResultDiff",
         "subject": delta.subject,
@@ -291,7 +296,7 @@ def result_summary(
     *,
     congruent: bool = True,
 ) -> dict[str, Any]:
-    """Build a compact, JSON-safe summary of an analysis result."""
+    """Return the main quantities of a result, by name."""
     if isinstance(result, ResultDiff):
         return diff_summary(result)
 
@@ -365,7 +370,7 @@ def result_summary(
 
 
 def explain_payload(obj: Any, path: str) -> dict[str, Any]:
-    """Call ``obj.explain()`` and return a structured JSON-safe payload."""
+    """Return the reply of the ``explain`` tool for a result or a part of it."""
     explain_fn = getattr(obj, "explain", None)
     if not callable(explain_fn):
         where = f"{path!r}" if path else "the result"
@@ -403,7 +408,7 @@ def diff_payload(
     reused: bool,
     path: str,
 ) -> dict[str, Any]:
-    """Serialize a :class:`ResultDiff` into a JSON-safe MCP tool reply."""
+    """Return the reply of the ``diff_results`` tool for a comparison."""
     changes: list[dict[str, Any]] = []
     for change in delta.changes:
         item: dict[str, Any] = {
@@ -438,7 +443,7 @@ def diff_payload(
 
 
 def one_line(summary: dict[str, Any] | None) -> str:
-    """Render a stored result summary on one line for ``list_results``."""
+    """Return the summary of a stored result as one line, for ``list_results``."""
     if not summary:
         return ""
     if summary.get("type") == "ResultDiff":

@@ -1,27 +1,29 @@
 # pyright: strict
-"""Bounded-memory streaming selection accumulators for PyPhi searches.
+"""Selection of the best candidates of a search, as they are evaluated.
 
-Provides incremental :class:`~pyphi.parallel.fold.Fold` reducers for
-partition, specified-state, purview, actual-causation, and campaign-stride
-searches, preserving exact selection, tie sets in enumeration order,
-selection margins, runner-up records, and short-circuit completeness
-semantics without retaining dominated candidates.
+A search evaluates partitions, purviews or specified states, and keeps the best
+candidate with those that tie. The classes here do this one candidate at a time,
+so that the others do not have to stay in memory. Each is a
+:class:`~pyphi.parallel.fold.Fold`, for use with :func:`pyphi.parallel.map_fold`,
+and its result is a :class:`SelectionResult`. The ties are the same, and in the
+same order, as when :mod:`pyphi.resolve_ties` is given all candidates at once.
 
-Two mathematical regimes are handled uniformly:
+Candidates are compared in one of two ways:
 
-- **Exact comparisons** (IIT 4.0 partition evaluation with optional
-  :class:`~pyphi.formalism.iit4._partition_scores.Replay` refinement): each
-  strategy component defines a transitive total preorder, so lexicographic
-  minimization, top-2 normalized-φ margins, and exact runner-up tracking
-  all reduce incrementally in ``O(|ties|)`` memory (``O(1)`` whenever the
-  strategy ends with ``"PARTITION_LEX"``).
-- **Tolerant comparisons** (IIT 3.0 partitions and SIAs, specified states,
-  purviews, and actual causation, under :func:`pyphi.numerics.eq`): by
-  monotonicity of ``math.isclose`` on ordered triples, any candidate outside
-  tolerance of the running extremum can never tie the final extremum and is
-  discarded immediately; only the narrow tolerance band around the running
-  extremum (and lightweight runner-up records up to the first clearly
-  eligible score) survives to finalization.
+- Exactly, for partitions under IIT 4.0 (:class:`ExactSelectionFold`). Where
+  values of φ are too close for floating-point numbers, they are computed again
+  from the transition probabilities as fractions
+  (:mod:`pyphi.formalism.iit4._partition_scores`).
+- At ``config.numerics.precision``, for everything else
+  (:class:`TolerantSelectionFold` and :class:`AcSiaSelectionFold`).
+
+Notes
+-----
+At a finite precision, A can tie with B and B with C although A does not tie with
+C. The tolerant classes therefore keep every candidate that ties with the best one
+so far, and determine the ties when all have been evaluated. A candidate that does
+not tie with the best one so far can be dropped at once: the final best is at
+least as good, so the candidate cannot tie with it either.
 """
 
 from __future__ import annotations
@@ -80,7 +82,7 @@ def _is_builtin_strategy(strategy: Sequence[str]) -> bool:
 
 
 def _upper_eq_bound(value: float, eps: float) -> float:
-    """Largest float ``x >= value`` that can satisfy ``numerics.eq(x, value)``."""
+    """Return the largest float that can equal ``value`` at the tolerance ``eps``."""
     if not math.isfinite(value) or eps >= 0.5:
         return math.inf
     if value >= 0.0:
@@ -89,7 +91,7 @@ def _upper_eq_bound(value: float, eps: float) -> float:
 
 
 def _above_tie_band(score: float, best_min: float, eps: float, precision: int) -> bool:
-    """Whether ``score`` stays strictly above any winner in ``best_min``'s band."""
+    """Return whether a score exceeds every score that ties with ``best_min``."""
     top = _upper_eq_bound(best_min, eps)
     if not math.isfinite(top):
         return False
@@ -106,7 +108,22 @@ def _abs_phi_score(candidate: Any) -> float:
 
 @dataclass(frozen=True, slots=True)
 class ReplaySpec:
-    """Picklable recipe for lazily constructing an IIT 4.0 :class:`Replay`."""
+    """What is needed to compute φ exactly for the partitions of one search.
+
+    It is sent to parallel workers in place of the ``Replay`` object that
+    :meth:`build` makes from it.
+
+    Attributes
+    ----------
+    system : System
+        The system.
+    states : dict[Direction, tuple[int, ...]]
+        The specified state in each direction that is evaluated.
+    pair : tuple or None
+        The mechanism and the purview. None for the partitions of a system.
+    selectivity : float or None
+        The selectivity that multiplies the logarithm in φ. None for a system.
+    """
 
     system: Any
     states: dict[Any, tuple[int, ...]]
@@ -114,6 +131,7 @@ class ReplaySpec:
     selectivity: float | None = None
 
     def build(self) -> scores.Replay:
+        """Return the :class:`~pyphi.formalism.iit4._partition_scores.Replay` object."""
         from pyphi.formalism.iit4 import _partition_scores as scores
 
         return scores.Replay(
@@ -126,7 +144,29 @@ class ReplaySpec:
 
 @dataclass(frozen=True, slots=True)
 class SelectionResult[T]:
-    """Final output of a bounded-memory streaming selection."""
+    """The outcome of a search.
+
+    Attributes
+    ----------
+    ties : tuple
+        The best candidates. The first is the one to report. If there were no
+        candidates, this has the default, if one was given.
+    complete : bool
+        Whether every candidate was evaluated. False if the search stopped early.
+    evaluated : int
+        The number of candidates that were evaluated.
+    margin : float or None
+        How much worse the best other candidate is than the first of ``ties``, in φ
+        or in normalized φ. It is 0 if the other is as good or better. None if this
+        was not computed, or could not be because the search stopped early or there
+        was no other candidate.
+    runner_up : RunnerUp or None
+        The best partition that does not tie with the first of ``ties``. None if
+        there is none, or for the same reasons as for ``margin``.
+    phi_ties : tuple
+        For the partitions of a system under IIT 3.0, those whose Φ is closest to 0,
+        before the configured tie rule selects among them.
+    """
 
     ties: tuple[T, ...]
     complete: bool
@@ -138,7 +178,7 @@ class SelectionResult[T]:
 
 @dataclass(frozen=True, slots=True)
 class _RunnerRecord:
-    """Lightweight runner-up candidate stripped of heavy payloads (CES/repertoires)."""
+    """The values of a partition that may come second, without its whole analysis."""
 
     score: float
     phi: Any
@@ -171,7 +211,11 @@ class _MarginSummary:
 
 
 class _NormalizedMarginTracker:
-    """Track the exact ``normalized_phi`` partition margin in O(1) memory."""
+    """Finds the difference in normalized φ between the best partition and the next.
+
+    It keeps only the two lowest values so far. With ``use_exact``, values that are too
+    close for floating-point numbers are compared as fractions.
+    """
 
     __slots__ = (
         "_first",
@@ -379,7 +423,7 @@ class _MaxPhiSummary:
 
 
 class _MaxPhiMarginTracker:
-    """Track top-2 ``phi`` values in O(1) memory for ``purview_margin``."""
+    """Finds the difference in φ between the best purview and the next."""
 
     __slots__ = ("_max1", "_max2")
 
@@ -431,7 +475,7 @@ class _ExactRunnerSlot:
 
 
 class _ExactRunnerUpTracker:
-    """O(1) runner-up tracker for aligned IIT 4.0 SIA strategies under ``Replay``."""
+    """Finds the partition that comes second under IIT 4.0, with exact comparisons."""
 
     __slots__ = ("_min1", "_min2", "_name")
 
@@ -562,7 +606,11 @@ class _TolerantRunnerSummary:
 
 
 class _TolerantRunnerUpTracker:
-    """Bounded runner-up tracker under ``numerics.eq`` (IIT 3.0 / non-GID SIA)."""
+    """Finds the partition that comes second, comparing at the numerical precision.
+
+    It is used for IIT 3.0, and for IIT 4.0 with measures that have no exact
+    comparison.
+    """
 
     __slots__ = ("_best_min", "_eps", "_pool", "_precision", "_v_clear")
 
@@ -669,7 +717,10 @@ class _ExactSelectionSummary[T]:
 
 
 class _ExactSelectionAccumulator[T]:
-    """Streaming lexicographic minimizer with optional exact ``Replay``."""
+    """The best candidates so far, by exact comparison.
+
+    See :class:`ExactSelectionFold`.
+    """
 
     __slots__ = (
         "_best_centers",
@@ -980,7 +1031,28 @@ class _ExactSelectionAccumulator[T]:
 
 
 class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T]]):
-    """Bounded-memory streaming exact partition/SIA selector for IIT 4.0."""
+    """Selects the minimum partition of a mechanism or a system, comparing exactly.
+
+    It is used under IIT 4.0.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        The tie-resolution setting. Each name after the first decides among the
+        candidates that tie on the ones before it.
+    replay : Replay, optional
+        Computes φ exactly where values are close. If neither this nor
+        ``replay_spec`` is given, floating-point values are compared as they are.
+    replay_spec : ReplaySpec, optional
+        What to make ``replay`` from when it is first needed. Parallel workers need
+        this one.
+    default : optional
+        The result if there are no candidates.
+    track_margin : bool, optional
+        Whether to report the margin in normalized φ.
+    track_runner_up : bool, optional
+        Whether to report the best partition that does not tie with the minimum.
+    """
 
     def __init__(
         self,
@@ -1002,6 +1074,7 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
         self.combine_in_worker = bool(effective) and _is_builtin_strategy(self._strategy)
 
     def create(self) -> _ExactSelectionAccumulator[T]:
+        """Return a new accumulator without any candidates."""
         return _ExactSelectionAccumulator(
             self._strategy,
             replay=self._replay,
@@ -1012,6 +1085,11 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
         )
 
     def worker_fold(self) -> ExactSelectionFold[T] | None:
+        """Return the fold for parallel workers.
+
+        It is None if ``strategy`` has a name that a user registered, or only ``"NONE"``.
+        The workers then send back every candidate.
+        """
         if not self.combine_in_worker:
             return None
         return ExactSelectionFold(
@@ -1039,7 +1117,10 @@ class _TolerantSelectionSummary[T]:
 
 
 class _TolerantSelectionAccumulator[T]:
-    """Streaming tolerant extremum selector under :func:`pyphi.numerics.eq`."""
+    """The best candidates so far, compared at the numerical precision.
+
+    See :class:`TolerantSelectionFold`.
+    """
 
     __slots__ = (
         "_band",
@@ -1307,7 +1388,31 @@ class _TolerantSelectionAccumulator[T]:
 class TolerantSelectionFold[T](
     Fold[T, _TolerantSelectionSummary[T], SelectionResult[T]]
 ):
-    """Bounded-memory streaming tolerant selector under :func:`pyphi.numerics.eq`."""
+    """Selects the best candidates, comparing at ``config.numerics.precision``.
+
+    It is used for specified states and purviews, and for partitions under IIT 3.0.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        The tie-resolution setting. Each name after the first decides among the
+        candidates that tie on the ones before it.
+    maximize : bool
+        Whether the largest value is the best (True) or the smallest.
+    default : optional
+        The result if there are no candidates.
+    margin_kind : {"normalized_phi", "phi"} or None, optional
+        The quantity in which to report the margin. None reports no margin.
+    iit3_abs_phi : bool, optional
+        Whether to select the partitions whose Φ is closest to 0 before
+        ``strategy`` is applied, as IIT 3.0 requires for systems.
+    positive_beats_zero : bool, optional
+        Whether a candidate with φ > 0 always wins over one with φ = 0, even if
+        they are equal at the numerical precision.
+    sort_by_index : bool, optional
+        Whether to put the candidates in the order of the input before ties are
+        resolved. It is needed if they can arrive in another order.
+    """
 
     def __init__(
         self,
@@ -1333,6 +1438,7 @@ class TolerantSelectionFold[T](
         )
 
     def create(self) -> _TolerantSelectionAccumulator[T]:
+        """Return a new accumulator without any candidates."""
         return _TolerantSelectionAccumulator[T](
             self._strategy,
             maximize=self._maximize,
@@ -1344,6 +1450,12 @@ class TolerantSelectionFold[T](
         )
 
     def worker_fold(self) -> TolerantSelectionFold[T] | None:
+        """Return the fold for parallel workers.
+
+        It is None if ``strategy`` has a name that a user registered, or only ``"NONE"``.
+        The workers then send back every candidate. With ``iit3_abs_phi`` it is never
+        None, because the workers compare only Φ.
+        """
         if not self.combine_in_worker:
             return None
         return TolerantSelectionFold[T](
@@ -1363,7 +1475,7 @@ class TolerantSelectionFold[T](
 
 
 class _AcMinAlphaAccumulator[T]:
-    """Streaming minimum-α accumulator for actual causation system partitions."""
+    """The partitions with the smallest 𝒜 so far (see :class:`AcSiaSelectionFold`)."""
 
     __slots__ = ("_best", "_contenders", "_precision")
 
@@ -1421,11 +1533,16 @@ class _AcMinAlphaAccumulator[T]:
 class AcSiaSelectionFold[T](
     Fold[T, tuple[T, ...], resolve_ties.CascadeOutcome[T] | None]
 ):
-    """Bounded-memory minimum-𝒜 fold for actual-causation system partitions."""
+    """Selects the partition of a transition with the smallest 𝒜.
+
+    Values are compared at ``config.numerics.precision``. The result is a
+    :class:`~pyphi.resolve_ties.CascadeOutcome`, or None if there are no partitions.
+    """
 
     combine_in_worker: bool = True
 
     def create(self) -> _AcMinAlphaAccumulator[T]:
+        """Return a new accumulator without any candidates."""
         return _AcMinAlphaAccumulator()
 
 
@@ -1442,7 +1559,22 @@ def mechanism_partition_fold(
     replay_spec: ReplaySpec | None = None,
     default: Any = None,
 ) -> ExactSelectionFold[Any] | TolerantSelectionFold[Any]:
-    """Build the bounded selection fold for mechanism partition evaluation."""
+    """Return the fold that selects the minimum partition of a mechanism.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        ``config.formalism.iit.mip_tie_resolution``.
+    exact_partition : bool
+        Whether to compare exactly, as under IIT 4.0.
+    replay, replay_spec, default : optional
+        As for :class:`ExactSelectionFold`.
+
+    Returns
+    -------
+    ExactSelectionFold or TolerantSelectionFold
+        The fold. It reports the margin in normalized φ.
+    """
     if exact_partition:
         return ExactSelectionFold(
             strategy,
@@ -1467,7 +1599,20 @@ def iit4_system_partition_fold(
     replay_spec: ReplaySpec | None = None,
     default: Any = None,
 ) -> ExactSelectionFold[Any]:
-    """Build the bounded selection fold for IIT 4.0 system partition fallback."""
+    """Return the fold that selects the minimum partition of a system under IIT 4.0.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        ``config.formalism.iit.sia_tie_resolution``.
+    replay, replay_spec, default : optional
+        As for :class:`ExactSelectionFold`.
+
+    Returns
+    -------
+    ExactSelectionFold
+        The fold. It reports the margin in normalized φ and the runner-up.
+    """
     return ExactSelectionFold(
         strategy,
         replay=replay,
@@ -1483,7 +1628,21 @@ def iit3_system_partition_fold(
     strategy: str | Sequence[str],
     default: Any = None,
 ) -> TolerantSelectionFold[Any]:
-    """Build the bounded selection fold for IIT 3.0 system partition evaluation."""
+    """Return the fold that selects the minimum partition of a system under IIT 3.0.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        ``config.formalism.iit.sia_tie_resolution``.
+    default : optional
+        The result if there are no partitions.
+
+    Returns
+    -------
+    TolerantSelectionFold
+        The fold. It selects the partitions whose Φ is closest to 0, applies
+        ``strategy`` to those, and reports the runner-up.
+    """
     return TolerantSelectionFold(
         strategy,
         maximize=False,
@@ -1498,7 +1657,20 @@ def state_selection_fold(
     strategy: str | Sequence[str],
     positive_beats_zero: bool = True,
 ) -> TolerantSelectionFold[Any]:
-    """Build the bounded selection fold for specified-state maximization."""
+    """Return the fold that selects a mechanism's specified state when several tie.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        ``config.formalism.iit.state_tie_resolution``.
+    positive_beats_zero : bool, optional
+        As for :class:`TolerantSelectionFold`.
+
+    Returns
+    -------
+    TolerantSelectionFold
+        The fold.
+    """
     return TolerantSelectionFold(
         strategy,
         maximize=True,
@@ -1515,7 +1687,22 @@ def purview_selection_fold(
     positive_beats_zero: bool = True,
     sort_by_index: bool = True,
 ) -> TolerantSelectionFold[Any]:
-    """Build the bounded selection fold for purview maximization and margin."""
+    """Return the fold that selects the purview of a mechanism's cause or effect.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        ``config.formalism.iit.purview_tie_resolution``.
+    default : optional
+        The result if there are no purviews.
+    positive_beats_zero, sort_by_index : bool, optional
+        As for :class:`TolerantSelectionFold`.
+
+    Returns
+    -------
+    TolerantSelectionFold
+        The fold. It reports the margin in φ.
+    """
     return TolerantSelectionFold(
         strategy,
         maximize=True,
@@ -1532,12 +1719,11 @@ def purview_selection_fold(
 
 
 class _StrideSummaryAccumulator[T]:
-    """Build a :class:`~pyphi.campaign.models.StrideSummary` in bounded memory.
+    """What has been found so far in one task's share of a partition search.
 
-    Streams evaluated partitions of one ascending campaign stride without
-    retaining dominated candidates, preserving exact winner/ties, prefix
-    contenders, IIT 4.0 guard-band contenders, top-2 normalized scores,
-    stop index, and bounded SIA runner-up candidates.
+    See :class:`StrideSummaryFold`. It keeps the best partitions, those that could
+    still tie with them or stop the search when the shares of all tasks are combined,
+    and the lowest values of normalized φ.
     """
 
     __slots__ = (
@@ -1838,7 +2024,35 @@ class _StrideSummaryAccumulator[T]:
 
 
 class StrideSummaryFold[T](Fold[T, Any, tuple[SelectionResult[T], Any]]):
-    """Streaming fold producing ``(SelectionResult, StrideSummary)`` directly."""
+    """Selects the best partitions in one share of a search that a campaign divides.
+
+    The result is a pair: the :class:`SelectionResult` of the share, and a
+    :class:`~pyphi.campaign.models.StrideSummary`, from which the campaign finds the
+    minimum over all partitions.
+
+    Parameters
+    ----------
+    inner_fold : ExactSelectionFold or TolerantSelectionFold
+        The fold that selects within the share.
+    global_indices : Sequence[int]
+        The position of each partition of the share in the whole search.
+    stride : tuple[int, int]
+        ``(i, k)``: the share has every k-th partition, starting from the i-th.
+    partition_count : int
+        The number of partitions in the share.
+    strategy : str or Sequence[str]
+        The tie-resolution setting.
+    scheme : str
+        The name of the set of partitions.
+    shortcircuit : bool
+        Whether the search stops at the first partition with φ = 0.
+    iit4 : bool
+        Whether the version is IIT 4.0, under which values are compared exactly.
+    system_level : bool
+        Whether these are partitions of a system rather than of a mechanism.
+    pin_key, pair_key : optional
+        Identifies the specified state, or the pair of states, that was evaluated.
+    """
 
     combine_in_worker: bool = False
 
@@ -1870,6 +2084,7 @@ class StrideSummaryFold[T](Fold[T, Any, tuple[SelectionResult[T], Any]]):
         self._pair_key = pair_key
 
     def create(self) -> _StrideSummaryAccumulator[T]:
+        """Return a new accumulator without any candidates."""
         return _StrideSummaryAccumulator(
             self._inner_fold,
             global_indices=self._global_indices,

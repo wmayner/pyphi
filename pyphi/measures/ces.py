@@ -1,10 +1,16 @@
 # metrics/ces.py
-"""Measures that compare two cause-effect structures.
+"""Measures of the difference between two cause-effect structures.
 
-A registered measure maps the distinctions of two structures to a number.
-``EMD`` is a distance between the structures; ``SUM_SMALL_PHI`` is the signed
-difference of their summed φ. :func:`ces_distance` evaluates a measure by
-name.
+In IIT 3.0, a system's Φ is the difference between its cause-effect structure
+before and after its minimum information partition. The option
+``config.formalism.iit.ces_measure`` selects how the difference is measured:
+
+- ``EMD`` (:func:`emd`) is the extended earth mover's distance of Oizumi et al.
+  (2014).
+- ``SUM_SMALL_PHI`` (:func:`sum_small_phi`) is the difference between the summed φ
+  of the two structures.
+
+:func:`ces_distance` evaluates either of them. IIT 4.0 does not use these measures.
 """
 
 from __future__ import annotations
@@ -32,24 +38,20 @@ if TYPE_CHECKING:
 
 
 class CESMeasureRegistry(Registry):
-    """Storage for measures that compare two cause-effect structures.
+    """The registry for measures that compare two cause-effect structures.
 
-    Users can define custom measures. The third positional or keyword
-    argument is the :class:`~pyphi.system.System` context; measures that
-    do not need it can accept it as ``system=None`` and ignore it. A measure
-    whose value changes when the two structures are swapped is registered
-    with ``asymmetric=True`` and is listed by :meth:`asymmetric`.
-    ``config.formalism.iit.ces_measure`` accepts only the measures that the
-    active IIT version defines (``SUM_SMALL_PHI`` for the IIT 4.0 versions),
-    so a registered measure cannot be selected through the configuration.
+    PyPhi's own registry is :data:`measures`. A registered measure can be given by
+    name to :func:`ces_distance`. It cannot be selected in the configuration, because
+    ``config.formalism.iit.ces_measure`` accepts only the measures that the selected
+    version of IIT defines.
 
     Examples
     --------
     >>> registry = CESMeasureRegistry()
-    >>> @registry.register('ALWAYS_ZERO')
-    ... def always_zero(a, b, system=None):
-    ...     return 0
-    >>> registry['ALWAYS_ZERO']([], [], system=None)
+    >>> @registry.register("COUNT_DIFFERENCE")
+    ... def count_difference(C1, C2, system=None):
+    ...     return abs(len(C1) - len(C2))
+    >>> registry["COUNT_DIFFERENCE"]([], [])
     0
     """
 
@@ -64,15 +66,24 @@ class CESMeasureRegistry(Registry):
     def register(
         self, name: str, asymmetric: bool = False
     ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Decorator for registering a CES measure with PyPhi.
+        """Register the decorated function as a measure.
+
+        The function takes the distinctions of the two structures and a keyword argument
+        ``system``, the :class:`~pyphi.system.System` that they belong to, which it can
+        ignore. It returns a number.
 
         Parameters
         ----------
         name : str
-            The name of the measure.
-        asymmetric : bool
-            ``True`` if swapping the two structures changes the value of
-            the measure.
+            The name to register the measure under.
+        asymmetric : bool, optional
+            Whether swapping the two structures changes the value.
+            :meth:`asymmetric` lists the names of the measures for which it does.
+
+        Returns
+        -------
+        callable
+            The decorator, which returns the function itself.
         """
 
         def register_func(func: Callable[..., float]) -> Callable[..., float]:
@@ -87,36 +98,35 @@ class CESMeasureRegistry(Registry):
         return register_func
 
     def asymmetric(self) -> list[str]:
-        """Return a list of asymmetric measures."""
+        """Return the names of the measures that were registered as asymmetric."""
         return list(self._asymmetric)
 
 
 measures = CESMeasureRegistry()
+"""The registered measures that compare two cause-effect structures."""
 
 
 def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
-    """Compute the distance between two repertoires of a system.
+    """Return the distance between two repertoires that :func:`emd` is built on.
 
-    The measure named by ``config.formalism.iit.mechanism_phi_measure`` is
-    used as the ground distance. An asymmetric measure cannot serve this
-    role, because the system-level EMD requires a symmetric ground metric.
+    It is the measure named by ``config.formalism.iit.mechanism_phi_measure``.
 
     Parameters
     ----------
-    r1 : np.ndarray
-        The first repertoire.
-    r2 : np.ndarray
-        The second repertoire.
+    r1, r2 : array_like
+        The repertoires, of equal shape.
 
     Returns
     -------
     float
-        The distance between ``r1`` and ``r2``.
+        The distance, rounded to ``config.numerics.precision`` decimal places.
 
     Raises
     ------
     ValueError
-        If the configured mechanism measure is asymmetric.
+        If the configured measure is asymmetric, since :func:`emd` needs a distance
+        that does not depend on the order of the two repertoires, or if it is not a
+        measure between two distributions.
     """
     measure_name = config.formalism.iit.mechanism_phi_measure
     if measure_name in distribution.distribution_measures:
@@ -149,28 +159,23 @@ def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
 
 
 def emd_concept_distance(c1: Distinction, c2: Distinction, system: System) -> float:
-    """Return the EMD distance between two concepts in concept space.
+    """Return the distance between two distinctions, called concepts in IIT 3.0.
 
-    The distance is the sum of the cause-side and effect-side ground
-    distances. Each concept's cause and effect repertoires are first
-    expanded to the combined purview of the two concepts, so that the two
-    EMD signatures have the same size.
+    It is the distance between their cause repertoires plus the distance between
+    their effect repertoires (:func:`emd_ground_distance`). Both repertoires are first
+    expanded to the units in either purview, so that they can be compared.
 
     Parameters
     ----------
-    c1 : Distinction
-        The first concept.
-    c2 : Distinction
-        The second concept.
+    c1, c2 : Distinction
+        The distinctions.
     system : System
-        The system whose repertoire algebra expands each concept's cause
-        and effect repertoires to the combined purview before the ground
-        distance is taken.
+        The system that they belong to.
 
     Returns
     -------
     float
-        The distance between the two concepts in concept space.
+        The distance.
     """
     # Calculate the sum of the cause and effect EMDs, expanding the repertoires
     # to the combined purview of the two concepts, so that the EMD signatures
@@ -205,10 +210,9 @@ def emd_concept_distance(c1: Distinction, c2: Distinction, system: System) -> fl
 def _emd_simple(
     C1: Sequence[Distinction], C2: Sequence[Distinction], system: System
 ) -> float:
-    """Return the distance between two cause-effect structures.
+    """Return the value of :func:`emd` when one structure only lacks some distinctions.
 
-    Assumes the only difference between them is that some concepts have
-    disappeared.
+    The φ of each missing distinction moves to the null distinction.
     """
     # Make C1 refer to the bigger CES.
     if len(C2) > len(C1):
@@ -223,10 +227,7 @@ def _emd_simple(
 def _emd(
     unique_C1: Sequence[Distinction], unique_C2: Sequence[Distinction], system: System
 ) -> float:
-    """Return the distance between two cause-effect structures.
-
-    Uses the generalized EMD.
-    """
+    """Return :func:`emd` when each structure has distinctions that the other lacks."""
     # Get the pairwise distances between the concepts in the unpartitioned and
     # partitioned CESs.
     distances = np.array(
@@ -307,33 +308,30 @@ def _emd(
 
 @measures.register("EMD")
 def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> float:
-    """Return the generalized EMD between two cause-effect structures.
+    """Return the extended earth mover's distance between two cause-effect structures.
 
-    When the two structures differ only in that some concepts have
-    disappeared, the simpler :func:`_emd_simple` is used; otherwise the full
-    generalized EMD in :func:`_emd` is taken. The result is rounded to
-    ``config.numerics.precision``.
+    This is the least total cost of turning one structure into the other by moving φ
+    between their distinctions. Moving one unit of φ costs the distance between the
+    two distinctions (:func:`emd_concept_distance`). If one structure has more φ in
+    total, the excess moves to the null distinction, whose cause and effect
+    repertoires are the unconstrained ones. Oizumi et al. (2014) define Φ in this way.
 
     Parameters
     ----------
-    C1 : Distinctions
-        The first :class:`~pyphi.models.distinctions.Distinctions`.
-    C2 : Distinctions
-        The second :class:`~pyphi.models.distinctions.Distinctions`.
+    C1, C2 : Distinctions
+        The distinctions of the two structures.
     system : System
-        The system the CESs were computed over. Required for the EMD
-        measure: repertoire expansion and the null concept both come from
-        the system.
+        The system that they belong to. It is required here.
 
     Returns
     -------
     float
-        The generalized EMD between the two structures.
+        The distance, rounded to ``config.numerics.precision`` decimal places.
 
     Raises
     ------
     ValueError
-        If ``system`` is ``None``.
+        If ``system`` is not given.
     """
     if system is None:
         raise ValueError(
@@ -357,20 +355,29 @@ def sum_small_phi(
     C2: Distinctions | Sequence[Distinction],
     system: System | None = None,  # noqa: ARG001
 ) -> float:
-    """Return the difference in summed φ between two structures.
+    """Return the difference between the summed φ of two structures, Σφ(C1) − Σφ(C2).
 
-    The value is ``sum(C1.phis) - sum(C2.phis)``. This is a signed
-    difference of the total small-φ of each
-    :class:`~pyphi.models.distinctions.Distinctions`, not a symmetric
-    distance: it is negative when ``C2`` has the larger sum, and swapping
-    the arguments changes its sign. The ``system`` argument is accepted for
-    a uniform measure signature and is ignored.
+    It has a sign, so it is not a distance: it is negative when ``C2`` has the larger
+    sum.
+
+    Parameters
+    ----------
+    C1, C2 : Distinctions or sequence of Distinction
+        The distinctions of the two structures.
+    system : System, optional
+        Ignored. It is accepted so that every measure can be called in the same
+        way.
+
+    Returns
+    -------
+    float
+        The difference.
     """
     return math.fsum(_phis(C1)) - math.fsum(_phis(C2))
 
 
 def _phis(distinctions: Distinctions | Sequence[Distinction]) -> tuple[float, ...]:
-    """The φ of each distinction, in order."""
+    """Return the φ of each distinction, in order."""
     phis = getattr(distinctions, "phis", None)
     if phis is None:
         return tuple(distinction.phi for distinction in distinctions)
@@ -380,12 +387,7 @@ def _phis(distinctions: Distinctions | Sequence[Distinction]) -> tuple[float, ..
 def _distinctions_of(
     structure: CauseEffectStructure | Distinctions | Sequence[Distinction],
 ) -> Distinctions | Sequence[Distinction]:
-    """The distinctions that a CES measure compares.
-
-    A :class:`~pyphi.models.ces.CauseEffectStructure` contributes its
-    ``distinctions``; anything else is taken to be the distinctions
-    themselves.
-    """
+    """Return a structure's distinctions, or the argument itself if it is not one."""
     from pyphi.models.ces import CauseEffectStructure
 
     if isinstance(structure, CauseEffectStructure):
@@ -400,46 +402,37 @@ def ces_distance(
     *,
     system: System | None = None,
 ) -> float:
-    """Return the value of a CES measure between two cause-effect structures.
+    """Return the difference between two cause-effect structures by a given measure.
 
-    Dispatches to the registered CES measure named by ``measure`` and rounds
-    the result to ``config.numerics.precision``. The measures compare the
-    distinctions of the two structures; relations do not enter.
+    Only the distinctions of the structures are compared, not their relations. Under
+    IIT 3.0, a system's Φ is this value for its distinctions before and after its
+    minimum information partition, in that order.
 
     Parameters
     ----------
-    C1 : CauseEffectStructure or Distinctions or Sequence[Distinction]
-        The first structure, or its distinctions.
-    C2 : CauseEffectStructure or Distinctions or Sequence[Distinction]
-        The second structure, or its distinctions.
+    C1, C2 : CauseEffectStructure, Distinctions or sequence of Distinction
+        The structures, or their distinctions.
     measure : str, optional
-        Which registered CES measure to use. If ``None``, defaults to
+        The name of a measure in :data:`measures`. ``None`` uses
         ``config.formalism.iit.ces_measure``.
     system : System, optional
-        The system the CESs were computed over. Required by measures that
-        operate on full repertoires (e.g. ``EMD``); ignored by purely
-        phi-summing measures (e.g. ``SUM_SMALL_PHI``).
+        The system that the structures belong to. ``"EMD"`` requires it, and
+        ``"SUM_SMALL_PHI"`` ignores it.
 
     Returns
     -------
     float
-        The value of the measure, whose meaning depends on the measure.
-        ``"EMD"`` is a distance: it is non-negative, zero for equal
-        structures, and the same whichever structure is given first.
-        ``"SUM_SMALL_PHI"`` is the signed difference
-        ``sum(C1.phis) - sum(C2.phis)``: positive when the first structure
-        has more summed φ, negative when the second does, and of opposite
-        sign when the arguments are swapped.
+        The value of the measure, rounded to ``config.numerics.precision`` decimal
+        places. ``"EMD"`` is a distance: it is 0 for equal structures, positive
+        otherwise, and does not depend on their order. ``"SUM_SMALL_PHI"`` has a
+        sign: it is positive when the first structure has the larger summed φ.
 
-    Notes
-    -----
-    A measure registered with ``asymmetric=True``, such as
-    ``"SUM_SMALL_PHI"``, is not a distance in the metric sense;
-    ``measures.asymmetric()`` lists these. Under IIT 3.0 the system-level Φ
-    over a partition is this function's value with the unpartitioned
-    structure first and the partitioned structure second, so under
-    ``"SUM_SMALL_PHI"`` it is the summed φ that the partition removes, and
-    is negative for a partition that increases the sum.
+    Raises
+    ------
+    KeyError
+        If no measure has that name.
+    ValueError
+        If ``"EMD"`` is evaluated without a ``system``.
     """
     measure_name: str = config.formalism.iit.ces_measure if measure is None else measure
     dist: float = measures[measure_name](

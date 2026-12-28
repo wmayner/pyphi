@@ -1,10 +1,15 @@
-"""Provenance record attached to top-level result objects.
+"""Records of how results were computed, and functions that save data with one.
 
-A :class:`Provenance` captures how, when, and by what code a result was
-computed: the pyphi version and source revision, a timestamp and wall-clock
-duration, the RNG seed when one was used, and the Python / numpy / scipy
-versions and platform. It is a sibling to :class:`pyphi.conf.ConfigSnapshot`
-(which records the configuration), so a saved result is self-describing.
+The results of PyPhi's main functions have a :class:`Provenance` as
+``result.provenance``: the version of PyPhi, the time, how long the computation
+took, and so on. Together with the settings in ``result.config`` it says how to
+compute the result again.
+
+:func:`save_json`, :func:`save_npz` and :func:`save_dataframe` are for your own
+data, such as the values that a script has collected. They store the record and
+the parameters of the script in the file, and never replace an existing file.
+:func:`read_metadata` returns what they stored. To save a result itself, use its
+``save`` method or :func:`pyphi.save`.
 """
 
 from __future__ import annotations
@@ -45,13 +50,13 @@ _PACKAGE_ROOT = Path(__file__).resolve().parent
 
 @functools.cache
 def _pyphi_version() -> str:
-    """Installed distribution version for this interpreter."""
+    """Return the installed version of PyPhi."""
     return importlib.metadata.version("pyphi")
 
 
 @functools.cache
 def _environment() -> tuple[str, str, str, str]:
-    """Process-stable interpreter, library and platform identifiers."""
+    """Return the versions of Python, NumPy and SciPy, and the platform."""
     return (
         _platform.python_version(),
         np.__version__,
@@ -62,11 +67,11 @@ def _environment() -> tuple[str, str, str, str]:
 
 @functools.cache
 def _git_info() -> tuple[str | None, bool | None]:
-    """Return ``(commit_sha, is_dirty)`` for the package's working tree.
+    """Return the commit of PyPhi's repository and whether files in it were changed.
 
-    Returns ``(None, None)`` when git is unavailable or the package is not
-    inside a working tree (e.g. an installed wheel). Cached: the subprocess
-    runs at most once per process.
+    Returns ``(None, None)`` if PyPhi does not run from its own repository, for
+    example if it was installed with pip, or if git is not available. git is
+    called once in each process.
     """
     try:
         sha = subprocess.run(
@@ -104,7 +109,7 @@ def _git_info() -> tuple[str | None, bool | None]:
 
 
 class _EstimatorRecord(Mapping[str, Any]):
-    """A read-only snapshot whose JSON containers are detached on access."""
+    """A mapping that cannot be changed. The values that it returns are copies."""
 
     def __init__(self, values: Mapping[str, Any]):
         self._values = deepcopy(dict(values))
@@ -124,7 +129,35 @@ class _EstimatorRecord(Mapping[str, Any]):
 
 @dataclass(frozen=True)
 class Provenance:
-    """Immutable record of how, when, and by what code a result was computed."""
+    """How, when and with which software a result was computed.
+
+    Attributes
+    ----------
+    pyphi_version : str
+        The version of PyPhi.
+    git_sha : str or None
+        The commit, if PyPhi ran from its git repository.
+    git_dirty : bool or None
+        Whether files in that repository had been changed since the commit.
+    timestamp : str
+        When the record was made, in UTC and the ISO 8601 format.
+    python_version : str
+        The version of Python.
+    numpy_version : str
+        The version of NumPy.
+    scipy_version : str
+        The version of SciPy.
+    platform : str
+        The operating system and the processor, such as ``Linux/x86_64``.
+    wall_time : float or None
+        How long the computation took, in seconds, if it was measured.
+    seed : int or None
+        The seed of the random numbers, if any were used.
+    note : str or None
+        A note that was added with ``result.with_provenance(note=...)``.
+    estimator : mapping or None
+        How the substrate was estimated, if it was estimated from data.
+    """
 
     pyphi_version: str
     git_sha: str | None
@@ -138,11 +171,10 @@ class Provenance:
     seed: int | None = None
     note: str | None = None
     estimator: Mapping[str, Any] | None = None
-    """Structured record of how an estimated input was produced (data regime,
-    estimator model, prior, sample counts). ``None`` for results computed from
-    an exactly specified substrate. The mapping is read-only. Nested
-    containers are returned as copies, so ``dict(record.estimator)`` gives
-    an independent dictionary for export."""
+    """How the substrate was estimated, if it was estimated from data. It gives the
+    kind of data, the model, the prior and the numbers of samples, and is
+    ``None`` for a substrate that was given exactly. The mapping cannot be
+    changed, but ``dict(provenance.estimator)`` is a copy that can."""
 
     def __post_init__(self) -> None:
         if self.estimator is not None:
@@ -156,27 +188,21 @@ class Provenance:
         seed: int | None = None,
         estimator: Mapping[str, Any] | None = None,
     ) -> Provenance:
-        """Capture the current environment into a :class:`Provenance`.
+        """Return a record of the current time and software.
 
         Parameters
         ----------
-        wall_time : float or None, optional
-            Wall-clock duration of the computation in seconds, supplied by
-            the compute entry point.
-        seed : int or None, optional
-            The seed of the random number generator, supplied only by code
-            paths that drew random numbers.
-        estimator : Mapping[str, Any] or None, optional
-            How an estimated input was produced, supplied only by estimation
-            entry points.
+        wall_time : float, optional
+            How long the computation took, in seconds.
+        seed : int, optional
+            The seed of the random numbers, if any were used.
+        estimator : mapping, optional
+            How the substrate was estimated, if it was estimated from data.
 
         Returns
         -------
         Provenance
-            The pyphi version, source revision, current UTC time, and
-            Python, numpy, scipy and platform identifiers, with the three
-            arguments recorded by value. All three are ``None`` for a
-            deterministic result constructed directly.
+            The record.
         """
         sha, dirty = _git_info()
         python, numpy, scipy_version, platform = _environment()
@@ -195,11 +221,11 @@ class Provenance:
         )
 
     def with_wall_time(self, wall_time: float) -> Provenance:
-        """Return a copy with ``wall_time`` set (the record is frozen)."""
+        """Return a copy of the record with another ``wall_time``, in seconds."""
         return replace(self, wall_time=wall_time)
 
     def display_rows(self) -> list[tuple[str, str]]:
-        """Return ``(label, value)`` pairs for the display layer."""
+        """Return the labels and values that are shown when a result is printed."""
         git = "n/a"
         if self.git_sha is not None:
             git = self.git_sha[:12] + (" (dirty)" if self.git_dirty else "")
@@ -234,7 +260,7 @@ class Provenance:
 
 
 def _stem_value(value: Any) -> str:
-    """Format a parameter value for use in a filename stem."""
+    """Return a parameter value as text that can be part of a file name."""
     return re.sub(r"[^A-Za-z0-9_+-]", "-", str(value).replace(".", "p"))
 
 
@@ -243,32 +269,30 @@ def format_stem(
     params: Mapping[str, Any] | None = None,
     run_label: str | None = None,
 ) -> str:
-    """Build a filename stem encoding a script's parameters.
+    """Return a file name, without a suffix, that contains the parameters of a run.
 
-    Joins ``name``, one ``{key}{value}`` segment per ``params`` entry (in
-    insertion order), and ``run_label`` when given, with underscores.
-    Values and the run label are formatted with ``str()``; ``.`` becomes
-    ``p`` (so ``0.7`` → ``0p7`` and the filename keeps a single suffix)
-    and any character outside ``[A-Za-z0-9_+-]`` becomes ``-``. ``name``
-    and the keys of ``params`` are used verbatim.
+    It is ``name``, then each parameter with its value, and then ``run_label``,
+    joined by underscores. A ``.`` in a value becomes ``p``, and any other
+    character that is not a letter, a digit, ``_``, ``+`` or ``-`` becomes
+    ``-``.
 
     Parameters
     ----------
     name : str
-        The first segment of the stem.
-    params : Mapping[str, Any] or None, optional
-        The parameters to encode, one segment each.
-    run_label : str or None, optional
-        A label for the run, appended as the last segment. An empty label
-        adds no segment.
+        The first part of the file name.
+    params : mapping, optional
+        The parameters, by name.
+    run_label : str, optional
+        A label to tell runs with the same parameters apart.
 
     Returns
     -------
     str
-        The stem, without a suffix.
+        The file name.
 
     Examples
     --------
+    >>> from pyphi.provenance import format_stem
     >>> format_stem("study", {"seed": 42, "noise": 0.7}, "pilot")
     'study_seed42_noise0p7_pilot'
     """
@@ -281,27 +305,25 @@ def format_stem(
 
 
 def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
-    """Suggest the first free filename in a versioned series.
+    """Return the path of a file that does not exist yet.
 
-    Creates ``directory`` (with parents) if it does not exist. The path is
-    a suggestion only. Concurrent callers can see the same free name.
-    The experiment writers check for collisions again at publication.
+    Another process can create the file in the meantime. The functions in this
+    module that save data check for this again when they write.
 
     Parameters
     ----------
-    directory : Path or str
-        The directory the file is to be written in.
+    directory : str or Path
+        The folder. It is created if it does not exist.
     stem : str
-        The filename without its suffix.
+        The file name without a suffix.
     suffix : str
-        The suffix, including its leading dot.
+        The suffix, such as ``".json"``.
 
     Returns
     -------
     Path
-        ``directory/stem+suffix`` if no file has that name; otherwise the
-        first of ``stem_v2``, ``stem_v3``, ... that is unused. The file
-        itself is not created.
+        The path. If there already is a file with that name, ``_v2``, ``_v3``
+        and so on is added to ``stem``.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -316,6 +338,8 @@ def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
 def _write_experiment(
     directory: Path | str, stem: str, suffix: str, write: Callable[[BinaryIO], Any]
 ) -> Path:
+    """Write a file under the first free name and return its path."""
+
     def choose() -> Path:
         return unique_path(directory, stem, suffix)
 
@@ -323,7 +347,7 @@ def _write_experiment(
 
 
 def _json_default(obj: Any) -> Any:
-    """``json.dumps`` fallback for numpy values and paths."""
+    """Return a NumPy value or a path as a type that JSON has."""
     if isinstance(obj, np.generic):
         return obj.item()
     if isinstance(obj, np.ndarray):
@@ -340,7 +364,7 @@ def _capture_metadata(
     seed: int | None,
     note: str | None,
 ) -> Provenance:
-    """Capture a :class:`Provenance`, resolving the seed from ``params``."""
+    """Return a record with a note and the seed, which can also come from ``params``."""
     if seed is None and params is not None and params.get("seed") is not None:
         seed = int(params["seed"])
     prov = Provenance.capture(seed=seed)
@@ -359,48 +383,57 @@ def save_json(
     seed: int | None = None,
     note: str | None = None,
 ) -> Path:
-    """Write ``data`` to a self-describing, non-clobbering JSON file.
+    """Save data to a JSON file, together with its parameters and provenance.
 
-    The file holds the envelope ``{"provenance": ..., "params": ...,
-    "data": ...}``. The filename encodes ``params`` and ``run_label``
-    (see :func:`format_stem`); an existing file is never overwritten (a
-    ``_v2``/``_v3`` suffix is added instead). The provenance record
-    stores the seed from ``seed`` or, when omitted, from
-    ``params["seed"]``. numpy scalars and arrays in ``data`` are
-    converted to JSON-native values.
+    The parameters are also part of the file name (see :func:`format_stem`). An
+    existing file is never replaced: ``_v2``, ``_v3`` and so on is added to the
+    name instead.
+
+    The file contains an object with ``"provenance"``, ``"params"`` and
+    ``"data"``. :func:`read_metadata` returns the first two.
 
     Parameters
     ----------
-    data : Any
-        The payload. It may nest dicts, lists, strings, numbers, numpy
-        scalars and arrays, and paths.
-    directory : Path or str
-        The directory to write in, created if it does not exist.
+    data : object
+        The data: dictionaries, lists, strings, numbers, NumPy arrays and paths,
+        in any combination. Arrays are saved as lists.
+    directory : str or Path
+        The folder. It is created if it does not exist.
     name : str
-        The first segment of the filename.
-    params : Mapping[str, Any] or None, optional
-        The parameters of the run. They are encoded in the filename and
-        stored in the file.
-    run_label : str or None, optional
-        A label for the run, appended to the filename.
-    seed : int or None, optional
-        The seed to record in the provenance. When omitted,
-        ``params["seed"]`` is recorded if it is present and not ``None``.
-    note : str or None, optional
-        A free-form note to record in the provenance.
+        The first part of the file name.
+    params : mapping, optional
+        The parameters of the run.
+    run_label : str, optional
+        A label to tell runs with the same parameters apart. It is the last part
+        of the file name.
+    seed : int, optional
+        The seed of the random numbers. By default, ``params["seed"]`` if there
+        is one.
+    note : str, optional
+        A note for the provenance.
 
     Returns
     -------
     Path
-        The path of the file written.
+        The path of the file.
 
     Raises
     ------
     TypeError
-        If ``data`` or ``params`` holds a value that cannot be written as
-        JSON.
+        If ``data`` or ``params`` has a value that cannot be saved as JSON.
     ValueError
-        If ``data`` or ``params`` contains a nonfinite number.
+        If ``data`` or ``params`` has a number that is infinite or not a number.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> from pyphi import provenance
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     path = provenance.save_json(
+    ...         {"phi": [0.1, 0.2]}, folder, "noise", params={"seed": 42}
+    ...     )
+    ...     path.name, provenance.read_metadata(path)["params"]
+    ('noise_seed42.json', {'seed': 42})
     """
     prov = _capture_metadata(params, seed, note)
     envelope = {
@@ -422,7 +455,7 @@ def save_json(
 def _metadata_json(
     prov: Provenance, params: Mapping[str, Any] | None
 ) -> tuple[str, str]:
-    """Serialize the provenance record and params as JSON strings."""
+    """Return the provenance and the parameters as JSON."""
     return (
         json.dumps(asdict(prov), default=_json_default, allow_nan=False),
         json.dumps(dict(params or {}), default=_json_default, allow_nan=False),
@@ -439,44 +472,32 @@ def save_npz(
     seed: int | None = None,
     note: str | None = None,
 ) -> Path:
-    """Write ``arrays`` to a self-describing, non-clobbering ``.npz`` file.
+    """Save arrays to an ``.npz`` file, together with their parameters and provenance.
 
-    The compressed archive holds the arrays without pickling, plus two
-    reserved entries ``_provenance`` and ``_params`` holding JSON strings
-    (read back with :func:`read_metadata`). Filename, versioning, and seed
-    resolution follow :func:`save_json`.
+    :func:`numpy.load` reads the arrays, and :func:`read_metadata` the
+    parameters and the provenance. The file is named as in :func:`save_json`,
+    and never replaces another.
 
     Parameters
     ----------
-    arrays : Mapping[str, np.ndarray]
-        The arrays to store, by name.
-    directory : Path or str
-        The directory to write in, created if it does not exist.
-    name : str
-        The first segment of the filename.
-    params : Mapping[str, Any] or None, optional
-        The parameters of the run. They are encoded in the filename and
-        stored in the file.
-    run_label : str or None, optional
-        A label for the run, appended to the filename.
-    seed : int or None, optional
-        The seed to record in the provenance. When omitted,
-        ``params["seed"]`` is recorded if it is present and not ``None``.
-    note : str or None, optional
-        A free-form note to record in the provenance.
+    arrays : mapping of str to numpy.ndarray
+        The arrays, by name.
+    directory, name, params, run_label, seed, note
+        As for :func:`save_json`.
 
     Returns
     -------
     Path
-        The path of the file written.
+        The path of the file.
 
     Raises
     ------
     ValueError
-        If an array requires pickling, a name begins with ``_`` or contains
-        a null byte, or ``params`` contains a nonfinite number.
+        If an array contains Python objects, if the name of an array begins with
+        ``_`` or has a null byte, or if ``params`` has a number that is infinite
+        or not a number.
     TypeError
-        If ``params`` holds a value that cannot be written as JSON.
+        If ``params`` has a value that cannot be saved as JSON.
     """
     from zipfile import ZIP_DEFLATED
     from zipfile import ZipFile
@@ -517,47 +538,38 @@ def save_dataframe(
     seed: int | None = None,
     note: str | None = None,
 ) -> Path:
-    """Write ``df`` to a self-describing, non-clobbering parquet file.
+    """Save a table to a parquet file, together with its parameters and provenance.
 
-    The frame is written with its index preserved; ``pyphi_provenance``
-    and ``pyphi_params`` entries (JSON strings) are merged into the
-    parquet schema metadata, so :func:`pandas.read_parquet` reads the
-    data normally and :func:`read_metadata` recovers the metadata.
-    Filename, versioning, and seed resolution follow :func:`save_json`.
-    DataFrame fidelity follows parquet semantics.
+    :func:`pandas.read_parquet` reads the table with its index, and
+    :func:`read_metadata` the parameters and the provenance. The file is named
+    as in :func:`save_json`, and never replaces another.
 
     Parameters
     ----------
     df : pandas.DataFrame
-        The frame to store.
-    directory : Path or str
-        The directory to write in, created if it does not exist.
-    name : str
-        The first segment of the filename.
-    params : Mapping[str, Any] or None, optional
-        The parameters of the run. They are encoded in the filename and
-        stored in the file.
-    run_label : str or None, optional
-        A label for the run, appended to the filename.
-    seed : int or None, optional
-        The seed to record in the provenance. When omitted,
-        ``params["seed"]`` is recorded if it is present and not ``None``.
-    note : str or None, optional
-        A free-form note to record in the provenance.
+        The table.
+    directory, name, params, run_label, seed, note
+        As for :func:`save_json`.
 
     Returns
     -------
     Path
-        The path of the file written.
+        The path of the file.
 
     Raises
     ------
     MissingOptionalDependenciesError
-        If ``pyarrow`` is not installed.
+        If ``pyarrow`` is not installed. The ``parquet`` extra installs it.
     ValueError
-        If ``params`` contains a nonfinite number.
+        If ``params`` has a number that is infinite or not a number.
     TypeError
-        If ``params`` holds a value that cannot be written as JSON.
+        If ``params`` has a value that cannot be saved as JSON.
+
+    Notes
+    -----
+    Parquet does not have all the types that a table can contain. Tuples, for
+    example, are read back as arrays, and a column with values of different
+    types cannot be saved.
     """
     from pyphi.serialize.frames import require_pyarrow
 
@@ -579,28 +591,25 @@ def save_dataframe(
 
 
 def read_metadata(path: Path | str) -> dict[str, Any]:
-    """Read the provenance and params embedded in a writer's output file.
-
-    Dispatches on the file suffix (``.json``, ``.npz``, or ``.parquet``).
-    The payload of an ``.npz`` or ``.parquet`` file is not loaded.
+    """Return the parameters and the provenance that are stored in a file.
 
     Parameters
     ----------
-    path : Path or str
-        A file written by :func:`save_json`, :func:`save_npz`, or
+    path : str or Path
+        A file from :func:`save_json`, :func:`save_npz` or
         :func:`save_dataframe`.
 
     Returns
     -------
-    dict[str, Any]
-        ``{"provenance": dict, "params": dict}``: the provenance record and
-        the parameters stored with the file.
+    dict
+        The provenance under ``"provenance"`` and the parameters under
+        ``"params"``, each as a dictionary.
 
     Raises
     ------
     ValueError
-        If the file does not hold the expected metadata, or its suffix is
-        not one of the three.
+        If the file does not have them, or if its suffix is not ``.json``,
+        ``.npz`` or ``.parquet``.
     MissingOptionalDependenciesError
         If the file is a parquet file and ``pyarrow`` is not installed.
     """
@@ -642,7 +651,7 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
 
 
 def _set_provenance(result: Any, prov: Provenance) -> None:
-    """Assign ``prov`` to ``result.provenance``, working around frozen results."""
+    """Set ``result.provenance``, also if the result cannot be changed otherwise."""
     try:
         result.provenance = prov
     except (AttributeError, TypeError):
@@ -650,11 +659,19 @@ def _set_provenance(result: Any, prov: Provenance) -> None:
 
 
 def stamp_wall_time(result: Any, elapsed: float) -> Any:
-    """Set ``elapsed`` seconds on ``result.provenance`` if it has one.
+    """Record how long a result took to compute, and return the result.
 
-    Returns ``result``. A no-op when the result carries no provenance, so it
-    is safe to call on any value returned from a compute entry point. The
-    provenance record is frozen, so a copy with ``wall_time`` set replaces it.
+    Parameters
+    ----------
+    result : object
+        The result. If it has no provenance, nothing is recorded.
+    elapsed : float
+        The time in seconds.
+
+    Returns
+    -------
+    object
+        The same result.
     """
     prov = getattr(result, "provenance", None)
     if prov is None:
@@ -664,7 +681,7 @@ def stamp_wall_time(result: Any, elapsed: float) -> Any:
 
 
 def _recorded_precision(result: Any) -> int | None:
-    """Use the precision at selection time, falling back to live comparisons."""
+    """Return the ``precision`` with which a result was computed, or ``None``."""
     snapshot = getattr(result, "config", None)
     return snapshot.numerics.precision if snapshot is not None else None
 
@@ -672,11 +689,11 @@ def _recorded_precision(result: Any) -> int | None:
 def _use_recorded_precision(
     result: Any, other: Any = None
 ) -> AbstractContextManager[Any]:
-    """Keep nested tie and comparison routines at the recorded precision.
+    """Return a context manager that applies the ``precision`` of a result.
 
-    A difference visible at either result's precision belongs in a diff.
-    Use the finer tolerance symmetrically. Missing records fall back to
-    the live tolerance, as they do in scalar comparisons.
+    With ``other``, it applies the higher of the two, so that a comparison finds
+    a difference that counts as one for either result. If one of them has no
+    settings, the current ``precision`` is kept.
     """
     from pyphi.conf import config
 
@@ -692,7 +709,11 @@ def _use_recorded_precision(
 
 
 def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str:
-    """Use the result's snapshot, its enclosing one, or just the known IIT family."""
+    """Return the version of IIT with which a result was computed.
+
+    If the result has no settings, those in ``fallback`` are used. Without these
+    either, only the general version is known, such as ``"IIT_4_0"``.
+    """
     snapshot = sia.config or fallback
     if snapshot is None:
         return sia._formalism_family
@@ -702,7 +723,11 @@ def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str
 def _result_metadata(
     snapshot: Any, provenance: Any
 ) -> tuple[ConfigSnapshot | None, Provenance | None]:
-    """Capture omitted fields for new computations, preserving explicit gaps."""
+    """Return the settings and the provenance for a new result.
+
+    ``NO_DEFAULT`` stands for the current ones. ``None`` is kept, for a result
+    about which they are not known.
+    """
     from pyphi.utils import NO_DEFAULT
 
     if snapshot is NO_DEFAULT:
@@ -715,23 +740,37 @@ def _result_metadata(
 
 
 class HasProvenance:
-    """Mixin for result types that carry a :class:`Provenance` record.
+    """A result that records how it was computed.
 
-    Provides :meth:`with_provenance` so a user can record their own context
-    (a free-form ``note``, the ``seed`` they controlled) on a computed result.
+    Attributes
+    ----------
+    provenance : Provenance or None
+        The record.
     """
 
     provenance: Provenance | None
 
     def with_provenance(self, **fields: Any) -> HasProvenance:
-        """Update this result's provenance record in place and return ``self``.
+        """Add information to ``provenance``, and return this result.
 
-        ``fields`` are merged into the existing record, e.g.
-        ``result.with_provenance(note="run 1", seed=42)``. Unknown field names
-        raise :class:`TypeError`. Provenance is metadata, not part of the
-        result's value, so the update never affects equality, diffs, or stored
-        goldens; updating in place (rather than copying the whole result) keeps
-        that explicit.
+        The result itself is changed, not a copy. This does not affect
+        comparisons with other results.
+
+        Parameters
+        ----------
+        **fields
+            Attributes of :class:`Provenance` and their values, such as
+            ``note="run 1"`` or ``seed=42``.
+
+        Returns
+        -------
+        object
+            This result.
+
+        Raises
+        ------
+        TypeError
+            If :class:`Provenance` does not have one of the attributes.
         """
         prov = self.provenance or Provenance.capture()
         _set_provenance(self, replace(prov, **fields))

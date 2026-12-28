@@ -1,10 +1,9 @@
-"""Shared execution, validation, display, and parameter-axis primitives for
-research and experimental workflow drivers.
+"""Functions shared by the analyses that repeat a computation for many inputs.
 
-This internal module provides the single source of truth used by
 :mod:`pyphi.sweeps`, :mod:`pyphi.landscape`, :mod:`pyphi.optimization`,
-:mod:`pyphi.estimate`, :mod:`pyphi.dynamics`, and
-:func:`pyphi.analysis.analyze_trajectory`.
+:mod:`pyphi.estimate`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching` and
+:func:`pyphi.analysis.analyze_trajectory` use them, so that their options for
+parallel processes, progress bars and versions of IIT work alike.
 """
 
 from __future__ import annotations
@@ -42,10 +41,18 @@ UNREACHABLE_ERRORS = (
 
 
 def formalism_preset(formalism: str | None) -> dict[str, Any]:
-    """Return the config override dict for a formalism axis value.
+    """Return the configuration options that select a version of IIT.
 
-    An explicit version name applies its complete preset; ``None`` (the
-    ambient config) applies nothing so user customizations survive.
+    Parameters
+    ----------
+    formalism : str or None
+        The version, such as ``"IIT_4_0_2023"``. None keeps the active configuration,
+        for which there are no options to change.
+
+    Returns
+    -------
+    dict[str, Any]
+        The options, for ``config.override``.
     """
     return {} if formalism is None else dict(presets.by_name[formalism])
 
@@ -62,41 +69,36 @@ def run_batch[T, R](
     desc: str | None = None,
     chunksize: int | None = 1,
 ) -> list[R]:
-    """Evaluate independent items sequentially or via :func:`pyphi.parallel.map_reduce`.
+    """Call a function on each item and return the results in the same order.
 
-    Installs the resolved formalism preset and any ``extra_overrides`` once,
-    disables nested parallelism (``parallel=False``) and inner progress bars
-    (``progress_bars=False``) in both sequential and parallel worker contexts,
-    and renders at most one outer progress bar. Sequential execution streams
-    ``items`` lazily without materializing them all in memory.
+    The function runs with ``parallel`` and ``progress_bars`` off, so that only the
+    items are divided among processes and at most one progress bar is shown.
 
     Parameters
     ----------
-    worker : Callable[[T], R]
-        Picklable one-argument callable applied to each item.
-    items : Iterable[T]
-        Items to evaluate in order.
-    total : int or None, optional
-        Expected item count for progress display when ``items`` is a lazy
-        iterable without ``__len__``.
-    formalism : str or None, optional
-        Canonical formalism version name, or ``None`` for the active config.
-    extra_overrides : Mapping[str, Any] or None, optional
-        Additional config overrides applied inside the formalism context
-        (for example ``{"shortcircuit_sia": False}``).
-    parallel : bool or None, optional
-        ``None`` defers to ``config.infrastructure.parallel``.
-    progress : bool or None, optional
-        ``None`` defers to ``config.infrastructure.progress_bars``.
-    desc : str or None, optional
-        Outer progress bar label.
-    chunksize : int or None, optional
-        Chunk size passed to ``map_reduce`` when running in parallel.
-
-    Returns
-    -------
-    list[R]
-        Ordered outputs aligned 1:1 with ``items``.
+    worker : callable
+        The function, which takes one item. It must be picklable if the items are
+        evaluated in parallel.
+    items : Iterable
+        The items. Without parallel processes, they are read one at a time.
+    total : int, optional
+        The number of items, for the progress bar, if ``items`` has no length.
+    formalism : str, optional
+        The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
+        configuration is used.
+    extra_overrides : Mapping[str, Any], optional
+        Other configuration options to set, such as ``{"shortcircuit_sia": False}``.
+    parallel : bool, optional
+        Whether to use parallel processes. By default,
+        ``config.infrastructure.parallel`` decides.
+    progress : bool, optional
+        Whether to show a progress bar. By default,
+        ``config.infrastructure.progress_bars`` decides.
+    desc : str, optional
+        The label of the progress bar.
+    chunksize : int, optional
+        The number of items that are sent to a process at a time. None lets
+        :func:`pyphi.parallel.map_reduce` choose.
     """
     formalism = presets.canonical(formalism)
     use_parallel = fallback(
@@ -148,34 +150,51 @@ def run_batch[T, R](
 
 
 def materialize_state(state: Any) -> tuple[Any, ...]:
-    """Materialize a state iterable once while preserving ``_StateIndices``."""
+    """Return a state as a tuple, so that it can be used more than once.
+
+    A tuple is returned as it is. This matters for the subclass of tuple that marks a
+    state as already converted to indices.
+    """
     if isinstance(state, tuple):
         return state
     return tuple(state)
 
 
 def materialize_subset(subset: Any) -> Any:
-    """Materialize an iterable subset once so one-shot generators survive reuse."""
+    """Return a set of units as a tuple, so that it can be used more than once.
+
+    None, a string and a tuple are returned as they are.
+    """
     if subset is None or isinstance(subset, (str, tuple)):
         return subset
     return tuple(subset)
 
 
 def optional_float(value: Any) -> float:
-    """Return ``float(value)`` or ``nan`` when ``value`` is ``None``."""
+    """Return ``value`` as a float, or NaN if it is None."""
     return math.nan if value is None else float(value)
 
 
 def optional_margin(value: Any) -> float | None:
-    """Return ``float(value)`` or ``None`` when ``value`` is ``None``."""
+    """Return ``value`` as a float, or None if it is None."""
     return None if value is None else float(value)
 
 
 def selection_margins(sia: Any) -> dict[str, float | None]:
-    """Return the selection margins of a SIA as plain floats or ``None``.
+    """Return how far the choices behind φₛ are from changing.
 
-    A margin that the formalism does not define (for example, IIT 3.0 has no
-    specified-state margins) is ``None``.
+    Parameters
+    ----------
+    sia : SystemIrreducibilityAnalysis
+        The analysis of the system.
+
+    Returns
+    -------
+    dict[str, float or None]
+        The difference to the next best alternative for the minimum partition
+        (``"partition"``) and for the specified cause and effect states
+        (``"cause_state"`` and ``"effect_state"``). None where the analysis has no
+        such difference. IIT 3.0 has none for the states, for example.
     """
     from pyphi.direction import Direction
 
@@ -188,23 +207,34 @@ def selection_margins(sia: Any) -> dict[str, float | None]:
 
 
 def same_value(a: Any, b: Any) -> bool:
-    """Compare values for equality, treating ``NaN`` as equal to ``NaN``."""
+    """Return whether two values are equal, where NaN is equal to NaN."""
     if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
         return True
     return bool(a == b)
 
 
 def same_mapping(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Compare two string-keyed mappings with NaN-aware value equality."""
+    """Return whether two mappings have the same keys and values.
+
+    NaN is equal to NaN, as in :func:`same_value`.
+    """
     return a.keys() == b.keys() and all(same_value(a[k], b[k]) for k in a)
 
 
 def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None:
-    """Extract the scientific layers ``(formalism, numerics)`` from a snapshot.
+    """Return the parts of a configuration that affect computed values.
 
-    Infrastructure settings (parallelism, progress bars, caching, display
-    verbosity) do not affect computed values and are excluded from value
-    equality comparisons across workflow results.
+    Parameters
+    ----------
+    snapshot : ConfigSnapshot or None
+        The configuration.
+
+    Returns
+    -------
+    tuple or None
+        The ``formalism`` and ``numerics`` layers. The ``infrastructure`` layer is left
+        out, so that results computed with, for example, a different number of processes
+        can compare equal. None if ``snapshot`` is None.
     """
     if snapshot is None:
         return None
@@ -214,7 +244,18 @@ def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None
 def append_provenance_section(
     sections: list[Section], provenance: Provenance | None, verbosity: int
 ) -> tuple[Section, ...]:
-    """Append a Provenance display section when ``verbosity >= PROVENANCE``."""
+    """Return the sections of a summary, with one on how it was computed if asked for.
+
+    Parameters
+    ----------
+    sections : list[Section]
+        The other sections. The new one is appended to this list.
+    provenance : Provenance or None
+        When, how and with which versions the result was computed.
+    verbosity : int
+        The level of detail. The section is added at level 4, the highest value of
+        ``config.infrastructure.repr_verbosity``.
+    """
     if verbosity >= PROVENANCE and provenance is not None:
         from pyphi.display.provenance import provenance_section
 
@@ -223,16 +264,24 @@ def append_provenance_section(
 
 
 def validate_weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
-    """Validate and normalize an ``(i, j)`` entry index for a weight matrix.
+    """Return the row and the column of an entry of a weight matrix, as integers.
+
+    Parameters
+    ----------
+    index : tuple[int, int]
+        The entry ``(i, j)``, for the connection from unit i to unit j. Negative values
+        count from the end, and are returned unchanged.
+    shape : tuple[int, ...]
+        The shape of the matrix.
 
     Raises
     ------
     ValueError
-        If ``index`` is not a pair, or ``shape`` is not 2-D.
+        If ``index`` is not a pair, or ``shape`` is not that of a matrix.
     TypeError
-        If either element of ``index`` is not an integer.
+        If ``index`` does not contain integers.
     IndexError
-        If the entry lies outside ``shape``.
+        If the entry is outside the matrix.
     """
     if len(shape) != 2:
         raise ValueError(
@@ -266,12 +315,26 @@ def validate_weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]
 
 @dataclass(frozen=True)
 class WeightAxis:
-    """Picklable scalar or vector → substrate map varying fixed weight entries.
+    """Makes the substrate that has given values for some of its connection weights.
 
-    Defined at module scope rather than as a closure so process-pool backends
-    (``landscape_section(..., parallel=True)``, ``optimize(..., parallel=True)``)
-    can pickle builders created by :func:`~pyphi.landscape.weight_axis` and
-    :func:`~pyphi.optimization.weight_axes`.
+    :func:`pyphi.landscape.weight_axis` and :func:`pyphi.optimization.weight_axes` return
+    one. Call it with the weights to get a :class:`~pyphi.substrate.Substrate`. It is
+    picklable, so it can be used with ``parallel=True``.
+
+    Attributes
+    ----------
+    unit_functions : str, callable, or iterable of either
+        How each unit's input determines its probability of being ON, as in
+        :func:`pyphi.substrate_generator.build_substrate`.
+    base : numpy.ndarray
+        The matrix of weights. ``base[i, j]`` is the weight of the connection from unit
+        i to unit j.
+    entries : tuple[tuple[int, int], ...]
+        The entries of ``base`` that are replaced.
+    kwargs : dict[str, Any]
+        The parameters of the unit functions, such as ``temperature``.
+    scalar : bool
+        Whether it takes a single weight rather than an array of them.
     """
 
     unit_functions: Any
@@ -281,6 +344,18 @@ class WeightAxis:
     scalar: bool = False
 
     def __call__(self, theta: Any) -> Any:
+        """Return the substrate with the given weights.
+
+        Parameters
+        ----------
+        theta : float or array_like
+            The weights, in the order of ``entries``.
+
+        Raises
+        ------
+        ValueError
+            If the number of weights is not the number of entries.
+        """
         from pyphi.substrate_generator import build_substrate
 
         varied = self.base.copy()

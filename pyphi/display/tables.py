@@ -1,5 +1,5 @@
 # pyright: strict
-"""Helpers for building capped collection tables for display."""
+"""Tables that show only the first rows of a large collection."""
 
 from __future__ import annotations
 
@@ -21,14 +21,33 @@ def capped_table(
     header_tones: tuple[str | None, ...] = (),
     cell_tones: Callable[[Any], tuple[str | None, ...]] | None = None,
 ) -> Table:
-    """Build a :class:`Table` from the first ``cap`` items, recording overflow.
+    """Return a table of the first items of a collection.
 
-    ``total`` is the full collection size; ``cap`` defaults to
-    ``config.infrastructure.repr_max_table_rows``. Only ``cap`` items are
-    materialized, so a huge collection (e.g. millions of relations) is not
-    fully realized just to display a handful of rows. ``header_tones`` optionally
-    colors individual column headers; ``cell_tones`` optionally returns a
-    per-column tone tuple for each item, coloring body cells (HTML only).
+    Only the items that are shown are read, so this is fast even for millions of
+    relations.
+
+    Parameters
+    ----------
+    headers : tuple[str, ...]
+        The column headers.
+    items : Iterable
+        The collection.
+    row : Callable[[Any], tuple[Any, ...]]
+        A function that returns the cells for an item.
+    total : int
+        The number of items in the collection.
+    cap : int, optional
+        The largest number of rows. By default,
+        ``config.infrastructure.repr_max_table_rows``.
+    header_tones : tuple[str or None, ...], optional
+        For each column, ``"cause"`` or ``"effect"`` to color its header in HTML.
+    cell_tones : Callable[[Any], tuple[str or None, ...]], optional
+        A function that returns the same for each cell of an item.
+
+    Returns
+    -------
+    Table
+        The table, with the number of items left out in ``overflow``.
     """
     if cap is None:
         cap = config.infrastructure.repr_max_table_rows

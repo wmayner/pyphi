@@ -1,5 +1,10 @@
 # pyright: strict
-"""Bounded integer arithmetic for rare transition probabilities."""
+"""Exact integer arithmetic for transition probabilities near the smallest float.
+
+A float is an integer divided by a power of two, so sums and products of
+probabilities can be computed exactly with Python integers and rounded once at
+the end. The integers can be long, so each calculation has a size limit.
+"""
 
 from __future__ import annotations
 
@@ -20,14 +25,14 @@ _SLICE_BITS = 20
 
 
 def fits(alphabet: tuple[int, ...], output_size: int) -> bool:
-    """Return whether the full input and output table fits the replay budget."""
+    """Return whether a table over all inputs and outputs is within the size limit."""
     return len(alphabet) < _MAX_CELLS.bit_length() and (
         math.prod(alphabet) * output_size <= _MAX_CELLS
     )
 
 
 def compact[T: np.generic](table: NDArray[T], *, outputs: int = 0) -> NDArray[T]:
-    """Retain a singleton axis for every input bit that leaves the table unchanged."""
+    """Reduce the input axes that a table does not vary along to size 1."""
     for i, size in enumerate(table.shape[: table.ndim - outputs]):
         if size > 1 and np.array_equal(table.take(0, axis=i), table.take(1, axis=i)):
             table = table.take([0], axis=i)
@@ -35,7 +40,7 @@ def compact[T: np.generic](table: NDArray[T], *, outputs: int = 0) -> NDArray[T]
 
 
 def normalized_binary(table: NDArray[np.float64], unit: int) -> NDArray[np.float64]:
-    """Apply the binary64 row normalization once, preserving both tails."""
+    """Divide each row of a binary table by its sum, once, keeping both probabilities."""
     total = table[..., :1] + table[..., 1:]
     if np.all(total == 1.0):
         return table
@@ -45,7 +50,10 @@ def normalized_binary(table: NDArray[np.float64], unit: int) -> NDArray[np.float
 
 
 def binary_ratio(selected: float, other: float) -> tuple[int, int]:
-    """Keep the smaller binary64 probability and complement it exactly."""
+    """Return a probability as an exact fraction, given it and its complement as floats.
+
+    The smaller of the two is converted exactly, and the other is its complement.
+    """
     if selected <= other:
         return selected.as_integer_ratio()
     numerator, divisor = other.as_integer_ratio()
@@ -54,11 +62,18 @@ def binary_ratio(selected: float, other: float) -> tuple[int, int]:
 
 @dataclass(frozen=True, slots=True)
 class Binary:
-    """Keep both sides of a binary row until a bounded block is available.
+    """The probabilities of a binary unit's two states, as a pair of arrays.
 
-    The arrays are views of normalized binary64 probabilities. The exact
-    complement of a positive tail may itself round to one, so it cannot
-    be stored as a float before multiplication.
+    If one of them is very small, the float nearest to the other is 1. With both at hand,
+    the larger one can still be computed exactly, as 1 minus the smaller
+    (:func:`binary_ratio`).
+
+    Attributes
+    ----------
+    selected : numpy.ndarray
+        The probabilities that a calculation uses.
+    other : numpy.ndarray
+        The probability of the other state for each entry of ``selected``.
     """
 
     selected: NDArray[np.float64]
@@ -66,16 +81,20 @@ class Binary:
 
     @property
     def shape(self) -> tuple[int, ...]:
-        """Return the shape of the selected probabilities."""
+        """The shape of ``selected``, which is also that of ``other``."""
         return self.selected.shape
 
     def squeeze(self) -> Binary:
-        """Drop unit axes from both views."""
+        """Return the pair without the axes of size 1."""
         return Binary(self.selected.squeeze(), self.other.squeeze())
 
 
 def binary(table: NDArray[np.float64], letter: int | None = None) -> Binary:
-    """Pair either the full normalized binary table or one observed column."""
+    """Return the probabilities in a binary table together with those of the other state.
+
+    ``letter`` chooses one next state, which removes the last axis. By default both next
+    states are included.
+    """
     if letter is None:
         return Binary(table, table[..., ::-1])
     return Binary(np.asarray(table[..., letter]), np.asarray(table[..., 1 - letter]))
@@ -94,7 +113,7 @@ def _slice(source: _Source, index: tuple[slice | int, ...]) -> _Source:
 
 
 def integers(values: Likelihood) -> tuple[NDArray[np.object_], int]:
-    """Express a binary64 array as integers with a common power-of-two divisor."""
+    """Return floats as exact integers with a common divisor, which is a power of two."""
     # A compact factor can have many singleton axes. NumPy's flat
     # iterator rejects more than 32 dimensions even on a two-entry row.
     if isinstance(values, Binary):
@@ -116,10 +135,11 @@ def background_weights(
     alphabet: tuple[int, ...],
     system: tuple[int, ...],
 ) -> NDArray[np.object_]:
-    """Sum joint integer likelihoods over system inputs, keeping all axes.
+    """Return the likelihood of each background state, as exact integers up to a scale.
 
-    The omitted divisor of each factor cancels in posterior normalization.
-    Call only after :func:`fits` has bounded the full input space.
+    The likelihoods are multiplied and summed over the system's inputs, keeping all
+    axes. The scale cancels when the weights are normalized. Call this only after
+    :func:`fits` has bounded the size of the full input space.
     """
     weights = np.ones(alphabet, dtype=object)
     for likelihood in likelihoods:
@@ -133,7 +153,7 @@ type _Table = tuple[_Scopes, NDArray[np.object_]]
 
 
 def _product(tables: list[_Table]) -> _Table:
-    """Multiply binary tables on a shared set of sorted variable labels."""
+    """Multiply tables of binary variables, with their axes matched by variable."""
     if len(tables) == 1:
         return tables[0]
     scope = tuple(sorted({i for axes, _ in tables for i in axes}))
@@ -146,7 +166,11 @@ def _product(tables: list[_Table]) -> _Table:
 def _joint_block(
     factors: list[Factor], order: list[int], fixed: dict[int, int]
 ) -> tuple[NDArray[np.object_], int]:
-    """Sum a slice of the product. Only active axes consume array dimensions."""
+    """Multiply factors and sum over the variables in ``order``, with others held fixed.
+
+    ``fixed`` gives the value of each variable that is held. Returns the sums as integers
+    and their common divisor.
+    """
     tables: list[_Table] = []
     divisor = 1
     for labels, source in factors:
@@ -182,13 +206,26 @@ def sum_product(
     retry: bool = True,
     extra_work: int = 0,
 ) -> tuple[NDArray[np.object_], int] | None:
-    """Exactly sum binary factors except over the retained variables.
+    """Multiply binary factors and sum over all variables except ``keep``, exactly.
 
-    Each input has one axis per label, sorted by ascending label.
-    Entries are binary64 probabilities or integer counts. Return the
-    numerator and its common binary divisor, or None when elimination
-    would exceed the budget. Every retained label must occur.
-    ``extra_work`` can raise the slice budget for a large posterior.
+    Parameters
+    ----------
+    factors : list of tuple
+        The factors. Each is a tuple of variables, in ascending order, and a table with
+        one axis of size 2 for each of them. The entries are probabilities or integers.
+    keep : tuple of int, optional
+        The variables that are not summed over. Each must occur in a factor.
+    retry : bool, optional
+        Whether to compute the sum in parts if a table would be too large. Each part
+        holds some of the variables at given values.
+    extra_work : int, optional
+        A number of table entries. A large one allows more parts.
+
+    Returns
+    -------
+    tuple or None
+        The sums as integers, with one axis for each variable in ``keep``, and their
+        common divisor. ``None`` if a table would be too large.
     """
     from pyphi.core.repertoire_algebra import (
         _elimination_order,  # pyright: ignore[reportPrivateUsage]
@@ -249,7 +286,11 @@ def sum_product(
 def connected_outputs(
     parents: Iterable[tuple[int, ...]], keep: tuple[int, ...]
 ) -> list[int]:
-    """Find the observations connected to any retained input."""
+    """Return which outputs are connected to any of the inputs in ``keep``.
+
+    An output is connected if it depends on one of these inputs, or if it shares any
+    input with a connected output. ``parents`` gives the inputs of each output.
+    """
     uses: dict[int, list[int]] = {}
     scopes = list(parents)
     for i, scope in enumerate(scopes):
@@ -266,7 +307,10 @@ def connected_outputs(
 
 
 def observed_factors(likelihoods: Iterable[Likelihood]) -> list[Factor]:
-    """Label the nontrivial axes of compact binary likelihoods."""
+    """Return likelihoods as factors, each with the inputs that it depends on.
+
+    An axis of size 1 means that a likelihood does not depend on that input.
+    """
     return [
         (tuple(i for i, s in enumerate(row.shape) if s > 1), row.squeeze())
         for row in likelihoods
@@ -276,7 +320,7 @@ def observed_factors(likelihoods: Iterable[Likelihood]) -> list[Factor]:
 def _hidden_components(
     factors: list[Factor], keep: tuple[int, ...]
 ) -> Iterable[list[Factor]]:
-    """Separate products linked only through known or retained inputs."""
+    """Yield groups of factors that share no variables except those in ``keep``."""
     uses: dict[int, list[int]] = {}
     for j, (scope, _) in enumerate(factors):
         for i in scope:
@@ -301,12 +345,12 @@ def _hidden_components(
 def _posterior_product(
     factors: list[Factor], keep: tuple[int, ...]
 ) -> tuple[NDArray[np.object_], int] | None:
-    """Retry large likelihood products one hidden component at a time.
+    """Return :func:`sum_product`, trying further ways if a table would be too large.
 
-    If a floating-point contraction already required a large product,
-    allow enough slices to cover that width. The integer table limit
-    is unchanged. Different components may share retained inputs. Their
-    weights must be multiplied before normalizing the joint posterior.
+    The first is to allow more parts, as many as a calculation with floats would need.
+    The second is to hold variables that several factors share, until the factors
+    separate into groups (:func:`_hidden_components`). Each group is then summed by
+    itself, and the results are multiplied. ``None`` is returned if this fails too.
     """
     from pyphi.core.repertoire_algebra import elimination_work_entries
     from pyphi.core.tpm.marginalization import (
@@ -359,12 +403,12 @@ def _posterior_product(
 def weight_blocks(
     likelihoods: Iterable[Likelihood], keep: tuple[int, ...]
 ) -> Iterable[tuple[tuple[tuple[int, int], ...], int] | None]:
-    """Stream nonzero exterior weights, retaining each block's divisor.
+    """Yield the likelihood of each state of the inputs in ``keep``, one block at a time.
 
-    The low bits index a block, the high bits select one. On a refusal
-    use fewer low bits to leave space for temporary labels. Only the
-    first block needs this search because the scopes are identical.
-    The weights share a scale only within a block.
+    Each block is a tuple of pairs and a divisor. A pair is the number of a state, in
+    little-endian order, and its likelihood times the divisor, as an integer. States with
+    a likelihood of 0 are left out. Each block has its own divisor. If a table would be
+    too large, the last item is ``None``.
     """
     yield from factor_blocks(observed_factors(likelihoods), keep)
 
@@ -372,7 +416,7 @@ def weight_blocks(
 def factor_blocks(
     factors: list[Factor], keep: tuple[int, ...]
 ) -> Iterable[tuple[tuple[tuple[int, int], ...], int] | None]:
-    """Stream posterior blocks with explicit input labels, including at large n."""
+    """Yield the blocks of :func:`weight_blocks` for likelihoods given as factors."""
     width = min(len(keep), _MAX_CELLS.bit_length() - 1)
     block = 0
     while block < 1 << (len(keep) - width):
@@ -406,7 +450,12 @@ def projected_weights(
     *,
     retry: bool = False,
 ) -> NDArray[np.object_] | None:
-    """Unnormalized joint likelihood on selected inputs in little-endian order."""
+    """Return the likelihood of each state of the inputs in ``keep``, as integers.
+
+    The result has one axis, with the states in little-endian order. The likelihoods have
+    a common divisor, which is not returned. ``retry`` allows the slower ways of
+    :func:`_posterior_product`. ``None`` is returned if a table would be too large.
+    """
     factors = observed_factors(likelihoods)
     result = (
         _posterior_product(factors, keep)
@@ -418,13 +467,17 @@ def projected_weights(
 
 @dataclass(slots=True)
 class DyadicSum:
-    """Sum numerators at different binary scales without general GCDs."""
+    """An exact sum of fractions whose divisors are powers of two.
+
+    Of two such divisors one is always a multiple of the other, so fractions can be added
+    without finding a greatest common divisor.
+    """
 
     numerator: int = 0
     divisor: int = 1
 
     def add(self, value: int, scale: int) -> None:
-        """Accumulate the ratio of an integer and a power of two."""
+        """Add ``value / scale`` to the sum, where ``scale`` is a power of two."""
         if not value:
             return
         shift = scale.bit_length() - self.divisor.bit_length()
@@ -436,7 +489,7 @@ class DyadicSum:
         self.numerator += value
 
     def normalized(self, mass: DyadicSum, count: int = 1) -> float:
-        """Divide by a posterior mass and an arbitrary endpoint count once."""
+        """Return the sum divided by ``mass`` and by ``count``, rounded once."""
         return (self.numerator * mass.divisor) / (self.divisor * mass.numerator * count)
 
 
@@ -448,7 +501,18 @@ def average_cells(
     result: NDArray[np.float64],
     mask: NDArray[np.bool_],
 ) -> None:
-    """Round individual readings when a full integer forward table is too large."""
+    """Compute some entries of an average of transition probabilities, exactly.
+
+    This is for a table that is too large to be converted to integers as a whole. The
+    average is over the states of the inputs in ``keep``, weighted by their likelihoods
+    (:func:`factor_blocks`). The entries that ``mask`` marks are computed one by one,
+    rounded once and written to ``result``.
+
+    Raises
+    ------
+    pyphi.exceptions.IntractableCauseInversionError
+        If the likelihoods cannot be computed because a table would be too large.
+    """
     from itertools import batched
 
     # Positive rows in an explicit forward table cost at least this
@@ -491,6 +555,6 @@ def replace(
     numerator: NDArray[np.object_],
     divisor: int,
 ) -> None:
-    """Round selected ratios once, including ties to even at zero."""
+    """Write ``numerator / divisor`` to the entries that ``mask`` marks, rounded once."""
     selected = numerator.reshape(result.shape)[mask]
     result[mask] = [int(n) / divisor for n in selected]

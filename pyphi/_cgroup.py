@@ -1,9 +1,8 @@
 # pyright: strict
-"""Shared cgroup v1/v2 hierarchy path traversal.
+"""Where Linux keeps the CPU and memory limits of a process.
 
-Used by :mod:`pyphi.parallel._resources` (CPU quota) and
-:mod:`pyphi.cache.cache_utils` (memory allowance) so both follow identical
-parsing, ancestor-chain walking, and path-traversal guards.
+A container or a cluster's scheduler sets these limits by means of control
+groups (cgroups), of which there are two versions.
 """
 
 from __future__ import annotations
@@ -18,26 +17,26 @@ def cgroup_hierarchy_dirs(
     cgroup_root: Path = Path("/sys/fs/cgroup"),
     self_cgroup: Path = Path("/proc/self/cgroup"),
 ) -> tuple[list[Path], list[Path]]:
-    """Return ``(v2_dirs, v1_dirs)`` covering the process's group and ancestors.
+    """Return the folders of the process's control groups and of all those above them.
 
     Parameters
     ----------
     controller : str
-        cgroup v1 controller name to match (e.g. ``"cpu"`` or ``"memory"``).
-    v1_mounts : tuple[str, ...], optional
-        Mount directory names under ``cgroup_root`` for v1 controllers.
-        Defaults to ``(controller,)``.
+        The resource, ``"cpu"`` or ``"memory"``.
+    v1_mounts : tuple of str, optional
+        The folders in ``cgroup_root`` that version 1 can use for it. By
+        default, only one with the name of the resource.
     cgroup_root : pathlib.Path, optional
-        Mount point of the cgroup filesystem.
+        Where the control groups are mounted.
     self_cgroup : pathlib.Path, optional
-        File listing the process's cgroup memberships (``/proc/self/cgroup``).
+        The file that names the groups of the process.
 
     Returns
     -------
-    tuple[list[pathlib.Path], list[pathlib.Path]]
-        Deduplicated cgroup v2 directories and cgroup v1 directories, each
-        including the hierarchy root so container-namespaced limits are always
-        consulted even when ``self_cgroup`` cannot be read.
+    tuple of list of pathlib.Path
+        The folders for version 2 and those for version 1. The highest folder is
+        always included, because the limit of a container can be there, even if
+        ``self_cgroup`` cannot be read.
     """
     mounts = v1_mounts or (controller,)
     v2: list[Path] = [cgroup_root]

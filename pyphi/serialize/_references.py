@@ -1,4 +1,4 @@
-"""Checked local references to shared parts of a serialized result."""
+"""Store parts that several objects share once, and refer to them by position."""
 
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -16,32 +16,30 @@ def _check_position(position: Any, size: int, field: str) -> None:
 
 
 def positions(values: Iterable[Any], size: int, field: str) -> tuple[int, ...]:
-    """Check stored references into a sequence of ``size`` items.
+    """Check stored positions in a sequence of ``size`` items and return them.
 
-    A document refers to an item of an already decoded sequence by its
-    position. Python accepts a negative position and reads it from the end,
-    so an unchecked reference can resolve to an item other than the one the
-    writer meant, without an error.
+    Python reads a negative position from the end of a sequence, so a damaged
+    file could otherwise give the wrong item without an error.
 
     Parameters
     ----------
-    values : Iterable[Any]
+    values : iterable
         The stored positions.
     size : int
-        The length of the sequence they refer into.
+        The length of the sequence.
     field : str
-        The wire field that holds them, for the error message.
+        The name of the stored field, for the error message.
 
     Returns
     -------
-    tuple[int, ...]
+    tuple of int
         The positions, unchanged.
 
     Raises
     ------
     ValueError
-        If a value is not an integer in ``range(size)``, or a position
-        occurs more than once.
+        If a value is not an integer in ``range(size)``, or occurs more than
+        once.
     """
     positions = tuple(values)
     for position in positions:
@@ -52,7 +50,7 @@ def positions(values: Iterable[Any], size: int, field: str) -> tuple[int, ...]:
 
 
 def at[T](items: Sequence[T], index: int, field: str) -> T:
-    """Resolve one position without allowing Python's negative indices."""
+    """Return the item at a stored position, refusing negative ones."""
     _check_position(index, len(items), field)
     return items[index]
 
@@ -66,7 +64,7 @@ AC_SIA_FIELDS = ("_partition_ties", "_nexus_ties")
 
 
 def _symbolic_owner(group: Any) -> Any:
-    """Return the real first member without traversing the symbolic family."""
+    """Return the first member of a set of ties that is stored as a rule, or None."""
     from pyphi.models._lazy_ties import MappedMiceTieSequence
     from pyphi.models._lazy_ties import PartitionTieSequence
 
@@ -78,11 +76,10 @@ def _symbolic_owner(group: Any) -> Any:
 
 
 class TieTable:
-    """Index reachable identities once, retaining each ordered group of peers.
+    """Collects tied objects, so that each object and each group is stored once.
 
-    A member's partition group can differ from the selected object's, and a
-    group need not contain the object that refers to it. Group indices keep
-    both the traversal and the representation linear in the shared data.
+    A group of ties need not contain the object that refers to it, and the
+    members of a group can refer to different groups.
     """
 
     def __init__(self, roots: Iterable[Any]) -> None:
@@ -105,7 +102,7 @@ class TieTable:
         return self.indices[key]
 
     def group(self, members: Iterable[Any]) -> int:
-        """Index a group and add its unseen members to the traversal."""
+        """Add a group and return its position. Its members are added too."""
         key = id(members)
         if key not in self._by_group:
             self._keepalive.append(members)
@@ -127,7 +124,7 @@ class TieTable:
         return self.group(group)
 
     def links(self, fields: tuple[str, ...]) -> tuple[tuple[Any, ...], ...]:
-        """Discover the finite graph, visiting each symbolic owner once."""
+        """Return the positions of the groups that each object refers to."""
         return tuple(
             tuple(
                 self._link(
@@ -141,7 +138,7 @@ class TieTable:
         )
 
     def pack(self, peers: Iterable[Any], links: tuple) -> schema.TieTableSchema:
-        """Store each group just once, after discovery of all peers."""
+        """Return the stored form of the table."""
         return schema.TieTableSchema(
             peers=tuple(peers),
             groups=tuple(self.groups),
@@ -151,7 +148,7 @@ class TieTable:
 
 
 def attach_ties(nodes: list[Any], table: Any, fields: tuple[str, ...]) -> None:
-    """Wire a complete table after constructing every node, retaining cycles."""
+    """Restore the ties among objects that have all been created."""
     if len(table.links) != len(nodes):
         raise ValueError("the number of tie links must match the number of objects")
     lists = set(positions(table.list_groups, len(table.groups), "ties.list_groups"))
@@ -190,13 +187,13 @@ def attach_ties(nodes: list[Any], table: Any, fields: tuple[str, ...]) -> None:
 
 
 class StateReferences:
-    """Index each RIA's specified state and the other members of its family."""
+    """Remembers which specified states are already stored, and where."""
 
     def __init__(self) -> None:
         self._seen: dict[int, schema.SpecifiedStateRefSchema] = {}
 
     def reference(self, spec: Any, row: int) -> schema.SpecifiedStateRefSchema | None:
-        """Refer to an already stored state or register a newly seen family."""
+        """Return where a state is stored, or None after recording it as stored here."""
         if spec is None:
             return None
         if (ref := self._seen.get(id(spec))) is not None:
@@ -208,7 +205,7 @@ class StateReferences:
 
 
 def state(ref: schema.SpecifiedStateRefSchema, earlier: list[Any]) -> Any:
-    """Look up a state only in rows already reconstructed."""
+    """Return the specified state that a reference stands for."""
     spec = at(earlier, ref.ria, "specified_state.ria").specified_state
     if spec is None:
         raise ValueError("specified_state.ria names an RIA without a specified state")

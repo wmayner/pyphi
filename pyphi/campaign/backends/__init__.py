@@ -1,12 +1,15 @@
-"""Pluggable execution backends for PyPhi campaigns.
+"""Where the tasks of a campaign can run.
 
-All built-in backends operate over the same scheduler-agnostic campaign
-directory:
+:class:`~pyphi.campaign.LocalBackend` runs them on this machine and
+:class:`~pyphi.campaign.DaskBackend` runs them on a Dask cluster.
+:class:`~pyphi.campaign.HTCondorBackend` and
+:class:`~pyphi.campaign.SlurmBackend` write job files for a batch scheduler, and
+can submit them. All of them use the same campaign directory, so a campaign
+started with one can be finished with another.
 
-- :class:`LocalBackend` — local process pool, thread pool, or sequential runner.
-- :class:`HTCondorBackend` — HTCondor / CHTC submit files and worker wrapper.
-- :class:`SlurmBackend` — Slurm job-array script.
-- :class:`DaskBackend` — coordinator-checkpointed Dask Distributed execution.
+Pass a backend to :meth:`.Campaign.run`, :meth:`.Campaign.stage` or
+:meth:`.Campaign.submit`. To use its default settings, pass its name:
+``"local"``, ``"dask"``, ``"htcondor"`` or ``"slurm"``.
 """
 
 from __future__ import annotations
@@ -39,7 +42,27 @@ _NAMED_BACKENDS: dict[str, type[Any]] = {
 
 
 def resolve_backend(backend: Any) -> Any:
-    """Resolve a backend name or instance to a :class:`CampaignBackend`."""
+    """Return the backend with a given name.
+
+    Parameters
+    ----------
+    backend : CampaignBackend or str
+        ``"local"``, ``"dask"``, ``"slurm"`` or ``"htcondor"`` (also
+        ``"condor"`` or ``"chtc"``), for a backend with its default settings. A
+        backend object is returned unchanged.
+
+    Returns
+    -------
+    CampaignBackend
+        The backend.
+
+    Raises
+    ------
+    ValueError
+        If the name is unknown.
+    TypeError
+        If ``backend`` is neither a name nor a backend.
+    """
     if isinstance(backend, str):
         key = backend.strip().lower()
         cls = _NAMED_BACKENDS.get(key)

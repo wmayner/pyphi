@@ -1,6 +1,6 @@
 # pyright: strict
 # direction.py
-"""Causal directions."""
+"""Cause and effect directions."""
 
 from enum import IntEnum
 from enum import unique
@@ -8,9 +8,34 @@ from enum import unique
 
 @unique
 class Direction(IntEnum):
-    """Constant that parametrizes cause and effect methods.
+    """The direction of a causal analysis: cause or effect.
 
-    Accessed using ``Direction.CAUSE`` and ``Direction.EFFECT``, etc.
+    A mechanism in its present state constrains both its past, through its
+    *cause*, and its future, through its *effect*. Functions that evaluate one of
+    the two take a direction, and results that hold both can be indexed by one, as
+    in ``sia.system_state[Direction.CAUSE]``.
+
+    Attributes
+    ----------
+    CAUSE
+        The cause side: the purview is one step before the mechanism.
+    EFFECT
+        The effect side: the purview is one step after the mechanism.
+    BIDIRECTIONAL
+        Both sides together. Only some functions accept it, such as
+        :func:`pyphi.actual.account`.
+
+    Notes
+    -----
+    The members are integers, and ``CAUSE`` is 0, so it counts as false in a
+    boolean test. To check whether a direction was given, compare with ``None``.
+
+    Examples
+    --------
+    >>> Direction.CAUSE.flip()
+    EFFECT
+    >>> Direction.both()
+    (CAUSE, EFFECT)
     """
 
     CAUSE = 0
@@ -28,32 +53,28 @@ class Direction(IntEnum):
     def order(
         self, mechanism: tuple[int, ...], purview: tuple[int, ...]
     ) -> tuple[tuple[int, ...], tuple[int, ...]]:
-        """Order the mechanism and purview in time.
+        """Return the mechanism and purview in the order of time.
 
-        For ``CAUSE`` the purview lies one step earlier than the mechanism:
-        the purview is at *t* − 1 and the mechanism at *t*. For ``EFFECT`` the
-        purview lies one step later: the mechanism is at *t* and the purview at
-        *t* + 1.
+        Connections run from the first to the second. A cause purview is one
+        step before the mechanism, and an effect purview is one step after it.
 
         Parameters
         ----------
         mechanism : tuple[int, ...]
-            Node indices of the mechanism (at time *t*).
+            The indices of the units in the mechanism.
         purview : tuple[int, ...]
-            Node indices of the purview.
+            The indices of the units in the purview.
 
         Returns
         -------
         tuple[tuple[int, ...], tuple[int, ...]]
-            The pair ordered from earlier to later in time: ``(purview,
-            mechanism)`` for ``CAUSE`` and ``(mechanism, purview)`` for
-            ``EFFECT``.
+            ``(purview, mechanism)`` for ``CAUSE`` and ``(mechanism, purview)``
+            for ``EFFECT``.
 
         Raises
         ------
         ValueError
-            If the direction is neither ``CAUSE`` nor ``EFFECT`` (for example
-            ``BIDIRECTIONAL``).
+            If the direction is ``BIDIRECTIONAL``.
         """
         if self is Direction.CAUSE:
             return purview, mechanism
@@ -68,19 +89,21 @@ class Direction(IntEnum):
 
     @classmethod
     def both(cls) -> tuple["Direction", "Direction"]:
+        """Return ``(CAUSE, EFFECT)``, for example to loop over the two."""
         return (cls.CAUSE, cls.EFFECT)
 
     @classmethod
     def all(cls) -> tuple["Direction", "Direction", "Direction"]:
+        """Return ``(CAUSE, EFFECT, BIDIRECTIONAL)``."""
         return (cls.CAUSE, cls.EFFECT, cls.BIDIRECTIONAL)
 
     def flip(self) -> "Direction":
-        """Return the opposite single direction (``CAUSE`` ↔ ``EFFECT``).
+        """Return the opposite direction: ``EFFECT`` for ``CAUSE``, and the reverse.
 
         Raises
         ------
         ValueError
-            If called on ``Direction.BIDIRECTIONAL``.
+            If the direction is ``BIDIRECTIONAL``.
         """
         if self is Direction.CAUSE:
             return Direction.EFFECT

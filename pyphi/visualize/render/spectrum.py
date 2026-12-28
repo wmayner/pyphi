@@ -1,4 +1,4 @@
-"""phi-by-degree relation spectrum panel."""
+"""The ``"spectrum"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
@@ -15,12 +15,25 @@ if TYPE_CHECKING:
 def render_relation_spectrum(
     projection: CESProjection, theme: Theme, fig: go.Figure | None = None
 ) -> go.Figure:
-    """A 2-D bar panel of relation count and sum of phi per relation degree.
+    """Draw the sum of φ_r over the relations of each degree.
 
-    Reads the projection's closed-form ``degree_spectrum`` (count and Σφ_r per
-    degree), so the high-degree structure that is hard to read in the 3-D
-    hypergraph view is summarized exactly, whatever relation cap the other
-    views use.
+    This is the ``"spectrum"`` view of :func:`~pyphi.visualize.plot_ces`. The number of
+    relations of each degree is shown when the pointer is over a bar. It covers every
+    relation of the structure, however many are in ``projection.edges``.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
     """
     go = require_plotly()
     spectrum = projection.degree_spectrum

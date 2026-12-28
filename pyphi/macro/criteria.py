@@ -1,17 +1,17 @@
-"""Intrinsic-unit criteria (Marshall et al. 2026, Eqs. 16-17).
+"""The requirements that a macro unit must meet to be a unit of a complex.
 
-A candidate macro unit J with direct constituents ``V^J`` exists as one
-unit only if its constituent system -- the system of the elements of
-``V^J`` over the full universe, with everything else as background --
-is integrated (Eq. 16) and strictly more irreducible than every
-competing system that can be built within the unit's footprint from
-units whose update grain, in micro updates, is at most the candidate's
-own τ_J (Eq. 17). The candidate's mapping enters neither criterion, so
-mapped variants of one decomposition at one update grain share a
-verdict.
+Take the system whose units are the constituents of a macro unit. Its φₛ must be
+positive (Marshall et al. 2026, Eq. 16). It must also be higher than the φₛ of
+every other system that can be built from the same micro units and the same
+apportioned background units, out of units whose micro grain is no longer than
+that of the macro unit (Eq. 17). The paper calls such a unit *maximally
+irreducible within*. If some of the constituents are macro units, they must meet
+the same requirements (Fig. 3).
 
-This module holds the pure criteria logic. The competitor set
-``f(U^J, W^J, τ_J)`` is materialized by :mod:`pyphi.macro.search`.
+The mapping of the macro unit does not matter, and micro units are exempt.
+
+:func:`~pyphi.macro.search.is_intrinsic_unit` checks all of this for one macro
+unit. The functions in this module do parts of it.
 """
 
 from __future__ import annotations
@@ -29,7 +29,21 @@ from pyphi.substrate import Substrate
 
 
 class Reason(Enum):
-    """Why a candidate unit is valid or invalid."""
+    """Why a macro unit meets the requirements for a unit of a complex, or does not.
+
+    Attributes
+    ----------
+    VALID
+        It meets them.
+    NOT_INTEGRATED
+        φₛ of the system of its constituents is 0 (Marshall et al. 2026, Eq. 16).
+    NOT_MAXIMAL
+        A competing system has a higher φₛ (Eq. 17).
+    TIED
+        No competing system has a higher φₛ, but at least one has the same φₛ (Eq. 17).
+    INVALID_CONSTITUENT
+        One of its constituents is a macro unit that does not meet them.
+    """
 
     VALID = "VALID"
     NOT_INTEGRATED = "NOT_INTEGRATED"
@@ -40,28 +54,29 @@ class Reason(Enum):
 
 @dataclass(frozen=True)
 class UnitVerdict:
-    """The outcome of checking Eqs. 16-17 for one candidate decomposition.
+    """Whether a macro unit meets the requirements for a unit of a complex, and why.
+
+    :func:`~pyphi.macro.search.is_intrinsic_unit` returns one.
 
     Attributes
     ----------
     valid : bool
-        Whether the candidate passed the checks performed.
+        Whether it meets all the requirements that were checked.
     reason : Reason
-        ``VALID``, or which criterion failed: ``NOT_INTEGRATED``
-        (Eq. 16), ``NOT_MAXIMAL`` or ``TIED`` (Eq. 17). A candidate
-        that passes locally can still have an ``INVALID_CONSTITUENT``.
+        The first requirement that it fails, or ``Reason.VALID``.
     phi : float
-        φₛ(v^J), the constituent system's integrated information.
+        φₛ of the system of its constituents.
     witness : MacroSystem or None
-        The competitor that beat or tied the candidate, if any.
+        If the reason is ``NOT_MAXIMAL`` or ``TIED``, the competing system with the
+        highest φₛ.
     witness_phi : float or None
-        The witness's φₛ.
+        φₛ of ``witness``.
     num_competitors : int
-        Size of the competitor set ``f(U^J, W^J, τ_J)``.
+        The number of competing systems, including those whose φₛ was not computed
+        because an upper bound showed that it is lower.
     failed_constituent : tuple[MacroUnit, UnitVerdict] or None
-        For ``INVALID_CONSTITUENT``, the first rejected direct constituent
-        in canonical order and its own verdict. The other fields describe
-        the candidate's local comparison.
+        If the reason is ``INVALID_CONSTITUENT``, the first constituent that does not
+        meet the requirements, and its own verdict.
     """
 
     valid: bool
@@ -79,24 +94,27 @@ def judge_candidate(
     *,
     num_gated: int = 0,
 ) -> UnitVerdict:
-    """Eqs. 16-17 given φₛ(v^J) and the evaluated competitor set.
+    """Compare the φₛ of a macro unit's constituents with that of its competitors.
 
-    The caller supplies the competitors and checks the eligibility of
-    the constituents separately. A positive φₛ satisfies integration.
-    Compare positive competitors at ``config.numerics.precision``.
-    A candidate that ties its strongest
-    competitor is invalid with reason ``TIED``.
+    This applies Marshall et al. (2026), Eqs. 16 and 17, to values that have already
+    been computed. :func:`~pyphi.macro.search.is_intrinsic_unit` computes them, and also
+    checks the constituents.
 
     Parameters
     ----------
     phi : float
-        The candidate's φₛ(v^J).
-    competitors : Iterable[tuple[MacroSystem, float]]
-        ``(system, φₛ)`` pairs for ``f(U^J, W^J, τ_J)``.
-    num_gated : int
-        Competitors certified — by a φₛ upper bound
-        strictly below ``phi`` — unable to beat or tie the candidate;
-        counted in ``num_competitors`` but never evaluated.
+        φₛ of the system of the macro unit's constituents.
+    competitors : iterable of tuple[MacroSystem, float]
+        The competing systems, each with its φₛ.
+    num_gated : int, optional
+        The number of other competing systems, whose φₛ is known to be lower without
+        having been computed. They are only counted. The default is 0.
+
+    Returns
+    -------
+    UnitVerdict
+        Valid if ``phi`` is positive and higher than that of every competitor. A value
+        that is equal at ``config.numerics.precision`` is a tie, which is not valid.
     """
     competitors = tuple(competitors)
     if not numerics.strictly_positive(phi):
@@ -151,10 +169,20 @@ def _as_unit(constituent: MacroUnit | int) -> MacroUnit:
 
 
 def canonical_units(units: Iterable[MacroUnit]) -> tuple[MacroUnit, ...]:
-    """The units of a system in canonical order.
+    """Sort the units of a system, so that their order does not matter.
 
-    Sorting makes systems that differ only in unit order compare and
-    hash equal, so memoized evaluations are shared.
+    Systems with the same units then compare equal and have the same hash.
+
+    Parameters
+    ----------
+    units : iterable of MacroUnit
+        The units of the system.
+
+    Returns
+    -------
+    tuple[MacroUnit, ...]
+        The units in order of their micro constituents, then of their micro grain,
+        mapping and background apportionment.
     """
     return tuple(
         sorted(
@@ -174,16 +202,26 @@ def constituent_system(
     constituents: Iterable[MacroUnit | int],
     micro_history,
 ) -> MacroSystem:
-    """The system of a unit's direct constituents (Eq. 16).
+    """Create the system whose units are the constituents of a macro unit.
 
-    Each element of ``V^J`` participates with its full definition: a
-    micro index becomes an identity micro unit; a meso constituent
-    keeps its mapping, grain, and apportionment. The system spans the
-    full universe, with all remaining micro units as background.
+    A macro unit meets the requirements for a unit of a complex only if this system has
+    φₛ > 0 (Marshall et al. 2026, Eq. 16). All the other micro units are its background.
 
-    ``micro_history`` (oldest first; a bare state is accepted when the
-    constituents have micro grain 1) may be longer than the
-    constituents require; only the trailing window is used.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units.
+    constituents : iterable of int or MacroUnit
+        The constituents of the macro unit.
+    micro_history : sequence
+        The states of the whole substrate, as for
+        :meth:`MacroSystem.from_micro() <pyphi.macro.system.MacroSystem.from_micro>`,
+        which also describes the errors that can be raised.
+
+    Returns
+    -------
+    MacroSystem
+        The system.
     """
     units = canonical_units(_as_unit(c) for c in constituents)
     return MacroSystem.from_micro(substrate, units, micro_history)
@@ -194,15 +232,31 @@ def unit_integration(
     constituents: Iterable[MacroUnit | int],
     micro_history,
 ) -> float:
-    """φₛ(v^J): the constituent system's integrated information (Eq. 16).
+    """Compute φₛ of the system whose units are the constituents of a macro unit.
 
-    A constituent system whose state is unreachable specifies no cause
-    and cannot exist; its integration is zero.
+    A macro unit meets the requirements for a unit of a complex only if this is positive
+    (Marshall et al. 2026, Eq. 16).
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units.
+    constituents : iterable of int or MacroUnit
+        The constituents of the macro unit.
+    micro_history : sequence
+        The states of the whole substrate, as for
+        :meth:`MacroSystem.from_micro() <pyphi.macro.system.MacroSystem.from_micro>`.
+
+    Returns
+    -------
+    float
+        φₛ. It is 0 if no earlier state could have led to the current state of the
+        constituents.
 
     Raises
     ------
     pyphi.exceptions.TransitionUnreachableError
-        If consecutive micro states have zero transition probability.
+        If a state in ``micro_history`` cannot follow the one before it.
     """
     try:
         system = constituent_system(substrate, constituents, micro_history)

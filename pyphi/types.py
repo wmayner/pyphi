@@ -1,10 +1,5 @@
 # pyright: strict
-"""Type aliases for PyPhi.
-
-Centralized type aliases used throughout the PyPhi codebase, for consistency
-and readability. Import domain-specific types from this module rather than
-using raw primitive types or numpy types directly.
-"""
+"""Names for the types that PyPhi uses in annotations."""
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,80 +9,81 @@ from numpy.typing import NDArray
 # =============================================================================
 
 type UnitIndex = int
-"""Index of a single node in a substrate."""
+"""The index of a unit in its substrate, starting from 0."""
 
 type UnitIndices = tuple[UnitIndex, ...]
-"""Tuple of node indices representing a set of nodes."""
+"""The indices of a set of units."""
 
 type State = tuple[int, ...]
-"""State of a substrate or system, one integer per node.
+"""The state of a substrate or a system, with one integer for each unit.
 
-Each entry is an index into that node's alphabet: ``0`` or ``1`` for a
-binary node, and ``0..k-1`` for a node with a ``k``-valued alphabet.
+Each entry says which of its states the unit is in: 0 or 1 for a binary unit, and 0 to
+k − 1 for a unit with k states.
 """
 
 type Mechanism = tuple[UnitIndex, ...]
-"""A mechanism is a set of nodes, represented as a tuple of node indices."""
+"""The indices of the units of a mechanism, which can specify a cause and an effect."""
 
 type Purview = tuple[UnitIndex, ...]
-"""A purview is a set of nodes over which a repertoire is defined."""
+"""The indices of the units of a purview, over which a repertoire is defined."""
 
 # =============================================================================
 # NumPy Array Types
 # =============================================================================
 
 type TPMArray = NDArray[np.float64]
-"""Transition Probability Matrix as a numpy array of float64 values.
+"""A transition probability matrix, as an array.
 
-The TPM defines the causal structure of a substrate by specifying the probability
-of each node being ON given the state of its inputs.
+It gives the probabilities of the units' next states given their current states.
+:mod:`pyphi.convert` describes its forms.
 """
 
 type ConnectivityMatrix = NDArray[np.int_]
-"""Connectivity matrix defining which nodes are connected.
+"""A connectivity matrix, as an array of 0s and 1s.
 
-A binary matrix where ``cm[i, j] == 1`` indicates node ``i`` has a causal
-effect on node ``j`` (i.e. ``i`` is an input to ``j``).
+The entry ``cm[i, j]`` is 1 if there is a connection from unit ``i`` to unit ``j``.
 """
 
 type Repertoire = NDArray[np.float64]
-"""Probability distribution over states (cause or effect repertoire).
+"""A probability distribution over the states of a purview, as an array.
 
-Repertoires represent the cause or effect power of a mechanism over a purview.
+It has one axis for each unit of the substrate. The axis of a unit outside the purview
+has size 1.
 """
 
 type StateArray = NDArray[np.int_]
-"""Array representation of a state (as opposed to tuple representation)."""
+"""The state of a substrate or a system, as an array instead of a tuple."""
 
 # =============================================================================
 # Phi Types
 # =============================================================================
 
 type Phi = float
-"""Integrated information value (φ).
-
-Can represent small phi (mechanism integration) or big phi (system integration).
-"""
+"""An amount of integrated information, such as φ, φₛ or Φ."""
 
 type SmallPhi = float
-"""Small phi (φ) - integrated information of a mechanism."""
+"""φ, the integrated information of a mechanism."""
 
 type BigPhi = float
-"""Big phi (Φ) - integrated information of a system."""
+"""Φ, the structure integrated information of a cause-effect structure in IIT 4.0.
+
+In IIT 3.0, Φ is the integrated information of a system. The integrated information of a
+system in IIT 4.0 is φₛ.
+"""
 
 # =============================================================================
 # Distance Measure Types
 # =============================================================================
 
 type Distance = float
-"""Distance between two probability distributions or structures."""
+"""The distance between two probability distributions or cause-effect structures."""
 
 # =============================================================================
 # Configuration Types
 # =============================================================================
 
 type Precision = int
-"""Numerical precision for floating point comparisons."""
+"""The number of decimal places to which numbers are compared."""
 
 # =============================================================================
 # General Utility Types

@@ -1,5 +1,5 @@
 # cache/cache_utils.py
-"""Common utilities for caching."""
+"""The memory limit of the caches, and the store that keeps to it."""
 
 from __future__ import annotations
 
@@ -31,11 +31,7 @@ _CacheInfo = namedtuple(
 
 @lru_cache(maxsize=1)
 def _process_handle(pid: int) -> psutil.Process:
-    """The psutil handle for ``pid``, kept for reuse.
-
-    Constructing the handle is far more expensive than reading resident
-    memory from an existing one. A forked child obtains its own handle.
-    """
+    """Return the ``psutil`` object for a process, which is slow to create."""
     return psutil.Process(pid)
 
 
@@ -43,30 +39,25 @@ def _cgroup_memory_limit(
     cgroup_root: Path = Path("/sys/fs/cgroup"),
     self_cgroup: Path = Path("/proc/self/cgroup"),
 ) -> int | None:
-    """Resident-memory limit of this process's cgroup, or ``None`` if unconfined.
+    """Return the memory limit of the process's control group, or ``None``.
 
-    Reads the memory limit at the process's own group and at every ancestor
-    group up to the hierarchy root — ``memory.max`` under cgroup v2,
-    ``memory.limit_in_bytes`` under v1 — and returns the smallest one found.
-    An ancestor's limit binds every group below it, and scheduler-managed
-    layouts (Slurm, systemd slices) commonly place the limit on a parent
-    rather than on the process's own leaf group. A literal ``max``, or a value
-    at or above total physical memory, means no limit at that level — cgroup
-    v1 represents "unlimited" as a number near the word size rather than as a
-    sentinel.
+    A cluster's scheduler or a container sets such a limit, often on a group
+    above that of the process. The smallest limit among these groups applies. A
+    limit of ``max``, or one that is not below the memory of the computer,
+    counts as none.
 
     Parameters
     ----------
     cgroup_root : pathlib.Path, optional
-        Mount point of the cgroup hierarchy.
+        Where the control groups are mounted.
     self_cgroup : pathlib.Path, optional
-        The file naming this process's groups.
+        The file that names the groups of the process.
 
     Returns
     -------
     int or None
-        The limit in bytes, or ``None`` when the process may use the whole
-        machine or the limit cannot be read.
+        The limit in bytes. It is ``None`` if there is no limit or it cannot be
+        read.
     """
     v2, v1 = cgroup_hierarchy_dirs(
         "memory",
@@ -96,24 +87,21 @@ def _cgroup_memory_limit(
 
 @lru_cache(maxsize=1)
 def memory_limit_bytes() -> int:
-    """Resident memory this process may use.
+    """Return how much memory the process may use, in bytes.
 
-    The process's cgroup allowance when it is confined to less than the
-    machine — a scheduler-managed job, a container, a cgroup — and total
-    physical memory otherwise. Cached, since the allowance is fixed when the
-    process starts.
+    This is the limit set by a cluster's scheduler or a container, if there is
+    one, or else the memory of the computer. It is read once.
     """
     limit = _cgroup_memory_limit()
     return limit if limit is not None else psutil.virtual_memory().total
 
 
 def memory_full():
-    """Check if the memory is too full for further caching.
+    """Whether the process uses so much memory that the caches should not grow.
 
-    Measures resident memory against ``memory_ceiling_bytes`` when that
-    is set, and otherwise against ``memory_ceiling_percentage`` of the
-    memory this process may use (see :func:`memory_limit_bytes`) — which is the
-    machine's total only when the process is free to use all of it.
+    The limit is ``pyphi.config.memory_ceiling_bytes`` if that is set. Otherwise
+    it is ``pyphi.config.memory_ceiling_percentage`` of
+    :func:`memory_limit_bytes`.
     """
     return _governor.resident_bytes() >= _ceiling_bytes()
 
@@ -124,10 +112,11 @@ _worker_share: ContextVar[int | None] = ContextVar("pyphi_worker_share", default
 
 
 def _local_worker_share(num_workers: int, settings: Any) -> int | None:
-    """Divide a percentage budget after accounting for the parent's RSS.
+    """Return how much memory each worker process may use before its caches stop growing.
 
-    The parent and all local workers draw on the same machine or cgroup.
-    Explicit byte limits already apply to individual processes.
+    The workers share what the main process leaves of the limit. Returns
+    ``None`` if ``memory_ceiling_bytes`` is set, because that already applies to
+    each process.
     """
     if settings.memory_ceiling_bytes is not None:
         return None
@@ -148,20 +137,19 @@ _lock = threading.RLock()
 
 
 _ENTRY_OVERHEAD_BYTES = 512
-"""Non-payload cost of one entry: its key, the value object, and a dict slot.
+"""The estimated size of an entry apart from its value.
 
-One constant rather than a per-entry measurement, since sizing each key exactly
-would cost more than the admission it informs.
-"""
+It covers the key, the value object and the place in the dictionary. Measuring
+each key would take longer than it is worth."""
 
 _ARRAY_DIM_BYTES = 16
-"""Per-dimension cost of an ndarray's shape and strides, one intp each."""
+"""The size of the shape and stride of an array, for each dimension."""
 
 _MISSING = object()
 
 
 def _ndarray_weight(value: np.ndarray) -> int:
-    """Payload bytes kept alive by an ndarray (owning buffer + dimension metadata)."""
+    """Return the size of the memory that an array keeps in use, in bytes."""
     owner = value
     while isinstance(owner.base, np.ndarray):
         owner = owner.base
@@ -169,14 +157,22 @@ def _ndarray_weight(value: np.ndarray) -> int:
 
 
 def entry_weight(value: Any) -> int:
-    """Estimated bytes one cached value occupies, including its key and slot.
+    """Return the estimated size of a cache entry in bytes, including its key.
 
-    An ndarray view keeps its whole underlying buffer alive, and the cache may be that
-    buffer's only owner, so a view is charged the buffer of the array it derives from. A
-    base that is itself also cached is then charged twice, so the estimate is
-    conservative. Containers (sequences, mappings, sets, dataclasses) are weighed
-    recursively so tuples or records holding ndarrays are charged for their array
-    buffers as well as their elements.
+    The arrays inside a value are included, whether it is a sequence, a mapping,
+    a set or a dataclass. A view of an array counts with the full size of the
+    array that it belongs to, because it keeps that array in memory. If both are
+    in a cache, the array is counted twice, so the estimate can be too high.
+
+    Parameters
+    ----------
+    value : object
+        The cached value.
+
+    Returns
+    -------
+    int
+        The size.
     """
     if isinstance(value, np.ndarray):
         return _ENTRY_OVERHEAD_BYTES + _ndarray_weight(value)
@@ -192,30 +188,27 @@ def entry_weight(value: Any) -> int:
 
 
 _SEQUENCE_HEADER_BYTES = 56
-"""Object header of a tuple or list, before its element pointers."""
+"""The size of an empty tuple or list."""
 
 _MAPPING_HEADER_BYTES = 240
-"""Baseline hash-table overhead of a dict or set."""
+"""The size of an empty dictionary or set."""
 
 _POINTER_BYTES = 8
 
 _SCALAR_BYTES = 32
-"""A small int or similar leaf, counted once rather than by identity.
+"""The size that is assumed for a number or any other small value.
 
-Small integers are interned, so charging each occurrence overstates a table of
-index tuples. The overstatement is uniform across entries, which is what the
-bound compares.
-"""
+Python keeps only one copy of each small integer, so the estimate is too high
+for a table of indices. It is too high for all entries alike, and only their
+relative sizes matter."""
 
 _MAX_WEIGHT_DEPTH = 4
 
 
 def _element_weight(element: Any, depth: int = 0) -> int:
-    """Bytes one element of a cached container occupies.
+    """Return the estimated size of a value inside a container.
 
-    Recurses through nested containers (tuples, lists, mappings, sets, and
-    dataclasses) to a fixed depth and charges embedded ndarrays by their owning
-    buffer.
+    Containers inside it are followed for a few levels.
     """
     if isinstance(element, np.ndarray):
         return _ndarray_weight(element)
@@ -244,7 +237,7 @@ def _element_weight(element: Any, depth: int = 0) -> int:
 
 
 class _Slot:
-    """Per-entry metadata for lock-free CLOCK / second-chance lookups."""
+    """A cache entry, with its size and whether it was used recently."""
 
     __slots__ = ("key", "referenced", "value", "weight")
 
@@ -256,7 +249,7 @@ class _Slot:
 
 
 class _MemoryGovernor:
-    """Share the process's available cache bytes among all live stores."""
+    """Divides the memory for caches among all the caches of the process."""
 
     def __init__(self) -> None:
         self.stores: weakref.WeakSet[ByteBoundedStore] = weakref.WeakSet()
@@ -269,7 +262,7 @@ class _MemoryGovernor:
         self.rss = 0
 
     def resident_bytes(self) -> int:
-        """Sample RSS every 50 ms, refreshing immediately after fork."""
+        """Return the memory that the process uses, measured at most every 50 ms."""
         now = time.monotonic()
         pid = os.getpid()
         with _lock:
@@ -280,7 +273,7 @@ class _MemoryGovernor:
             return self.rss
 
     def on_clear(self, freed_bytes: int) -> None:
-        """Credit cleared bytes and unlatch any stale admission budget (lock held)."""
+        """Take note that a cache was emptied. The lock must be held."""
         self.occupied = max(0, self.occupied - freed_bytes)
         self.budget = None
         self.sample = -1.0
@@ -323,13 +316,30 @@ _governor = _MemoryGovernor()
 
 
 class ByteBoundedStore:
-    """A byte-weighted CLOCK (second-chance LRU) store sharing the memory allowance.
+    """The entries of a cache, which make room for new ones when memory is short.
 
-    Hits are lock-free (one dictionary lookup and a boolean mark on the entry
-    slot), so concurrent threads never contend on a global lock during reads.
-    When resident memory reaches the configured ceiling, admissions take the
-    governor lock and displace unreferenced least-recently-admitted entries
-    from the largest store.
+    All of these stores share the limit that :func:`memory_full` describes. Once
+    it is reached, an entry is added only if older ones can be removed, starting
+    with the store that uses the most memory.
+
+    Parameters
+    ----------
+    on_evict : callable, optional
+        Called with the key of each entry that is removed to make room.
+
+    Attributes
+    ----------
+    data : dict
+        The entries.
+
+    Notes
+    -----
+    Reading does not need a lock, so threads do not wait for one another.
+
+    Entries are considered for removal in the order in which they were added.
+    One that was used since it was last considered is kept and moves to the end
+    of the queue. This is the CLOCK algorithm, which approximates the removal of
+    the least recently used entry.
     """
 
     lock = _lock
@@ -347,15 +357,15 @@ class ByteBoundedStore:
 
     @property
     def nbytes(self) -> int:
-        """Estimated bytes held by this store's entries."""
+        """The estimated size of the entries, in bytes."""
         return self._weight
 
     def metrics(self) -> tuple[int, int, int, int]:
-        """Resident bytes, evictions, admissions and refusals for lack of space."""
+        """Return the size in bytes and the evictions, admissions and rejections."""
         return self.nbytes, self.evictions, self.admissions, self.rejections
 
     def lookup(self, key: Any) -> Any:
-        """Read an entry without acquiring a lock and mark it recently used."""
+        """Return an entry and mark it as used. If it is missing, return ``_MISSING``."""
         slot = self._entries.get(key)
         if slot is None:
             return _MISSING
@@ -364,10 +374,10 @@ class ByteBoundedStore:
         return slot.value
 
     def admit(self, key: Any, value: Any) -> bool:
-        """Store a computed miss if it fits the shared budget.
+        """Add an entry, if there is room for it.
 
-        Returns ``True`` if the entry was stored, ``False`` if it was already
-        present or did not fit the budget.
+        Returns ``True`` if it was added, and ``False`` if it did not fit or was
+        already there.
         """
         if key in self._entries:
             return False
@@ -387,7 +397,7 @@ class ByteBoundedStore:
             return False
 
     def evict_oldest(self) -> int:
-        """Free the oldest unreferenced entry under the governor lock."""
+        """Remove the first entry not used recently, and return its size in bytes."""
         with self._store_lock:
             while self.data:
                 key = next(iter(self.data))
@@ -408,7 +418,7 @@ class ByteBoundedStore:
             return 0
 
     def discard(self, key: Any) -> None:
-        """Remove an entry if present, crediting its original charge."""
+        """Remove an entry, if it is there."""
         with self._store_lock:
             slot = self._entries.pop(key, None)
             if slot is not None:
@@ -416,6 +426,7 @@ class ByteBoundedStore:
                 self._weight -= slot.weight
 
     def clear(self) -> None:
+        """Remove every entry and reset the statistics."""
         with self.lock:
             with self._store_lock:
                 freed = self._weight
@@ -428,9 +439,9 @@ class ByteBoundedStore:
 
 
 class _HashedSeq(list):
-    """This class guarantees that ``hash()`` will be called no more than once
-    per element.  This is important because the ``lru_cache()`` will hash the
-    key multiple times on a cache miss.
+    """A list that computes its hash only once.
+
+    A key is hashed several times when it is not found in the cache.
     """
 
     __slots__ = ("hashvalue",)
@@ -456,14 +467,10 @@ def _make_key(
     type=type,
     len=len,
 ):
-    """Make a cache key from optionally typed positional and keyword arguments.
+    """Return the key for a call with these arguments.
 
-    The key is constructed in a way that is flat as possible rather than as a
-    nested structure that would take more memory.
-
-    If there is only a single argument and its data type is known to cache its
-    hash value, then that argument is returned without a wrapper.  This saves
-    space and improves lookup speed.
+    A single argument of a simple type is used as the key itself, which saves
+    memory and time.
     """
     if fasttypes is None:
         fasttypes = {int, str, frozenset, type(None)}

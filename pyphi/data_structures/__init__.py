@@ -1,5 +1,5 @@
 # pyright: strict
 # data_structures/__init__.py
-"""Provides implementations of various data structures."""
+"""Data structures used throughout PyPhi."""
 
 from .frozen_map import FrozenMap as FrozenMap

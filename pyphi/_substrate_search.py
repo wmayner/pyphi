@@ -1,10 +1,8 @@
 # pyright: strict
-"""Substrate-level candidate iteration, purview pruning, and complex search.
+"""The systems of a substrate, and which of them are complexes.
 
-These functions are formalism-agnostic: they walk candidate subsets of a
-:class:`~pyphi.substrate.Substrate`, evaluate each candidate under the active
-IIT formalism, and condense irreducible candidates into complexes via the
-recursive exclusion cascade. Re-exported from :mod:`pyphi.substrate`.
+Use these functions from :mod:`pyphi.substrate`, or as methods of
+:class:`~pyphi.substrate.Substrate`.
 """
 
 from __future__ import annotations
@@ -43,34 +41,39 @@ def irreducible_purviews(
     mechanism: Mechanism,
     purviews: Iterable[Purview],
 ) -> list[Purview]:
-    """Return all purviews which are irreducible for the mechanism.
+    """Return the purviews that the connections do not rule out.
+
+    A purview is ruled out if its connections with the mechanism fall into separate
+    groups. Then φ is zero, or a purview unit has no connection with the mechanism and φ
+    is at least as large without it. The mechanism can still be reducible over a purview
+    that is returned, because of the transition probabilities.
 
     Parameters
     ----------
     cm : numpy.ndarray
-        An N × N connectivity matrix.
+        The connectivity matrix of the substrate. Entry ``(i, j)`` is 1 if unit i
+        is an input to unit j.
     direction : Direction
-        ``CAUSE`` or ``EFFECT``.
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
     mechanism : tuple[int, ...]
-        The mechanism in question.
+        The unit indices of the mechanism.
     purviews : Iterable[tuple[int, ...]]
-        The purviews to check.
+        The unit indices of each purview to check.
 
     Returns
     -------
     list[tuple[int, ...]]
-        All purviews in ``purviews`` which are not reducible over
-        ``mechanism``.
+        The purviews that remain.
 
     Raises
     ------
     ValueError
-        If ``direction`` is invalid.
+        If ``direction`` is neither cause nor effect.
     """
     rows, bits = connectivity._cm_masks(cm)  # pyright: ignore[reportPrivateUsage]
 
     def reducible(purview: Purview) -> bool:
-        """Return ``True`` if purview is trivially reducible."""
+        """Return whether the connections rule out ``purview`` for the mechanism."""
         _from, to = direction.order(mechanism, purview)
         return connectivity._block_reducible_masks(  # pyright: ignore[reportPrivateUsage]
             rows, bits, _from, to
@@ -86,7 +89,10 @@ def reachable_systems(
     subset: Iterable[int | str] | None = None,
     **system_options: Any,
 ) -> Iterator[System]:
-    """Generate every system over a subset of units whose state is reachable.
+    """Yield every system of a substrate whose state is reachable.
+
+    The state of a system is reachable if some previous state can lead to it, given
+    the state of the units outside the system.
 
     Parameters
     ----------
@@ -94,17 +100,16 @@ def reachable_systems(
         The substrate.
     state : tuple
         The state of the substrate's units.
-    subset : optional
-        The units whose nonempty subsets are generated, by index or label.
-        ``None`` uses every unit.
+    subset : Iterable[int or str], optional
+        The units to form systems from, as indices or labels. All of them by
+        default.
     **system_options
-        Keyword arguments of :class:`~pyphi.system.System`.
+        Further arguments of :class:`~pyphi.system.System`.
 
     Yields
     ------
     System
-        One system per nonempty subset whose state is reachable, largest
-        first.
+        A system. The largest come first.
     """
     from pyphi import exceptions
     from pyphi.substrate import (
@@ -128,11 +133,18 @@ def reachable_systems(
 def systems(
     substrate: Substrate, state: tuple[Any, ...], **kwargs: Any
 ) -> Iterator[System]:
-    """Return a generator of all **possible** systems of a substrate.
+    """Yield every system of a substrate whose state is reachable.
 
-    .. note::
-        Does not return systems that are in an impossible state (after
-        conditioning the system TPM on the state of the other units).
+    This is the same as :func:`reachable_systems`.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple
+        The state of the substrate's units.
+    **kwargs
+        Passed to :func:`reachable_systems`.
     """
     return reachable_systems(substrate, state, **kwargs)
 
@@ -140,11 +152,25 @@ def systems(
 def possible_complexes(
     substrate: Substrate, state: tuple[Any, ...], **kwargs: Any
 ) -> Iterator[System]:
-    """Return a generator of systems of a substrate that could be a complex.
+    """Yield the systems of a substrate that could be complexes.
 
-    The powerset of units that have at least one input and one output. Units
-    with no inputs or no outputs cannot be part of a main complex because
-    they have no causal link with the rest of the system.
+    These are the systems in which every unit has an input and an output in the
+    substrate, and whose state is reachable. A system with any other unit is not
+    strongly connected, so it has φₛ = 0.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple
+        The state of the substrate's units.
+    **kwargs
+        Further arguments of :class:`~pyphi.system.System`.
+
+    Yields
+    ------
+    System
+        A system. The largest come first.
     """
     return reachable_systems(
         substrate, state, subset=substrate.causally_significant_units, **kwargs
@@ -152,10 +178,10 @@ def possible_complexes(
 
 
 def _resolved_sia() -> tuple[Any, dict[str, Any]]:
-    """Select the registered evaluator once for all candidates.
+    """Return the function that evaluates a candidate system, and its options.
 
-    Workers receive the active configuration. The evaluator also checks
-    the background convention pinned by each individual candidate.
+    It is the ``evaluate_system`` method of the configured version of IIT, looked up
+    once for all candidates.
     """
     from pyphi.conf import config
     from pyphi.formalism import FORMALISM_REGISTRY
@@ -167,14 +193,13 @@ def _resolved_sia() -> tuple[Any, dict[str, Any]]:
 def _candidate_systems(
     substrate: Substrate, state: tuple[Any, ...], candidates: Iterable[Any]
 ) -> dict[UnitIndices, System]:
-    """The candidate systems ``candidates`` names, each a subset of units or a
-    :class:`~pyphi.system.System` of ``substrate`` in ``state``.
+    """Return the systems that ``candidates`` describes, by their unit indices.
 
-    Candidates that name the same units, however they are spelled, are kept
-    once, at their first occurrence: two copies of one system would tie with
-    each other in the exclusion cascade and exclude each other. A flat
-    sequence of indices or labels, such as ``(0, 1)`` or ``("A", "B")``, is
-    one candidate, as in :func:`pyphi.sweep`.
+    Each is given as a set of units or as a :class:`~pyphi.system.System` of
+    ``substrate`` in ``state``. Candidates with the same units are kept once, at the
+    first occurrence, because two copies would tie and exclude each other. A flat
+    sequence of indices or labels, such as ``(0, 1)`` or ``("A", "B")``, is one
+    candidate, as in :func:`pyphi.sweep`.
     """
     from pyphi.substrate import (
         _coerce_state_to_indices,  # pyright: ignore[reportPrivateUsage]
@@ -226,24 +251,41 @@ def all_sias(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> list[Any]:
-    """Return SIAs for every candidate system of the substrate.
+    """Return the irreducibility analysis of every candidate system of a substrate.
 
-    Includes reducible (φₛ = 0) candidates. ``candidates`` gives the
-    candidate systems, each as a subset of units (unit indices or labels)
-    or as a :class:`~pyphi.system.System` of this substrate in ``state``;
-    candidates that name the same units, such as ``(0, 1)``, ``(1, 0)`` and
-    ``("A", "B")``, are evaluated once, at their first occurrence.
-    A supplied system keeps its partition and background settings.
-    The default is :func:`possible_complexes`, which skips subsets
-    containing units that lack either inputs or outputs in the substrate —
-    a mathematically safe optimization, since such candidates are not
-    strongly connected and have φₛ = 0.
+    This includes the candidates with φₛ = 0. A candidate with φₛ > 0 is not
+    necessarily a complex; use :func:`complexes` for those.
 
-    ``formalism`` selects the version of IIT for this call only, as on
-    :func:`pyphi.analyze`. ``parallel`` and ``progress`` govern the
-    evaluation of the candidates; ``None`` defers to
-    ``config.infrastructure.parallel_complex_evaluation``. Each candidate's
-    own analysis runs without a progress bar.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple
+        The state of the substrate's units.
+    candidates : Iterable, optional
+        The systems to evaluate. Each is a set of units, as indices or labels, or a
+        :class:`~pyphi.system.System` of this substrate in this state, which keeps
+        its partition and background conditioning. Candidates with the same units
+        are evaluated once. Defaults to :func:`possible_complexes`, which leaves out
+        only systems with φₛ = 0.
+    formalism : str or Mapping, optional
+        The version of IIT for this call, as in :func:`pyphi.analyze`. Defaults to
+        the one in the configuration.
+    parallel : bool, optional
+        Whether to evaluate candidates in parallel. Defaults to
+        ``config.infrastructure.parallel_complex_evaluation``.
+    progress : bool, optional
+        Whether to show a progress bar. Defaults to the configuration.
+
+    Returns
+    -------
+    list[SystemIrreducibilityAnalysis]
+        The analysis of each candidate.
+
+    Notes
+    -----
+    There are up to 2ⁿ − 1 candidates for n units. Give ``candidates`` to evaluate
+    fewer.
     """
     from pyphi.conf import presets
 
@@ -263,13 +305,12 @@ def _evaluate_candidates(
     progress: bool | None,
     only_positive: bool = False,
 ) -> tuple[list[Any], dict[UnitIndices, System]]:
-    """Return ordered SIAs and the explicit systems needed for tie-breaking.
+    """Return the analyses of the candidates, and the systems that the caller supplied.
 
-    Rebuilding a supplied system from its indices loses its partition and
-    pinned background. The default powerset stays lazy and needs no lookup.
-    When ``only_positive`` is true, reducible (φₛ = 0) candidates are dropped
-    during streaming (and inside parallel workers) rather than retained until
-    the sweep completes.
+    The supplied systems are needed again if ties have to be resolved, because their
+    partition and background conditioning cannot be recovered from their indices. If
+    ``only_positive`` is True, analyses with φₛ = 0 are discarded as soon as they are
+    computed.
     """
     from pyphi import conf
     from pyphi.conf import config
@@ -330,12 +371,24 @@ def irreducible_sias(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> list[Any]:
-    """Return candidate SIAs with φₛ > 0.
+    """Return the irreducibility analysis of every candidate system with φₛ > 0.
 
-    These are *not* complexes — overlapping candidates may both appear in
-    the returned list. The complexes (a subset satisfying exclusion) are
-    obtained from :func:`complexes`. The arguments are as in
-    :func:`all_sias`.
+    These systems can overlap, so they are not necessarily complexes; use
+    :func:`complexes` for those.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple
+        The state of the substrate's units.
+    candidates, formalism, parallel, progress : optional
+        As in :func:`all_sias`.
+
+    Returns
+    -------
+    list[SystemIrreducibilityAnalysis]
+        The analysis of each candidate with φₛ > 0.
     """
     from pyphi.conf import presets
 
@@ -360,28 +413,47 @@ def complexes(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> tuple[Any, ...]:
-    """Return the complexes of the substrate in its current state.
+    """Return the complexes of a substrate in a state.
 
-    Complexes are found by recursive exclusion: accept the candidate with the
-    highest φₛ, exclude every candidate that overlaps it, and repeat on the
-    candidates that remain. A candidate that an accepted complex has excluded
-    takes no further part, so a complex can overlap a candidate with higher
-    φₛ when another complex excluded that candidate. The returned tuple is
-    non-overlapping, ordered by φₛ descending. The arguments are as in
-    :func:`all_sias`.
+    The candidate system with the highest φₛ is a complex. Every candidate that shares
+    units with it is excluded, and the rule is repeated among the rest (Albantakis et
+    al. 2023, Eq. 25). The complexes therefore do not overlap.
 
-    The search walks SIAs in descending φₛ tiers and groups survivors into
-    overlap cliques per tier. Each multi-candidate clique escalates to the
-    Composition cascade (maximum Φ), and ties at Composition fail the
-    exclusion postulate. The Φ comparison reuses each candidate's SIA
-    and any partition or background settings on the supplied system.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple
+        The state of the substrate's units.
+    candidates, formalism, parallel, progress : optional
+        As in :func:`all_sias`.
+
+    Returns
+    -------
+    tuple[Complex, ...]
+        The complexes, from the highest φₛ to the lowest. It is empty if no
+        candidate has φₛ > 0. The ``excluded`` attribute of each lists the
+        candidates that overlap it.
+
+    Examples
+    --------
+    >>> from pyphi import examples
+    >>> system = examples.grid3_system()
+    >>> for found in complexes(system.substrate, system.state):
+    ...     print(found.unit_indices, round(found.phi, 3))
+    (2,) 0.07
+    (0,) 0.07
+    (1,) 0.043
 
     Notes
     -----
-    For results computed under an earlier version of IIT (see
-    :doc:`/howto/earlier-versions`): IIT 3.0 provides no paper-canonical
-    system-level tie-break, so under it multi-candidate cliques are skipped
-    as indeterminate and the tier walk continues to the next group.
+    If candidates that share units tie for the highest φₛ, the one with the highest Φ
+    is the complex, which requires computing their cause-effect structures. If Φ
+    also ties, none of them is a complex. IIT 3.0 has no rule for ties, so there none
+    of the tied candidates is a complex.
+
+    There are up to 2ⁿ − 1 candidates for n units. Give ``candidates`` to consider
+    fewer. The result then depends on which candidates you give.
     """
     from pyphi.conf import presets
     from pyphi.models.complex import Complex
@@ -454,12 +526,24 @@ def maximal_complex(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> Any:
-    """Return the complex with maximum φₛ over the substrate.
+    """Return the complex with the highest φₛ of a substrate in a state.
 
-    Equivalent to the first element of :func:`complexes`; the arguments are
-    as in :func:`all_sias`. Returns a
-    null-object :class:`~pyphi.models.complex.Complex` (falsy, with empty
-    units) when no irreducible candidate exists.
+    This is the first of :func:`complexes`, which takes as long to compute.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple
+        The state of the substrate's units.
+    candidates, formalism, parallel, progress : optional
+        As in :func:`all_sias`.
+
+    Returns
+    -------
+    Complex
+        The complex. If there is none, the object returned has no units and φₛ = 0,
+        and is false in a condition such as ``if found:``.
     """
     from pyphi.conf import presets
     from pyphi.models.complex import Complex

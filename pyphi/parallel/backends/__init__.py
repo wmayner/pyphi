@@ -1,6 +1,6 @@
 # pyright: strict
 # parallel/backends/__init__.py
-"""Backend implementations for parallel computation."""
+"""The parallel backends: processes, threads and Dask."""
 
 from .local_process import LocalMapReduce
 

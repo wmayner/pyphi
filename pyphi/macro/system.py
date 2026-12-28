@@ -1,18 +1,8 @@
-"""MacroSystem: a system of macro units analyzed by the IIT pipeline.
+"""Systems whose units are macro units.
 
-``MacroSystem`` subclasses :class:`~pyphi.system.System` over a
-synthetic macro-level :class:`~pyphi.substrate.Substrate` built from the
-construction's effect TPM (all-ones connectivity, one binary node per
-macro unit). The cause-side TPM properties are overridden with the
-construction's cause TPM: the two directions differ in their treatment
-of micro background units (Eqs. 33-34), so the cause TPM is not
-derivable from the synthetic substrate. Everything else — nodes,
-repertoires, partitions, ``sia``/``ces`` — is inherited unchanged, and
-the pipeline consumes a ``MacroSystem`` exactly like a ``System``.
-
-Once the macro TPMs are built there is no further reference to the
-background units, the units' grains, or their micro constituents; macro
-units are perturbed uniformly over their two states like any units.
+:meth:`MacroSystem.from_micro` computes the cause and effect TPMs of the macro
+units from the substrate of their micro units. The rest of the analysis is the
+same as for a system of micro units.
 """
 
 from __future__ import annotations
@@ -36,12 +26,12 @@ from pyphi.system import System
 
 
 def _require_marginalized_background() -> None:
-    """Raise unless the cause-side background is causally marginalized.
+    """Raise an error unless the configured treatment of the background is supported.
 
-    The macro cause TPM weights the micro background before the update window
-    by its posterior (Marshall et al. 2026, Eq. 34), which matches
-    ``CAUSAL_MARGINALIZATION`` and has no counterpart that conditions the
-    background on its current state.
+    The cause TPM of a system of macro units weights the states of the background before
+    the update window by their probability given the observed state (Marshall et al.
+    2026, Eq. 34). This corresponds to ``CAUSAL_MARGINALIZATION``. There is no
+    counterpart that fixes the background at its current state.
     """
     from pyphi.conf import config as _config
 
@@ -86,11 +76,30 @@ def _micro_labels(substrate: Substrate, units) -> tuple[str, ...] | None:
 
 @dataclass(frozen=True, eq=False)
 class MacroSystem(System):
-    """A system of macro units, consumed by the pipeline like a System.
+    """A candidate system whose units are macro units.
 
-    Construct with :meth:`from_micro`. The inherited ``substrate`` field
-    holds the synthetic macro substrate; the micro universe lives in
-    ``micro_substrate``.
+    Create one with :meth:`from_micro`. It has the methods of
+    :class:`~pyphi.system.System`, such as ``sia()`` for φₛ and ``ces()`` for the
+    cause-effect structure.
+
+    Attributes
+    ----------
+    macro_units : tuple[MacroUnit, ...]
+        The units of the system.
+    micro_substrate : Substrate
+        The substrate of the micro units.
+    micro_history : tuple[tuple[int, ...], ...]
+        The states of ``micro_substrate`` that give the macro units their current state,
+        oldest first.
+    macro_cause_marginal : FactoredTPM
+        The same as :attr:`cause_marginal`.
+
+    Notes
+    -----
+    The attributes that it shares with :class:`~pyphi.system.System` are about the macro
+    units. ``substrate`` has one binary unit for each macro unit and the effect TPM of
+    the macro units, and ``state`` is their current state. No unit is external, because
+    the two TPMs already take the background of micro units into account.
     """
 
     macro_units: tuple[MacroUnit, ...] = ()
@@ -111,33 +120,67 @@ class MacroSystem(System):
         micro_history,
         unit_labels=None,
     ) -> MacroSystem:
-        """Build a MacroSystem from a micro substrate and macro units.
+        """Create a system of macro units from the substrate of their micro units.
+
+        The TPMs of the macro units are computed as in Marshall et al. (2026), Eqs.
+        26-42 (see :mod:`pyphi.macro.tpm`). The micro units that are not in any macro
+        unit are the background.
 
         Parameters
         ----------
         substrate : Substrate
-            The binary micro universe.
+            The substrate of the micro units, all of which must be binary.
         macro_units : sequence of MacroUnit
-            The system's macro units (Eq. 19 must hold).
-        micro_history : sequence of universe states
-            Observed universe micro states, oldest first. The construction
-            uses the trailing ``max(tau_J)`` entries. A bare state is
-            accepted when every unit has micro grain 1.
-        unit_labels : optional
-            Labels for the macro units. If None, each unit is labelled by
-            its micro constituents' labels in ``substrate``, joined (``"A"``
-            for a unit over micro unit ``A``, ``"AB"`` for a unit over ``A``
-            and ``B``), so the system prints in the substrate's labels; when
-            two units would share a label, the default labels are used.
+            The units of the system. To include a micro unit, use
+            :func:`~pyphi.macro.units.micro_unit`. No two units can have a micro
+            constituent or an apportioned background unit in common (Eq. 19).
+        micro_history : sequence
+            The states of the whole substrate at successive updates, oldest first and
+            ending with the current state. As many are needed as the largest
+            :attr:`~pyphi.macro.units.MacroUnit.micro_grain` among the units. If that is
+            1, the current state by itself is enough.
+        unit_labels : sequence of str, optional
+            Labels for the macro units. By default, each one gets the labels of its
+            micro constituents, joined together, such as ``"AB"``. If two units would
+            get the same label, the default labels of a new substrate are used instead.
+
+        Returns
+        -------
+        MacroSystem
+            The system, in the state that ``micro_history`` gives its units.
 
         Raises
         ------
         ValueError
-            If ``config.formalism.iit.background_conditioning`` is not
-            ``"CAUSAL_MARGINALIZATION"``, the only background convention the
-            macro cause TPM is defined for.
+            If the substrate is not binary, the units cannot form a system in it, or
+            ``micro_history`` is too short. Also if the configuration sets IIT 3.0, or a
+            ``background_conditioning`` other than ``"CAUSAL_MARGINALIZATION"``. Macro
+            units are not defined for these.
         pyphi.exceptions.TransitionUnreachableError
-            If consecutive states have zero transition probability.
+            If a state in ``micro_history`` cannot follow the one before it.
+        pyphi.exceptions.StateUnreachableError
+            If no earlier state could have led to the first one used of
+            ``micro_history``, or to the current state of the macro units.
+
+        Examples
+        --------
+        Two units that are rarely 1 unless both were 1 before, and a macro unit that is
+        1 when either of them is:
+
+        >>> import numpy as np
+        >>> import pyphi
+        >>> from pyphi.macro import MacroSystem, MacroUnit, coarse_grain
+        >>> tpm = np.array([[0.05, 0.05], [0.05, 0.06], [0.06, 0.05], [0.95, 0.95]])
+        >>> substrate = pyphi.Substrate(tpm, unit_labels=["A", "B"])
+        >>> either = MacroUnit((0, 1), update_grain=1, mapping=coarse_grain(2, [1, 2]))
+        >>> system = MacroSystem.from_micro(substrate, [either], (0, 0))
+
+        The macro unit has a higher φₛ than the system of the two micro units:
+
+        >>> round(float(system.sia().phi), 3)
+        0.148
+        >>> round(float(pyphi.System(substrate, (0, 0)).sia().phi), 3)
+        0.005
         """
         _require_marginalized_background()
         macro_units = tuple(macro_units)
@@ -180,13 +223,19 @@ class MacroSystem(System):
     @property
     # A macro system's cause TPM is one FactoredTPM, not ``CauseMarginals``.
     def cause_marginal(self) -> FactoredTPM:  # pyright: ignore[reportIncompatibleMethodOverride]
-        """The construction's cause TPM (Eqs. 26-40, cause weighting)."""
+        """The cause TPM of the macro units.
+
+        It differs from the effect TPM in how it treats the background. The states of
+        the background before the update window are weighted by their probability given
+        the observed state (Marshall et al. 2026, Eq. 34), while the effect TPM fixes
+        the background at its current state (Eq. 33).
+        """
         assert self.macro_cause_marginal is not None
         return self.macro_cause_marginal
 
     @property
     def proper_cause_marginal(self) -> FactoredTPM:
-        """Identical to :attr:`cause_marginal`: there is no macro background."""
+        """The same as :attr:`cause_marginal`, because no unit is external."""
         return self.cause_marginal
 
     def __eq__(self, other: object) -> bool:

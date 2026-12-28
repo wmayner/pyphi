@@ -1,10 +1,12 @@
 """Exact search for the minimum partition of a system under IIT 4.0.
 
-The search evaluates every directed set partition of a system (Albantakis et
-al. 2023, Eq. 15) from the per-unit factor tables of
-:mod:`pyphi.formalism.iit4._kernels`, without building a partitioned system
-for each one, and returns the partitions that the general search would
-select.
+For given specified states, the minimum partition is the directed set
+partition of the system (Albantakis et al. 2023, Eq. 15) with the least
+normalized φ (Eq. 23). The general search builds a partitioned system for each
+partition. This module finds the same minimum partition, ties, runner-up and
+margin from the per-unit factor tables of
+:mod:`pyphi.formalism.iit4._kernels`. :func:`pyphi.formalism.iit4.sia` uses it
+for systems of 2 to 20 units when :func:`applicable` holds.
 
 A directed set partition assigns to each part of a set partition of the
 system one of three directions: the connections into the part are severed,
@@ -19,6 +21,21 @@ connections to unit j are severed is
 The partitioned probability is the product over units of a factor that
 depends only on that set (Eqs. 17 and 18), so integrated information over a
 partition (Eqs. 19 to 21) is a function of n table entries per direction.
+
+The method depends on the number of units:
+
+- up to :data:`MAX_TABULATED_UNITS`, every partition is evaluated in one array;
+- above that, :mod:`pyphi.formalism.iit4._system_dp` finds the partitions that
+  could be selected without evaluating the others;
+- where that search declines, every partition is evaluated in blocks, and only
+  those that could be selected are kept.
+
+Each gives the partitions that the general search would select. Values read
+from the tables decide only clear comparisons. Near zero or near a tie, φ is
+recomputed exactly from the stored probabilities
+(:mod:`pyphi.formalism.iit4._partition_scores`). Where none of the methods can
+decide, :func:`find_minimum_partition` returns ``None`` and the caller runs
+the general search.
 
 Different direction assignments can sever the same connections. Over one set
 partition, the assignments that leave no connection between parts intact
@@ -68,37 +85,37 @@ from . import _system_dp
 from ._kernels import Selection
 
 MAX_TABULATED_UNITS = 8
-"""Largest system whose directed set partitions are tabulated all at once.
+"""Largest system whose directed set partitions are all evaluated in one array.
 
 A system of 8 units has 510,313 directed set partitions; one of 9 units has
-4,419,572, and each further unit multiplies the count by about nine."""
+4,419,572, and each further unit multiplies the count by nine or more.
+"""
 
 MAX_STREAMED_UNITS = 20
-"""Largest system whose directed set partitions use the fast kernel path.
+"""Largest system searched by this module.
 
-Above :data:`MAX_TABULATED_UNITS` the exact ``O(4ⁿ)`` Dinkelbach-DP solver
-(:mod:`pyphi.formalism.iit4._system_dp`) handles systems up to this cap with
-``uint32`` bitmasks; where the DP declines, row-budgeted block streaming
-evaluates at most :data:`_MAX_ROWS_PER_BLOCK` directed partitions per block in
-the same order, keeping working memory flat (~40 MB). Only rows that can be
-selected are kept."""
+Above :data:`MAX_TABULATED_UNITS` units the partitions are found by
+:mod:`pyphi.formalism.iit4._system_dp` or, where it declines, evaluated in
+blocks of at most :data:`_MAX_ROWS_PER_BLOCK`. Sets of units are ``uint32``
+bitmasks.
+"""
 
 MAX_KEPT_ROWS = 1_000_000
-"""Largest number of rows a streamed search retains.
+"""Largest number of partitions kept while they are evaluated in blocks.
 
-A search that would retain more is abandoned in favour of the general one.
-That happens when a great many partitions tie with the least normalized
-φ."""
+A search that would keep more is abandoned in favour of the general one. That
+happens when very many partitions tie with the least normalized φ.
+"""
 
 _SET_PARTITIONS_PER_BLOCK = 4096
-"""Upper bound on set partitions bundled into a single streamed block."""
+"""Largest number of set partitions evaluated in one block."""
 
 _MAX_ROWS_PER_BLOCK = 262_144
-"""Target maximum number of directed partitions evaluated per streamed block.
+"""Largest number of directed partitions evaluated in one block.
 
-Bounding blocks by directed-partition rows (rather than set partitions alone)
-keeps peak temporary memory flat (~30 MB) even for large ``k``-part partitions
-whose direction counts grow as ``3**k``."""
+Counting directed partitions rather than set partitions bounds the memory that
+a block needs, because a set partition with k parts has about 3ᵏ of them.
+"""
 
 _SUPPORTED_STRATEGIES = frozenset(
     {
@@ -124,12 +141,22 @@ _FALLBACK_ROWS: ContextVar[int | None] = ContextVar("pyphi_fallback_rows", defau
 
 
 class FallbackLimitReached(RuntimeError):
-    """Completing a fallback would exceed the caller's partition budget."""
+    """An exhaustive search would evaluate more partitions than the caller allows."""
 
 
 @contextmanager
 def fallback_limit(rows: int | None) -> Iterator[None]:
-    """Limit fallback enumeration across one call, with ``None`` for no limit."""
+    """Limit how many partitions exhaustive searches may evaluate in this context.
+
+    The limit covers the evaluation in blocks and the general search together,
+    over all the pairs of specified states. A search that would exceed it raises
+    :exc:`FallbackLimitReached`.
+
+    Parameters
+    ----------
+    rows : int or None
+        The largest number of partitions, or ``None`` for no limit.
+    """
     token = _FALLBACK_ROWS.set(rows)
     try:
         yield
@@ -138,7 +165,13 @@ def fallback_limit(rows: int | None) -> Iterator[None]:
 
 
 def charge_general_fallback(n_units: int) -> None:
-    """Reserve a full sweep before the general search materializes its cuts."""
+    """Count a full enumeration by the general search against the caller's limit.
+
+    Raises
+    ------
+    FallbackLimitReached
+        If fewer partitions remain than a system of ``n_units`` units has.
+    """
     if (remaining := _FALLBACK_ROWS.get()) is None:
         return
     count = _directed_set_partition_count(
@@ -159,16 +192,14 @@ def applicable(
     system_measure: Any,
     directions: Iterable[Direction],
 ) -> bool:
-    """Whether the table search reproduces the general search for a system.
+    """Whether this search gives the same result as the general search.
 
-    It does for a plain, unpartitioned system of at least two and at most
-    :data:`MAX_STREAMED_UNITS` units, under the directed set partition
-    scheme, when partitions are compared by the generalized intrinsic
-    difference (alone, or as the partition measure of the intrinsic
-    information), and when every component of ``sia_tie_resolution`` is a
-    built-in strategy. Above :data:`MAX_TABULATED_UNITS` units the strategy
-    must in addition compare normalized φ first. Anything else is left to
-    the general search.
+    It does for an unpartitioned system of 2 to :data:`MAX_STREAMED_UNITS` units
+    under the directed set partition scheme, when partitions are compared by the
+    generalized intrinsic difference (alone, or as the partition measure of the
+    intrinsic information) and every component of ``sia_tie_resolution`` is a
+    built-in one. Above :data:`MAX_TABULATED_UNITS` units, normalized φ must also
+    be the first component.
     """
     partition_measure = getattr(system_measure, "partition_measure", None)
     strategy = _strategy_components(config.formalism.iit.sia_tie_resolution)
@@ -192,7 +223,7 @@ def applicable(
 
 
 def _config_supports_fast_system_kernel() -> tuple[bool, tuple[str, ...]]:
-    """Check shared IIT 4.0 fast system-MIP config eligibility."""
+    """Whether the configuration allows this search, and its tie-resolution rule."""
     from pyphi.measures.distribution import composite_measures
     from pyphi.measures.distribution import state_aware_measures
 
@@ -217,8 +248,9 @@ def _config_supports_fast_system_kernel() -> tuple[bool, tuple[str, ...]]:
 
 
 def config_uses_tabulated(n_units: int) -> bool:
-    """Whether the active configuration routes an ``n_units`` plain system to
-    the vectorized tabulated system-MIP kernel (``2 <= n <= MAX_TABULATED_UNITS``).
+    """Whether every partition of ``n_units`` units is evaluated in one array.
+
+    The answer is for an unpartitioned system under the active configuration.
     """
     if not (2 <= n_units <= MAX_TABULATED_UNITS):
         return False
@@ -227,12 +259,11 @@ def config_uses_tabulated(n_units: int) -> bool:
 
 
 def config_uses_dp(n_units: int) -> bool:
-    """Whether the active configuration routes an ``n_units`` plain system
-    to the exact Dinkelbach-DP solver rather than enumerating partitions.
+    """Whether a system of ``n_units`` units is searched by dynamic programming.
 
-    Used by :mod:`pyphi.cost` and the MCP workload guard without needing to
-    construct a :class:`~pyphi.system.System`. Shares its eligibility checks
-    with :func:`applicable`.
+    The answer is for an unpartitioned system under the active configuration, on
+    the same conditions as :func:`applicable`. :mod:`pyphi.cost` uses it to estimate
+    the work without constructing a :class:`~pyphi.system.System`.
     """
     if not (MAX_TABULATED_UNITS < n_units <= MAX_STREAMED_UNITS):
         return False
@@ -249,7 +280,7 @@ def _part_directions_count(n_parts: int) -> int:
 
 
 def _directed_set_partition_count(n_units: int, include_total: bool) -> int:
-    """Exact count of distinct directed set partitions for progress reporting."""
+    """Return the number of distinct directed set partitions of ``n_units`` units."""
     return combinatorics.directed_set_partition_count(
         n_units, include_total=include_total
     )
@@ -312,7 +343,7 @@ def _iter_directed_blocks(
 ) -> Iterator[
     tuple[NDArray[np.uint32], NDArray[np.int32], list[tuple[tuple[int, ...], ...]]]
 ]:
-    """Stream directed set partitions in row-budgeted blocks, in exact order."""
+    """Yield the directed set partitions in order, in blocks of limited size."""
     max_rows = max(1, int(_MAX_ROWS_PER_BLOCK))
     max_parts = max(1, int(_SET_PARTITIONS_PER_BLOCK))
     batch: list[tuple[tuple[int, ...], ...]] = []
@@ -590,7 +621,7 @@ class _Rows:
     blocks : Callable[[int], tuple or None]
         The set partition of a row; ``None`` for the total cut.
     complete : bool
-        Whether the rows stand for a sweep of every partition.
+        Whether the rows stand for an evaluation of every partition.
     """
 
     severed: NDArray[np.integer]
@@ -649,7 +680,7 @@ class _Evaluator:
             self._directions.append((float(rep[state]), probability, factors))
 
     def loss(self, row: NDArray[np.integer]) -> scores.Loss:
-        """Refine one row of severed-source masks without constructing a cut."""
+        """Return the exact φ of one directed partition, given its severed inputs."""
         units = self.replay.system.unit_indices
         return self.replay.edges(
             frozenset(
@@ -666,7 +697,11 @@ class _Evaluator:
         rows: NDArray[np.intp],
         fallback: Callable[[int], scores.Loss],
     ) -> Callable[[int], scores.Loss]:
-        """Index repeated products once for selection and the runner-up."""
+        """Return a function giving the exact φ of a row, sharing repeated products.
+
+        Returns ``fallback`` when few rows are close to the minimum or the products
+        cannot be indexed.
+        """
         if (
             len(rows) < 32
             or self._alphabet_sizes is not None
@@ -686,7 +721,10 @@ class _Evaluator:
     def stop(
         self, severed: NDArray[np.integer], signed: NDArray[np.float64]
     ) -> int | None:
-        """Stop at the first proven nonpositive loss, in enumeration order."""
+        """Return the first row whose φ is proved zero or negative, or ``None``.
+
+        Values too close to zero to decide are first replaced by exact ones.
+        """
         if self.exact_products:
             return _kernels.first_reducible(signed)
         for row in np.flatnonzero(signed <= scores.GUARD):
@@ -719,7 +757,7 @@ class _Evaluator:
 
 
 def _tabulated_rows(evaluator: _Evaluator, n_units: int) -> _Rows:
-    """Score the directed cuts and retain the rows through any early stop."""
+    """Evaluate every directed partition, up to the first that stops the search."""
     table = partition_table(n_units)
     severed: NDArray[np.integer] = table.severed
     include_total = bool(config.formalism.iit.system_partition_include_total)
@@ -747,30 +785,30 @@ def _tabulated_rows(evaluator: _Evaluator, n_units: int) -> _Rows:
 
 
 def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
-    """Evaluate the directed partitions a block at a time, keeping few rows.
+    """Evaluate the directed partitions in blocks and keep those that could be selected.
 
     Returns
     -------
     _Rows or None
-        The rows a sweep could select, in enumeration order, or ``None`` if
-        more than :data:`MAX_KEPT_ROWS` qualify.
+        The partitions that could be selected, in enumeration order, or ``None``
+        if there are more than :data:`MAX_KEPT_ROWS`.
 
     Notes
     -----
-    Rows are produced and evaluated exactly as for a table, in the same
-    order, so the sweep stops at the same row. A row is dropped only when
-    its normalized φ exceeds a bound that no selected row can exceed:
+    The rows and their values are the same as in one table of all partitions, in
+    the same order, so the search stops at the same row. A row is dropped only
+    when its normalized φ exceeds a bound that no selected row can exceed:
 
     - the minimum and its ties have the least normalized φ,
     - the runner-up has the least strictly larger normalized φ,
     - the partition margin is measured to the least normalized φ among the
       other rows.
 
-    So, writing v for the least normalized φ seen that exceeds the least by
-    more than four times the roundoff guard scaled by one plus the least score,
-    keep all rows up to :func:`._system_dp.runner_up_ceiling` applied to v.
-    The bound only falls as rows arrive, so a row dropped under an earlier
-    bound is never needed later.
+    Let v be the least normalized φ seen that exceeds the least by more than four
+    times the roundoff guard, scaled by one plus the least. All rows up to
+    :func:`._system_dp.runner_up_ceiling` applied to v are kept. The bound only
+    falls as rows arrive, so a row dropped under an earlier bound is never needed
+    later.
     """
     tolerance = scores.GUARD
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
@@ -859,31 +897,29 @@ def find_minimum_partition(
     system: Any,
     specified_states: dict[Direction, tuple[int, ...]],
 ) -> Selection | None:
-    """Search the directed set partitions of a system for its minimum.
+    """Find the minimum partition of a system for given specified states.
 
     Parameters
     ----------
     system : pyphi.system.System
         A system for which :func:`applicable` holds.
     specified_states : dict[Direction, tuple[int, ...]]
-        The specified cause and/or effect state of the system. Integrated
-        information is the minimum over the directions given (Albantakis et
-        al. 2023, Eq. 21).
+        The specified cause state, effect state or both. Integrated information
+        is the minimum over the directions given (Albantakis et al. 2023, Eq. 21).
 
     Returns
     -------
     Selection or None
-        The selected partitions, or ``None`` if a positive product may
-        underflow even after rescaling or the search cannot retain all
-        ties. The general search then evaluates partitions in order.
+        The selected partitions, or ``None`` if a positive product may underflow
+        even after rescaling or too many partitions tie to keep them all. The
+        general search then evaluates the partitions in order.
 
     Notes
     -----
-    Resolve ties in the same order as the general search. With
-    ``shortcircuit_sia``, only partitions up to and including the first
-    whose signed φ is nonpositive are eligible. This cut attains the
-    minimum normalized loss of zero (Eq. 23). The total cut is
-    the first candidate when ``system_partition_include_total`` is set.
+    Ties are resolved as in the general search. With ``shortcircuit_sia``, only
+    the partitions up to the first over which signed φ is zero or negative can be
+    selected; that partition has the least possible normalized φ, zero. The total
+    cut is the first candidate when ``system_partition_include_total`` is set.
     """
     units = tuple(system.unit_indices)
     n_units = len(units)

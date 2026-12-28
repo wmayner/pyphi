@@ -1,4 +1,4 @@
-"""Register campaign domain codecs on first use of the shared wire registry."""
+"""Convert the tasks and outputs of campaigns."""
 
 from typing import Any
 

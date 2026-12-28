@@ -1,10 +1,13 @@
-"""Exact search for the minimum partition of a large mechanism and purview.
+"""Exact minimum partition of a mechanism and purview with up to ten sources.
 
 The number of partitions of a mechanism and purview grows too fast to
 tabulate: six units over six have 1,444,149, eight over eight have
 2,540,606,805. This module finds the same minimum partition, the same ties
-and the same partition margin as a sweep over all of them, from the
+and the same partition margin as an evaluation of all of them, by using the
 structure of the quantity being minimized.
+:mod:`pyphi.formalism.iit4._mechanism_mip` uses it when there are too many
+partitions to tabulate, at most :data:`MAX_SOURCES` sources and at most
+:data:`MAX_TARGETS` targets.
 
 Call the units at the earlier end of the connections between mechanism and
 purview the *sources* and those at the later end the *targets* (mechanism to
@@ -22,7 +25,7 @@ and 44) is a sum over targets,
 where π is the selectivity, p the unpartitioned probability, U the set of
 all sources and :math:`f_t` the factor of target t. The denominator in Eq. 43
 is also a sum over targets, :math:`\\sum_t b(A_t)`, where b(A) is the
-weight of the sources outside A.
+weight of the sources outside A (their number, if they are binary).
 
 Fix a set partition of the sources. A partition of mechanism and purview
 with those source parts assigns every target either to one of the blocks or
@@ -36,9 +39,9 @@ for all set partitions at once.
 The search uses the bounds only to discard: it enumerates, exactly, every
 partition whose normalized φ lies below a threshold, visiting only the set
 partitions whose bound admits one. The partitions found are then evaluated
-from the factor tables exactly as the tabulated search evaluates its rows,
-and ordered as :func:`pyphi.partition.all_joint_partitions` yields them, so
-ties break as they do in a sweep.
+from the factor tables exactly as they would be if all were tabulated, in the
+order of :func:`pyphi.partition.all_joint_partitions`, so ties break as they do
+in the general search.
 
 References
 ----------
@@ -83,9 +86,10 @@ At ten sources and sixteen targets the largest batch of terms takes 5.5 MiB.
 MAX_COLLECTED = 4096
 """Largest number of partitions gathered below one threshold.
 
-A search that would gather more is abandoned in favour of the general one.
-That happens when thousands of partitions tie, as they do over a reducible
-pair when every partition is to be evaluated."""
+A search that would gather more raises :exc:`TooManyPartitions`. That happens
+when thousands of partitions tie, as they do over a reducible pair when every
+partition is to be evaluated.
+"""
 
 _WINDOW = 1e-9
 """Relative amount by which each threshold exceeds the value it brackets.
@@ -96,19 +100,25 @@ a partition that exact evaluation would include."""
 
 PositionalPartition = tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
 """A partition as ``(mechanism part, purview part)`` pairs, in the order of
-:func:`pyphi.partition.all_joint_partitions`, units named by position."""
+:func:`pyphi.partition.all_joint_partitions`. A unit is given by its position in
+the mechanism or purview.
+"""
 
 
 type StopReview = Callable[[NDArray[np.float64], NDArray[np.integer]], None]
-"""Refines signed φ in place, given each row's masks of retained sources."""
+"""Recomputes signed φ in place, given each row's masks of retained sources."""
 
 
 class TooManyPartitions(Exception):
-    """More partitions lie below a threshold than the search gathers."""
+    """Raised when a search finds too many partitions or exceeds its work limit."""
 
 
 class BelowCutoff(Exception):
-    """An exact valid partition already puts normalized φ strictly below cutoff."""
+    """Raised when a valid partition has normalized φ strictly below a cutoff.
+
+    The φ of the purview is then known to be too small to matter, and its minimum
+    partition is not needed.
+    """
 
 
 # ---- set partitions ----
@@ -182,13 +192,13 @@ _register_cache(
 def last_partition(n_mechanism: int, n_purview: int) -> PositionalPartition:
     """Return the last partition in :func:`pyphi.partition.all_joint_partitions`.
 
-    At most one mechanism block can lack a purview. Going backwards
-    through the units, make singletons until this limit is reached,
-    then attach the remaining units to the last block.
+    At most one part of the mechanism can lack a purview. In the last partition
+    as many mechanism units as this allows, counting backwards, are parts of their
+    own, and the remaining units join the last part.
 
-    Use the most purview blocks possible. The last k-partition starts
-    with k singletons and puts all later units in block zero. Arrange
-    these blocks in descending order, followed by the empty parts.
+    The purview has as many parts as possible. The last division of the purview
+    into k parts starts with k single units and puts all later units in the first
+    part. These parts are arranged in descending order, followed by the empty ones.
     """
     if n_mechanism == 1:
         return (((0,), ()), ((), tuple(range(n_purview))))
@@ -209,7 +219,7 @@ def last_partition(n_mechanism: int, n_purview: int) -> PositionalPartition:
 
 @dataclass(frozen=True)
 class Candidates:
-    """Partitions found by a search, in PyPhi's enumeration order.
+    """Partitions found by a search, in enumeration order.
 
     Attributes
     ----------
@@ -219,10 +229,12 @@ class Candidates:
     partitions : tuple[PositionalPartition, ...]
         The partitions.
     complete : bool
-        Whether the candidates represent a full sweep. A truncated sweep
-        ends at the first partition whose signed φ is nonpositive.
+        ``False`` if the enumeration would stop before its last partition, at
+        the first over which φ is zero or negative. The candidates then end
+        with that partition.
     signed_phi : numpy.ndarray, optional
-        Scores already evaluated when deciding where to stop.
+        φ before the positive-part operator, if it was already computed to
+        decide where to stop.
     """
 
     shared: NDArray[np.int64]
@@ -238,7 +250,7 @@ def locate_partition(
     source_blocks: tuple[tuple[int, ...], ...],
     slots: tuple[int, ...],
 ) -> tuple[tuple[object, ...], PositionalPartition]:
-    """Return a partition's place in PyPhi's enumeration, and its parts.
+    """Return a partition's place in the enumeration order, and its parts.
 
     :func:`pyphi.partition.all_joint_partitions` loops over the set
     partitions of the mechanism; then over the number k of purview
@@ -283,7 +295,10 @@ def locate_partition(
 def _independent_slots(
     terms: NDArray[np.float64], direction: Direction
 ) -> tuple[NDArray[np.intp], bool]:
-    """Return each target's best slot and whether the mechanism must split."""
+    """Return each target's cheapest slot, and whether one of them must change.
+
+    For causes the targets cannot all keep the same nonempty block.
+    """
     slots = terms.argmin(axis=1)
     unsplit = (
         direction == Direction.CAUSE
@@ -304,11 +319,12 @@ def _change_costs(
 
 
 def optimal_slots(terms: NDArray[np.float64], direction: Direction) -> NDArray[np.intp]:
-    """Minimize reduced cost for fixed source blocks, splitting the mechanism.
+    """Return the valid assignment of least reduced cost for fixed source blocks.
 
-    A cause assignment that keeps all targets on one nonempty block must
-    change at least one target. Exclude the actual chosen slots before
-    finding the cheapest change. Equal costs can have different cut weights.
+    A cause assignment that keeps all targets on one nonempty block leaves the
+    mechanism whole, so at least one target must change. The slots chosen first are
+    excluded before the cheapest change is found, because equal costs can have
+    different numbers of severed connections.
     """
     slots, unsplit = _independent_slots(terms, direction)
     if unsplit:
@@ -322,7 +338,7 @@ def optimal_slots(terms: NDArray[np.float64], direction: Direction) -> NDArray[n
 
 
 class Search:
-    """The search over the partitions of one mechanism and purview.
+    """Search the partitions of one mechanism and purview.
 
     Parameters
     ----------
@@ -334,9 +350,11 @@ class Search:
     n_mechanism, n_purview : int
         The sizes of the mechanism and the purview.
     tolerance : float
-        A roundoff guard for collecting plausible minima.
+        Allowance for rounding when partitions that may be minimal are
+        collected.
     roundoff : float, optional
-        Absolute error allowed when comparing tabulated and ordered scores.
+        Largest difference expected between φ computed from the tables and φ
+        computed in the order of the general search.
 
     Notes
     -----
@@ -506,8 +524,8 @@ class Search:
     ) -> tuple[float | None, NDArray[np.float64]]:
         """Run one Dinkelbach iteration over the given masks at ``ratio``.
 
-        Returns ``(improved_ratio, bounds)``, with ``improved_ratio is None``
-        when ``ratio`` already certifies optimality over these rows.
+        Returns ``(improved_ratio, bounds)``. ``improved_ratio`` is ``None`` if
+        no partition among these rows has a smaller ratio.
         """
         costs = self._reduced(ratio)
         bounds = self._row_bounds(costs, masks)
@@ -532,9 +550,9 @@ class Search:
         result is a lower bound on the normalized φ of every partition,
         attained by one of them. ``None`` if the iteration does not settle.
 
-        Warm-starts over the 2-block set partitions (3 columns, ``2**(S-1)-1``
-        rows) before scanning all set partitions in batches, and stops as
-        soon as a valid partition certifies ``ratio < cutoff``.
+        The iteration starts with the partitions of the sources into two blocks
+        and then considers all of them. It stops as soon as a valid partition
+        has a ratio below ``cutoff``.
         """
         ratio = self.complete_ratio
         if cutoff is not None and ratio < cutoff:
@@ -676,7 +694,7 @@ class Search:
         descend(0, 0.0)
 
     def _collect_rivals(self, threshold: float) -> list[tuple[int, tuple[int, ...]]]:
-        """Include possible rivals just outside the first successful probe."""
+        """Collect the partitions up to a threshold, allowing for rounding."""
         found = self.collect(threshold)
         if len(found) >= 2 and self.roundoff > _kernels._ROUNDING:
             # Any two rows bound the second score. A large mean can move
@@ -689,7 +707,7 @@ class Search:
     def _locate(
         self, row: int, slots: tuple[int, ...]
     ) -> tuple[tuple[object, ...], PositionalPartition]:
-        """Locate a source partition and its assignment in the joint sweep."""
+        """Return the place and parts of the partition given by a row and slots."""
         return locate_partition(
             self.direction, self.n_purview, row, self.sources.blocks[row], slots
         )
@@ -731,18 +749,19 @@ class Search:
         shortcircuit : bool
             Whether to stop at the first nonpositive signed φ.
         cutoff_ratio : float, optional
-            When given, abort and raise :class:`BelowCutoff` as soon as a valid
-            partition certifies normalized φ strictly below ``cutoff_ratio``.
+            When given, raise :class:`BelowCutoff` as soon as a valid partition
+            has normalized φ strictly below ``cutoff_ratio``.
         review_stop : callable, optional
-            Refine the sign of possible stopping rows before truncation.
+            Recomputes φ over the partitions that might stop the search, where
+            rounding could change its sign.
 
         Returns
         -------
         Candidates or None
-            Candidates include every partition that could tie for the
-            least normalized φ in the sweep. If a sweep would stop early,
-            only candidates up to and including the stopping partition
-            are eligible. Return ``None`` if the search cannot decide.
+            Every partition that could tie for the least normalized φ. If the
+            general search would stop early, only partitions up to and
+            including the one that stops it. ``None`` if the search cannot
+            decide.
 
         Raises
         ------
@@ -788,12 +807,12 @@ class Search:
         return self._ordered(found, complete=True)
 
     def _next_step_hint(self, lower: float) -> float:
-        """Choose a probe step toward the second-best normalized φ.
+        """Choose how far above ``lower`` to look for the second-best normalized φ.
 
         In exact arithmetic a positive lower bound on every rival's
-        reduced cost, divided by the largest cut weight, bounds its gap
-        above ``lower`` from below. Probe twice that far. The search checks
-        the whole interval and narrows it on overflow.
+        reduced cost, divided by the largest maximum possible φ, bounds its gap
+        above ``lower`` from below. The search looks twice that far, checks
+        the whole interval and narrows it if it holds too many partitions.
         """
         costs = self._reduced(lower)
         bounds = self._row_bounds(costs, self.sources.masks)

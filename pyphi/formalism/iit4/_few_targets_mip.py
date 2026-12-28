@@ -1,15 +1,30 @@
-"""Exact minimum partition and margin for up to three targets.
+"""Exact minimum partition of a mechanism and purview with up to three targets.
 
-Each target retains a mask of sources. Any two masks must be disjoint or
-equal. All unused sources form one block. For effects no mask may be full.
-For causes the masks cannot all equal the same nonempty mask. These rules
-give one mask tuple per legal partition.
+*Targets* are the units at the later end of the connections between mechanism
+and purview (the purview for effects, the mechanism for causes), and *sources*
+those at the earlier end. :mod:`pyphi.formalism.iit4._mechanism_mip` uses this
+module for 2 to 16 sources when there are too many partitions to tabulate.
+Three targets are searched here only from ten sources up, and a single target
+only for effects: a cause with one mechanism unit has a single partition, the
+complete cut.
 
-At a trial normalized score λ, each target contributes its own term to
-φ − λ K, where K is the cut weight. Once the other masks are known,
-the last target can join an existing block or keep a subset of the
-remaining sources. All subset minima take O(s 2**s) work for s sources.
-For three targets there are at most 3**s + 2**s - 1 prefixes to examine.
+A partition is given by the set of sources that each target keeps, written as
+a bitmask. Any two masks must be disjoint or equal, and all unused sources form
+one part. The mechanism has to be split unless it is severed from the whole
+purview. So for effects no mask may be full, and for causes the masks cannot
+all equal the same nonempty mask. These rules give one tuple of masks per
+valid partition.
+
+At a trial value λ of normalized φ, each target contributes its own term to
+φ − λK, the *reduced cost*, where K is the maximum possible φ over the
+partition. Once the other masks are known, the last target can join an existing
+block or keep a subset of the remaining sources. Finding the cheapest subset of
+every set of sources takes O(s 2ˢ) steps for s sources. For three targets there
+are at most 3ˢ + 2ˢ − 1 pairs of first masks to examine.
+
+The two best partitions found bound the second-least normalized φ from above.
+The search tightens this bound, then lists every partition at or below it, so
+the list contains the minimum partition, its ties and its nearest rival.
 """
 
 from __future__ import annotations
@@ -32,7 +47,7 @@ MAX_SOURCES = 16
 
 
 def supports(direction: Direction, sources: int, targets: int) -> bool:
-    """Whether this pair has at least two cuts and fits the subset search."""
+    """Whether a pair of these sizes has at least two partitions and fits the search."""
     return 2 <= sources <= MAX_SOURCES and (
         targets in (2, 3) or (targets == 1 and direction == Direction.EFFECT)
     )
@@ -58,7 +73,10 @@ def _disjoint(n: int) -> tuple[_Masks, _Masks]:
 def _disjoint_prices(
     costs: _Costs, outside: _Costs, first: _Masks, second: _Masks
 ) -> _Costs:
-    """The last target may join either block or use any remaining sources."""
+    """Return the least cost of each pair of masks with the best third mask.
+
+    The last target may join either block or use any remaining sources.
+    """
     a, b, c = costs
     third = np.minimum(np.minimum(c[first], c[second]), outside[first | second])
     return a[first] + b[second] + third
@@ -67,8 +85,8 @@ def _disjoint_prices(
 def _prefixes(costs: _Costs, effect: bool, *, collect: bool) -> Iterator[_PricedPrefix]:
     """Yield the least completion cost and the first two masks of a triple.
 
-    While collecting, keep all prefixes permitting a nonpositive cost.
-    While tightening the bracket, only the two cheapest prefixes matter.
+    With ``collect``, every pair of masks that permits a nonpositive cost is
+    kept. Otherwise only the two cheapest matter, to tighten the bound.
     """
     ceiling = 0.0 if collect else math.inf
 
@@ -127,7 +145,7 @@ def _bounds(costs: _Costs, effect: bool) -> _Costs:
 
 
 def _row(costs: _Costs, effect: bool, first: int, second: int = 0) -> _Costs:
-    """Price each legal choice of the last mask."""
+    """Return the cost of each choice of the last mask, infinite if it is invalid."""
     valid = (np.arange(costs.shape[1]) & (first | second)) == 0
     price = costs[0, first]
     if len(costs) == 3:
@@ -140,7 +158,7 @@ def _row(costs: _Costs, effect: bool, first: int, second: int = 0) -> _Costs:
 
 
 def _cheapest(costs: _Costs, effect: bool) -> _Masks:
-    """Find two distinct cuts of least reduced cost, breaking ties arbitrarily."""
+    """Find two distinct partitions of least reduced cost, breaking ties arbitrarily."""
     if len(costs) == 3:
         best = heapq.nsmallest(2, _prefixes(costs, effect, collect=False))
         rows = np.array([(a, b) for _, a, b in best], dtype=np.intp)
@@ -156,7 +174,7 @@ def _cheapest(costs: _Costs, effect: bool) -> _Masks:
 
 
 def _collect(costs: _Costs, effect: bool) -> list[tuple[int, ...]]:
-    """Enumerate all cuts at or below the threshold, subject to the usual cap."""
+    """List every partition whose reduced cost is zero or negative, up to the limit."""
     found: list[tuple[int, ...]] = []
     if len(costs) == 3:
         for _, a, b in _prefixes(costs, effect, collect=True):
@@ -182,7 +200,7 @@ def _collect(costs: _Costs, effect: bool) -> list[tuple[int, ...]]:
 def _locate(
     direction: Direction, n_sources: int, masks: tuple[int, ...]
 ) -> tuple[tuple[object, ...], _separable_mip.PositionalPartition]:
-    """Recover the source blocks and their slots in the ordinary sweep."""
+    """Return a partition's place in the enumeration order, and its parts."""
     labels = [0] * n_sources
     for mask in masks:
         for unit in range(n_sources):
@@ -196,12 +214,12 @@ def _locate(
 
 
 def _two_block_trial(costs: _Costs, direction: Direction) -> _Masks:
-    """Find a cheap legal cut using a block A, its complement or neither.
+    """Find a low-cost partition that uses a block A, its complement or neither.
 
-    Reversing the mask order takes the complement. For causes, all
-    targets choosing A or all choosing its complement is illegal unless
-    that choice is empty. At most one choice can be strictly cheapest
-    for every target. Charge the least increase to move one target.
+    Reversing the mask order takes the complement. For causes, all targets
+    choosing A or all choosing its complement is invalid unless that choice is
+    empty. At most one of the two can be strictly cheapest for every target; the
+    least cost of moving one target away from it is then added.
     """
     other = np.minimum(costs[:, :1], costs[:, ::-1])
     least = np.minimum(costs, other)
@@ -222,16 +240,18 @@ def candidates(
     *,
     cutoff_ratio: float | None = None,
 ) -> _separable_mip.Candidates | None:
-    """Bracket the second normalized score and keep all possible winners and rivals.
+    """Return every partition that may be the minimum partition or its nearest rival.
 
-    Two feasible cuts always bound the second score above by the larger
-    of their scores. At that bound the two least reduced costs are both
-    negative if a strictly better pair exists. Repeating this step tightens
-    the bound. Early termination only widens the final enumeration.
+    Two valid partitions always bound the second-least normalized φ from above
+    by the larger of their values. At that bound the two least reduced costs are
+    both negative if a strictly better pair exists, so repeating this step tightens
+    the bound. Stopping early only lengthens the final list.
 
-    A positive cutoff permits an early exit with
-    :class:`~pyphi.formalism.iit4._separable_mip.BelowCutoff` when
-    a two-block trial certifies the purview cannot win.
+    With a positive ``cutoff_ratio``, the search raises
+    :class:`~pyphi.formalism.iit4._separable_mip.BelowCutoff` if a trial with two
+    blocks of sources has a smaller normalized φ, which proves that the purview
+    cannot win. Returns ``None`` if a product of probabilities may underflow or
+    fewer than two partitions are found.
     """
     effect = direction == Direction.EFFECT
     offset, terms = values.log_costs()

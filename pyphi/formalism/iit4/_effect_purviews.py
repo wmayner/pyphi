@@ -1,10 +1,16 @@
-"""Effect repertoires for several purviews of one mechanism.
+"""Effect repertoires of one mechanism over many purviews at once.
 
-Taking a marginal of a larger repertoire can change a state or purview
-tie in the last bit. Share the per-unit factors while preserving the
-arithmetic order of the direct repertoire and its unconstrained reference.
-The helpers require nonempty, ascending mechanisms and purviews in the
-ordinary substrate-axis layout.
+Each candidate purview needs its effect repertoire and the unconstrained
+repertoire with which that is compared. This module computes the factors of each
+purview unit once and shares them among the purviews.
+
+The results equal those computed for each purview alone in every bit, because
+products and averages are taken in the same order. Taking a marginal of a larger
+repertoire instead can change the last bit, which is enough to change a tie
+between states or purviews.
+
+Mechanisms and purviews must be nonempty and in ascending order, and repertoires
+have one axis per substrate unit.
 """
 
 from __future__ import annotations
@@ -44,11 +50,12 @@ def _padded(
     targets: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
 ) -> Any | None:
-    """Evaluate several purviews with identical shared inputs together.
+    """Compute the unconstrained repertoires of purviews with the same shared inputs.
 
-    A leading entry of one in every output vector skips that target.
-    Slicing the product at that entry preserves the direct multiplication
-    order. Summing over the target's states could change the last bit.
+    A leading entry of one in every output vector skips that purview unit, so the
+    repertoire of any purview is a slice of one product. The slice keeps the
+    order of multiplication of the direct computation. Summing over the unit's
+    states could change the last bit.
     """
     sizes = system.substrate.factored_tpm.alphabet_sizes
     output = tuple(1 + sizes[u] for u in targets)
@@ -122,11 +129,12 @@ def _aligned_binary(
     mechanism: tuple[int, ...],
     targets: tuple[int, ...],
 ) -> Callable[[tuple[int, ...], tuple[int, ...]], Any] | None:
-    """Keep binary factors on fixed input and output axes between eliminations.
+    """Return a function computing unconstrained repertoires of binary purviews.
 
-    Replicate the direct elimination order. A bit in a factor's mask marks
-    an axis of length two. Absent variables have length one and broadcast.
-    Each mean has only two terms, so moving axes preserves its result.
+    It follows the elimination order of the direct computation. Factors keep fixed
+    input and output axes between eliminations. A bit in a factor's mask marks an
+    axis of length two; absent variables have length one and broadcast. Each mean
+    has only two terms, so moving axes preserves its result.
     """
     sizes = system.substrate.factored_tpm.alphabet_sizes
     axes = len(mechanism) + len(targets)
@@ -194,7 +202,7 @@ def by_purview(
     mechanism: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
 ) -> EffectPair:
-    """Return a function giving both effect repertoires for a candidate purview."""
+    """Return a function giving a purview's effect and unconstrained repertoires."""
     targets = tuple(sorted({u for p in purviews for u in p}))
     condition = FrozenMap((m, system.state[m]) for m in mechanism)
     conditioned = {

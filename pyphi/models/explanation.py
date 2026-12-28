@@ -1,11 +1,10 @@
 # models/explanation.py
-"""Typed explanations of why a result came out as it did (``result.explain()``).
+"""Explanations of what determined a result, returned by ``result.explain()``.
 
-:class:`NullResultReason` enumerates the conditions under which an analysis
-yields a trivial (Φ = 0 / α = 0) result. :class:`Finding` and
-:class:`Explanation` are the typed account ``.explain()`` returns;
-:class:`RunnerUp` is the lightweight record of the second-best partition
-retained at MIP selection.
+An :class:`Explanation` is a list of :class:`Finding` objects, such as the
+minimum partition, the partition that came second (:class:`RunnerUp`), or the
+direction with the smaller φ. If a result is zero without a search over
+partitions, a :class:`NullResultReason` says why.
 """
 
 from __future__ import annotations
@@ -30,7 +29,62 @@ from pyphi.display import Section
 
 @unique
 class NullResultReason(Enum):
-    """A condition under which an analysis returns a trivial null result."""
+    """Why a result is zero without a full search over partitions.
+
+    ``result.reasons`` lists the ones that apply, and :attr:`description` gives a
+    reason in plain words.
+
+    Attributes
+    ----------
+    NO_SYSTEM
+        The system or transition has no units.
+    NO_STRONG_CONNECTIVITY
+        The system is not strongly connected: some unit cannot be reached from
+        some other unit.
+    NO_WEAK_CONNECTIVITY
+        The transition falls into parts with no connection between them.
+    MONAD_WITH_NO_SELFLOOP
+        The system is a single unit without a connection to itself.
+    MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
+        The system is a single unit with a connection to itself, and
+        ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` is
+        off.
+    NO_VALID_PARTITIONS
+        There is no partition to evaluate.
+    NO_CAUSE
+        The system specifies no cause: no cause state has positive intrinsic
+        specification.
+    NO_EFFECT
+        The system specifies no effect: no effect state has positive intrinsic
+        specification.
+    NONUNIQUE_SYSTEM_STATE
+        The system's tied specified states lead to different Φ-structures with
+        the same Φ, so it does not specify a single state.
+    EMPTY_CAUSE_EFFECT_STRUCTURE
+        The system has no distinctions (IIT 3.0), or the transition has no causal
+        links.
+    NO_PURVIEWS
+        The mechanism has no candidate purview.
+    NO_POSITIVE_ALPHA
+        No candidate cause or effect of the occurrence has α > 0.
+    NO_PARTITIONS
+        The mechanism and purview have no partition. PyPhi's own analyses do not
+        give this reason.
+    EMPTY_PURVIEW
+        The purview has no units.
+    UNREACHABLE_STATE
+        No state of the purview could have led to the mechanism's state.
+    REDUCIBLE_OVER_PARTITION
+        Over some partition, the α of the occurrence is 0 or negative.
+    OTHER_DIRECTION_REDUCIBLE
+        The cause or effect in the other direction has φ = 0, so φ_d is 0 and
+        this direction was not evaluated.
+    CONNECTIVITY_REDUCIBLE
+        The connections alone show that φ = 0 for every purview.
+    TPM_REDUCIBLE
+        The transition probabilities show that φ = 0 for every purview, before
+        any partition is evaluated.
+    """
 
     # System level
     NO_SYSTEM = auto()
@@ -57,13 +111,12 @@ class NullResultReason(Enum):
 
     @property
     def level(self) -> str:
-        """The structural level the reason arises at: ``"system"`` or
-        ``"mechanism"``."""
+        """``"system"`` or ``"mechanism"``, the kind of analysis it applies to."""
         return _LEVEL_OF[self]
 
     @property
     def description(self) -> str:
-        """The reason in plain words, for a result card."""
+        """The reason in plain words."""
         return _DESCRIPTIONS.get(self, self.name.replace("_", " ").lower())
 
 
@@ -111,16 +164,24 @@ _LEVEL_OF: dict[NullResultReason, str] = {
 
 @dataclass(frozen=True)
 class RunnerUp:
-    """The second-best partition at MIP selection.
+    """The partition that came second to the minimum partition.
 
-    The candidate ranked next after the MIP by the same quantity that
-    selected the MIP, with the values it was ranked on: under the
-    intrinsic-information requirement these are the values before the
-    requirement applies, as at selection. ``partition`` is the cut; ``phi``
-    is its (clamped) integrated information. ``normalized_phi`` is set only
-    when the ranking quantity was normalized φ. ``gap`` is how far the
-    runner-up's ranking value exceeds the MIP's, or ``None`` when the
-    result does not record it.
+    ``sia.runner_up`` holds one. If its gap is small, a slight change in the
+    transition probabilities could make it the minimum partition instead.
+
+    Attributes
+    ----------
+    partition : DirectedSetPartition or other partition
+        The partition.
+    phi : float
+        φ over this partition. For a system under IIT 4.0, it is the smaller of
+        φ_c and φ_e, before intrinsic information is taken into account.
+    normalized_phi : float or None
+        φ divided by the capacity of the partition. ``None`` if partitions were
+        not compared by normalized φ.
+    gap : float or None
+        How much more it scores than the minimum partition, in the quantity by
+        which partitions were compared. ``None`` if this was not recorded.
     """
 
     partition: Any
@@ -134,19 +195,40 @@ _PHI_VALUED_STRATEGIES = _NORMALIZED_STRATEGIES | {"PHI", "NEGATIVE_PHI"}
 
 
 def sia_runner_up_strategy(strategy: Any) -> str:
-    """Return the first rankable partition score, defaulting to raw φ."""
+    """Return the name of the quantity that ranks the runner-up partition.
+
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        A tie-resolution setting, such as
+        ``config.formalism.iit.sia_tie_resolution``.
+
+    Returns
+    -------
+    str
+        The first name in ``strategy`` that stands for φ or normalized φ, or
+        ``"PHI"`` if there is none.
+    """
     components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
     return next((name for name in components if name in _PHI_VALUED_STRATEGIES), "PHI")
 
 
 def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
-    """The ranking key matching an SIA tie-resolution strategy.
+    """Return the function that ranks partitions to find the runner-up.
 
-    Returns ``(key, normalized)``: ``key`` is the strategy function of the
-    first φ-valued component of ``strategy`` (so the runner-up is ranked by
-    the same quantity that selected the MIP), and ``normalized`` is whether
-    that quantity is normalized φ. Falls back to raw φ when no component is
-    φ-valued (e.g. a bare ``"NONE"`` or ``"PARTITION_LEX"``).
+    Parameters
+    ----------
+    strategy : str or Sequence[str]
+        A tie-resolution setting, such as
+        ``config.formalism.iit.sia_tie_resolution``.
+
+    Returns
+    -------
+    key : Callable
+        A function from an analysis to the value by which its partition is
+        ranked; see :func:`sia_runner_up_strategy`.
+    normalized : bool
+        Whether that value is normalized φ.
     """
     from pyphi.resolve_ties import phi_object_tie_resolution_strategies
 
@@ -157,7 +239,11 @@ def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
 def _runner_up_index(
     values: NDArray[np.float64], mip: float, lex_key: Callable[[int], bytes]
 ) -> int | None:
-    """Break ties against the minimum eligible score, then by partition key."""
+    """Return the position of the smallest value above ``mip``, or ``None``.
+
+    Values that tie with ``mip`` are left out. Among values that tie for the
+    smallest, the one whose partition has the smallest key is chosen.
+    """
     # A sequence of pairwise close values need not tie at its endpoints.
     # Compare each eligible row with the same extremum, as resolve_ties does.
     eligible = np.flatnonzero((values > mip) & ~numerics.eq_mask(values, mip))
@@ -176,19 +262,28 @@ def runner_up_from_candidates(
     key: Any = None,
     normalized: bool = False,
 ) -> RunnerUp | None:
-    """The candidate ranked next after the MIP under ``key``.
+    """Return the partition that comes second to the minimum partition.
 
-    ``key`` maps a candidate to the quantity minimized at MIP selection
-    (raw φ by default; pass the result of :func:`sia_runner_up_key` to
-    match a configured tie-resolution strategy). ``mip_value`` is the
-    MIP's own key value. Candidates that tie the MIP (within
-    :func:`pyphi.numerics.eq`) are tied peers, not runners-up, so they are
-    excluded. Returns ``None`` when no candidate exceeds the MIP. Candidates
-    tied with the minimum remaining score are ordered by
-    ``partition.lex_key()``. Each candidate must expose
-    ``.partition`` and whatever ``key`` reads (``.phi`` by default). The
-    returned record's ``gap`` is the runner-up's key value minus
-    ``mip_value``.
+    Parameters
+    ----------
+    candidates : Iterable
+        Analyses of the system or mechanism, each over one partition.
+    mip_value : float
+        The value of the minimum partition, in the quantity given by ``key``.
+    key : Callable, optional
+        A function from an analysis to the value by which partitions are
+        compared. By default, its ``phi``. :func:`sia_runner_up_key` returns
+        the one that matches a tie-resolution setting.
+    normalized : bool, optional
+        Whether that value is normalized φ, which is then recorded.
+
+    Returns
+    -------
+    RunnerUp or None
+        The partition with the smallest value above ``mip_value``, or
+        ``None`` if there is none. Partitions that tie with the minimum
+        partition are not runners-up. If several tie for second, the first in
+        a fixed order of partitions is returned.
     """
     if key is None:
         key = lambda c: c.phi  # noqa: E731
@@ -212,13 +307,23 @@ def runner_up_from_candidates(
 
 @dataclass(frozen=True)
 class Finding:
-    """One element of an explanation.
+    """One statement in an :class:`Explanation`.
 
-    ``kind`` is a stable machine key (``"null_result"``, ``"winning_partition"``,
-    ``"runner_up"``, ``"gap"``, ``"binding_direction"``, ...); ``label`` is the
-    human-readable summary; ``value`` is the quantity it concerns; ``detail``
-    holds optional supporting fields; ``tone`` is an optional semantic accent
-    (``"cause"`` / ``"effect"``) that HTML rendering colors.
+    Attributes
+    ----------
+    kind : str
+        A fixed name for the kind of finding, for use in programs, such as
+        ``"winning_partition"``, ``"runner_up"``, ``"gap"``,
+        ``"binding_direction"`` or ``"null_result"``.
+    label : str
+        A short description of the finding, for display.
+    value : Any
+        The value that was found.
+    detail : tuple[tuple[str, Any], ...]
+        Further values, as pairs of a name and a value.
+    tone : str or None
+        ``"cause"`` or ``"effect"`` for a finding about one direction, which sets
+        its color when it is shown in a notebook.
     """
 
     kind: str
@@ -231,10 +336,26 @@ class Finding:
 def binding_direction_finding(
     cause_phi: Any, effect_phi: Any, *, precision: int | None = None
 ) -> Finding:
-    """The Finding naming which direction binds ``min(φ_c, φ_e)``.
+    """Return the finding that says which direction has the smaller φ.
 
-    Reports ``"TIED"`` when the two values are equal at the given or configured
-    precision. Otherwise reports ``"CAUSE"`` or ``"EFFECT"`` for the smaller side.
+    The integrated information of a system or a distinction is the smaller
+    of its cause and effect values, so that direction determines it.
+
+    Parameters
+    ----------
+    cause_phi : float
+        φ in the cause direction.
+    effect_phi : float
+        φ in the effect direction.
+    precision : int, optional
+        The number of decimal places to compare them to. By default, the
+        configured precision.
+
+    Returns
+    -------
+    Finding
+        Its ``value`` is ``"CAUSE"``, ``"EFFECT"``, or ``"TIED"`` if the two
+        are equal.
     """
     if numerics.eq(float(cause_phi), float(effect_phi), precision=precision):
         value, tone = "TIED", None
@@ -259,14 +380,33 @@ def requirement_binding_finding(
     *,
     precision: int | None = None,
 ) -> Finding | None:
-    """The Finding naming which term of the intrinsic-information requirement
-    set φₛ, or ``None`` when the requirement does not bind.
+    """Return the finding that says that intrinsic information determined φₛ.
 
-    Under Mayner et al. (2026, Eq. 23), φₛ = min{φ_c, φ_e, ii(s)} with
-    ii(s) = min over directions of min(i_spec, i_diff) (Eq. 13). When φₛ
-    equals ii(s) at the given or configured precision, the finding reports
-    the direction and the term (``"specification"`` or
-    ``"differentiation"``) whose rectified value equals ii(s).
+    φₛ is the smallest of φ_c, φ_e and the intrinsic information ii(s)
+    (Mayner et al. 2026, Eq. 23), which is itself the smallest of the
+    intrinsic specification and intrinsic differentiation of the specified
+    cause and effect states (Eq. 13).
+
+    Parameters
+    ----------
+    phi : float
+        φₛ.
+    intrinsic_information : float or None
+        ii(s), or ``None`` if it was not computed.
+    specification : Mapping[Direction, float]
+        The intrinsic specification in each direction.
+    differentiation : Mapping[Direction, float]
+        The intrinsic differentiation in each direction.
+    precision : int, optional
+        The number of decimal places to compare values to. By default, the
+        configured precision.
+
+    Returns
+    -------
+    Finding or None
+        If φₛ equals ii(s), a finding whose ``value`` is
+        ``"specification"`` or ``"differentiation"``, whichever equals ii(s),
+        with the direction in its ``detail``. ``None`` if φₛ is smaller.
     """
     if intrinsic_information is None or not numerics.eq(
         float(phi), float(intrinsic_information), precision=precision
@@ -299,24 +439,31 @@ def requirement_binding_finding(
 
 
 def _reason_value(value: Any) -> Any:
-    """Render a :class:`NullResultReason` by its name; pass other values
-    through unchanged."""
+    """Return the name of a :class:`NullResultReason`, or another value unchanged."""
     return value.name if isinstance(value, NullResultReason) else value
 
 
 def _display_value(value: Any) -> Any:
-    """Render a :class:`NullResultReason` in plain words, as result cards do;
-    pass other values through unchanged."""
+    """Return a :class:`NullResultReason` in plain words, or another value unchanged."""
     return value.description if isinstance(value, NullResultReason) else value
 
 
 @dataclass(frozen=True, repr=False)
 class Explanation(Displayable):
-    """A typed account of why a result came out as it did.
+    """What determined a result, as a list of findings.
 
-    ``subject`` names the quantity being explained (*e.g.* ``"Φ_s = 0.0"``);
-    ``level`` is ``"system"`` or ``"mechanism"``; ``findings`` is the ordered
-    account.
+    ``result.explain()`` returns one for any analysis. Display it to read the
+    findings, use ``findings`` in a program, or call :meth:`to_pandas` for a
+    table.
+
+    Attributes
+    ----------
+    subject : str
+        The quantity that is explained, with its value, such as ``"φ_s = 0.0"``.
+    level : str
+        ``"system"`` or ``"mechanism"``.
+    findings : tuple[Finding, ...]
+        The findings, in order.
     """
 
     subject: str
@@ -335,10 +482,13 @@ class Explanation(Displayable):
         )
 
     def to_pandas(self):
-        """A tidy ``DataFrame`` with one row per finding.
+        """Return the findings as a table with one row each.
 
-        Columns: ``level``, ``kind``, ``label``, ``value``. A
-        :class:`NullResultReason` value renders by its enum name.
+        Returns
+        -------
+        pandas.DataFrame
+            The columns are ``level``, ``kind``, ``label`` and ``value``. A
+            :class:`NullResultReason` appears by its name.
         """
         from pyphi.models.pandas import records_to_frame
 

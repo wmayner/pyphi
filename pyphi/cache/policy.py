@@ -1,9 +1,4 @@
-"""Cache policy Protocol and adapters.
-
-A ``CachePolicy`` is the uniform observability and control surface across all of PyPhi's
-cache flavors: it declares only ``name``, ``info()``, and ``clear()``. ``get`` / ``put``
-/ ``key`` are not part of it; their signatures differ across cache flavors.
-"""
+"""What a cache needs so that :mod:`pyphi.cache` can list and empty it."""
 
 from __future__ import annotations
 
@@ -19,30 +14,48 @@ from .cache_utils import _lock
 
 @runtime_checkable
 class CachePolicy(Protocol):
-    """Uniform observability + control surface for caches.
+    """A cache that :mod:`pyphi.cache` can list and empty.
 
-    A policy may additionally set a true ``persistent`` attribute to mark
-    itself as a durable store; registry-wide ``clear_all()`` skips those.
+    It is a protocol: any object with these members can be registered with
+    :func:`pyphi.cache.register`. If it also has a ``persistent`` attribute that
+    is true, :func:`pyphi.cache.clear_all` does not empty it.
+
+    Attributes
+    ----------
+    name : str
+        The name of the cache.
     """
 
     name: str
 
-    def info(self) -> _CacheInfo: ...
-    def clear(self) -> None: ...
+    def info(self) -> _CacheInfo:
+        """Return the statistics that :func:`pyphi.cache.info` describes."""
+        ...
+
+    def clear(self) -> None:
+        """Remove every entry."""
+        ...
 
 
 @dataclass
 class _DictCacheAdapter:
-    """Adapter wrapping a backing dict with externally-tracked hit/miss counts.
+    """A :class:`CachePolicy` for a cache whose entries are in a dictionary.
 
-    Used by the module-level ``@cache(...)`` decorator and by ``ContentCache`` instances.
-    The ``stats`` callable returns ``(hits, misses)``; the wrapper closure that updates
-    the counts owns them. The optional ``weigh`` callable returns byte and admission
-    metrics for byte-bounded caches. Other caches report zero for these metrics.
-    The optional ``reset`` callable clears the owning cache through its own clear path —
-    resetting its tracked byte weight and any latched admission budget along with the
-    entries, since the purpose of clearing is recovering memory. Without it, ``clear()``
-    falls back to emptying the backing dict, which suits plain unweighted dicts only.
+    Attributes
+    ----------
+    name : str
+        The name of the cache.
+    backing : dict
+        The entries.
+    stats : callable
+        Returns the numbers of hits and misses.
+    weigh : callable, optional
+        Returns the size in bytes, and the numbers of evictions, admissions and
+        rejections. Without it, these are 0.
+    reset : callable, optional
+        Empties the cache and resets its statistics. A cache with a memory limit
+        needs this, because it also keeps track of its size. Without it, only
+        ``backing`` is emptied.
     """
 
     name: str
@@ -66,10 +79,7 @@ class _DictCacheAdapter:
 
 @dataclass
 class _FunctoolsCacheAdapter:
-    """Adapter exposing a ``functools.lru_cache`` / ``cache`` wrapper on the
-    uniform :class:`CachePolicy` surface so ``cache.info()`` and
-    ``cache.clear_all()`` observe and release its entries.
-    """
+    """A :class:`CachePolicy` for a function with ``functools.lru_cache``."""
 
     name: str
     cached_fn: Any

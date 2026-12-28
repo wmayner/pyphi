@@ -1,13 +1,12 @@
 # substrate_generator/mechanism_combinations.py
-"""Combination strategies for composite units.
+"""Composite units: units that combine several mechanisms.
 
-A composite unit holds several sub-mechanisms and combines their activation
-probabilities into one. In the present=past substrate TPM every sub-mechanism is
-evaluated at the same from-state, so a combination is simply a function of the
-list of sub-mechanism probabilities.
-
-:func:`composite` builds a unit function from a list of sub-mechanism specs and a
-combination strategy.
+Each mechanism of a composite unit gives a probability of being ON from the
+current state, and a combination rule turns these probabilities into one. To
+define a composite unit in :func:`~pyphi.substrate_generator.create_substrate`,
+list its mechanisms under ``"composite"`` and name the rule, a key of
+:data:`MECHANISM_COMBINATIONS`, under ``"mechanism_combination"``. :func:`composite`
+builds the unit's function by itself.
 """
 
 import numpy as np
@@ -19,19 +18,23 @@ from .mechanisms import MECHANISMS
 
 
 def selective(probs, **kwargs):
-    """The sub-mechanism probability farthest from 0.5 (the most decisive).
+    """Return the probability that is farthest from 0.5.
+
+    When several are equally far, up to ``config.numerics.precision``, the first
+    listed is returned. The order of the mechanisms therefore matters when two of
+    them are equally decisive in opposite directions, such as 1 and 0.
+
+    Parameters
+    ----------
+    probs : Sequence[float]
+        The mechanisms' probabilities of being ON, in the order in which they are
+        listed.
+    **kwargs : Any
+        Ignored.
 
     Notes
     -----
-    Probabilities whose distances from 0.5 are equal up to
-    ``config.numerics.precision`` are tied, and the first listed of the tied
-    sub-mechanisms is returned. A probability ``p`` and its complement
-    ``1 − p`` are the common case: their distances are equal in exact
-    arithmetic and can differ in the last bit in floating point, so without a
-    tolerance the winner would depend on rounding. The order in which the
-    sub-mechanisms are listed therefore matters exactly when two of them are
-    equally decisive in opposite directions, for example a saturated
-    resonator (probability 1) listed with a mismatch corrector that returns 0.
+    This is the rule for lattice units in Mayner, Juel & Tononi (2024), Eq. 26.
     """
     probs = np.asarray(probs, dtype=float)
     distances = np.abs(probs - 0.5)
@@ -44,28 +47,57 @@ def selective(probs, **kwargs):
 
 
 def average(probs, **kwargs):
-    """The mean of the sub-mechanism probabilities."""
+    """Return the mean of the mechanisms' probabilities.
+
+    Parameters
+    ----------
+    probs : Sequence[float]
+        The mechanisms' probabilities of being ON, in the order in which they are
+        listed.
+    **kwargs : Any
+        Ignored.
+    """
     return float(np.mean(probs))
 
 
 def maximal(probs, **kwargs):
-    """The maximum sub-mechanism probability."""
+    """Return the largest of the mechanisms' probabilities.
+
+    Parameters
+    ----------
+    probs : Sequence[float]
+        The mechanisms' probabilities of being ON, in the order in which they are
+        listed.
+    **kwargs : Any
+        Ignored.
+    """
     return float(np.max(probs))
 
 
 def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
-    """The first (primary) sub-mechanism, boosted toward 1 as the others become
-    active — but only if the primary is already above 0.5.
+    """Return the first probability, raised by the others if it is above 0.5.
 
-    With ``a = 1 − Π (1 − p)`` over the other sub-mechanisms (the probability
-    that at least one of them is active), a primary probability ``p₀ > 0.5``
-    becomes ``p₀ + (1 − p₀) · σ(steepness · (a − offset))``: the boost grows
-    with the activity of the others and never takes the result above 1. A
-    primary probability of 0.5 or less is returned unchanged, so the
-    combination is discontinuous at ``p₀ = 0.5``.
+    Let ``p₀`` be the first probability and ``a = 1 − Πᵢ (1 − pᵢ)`` over the others,
+    the probability that at least one of them is ON if they are independent. When
+    ``p₀`` is above 0.5 the result is
 
-    ``steepness`` and ``offset`` parameterize the logistic boost; they default
-    to 5 and 0.5.
+    ``p₀ + (1 − p₀) · σ(steepness · (a − offset))``,
+
+    where ``σ`` is the logistic function. Otherwise it is ``p₀``, so the result jumps
+    at 0.5.
+
+    Parameters
+    ----------
+    probs : Sequence[float]
+        The mechanisms' probabilities of being ON, in the order in which they are
+        listed.
+    steepness : float, optional
+        Slope of the logistic function. Default 5.
+    offset : float, optional
+        Value of ``a`` at which half of the possible increase, ``1 − p₀``, is
+        added. Default 0.5.
+    **kwargs : Any
+        Ignored.
     """
     primary = probs[0]
     if primary > 0.5:
@@ -77,12 +109,37 @@ def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
 
 
 def integrator(probs, **kwargs):
-    """The sum of the sub-mechanism probabilities, clamped to [0, 1]."""
+    """Return the sum of the mechanisms' probabilities, limited to at most 1.
+
+    Parameters
+    ----------
+    probs : Sequence[float]
+        The mechanisms' probabilities of being ON, in the order in which they are
+        listed.
+    **kwargs : Any
+        Ignored.
+    """
     return float(min(1.0, max(0.0, np.sum(probs))))
 
 
 def serial(probs, **kwargs):
-    """Series combination: ``1 - prod(1 - p)`` over the sub-mechanisms."""
+    """Return the probability that at least one mechanism is ON, ``1 − Πᵢ (1 − pᵢ)``.
+
+    The mechanisms are treated as independent.
+
+    Parameters
+    ----------
+    probs : Sequence[float]
+        The mechanisms' probabilities of being ON, in the order in which they are
+        listed.
+    **kwargs : Any
+        Ignored.
+
+    Notes
+    -----
+    This is the rule for configuration detectors in Mayner, Juel & Tononi (2024),
+    Eq. 29.
+    """
     remainder = 1.0
     for p in probs:
         remainder -= p * remainder
@@ -97,38 +154,49 @@ MECHANISM_COMBINATIONS = {
     "integrator": integrator,
     "serial": serial,
 }
+"""The combination rules by name."""
 
 
 def composite(sub_specs, combination="selective", **combination_kwargs):
-    """Build a composite unit function from sub-mechanism specs.
+    """Return a unit function that combines several mechanisms.
+
+    Use this to give a composite unit to
+    :func:`~pyphi.substrate_generator.build_substrate`. In
+    :func:`~pyphi.substrate_generator.create_substrate`, a ``"composite"``
+    specification does the same.
 
     Parameters
     ----------
     sub_specs : Iterable[Mapping]
-        An iterable of dicts, each ``{"mechanism": name | callable,
-        "inputs": tuple[int] | None, "params": dict}``. Each sub-mechanism is
-        evaluated at the full from-state and reads its own ``inputs``.
+        The mechanisms, each a dict with the keys ``"mechanism"``, a name in
+        :data:`~pyphi.substrate_generator.mechanisms.MECHANISMS` or a callable;
+        ``"inputs"``, the indices of the units that it reads (optional; by default
+        those with a nonzero weight to the unit); and ``"params"``, a dict with its
+        parameters (optional).
     combination : str or Callable, optional
-        A name in :data:`MECHANISM_COMBINATIONS` or a callable mapping a
-        sequence of probabilities to a single probability. Defaults to
+        How to combine the probabilities: a name in :data:`MECHANISM_COMBINATIONS`,
+        or a callable that takes the list of probabilities and returns one. Default
         ``"selective"``.
     **combination_kwargs : Any
-        Passed to the combination strategy (e.g. ``steepness`` / ``offset`` for
-        ``first_necessary``).
+        Parameters of the combination rule, such as ``steepness`` for
+        ``"first_necessary"``.
 
     Returns
     -------
     Callable
-        A unit function ``f(element, weights, state, **kwargs) -> float`` whose
-        value is the combined probability of its sub-mechanisms.
+        A unit function ``f(element, weights, state, **kwargs)`` that returns the
+        combined probability of being ON.
 
     Raises
     ------
     TypeError
-        If a sub-spec has a key other than ``mechanism``, ``inputs`` and
-        ``params``, or ``params`` or ``combination_kwargs`` names an option
-        the mechanism or combination does not take. A callable that accepts
-        any keyword is not checked.
+        If a dict has an unknown key, or if a parameter is not one that its mechanism
+        or the combination rule takes. The parameters of a callable that accepts any
+        keyword are not checked.
+    KeyError
+        If the name of a mechanism or combination rule is unknown.
+    ValueError
+        If ``input_weights`` does not have one weight for each input.
     """
     # Imported here: the package imports this module.
     from . import _check_spec

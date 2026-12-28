@@ -1,34 +1,24 @@
 # models/distinctions.py
-"""``Distinctions`` — a collection of distinctions.
+"""Collections of distinctions.
 
-In the terminology of Albantakis et al. (2023), the cause-effect structure of
-any candidate system is *distinctions + relations* — that compound object is
-:class:`~pyphi.models.ces.CauseEffectStructure`. This module holds just the
-bag-of-distinctions side.
+A mechanism can have several causes, or several effects, that tie: more than
+one purview with the same maximal φ, or more than one state that it specifies
+equally strongly. Each possible answer is called a *reading* of the mechanism.
+The two kinds of collection differ in how they treat readings:
 
-The collection comes in two concrete subtypes that encode whether
-ties on the per-distinction specified states have been disambiguated:
+- :class:`UnresolvedDistinctions` holds distinctions as first computed, each
+  with all of its tied readings.
+- :class:`ResolvedDistinctions` holds one cause and one effect for each
+  mechanism, both congruent with the system's specified state. Relations
+  depend on which units and states each cause and effect covers, so they are
+  computed from these.
 
-- :class:`UnresolvedDistinctions` — the default form returned by raw
-  computation. Per-distinction specified states may still be tied, and
-  no SIA-level ``system_state`` has been used to pick among them.
-- :class:`ResolvedDistinctions` — the form after
-  :meth:`UnresolvedDistinctions.resolve_congruence` has filtered each
-  distinction's tied states down to the ones congruent with a SIA
-  ``system_state``. Functions like :func:`pyphi.relations.relations` and
-  :class:`~pyphi.models.ces.CauseEffectStructure` accept only this
-  subtype, so passing unresolved distinctions is a static type error.
-
-Computed collections record their configuration. A collection filtered
-for congruence also records the specified states that determined which
-mechanisms it retained. Slices and filters preserve both records.
+:meth:`Distinctions.resolve_congruence` turns the first into the second.
 
 Notes
 -----
-For results computed under an earlier version of IIT (see
-:doc:`/howto/earlier-versions`): IIT 3.0 calls distinctions *concepts* and
-has no specified-state ties to resolve. Its cause-effect structure wraps
-the computed collection in :class:`ResolvedDistinctions` directly.
+IIT 3.0 calls distinctions *concepts* and specifies no states, so its
+collections are resolved as computed (see :doc:`/howto/earlier-versions`).
 """
 
 from __future__ import annotations
@@ -85,6 +75,7 @@ def _concept_sort_key(concept):
 
 
 def defaultdict_set():
+    """Return a dictionary in which every missing key maps to a new empty set."""
     return defaultdict(set)
 
 
@@ -126,7 +117,19 @@ DISTINCTION_HEADER_TONES = (None, None, "cause", "effect")
 
 
 def distinction_table_row(d: Any) -> tuple[Any, ...]:
-    """Display-table row for a distinction: mechanism, φ_d, cause/effect purviews."""
+    """Return a distinction's row in a displayed table.
+
+    Parameters
+    ----------
+    d : Distinction
+        The distinction.
+
+    Returns
+    -------
+    tuple
+        Its mechanism, φ_d, cause purview and effect purview, with units shown
+        as labels when they are known.
+    """
     return (
         getattr(d, "mechanism_label", None) or str(getattr(d, "mechanism", "")),
         getattr(d, "phi", None),
@@ -153,14 +156,42 @@ def _resolution_state(system_state: SystemStateSpecification) -> _ResolutionStat
 
 
 class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializable):
-    """Base class for a collection of distinctions.
+    """A collection of distinctions, ordered by mechanism.
 
-    Holds the read-only operations shared by :class:`UnresolvedDistinctions`
-    and :class:`ResolvedDistinctions`. Instantiable directly for the rare
-    cases where the resolution status is genuinely unknown (e.g. deserializing
-    a stored fixture); construct one of the marker subtypes instead so that
-    passing the result to a function requiring a specific resolution status is
-    checked at the type level.
+    ``ces.distinctions`` and
+    :meth:`System.distinctions() <pyphi.system.System.distinctions>` return one
+    of its two subclasses. The causes and effects in a
+    :class:`ResolvedDistinctions` are congruent with the system's specified
+    state; those in an :class:`UnresolvedDistinctions` have not been compared
+    with it.
+
+    Iterate over a collection, or index it by position (``distinctions[0]``) or
+    by mechanism, given as unit labels or a tuple of unit indices
+    (``distinctions["A", "B"]``). Use ``to_pandas()`` for a table,
+    :meth:`filter` to select distinctions, and ``save()`` to write them to a
+    file.
+
+    Parameters
+    ----------
+    distinctions : Iterable[Distinction]
+        The distinctions, in any order. They are sorted by the number of units
+        in the mechanism, then by unit index. If this is itself a
+        ``Distinctions``, the arguments below default to its values.
+    scope : CESScope, optional
+        The limits that were placed on the mechanisms and purviews considered.
+    config : ConfigSnapshot, optional
+        The settings used to compute the distinctions.
+    resolution_state : tuple, optional
+        The system state that the distinctions were filtered for, in the form
+        given by :attr:`resolution_state`.
+    system_fingerprint : str, optional
+        Identifies the system that the distinctions were computed from. PyPhi
+        uses it to refuse distinctions that belong to another system.
+
+    Notes
+    -----
+    Two collections are equal when their distinctions are equal, whatever their
+    settings, scope and class.
     """
 
     def __init__(
@@ -194,27 +225,28 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 
     @property
     def config(self) -> ConfigSnapshot | None:
-        """Settings used to compute these distinctions, when recorded.
+        """The settings used to compute these distinctions, or ``None``.
 
-        Manually assembled collections and older files may lack a snapshot.
-        Like scope, it has no effect on equality or hashing.
+        It is ``None`` for a collection assembled by hand, or loaded from a file
+        that does not record them.
         """
         return self._config
 
     @property
     def resolution_state(self) -> _ResolutionState | None:
-        """Specified states used to filter these distinctions for congruence.
+        """The system state that these distinctions were filtered for, or ``None``.
 
-        Each entry gives a unit index and its cause and effect state positions.
-        Unfiltered collections and files without this information return None.
+        Each entry is a unit's index, its state in the system's specified cause,
+        and its state in the specified effect. It is ``None`` if the collection
+        has not been filtered for congruence, or if this was not recorded.
         """
         return self._resolution_state
 
     @property
     def scope(self) -> CESScope | None:
-        """Mechanism and purview restrictions, or ``None`` if none are recorded.
+        """The limits placed on the mechanisms and purviews considered.
 
-        Scope is metadata. Equality and hashing compare the distinctions.
+        ``None`` if there were none, or if they were not recorded.
         """
         return self._scope
 
@@ -225,7 +257,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         return iter(self._distinctions)
 
     def _unit_labels(self) -> Any:
-        """The node labels carried by the distinctions, or ``None``."""
+        """The labels of the distinctions' units, or ``None``."""
         if self._distinctions:
             return getattr(self._distinctions[0], "unit_labels", None)
         return None
@@ -250,7 +282,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             If ``mechanism`` is not a label or a sequence of units.
         ValueError
             If it names an unknown unit, or names a unit by label when no
-            node labels are available.
+            unit labels are available.
         """
         from ._lookup import coerce_mechanism_key
 
@@ -375,7 +407,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         return self._lookup(value)
 
     def get(self, mechanism: Any, default: Any = None) -> Any:
-        """Return the distinction specified by ``mechanism``, or ``default``.
+        """Return the distinction specified by a mechanism, or a default.
 
         Parameters
         ----------
@@ -406,7 +438,10 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         raise AttributeError(message)
 
     def _selection(self, selected: Sequence) -> Self:
-        """Narrow the mechanism axis while keeping the original purview limits."""
+        """Return the selected distinctions, recording their mechanisms in ``scope``.
+
+        Limits on purviews in the current scope are kept.
+        """
         scope = self.scope
         if len(selected) != len(self):
             from dataclasses import replace
@@ -429,10 +464,26 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         )
 
     def filter(self, predicate) -> Distinctions:
-        """Return the distinctions satisfying ``predicate``.
+        """Return the distinctions that satisfy a condition.
 
-        Preserves the runtime subtype. A proper subset records the retained
-        mechanisms explicitly and keeps the original purview restrictions.
+        Parameters
+        ----------
+        predicate : Callable[[Distinction], bool]
+            Called with each distinction. Those for which it returns true are
+            kept.
+
+        Returns
+        -------
+        Distinctions
+            A collection of the same class. If any distinction was left out, its
+            :attr:`scope` lists the mechanisms that remain.
+
+        Examples
+        --------
+        >>> import pyphi
+        >>> distinctions = pyphi.examples.basic_system().distinctions()
+        >>> distinctions.filter(lambda d: len(d.cause_purview) > 1).mechanisms
+        ((2,),)
         """
         return self._selection(tuple(d for d in self if predicate(d)))
 
@@ -465,6 +516,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         return hash(self._distinctions)
 
     def order_by(self):
+        """Return the distinctions, the value that comparison operators use."""
         return [self._distinctions]
 
     def _to_pandas(self):
@@ -473,47 +525,49 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 
     @property
     def flat(self):
-        """An iterator over causes and effects (one ``MICE`` per direction
-        per concept), for callers that want to operate at the MICE level
-        rather than the concept level.
-        """
+        """An iterator over the cause and then the effect of each distinction."""
         return chain.from_iterable([concept.cause, concept.effect] for concept in self)
 
     def sum_phi(self):
+        """Return Σφ_d, the sum of φ over the distinctions."""
         if self._sum_phi is None:
             self._sum_phi = math.fsum(d.phi for d in self._distinctions)
         return self._sum_phi
 
     @property
     def phis(self) -> tuple[float, ...]:
-        """tuple[float, ...]: The φ of each distinction, in order."""
+        """The φ_d of each distinction, in order."""
         return tuple(distinction.phi for distinction in self)
 
     @property
     def mechanisms(self) -> tuple[tuple[int, ...], ...]:
-        """tuple: The mechanism of each distinction, in order."""
+        """The mechanism of each distinction, as unit indices, in order."""
         return tuple(distinction.mechanism for distinction in self)
 
     def purviews(self, direction) -> tuple:
-        """Return the purview of each distinction in the given direction.
+        """Return the cause or effect purview of each distinction.
 
         Parameters
         ----------
         direction : Direction or Iterable[Direction]
-            The direction, or several directions, whose purviews to collect.
+            ``Direction.CAUSE`` or ``Direction.EFFECT``, or several directions.
 
         Returns
         -------
-        tuple
-            The purviews in distinction order; for several directions, all
-            purviews of the first direction, then all of the next.
+        tuple[tuple[int, ...], ...]
+            The purviews, in the order of the distinctions. For several
+            directions, all purviews in the first direction come before those in
+            the next.
         """
         directions = direction if isinstance(direction, Iterable) else (direction,)
         return tuple(distinction.purview(d) for d in directions for distinction in self)
 
     @property
     def labeled_mechanisms(self):
-        """The labeled mechanism of each concept."""
+        """The mechanism of each distinction, as a list of unit labels, in order.
+
+        Unit indices are given as strings if the units have no labels.
+        """
         labels = self._unit_labels()
         if labels is not None:
             return tuple(list(labels.indices2labels(m)) for m in self.mechanisms)
@@ -521,6 +575,24 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
 
     def purview_inclusion_of_intersection(self, min_order, max_order):
+        """Return the distinctions whose cause and effect both contain each set of units.
+
+        A unit counts only if the cause and the effect specify the same state
+        for it.
+
+        Parameters
+        ----------
+        min_order : int
+            The smallest number of units in a set.
+        max_order : int
+            The largest number of units in a set.
+
+        Returns
+        -------
+        dict[int, dict[frozenset[UnitState], set[Distinction]]]
+            For each number of units, a mapping from each set of that size to the
+            distinctions that contain it.
+        """
         return _purview_inclusion(
             "purview_intersection",
             distinctions=self,
@@ -534,10 +606,22 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         )
 
     def purview_inclusion(self, max_order=None):
-        """Return a mapping:
+        """Yield each set of units in a cause or effect, with its distinctions.
 
-        {order: {frozenset[Unit]: {distinctions whose cause/effect purview
-                                   union includes those Units}}}
+        A set belongs to a distinction when each of its units, in the given
+        state, is in the distinction's cause or its effect.
+
+        Parameters
+        ----------
+        max_order : int, optional
+            The largest number of units in a set. By default there is no limit,
+            and the number of sets grows exponentially with purview size.
+
+        Yields
+        ------
+        tuple[frozenset[UnitState], set[Distinction]]
+            The set of units with their states, and the distinctions it belongs
+            to.
         """
         if max_order is None or max_order not in self._purview_inclusion_by_order:
             self._purview_inclusion_by_order.update(
@@ -553,38 +637,75 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
                 yield from mapping.items()
 
     def mechanism_multiplicities(self):
+        """Return the mechanisms that have each purview as their cause or effect.
+
+        Returns
+        -------
+        dict[tuple[int, ...], set[tuple[int, ...]]]
+            A mapping from each purview to a set of mechanisms. Causes and
+            effects are counted together.
+        """
         return _find_multiplicities(_get_mechanism, self)
 
     def state_multiplicities(self):
+        """Return the states that the distinctions specify for each purview.
+
+        Returns
+        -------
+        dict[tuple[int, ...], set[tuple[int, ...]]]
+            A mapping from each purview to a set of states. Causes and effects
+            are counted together.
+        """
         return _find_multiplicities(_get_state, self)
 
     def resolve_congruence(
         self, system_state: SystemStateSpecification
     ) -> ResolvedDistinctions:
-        """Resolve each distinction's tied readings against ``system_state``,
-        per the Albantakis et al. 2023 S1 Text.
+        """Keep the distinctions that are congruent with the system's specified state.
 
-        Congruence with the system's specified cause-effect state is a
-        requirement: non-congruent readings are dropped, and a distinction
-        with no congruent reading in either direction is excluded from the
-        structure. Ties among congruent readings are resolved jointly
-        across distinctions by the Composition appeal — selecting the
-        combination of readings that maximizes the structure integrated
-        information Φ (Σφ_d is invariant across readings, so the
-        comparison is over the analytical Σφ_r) — with residual Φ-ties
-        closed by the Determinism convention (lexicographic purviews and
-        states). Readings with identical contributions to every relation
-        sum share one representative. Beyond :data:`_JOINT_READING_BOUND`
-        distinct combinations, a bounded exact search attempts to certify
-        the same choice. If it cannot, a greedy pass approximates the
-        maximum. By default :class:`~pyphi.exceptions.UnresolvedCompositionError`
-        carries that feasible representative. With ``allow_greedy_composition``
-        enabled it is returned with a warning and marked uncertified.
+        A cause or effect is congruent when the state it specifies agrees with
+        the system's specified cause or effect on every unit of its purview. A
+        distinction is kept when it has both a congruent cause and a congruent
+        effect.
 
-        Returns a :class:`ResolvedDistinctions`. Filtering can remove entire
-        mechanisms. A different specified state therefore requires the
-        original unfiltered collection. Ties are resolved at the collection's
-        recorded precision when available.
+        A kept distinction can still have several congruent readings, that is,
+        tied causes or effects. One is then chosen for each distinction, such
+        that the combination gives the largest Φ (Albantakis et al. 2023, S1
+        Text). If several combinations do, PyPhi takes the first in order of
+        purview and state.
+
+        :meth:`System.ces() <pyphi.system.System.ces>` does all of this itself.
+
+        Parameters
+        ----------
+        system_state : SystemStateSpecification
+            The cause and effect states that the system specifies, such as
+            ``sia.system_state``.
+
+        Returns
+        -------
+        ResolvedDistinctions
+            The distinctions that were kept, with one cause and one effect each.
+            Its ``resolution_method`` says how ties were resolved.
+
+        Raises
+        ------
+        ValueError
+            If this collection was already filtered for another system state, or
+            if ``system_state`` lacks a cause or an effect, or they cover
+            different units.
+        UnresolvedCompositionError
+            If more than 4,096 combinations of tied readings have to be compared,
+            the exact search does not find the best one within its budget, and
+            ``config.infrastructure.allow_greedy_composition`` is off. The
+            error's ``distinctions`` attribute holds an approximate choice. With
+            that setting on, the approximate choice is returned with a warning.
+
+        Notes
+        -----
+        Tied readings have equal φ, so Σφ_d is the same for every combination
+        and only Σφ_r has to be compared. Ties are judged at the precision the
+        distinctions were computed with, if it was recorded.
         """
         state = _resolution_state(system_state)
         if self.resolution_state is not None and self.resolution_state != state:
@@ -626,14 +747,14 @@ _JOINT_READING_BOUND = 4096
 
 
 def _reading_key(reading: Any) -> tuple:
-    """Deterministic lexicographic key for a reading (Determinism convention)."""
+    """Return the sort key of a cause or effect: its purview, then its state."""
     spec = getattr(reading, "specified_state", None)
     state = getattr(spec, "state", None) if spec is not None else None
     return (tuple(reading.purview), repr(state))
 
 
 def _pair_key(pair: tuple) -> tuple:
-    """Determinism key for a congruent cause and effect."""
+    """Return the sort key of a cause and effect pair: the cause's, then the effect's."""
     cause, effect = pair
     return (_reading_key(cause), _reading_key(effect))
 
@@ -641,10 +762,10 @@ def _pair_key(pair: tuple) -> tuple:
 def _congruent_reading_options(
     distinction: Any, system_state: SystemStateSpecification
 ) -> tuple[list, list] | None:
-    """The distinction's congruent readings per direction, in canonical order.
+    """Return the distinction's congruent causes and congruent effects, in order.
 
-    Returns ``None`` when either direction has no congruent reading (the
-    distinction is excluded from the structure).
+    Returns ``None`` when it has no congruent cause or no congruent effect, in
+    which case the distinction is not part of the structure.
     """
     from pyphi.resolve_ties import congruent_distinction_readings
 
@@ -665,7 +786,11 @@ def _congruent_reading_options(
 def _build_reading_stats(
     entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
 ) -> list[list[tuple[frozenset[Any], float, float]]]:
-    """Precompute ``(union_atoms, density, self_phi)`` per distinction reading."""
+    """Return what each reading of each distinction contributes to Σφ_r.
+
+    A contribution is the set of units in the cause or effect, φ_d divided by
+    their number, and the φ of the relation of the distinction with itself.
+    """
     result: list[list[tuple[frozenset[Any], float, float]]] = []
     for _, pairs in entries:
         stats_for_entry: list[tuple[frozenset[Any], float, float]] = []
@@ -974,17 +1099,16 @@ def _choose_congruent_readings(
     *,
     records: list[CompositionEvidence] | None = None,
 ) -> tuple[list, str]:
-    """Select each distinction's reading by the Composition appeal.
+    """Choose one congruent cause and one congruent effect for each distinction.
 
-    Ties in φ_d (and thus in the cause-effect state of a distinction) "may
-    be resolved at the level of the cause-effect structure, by selecting
-    the [reading] that maximizes the system's structure integrated
-    information Φ" (Albantakis et al. 2023 S1 Text). A reading's relation
-    support depends on the other distinctions' readings, so the
-    maximization is joint: over the product of the multi-reading
-    distinctions' congruent (cause, effect) pairs, scored by the
-    analytical Σφ_r of the resulting structure (Σφ_d is invariant across
-    readings). Residual Φ-ties resolve by the Determinism convention.
+    A tie in φ_d "may be resolved at the level of the cause-effect structure,
+    by selecting the [cause or effect] that maximizes the system's structure
+    integrated information Φ" (Albantakis et al. 2023, S1 Text). The relations
+    of a distinction depend on the readings of the others, so the choice is
+    made over all combinations of tied readings at once. Combinations are
+    compared by the Σφ_r of the resulting structure, since Σφ_d is the same for
+    all of them. If several give the largest value, the first in order of
+    purview and state is taken.
 
     Parameters
     ----------
@@ -993,6 +1117,8 @@ def _choose_congruent_readings(
     system_state : SystemStateSpecification
         The system's specified cause and effect states, against which
         congruence is judged.
+    records : list[CompositionEvidence], optional
+        A list to which a record of the alternatives is appended.
 
     Returns
     -------
@@ -1000,27 +1126,27 @@ def _choose_congruent_readings(
         One distinction per input distinction that has a congruent reading
         in both directions, in the order of ``distinctions``.
     str
-        The resolution method retained on the output collection.
+        How the choice was made; see
+        :attr:`ResolvedDistinctions.resolution_method`.
 
     Notes
     -----
     The selection does not depend on the order in which ``distinctions``
-    is listed. Candidates are formed, scored and keyed with the
+    is listed. Candidates are formed, scored and compared with the
     distinctions sorted by mechanism (by size, then lexicographically), so
-    the same joint reading always has the same score and the same
-    lexicographic key. The tied family is every joint reading whose score
-    is within ``config.numerics.precision`` of the exact maximum
-    (:func:`pyphi.resolve_ties._tied_with_extremum`), and the winner is the
-    member with the smallest key. Anchoring the family on the exact maximum
-    guarantees that the selected structure's Σφ_r is within tolerance of
-    the maximum, which a family anchored on the first score encountered
-    does not.
+    the same combination always has the same score and the same sort key. The
+    tied combinations are those whose score is within
+    ``config.numerics.precision`` of the exact maximum
+    (:func:`pyphi.resolve_ties._tied_with_extremum`). Comparing with the exact
+    maximum guarantees that the Σφ_r of the selected structure is within
+    tolerance of it, which comparing with the first score encountered would
+    not.
 
-    Above :data:`_JOINT_READING_BOUND` joint readings, dominance and
-    branch and bound can establish the same maximum and canonical winner
-    without enumeration. If the search cannot certify both, a single
-    greedy pass applies the same rule to each distinction in turn. Its
-    result is canonical but need not attain the maximum.
+    With more than :data:`_JOINT_READING_BOUND` combinations, a branch and
+    bound search can find the same maximum and the same choice without scoring
+    them all. If its work budget runs out, a single pass resolves one
+    distinction at a time by the same rule. That result does not depend on the
+    order of the input either, but it need not attain the maximum.
     """
     import itertools
     import math
@@ -1205,30 +1331,46 @@ def _choose_congruent_readings(
 
 
 class UnresolvedDistinctions(Distinctions):
-    """Distinctions whose per-distinction tied states have not been disambiguated.
+    """Distinctions that have not been compared with the system's specified state.
 
-    Returned by raw computation paths that don't carry a SIA
-    ``system_state``. Cannot be passed to functions that require a
-    canonical specified state per distinction (relations,
-    CauseEffectStructure construction); call :meth:`resolve_congruence`
-    first.
+    :meth:`System.distinctions() <pyphi.system.System.distinctions>` returns one.
+    It holds the distinction of every mechanism that specifies an irreducible
+    cause and an irreducible effect, congruent with the system or not, so it can
+    hold more distinctions than the cause-effect structure.
+
+    Each distinction shows one cause and one effect. If others tie with them,
+    they are in ``purview_ties`` and ``state_ties`` of ``distinction.cause`` and
+    ``distinction.effect``. Call :meth:`~Distinctions.resolve_congruence` before
+    computing relations, which are defined for resolved distinctions only.
+
+    The parameters are those of :class:`Distinctions`.
     """
 
 
 class ResolvedDistinctions(Distinctions):
-    """Distinctions whose tied states have been disambiguated.
+    """Distinctions whose causes and effects are congruent with the system.
 
-    Either constructed directly when no resolution is needed (IIT 3.0,
-    where there are no tied states), or returned by
-    :meth:`Distinctions.resolve_congruence` after the SIA determines a
-    system-level ``system_state``. Required for
-    :func:`pyphi.relations.relations` and the ``distinctions`` field of
-    :class:`~pyphi.models.ces.CauseEffectStructure`.
+    This is the ``distinctions`` of a
+    :class:`~pyphi.models.ces.CauseEffectStructure`. To compute it without the
+    relations, call ``pyphi.analyze(substrate, state, compute="distinctions")``
+    or ``System.distinctions(congruent=True)``.
+    :meth:`~Distinctions.resolve_congruence` makes one from unresolved
+    distinctions, and :func:`pyphi.relations.relations` computes the relations of
+    one.
 
-    ``resolution_method`` records whether the readings were unique,
-    equivalent in every relation score, searched exhaustively, certified
-    by the bounded exact search, or selected greedily. Direct construction
-    and older files default to ``None``.
+    Parameters
+    ----------
+    distinctions : Iterable[Distinction]
+        The distinctions. They are taken to be congruent, without a check.
+    resolution_method : str, optional
+        How tied causes and effects were resolved; see
+        :attr:`resolution_method`.
+    composition : CompositionEvidence, optional
+        The combinations of tied causes and effects that were compared, and
+        which of them give the largest Φ. ``None`` if there was no choice to
+        make or it was not recorded.
+    scope, config, resolution_state, system_fingerprint : optional
+        As for :class:`Distinctions`.
     """
 
     def __init__(
@@ -1253,7 +1395,24 @@ class ResolvedDistinctions(Distinctions):
         self.composition = composition
 
     def check_composition(self, *, selection: bool = False) -> None:
-        """Require a certified choice for selection or strict reporting."""
+        """Raise an error if tied causes and effects were resolved approximately.
+
+        Does nothing unless :attr:`resolution_method` is ``"greedy"``.
+
+        Parameters
+        ----------
+        selection : bool, optional
+            If True, raise the error even when
+            ``config.infrastructure.allow_greedy_composition`` is on. PyPhi does
+            this when the structure's Φ is about to decide between candidate
+            systems or states.
+
+        Raises
+        ------
+        UnresolvedCompositionError
+            If the choice was greedy, and either ``selection`` is True or the
+            setting is off.
+        """
         from pyphi.conf import config
         from pyphi.exceptions import UnresolvedCompositionError
 
@@ -1264,15 +1423,24 @@ class ResolvedDistinctions(Distinctions):
 
     @property
     def resolution_method(self) -> str | None:
-        """One of unique, equivalent, exhaustive, exact, greedy, or None if unknown."""
+        """How one cause and one effect were chosen for each distinction.
+
+        - ``"unique"``: no distinction had more than one congruent cause and
+          effect.
+        - ``"equivalent"``: every combination of tied causes and effects gives
+          the same Φ.
+        - ``"exhaustive"``: the Φ of every combination was compared.
+        - ``"exact"``: a search proved which combination gives the largest Φ
+          without comparing them all.
+        - ``"greedy"``: ties were resolved one distinction at a time, so another
+          combination may give a larger Φ.
+        - ``None``: not recorded.
+
+        See :doc:`/howto/tie-breaking`.
+        """
         return self._resolution_method
 
 
 def _null_ces(system=None) -> ResolvedDistinctions:  # noqa: ARG001 - retained for backward-compatible signature
-    """Return an empty CES.
-
-    The empty case is vacuously resolved — there are no tied states to
-    disambiguate — so the return type is :class:`ResolvedDistinctions`,
-    suitable for any downstream function that requires resolved input.
-    """
+    """Return an empty :class:`ResolvedDistinctions`."""
     return ResolvedDistinctions(())

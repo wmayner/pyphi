@@ -1,5 +1,5 @@
 # visualize/connectivity.py
-"""Visualize system connectivity and transition probability matrices."""
+"""Plots of the connections between units and of transition probabilities."""
 
 from __future__ import annotations
 
@@ -49,26 +49,27 @@ def _node_color(in_system: bool, state: int, num_states: int) -> Any:
 
 
 def plot_graph(g: Any, *, theme: Theme | None = None, **kwargs: Any) -> tuple[Any, Any]:
-    """Draw a directed graph with labeled nodes.
+    """Draw a directed graph as labeled circles connected by arrows.
+
+    To draw a substrate or a system, use :func:`plot_system`, which labels the units and
+    shows their states.
 
     Parameters
     ----------
     g : networkx.DiGraph or array_like
-        The graph to draw. A square array is read as a connectivity matrix,
-        with ``g[i][j]`` nonzero meaning an edge from node ``i`` to node
-        ``j``.
+        The graph, or a connectivity matrix, in which ``g[i][j]`` is nonzero if there is
+        an arrow from ``i`` to ``j``.
     theme : Theme, optional
-        Visual theme applied to the figure background and typography.
-    **kwargs
-        Passed to :func:`networkx.draw_networkx`, overriding the defaults
-        (labels on, ``arrowsize=20``, ``node_size=600``, white labels). Pass
-        ``ax`` to draw into existing axes; otherwise the current axes are
-        used.
+        Background color and fonts.
+    **kwargs : Any
+        Passed to ``networkx.draw_networkx``. Pass ``ax`` to draw in existing axes;
+        the default is the current axes. Pass ``pos`` to choose the positions, which
+        otherwise have no meaning and differ from call to call.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
 
     Raises
     ------
@@ -131,25 +132,27 @@ def _system_graph(system: Any) -> tuple[Any, list[Any]]:
 def plot_system(
     system: Any, *, theme: Theme | None = None, **kwargs: Any
 ) -> tuple[Any, Any]:
-    """Draw the connectivity graph of a system or of a substrate.
+    """Draw the units of a system or a substrate and the connections between them.
 
-    For a system, each node is colored by whether it belongs to the system
-    (blue) or the background (grey), darker for higher states. A substrate
-    has no state and no candidate system, so its units share one color.
+    An arrow means that one unit is an input to another. For a system, the figure shows
+    the whole substrate: units of the system are blue and background units gray, light if
+    they are OFF and dark if they are ON. A unit with more than two states is darker the
+    higher its state. A substrate has no state, so its units all have the same color.
 
     Parameters
     ----------
     system : System or Substrate
         What to draw.
     theme : Theme, optional
-        Visual theme applied to the figure background and typography.
-    **kwargs
-        Passed to :func:`plot_graph`.
+        Background color and fonts.
+    **kwargs : Any
+        Passed to :func:`plot_graph`. ``pos`` gives the positions of the units, as a dict
+        from label to ``(x, y)``.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
 
     Raises
     ------
@@ -209,21 +212,22 @@ def _check_tpm_size(num_states: int, max_states: int | None) -> None:
 def state_by_state(tpm: Any, max_states: int | None = MAX_TPM_STATES) -> np.ndarray:
     """Return the state-by-state transition probability matrix of a substrate.
 
+    No plotting package is needed.
+
     Parameters
     ----------
     tpm : Substrate or FactoredTPM
-        The substrate, or its TPM. Units may have any number of states.
+        The substrate, or its TPM. Units can have any number of states.
     max_states : int or None, optional
-        Refuse a state space larger than this; None removes the limit.
+        The largest number of states allowed, 4096 by default. ``None`` allows any
+        number.
 
     Returns
     -------
     numpy.ndarray
-        A square array with one row and one column per state. Entry
-        ``[i, j]`` is the probability that the substrate is in state ``j``
-        at the next step given that it is in state ``i`` now. States are in
-        little-endian order (the first unit varies fastest), the order of
-        :func:`pyphi.utils.all_states`.
+        A square array. Entry ``[i, j]`` is the probability that the substrate is in
+        state ``j`` at the next step if it is in state ``i``. States are in little-endian
+        order: the first unit changes fastest.
 
     Raises
     ------
@@ -232,11 +236,9 @@ def state_by_state(tpm: Any, max_states: int | None = MAX_TPM_STATES) -> np.ndar
 
     Notes
     -----
-    Units are conditionally independent given the current state, so each
-    entry is the product over units of the unit's next-state probability.
-    The matrix is built with array operations, one unit at a time, and takes
-    time and memory proportional to the number of its cells. Requires no
-    plotting packages.
+    Given the current state, the units are independent of each other, so each entry is a
+    product of one probability per unit. Time and memory are proportional to the number
+    of entries, the square of the number of states.
     """
     factored = getattr(tpm, "factored_tpm", tpm)
     sizes = tuple(int(k) for k in factored.alphabet_sizes)
@@ -307,60 +309,56 @@ def plot_tpm(
     ax: Any = None,
     theme: Theme | None = None,
 ) -> tuple[Any, Any]:
-    """Plot a TPM as a heatmap with state tick labels.
+    """Plot a transition probability matrix (TPM) as a heatmap.
+
+    Each row is a current state and each column a next state. Color shows the probability
+    of going from one to the other. A state is written as the states of the units, first
+    unit first: ``10`` means that A is ON and B is OFF.
 
     Parameters
     ----------
     tpm : Substrate, FactoredTPM or array_like
-        A substrate or its TPM, drawn as the state-by-state matrix (see
-        :func:`state_by_state`), with units of any number of states; or a
-        2-D array, drawn as it is, with rows as current states.
+        A substrate or its TPM, drawn as the state-by-state matrix that
+        :func:`state_by_state` returns. A 2-D array is drawn as it is.
     figsize : tuple of float, optional
-        Figure size, used only when creating a new figure.
+        Width and height of a new figure, in inches.
     clim : tuple of float, optional
-        Lower and upper limits of the color scale. Defaults to the range of
-        the data.
+        Lowest and highest value of the color scale. The default is the range of the
+        data.
     cmap : str, optional
-        Matplotlib colormap name. Defaults to ``theme.colorscale`` when
-        ``theme`` is provided, or ``"viridis"`` otherwise.
+        Name of a Matplotlib colormap. The default is that of ``theme``, or
+        ``"viridis"``.
     label_fontsize : float, optional
-        Font size of the state tick labels.
+        Font size of the state labels.
     show_label_threshold : int, optional
-        An axis longer than this many states gets Matplotlib's default ticks
-        and no state labels.
+        The largest number of states for which each state is labeled. Default 64.
     xticks_top : bool, optional
-        Put the next-state tick labels above the image (the default) or
-        below it.
+        Whether the labels of the next states are above the matrix (the default) or
+        below.
     states : Sequence[str], optional
-        Explicit state labels. An axis is labeled with them when its length
-        equals ``len(states)``. If None, a substrate or TPM object is labeled
-        with its states in little-endian order, each written as the units'
-        state indices side by side. A bare array carries no alphabet: a
-        square one with a power-of-two side is taken to describe binary
-        units and labeled with little-endian bit strings, and any other
-        gets integer state indices.
+        Labels of the states. The default is as above for a substrate or its TPM. The
+        states of a square array whose size is a power of 2 are labeled as those of
+        binary units, in little-endian order, and those of any other array are numbered.
     max_states : int or None, optional
-        Refuse to build or draw a matrix over more states than this (4,096
-        by default); None removes the limit.
-    fig : matplotlib.figure.Figure, optional
-        Existing figure to draw into.
-    ax : matplotlib.axes.Axes, optional
-        Existing axes to draw into.
+        The largest number of states allowed, 4096 by default. ``None`` allows any
+        number.
+    fig, ax : matplotlib Figure and Axes, optional
+        An existing figure or axes to draw in.
     theme : Theme, optional
-        Visual theme applied to the figure background, colormap, and typography.
+        Background color, colormap and fonts.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
 
     Raises
     ------
     TypeError
-        If ``tpm`` is a system, or an array that does not hold numbers.
+        If ``tpm`` is a system (pass ``system.substrate``) or does not hold numbers.
     ValueError
-        If ``tpm`` is an array that is not 2-D, or the matrix has more than
-        ``max_states`` states.
+        If ``tpm`` is an array that is not 2-D, or there are more than ``max_states``
+        states.
     """
     plt = require_matplotlib()
     tpm, states = _tpm_matrix(tpm, states, max_states)

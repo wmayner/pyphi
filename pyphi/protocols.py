@@ -1,15 +1,15 @@
 # pyright: strict
-"""Runtime-checkable Protocols for PyPhi's dispatch points and core abstractions.
+"""What the objects that PyPhi exchanges with your own code must provide.
 
-Defines the structural contracts that registered measures, partition schemes,
-and phi formalisms must satisfy. The corresponding registries
-(the typed measure registries in :mod:`pyphi.measures.distribution`,
-``pyphi.partition.partition_types``) validate registered objects against
-these Protocols at registration time, so wrong-shape registrations fail
-at import — not at the bottom of a long phi computation.
+:class:`MechanismPartitionScheme` and :class:`SystemPartitionScheme` describe the
+functions that generate partitions, and :class:`MechanismPartition` and
+:class:`SystemPartitionLike` the partitions themselves. Read them if you write
+your own set of partitions; the registries that take them are in
+:mod:`pyphi.partition`. The same for measures is in :mod:`pyphi.measures.protocols`,
+and for versions of IIT in :mod:`pyphi.formalism.base`.
 
-Also declares the public-surface contract for ``System`` as
-:class:`SystemPublicInterface`.
+Each class here is a :class:`typing.Protocol`: an object conforms by having the
+members listed, without inheriting from the class.
 """
 
 from __future__ import annotations
@@ -42,20 +42,11 @@ __all__ = [
 # =============================================================================
 @runtime_checkable
 class DistanceMetric(Protocol):
-    """Callable that computes a distance between probability distributions.
+    """A function that compares two probability distributions.
 
-    The signature varies between metric families:
-
-    - **Distribution metrics** (e.g., ``EMD``, ``KLD``, ``L1``): take two
-      repertoires and return a scalar — ``f(p, q) -> float``.
-    - **State-aware metrics** (e.g., ``GENERALIZED_INTRINSIC_DIFFERENCE``,
-      ``INTRINSIC_INFORMATION``): take additional ``state``, ``selectivity``,
-      and partitioned-repertoire arguments and return a scalar or
-      ``DistanceResult``.
-
-    The minimum common contract is callability with positional repertoires
-    and arbitrary keyword arguments. This Protocol documents that minimum
-    shape, and the registry validates registered metrics against it.
+    The first two arguments are the distributions. PyPhi itself describes its measures
+    by the more specific classes in :mod:`pyphi.measures.protocols`, which the
+    registries of measures use.
     """
 
     def __call__(self, p: Any, q: Any, *args: Any, **kwargs: Any) -> Any: ...
@@ -66,19 +57,21 @@ class DistanceMetric(Protocol):
 # =============================================================================
 @runtime_checkable
 class MechanismPartition(Protocol):
-    """A partition of a mechanism over a purview.
+    """A partition of a mechanism and its purview.
 
-    Concrete realizations are :class:`pyphi.models.partitions.JointBipartition`,
-    :class:`pyphi.models.partitions.JointTripartition`, and the more general
-    :class:`pyphi.models.partitions.JointPartition`. The partition exposes the union
-    of indices on each side via ``mechanism`` and ``purview`` properties; it
-    is iterable over its constituent :class:`pyphi.models.partitions.Part` objects.
+    Iterating over it gives its parts, each a
+    :class:`~pyphi.models.partitions.Part`. The partitions that PyPhi generates are
+    of the class :class:`~pyphi.models.partitions.JointPartition` or one of its
+    subclasses. They are used to compute the φ of distinctions (Albantakis et al.
+    2023, Eq. 38). Partitions of a system are different; see
+    :class:`SystemPartitionLike`.
 
-    This Protocol distinguishes mechanism-level partitions (the
-    "disintegrating" partitions Θ(M, Z) of Albantakis et al. 2023, Eq. 38,
-    used by ``System.find_mip`` for distinctions) from system-level directional
-    partitions (Eqs. 14-18, used by SIA). The two have different mathematical
-    roles and different probability constructions.
+    Attributes
+    ----------
+    mechanism : tuple[int, ...]
+        The unit indices of the mechanism.
+    purview : tuple[int, ...]
+        The unit indices of the purview.
     """
 
     mechanism: Any
@@ -91,21 +84,35 @@ class MechanismPartition(Protocol):
 
 @runtime_checkable
 class SystemPartitionLike(Protocol):
-    """A directional partition of a set of system nodes.
+    """A partition of a system, which cuts some of the connections among its units.
 
-    Concrete realizations are :class:`pyphi.models.partitions.DirectedBipartition`
-    (with explicit ``Direction``) and the general
-    set-partition variants (:class:`pyphi.models.partitions.EdgeCut`,
-    :class:`pyphi.models.partitions.DirectedSetPartition`).
-
-    All system-level partitions expose ``cut_matrix(n)`` for applying the
-    cut to a connectivity matrix and ``indices`` for the partitioned nodes.
+    The partitions that PyPhi generates are
+    :class:`~pyphi.models.partitions.DirectedBipartition`,
+    :class:`~pyphi.models.partitions.DirectedSetPartition` and
+    :class:`~pyphi.models.partitions.EdgeCut` objects. They are used to compute φₛ, or
+    Φ in IIT 3.0.
     """
 
-    def cut_matrix(self, n: int) -> Any: ...
+    def cut_matrix(self, n: int) -> Any:
+        """Return the connections that are cut, as a matrix.
+
+        Parameters
+        ----------
+        n : int
+            The number of units in the substrate.
+
+        Returns
+        -------
+        numpy.ndarray
+            An ``n`` × ``n`` matrix. Entry ``[a, b]`` is 1 if the connection from unit
+            ``a`` to unit ``b`` is cut, and 0 otherwise.
+        """
+        ...
 
     @property
-    def indices(self) -> tuple[int, ...]: ...
+    def indices(self) -> tuple[int, ...]:
+        """The indices of the units that the partition divides."""
+        ...
 
 
 # =============================================================================
@@ -113,18 +120,11 @@ class SystemPartitionLike(Protocol):
 # =============================================================================
 @runtime_checkable
 class MechanismPartitionScheme(Protocol):
-    """Callable that yields mechanism-level partitions of a (mechanism, purview) pair.
+    """A function that generates the partitions of a mechanism and its purview.
 
-    Concrete schemes registered in ``pyphi.partition.partition_types``
-    (``BI``, ``TRI``, ``ALL``, etc.) all share this signature. Each yields
-    an iterable of :class:`MechanismPartition` instances — concrete types
-    are :class:`pyphi.models.partitions.JointBipartition`,
-    :class:`pyphi.models.partitions.JointTripartition`, and
-    :class:`pyphi.models.partitions.JointPartition` — that the MIP search enumerates.
-
-    Distinct from :class:`SystemPartitionScheme` because mechanism-level
-    partitions are over a (mechanism, purview) pair rather than a single
-    set of nodes.
+    The minimum partition is the one of these that makes the least difference.
+    Register your own in :data:`pyphi.partition.partition_types`;
+    :class:`~pyphi.partition.PartitionRegistry` has an example.
     """
 
     def __call__(
@@ -132,28 +132,45 @@ class MechanismPartitionScheme(Protocol):
         mechanism: Any,
         purview: Any,
         unit_labels: Any = None,
-    ) -> Iterable[MechanismPartition]: ...
+    ) -> Iterable[MechanismPartition]:
+        """Return or yield the partitions.
+
+        Parameters
+        ----------
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism.
+        purview : tuple[int, ...]
+            The unit indices of the purview.
+        unit_labels : UnitLabels, optional
+            Labels for displaying the partitions.
+        """
+        ...
 
 
 @runtime_checkable
 class SystemPartitionScheme(Protocol):
-    """Callable that yields the system-level partitions of a set of nodes.
+    """A function that generates the partitions of a system.
 
-    Concrete schemes registered in
-    ``pyphi.partition.system_partition_types``
-    (``DIRECTED_BI``, ``SET_UNI/BI``, ``GENERAL``, etc.). Yields
-    :class:`SystemPartitionLike` instances.
-
-    Distinct from :class:`MechanismPartitionScheme` because system-level
-    partitions are over a single set of nodes rather than a (mechanism,
-    purview) pair, and include a ``Direction`` per partition.
+    The minimum partition is the one of these that makes the least difference.
+    Register your own in :data:`pyphi.partition.system_partition_types`;
+    :class:`~pyphi.partition.SystemPartitionRegistry` has an example.
     """
 
     def __call__(
         self,
         nodes: Any,
         unit_labels: Any = None,
-    ) -> Iterable[SystemPartitionLike]: ...
+    ) -> Iterable[SystemPartitionLike]:
+        """Return or yield the partitions.
+
+        Parameters
+        ----------
+        nodes : tuple[int, ...]
+            The unit indices of the system.
+        unit_labels : UnitLabels, optional
+            Labels for displaying the partitions.
+        """
+        ...
 
 
 # =============================================================================
@@ -248,37 +265,49 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         "load",
     }
 )
-"""Names that must remain on ``System``'s public surface.
+"""The names of the public attributes and methods of :class:`~pyphi.system.System`.
 
-``test/test_system_surface.py`` compares these names with the public
-attributes of ``System``."""
+``test/test_system_surface.py`` fails if this set and the class differ."""
 
 
 @runtime_checkable
 class RepertoireProvider(Protocol):
-    """The distribution operation required by a product of partition parts.
+    """An object that can compute repertoires, such as a system.
 
-    Both a System and a directional TransitionSystem can provide it.
-    No IIT-specific mechanism or system analysis is required.
+    This is all that a rule for partitioned repertoires in actual causation needs (see
+    :mod:`pyphi.formalism.actual_causation.compute`). It is given a
+    :class:`~pyphi.actual.TransitionSystem`.
     """
 
     def repertoire(
         self, direction: Direction, mechanism: tuple[int, ...], purview: tuple[int, ...]
-    ) -> Any: ...
+    ) -> Any:
+        """Return the repertoire of a mechanism over a purview.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism.
+        purview : tuple[int, ...]
+            The unit indices of the purview.
+
+        Returns
+        -------
+        numpy.ndarray
+            The distribution over the states of the purview.
+        """
+        ...
 
 
 @runtime_checkable
 class SystemPublicInterface(Protocol):
-    """The cross-module contract for ``System``.
+    """The public attributes and methods of :class:`~pyphi.system.System`.
 
-    Lists the ``System`` members that other modules in ``pyphi/`` access. Internal-only
-    members (callable from inside ``System`` itself but not by external callers) are kept
-    on the class but excluded from this Protocol.
-
-    The members are typed ``Any``. The Protocol's role is structural
-    conformance and drift detection: the type system enforces that any caller
-    annotated against ``SystemPublicInterface`` only touches names that
-    ``System`` actually exposes.
+    It has the same names as :data:`PUBLIC_SYSTEM_ATTRS`, so that a type checker can
+    check code that uses only these. See :class:`~pyphi.system.System` for what they
+    do.
     """
 
     # Construction-time attributes
@@ -369,14 +398,10 @@ class SystemPublicInterface(Protocol):
 
 
 class SystemInternalInterface(Protocol):
-    """Internal-only members of ``System`` — not part of the cross-module
-    contract.
+    """Members of a system for the single steps of an analysis, such as ``find_mip``.
 
-    These names are referenced only from ``System`` itself (and the
-    macro/actual-causation modules that subclass it), so they may be renamed,
-    restructured, or removed without affecting external callers. They are
-    listed here so that additions or removals are intentional rather than
-    incidental.
+    All of them are also in :class:`SystemPublicInterface`. For a complete analysis,
+    use ``system.sia()``, ``system.distinctions()`` or ``system.ces()``.
     """
 
     cause_info: Callable[..., Any]

@@ -1,21 +1,28 @@
 # condensation.py
-"""Condensation of candidate systems into complexes.
+"""Recursive exclusion, which finds the complexes among candidate systems.
 
-Implements the recursive exclusion cascade (Marshall et al. 2023,
-Algorithm A1; Albantakis et al. 2023, Exclusion): walk candidates in
-descending φₛ tiers, accept each tier's overlap-clique winners, and drop
-candidates that overlap an accepted complex. Ties within a clique escalate
-to Composition (big Φ) per the S1 tie-resolution supplement; a clique whose
-Φ also ties fails exclusion — its members are removed, but their units stay
-available to lower-φ candidates in later tiers.
+The candidate with the highest φₛ is a complex. Every candidate that shares units
+with it is excluded, and the rule is repeated among the rest (Albantakis et al.
+2023, Eq. 25; Marshall et al. 2023, Algorithm A1).
 
-Overlap is assessed in micro units: each candidate carries a ``footprint``
-of micro indices, so candidate systems of micro units and of macro units
-compete in the same cascade.
+:func:`pyphi.substrate.complexes` does this for the systems of a substrate, and
+:func:`pyphi.macro.complexes` for systems of macro units. Use this module only to
+apply the rule to candidates whose φₛ you have computed yourself.
 
-A complex requires φₛ > 0. Every cascade drops candidates whose φₛ is not
-positive at ``config.numerics.precision`` before the walk: a reducible
-candidate is neither a complex nor a rival that excludes or is excluded.
+Notes
+-----
+If candidates that share units tie for the highest φₛ, the one with the highest Φ
+is the complex. If Φ also ties, none of them is a complex, but their units can
+still belong to a complex with lower φₛ (Albantakis et al. 2023, S1 Text). IIT 3.0
+has no rule for such ties, so none of the tied candidates is a complex.
+
+Whether candidates overlap is decided by their micro units, so that systems of
+macro units can be compared with systems of micro units.
+
+A candidate with φₛ = 0 is not a complex and excludes no other. Values are equal if
+they agree to ``config.numerics.precision``. Under IIT 4.0, every value above 0
+counts as positive, however small; under IIT 3.0, it must exceed 0 by more than
+the precision.
 """
 
 from __future__ import annotations
@@ -31,11 +38,7 @@ from pyphi.combinatorics import comparable_scores
 
 
 def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
-    """Return the candidate-system unit indices of a SIA, across formalisms.
-
-    IIT 3.0 SIAs carry a ``System`` reference under ``.system``; IIT 4.0
-    SIAs expose ``.unit_indices`` directly.
-    """
+    """Return the unit indices of the system that an analysis describes, or None."""
     system = getattr(sia, "system", None)
     if system is not None:
         return system.unit_indices
@@ -43,7 +46,27 @@ def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
 
 
 def composition_score(ces: Any) -> Score:
-    """Return the certified Composition objective, retaining overflow scale."""
+    """Return the Φ of a cause-effect structure, for comparison with others.
+
+    Parameters
+    ----------
+    ces : CauseEffectStructure
+        The structure.
+
+    Returns
+    -------
+    float or tuple[float, int]
+        Φ. If it is too large for a float, its mantissa and its base-2 exponent,
+        which ``pyphi.combinatorics.comparable_scores`` can compare.
+
+    Raises
+    ------
+    UnresolvedCompositionError
+        If tied causes and effects in the structure were resolved approximately,
+        so that its Φ may not be the largest possible.
+    ValueError
+        If Φ is too large for a float and the relations give no scaled total.
+    """
     import math
 
     from pyphi.combinatorics import ScaledSum
@@ -70,38 +93,30 @@ def composition_score(ces: Any) -> Score:
 
 
 def _structure_phi(system: Any) -> Score:
+    """Return the Φ of a system, by computing its cause-effect structure."""
     return composition_score(system.ces())
 
 
 @dataclass(frozen=True)
 class Candidate:
-    """A candidate system as the exclusion cascade sees it.
+    """A system that may be a complex.
 
-    ``footprint`` holds the candidate's micro units — the currency in which
-    overlap is assessed (a macro system's own analysis indexes macro units
-    of a synthetic substrate, so its indices cannot be compared with other
-    candidates' directly). The providers defer materialization: the SIA is
-    needed only for accepted complexes, the system only when a tie escalates
-    to Composition.
-
-    Attributes
+    Parameters
     ----------
     footprint : frozenset[int]
-        The candidate's micro units.
+        The indices of its micro units.
     phi : float
-        The candidate's φₛ.
+        Its φₛ.
     sia_provider : Callable
-        Zero-argument callable returning the candidate's system
-        irreducibility analysis.
+        A function without arguments that returns its irreducibility analysis.
     system_provider : Callable
-        Zero-argument callable returning the candidate's system, used to
-        compute Φ when a φₛ tie escalates to Composition.
-    macro_units : tuple or None
-        The candidate's macro unit structure; ``None`` for a system of
-        micro units.
-    compute_big_phi : Callable
-        Compute Φ for the supplied system. Candidates that already hold
-        an SIA can reuse it when a tie requires the structure.
+        A function without arguments that returns the system. It is called only
+        when Φ is needed to resolve a tie.
+    macro_units : tuple, optional
+        Its macro units. None for a system of micro units.
+    compute_big_phi : Callable, optional
+        A function that takes the system and returns its Φ. By default, this
+        computes the cause-effect structure.
     """
 
     footprint: frozenset[int]
@@ -114,16 +129,16 @@ class Candidate:
 
 @dataclass(frozen=True)
 class CondensationOutcome:
-    """The cascade's result.
+    """The complexes found among candidate systems.
 
     Attributes
     ----------
     accepted : tuple[Candidate, ...]
-        The complexes, in descending-φₛ acceptance order.
+        The complexes, from the highest φₛ to the lowest.
     failed_cliques : tuple[tuple[Candidate, ...], ...]
-        Cliques of overlapping candidates that tied at φₛ and still tied
-        at Φ, failing the exclusion postulate; none of their members is a
-        complex.
+        Groups of overlapping candidates that tied for the highest φₛ and for the
+        highest Φ or, under IIT 3.0, only for the highest Φ of that version. None of
+        them is a complex.
     """
 
     accepted: tuple[Candidate, ...]
@@ -137,7 +152,10 @@ def _config_iit_version() -> str:
 
 
 def _find_overlap_cliques(candidates: list[Candidate]) -> list[list[Candidate]]:
-    """Group candidates into connected components by footprint overlap."""
+    """Group candidates so that no unit occurs in more than one group.
+
+    Two candidates in a group need not overlap if a chain of others connects them.
+    """
     n = len(candidates)
     if n <= 1:
         return [list(candidates)] if n else []
@@ -172,7 +190,7 @@ def _find_overlap_cliques(candidates: list[Candidate]) -> list[list[Candidate]]:
 def _partition_conflicted(
     candidates: list[Candidate],
 ) -> tuple[list[Candidate], list[Candidate]]:
-    """Split ``candidates`` into (unconflicted, conflicted) by footprint overlap."""
+    """Return the candidates that overlap no other, and those that overlap another."""
     unit_counts = Counter(u for c in candidates for u in c.footprint)
     unconflicted: list[Candidate] = []
     conflicted: list[Candidate] = []
@@ -185,18 +203,19 @@ def _partition_conflicted(
 
 
 def _fingerprint_key(system: Any):
-    """Content digest used to deduplicate Φ computations; systems without
-    one never deduplicate."""
+    """Return a key that is equal for systems with the same Φ computation.
+
+    Systems without a fingerprint each get a key of their own.
+    """
     key = getattr(system, "_fingerprint", None)
     return key if key is not None else object()
 
 
 def _composition_scores(candidates: list[Candidate]) -> dict[int, Score]:
-    """Compute Φ once per distinct system for all rounds of a tied group.
+    """Return the Φ of each candidate, by the identity of the candidate object.
 
-    Return only scores keyed by candidate identity so the systems can be
-    released. An empty mapping means every fingerprint agrees and the tie
-    can be decided without computing any structure.
+    Φ is computed once for candidates whose systems have equal fingerprints. If all
+    of them do, Φ necessarily ties and an empty dictionary is returned.
     """
     representatives: dict[Any, tuple[Candidate, Any]] = {}
     keys = {}
@@ -217,23 +236,20 @@ def _composition_scores(candidates: list[Candidate]) -> dict[int, Score]:
 def _resolve_phi_tied_group(
     survivors: list[Candidate],
 ) -> tuple[list[Candidate], list[tuple[Candidate, ...]]]:
-    """Recursive exclusion among the φₛ-tied survivors of one tier.
+    """Find the complexes among candidates that tie for the highest φₛ.
 
-    Per Marshall et al. 2023 (Algorithm A1, tied branch) and the Albantakis
-    et al. 2023 S1 tie supplement: a tied candidate that overlaps no other
-    tied candidate is a complex outright. Among candidates that do overlap
-    another tied candidate, Φ (Composition) escalates the tie: the Φ-maximal
-    candidates win — unless two Φ-maximal candidates overlap *each other*,
-    in which case that clique fails the exclusion postulate and none of its
-    members is a complex. Accepting a winner removes only the candidates
-    overlapping it; everything else (including candidates that overlapped
-    only excluded or failed rivals) re-enters the walk.
+    A candidate that overlaps none of the others is a complex. Among those that
+    overlap, the ones with the highest Φ are complexes, unless they overlap each
+    other. In that case none of these is a complex. Candidates that overlap a new
+    complex are excluded, and the rule is applied again to those that are left
+    (Marshall et al. 2023, Algorithm A1; Albantakis et al. 2023, S1 Text).
 
-    Φ is computed once per distinct system content fingerprint: equal
-    fingerprints denote byte-identical kernel computations, so their Φ
-    values tie exactly, and a conflicted group whose members all share one
-    fingerprint fails exclusion with no cause-effect-structure computation
-    at all.
+    Returns
+    -------
+    accepted : list[Candidate]
+        The complexes.
+    failed : list[tuple[Candidate, ...]]
+        The groups that could not be resolved.
     """
     from pyphi import numerics as _numerics
 
@@ -283,7 +299,10 @@ def _pop_top_tier(
     *,
     precision: int | None = None,
 ) -> tuple[list[Candidate], list[tuple[int, Candidate]]]:
-    """Pop the highest-φₛ tier from ``remaining``, preserving input order."""
+    """Return the candidates that tie for the highest φₛ, and the others.
+
+    The first list is in the order of the input.
+    """
     from pyphi import numerics as _numerics
 
     # numerics: exact — tier-head selection; membership decided by numerics.eq.
@@ -303,17 +322,17 @@ def _pop_top_tier(
 
 
 def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
-    """Condense candidates into complexes by the recursive exclusion cascade.
+    """Find the complexes among candidate systems under IIT 4.0.
 
-    ``candidates`` may arrive in any order. Those with φₛ > 0 enter the
-    pool; the rest are reducible and dropped. Each step takes the highest-φₛ
-    tier among the *remaining uncovered* candidates (Marshall et al. 2023,
-    Algorithm A1), resolves overlap cliques recursively (see
-    :func:`_resolve_phi_tied_group`), and drops every remaining candidate
-    overlapping an accepted complex before forming the next tier. Thus an
-    already-excluded candidate cannot phantom-anchor a tolerance tier among
-    unrelated uncovered systems. Within-tier presentation order follows the
-    input order.
+    Parameters
+    ----------
+    candidates : Sequence[Candidate]
+        The candidate systems, in any order.
+
+    Returns
+    -------
+    CondensationOutcome
+        The complexes. Those with equal φₛ are in the order of ``candidates``.
     """
     from pyphi import numerics as _numerics
     from pyphi.conf import config as _config
@@ -343,16 +362,16 @@ def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
 
 @dataclass(frozen=True)
 class PendingCandidate:
-    """A candidate the gated cascade knows only by a certified φₛ ceiling.
+    """A system that may be a complex and whose φₛ is known only to have an upper bound.
 
-    Attributes
+    Parameters
     ----------
     footprint : frozenset[int]
-        The candidate's micro units.
+        The indices of its micro units.
     ceiling : float
-        A certified upper bound on the candidate's φₛ.
-    payload : Any
-        Opaque caller data, handed back through ``evaluate_batch``.
+        An upper bound on its φₛ.
+    payload : optional
+        Anything needed to compute its φₛ later.
     """
 
     footprint: frozenset[int]
@@ -364,28 +383,31 @@ def gated_exclusion_cascade(
     pending: Sequence[PendingCandidate],
     evaluate_batch: Callable[[Sequence[PendingCandidate]], Sequence[Candidate]],
 ) -> tuple[CondensationOutcome, tuple[PendingCandidate, ...]]:
-    """Condense candidates known by certified φₛ ceilings, evaluating lazily.
+    """Find the complexes under IIT 4.0, computing φₛ only for candidates that need it.
 
-    Candidates are forced to exact φₛ — via ``evaluate_batch``, which must
-    return one :class:`Candidate` per pending item, in order — only when
-    their ceiling reaches the tier currently being resolved at
-    ``config.numerics.precision``. A forced candidate whose φₛ is not
-    positive is reducible and dropped. Whenever a complex is accepted, every
-    remaining candidate overlapping its footprint — both pending and already
-    evaluated — is immediately excluded before the next tier is formed,
-    matching :func:`exclusion_cascade` (Marshall et al. 2023, Algorithm A1)
-    identically while never evaluating certified-excluded pending candidates.
-    Skipped pending candidates are returned in the second element.
+    The complexes are those that :func:`exclusion_cascade` finds. A candidate need
+    not be evaluated if it overlaps a complex whose φₛ exceeds the upper bound on its
+    own.
 
-    Within-tier presentation order follows the input order of ``pending``,
-    matching the eager cascade's contract.
+    Parameters
+    ----------
+    pending : Sequence[PendingCandidate]
+        The candidate systems, with an upper bound on the φₛ of each.
+    evaluate_batch : Callable
+        A function that takes some of these and returns a :class:`Candidate` with
+        the exact φₛ for each, in the same order.
+
+    Returns
+    -------
+    outcome : CondensationOutcome
+        The complexes. Those with equal φₛ are in the order of ``pending``.
+    skipped : tuple[PendingCandidate, ...]
+        The candidates that were not evaluated.
 
     Raises
     ------
     RuntimeError
-        If a forced candidate's φₛ exceeds its ceiling beyond precision —
-        the certified premise itself is violated, and pruning would be
-        unsound.
+        If a φₛ exceeds the upper bound given for it.
     """
     from pyphi import numerics as _numerics
     from pyphi.conf import config as _config
@@ -462,13 +484,9 @@ def gated_exclusion_cascade(
 
 
 def _resolve_clique_iit3(clique: list[Candidate]) -> Candidate | None:
-    """Return the unique complex from an IIT 3.0 overlap clique, or ``None``
-    when the clique is indeterminate.
+    """Return the only candidate of a group, or None if there are several.
 
-    Single-candidate cliques resolve trivially; multi-candidate cliques
-    always flag ``UNRESOLVED_WITHIN_BUDGET`` because IIT 3.0 has no
-    paper-canonical escalation level. The caller treats ``None`` as
-    exclusion-postulate failure for the clique.
+    IIT 3.0 has no rule to choose between overlapping candidates with equal Φ.
     """
     from pyphi import resolve_ties
 
@@ -485,17 +503,20 @@ def _resolve_clique_iit3(clique: list[Candidate]) -> Candidate | None:
 
 
 def iit3_exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
-    """Condense candidates under IIT 3.0: the recursive tier walk with no
-    Composition escalation.
+    """Find the complexes among candidate systems under IIT 3.0.
 
-    ``candidates`` may arrive in any order. Those with φₛ > 0 enter the
-    pool; the rest are reducible and dropped. Each step takes the highest-φₛ
-    tier among the remaining uncovered candidates, groups them into overlap
-    cliques, accepts single-member cliques, marks multi-member cliques
-    indeterminate (IIT 3.0 has no paper-canonical system-level tie-break),
-    and drops every remaining candidate overlapping an accepted complex
-    before forming the next tier. Within-tier presentation order follows the
-    input order.
+    Candidates that overlap and tie for the highest Φ are not complexes, because IIT
+    3.0 has no rule to choose between them.
+
+    Parameters
+    ----------
+    candidates : Sequence[Candidate]
+        The candidate systems, in any order. Their ``phi`` is the Φ of IIT 3.0.
+
+    Returns
+    -------
+    CondensationOutcome
+        The complexes. Those with equal Φ are in the order of ``candidates``.
     """
     from pyphi import numerics as _numerics
     from pyphi.conf import config as _config
@@ -532,17 +553,23 @@ def iit3_exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutco
 def exclusion_records(
     accepted: Sequence[Candidate], candidates: Sequence[Candidate]
 ) -> dict[tuple[int, ...], tuple[Any, ...]]:
-    """Map each accepted complex (by sorted footprint) to the
-    ExcludedCandidate records it excluded: every candidate with φₛ > 0 that
-    overlaps it and was not itself accepted.
+    """Return the candidates that each complex excludes.
 
-    A candidate that overlaps several accepted complexes appears in each of
-    their exclusion sets. An excluded candidate may carry higher φₛ than a
-    complex whose record it appears in, when it was carved away by a
-    different overlapping complex. Accepted candidates are identified by
-    object identity, not footprint, so a losing candidate that shares an
-    accepted complex's exact footprint — a rival grain over the same micro
-    units — is recorded. Reads only values the cascade already computed.
+    These are the other candidates with φₛ > 0 that share units with the complex. One
+    that overlaps several complexes is listed for each of them. It can have a higher
+    φₛ than one of these, if another complex with a still higher φₛ excluded it.
+
+    Parameters
+    ----------
+    accepted : Sequence[Candidate]
+        The complexes, as the same objects as in ``candidates``.
+    candidates : Sequence[Candidate]
+        All of the candidate systems.
+
+    Returns
+    -------
+    dict[tuple[int, ...], tuple[ExcludedCandidate, ...]]
+        The excluded candidates for each complex, by its sorted micro units.
     """
     from pyphi import numerics as _numerics
     from pyphi.conf import config as _config

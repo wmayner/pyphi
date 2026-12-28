@@ -1,24 +1,34 @@
-"""Bounds on extending a purview by units without links to the mechanism.
+"""Bounds on φ when a purview gains units with no link to the mechanism.
 
-Let Z consist of a linked core C and additional units F. For a fixed state,
-every partition restricts to a disintegrating partition on C. Conversely
+A link is a dependence of one unit on another, as found by
+:mod:`pyphi.formalism.iit4._dependence`. If a purview consists of linked units
+and others, its φ is at most a known probability times the φ of the linked units
+alone. The purview search
+(:func:`pyphi.formalism.iit4._mechanism_mip.find_mice_from_tables`) evaluates
+the purview of linked units first, and skips an extension that can be neither
+the winner nor the runner-up.
+
+*Proof.* Let Z consist of a linked core C and additional units F. For a fixed
+state, every partition restricts to a disintegrating partition on C. Conversely
 every partition on C extends to Z by separating F from the whole mechanism
-(Albantakis et al., 2023, Eq. 38). The raw loss of every extension is the
-original loss times p, the unconstrained probability of the added effect
-state or the uniform probability of the added cause state. The largest
-possible cut capacity for each extension is K + D, with the same added
-capacity D for every original cut of capacity K.
+(Albantakis et al., 2023, Eq. 38). Write L for φ over a partition before the
+positive-part operator, and K for its maximum possible φ. The L of every
+extension is the original L times p, the unconstrained probability of the added
+effect state or the uniform probability of the added cause state. Among the
+extensions of one partition, the largest maximum possible φ is K + D, with the
+same D for every partition of C.
 
-Thus the minimum raw loss scales by p. For normalized selection, let i
+Thus the least L scales by p. If partitions are chosen by normalized φ, let i
 minimize L/K on C and j minimize L/(K+D) after extension. If Lⱼ > Lᵢ,
-the second inequality implies Kⱼ > Kᵢ. But then
-(Kⱼ+D)/(Kᵢ+D) < Kⱼ/Kᵢ, contradicting the first inequality. So the new
-raw loss is at most p Lᵢ under either partition rule.
+the second condition implies Kⱼ > Kᵢ. But then
+(Kⱼ+D)/(Kᵢ+D) < Kⱼ/Kᵢ, which contradicts the first. So the L of the extended
+purview is at most p Lᵢ under either rule.
 
 This argument fixes the state. The search also checks that scaling the
 intrinsic information cannot bring a new state into the tie, and bounds
-every tied state that could compete. Each pruning decision uses the
-runner-up so that a losing extension can still set the purview margin.
+every tied state that could compete. An extension is skipped only if its bound
+is below the second-largest φ, so a losing extension can still set the purview
+margin.
 """
 
 from __future__ import annotations
@@ -46,7 +56,11 @@ def cut_capacity(
     purview: Purview,
     sizes: Sequence[int],
 ) -> float:
-    """Maximum cut capacity in bits, attained by the complete cut."""
+    """Return the maximum possible φ over the complete cut of a pair.
+
+    This is the largest of all partitions, and equals the number of connections if
+    every unit is binary.
+    """
     sources, targets = direction.order(mechanism, purview)
     return len(targets) * math.fsum(math.log2(sizes[u]) for u in sources)
 
@@ -58,7 +72,12 @@ _BATCH = 16
 
 @dataclass(frozen=True, slots=True)
 class _Specification:
-    """Quantities needed to transfer a bound to a larger purview."""
+    """What a purview's specified states contribute to the bounds of its extensions.
+
+    These are the largest intrinsic information, its distance from that of the next
+    state, and the least forward probability, selectivity and unconstrained
+    probability among the tied states.
+    """
 
     maximum: float
     gap: float
@@ -68,10 +87,11 @@ class _Specification:
 
 
 class Search:
-    """Visit linked cores first, then their extensions in increasing order.
+    """Choose which purviews to evaluate: linked cores first, then their extensions.
 
-    The caller records specification gaps while preparing each batch and
-    updates the score bounds and runner-up floor before requesting the next.
+    The caller passes each purview's specified states to :meth:`record`, and updates
+    ``bounds`` (upper bounds on φ) and ``floor`` (the second-largest φ found so far)
+    before it requests the next batch.
     """
 
     def __init__(
@@ -108,7 +128,7 @@ class Search:
         values: np.ndarray,
         maxima: ra._StateMaxima,
     ) -> None:
-        """Keep only scalars after scoring the states in a batch."""
+        """Keep what the extensions' bounds need from a purview's specified states."""
         indices = maxima.indices
         if not indices.size or (self.state_leader != "PHI" and len(indices) > 1):
             return
@@ -133,14 +153,22 @@ class Search:
         )
 
     def core_positions(self, index: int) -> tuple[int, ...] | None:
-        """Cause states that differ only outside these positions may share a search."""
+        """Return the positions of a cause purview's linked units, if it has others.
+
+        Cause states that differ only outside these positions can share one
+        partition search.
+        """
         if self.direction != Direction.CAUSE or index not in self.families:
             return None
         core = self.purviews[self.families[index][0]]
         return tuple(j for j, unit in enumerate(self.purviews[index]) if unit in core)
 
     def _from_parent(self, parent: int, factor: float, capacity: float) -> float:
-        """Apply the fixed-state result only across a separated specification gap."""
+        """Bound φ over an extension by that over a smaller purview.
+
+        The bound is infinite unless the added units are certain not to change
+        which states are specified.
+        """
         info = self.specs.get(self.purviews[parent])
         bound = self.bounds.get(parent, math.inf)
         if info is None or not math.isfinite(bound) or not 0 < factor <= 1:
@@ -174,7 +202,7 @@ class Search:
         )
 
     def _bound(self, index: int) -> float:
-        """Combine the core bound with those of immediate smaller extensions."""
+        """Return the best bound from the core and the next smaller extensions."""
         core, factor = self.families[index]
         z = self.purviews[index]
         capacity = cut_capacity(self.direction, self.mechanism, z, self.sizes)
@@ -198,7 +226,7 @@ class Search:
         return best
 
     def batches(self) -> Iterator[Sequence[int]]:
-        """Yield the original candidate indices, rechecking the floor between batches."""
+        """Yield batches of indices into ``purviews``, skipping any below the floor."""
         groups: dict[int, list[int]] = defaultdict(list)
         for i, z in enumerate(self.purviews):
             if i in self.families:

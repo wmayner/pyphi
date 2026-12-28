@@ -1,17 +1,15 @@
 # pyright: strict
-"""Concrete IIT 4.0 formalism classes.
+"""The two versions of IIT 4.0, published in 2023 and 2026.
 
-Two variants are registered:
+- :class:`IIT4_2023Formalism` (``"IIT_4_0_2023"``) is the theory of Albantakis et
+  al. (2023), in which φₛ = min(φ_c, φ_e).
+- :class:`IIT4_2026Formalism` (``"IIT_4_0_2026"``), the default, is the revision
+  of Mayner et al. (2026). It adds the intrinsic-information requirement:
+  φₛ = min(φ_c, φ_e, ii(s)).
 
-- ``IIT_4_0_2023``: Albantakis et al. 2023. Default measure
-  ``GENERALIZED_INTRINSIC_DIFFERENCE``.
-- ``IIT_4_0_2026``: Mayner, Marshall, Tononi 2026. Default measure
-  ``INTRINSIC_INFORMATION`` and the intrinsic-information requirement:
-  φₛ = min(φ_c, φ_e, ii(s)) with ``ii(s) = min(i_diff, i_spec)``.
-
-Both delegate to the algorithms in :mod:`pyphi.formalism.iit4` (the
-``__init__`` module that holds ``sia``, ``ces``,
-``system_intrinsic_specification``).
+Distinctions and relations have the same φ under both. To select a version, use
+``pyphi.config.override(**pyphi.iit4_2023)`` or the ``formalism`` argument of
+:func:`pyphi.analyze`. The computations are in :mod:`pyphi.formalism.iit4`.
 """
 
 from __future__ import annotations
@@ -68,20 +66,19 @@ def _evaluate_partition_iit4(
     system_partition: bool = False,
     **kwargs: Any,
 ) -> Any:
-    """IIT 4.0 mechanism-partition integration.
+    """Return φ over one partition for one specified state, in one direction.
 
-    State-aware: takes a forward repertoire, a partitioned forward repertoire,
-    and a scalar selectivity, then calls a GID-style measure.
+    This is the integrated information of a mechanism over a purview (Albantakis et
+    al. 2023, Eqs. 41 and 44), or with ``system_partition`` that of a system (Eqs. 19
+    and 20). The measure compares one forward probability in the intact and in the
+    partitioned system, and weights the comparison by the selectivity. When φ is so
+    close to zero that rounding could decide its sign, it is computed again from the
+    probabilities of the single units.
 
-    ``mechanism_measure`` is a Protocol-typed mechanism-level measure callable
-    (StateAwareMeasure, StatefulDistributionMeasure, or CompositeMeasure)
-    resolved at the formalism-class boundary; compatibility is the
-    caller's responsibility (``IIT4_2023Formalism`` and
-    ``IIT4_2026Formalism`` validate before calling this helper).
-
-    Over units that are not all binary, the normalized φ of the returned
-    analysis is φ divided by the partition's maximum possible φ (see
-    :func:`_normalize_by_maximum_possible_phi`).
+    The callers check that ``mechanism_measure`` belongs to the formalism. Over units
+    that are not all binary, the normalized φ of the returned analysis is φ divided
+    by the partition's maximum possible φ (see
+    :func:`_signed_normalized_phi_by_maximum_possible_phi`).
     """
     from pyphi.core import repertoire_algebra as ra
     from pyphi.models import RepertoireIrreducibilityAnalysis
@@ -225,7 +222,7 @@ def _signed_normalized_phi_by_maximum_possible_phi(
     2023, Eq. 43, and Eq. 23 for systems). Over binary units that maximum is
     the number of connections the partition severs, which is what the
     analysis divides by when it is built. A severed connection whose earlier
-    unit has k states can carry log₂ k bits, so in general the maximum is the
+    unit has k states contributes log₂ k, so in general the maximum is the
     partition's
     :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`, the sum
     of log₂ k over the severed connections: for an effect the earlier unit
@@ -267,12 +264,10 @@ def _resolve_system_measures(
     | StatefulDistributionMeasure
     | DistributionMeasure,
 ]:
-    """Resolve system-level measure kwargs from config when omitted; check compatibility.
+    """Return the measures for a system analysis, by default the configured ones.
 
-    Shared by ``evaluate_system`` and ``build_ces`` across both
-    IIT4 variants. When ``system_measure`` is provided, only its name is
-    checked against the formalism's ``compatible_measures``; when omitted,
-    the configured name is checked and then resolved.
+    Raises ``MeasureNotCompatibleError`` if the formalism does not accept one of
+    them. A measure passed as an argument is checked by its registered name.
     """
     from pyphi.measures.distribution import resolve_mechanism_measure
     from pyphi.measures.distribution import resolve_system_measure
@@ -343,19 +338,13 @@ def _resolve_mechanism_measure(
     | StatefulDistributionMeasure
     | None,
 ) -> CompositeMeasure | StateAwareMeasure | StatefulDistributionMeasure:
-    """Resolve the IIT4 mechanism-level measure kwarg from config when omitted.
+    """Return the measure of a mechanism's φ, by default the configured one.
 
-    ``check_measure_compatible`` and :func:`_check_mechanism_measure`
-    guarantee the configured name is in this formalism's
-    ``compatible_mechanism_measures`` (GID), which is not a
-    ``DistributionMeasure`` — the ``cast`` narrows the broader resolver
-    return type to match the mechanism-method kwarg union accepted by
-    IIT 4.0.
-
-    An explicit measure is not checked here, because system partitions are
-    evaluated through the same entry point with the system measure's
-    partition measure; :func:`_resolve_mip_measures` checks the explicit
-    measure of a mechanism MIP search by its registered name.
+    The configured measure must be one of the formalism's
+    ``compatible_mechanism_measures``. A measure passed as an argument is not checked
+    here, because system partitions are evaluated through the same entry point with
+    the system measure's partition measure. :func:`_resolve_mip_measures` checks the
+    measure passed for a mechanism's partition search.
     """
     from pyphi.measures.distribution import resolve_mechanism_measure
 
@@ -387,11 +376,11 @@ def _resolve_mip_measures(
     | StatefulDistributionMeasure
     | DistributionMeasure,
 ]:
-    """Resolve mechanism-MIP measure kwargs from config when omitted.
+    """Return the measures for a mechanism's partition search, by default the
+    configured ones.
 
-    Used by ``_find_mechanism_mip`` on both IIT4 variants:
-    ``mechanism_measure`` drives per-partition phi; ``specification_measure``
-    drives the intrinsic-information search over candidate purview states.
+    ``mechanism_measure`` gives φ over each partition, and ``specification_measure``
+    selects the specified states. Both are checked against the formalism.
     """
     from pyphi.measures.distribution import resolve_mechanism_measure
 
@@ -417,11 +406,13 @@ def _resolve_mip_measures(
 def _find_mip_single_state_from_tables(
     system: Any, specified_state: Any, *, shared_selection: Any = None, **kwargs: Any
 ) -> Any:
-    """Find the minimum partition for one specified state from factor tables.
+    """Find a mechanism's minimum partition for one specified state by the exact search
+    of :mod:`~pyphi.formalism.iit4._mechanism_mip`.
 
-    Takes the keyword arguments of
-    :func:`pyphi.formalism.queries._find_mip_single_state`, which searches
-    the partitions one at a time when the tables cannot decide.
+    If that search gives no answer, evaluates every partition with
+    :func:`pyphi.formalism.queries._find_mip_single_state`, whose keyword arguments
+    this function takes. A ``MechanismFallbackWarning`` says so when the numbers of
+    units are within the limits of the exact search.
     """
     mip = _mechanism_mip.find_mip(
         system,
@@ -473,14 +464,17 @@ def _find_mip_iit4(
     parallel_kwargs: Any,
     **kwargs: Any,  # noqa: ARG001
 ) -> Any:
-    """IIT 4.0 mechanism MIP: maximize over candidate specified states,
-    minimize over partitions per state.
+    """Find the minimum partition of a mechanism over a purview.
 
-    ``mechanism_measure`` and ``specification_measure`` are Protocol-typed
-    measure callables provided by the active formalism.
-    ``specification_measure`` drives the intrinsic-specification search
-    over candidate purview states; ``mechanism_measure`` drives the
-    per-partition phi.
+    ``specification_measure`` selects the specified states and ``mechanism_measure``
+    gives φ over each partition. When several states tie for the greatest intrinsic
+    specification, each has its own minimum partition, and the state with the
+    largest φ is selected (Albantakis et al. 2023, S1 Text). If ``state`` is given,
+    only that state is evaluated.
+
+    The partitions of the scheme are searched with
+    :mod:`~pyphi.formalism.iit4._mechanism_mip` when it applies. Otherwise, and when
+    ``partitions`` are given, every partition is evaluated.
     """
     if state is None:
         specified_states = system.intrinsic_specification(
@@ -549,7 +543,7 @@ def _find_mip_iit4(
 
 
 class _IIT4Formalism:
-    """Shared algorithms and compatibility rules for both IIT 4.0 variants."""
+    """The computations and settings that the two versions of IIT 4.0 share."""
 
     name: ClassVar[str]
     applies_intrinsic_information_requirement: ClassVar[bool]
@@ -592,9 +586,27 @@ class _IIT4Formalism:
         purview: Any,
         **kwargs: Any,
     ) -> Any:
-        """Public mechanism-level evaluation. Calls back through
-        ``queries.find_mip`` to preserve the short-circuit logic
-        (empty purview, unreachable state) the public dispatcher owns."""
+        """Find the minimum partition of a mechanism over a purview.
+
+        The same as :func:`pyphi.formalism.queries.find_mip`, which also handles an empty
+        purview and an unreachable state.
+
+        Parameters
+        ----------
+        system : System
+            The system in its current state.
+        direction : Direction
+            The direction to evaluate.
+        mechanism, purview : tuple[int, ...]
+            The mechanism and the purview.
+        **kwargs
+            Options of ``find_mip``.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The analysis over the minimum partition.
+        """
         from pyphi.formalism.queries import find_mip
 
         return find_mip(system, direction, mechanism, purview, **kwargs)
@@ -617,14 +629,12 @@ class _IIT4Formalism:
         | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Internal mechanism-MIP search. Called by ``queries.find_mip``
-        after its short-circuit checks; contains the IIT 4.0 logic
-        (maximize over specified states, minimize over partitions).
+        """Find the minimum partition of a mechanism over a nonempty purview.
 
-        Explicit ``mechanism_measure``/``specification_measure`` override the
-        config-driven fallback; when omitted, they resolve from
-        ``config.formalism.iit.mechanism_phi_measure`` /
-        ``specification_measure`` respectively.
+        :func:`pyphi.formalism.queries.find_mip` calls this once it has excluded the
+        cases that need no search. See :func:`_find_mip_iit4`. The measures default to
+        ``config.formalism.iit.mechanism_phi_measure`` and
+        ``config.formalism.iit.specification_measure``.
         """
         mechanism_measure, specification_measure = _resolve_mip_measures(
             self, mechanism_measure, specification_measure
@@ -653,10 +663,33 @@ class _IIT4Formalism:
         | None = None,
         **kwargs: Any,
     ) -> Any:
-        """IIT 4.0 mechanism-partition integration: forward repertoires +
-        scalar selectivity feed a GID-style measure.
+        """Return φ of a mechanism over a purview for one given partition.
 
-        Explicit ``mechanism_measure`` overrides the config-driven fallback.
+        See Albantakis et al. (2023), Eqs. 41 and 44.
+
+        Parameters
+        ----------
+        system : System
+            The system in its current state.
+        direction : Direction
+            The direction to evaluate.
+        mechanism, purview : tuple[int, ...]
+            The mechanism and the purview.
+        partition : JointPartition
+            The partition to evaluate.
+        mechanism_measure : callable, optional
+            The measure of φ. Defaults to
+            ``config.formalism.iit.mechanism_phi_measure``.
+        **kwargs
+            ``state``, the specified state of the purview, which is required, and
+            optionally the ``repertoire`` and ``partitioned_repertoire`` if already
+            computed.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The analysis over ``partition``, whether or not it is the minimum
+            partition.
         """
         mechanism_measure = _resolve_mechanism_measure(self, mechanism_measure)
         return _evaluate_partition_iit4(
@@ -681,12 +714,30 @@ class _IIT4Formalism:
         | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Delegate to :func:`pyphi.formalism.iit4.sia`.
+        """Compute φₛ, the system integrated information, and the minimum partition.
 
-        Explicit ``system_measure``/``specification_measure`` override the
-        config-driven fallback. When omitted, they resolve from
-        ``config.formalism.iit.system_phi_measure`` /
-        ``specification_measure`` — user config is authoritative.
+        Parameters
+        ----------
+        system : System
+            The system in its current state.
+        system_measure : callable, optional
+            The system φ measure. Defaults to
+            ``config.formalism.iit.system_phi_measure``.
+        specification_measure : callable, optional
+            The measure of intrinsic specification. Defaults to
+            ``config.formalism.iit.specification_measure``.
+        **kwargs
+            Other options of :func:`pyphi.formalism.iit4.sia`.
+
+        Returns
+        -------
+        SystemIrreducibilityAnalysis
+            The analysis over the minimum partition.
+
+        Raises
+        ------
+        MeasureNotCompatibleError
+            If this version of IIT does not define one of the measures.
         """
         system_measure, specification_measure = _resolve_system_measures(
             self, system_measure, specification_measure
@@ -710,10 +761,30 @@ class _IIT4Formalism:
         | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Delegate to :func:`pyphi.formalism.iit4.ces`.
+        """Compute the cause-effect structure of a system.
 
-        Explicit ``system_measure``/``specification_measure`` override the
-        config-driven fallback.
+        Parameters
+        ----------
+        system : System
+            The system in its current state.
+        system_measure : callable, optional
+            The system φ measure. Defaults to
+            ``config.formalism.iit.system_phi_measure``.
+        specification_measure : callable, optional
+            The measure of intrinsic specification. Defaults to
+            ``config.formalism.iit.specification_measure``.
+        **kwargs
+            Other options of :func:`pyphi.formalism.iit4.ces`.
+
+        Returns
+        -------
+        CauseEffectStructure
+            The system's distinctions and relations.
+
+        Raises
+        ------
+        MeasureNotCompatibleError
+            If this version of IIT does not define one of the measures.
         """
         system_measure, specification_measure = _resolve_system_measures(
             self, system_measure, specification_measure
@@ -728,7 +799,11 @@ class _IIT4Formalism:
 
 @dataclass(frozen=True)
 class IIT4_2023Formalism(_IIT4Formalism):
-    """IIT 4.0 (Albantakis et al. 2023) — GID-based integration at all scopes."""
+    """IIT 4.0 as published in 2023, with φₛ = min(φ_c, φ_e).
+
+    See Albantakis et al. (2023), Eq. 21. Use it to reproduce results computed with
+    that version.
+    """
 
     name: ClassVar[str] = "IIT_4_0_2023"
     applies_intrinsic_information_requirement: ClassVar[bool] = False
@@ -736,14 +811,13 @@ class IIT4_2023Formalism(_IIT4Formalism):
 
 @dataclass(frozen=True)
 class IIT4_2026Formalism(_IIT4Formalism):
-    """IIT 4.0 (Mayner, Marshall, Tononi 2026) — intrinsic-information requirement.
+    """IIT 4.0 as revised in 2026, with the intrinsic-information requirement.
 
-    Mechanism phi uses GID per Albantakis et al. (2023), Eqs. 41 and 44.
-    System phi uses ``INTRINSIC_INFORMATION``, which applies the
-    intrinsic-information requirement of Eq. 23 with ``ii(s) = min(i_diff,
-    i_spec)``. The requirement is the one difference from
-    :class:`IIT4_2023Formalism`.
-    Scope-explicit overrides ensure each level uses the right measure.
+    φₛ = min(φ_c, φ_e, ii(s)) (Mayner et al. 2026, Eq. 23), where ii(s) is the
+    smallest of the intrinsic specification and the intrinsic differentiation of the
+    specified cause and effect states (Eq. 13). The requirement is the only
+    difference from :class:`IIT4_2023Formalism`. It applies to systems: the φ of a
+    mechanism is that of Albantakis et al. (2023), Eqs. 41 and 44.
     """
 
     name: ClassVar[str] = "IIT_4_0_2026"

@@ -1,4 +1,4 @@
-"""Differentiation across the structures triggered by a set of stimuli."""
+"""The differentiation of the structures that a set of stimuli triggers."""
 
 from __future__ import annotations
 
@@ -125,58 +125,30 @@ class _DistinctionIdentity:
 
 @dataclass(frozen=True, repr=False)
 class Differentiation(Displayable, ToPandasMixin, Serializable):
-    """The union of components across the structures triggered by a sequence.
+    """How rich and diverse the structures triggered by a set of stimuli are.
 
-    A view over ``Perception`` objects realizing the differentiation structure
-    C_D (Eq. 15): the distinctions and relations of the structures are pooled,
-    each unique component is counted once, and it carries the maximum
-    perception it attains in any of the structures. Duplicate structures
-    collapse in the union, so sequence order and repeats do not affect the
-    result.
+    The distinctions and relations of the given perceptions are pooled, and each
+    unique one is counted once (Mayner, Juel & Tononi 2024, Eq. 15), so the order
+    of the stimuli and their repetitions do not matter. :attr:`differentiation` D
+    is the sum of their φ, and :attr:`perceptual_differentiation` D_p the sum of
+    the largest perception value that each one has.
 
-    Attributes
+    Parameters
     ----------
     perceptions : tuple of Perception
-        The perceptual structures triggered by the stimuli in the sequence.
+        The perceptions that the stimuli trigger, such as values of
+        :meth:`.PerceptualSystem.perceptions`.
 
     Notes
     -----
-    The paper counts "every unique component" of the triggered structures
-    without stating when two components of different structures are the same
-    one. The rule used here:
+    The paper counts "every unique component" but does not say when a component
+    of one structure is the same as a component of another. The rule used here:
 
-    - Two distinctions are the same component when they have the same
-      mechanism, mechanism state, cause purview, specified cause state,
-      effect purview and specified effect state, and equal φ_d up to
-      ``config.numerics.precision``. Their cause and effect repertoires are
-      not compared.
-    - Two relations are the same component when they relate the same
-      distinctions in that sense.
-
-    Distinctions that agree under this rule are interchangeable in everything
-    Eqs. 15 to 19 use: they have the same φ_d, the same triggering coefficient
-    (which depends only on the mechanism and its state), and the same
-    relations with any other distinction (a relation is determined by its
-    relata's purview units, specified states and φ_d). Comparing repertoires
-    as well would count such a pair twice whenever the stimuli change a
-    repertoire that does not set φ_d.
-
-    Equality up to a tolerance is not transitive, so φ_d values are grouped
-    by chaining: values join one group when consecutive values, in sorted
-    order, are equal within tolerance. A component's φ is the largest among
-    its instances, and its perception the largest perception among them, so
-    perceptual differentiation never exceeds differentiation. Sums are
-    correctly rounded (``math.fsum``). Together these make every quantity
-    here independent of the order of the structures.
-
-    When every structure holds a closed-form relation summary
-    (``AnalyticalRelations``), perceptual differentiation is computed
-    without enumerating the structures' relations: it is the sum of the
-    structures' perceptual richness values less what the components held by
-    two or more structures add beyond their largest perception value, and
-    only the relations among distinctions that two or more structures share
-    are enumerated. The structures are then taken in the order of their
-    stimuli.
+    - Two distinctions are the same when their mechanisms, purviews and specified
+      states are the same and their φ_d are equal up to
+      ``config.numerics.precision``. Their repertoires are not compared, because
+      no quantity here depends on them.
+    - Two relations are the same when they bind the same distinctions.
     """
 
     perceptions: tuple[Perception, ...]
@@ -259,54 +231,38 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def projection(self) -> dict:
-        """Mapping ``{component: maximum perception across structures}``.
+        """The largest perception value of each unique distinction and relation.
 
-        Each unique distinction or relation maps to the largest perception
-        value it attains in any triggered structure containing it. A
-        component found in several structures is represented by one of its
-        instances; see the class notes for when two instances are the same
-        component.
+        The keys are the distinctions and relations themselves. One that occurs in
+        several structures appears once.
         """
         return {entry[0]: entry[2] for entry in self._components.values()}
 
     @cached_property
     def differentiation(self) -> float:
-        """Differentiation D (Eq. 16): summed φ of the unique components."""
+        """D, the sum of φ over the unique distinctions and relations.
+
+        This is Eq. 16 of Mayner, Juel & Tononi (2024). It enumerates every relation;
+        :attr:`analytical_differentiation` gives the same value without doing so.
+        """
         return math.fsum(entry[1] for entry in self._components.values())
 
     @cached_property
     def perceptual_differentiation(self) -> float:
-        """Perceptual differentiation D_p (Eq. 19): summed maximum perception.
+        """D_p, the largest perception values summed over distinctions and relations.
 
-        The sum over unique components of the maximum perception value each
-        attains across the triggered structures.
+        Each unique distinction and relation contributes the largest perception value
+        it has for any of the stimuli (Mayner, Juel & Tononi 2024, Eq. 19). D_p is at
+        most D.
 
         Notes
         -----
-        Summing the perceptual richness P_i of every structure counts a
-        component once for each structure that holds it, so
-
-        .. math::
-
-            D_p = \\sum_i P_i - \\sum_{c : |T(c)| \\geq 2} \\Bigl[
-            \\sum_{i \\in T(c)} p_i(c) - \\max_{i \\in T(c)} p_i(c) \\Bigr]
-
-        where T(c) are the structures that hold the component c and p_i(c)
-        is its perception value in structure i. When every structure holds a
-        closed-form relation summary this is how D_p is computed: the
-        richness values need no enumeration (:attr:`Perception.richness`),
-        and the bracket needs only the relations among distinctions that two
-        or more structures share. Structures that share no distinction cost
-        nothing beyond their richness values. Structures that share most of
-        their distinctions cost about as much as enumerating their
-        relations: the maximum of a relation's perception values over
-        structures is not a linear function of its relata's triggering
-        coefficients, and no closed form is known for its sum.
-        :attr:`perceptual_differentiation_bounds` brackets D_p without that
-        enumeration.
-
-        With enumerated relation sets, every relation of every structure is
-        visited.
+        With ``relation_computation="ANALYTICAL"``, the default, D_p is the sum of the
+        perceptual richness of the structures, less what is counted more than once.
+        Only the relations that two or more structures have in common are enumerated
+        for that, so structures without a common distinction cost almost nothing. The
+        number of common relations can double with each distinction that the
+        structures share. :attr:`perceptual_differentiation_bounds` avoids that cost.
         """
         shared = self._shared
         if shared is None:
@@ -315,37 +271,28 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def perceptual_differentiation_bounds(self) -> tuple[float, float]:
-        """Lower and upper bounds on D_p (Eq. 19), with no relation enumerated.
+        """Lower and upper bounds on D_p that need no enumeration of relations.
 
         Returns
         -------
         tuple[float, float]
-            ``(lower, upper)`` with ``lower ≤ D_p ≤ upper``. The two are
-            equal up to rounding when the structures share no distinction,
-            and when, among the structures that share a set of relations,
-            one has the largest triggering coefficient for every
-            distinction involved. With enumerated relation sets both are
-            :attr:`perceptual_differentiation`.
+            The lower and the upper bound. They are equal, up to rounding, when no
+            two structures share a distinction, and when, among the structures that
+            share a set of relations, one has the largest triggering coefficient for
+            every distinction involved. If the relations were computed with
+            ``relation_computation="CONCRETE"``, both are D_p itself.
 
         Notes
         -----
-        Group the relations that two or more structures share by the set T
-        of structures that hold them, purview unit by purview unit. The
-        largest perception value of a relation r among T is φ_r times the
-        largest, over the structures of T, of the mean triggering
-        coefficient of its relata. Summed over a group, that is at least the
-        largest of the structures' own sums, and at most the sum taken with
-        each relatum's largest coefficient among T. Both are sums of a
-        linear weight over subsets of distinctions, which have closed forms
-        (:func:`pyphi.matching._overlap.relation_class_sums`). Shared
-        distinctions and self-relations enter exactly.
+        The relations that several structures share are grouped by the set of
+        structures that share them. For each group, the sum of the largest perception
+        values is at least the largest of the structures' own sums. It is at most the
+        sum obtained by giving each distinction its largest triggering coefficient
+        among the structures. Both have closed forms.
 
-        Instances of one component may differ in φ within
-        ``config.numerics.precision``; the bounds take the relatum of
-        smallest density from one ordering for all structures, so they hold
-        up to that precision. If a count of subsets exceeds the
-        floating-point range, the bounds fall back to the largest richness
-        and the summed richness.
+        The bounds hold up to ``config.numerics.precision``. If the number of
+        relations exceeds the floating-point range, they are the largest richness and
+        the total richness of the structures.
         """
         shared = self._shared
         if shared is None:
@@ -405,48 +352,33 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def analytical_differentiation(self) -> float:
-        """Differentiation D (Eq. 16) in closed form, without concrete relations.
+        """D, the sum of φ over distinctions and relations, without listing relations.
 
-        Equal to :attr:`differentiation` wherever that is computable, but reads
-        only each structure's ``distinctions`` (never ``relations``), so it is
-        the cheap path when the structures carry ``AnalyticalRelations``: it never
-        enumerates a relation, where the concrete properties would first materialize
-        the relation sets. D splits into the distinction-union term Σφ_d plus
-        the relation-union term, the summed φ_r of the sets of distinctions
-        that share a purview unit and all lie in one structure.
+        This equals :attr:`differentiation` when the structures hold every relation
+        among their distinctions, as they do by default, and is much faster when there
+        are many.
 
         Returns
         -------
         float
-            The differentiation D, ``0.0`` when there are no perceptions.
-            Structures whose distinctions specify no purview states (IIT 3.0
-            concepts) have no relations, and D is then the distinction term
-            alone. ``inf`` when D exceeds the floating-point range.
+            D, which is ``inf`` if it exceeds the floating-point range. Structures
+            computed under IIT 3.0 have no relations, and D is then the sum over
+            concepts alone.
 
         Raises
         ------
         ValueError
-            If some distinctions specify purview states and others do not.
-            The closed form needs a specified cause and effect state for
-            every distinction (IIT 4.0) or for none (IIT 3.0).
+            If some distinctions specify purview states and others do not, as when
+            structures from IIT 3.0 and IIT 4.0 are combined.
 
         Notes
         -----
-        A relation's φ_r is the number of purview units its relata share
-        times the smallest density among them (φ_d per purview unit), so the
-        relation term is summed unit by unit. Give each distinction a
-        presence mask with one bit per unique structure; a set of
-        distinctions lies in one structure when the intersection of the
-        masks is not empty. For each purview unit the distinctions on it are
-        taken from the largest density down, with a table that counts the
-        subsets already formed by the intersection of their masks
-        (:func:`pyphi.matching._overlap.accumulate_union_relation_sum`).
-        Each distinction is then the smallest-density member of a counted
-        number of relations. Every term is non-negative and the counts are
-        exact integers, so the result is the correctly rounded sum whatever
-        the number of structures and however much they share. The table
-        holds the mask intersections that occur, of which there are at most
-        ``2**K`` for ``K`` unique structures.
+        φ_r is a sum over the purview units that the distinctions share, in which
+        each unit contributes the smallest φ_d per purview unit among them. For each
+        unit, the distinctions are taken in decreasing order of that ratio, and each
+        is the smallest in a number of relations that can be counted. The counts are
+        exact integers. They are kept for each combination of structures that occurs,
+        of which there are at most 2ᴷ for K unique structures.
         """
         if not self.perceptions:
             return 0.0
@@ -551,15 +483,14 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         raise ValueError(f"unknown by {by!r}; expected 'structure' or 'component'")
 
     def to_pandas(self, *, by: str = "structure") -> pd.DataFrame:
-        """Return a DataFrame summarizing this differentiation.
+        """Return a table of the structures, or of their distinctions and relations.
 
         Parameters
         ----------
         by : {"structure", "component"}, optional
-            ``"structure"`` (default) returns one row per perception structure
-            without forcing concrete relation enumeration. ``"component"``
-            returns one row per unique distinction or relation in the pooled
-            union.
+            ``"structure"``, the default, gives one row per perception.
+            ``"component"`` gives one row per unique distinction and relation, which
+            enumerates the relations.
 
         Returns
         -------
@@ -612,17 +543,16 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         )
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this differentiation with :func:`pyphi.visualize.plot_differentiation`.
+        """Plot the differentiation with :func:`pyphi.visualize.plot_differentiation`.
 
         Parameters
         ----------
-        **kwargs : Any
+        **kwargs
             Passed to :func:`pyphi.visualize.plot_differentiation`.
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_differentiation`.
+        plotly.graph_objects.Figure
         """
         from pyphi.visualize import plot_differentiation
 

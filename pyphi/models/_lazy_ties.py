@@ -1,17 +1,22 @@
 # pyright: strict
-"""Compact, canonically ordered, lazily iterable partition-tie sequences.
+"""Sequences of tied partitions that are too many to store.
 
-When a mechanism MIP search certifies an exact symbolic family of co-optimal
-joint partitions (for example, all joint partitions on a flat table, or all
-component-preserving partitions on a decoupled/driver table), the number of
-co-winners can reach billions or exceed ``sys.maxsize``.
+If ``config.formalism.iit.shortcircuit_sia`` is off, all the partitions of a
+mechanism and its purview over which φ is 0 are kept as ties. When φ is 0 for a
+structural reason, there can be billions of them, or even more than
+``sys.maxsize``. The classes here describe them by a rule and create each one
+only when it is asked for. ``ria.partition_ties`` is then a
+:class:`PartitionTieSequence`.
 
-The sequences follow :func:`pyphi.partition.all_joint_partitions` order.
-Their exact sizes and structural membership tests require no enumeration.
-For m mechanism units and p purview units, let b = min(m, p + 1). The
-mechanism tables use O(mb) integer entries for all partitions or O(mb²)
-for component constraints. Ranking uses polynomial time and space,
-independent of the number of preceding partitions.
+Partitions are in the order of :func:`pyphi.partition.all_joint_partitions`.
+The number of partitions, the partition at a given position and the position of
+a given partition are all computed without listing the others.
+
+Notes
+-----
+For m mechanism units and p purview units, let b = min(m, p + 1). The tables
+that this needs have O(mb) integers for :class:`AllJointPartitionsFamily` and
+O(mb²) for :class:`ComponentPreservingFamily`.
 """
 
 from __future__ import annotations
@@ -69,8 +74,10 @@ def _normalize_index(index: int, size: int) -> int:
 
 
 def _unrank_k_partition(n: int, k: int, idx: int) -> tuple[tuple[int, ...], ...]:
-    """Unrank the ``idx``-th partition of ``range(n)`` into ``k`` blocks
-    in exact :func:`pyphi.partition.k_partitions` (Knuth Gray-code) order."""
+    """Return the partition of ``range(n)`` into ``k`` blocks at position ``idx``.
+
+    The order is that of :func:`pyphi.partition.k_partitions` (Knuth's Gray code).
+    """
     if k == 1:
         return (tuple(range(n)),)
     if k == n:
@@ -124,7 +131,11 @@ def _unrank_k_partition(n: int, k: int, idx: int) -> tuple[tuple[int, ...], ...]
 
 
 def _rank_k_partition(blocks: tuple[tuple[int, ...], ...], n: int) -> int:
-    """Rank sorted positional ``blocks`` of ``range(n)`` in exact Knuth order."""
+    """Return the position of a partition of ``range(n)`` in Knuth's order.
+
+    Each block is sorted, and so are the blocks. This is the inverse of
+    :func:`_unrank_k_partition`.
+    """
     k = len(blocks)
     if k <= 1 or k == n:
         return 0
@@ -164,7 +175,7 @@ def _rank_k_partition(blocks: tuple[tuple[int, ...], ...], n: int) -> int:
 
 
 def _unrank_permutation[T](items: Sequence[T], idx: int) -> tuple[T, ...]:
-    """Unrank the ``idx``-th permutation in ``itertools.permutations`` order."""
+    """Return the permutation at a position in ``itertools.permutations`` order."""
     pool = list(items)
     n = len(pool)
     out: list[T] = []
@@ -178,7 +189,7 @@ def _unrank_permutation[T](items: Sequence[T], idx: int) -> tuple[T, ...]:
 
 
 def _rank_permutation[T](items: Sequence[T], perm: Sequence[T]) -> int:
-    """Rank ``perm`` among ``itertools.permutations(items)``."""
+    """Return the position of a permutation in ``itertools.permutations`` order."""
     pool = list(items)
     n = len(pool)
     rank = 0
@@ -196,16 +207,25 @@ def _rank_permutation[T](items: Sequence[T], perm: Sequence[T]) -> int:
 
 
 class _RankedSequence[T](Sequence[T], ABC):
-    """A sequence of distinct members with an exact rank and cardinality."""
+    """A sequence whose members are computed from their position.
+
+    ``len()`` raises :class:`OverflowError` if there are more than ``sys.maxsize``
+    members. :attr:`size` gives their number in every case. A slice is computed
+    only when it is used, like the sequence itself.
+    """
 
     __slots__ = ()
 
     @property
     @abstractmethod
-    def size(self) -> int: ...
+    def size(self) -> int:
+        """The exact number of members."""
+        ...
 
     @abstractmethod
-    def item_at(self, index: int) -> T: ...
+    def item_at(self, index: int) -> T:
+        """Return the member at a position, counted from 0."""
+        ...
 
     @abstractmethod
     def _position(self, value: object) -> int: ...
@@ -220,10 +240,32 @@ class _RankedSequence[T](Sequence[T], ABC):
         return iter(self[::-1])
 
     def count(self, value: Any) -> int:
+        """Return 1 if a value is a member, and 0 otherwise."""
         return int(value in self)
 
     def index(self, value: Any, start: int = 0, stop: int | None = None) -> int:
-        """Return the position of the given member, including its partition."""
+        """Return the position of a member.
+
+        Parameters
+        ----------
+        value : Any
+            The member. For the analyses of tied partitions, the partition is
+            compared too.
+        start : int, optional
+            The first position to consider.
+        stop : int, optional
+            The position after the last one to consider. By default, the end.
+
+        Returns
+        -------
+        int
+            Its position.
+
+        Raises
+        ------
+        ValueError
+            If the value is not a member, or not between those positions.
+        """
         pos = self._position(value)
         if pos not in range(self.size)[start:stop]:
             raise ValueError("member outside the requested range")
@@ -249,6 +291,15 @@ class _RankedSequence[T](Sequence[T], ABC):
         return _LazySliceSequence(self, range(self.size)[index])
 
     def iter_range(self, start: int, stop: int) -> Iterator[T]:
+        """Yield the members from one position up to another.
+
+        Parameters
+        ----------
+        start : int
+            The first position.
+        stop : int
+            The position after the last one.
+        """
         if start == 0:
             # islice limits stop to sys.maxsize. range accepts any Python int.
             for _, item in zip(range(stop), self, strict=False):
@@ -259,7 +310,7 @@ class _RankedSequence[T](Sequence[T], ABC):
 
 
 class _LazySliceSequence[T](_RankedSequence[T]):
-    """A range of positions in one underlying sequence, even after nested slices."""
+    """A slice of a :class:`_RankedSequence`, computed when it is used."""
 
     __slots__ = ("_indices", "_source")
 
@@ -269,6 +320,7 @@ class _LazySliceSequence[T](_RankedSequence[T]):
 
     @property
     def size(self) -> int:
+        """The number of members."""
         r = self._indices
         return (r[-1] - r[0]) // r.step + 1 if r else 0
 
@@ -301,9 +353,16 @@ def _canonical_cut_signature(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> tuple[frozenset[tuple[tuple[int, ...], tuple[int, ...]]], bool] | None:
-    """Validate that ``partition`` partitions ``(mechanism, purview)`` and return
-    its set of non-empty ``(sorted_mech, sorted_purv)`` parts plus whether it
-    is the unsplit complete cut."""
+    """Return a description of a partition that depends only on what it cuts.
+
+    Returns
+    -------
+    tuple[frozenset, bool] or None
+        The parts that are not empty, each as its sorted mechanism units and
+        purview units, and whether the partition cuts the whole mechanism from the
+        whole purview. ``None`` if it is not a partition of this mechanism and
+        purview.
+    """
     seen_m: list[int] = []
     seen_p: list[int] = []
     nonempty_parts: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
@@ -327,7 +386,19 @@ def _canonical_cut_signature(
 
 
 class PartitionFamily(_RankedSequence[JointPartition], ABC):
-    """Abstract base for compact, canonically ordered sets of ``JointPartition``s."""
+    """A set of partitions of a mechanism and its purview, in a fixed order.
+
+    It is a sequence of :class:`~pyphi.models.partitions.JointPartition`.
+
+    Attributes
+    ----------
+    mechanism : tuple[int, ...]
+        The indices of the units in the mechanism.
+    purview : tuple[int, ...]
+        The indices of the units in the purview.
+    unit_labels : UnitLabels or None
+        The labels to give the partitions.
+    """
 
     mechanism: tuple[int, ...]
     purview: tuple[int, ...]
@@ -336,28 +407,83 @@ class PartitionFamily(_RankedSequence[JointPartition], ABC):
     @property
     @abstractmethod
     def size(self) -> int:
-        """Exact number of partitions in the family (arbitrary-precision int)."""
+        """The exact number of partitions."""
 
     @abstractmethod
     def unrank(self, index: int) -> JointPartition:
-        """Return the ``index``-th partition in ``all_joint_partitions`` order."""
+        """Return the partition at a position.
+
+        Parameters
+        ----------
+        index : int
+            The position. A negative one counts from the end.
+
+        Returns
+        -------
+        JointPartition
+            The partition.
+
+        Raises
+        ------
+        IndexError
+            If there is no such position.
+        """
 
     @abstractmethod
     def rank(self, partition: JointPartition) -> int:
-        """Return the exact 0-based index of ``partition`` (or raise ValueError)."""
+        """Return the position of a partition.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition.
+
+        Returns
+        -------
+        int
+            Its position.
+
+        Raises
+        ------
+        ValueError
+            If the partition is not in the set.
+        """
 
     @abstractmethod
     def contains(self, partition: JointPartition) -> bool:
-        """Whether ``partition`` equals an exact member of this family."""
+        """Return whether a partition is in the set.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition.
+
+        Returns
+        -------
+        bool
+            True if the set has a partition with the same parts in the same order.
+        """
 
     @abstractmethod
     def contains_cut(self, partition: JointPartition) -> bool:
-        """Whether ``partition`` induces the same edge cut as a family member."""
+        """Return whether some partition in the set cuts the same connections.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition to compare with. Its parts can be in any order.
+
+        Returns
+        -------
+        bool
+            True if one of them cuts exactly the same connections.
+        """
 
     @abstractmethod
     def __iter__(self) -> Iterator[JointPartition]: ...
 
     def item_at(self, index: int) -> JointPartition:
+        """Return the partition at a position, counted from 0."""
         return self.unrank(index)
 
     def __contains__(self, item: object) -> bool:
@@ -373,7 +499,11 @@ class PartitionFamily(_RankedSequence[JointPartition], ABC):
 
 
 def _all_joint_assignment_counts(p: int, k: int) -> tuple[int, int, int, int]:
-    """Counts ``(c_{k-1}, c_k, c_{k+1}, total)`` for ``_joint_assignments(p, k)``."""
+    """Return how many ways there are to assign the purview to ``k`` mechanism parts.
+
+    The first three values are the numbers in which the purview has ``k − 1``,
+    ``k`` and ``k + 1`` parts that are not empty. The last is their sum.
+    """
     stirling = combinatorics.stirling_second
     c_prev = stirling(p, k - 1) * math.factorial(k) if k - 1 <= p else 0
     c_eq = stirling(p, k) * math.factorial(k + 1) if k <= p else 0
@@ -382,7 +512,12 @@ def _all_joint_assignment_counts(p: int, k: int) -> tuple[int, int, int, int]:
 
 
 def _all_joint_mech_dp(m: int, p: int) -> tuple[tuple[int, ...], ...]:
-    """Exact DP table ``dp[rem][b]`` for non-complete ``all_joint_partitions(m, p)``."""
+    """Return a table that counts partitions by how the mechanism is divided.
+
+    Entry ``[rem][b]`` is the number of partitions when ``rem`` mechanism units are
+    still to be assigned and ``b`` parts exist already. The partition that cuts the
+    whole mechanism from the whole purview is not counted.
+    """
     max_b = min(m, p + 1)
     dp: list[list[int]] = [[0] * (max_b + 1) for _ in range(m)]
     for b in range(2, max_b + 1):
@@ -454,8 +589,15 @@ def _parse_joint_blocks(
     mech_pos: dict[int, int],
     purv_pos: dict[int, int],
 ) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]] | None:
-    """Validate a non-complete ``all_joint_partitions`` member and return
-    its positional ``(mech_blocks, purv_blocks)``."""
+    """Return the parts of a partition as positions in the mechanism and purview.
+
+    Returns
+    -------
+    tuple[list, list] or None
+        The mechanism parts and the purview parts. ``None`` if
+        :func:`~pyphi.partition.all_joint_partitions` does not give this partition,
+        or if it cuts the whole mechanism from the whole purview.
+    """
     k = len(partition) - 1
     if k < 2 or k > min(m, p + 1) or partition[k].mechanism:
         return None
@@ -469,7 +611,24 @@ def _parse_joint_blocks(
 
 
 class AllJointPartitionsFamily(PartitionFamily):
-    """All cuts in :func:`~pyphi.partition.all_joint_partitions` order."""
+    """All partitions of a mechanism and its purview.
+
+    They are the ones that :func:`pyphi.partition.all_joint_partitions` gives.
+
+    Parameters
+    ----------
+    mechanism : tuple[int, ...]
+        The indices of the units in the mechanism, in ascending order.
+    purview : tuple[int, ...]
+        The indices of the units in the purview, in ascending order.
+    unit_labels : UnitLabels, optional
+        The labels to give the partitions.
+
+    Raises
+    ------
+    ValueError
+        If the mechanism or the purview is empty or not in ascending order.
+    """
 
     def __init__(
         self,
@@ -575,7 +734,10 @@ class AllJointPartitionsFamily(PartitionFamily):
     def _validate_and_parse(
         self, partition: JointPartition
     ) -> tuple[bool, list[tuple[int, ...]], list[tuple[int, ...]]] | None:
-        """Parse an exact ``all_joint_partitions`` member into positional blocks."""
+        """Return whether a partition cuts everything, and its parts as positions.
+
+        Returns ``None`` if the partition is not in the set.
+        """
         if partition == self._complete_cut():
             return True, [], []
         parsed = _parse_joint_blocks(
@@ -863,7 +1025,32 @@ class _PinnedKPartitionCodec:
 
 
 class ComponentPreservingFamily(PartitionFamily):
-    """All disintegrating partitions keeping every dependency component intact."""
+    """The partitions that keep given groups of units together.
+
+    A group has units of the mechanism and units of the purview that depend on each
+    other. The partitions in this set cut no connection within a group. If there
+    are no dependencies outside the groups, they make no difference, and φ is 0
+    over each of them.
+
+    Parameters
+    ----------
+    mechanism : tuple[int, ...]
+        The indices of the units in the mechanism, in ascending order.
+    purview : tuple[int, ...]
+        The indices of the units in the purview, in ascending order.
+    components : Sequence[tuple[Sequence[int], Sequence[int]]]
+        The groups, each as its mechanism units and its purview units. Neither can
+        be empty. No two groups can share a mechanism unit or a purview unit.
+        Without any groups, the set has all partitions.
+    unit_labels : UnitLabels, optional
+        The labels to give the partitions.
+
+    Raises
+    ------
+    ValueError
+        If the arguments do not meet these conditions, or if units of the mechanism
+        and units of the purview are both left without a group.
+    """
 
     def __init__(
         self,
@@ -1315,11 +1502,28 @@ def first_component_preserving_partition(
     components: Sequence[tuple[Sequence[int], Sequence[int]]],
     unit_labels: UnitLabels | None = None,
 ) -> JointPartition | None:
-    """Return the first disintegrating partition keeping every component intact.
+    """Return the first partition that keeps given groups of units together.
 
-    Matches the first qualifying entry in
-    :func:`~pyphi.partition.all_joint_partitions` order, including cases with
-    both free mechanism units and free purview units.
+    This works even if units of both the mechanism and the purview are left without
+    a group, which :class:`ComponentPreservingFamily` does not support.
+
+    Parameters
+    ----------
+    mechanism : tuple[int, ...]
+        The indices of the units in the mechanism, in ascending order.
+    purview : tuple[int, ...]
+        The indices of the units in the purview, in ascending order.
+    components : Sequence[tuple[Sequence[int], Sequence[int]]]
+        The groups, as for :class:`ComponentPreservingFamily`.
+    unit_labels : UnitLabels, optional
+        The labels to give the partition.
+
+    Returns
+    -------
+    JointPartition or None
+        The first such partition in the order of
+        :func:`~pyphi.partition.all_joint_partitions`, or ``None`` if there is
+        none.
     """
     mech = _validate_units(mechanism, "mechanism")
     purv = _validate_units(purview, "purview")
@@ -1454,12 +1658,27 @@ def first_component_preserving_partition(
 
 
 class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
-    """Compact, ordered, lazily iterable view of partition-tied RIAs.
+    """The analyses over all partitions that tie, each created when it is asked for.
 
-    ``ties[0]`` is always the exact winning :class:`RepertoireIrreducibilityAnalysis`
-    instance (``ties[0] is winner``). Remaining ties are materialized on demand
-    with independent repertoire arrays. Membership, count and index include
-    the partition even though RIA equality alone ignores it.
+    ``ria.partition_ties`` is one of these if many partitions tie because they make
+    no difference and ``config.formalism.iit.shortcircuit_sia`` is off. There can be
+    billions of them. Index it, slice it or loop over it like a list. The first
+    member is the analysis with the partition that is reported. :attr:`size` is the
+    number of partitions, even where it is too large for ``len()``.
+
+    Parameters
+    ----------
+    winner : RepertoireIrreducibilityAnalysis
+        The analysis over the first of the partitions.
+    family : PartitionFamily
+        The partitions.
+    zero_loss : bool, optional
+        Whether they make no difference, so that φ is 0 over each of them.
+
+    Notes
+    -----
+    Analyses that differ only in their partition are equal, but ``in``, ``count()``
+    and ``index()`` compare the partitions too.
     """
 
     __slots__ = ("_family", "_winner", "_zero_loss")
@@ -1479,18 +1698,22 @@ class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
 
     @property
     def winner(self) -> RepertoireIrreducibilityAnalysis:
+        """The analysis over the first of the partitions, which is the one reported."""
         return self._winner
 
     @property
     def partitions(self) -> PartitionFamily:
+        """The tied partitions, without their analyses."""
         return self._family
 
     @property
     def zero_loss(self) -> bool:
+        """Whether the partitions make no difference, so that φ is 0 over each."""
         return self._zero_loss
 
     @property
     def size(self) -> int:
+        """The exact number of tied partitions."""
         return self._family.size
 
     def _materialize_ria(
@@ -1527,6 +1750,7 @@ class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
         return ria
 
     def item_at(self, index: int) -> RepertoireIrreducibilityAnalysis:
+        """Return the analysis at a position, counted from 0."""
         if index == 0:
             return self._winner
         return self._materialize_ria(self._family.unrank(index))
@@ -1544,12 +1768,53 @@ class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
                 yield self._materialize_ria(part)
 
     def contains_partition(self, partition: JointPartition) -> bool:
+        """Return whether a partition is one of those that tie.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition.
+
+        Returns
+        -------
+        bool
+            True if one of them has the same parts in the same order.
+        """
         return self._family.contains(partition)
 
     def contains_cut(self, partition: JointPartition) -> bool:
+        """Return whether a partition cuts the same connections as one that ties.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition. Its parts can be in any order.
+
+        Returns
+        -------
+        bool
+            True if one of those that tie cuts exactly the same connections.
+        """
         return self._family.contains_cut(partition)
 
     def partition_index(self, partition: JointPartition) -> int:
+        """Return the position of a partition among those that tie.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition.
+
+        Returns
+        -------
+        int
+            Its position.
+
+        Raises
+        ------
+        ValueError
+            If it is not one of them.
+        """
         return self._family.rank(partition)
 
     def __iter__(self) -> Iterator[RepertoireIrreducibilityAnalysis]:
@@ -1587,7 +1852,19 @@ class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
 
 
 class MappedMiceTieSequence(_RankedSequence["MaximallyIrreducibleCauseOrEffect"]):
-    """Lazy ``Sequence[MICE]`` view wrapping an owner's lazy RIA ``partition_ties``."""
+    """The causes or effects over all partitions that tie, each created when needed.
+
+    ``distinction.cause.partition_ties`` and ``distinction.effect.partition_ties``
+    are one of these if their analysis has a :class:`PartitionTieSequence`. It works
+    in the same way.
+
+    Parameters
+    ----------
+    owner : MaximallyIrreducibleCauseOrEffect
+        The cause or effect that is reported.
+    ria_ties : PartitionTieSequence
+        The analyses over the tied partitions. The first is that of ``owner``.
+    """
 
     __slots__ = ("_owner", "_ria_ties")
 
@@ -1603,10 +1880,12 @@ class MappedMiceTieSequence(_RankedSequence["MaximallyIrreducibleCauseOrEffect"]
 
     @property
     def owner(self) -> MaximallyIrreducibleCauseOrEffect:
+        """The cause or effect that is reported."""
         return self._owner
 
     @property
     def size(self) -> int:
+        """The exact number of tied partitions."""
         return self._ria_ties.size
 
     def _wrap(
@@ -1624,6 +1903,7 @@ class MappedMiceTieSequence(_RankedSequence["MaximallyIrreducibleCauseOrEffect"]
         return wrapped
 
     def item_at(self, index: int) -> MaximallyIrreducibleCauseOrEffect:
+        """Return the cause or effect at a position, counted from 0."""
         return self._wrap(self._ria_ties.item_at(index))
 
     def iter_range(
@@ -1632,9 +1912,33 @@ class MappedMiceTieSequence(_RankedSequence["MaximallyIrreducibleCauseOrEffect"]
         return map(self._wrap, self._ria_ties.iter_range(start, stop))
 
     def contains_partition(self, partition: JointPartition) -> bool:
+        """Return whether a partition is one of those that tie.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition.
+
+        Returns
+        -------
+        bool
+            True if one of them has the same parts in the same order.
+        """
         return self._ria_ties.contains_partition(partition)
 
     def contains_cut(self, partition: JointPartition) -> bool:
+        """Return whether a partition cuts the same connections as one that ties.
+
+        Parameters
+        ----------
+        partition : JointPartition
+            The partition. Its parts can be in any order.
+
+        Returns
+        -------
+        bool
+            True if one of those that tie cuts exactly the same connections.
+        """
         return self._ria_ties.contains_cut(partition)
 
     def __iter__(self) -> Iterator[MaximallyIrreducibleCauseOrEffect]:

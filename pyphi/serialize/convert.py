@@ -1,8 +1,9 @@
-"""Convert between PyPhi domain objects and their msgspec schema Structs.
+"""Convert PyPhi objects to the form in which files store them, and back.
 
-Two registries map a domain type to its encoder and a schema Struct type to its
-decoder. Each serializable type adds one ``_register_<type>()`` populating both
-registries, invoked on first use via ``_ensure_registered()``.
+:func:`to_schema` and :func:`from_schema` convert one object, by means of a
+function for each type. The classes that describe the stored form are in
+:mod:`pyphi.serialize.schema`. To support another type, write a
+``_register_<type>`` function for it and call that from ``_do_register``.
 """
 
 import contextvars
@@ -37,7 +38,7 @@ _DECODERS: dict[type, Callable[[Any], Any]] = {}  # schema Struct  -> decode
 
 
 def _number(value: float) -> schema.NumberSchema:
-    """Keep nonfinite numbers distinct from an absent value in both formats."""
+    """Convert a number, marking infinities and NaN so that they differ from None."""
     if math.isfinite(value):
         return float(value)
     if math.isnan(value):
@@ -50,14 +51,14 @@ def _optional_number(value: float | None) -> schema.NumberSchema | None:
 
 
 def _native_scalar(value: Any) -> Any:
-    """Convert NumPy scalars only when a matching Python scalar exists."""
+    """Convert a NumPy scalar to a Python one if there is an equivalent."""
     if isinstance(value, (np.bool_, np.integer, np.floating, np.str_)):
         return value.item()
     return value
 
 
 def _state_space(labels: Any) -> schema.StateSpaceSchema:
-    """Validate state labels at the writer, before committing a document."""
+    """Check that state labels can be saved, and return them as Python values."""
     frame = _ENC_FRAME.get()
     msgpack = frame is not None and frame.format == "msgpack"
     result = []
@@ -83,6 +84,25 @@ def _state_space(labels: Any) -> schema.StateSpaceSchema:
 
 
 def to_schema(obj: Any) -> Any:
+    """Convert an object to its stored form.
+
+    Parameters
+    ----------
+    obj : object
+        The object.
+
+    Returns
+    -------
+    msgspec.Struct
+        An instance of one of the classes in :mod:`pyphi.serialize.schema`.
+
+    Raises
+    ------
+    TypeError
+        If objects of this type can't be saved.
+    NotImplementedError
+        If ``obj`` is a part of a cause-effect structure.
+    """
     _ensure_registered()
     encode = _ENCODERS.get(type(obj))
     if encode is None and isinstance(obj, np.generic):
@@ -98,6 +118,18 @@ def to_schema(obj: Any) -> Any:
 
 
 def from_schema(struct: Any) -> Any:
+    """Convert the stored form of an object back to the object.
+
+    Parameters
+    ----------
+    struct : msgspec.Struct
+        An instance of one of the classes in :mod:`pyphi.serialize.schema`.
+
+    Returns
+    -------
+    object
+        The object.
+    """
     _ensure_registered()
     decode = _DECODERS.get(type(struct))
     if decode is None:
@@ -119,7 +151,7 @@ def _wire_tie_peers(
     as_list: bool = False,
     include_owner: bool = True,
 ) -> None:
-    """Restore the single group recorded by the earlier peer-list layout."""
+    """Restore a group of ties from a file that stored it as a list of peers."""
     peers = tuple(decoder(p) for p in peer_structs)
     members = (owner, *peers) if include_owner else peers
     tied: Any = list(members) if as_list else members
@@ -143,7 +175,10 @@ class _Decoding:
 
     @property
     def legacy_json(self) -> bool:
-        """Only early JSON writers lost nonfinite numbers as null."""
+        """Whether the file may have null in place of an infinity or NaN.
+
+        This is the case for JSON files with format version 1 or 2.
+        """
         return self.format == "json" and self.version in (1, 2)
 
 
@@ -158,7 +193,7 @@ _DEC_FRAME: contextvars.ContextVar[_Decoding] = contextvars.ContextVar(
 
 
 def _metadata(values: Any, field: str) -> Any:
-    """Refuse silent nonfinite-to-null conversion in untyped JSON fields."""
+    """Return ``values``, or raise if JSON would turn a number in them into null."""
     frame = _ENC_FRAME.get()
     if frame is not None and frame.format == "json":
         _check_json_numbers(values, field)
@@ -182,13 +217,12 @@ def _check_json_numbers(value: Any, path: str) -> None:
 
 
 def _enc_labels(labels: Any) -> Any:
-    """Encode a ``unit_labels`` attribute against the document frame.
+    """Return the unit labels to store with an object.
 
-    The first labeled object claims the frame and writes ``None`` into its
-    own struct; labels equal to the frame also write ``None``; labels that
-    differ are written per-object. Inside a document, ``None`` labels are
-    written as the explicit no-labels marker so decode does not attach the
-    frame to an object that genuinely carried no labels.
+    A document stores labels once, for the first object that has any. An object
+    with the same labels stores None, and one with other labels stores its own.
+    An object without labels stores a marker, so that it isn't given the
+    document's labels when it is loaded.
     """
     holder = _ENC_FRAME.get()
     if labels is None:
@@ -208,10 +242,9 @@ def _enc_labels(labels: Any) -> Any:
 
 
 def _dec_labels(stored: Any) -> Any:
-    """Resolve labels: the object's own stored labels, else the frame.
+    """Return an object's labels: those stored with it, or else the document's.
 
-    The explicit no-labels marker resolves to ``None`` regardless of the
-    frame.
+    The marker for an object without labels gives None.
     """
     if type(stored) in (schema.NoUnitLabelsSchema, schema.NoNodeLabelsSchema):
         return None
@@ -221,14 +254,27 @@ def _dec_labels(stored: Any) -> Any:
 
 
 def _dec_labels_of(struct: Any) -> Any:
-    """Resolve ``unit_labels`` (or legacy ``node_labels``) on a schema struct."""
+    """Return an object's labels from its ``unit_labels`` or ``node_labels`` field."""
     return _dec_labels(
         _compat.renamed(struct, "unit_labels", "node_labels", default=None)
     )
 
 
 def encode_document(obj: Any, *, format: str) -> tuple[Any, Any]:
-    """Encode ``obj`` to a payload struct plus the claimed label frame."""
+    """Convert an object to the contents of a document.
+
+    Parameters
+    ----------
+    obj : object
+        The object.
+    format : {"json", "msgpack"}
+        The format that the document will have.
+
+    Returns
+    -------
+    tuple
+        The object's stored form, and the unit labels for the whole document.
+    """
     holder = _Encoding(format)
     token = _ENC_FRAME.set(holder)
     try:
@@ -246,11 +292,25 @@ def decode_document(
     format: str,
     format_version: int,
 ) -> Any:
-    """Decode ``payload`` under a document label frame.
+    """Convert the contents of a document back to the object.
 
-    ``frame`` is the document's stored ``UnitLabelsSchema`` (or legacy
-    ``NodeLabelsSchema``, or ``None``); ``unit_labels`` is a caller-supplied
-    domain ``UnitLabels`` that replaces it.
+    Parameters
+    ----------
+    payload : msgspec.Struct
+        The object's stored form.
+    frame : UnitLabelsSchema, NodeLabelsSchema, or None
+        The unit labels stored for the whole document.
+    unit_labels : UnitLabels, optional
+        Labels to use instead of ``frame``.
+    format : {"json", "msgpack"}
+        The format of the document.
+    format_version : int
+        Its format version.
+
+    Returns
+    -------
+    object
+        The object.
     """
     resolved = unit_labels
     if resolved is None and frame is not None:
@@ -688,7 +748,7 @@ def _enc_symbolic_partition_ties(
 
 
 def _decode_partition_families(nodes: list[Any], rows: Sequence[Any]) -> None:
-    """Restore symbolic owners before resolving references to them."""
+    """Restore the sets of tied partitions that are stored as rules."""
     from pyphi.models._lazy_ties import AllJointPartitionsFamily
     from pyphi.models._lazy_ties import ComponentPreservingFamily
     from pyphi.models._lazy_ties import PartitionTieSequence
@@ -801,7 +861,7 @@ def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
 
 
 def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
-    """Encode one ordered family including every RIA used by a wrapper."""
+    """Convert analyses and all the analyses that they refer to, in one table."""
     from pyphi.models._lazy_ties import PartitionTieSequence
 
     first = roots[0]
@@ -831,7 +891,7 @@ def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
 
 
 def _decode_rias(struct: Any) -> list[Any]:
-    """Construct every RIA before resolving the cyclic state/partition links."""
+    """Create all the analyses of a table, then restore the ties among them."""
     ties = struct.ties
     if ties is None:
         instance = _decode_ria_row(struct, [])
@@ -981,7 +1041,7 @@ def _register_distinction() -> None:
 
 
 def _encode_distinctions(bag: Any, parent: Any = None) -> Any:
-    """Share an enclosing result's snapshot only when it agrees exactly."""
+    """Convert distinctions, leaving out settings that the enclosing result also has."""
     from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.models.distinctions import UnresolvedDistinctions
 
@@ -1144,7 +1204,7 @@ def _register_excluded_candidate() -> None:
 def _encode_tied_rows(
     roots: list[Any], fields: tuple[str, ...], encode: Callable[[Any], Any]
 ) -> tuple[Any, dict[int, int]]:
-    """Store the ordered ties reachable from one or more representatives."""
+    """Convert results and all the results tied with them, in one table."""
     row = encode(roots[0])
     table = _references.TieTable(roots)
     links = table.links(fields)
@@ -1157,7 +1217,7 @@ def _encode_tied_rows(
 def _decode_tied_rows(
     struct: Any, fields: tuple[str, ...], decode: Callable[[Any], Any]
 ) -> list[Any]:
-    """Read flat system or actual-causation rows and reconnect their ties."""
+    """Create all the results of a table, then restore the ties among them."""
     if struct.ties is None:
         return [decode(struct)]
     nodes = []
@@ -1334,10 +1394,11 @@ def _enc_config(config: Any) -> Any:
 
 @contextmanager
 def _restoring(snapshot: Any, recorded: Any = None) -> Iterator[None]:
-    """Use stored scientific settings without installing archived infrastructure.
+    """Apply the scientific settings that a result was computed with, while loading it.
 
-    In particular, the reader still controls validation. Older RIAs that
-    lack a normalized value use the enclosing analysis's normalization.
+    Settings for how to run a computation, such as input validation, stay as
+    they are. An analysis stored without a normalized value uses the
+    normalization in these settings.
     """
     if snapshot is None:
         yield
@@ -1661,13 +1722,10 @@ def _register_ces() -> None:
 
 
 def _encode_factor(f: Any) -> tuple[bytes, bool]:
-    """Encode one conditional factor, storing only the on-probability slice
-    of a binary factor whose off slice is its exact float complement.
+    """Convert one unit's TPM, storing only half of it if the rest follows from that.
 
-    The trim is applied only after verifying ``factor[..., 0] == 1.0 −
-    factor[..., 1]`` elementwise, so reconstruction on decode is exact; any
-    factor failing the check (including every non-binary factor) is stored
-    in full.
+    This is the case for a binary unit if the probability of OFF equals 1 minus
+    that of ON exactly, in floating point. Otherwise the TPM is stored in full.
     """
     arr = np.asarray(f)
     if arr.shape[-1] == 2 and np.array_equal(arr[..., 0], 1.0 - arr[..., 1]):
@@ -1791,7 +1849,7 @@ def _register_system() -> None:
 
 
 def _ac_state(indices: tuple[int, ...]) -> tuple[int, ...]:
-    """Mark stored positions so a replay cannot interpret them as state labels."""
+    """Mark a stored state as made of positions, not of state labels."""
     from pyphi.substrate import _StateIndices
 
     return _StateIndices(indices)
@@ -2179,7 +2237,7 @@ def _register_complexes_result() -> None:
 
 
 def _encode_result_value(value: Any) -> Any:
-    """Encode a callback result, sequence item or campaign payload."""
+    """Convert a value from a list, a sweep or a campaign."""
     if type(value) not in _ENCODERS:
         value = value.item() if isinstance(value, np.bytes_) else _native_scalar(value)
     kind = type(value)
@@ -2377,7 +2435,7 @@ def _register_phi_posterior() -> None:
 
 
 def _restore_state_column(frame: Any) -> Any:
-    """Mark the positional states stored as ordinary tuples in result tables."""
+    """Mark the states in a table as made of positions, not of state labels."""
     from pyphi.substrate import _StateIndices
 
     if len(frame) and "state" in frame:
@@ -2594,15 +2652,11 @@ _REGISTRATION_LOCK = threading.Lock()
 
 
 def _ensure_registered() -> None:
-    """Populate the encoder/decoder registries on first use.
+    """Set up the conversion functions the first time that one is needed.
 
-    Registration imports the domain modules; deferring it to the first
-    ``to_schema``/``from_schema`` call keeps ``import pyphi.serialize`` free of
-    domain imports (and free of import cycles).
-
-    Registration is atomic to observers: the flag is set only after every
-    registration has run, under a lock (double-checked), so a concurrent
-    caller never sees a partially populated registry.
+    This imports most of PyPhi, so it isn't done when :mod:`pyphi.serialize` is
+    imported. The lock keeps another thread from seeing only some of the
+    functions.
     """
     global _REGISTERED  # noqa: PLW0603
     if _REGISTERED:

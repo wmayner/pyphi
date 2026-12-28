@@ -1,55 +1,64 @@
-"""Exact O(4ⁿ) Dinkelbach-DP search for the minimum partition of a system.
+"""Exact search for the minimum partition of a system of 9 to 20 units.
 
-The number of directed set partitions of an n-unit system grows
-super-exponentially as the Bell polynomial ``B_n(3)``: 40.1M at 10 units,
-381.1M at 11, 3.78B at 12, and 420B at 14. This module finds the exact
-minimum partition, ties, runner-up, and partition margin without enumerating
-them, in purely exponential ``O(4ⁿ)`` time.
+The number of directed set partitions grows faster than exponentially with the
+number of units: about 40 million at 10 units, 3.8 billion at 12 and 420
+billion at 14. This module finds the minimum partition, its ties, the runner-up
+and the partition margin without evaluating all of them. Each step takes at
+most on the order of 4ⁿ operations, and a handful of steps is typical.
+:mod:`pyphi.formalism.iit4._system_mip` calls :func:`search_rows`, and
+evaluates every partition in blocks if it declines.
 
-By Albantakis et al. (2023), Eqs. 16-21, each unit's factor under a directed
-set partition depends only on its severed-input set ``X_j``, so signed
-integrated information in each direction ``d`` (cause or effect) is a sum
-over units,
+*φ is a sum over units.* By Albantakis et al. (2023), Eqs. 16-21, each unit's
+factor under a directed set partition depends only on the set ``X_j`` of units
+whose connections to unit j are severed. Signed integrated information in
+direction ``d`` (cause or effect) is therefore a sum over units,
 
 .. math::
     φ_d(θ) = c_d + \\sum_{j=0}^{n-1} a_{d,j}(X_j), \\qquad
     a_{d,j}(X) = -π_d \\log_2 f_{d,j}(X), \\qquad c_d = π_d \\log_2 p_d,
 
-and the normalization denominator (Eq. 23) is likewise a sum over units,
+and so is the maximum possible φ that normalizes it (Eq. 23),
 :math:`K(θ) = \\sum_j b(X_j)`.
 
-Decompose every distinct directed set partition by the union ``E`` of its
-parts whose outgoing connections are severed:
+*A ratio becomes a sequence of sums.* The minimum partition minimizes
+min(φ_c, φ_e) / K. For a trial ratio λ, Dinkelbach's method [1]_ finds the
+partition with the least φ_d − λK in either direction. If that is negative,
+the partition has a smaller ratio, which becomes the next λ; otherwise λ is
+the minimum. The directions can be treated separately because
+min(φ_c, φ_e) ≤ λK exactly when φ_c ≤ λK or φ_e ≤ λK.
 
-- **All-cut partitions** (``E = ∅``, canonically every block with inputs
-  severed): every nontrivial set partition ``π`` of ``S`` (at least two
-  blocks) contributes :math:`\\sum_{A \\in π} w_d^{\\text{cause}}(A)`, where
-  :math:`w_d^{\\text{cause}}(A)` depends only on the subset ``A``.
-- **Genuinely directed partitions** (``∅ ⊂ E ⊂ S``): ``S \\ E`` carries any
-  set partition whose blocks all have inputs severed, and ``E`` carries any
-  set partition whose blocks independently choose between severing outputs
-  only (``X_j = E \\ B``) or both directions (``X_j = S \\ B``), with at least
-  one output-only block.
+*The sum splits over parts.* Let ``E`` be the union of the parts whose outgoing
+connections are severed (the *emitting* set). Once ``E`` is fixed, the cost of
+a part ``B`` depends only on its own units:
 
-For any fixed ratio λ, testing whether some directed partition satisfies
-:math:`\\min(φ_c, φ_e) / K \\le λ` splits exactly into testing
-:math:`φ_c - λ K \\le 0` or :math:`φ_e - λ K \\le 0`. In each direction and
-for each ``E``, the objective is completely additive over blocks of ``S \\ E``
-and blocks of ``E``, so subset-partition dynamic programming computes the
-exact global minimum over all ``B_n(3)`` directed partitions in ``O(4ⁿ)``
-worst-case operations. Before building ``E``-side block tables, a certified
-per-unit lower bound
-:math:`\\sum_{j \\in E} \\min_{j \\notin X}(a_{d,j}(X) - λ b(X))` on
-:math:`\\mathrm{dp}_e[E]` prunes most emitting subsets ``E`` in ``O(n 2ⁿ)``
-time without loss of exactness. Dinkelbach's method [1]_ finds the exact
-minimum normalized φ in a handful of iterations, and zero-dead-end
-backtracking collects every partition below the tie and runner-up thresholds
-in PyPhi's exact enumeration order.
+- If ``E`` is empty, every part has its inputs severed (``X_j = S \\ B``). Any
+  set partition of the system ``S`` with at least two parts is allowed.
+- Otherwise ``E`` is a proper subset of ``S``. The units outside ``E`` form
+  parts with severed inputs. The units in ``E`` form parts that sever either
+  their outputs only (``X_j = E \\ B``) or both directions (``X_j = S \\ B``),
+  and at least one of them severs its outputs only.
 
-When many receivers tie, a separate O(n 2ⁿ) test can certify that all
-relevant partitions either disconnect whole receivers or spare a single
-external link. In that case only these two families and the optional
-total cut need scoring.
+If ``E`` is the whole system, or no part severs its outputs only, every
+connection between parts is severed, and the partition is one of those with
+``E`` empty. Each distinct partition is thus counted once.
+
+The cheapest division of a set of units into parts follows from the cheapest
+divisions of its subsets, so dynamic programming over subsets gives the exact
+minimum. It needs one table for the units outside ``E`` and one table for each
+``E``. Most sets ``E`` are skipped without loss of exactness, because the least
+possible costs of their units, added to the cost of the rest, already exceed
+the best value found.
+
+*Collecting the candidates.* The same tables then list every partition below a
+threshold just above the runner-up, following only divisions that lead to one.
+These partitions are evaluated from the factor tables, in the order of
+:func:`pyphi.partition.directed_set_partitions`. The sums of logarithms decide
+only which partitions are evaluated, with thresholds widened for rounding.
+
+*Cuts of whole units.* When many partitions nearly tie, a test of order n 2ⁿ
+can prove that every partition that matters either severs all or none of each
+unit's external inputs, or severs every connection between units but one. Only
+these partitions, and the total cut if it is included, are then evaluated.
 
 References
 ----------
@@ -82,33 +91,44 @@ if TYPE_CHECKING:
     from ._system_mip import _Rows
 
 MAX_COLLECTED = 4096
-"""Soft limit on partitions gathered during exploratory probes.
+"""Largest number of partitions that an ordinary probe for the runner-up gathers.
 
-Initial, mandatory, and crowded collections may grow locally up to
-:data:`MAX_COLLECTED_HARD` (unless ``MAX_COLLECTED`` is explicitly lowered
-below its default). A search that still exceeds the cap declines and lets
-the streamed sweep decide."""
+The first probe, a probe that must succeed, and a probe after a nearly full
+one can gather up to :data:`MAX_COLLECTED_HARD` (unless ``MAX_COLLECTED`` is
+set below its default). A search that needs more declines, and the partitions
+are evaluated in blocks instead.
+"""
 
 _DEFAULT_MAX_COLLECTED = MAX_COLLECTED
 
 MAX_COLLECTED_HARD = 16384
-"""Hard ceiling on partitions gathered by DP backtracking at one threshold."""
+"""Largest number of partitions gathered below any one threshold."""
 
 _MAX_RECEIVER_UNITS = 16
-"""Limit the direct table to 65,776 rows of 16 uint32 masks (just over 4 MiB)."""
+"""Largest system for which the cuts of whole units are tabulated.
+
+Sixteen units need 65,776 rows of 16 ``uint32`` masks, just over 4 MiB.
+"""
 
 _WINDOW = 1e-9
-"""Relative widening margin bridging sums of logs and logs of products."""
+"""Relative amount by which a threshold is raised to allow for rounding.
+
+The search adds logarithms, while the evaluation takes the logarithm of a
+product.
+"""
 
 _E_BATCH_FLOATS = 262_144
-"""Target maximum elements ``batch_size * 2**r`` per on-the-fly ``E`` batch."""
+"""Number of table entries computed together for a batch of sets ``E``.
+
+A single set ``E`` can need more.
+"""
 
 _MAX_CACHED_SPLIT_BITS = 16
-"""Largest mask width whose full ``3^k / 2`` split table is cached (~172 MB).
+"""Largest number of units whose divisions into two subsets are all stored.
 
-For larger masks, bits above this width are factored on the fly using zero-copy
-slice views against the cached base table, keeping DP split-table memory
-bounded for any system size up to ``MAX_STREAMED_UNITS``."""
+They take about 172 MB. For more units, the divisions of the remaining units
+are combined with this table, so its size does not grow with the system.
+"""
 
 _CAUSE, _EFFECT, _BOTH = 0, 1, 2
 
@@ -119,7 +139,7 @@ class TooManyPartitions(Exception):
 
 @dataclass(frozen=True)
 class _Candidate:
-    """One directed set partition collected by DP backtracking."""
+    """One directed set partition collected by the search."""
 
     order_key: tuple[tuple[int, ...], tuple[int, ...]]
     blocks: tuple[tuple[int, ...], ...]
@@ -128,7 +148,7 @@ class _Candidate:
 
 @dataclass(frozen=True)
 class _Witness:
-    """Minimal data to reconstruct the partition attaining the DP minimum."""
+    """The data needed to rebuild the partition that attains the minimum."""
 
     direction_index: int
     e_mask: int
@@ -143,7 +163,7 @@ class _Witness:
 
 @dataclass(frozen=True)
 class _EHit:
-    """One emitting subset ``E`` whose DP bound qualifies during collection."""
+    """One set ``E`` for which some partition lies below the threshold."""
 
     direction_index: int
     r: int
@@ -184,7 +204,7 @@ def _decode_blocks(key: bytes, n_units: int) -> tuple[tuple[int, ...], ...]:
 
 
 class _PackedCandidates(Sequence[_Candidate]):
-    """Compact canonical-ordered store of distinct cut rows with lazy block decoding."""
+    """The collected partitions in enumeration order, with blocks decoded on request."""
 
     __slots__ = ("keys", "n_units", "severed")
 
@@ -333,7 +353,11 @@ def _stream_cause(
     chosen: list[int],
     acc: float,
 ) -> None:
-    """Stream all CAUSE-block partitions of ``mask`` within ``budget`` to ``visit``."""
+    """Call ``visit`` on every division of ``mask`` that costs at most ``budget``.
+
+    Every part of the division has its inputs severed. With ``forbid_whole``,
+    ``full`` must be divided into at least two parts.
+    """
     if mask == 0:
         visit(chosen, acc)
         return
@@ -367,7 +391,11 @@ def _backtrack_effect(
     n_units: int,
     record: Callable[[_Candidate], None],
 ) -> None:
-    """Enumerate all ``E``-side partitions with at least one EFFECT block."""
+    """Record every division of ``E`` within ``budget`` as a directed partition.
+
+    A part severs its outputs or both directions, and at least one part severs its
+    outputs only. ``cause_blocks`` holds the parts outside ``E``.
+    """
     if mask == 0:
         if has_effect:
             record(_make_candidate(cause_blocks, chosen, hit.e_mask, n_units))
@@ -411,22 +439,23 @@ def _backtrack_effect(
 
 
 class Search:
-    """Exact O(4ⁿ) Dinkelbach-DP search over directed set partitions of one system.
+    """Search over the directed set partitions of one system.
 
     Parameters
     ----------
     evaluator : _Evaluator
-        Factor-table evaluator for the system and its specified states.
+        Evaluates partitions of the system for its specified states.
     n_units : int
-        Number of units in the system (``2 <= n_units <= MAX_STREAMED_UNITS``).
+        The number of units, from 2 to ``MAX_STREAMED_UNITS``.
     tolerance : float
-        Guard for collecting rows near a comparison boundary.
+        The amount within which two scores are treated as possibly tied.
     max_collected : int, optional
-        Initial per-probe candidate budget; defaults to ``MAX_COLLECTED``.
+        The number of partitions that an ordinary probe may gather.
+        :data:`MAX_COLLECTED` by default.
     hard_limit : int, optional
-        Maximum per-probe candidate budget when adaptive growth triggers;
-        defaults to ``MAX_COLLECTED_HARD`` when ``max_collected`` is at least
-        the default soft cap, else ``max_collected``.
+        The number of partitions that any probe may gather. By default it is
+        :data:`MAX_COLLECTED_HARD`, or ``max_collected`` if that is larger or is
+        below the default :data:`MAX_COLLECTED`.
     """
 
     def __init__(
@@ -531,27 +560,30 @@ class Search:
         return splits
 
     def _lb_tol(self, di: int, ratio: float) -> float:
-        """Scale-invariant roundoff margin for certified ``E``-subset pruning."""
+        """Return the rounding allowance for a bound that rules partitions out."""
         scale = (
             abs(self._offsets[di]) + self._a_scale[di] + self.total_weight * abs(ratio)
         )
         return 1e-11 * max(1.0, scale)
 
     def covered_by_receiver_cuts(self, ratio: float) -> bool:
-        """Certify that every cut below a ratio lies in two simple families.
+        """Prove that the partitions below a ratio are all of two simple kinds.
 
-        Relax the partition constraints and let each receiver choose any
-        subset of its non-self inputs to cut. Relative to each receiver's
-        least cost, all excess costs are nonnegative. Outside the families
-        each cut has at least one of the following properties.
+        Returns ``False`` if the proof fails. Call a unit partly cut if it loses some
+        but not all of its external inputs. The two kinds are the partitions with no
+        partly cut unit, and those that sever every connection between units but one.
+        Every other partition has at least one of these properties:
 
-        * A partly cut receiver keeps at least two external inputs.
-        * Two or more receivers are partly cut.
-        * One receiver is partly cut and another keeps every input.
+        * a partly cut unit keeps at least two external inputs;
+        * two or more units are partly cut;
+        * one unit is partly cut and another keeps every input.
 
-        The minimum excess for each of those cases bounds the cost of
-        every omitted partition, even if the minima use the same receiver.
-        Both directions must clear the ordinary DP roundoff allowance.
+        The test lets each unit choose which of its external inputs are severed,
+        whether or not the choices form a partition. Any choice costs at least the
+        sum of the units' least costs. The least excess over that sum in each of the
+        three cases bounds the cost of every other partition from below, even if two
+        minima come from the same unit. The bound must be positive in both directions,
+        beyond the rounding allowance.
         """
         masks = self._all_masks
         counts = np.bitwise_count(masks)
@@ -576,12 +608,12 @@ class Search:
         return True
 
     def _e_lower_bounds(self, di: int, ratio: float) -> NDArray[np.float64]:
-        """Certified lower bound on ``dp_e[E]`` for every emitting subset ``E``.
+        """Return a lower bound on the least cost of dividing each set ``E`` into parts.
 
-        Every unit ``j`` in ``E`` has severed inputs ``X_j`` disjoint from
-        ``{j}``, so its term is at least ``min_{j not in X} (a[j, X] - ratio*b[X])``.
-        Summing over ``j in E`` gives an O(1)-per-E bound that prunes most
-        subsets ``E`` before their effect-block tables or DPs are ever built.
+        Every unit j in ``E`` has severed inputs ``X_j`` that do not contain j, so its
+        cost is at least ``min_{j not in X} (a[j, X] - ratio*b[X])``. The sum over the
+        units of ``E`` is available without building any table for ``E``, and it rules
+        out most sets ``E``.
         """
         all_masks = self._all_masks
         reduced = self._a[di] - ratio * self._bit_weights[None, :]
@@ -594,7 +626,11 @@ class Search:
     def _prepare_e_slice(
         self, di: int, e_slice: NDArray[np.int32], r: int
     ) -> tuple[NDArray[np.int32], NDArray[np.float64], NDArray[np.float64]]:
-        """Compute ``(gmask, k_eff, w_eff_num)`` for one direction and ``E`` slice."""
+        """Tabulate the subsets of each ``E`` as parts that sever their outputs only.
+
+        Returns the unit mask of each subset, its contribution to K, and its
+        contribution to φ in one direction.
+        """
         bits, gmask = _build_e_geometry(e_slice, r)
         n_sub = 1 << r
         sub = np.arange(n_sub, dtype=np.int32)
@@ -622,7 +658,10 @@ class Search:
     def _solve_cause_dp(
         self, di: int, ratio: float
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """Solve the CAUSE-side set-partition DP for every subset of ``S``."""
+        """Compute the least cost of dividing each subset into parts with severed inputs.
+
+        The whole system must be divided into at least two parts.
+        """
         wc = self._w_cause_num[di] - ratio * self._k_cause
         dp_c = np.full(1 << self.n_units, np.inf, dtype=np.float64)
         dp_c[0] = 0.0
@@ -681,7 +720,12 @@ class Search:
         k_eff: NDArray[np.float64],
         w_eff_num: NDArray[np.float64],
     ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-        """Solve the ``E``-side set-partition DP across one batch of sets ``E``."""
+        """Compute the least cost of dividing the subsets of each ``E`` in a batch.
+
+        A part severs its outputs only or both directions, whichever costs less. If
+        every part of ``E`` severs both, the partition is one of those with ``E``
+        empty, so the minimum over all partitions is still exact.
+        """
         w_both = wc[gmask]
         w_eff = w_eff_num - ratio * k_eff
         w_star = np.minimum(w_both, w_eff)
@@ -726,12 +770,12 @@ class Search:
         return w_both, w_eff, dp_e
 
     def _dp_min(self, ratio: float) -> tuple[float, _Witness]:
-        """Return the minimum of ``min_d (φ_d(θ) - ratio * K(θ))`` and witness.
+        """Return the least ``φ_d(θ) - ratio * K(θ)`` over partitions and directions.
 
-        Emitting subsets ``E`` whose certified lower bound already exceeds
-        ``min(best_val, 0.0)`` are pruned, so the returned value equals the
-        exact global minimum whenever it is ``<= 0`` and otherwise certifies
-        that no partition improves ``ratio``.
+        Also returns the data to rebuild a partition that attains it. Sets ``E`` whose
+        lower bound exceeds ``min(best_val, 0.0)`` are skipped. The value is therefore
+        the exact minimum whenever it is ``<= 0``, and otherwise proves that no
+        partition improves ``ratio``.
         """
         cause_tables = [self._solve_cause_dp(di, ratio) for di in range(len(self._a))]
         e_lbs = [self._e_lower_bounds(di, ratio) for di in range(len(self._a))]
@@ -778,7 +822,7 @@ class Search:
         return best_val, best_witness
 
     def _reconstruct_witness(self, witness: _Witness) -> NDArray[np.uint32]:
-        """Reconstruct the ``severed`` bitmask row for one DP minimum witness."""
+        """Return the severed inputs of the partition that attains the minimum."""
         full = self.full
         severed = np.empty(self.n_units, dtype=np.uint32)
 
@@ -848,14 +892,11 @@ class Search:
     # -- Dinkelbach phase --
 
     def _initial_ratio(self) -> tuple[float, float]:
-        """Compute a tight upper bound on the minimum ratio from cheap partitions.
+        """Evaluate the simplest partitions, to start the search.
 
-        Evaluates all three directed orientations (two-way, ``A → B``, and
-        ``B → A``) of every bipartition plus the all-singletons partition,
-        reusing one ``(2**(n - 1), n)`` buffer. Including one-way bipartitions
-        covers every single-unit cut and every directed strong-bridge cut on
-        iteration zero, reducing Dinkelbach iterations on asymmetric and dense
-        systems without raising peak memory.
+        These are every division into two parts, severed in either direction or both,
+        and the partition into single units. Returns the least normalized φ among them,
+        which is an upper bound on the minimum, and the largest.
         """
         n = self.n_units
         full = self.full
@@ -888,7 +929,14 @@ class Search:
         return lo, hi
 
     def minimum_ratio(self) -> tuple[float, float] | None:
-        """Return ``(min_signed_normalized_phi, upper_witness_ratio)`` via Dinkelbach."""
+        """Return the least signed normalized φ over all directed set partitions.
+
+        Returns
+        -------
+        tuple[float, float] or None
+            The minimum, and the largest value among the partitions that start the
+            search. ``None`` if the iteration does not settle within 64 steps.
+        """
         ratio, upper_ratio = self._initial_ratio()
         for _ in range(64):
             val, witness = self._dp_min(ratio)
@@ -910,7 +958,7 @@ class Search:
     def _collect_with_gap(
         self, ratio: float, slack: float = 0.0, *, mandatory: bool = False
     ) -> tuple[_PackedCandidates, float]:
-        """Collect all qualifying partitions and estimate the gap to the next tier."""
+        """Collect the partitions below a threshold and estimate the gap to the next."""
         n = self.n_units
         assert n <= 255
         full = self.full
@@ -1042,13 +1090,12 @@ class Search:
     def collect(self, ratio: float, slack: float = 0.0) -> _PackedCandidates:
         """Return every directed partition with ``min_d(φ_d - ratio * K) <= slack``.
 
-        Results are ordered identically to
-        :func:`pyphi.partition.directed_set_partitions`.
+        They are in the order of :func:`pyphi.partition.directed_set_partitions`.
 
         Raises
         ------
         TooManyPartitions
-            If more distinct partitions qualify than the collection ceiling.
+            If more partitions qualify than the search may gather.
         """
         return self._collect_with_gap(ratio, slack, mandatory=True)[0]
 
@@ -1064,7 +1111,7 @@ def _assemble_rows(
     include_total: bool,
     complete: bool,
 ) -> tuple[_Rows, NDArray[np.float64]]:
-    """Score collected candidates exactly and wrap them in :class:`_Rows`."""
+    """Evaluate the collected partitions from the factor tables."""
     from ._system_mip import _Rows
 
     if isinstance(candidates, _PackedCandidates):
@@ -1116,7 +1163,11 @@ def _shortcircuit_near_zero(
     include_total: bool,
     bar: Any,
 ) -> _Rows | None:
-    """Return eligible rows if signed φ is nonpositive before the last cut."""
+    """Return the partitions up to the first over which φ is zero or negative.
+
+    Returns ``None`` if there is none, or if it is the last partition of all, since
+    the search is then complete.
+    """
     from ._system_mip import _Rows
 
     reach = 4.0 * tolerance * search.total_weight
@@ -1145,12 +1196,12 @@ def _shortcircuit_near_zero(
 
 
 def runner_up_ceiling(above: float, tolerance: float) -> float:
-    """Cover every score tied with the least eligible nonnegative score.
+    """Return a threshold that admits every score tied with the runner-up.
 
-    Its value is at most ``above``. A larger tied value y satisfies
-    y − above ≤ tolerance · max(1, y). For tolerance below one
-    (at most 0.1), doubling the tolerance covers the relative term.
-    Keep the separate rounding allowance for the two evaluation routes.
+    ``above`` is at least the runner-up's score. A larger score y that ties with
+    the runner-up satisfies y − above ≤ tolerance · max(1, y), which is at most
+    2 · tolerance · (1 + above) for a tolerance up to 1/2. A separate allowance
+    covers rounding between the two ways of evaluating a partition.
     """
     if tolerance >= 1.0:
         return math.inf
@@ -1158,12 +1209,13 @@ def runner_up_ceiling(above: float, tolerance: float) -> float:
 
 
 def _receiver_cut_rows(evaluator: _Evaluator, n: int, include_total: bool) -> _Rows:
-    """Tabulate complete receiver cuts and cuts sparing just one external link.
+    """Tabulate the cuts of whole units and the cuts that spare one connection.
 
-    A receiver either loses all external inputs or keeps all of them.
-    The intact receivers form one block, and every other block is a
-    singleton. A cut sparing just one external link has only singletons.
-    Generate both families together in directed partition order.
+    In a cut of whole units, each unit loses all its external inputs or none. The
+    units that keep their inputs form one part, and every other unit is a part by
+    itself. A cut that spares one connection has only single units as parts. Both
+    families are generated together, in the order of
+    :func:`pyphi.partition.directed_set_partitions`.
     """
     from ._system_mip import _Rows
 
@@ -1218,7 +1270,7 @@ def _receiver_cut_rows(evaluator: _Evaluator, n: int, include_total: bool) -> _R
 def _try_receiver_cuts(
     search: Search, include_total: bool, shortcircuit: bool
 ) -> _Rows | None:
-    """Use the small explicit table only after ruling out all omitted cuts."""
+    """Evaluate only the cuts of whole units, if every other partition is ruled out."""
     n = search.n_units
     # Preserve a deliberately reduced collection budget.
     if not 3 <= n <= _MAX_RECEIVER_UNITS or search._hard_limit < MAX_COLLECTED_HARD:
@@ -1248,7 +1300,12 @@ def _feasible_runner_up_bound(
     tolerance: float,
     floor: float | None = None,
 ) -> tuple[float, float] | None:
-    """Return ``(u, target)`` from single-spared-edge cuts when singletons tie."""
+    """Bound the runner-up from above by cuts that spare one connection.
+
+    Applies when the partition into single units and the cuts of all the external
+    inputs of one unit tie. Returns the least score above the tie, and a threshold
+    that admits every partition tied with the runner-up; or ``None``.
+    """
     if n_units < 3 or tolerance >= 1.0:
         return None
     full = np.uint32((1 << n_units) - 1)
@@ -1292,16 +1349,12 @@ def _try_feasible_runner_up(
     include_total: bool,
     bar: Any,
 ) -> _Rows | None:
-    """Bracket the runner-up in one collection when singleton cuts heavily tie.
+    """Collect up to the runner-up in one step, if its score can be bounded first.
 
-    When all singleton cuts severing non-self inputs (jointly and per receiver)
-    score inside the minimum window, each partition sparing one external link
-    ``i -> j`` (singleton ``i`` CAUSE, ``j`` EFFECT, remaining singletons BOTH)
-    is a feasible directed partition. Any rescored value ``u > clear`` is a
-    certified upper bound on the true runner-up, so collecting once to
-    ``max(threshold, runner_up_ceiling(u, tolerance))`` covers every winner,
-    tie, runner-up, and runner-up tie without running an exploratory probe
-    sequence.
+    When :func:`_feasible_runner_up_bound` gives a score ``u`` above the tie, some
+    valid partition has that score, so the runner-up's score is at most ``u``.
+    Collecting once up to ``runner_up_ceiling(u, tolerance)`` then covers the
+    minimum partition, its ties, the runner-up and the runner-up's ties.
     """
     evaluator = search.evaluator
     n_units = search.n_units
@@ -1330,7 +1383,7 @@ def _collect_with_runner_up(
     include_total: bool,
     bar: Any,
 ) -> _Rows | None:
-    """Collect the minimum, all ties, the runner-up, and all near-runner-up rows."""
+    """Collect the minimum partition, its ties, and the runner-up with its ties."""
     clear, threshold = _minimum_window(floor, tolerance)
     hinted = _try_feasible_runner_up(search, floor, clear, include_total, bar)
     if hinted is not None:
@@ -1395,24 +1448,29 @@ def _collect_with_runner_up(
 
 
 def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
-    """Find the selectable directed set partitions via exact O(4ⁿ) Dinkelbach-DP.
+    """Find the directed set partitions that could be selected for a system.
 
     Parameters
     ----------
     evaluator : _Evaluator
-        Factor-table evaluator for the system.
+        Evaluates partitions of the system for its specified states.
     n_units : int
-        Number of units in the system.
+        The number of units in the system.
 
     Returns
     -------
     _Rows or None
-        The candidate rows (winner, ties, runner-up, and nearest neighbors) in
-        PyPhi's exact enumeration order, or ``None`` if the DP search declines
-        (zero or subnormal products, or more backtracked candidates than
-        :data:`MAX_COLLECTED_HARD` after adaptive growth from
-        :data:`MAX_COLLECTED`), in which case the caller falls back to
-        streaming.
+        The minimum partition, its ties, the runner-up and the partitions nearest
+        to them, in the order of :func:`pyphi.partition.directed_set_partitions`.
+        ``None`` if the search declines, and the caller then evaluates the
+        partitions in blocks. That happens when
+
+        - a factor is zero, or a product of factors may be subnormal;
+        - with ``shortcircuit_sia``, φ is zero or negative over the total cut (if
+          included) or over the first set partition, which the evaluation in
+          blocks finds at once;
+        - the iteration, or the search for the runner-up, does not settle;
+        - more than :data:`MAX_COLLECTED_HARD` partitions lie below a threshold.
     """
     for selectivity, probability, factors in evaluator._directions:
         if not (
@@ -1458,7 +1516,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
 
 
 def _search_dp(search: Search, include_total: bool, shortcircuit: bool) -> _Rows | None:
-    """Use subset dynamic programming and collect all eligible partitions."""
+    """Find the partitions that could be selected by dynamic programming over subsets."""
     evaluator = search.evaluator
     n_units = search.n_units
     tolerance = search.tolerance

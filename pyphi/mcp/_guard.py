@@ -1,5 +1,5 @@
 # pyright: strict
-"""Cost guardrails and JSON scope parsing for the MCP server."""
+"""Limits on the work of an analysis in the server, and the scope in its JSON form."""
 
 from __future__ import annotations
 
@@ -47,16 +47,16 @@ GUARD_COUNT_BUDGET = 3_000_000
 
 
 def scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
-    """Build a resolved CESScope from the tools' JSON scope shape.
+    """Return the :class:`~pyphi.scope.CESScope` for a tool's ``scope`` argument.
 
-    The keys are the fields of :class:`~pyphi.scope.CESScope`, and each
-    axis's keys are the fields of :class:`~pyphi.scope.AxisScope`;
-    ``estimate_cost`` documents the shape. Units may be labels or indices.
+    The keys are the fields of ``CESScope``, and the keys of each limit are the fields of
+    :class:`~pyphi.scope.AxisScope`. Units can be labels or indices. The result has
+    indices, and is ``None`` if there are no limits.
 
     Raises
     ------
     ValueError
-        If a key, at either level, is not one of those fields.
+        If a key is not one of those fields.
     """
     if scope is None:
         return None
@@ -78,7 +78,11 @@ RELATION_LIMIT = 250_000
 def runtime_budget(
     estimate: Any, *, partition_limit: int, solver_limit: int
 ) -> _work.Budget:
-    """Reserve tied-state searches, Composition work and concrete relation space."""
+    """Return the limits on work that only becomes necessary while an analysis runs.
+
+    They apply to the comparison of tied specified states, to the choice among tied
+    causes and effects, and to the number of relations that are listed one by one.
+    """
     from pyphi.cache.cache_utils import memory_limit_bytes
     from pyphi.models import _composition
 
@@ -113,18 +117,18 @@ def refuse_if_large(
     ces_upper_bound_unit_limit: int = CES_UPPER_BOUND_UNIT_LIMIT,
     specified_state_limit: int = SPECIFIED_STATE_LIMIT,
 ) -> None:
-    """Raise when an analysis's estimated workload exceeds a soft limit.
+    """Raise an error if an analysis is estimated to need more work than a limit allows.
 
-    Every axis the analysis actually walks is checked against its own limit.
-    Under IIT 4.0 a cause-effect structure computes a system irreducibility
-    analysis before unfolding distinctions, so it is charged on both the
-    system-partition axis and the mechanism-partition axis; over a sparse
-    substrate the first can dominate the second by orders of magnitude. An
-    axis the estimate left uncounted is not checked.
+    There is a separate limit for the partitions of the system, for the partitions of the
+    mechanisms, and for the search for the system's specified state. An analysis is
+    checked against the limit of every step that it includes. Under IIT 4.0, that is all
+    of them for a cause-effect structure, since it needs the minimum partition and the
+    specified state of the system. In a sparse substrate, these can take far more work
+    than the distinctions.
 
-    The specified-state axis is independent of the counting walk. It
-    remains available when that walk reaches its budget, including for
-    a distinctions-only analysis that filters for congruence.
+    Steps that were not counted are not checked. The work for the specified state is
+    known even if counting stopped early. If counting stopped early and no limit is
+    exceeded, the analysis is refused too.
     """
     # (name, count, limit, exact) — ``exact`` marks an axis whose count does
     # not depend on the counting walk, so capping never makes it a lower bound.

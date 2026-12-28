@@ -1,9 +1,20 @@
-"""Integer certificates for crowded binary mechanism searches.
+"""Exact tests for binary pairs in which very many partitions tie.
 
-The numerator table has one common divisor per target. Each divisor
-cancels from the ratio between the intact and partitioned probabilities.
-This permits exact support tests and removal of a common geometric rate
-before searching for close normalized scores.
+The searches for a mechanism's minimum partition give up when thousands of
+partitions tie or nearly tie. This module recognizes two such cases with integer
+arithmetic. *Targets* are the units at the later end of the connections between
+mechanism and purview (the purview for effects, the mechanism for causes), and
+*sources* those at the earlier end. The probabilities of a target are written as
+integers over a common divisor, which cancels from the ratio between the intact
+and the partitioned probability.
+
+- φ is exactly zero over every partition that leaves each target's probability
+  unchanged. :func:`certify_zero_tie_family` finds these partitions from the
+  sources that each target depends on, without listing them.
+- If every severed connection reduces the probability by nearly the same
+  factor, all normalized values are nearly equal. :func:`centered_costs` removes
+  the part they have in common, so that the remaining differences can be
+  compared.
 """
 
 from __future__ import annotations
@@ -31,25 +42,45 @@ _ZERO_TIE_STRATEGIES = frozenset(
 
 @dataclass(frozen=True)
 class ZeroTieCertificate:
-    """All partitions, or those preserving the given dependency components."""
+    """A family of partitions proved to have φ = 0.
+
+    Attributes
+    ----------
+    components : tuple or None
+        Groups of mechanism and purview units. The family consists of the
+        partitions that keep each group in one part, or of all partitions if
+        this is ``None``.
+    single_prefix_stop : bool
+        Whether the general search stops at the first of them, which is then the
+        only one selected.
+    """
 
     components: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...] | None
     single_prefix_stop: bool
 
 
 def factor_counts(values: _kernels.MechanismFactors) -> NDArray[np.object_]:
-    """Integer ratios for a standalone table without an underlying system."""
+    """Return the probabilities of each target as integers over a common divisor.
+
+    They are taken from the tabulated values, for a table without a system from
+    which the exact probabilities could be computed.
+    """
     return np.stack([_dyadic.integers(row)[0] for row in values.factors])
 
 
 def centered_costs(counts: NDArray[np.object_]) -> NDArray[np.float64] | None:
-    """Remove one common log loss per severed link before division by k.
+    """Return each target's cost without the part common to all severed connections.
 
-    If every nontrivial mask strictly reduces its target likelihood,
-    clamping cannot affect the ordering. Subtracting k times a constant
-    from every raw log loss shifts all normalized scores equally. Form
-    the residual from integer differences before taking any logarithms.
-    An all-zero array proves that all cuts have identical normalized φ.
+    If keeping fewer than all sources always lowers a target's probability, φ is
+    positive over every partition and the positive-part operator has no effect.
+    Subtracting k times a constant from the logarithmic loss over each partition
+    that severs k connections then shifts all normalized values equally. The
+    remainder is computed from integer differences before any logarithm is taken.
+
+    If the remainder is zero everywhere, all partitions have the same normalized φ.
+    Otherwise it is rescaled, and one unit is added for each severed connection,
+    which leaves the order of the normalized values unchanged. Returns ``None`` if
+    some probability is not lowered or the remainder is too large.
     """
     width = counts.shape[1]
     if np.any(counts[:, :-1] >= counts[:, -1:]) or np.any(counts <= 0):
@@ -76,7 +107,7 @@ def centered_costs(counts: NDArray[np.object_]) -> NDArray[np.float64] | None:
 
 
 def _in_domain(values: _kernels.MechanismFactors, direction: Direction) -> bool:
-    """Whether ``values`` lies in the normal binary64 domain of the certifier."""
+    """Whether the pair is binary with 2 to 16 units a side and no tiny probability."""
     t, s = values.n_targets, values.n_sources
     f = values.factors
     return (
@@ -117,10 +148,11 @@ def _exact_intact_product(intact: NDArray[np.float64], probability: float) -> bo
 def _minimal_supports(
     f: NDArray[np.float64] | NDArray[np.object_],
 ) -> tuple[int, ...] | None:
-    """Return each target's minimal sufficient source support mask, or ``None``.
+    """Return the least set of sources that preserves each target's probability.
 
     Target ``i`` has support ``M_i`` iff ``f[i, mask] == f[i, full]`` holds
-    bit-for-bit for precisely those masks with ``(mask & M_i) == M_i``.
+    bit-for-bit for precisely those masks with ``(mask & M_i) == M_i``. Returns
+    ``None`` if some target has no such set.
     """
     t, width = f.shape
     idx = np.arange(width, dtype=np.intp)
@@ -144,7 +176,11 @@ def _dependency_components(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> tuple[tuple[tuple[tuple[int, ...], tuple[int, ...]], ...], bool, bool]:
-    """Build connected dependency components and report ``(has_free_m, has_free_p)``."""
+    """Group the units connected by a dependence.
+
+    Also returns whether some mechanism unit and some purview unit belong to no
+    group.
+    """
     t = len(supports)
     s = len(purview) if direction == Direction.CAUSE else len(mechanism)
     parent = list(range(t + s))
@@ -244,12 +280,33 @@ def certify_zero_tie_family(
     shortcircuit: bool,
     counts: NDArray[np.object_] | None = None,
 ) -> ZeroTieCertificate | None:
-    """Certify an exact-zero symbolic tie family or unique prefix-zero stop.
+    """Prove that a known family of partitions has φ = 0, without listing it.
 
-    Each target attains its maximum at the intact mask. A cut can
-    therefore preserve the product only by preserving every factor.
-    Verify the exact means as well as the binary64 values stored in
-    each lazy peer's partitioned repertoire.
+    The probability of each target is checked to be largest when it keeps all its
+    sources. A partition can therefore preserve the product of these probabilities
+    only by preserving every factor, that is, by keeping each target with the
+    sources it depends on. These partitions form the family.
+
+    Parameters
+    ----------
+    values : MechanismFactors
+        The factors, selectivity and probability of the pair.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism, purview : tuple[int, ...]
+        The units of the pair.
+    strategy : Sequence[str]
+        The configured rules for ties between partitions.
+    shortcircuit : bool
+        Whether the general search stops at the first partition with φ = 0.
+    counts : numpy.ndarray, optional
+        The probabilities as exact integers. When given, the family is checked
+        against them as well as against the rounded values.
+
+    Returns
+    -------
+    ZeroTieCertificate or None
+        ``None`` if no such family is proved.
     """
     exact_product = _exact_intact_product(
         values.factors[:, -1], float(values.probability)

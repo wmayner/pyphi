@@ -1,11 +1,8 @@
-"""Cost-sampling chunksize calculation for the Scheduler Protocol.
+"""Choice of the chunk size by timing a few items.
 
-Samples up to four items spread across the iterable (positions 0, N/4, N/2,
-3N/4 for known-length sequences; first four for unknown-length generators),
-times them inline, and computes a target chunksize that aims for roughly
-``target_seconds`` of wall time per chunk. The sampled results are returned
-with their positions so callers can reuse them instead of computing the
-sampled items a second time.
+Up to four items from different parts of the input are evaluated. The chunk size
+is set so that a chunk takes about ``target_seconds``. The results of these
+items are returned, so that they do not have to be computed again.
 """
 
 from __future__ import annotations
@@ -32,14 +29,33 @@ def compute_chunksize(
     sequential_threshold: int = 1,
     explicit_chunksize: int | None = None,
 ) -> tuple[int, Iterator[Any], list[tuple[int, Any]]]:
-    """Return ``(chunksize, items_iterator, sampled)`` for a workload.
+    """Choose how many items a worker should receive at a time.
 
-    The returned iterator yields all original items including the ones used
-    for sampling. ``sampled`` holds one ``(position, result)`` pair per
-    sampled item (positions index into the returned iterator's order), so
-    callers can reuse the results already computed during sampling. If
-    ``explicit_chunksize`` is provided, sampling is skipped entirely and
-    ``sampled`` is empty.
+    Parameters
+    ----------
+    items : iterable
+        The items.
+    target_seconds : float, optional
+        How long a chunk should take.
+    fn : callable, optional
+        The function that will be applied to the items. Without it, no items are
+        timed.
+    sample_size : int, optional
+        How many items to time.
+    sequential_threshold : int, optional
+        The number of items below which none are timed, because no workers will
+        be used.
+    explicit_chunksize : int, optional
+        A chunk size to return as it is, without timing.
+
+    Returns
+    -------
+    chunksize : int
+        The chunk size. It is 1 if no items were timed.
+    items : iterator
+        All the items, including those that were timed.
+    sampled : list of tuple
+        The position and the result of each item that was timed.
     """
     if explicit_chunksize is not None:
         return explicit_chunksize, iter(items), []
@@ -107,10 +123,21 @@ def _chunksize_from_timing(elapsed: float, n: int, target_seconds: float) -> int
 
 @dataclass
 class WorkloadPlan:
-    """A cost-sampled workload, ready for chunked dispatch.
+    """How to run a computation, after a few of its items have been timed.
 
-    ``items`` and ``more_items`` are the columns still to be computed;
-    ``reducer`` folds any reused sampled results into the reduction.
+    Attributes
+    ----------
+    chunksize : int
+        How many items a worker receives at a time.
+    sequential_threshold : int
+        The number of items below which no workers are used.
+    items : list
+        The items that are left to evaluate.
+    more_items : tuple of list
+        Those of the other iterables.
+    reducer : callable
+        A function that combines the results of these items with those already
+        computed.
     """
 
     chunksize: int
@@ -131,22 +158,39 @@ def plan_workload(
     shortcircuit_active: bool,
     reducer: Callable[[Iterable[Any]], Any],
 ) -> WorkloadPlan:
-    """Cost-sample a known-length workload and fold the results into a plan.
+    """Time a few items and decide how to divide the rest among workers.
 
-    Multi-iterable workloads are zipped into argument tuples so the sampler
-    sees the same call shape as the real map. When collection order is
-    unconstrained (``ordered`` is false and no short-circuit predicate is
-    active), the sampled items are removed from the returned columns and
-    their already-computed results are appended by the returned reducer, so
-    no item is computed twice. When order is constrained, the sampled
-    results are discarded and the full workload is dispatched, preserving
-    the sequential-evaluation prefix semantics.
+    Parameters
+    ----------
+    fn : callable
+        The function.
+    items : list
+        The items.
+    more_items : tuple of iterable
+        The items for its other arguments.
+    map_kwargs : dict
+        Keyword arguments for ``fn``.
+    chunking : ChunkingPolicy
+        The chunk size, if it is fixed, and the smallest number of items for
+        which workers are used.
+    ordered : bool
+        Whether the results must have the order of the items.
+    shortcircuit_active : bool
+        Whether the computation can stop early.
+    reducer : callable
+        A function that combines the results.
 
-    A sampled chunksize estimates the number of items per
-    ``chunking.target_seconds`` of work, so a workload that fits within one
-    such chunk is not worth dispatching; it is folded into the returned
-    ``sequential_threshold``. An explicitly configured chunksize governs
-    granularity only and leaves the threshold unchanged.
+    Returns
+    -------
+    WorkloadPlan
+        The plan. The items that were timed are left out of it, and its
+        ``reducer`` adds their results at the end. If the order matters
+        (``ordered`` or ``shortcircuit_active``), they are evaluated again.
+
+    Notes
+    -----
+    If the chunk size was chosen here, the threshold is raised so that no
+    workers are used when all the items fit into one chunk.
     """
     threshold = chunking.sequential_threshold
     if more_items:

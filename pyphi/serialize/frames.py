@@ -1,11 +1,8 @@
-"""Exact serialization of pandas DataFrames as embedded parquet.
+"""Convert pandas DataFrames to the form in which files store them, and back.
 
-The frame is written with its named index levels reset to columns, so any
-index shape that occurs on PyPhi result tables round-trips exactly —
-including levels whose entries are tuples. Object columns holding tuples
-are recorded by name at encode time; parquet represents them as lists, and
-the recorded names make the restoration exact rather than heuristic. NaN,
-None cells, and column dtypes survive bit-exactly via pyarrow.
+A table is stored as parquet, which needs the ``pyarrow`` package. Parquet has
+no row index and turns tuples into lists, so the names of the index levels and
+of the columns with tuples are stored with it.
 """
 
 from __future__ import annotations
@@ -24,6 +21,27 @@ if TYPE_CHECKING:
 
 
 def dataframe_to_schema(df: pd.DataFrame) -> schema.DataFrameSchema:
+    """Convert a DataFrame to its stored form.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        The table. Its index must be the default one or have names for all its
+        levels.
+
+    Returns
+    -------
+    DataFrameSchema
+        The table as parquet, with the names of its index levels and tuple
+        columns.
+
+    Raises
+    ------
+    ValueError
+        If part of the index has no name.
+    MissingOptionalDependenciesError
+        If ``pyarrow`` is not installed.
+    """
     import pandas as pd
 
     names = list(df.index.names)
@@ -79,6 +97,23 @@ def _as_tuple(value):
 
 
 def schema_to_dataframe(struct: schema.DataFrameSchema) -> pd.DataFrame:
+    """Convert the stored form of a table back to a DataFrame.
+
+    Parameters
+    ----------
+    struct : DataFrameSchema
+        The stored table.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table, with its original index and column types.
+
+    Raises
+    ------
+    MissingOptionalDependenciesError
+        If ``pyarrow`` is not installed.
+    """
     import pandas as pd
 
     require_pyarrow()

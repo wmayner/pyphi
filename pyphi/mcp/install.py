@@ -1,15 +1,14 @@
 # pyright: strict
-"""Registration of the PyPhi MCP server with a client, and of the PyPhi facts
-an assistant needs before it acts.
+"""Setting up the PyPhi server in a project, for the ``pyphi-mcp install`` command.
 
-``pyphi-mcp install`` writes two things: the server's entry in the client's
-Model Context Protocol configuration, and a short block of PyPhi facts in the
-project's agent instruction file. A client may or may not show a server's
-``instructions`` to the assistant, and an assistant driving PyPhi from a shell
-never reads them, while a project's instruction file is in context before the
-first tool call.
+The command registers the server with a client, which is the application that the
+assistant runs in, such as Claude Code. In a project, it also adds a block of text to
+``AGENTS.md``, the file with instructions for assistants. The block has the facts about
+PyPhi that an assistant most often gets wrong. The server sends these facts too, but some
+clients do not show them to the assistant, and an assistant that uses PyPhi in a shell
+never receives them. ``pyphi-mcp uninstall`` reverses these changes.
 
-Nothing here imports the optional ``mcp`` dependency.
+This module does not need the ``mcp`` extra.
 """
 
 from __future__ import annotations
@@ -80,32 +79,36 @@ reproducible belongs in a script — where these same facts still apply."""
 
 
 def block() -> str:
-    """The instruction block, delimiters included."""
+    """Return the block of text about PyPhi, with the markers around it."""
     return f"{BLOCK_BEGIN}\n{BLOCK_BODY}\n{BLOCK_END}"
 
 
 def registration(spec: str | None = None) -> dict[str, Any]:
-    """The client configuration entry that launches the server.
+    """Return the entry that tells a client how to start the server.
 
     Parameters
     ----------
     spec : str, optional
-        A package specification for ``uvx`` to resolve at each launch, such as
-        ``"pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git@main"``. If
-        None, the entry runs this interpreter, whose environment already
-        provides the server.
+        A package specification, such as
+        ``"pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git@main"``. The client then
+        starts the server with ``uvx``, which installs that package. By default, it
+        starts the server with the Python interpreter that is running now.
+
+    Returns
+    -------
+    dict
+        The command and its arguments, as ``"command"`` and ``"args"``.
 
     Raises
     ------
     RuntimeError
-        If ``spec`` is None and this interpreter belongs to a temporary
-        environment, which a client would not find again.
+        If ``spec`` is not given and the interpreter belongs to a temporary environment,
+        as created by ``uvx`` or ``uv run --with``. The client would not find it later.
 
     Notes
     -----
-    Resolving a specification names a version rather than an environment, so
-    the server a client starts need not be the one that wrote the entry. The
-    interpreter form has no such gap, and starts without a network.
+    With ``spec``, the client can start a different version of PyPhi than the one that is
+    installed here, and may need a network connection to do so.
     """
     if spec is not None:
         return {"command": "uvx", "args": ["--from", spec, "pyphi-mcp"]}
@@ -125,21 +128,26 @@ def registration(spec: str | None = None) -> dict[str, Any]:
 
 
 def config_path(directory: Path, scope: str, client: str) -> Path:
-    """Where ``client`` keeps its Model Context Protocol server configuration.
+    """Return the path of the file in which a client keeps its list of servers.
 
     Parameters
     ----------
     directory : Path
-        The project directory, used by the project-scoped Claude Code case.
+        The project. It is only used for Claude Code with ``scope="project"``.
     scope : {"project", "user"}
-        Whether the registration applies to this directory or to every session.
+        Whether the server is for this project or for all projects of the user.
     client : {"claude-code", "claude-desktop"}
-        Claude Desktop is a single user-level application and ignores ``scope``.
+        The application. Claude Desktop has one file per user, whatever the ``scope``.
+
+    Returns
+    -------
+    Path
+        The file. It may not exist yet.
 
     Raises
     ------
     ValueError
-        If ``scope`` or ``client`` is not one of the values above.
+        If ``scope`` or ``client`` is not one of these values.
     """
     if scope not in ("project", "user"):
         raise ValueError(f"scope must be 'project' or 'user', not {scope!r}")
@@ -162,12 +170,11 @@ def config_path(directory: Path, scope: str, client: str) -> Path:
 
 
 def _write_text(path: Path, text: str) -> None:
-    """Replace the contents of ``path`` with ``text`` in one step.
+    """Replace the contents of a file in one step.
 
-    The text goes to a temporary file beside ``path``, which then takes its
-    place, so an interrupted run leaves the earlier contents whole and never
-    a truncated file. A symbolic link is followed, so the file it points to is
-    the one replaced, and an existing file keeps its permissions.
+    If the process is interrupted, the file still has its earlier contents. If ``path``
+    is a symbolic link, the file that it points to is replaced. The permissions of an
+    existing file are kept.
     """
     target = Path(os.path.realpath(path))
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -193,19 +200,18 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def _read_config(path: Path) -> tuple[dict[str, Any], str]:
-    """Read a client's JSON configuration.
+    """Read the JSON configuration of a client.
 
     Returns
     -------
     tuple
-        The configuration, and the text it was read from. A missing or empty
-        file is an empty configuration.
+        The configuration and the text of the file. A missing or empty file gives an
+        empty configuration.
 
     Raises
     ------
     ValueError
-        If the file is not valid JSON, or holds something other than an
-        object. The message names the file.
+        If the file is not valid JSON or does not contain an object.
     """
     if not path.exists():
         return {}, ""
@@ -229,7 +235,7 @@ def _read_config(path: Path) -> tuple[dict[str, Any], str]:
 
 
 def _json_kind(value: Any) -> str:
-    """What JSON calls the type of ``value``."""
+    """Return the name that JSON has for the type of a value."""
     if isinstance(value, dict):
         return "object"
     if isinstance(value, list):
@@ -244,12 +250,12 @@ def _json_kind(value: Any) -> str:
 
 
 def _servers(config: dict[str, Any], path: Path) -> dict[str, Any]:
-    """The ``mcpServers`` object of a configuration, empty if it has none.
+    """Return the ``mcpServers`` object of a configuration, or an empty one.
 
     Raises
     ------
     ValueError
-        If ``mcpServers`` is present and not an object.
+        If ``mcpServers`` is not an object.
     """
     servers = config.get("mcpServers", {})
     if not isinstance(servers, dict):
@@ -262,10 +268,7 @@ def _servers(config: dict[str, Any], path: Path) -> dict[str, Any]:
 
 
 def _dump(config: dict[str, Any], original: str) -> str:
-    """Serialize a configuration in the indentation of the text it came from.
-
-    Non-ASCII characters are written as themselves.
-    """
+    """Return a configuration as JSON text, indented like the original text."""
     indent: int | str = 2
     for line in original.splitlines():
         body = line.lstrip(" \t")
@@ -277,20 +280,28 @@ def _dump(config: dict[str, Any], original: str) -> str:
 
 
 def write_registration(path: Path, entry: dict[str, Any], force: bool = False) -> bool:
-    """Add the ``pyphi`` server to the config at ``path``, keeping any others.
+    """Add the PyPhi server to a client's configuration file, and keep all other entries.
+
+    Parameters
+    ----------
+    path : Path
+        The configuration file. It is created if it does not exist.
+    entry : dict
+        The entry for the server, from :func:`registration`.
+    force : bool, optional
+        Whether to replace an existing entry for PyPhi that is different. Default False.
 
     Returns
     -------
     bool
-        Whether the file was written. ``False`` means the entry was already
-        present and identical.
+        Whether the file was changed. It is not if it already has the same entry.
 
     Raises
     ------
     FileExistsError
-        If a different ``pyphi`` entry exists and ``force`` is not set.
+        If the file has a different entry for PyPhi and ``force`` is False.
     ValueError
-        If the file cannot be read as a client configuration.
+        If the file is not a valid configuration.
     """
     config, text = _read_config(path)
     servers = _servers(config, path)
@@ -311,15 +322,24 @@ def write_registration(path: Path, entry: dict[str, Any], force: bool = False) -
 
 
 def remove_registration(path: Path) -> bool:
-    """Drop the ``pyphi`` server from the config at ``path``.
+    """Remove the PyPhi server from a client's configuration file.
 
-    Other servers, and every other key, are left as they were. Returns whether
-    anything was removed.
+    Everything else in the file is kept. If there is nothing else, the file is deleted.
+
+    Parameters
+    ----------
+    path : Path
+        The configuration file.
+
+    Returns
+    -------
+    bool
+        Whether there was an entry to remove.
 
     Raises
     ------
     ValueError
-        If the file cannot be read as a client configuration.
+        If the file is not a valid configuration.
     """
     if not path.exists():
         return False
@@ -348,22 +368,19 @@ def _read(path: Path) -> str:
 
 
 def _locate_block(text: str, path: Path) -> tuple[int, int] | None:
-    """Find the managed block in the text of ``path``.
+    """Find the block of text about PyPhi in the text of a file.
 
     Returns
     -------
     tuple of int or None
-        The offsets at which the block starts and ends, delimiters included,
-        or None if the text holds no block.
+        Where the block starts and ends, including its markers, or ``None`` if there is
+        no block.
 
     Raises
     ------
     ValueError
-        If the text holds the remains of a block: a delimiter without its
-        partner, more than one of either, or the two in the wrong order.
-        Where a block ends cannot then be known, and replacing or removing
-        the text between two guessed delimiters could delete text the user
-        wrote.
+        If a marker is missing or repeated, or if they are in the wrong order. It is then
+        unknown where the block ends, and replacing it could delete text of the user's.
     """
     begins, ends = text.count("pyphi:begin"), text.count("pyphi:end")
     if begins == 0 and ends == 0:
@@ -385,21 +402,25 @@ def _locate_block(text: str, path: Path) -> tuple[int, int] | None:
 
 
 def write_block(path: Path) -> bool:
-    """Write the instruction block to ``path``, replacing an earlier one.
+    """Add the block of text about PyPhi to a file, or update it.
 
-    Content outside the delimiters is preserved exactly, so a later install
-    refreshes the block without touching anything the user wrote around it.
+    The text outside the markers of the block stays exactly as it is.
+
+    Parameters
+    ----------
+    path : Path
+        The file, usually ``AGENTS.md``. It is created if it does not exist.
 
     Returns
     -------
     bool
-        Whether the file was written. ``False`` means it already held the
-        current block.
+        Whether the file was changed. It is not if it already has the current block.
 
     Raises
     ------
     ValueError
-        If the file holds a damaged block (see :func:`_locate_block`).
+        If a marker of the block is missing or repeated, so that it is unknown where the
+        block ends.
     """
     text = _read(path)
     span = _locate_block(text, path)
@@ -414,15 +435,25 @@ def write_block(path: Path) -> bool:
 
 
 def remove_block(path: Path) -> bool:
-    """Remove the instruction block from ``path``.
+    """Remove the block of text about PyPhi from a file.
 
-    Deletes the file if nothing but the block was in it. Returns whether
-    anything was removed.
+    If there is nothing else in the file, it is deleted.
+
+    Parameters
+    ----------
+    path : Path
+        The file, usually ``AGENTS.md``.
+
+    Returns
+    -------
+    bool
+        Whether there was a block to remove.
 
     Raises
     ------
     ValueError
-        If the file holds a damaged block (see :func:`_locate_block`).
+        If a marker of the block is missing or repeated, so that it is unknown where the
+        block ends.
     """
     if not path.exists():
         return False
@@ -439,7 +470,19 @@ def remove_block(path: Path) -> bool:
 
 
 def needs_claude_import(path: Path) -> bool:
-    """Whether :func:`ensure_claude_import` would write to ``path``."""
+    """Return whether :func:`ensure_claude_import` would change a file.
+
+    Parameters
+    ----------
+    path : Path
+        The ``CLAUDE.md`` of the project.
+
+    Returns
+    -------
+    bool
+        False if the file already imports ``AGENTS.md``, or if it is a symbolic link,
+        which is another way to share the instructions.
+    """
     if path.is_symlink():
         # Already bridged, by the other documented mechanism.
         return False
@@ -451,19 +494,21 @@ _ADDED_IMPORT = f"{CLAUDE_IMPORT}\n{CLAUDE_IMPORT_MARKER}\n"
 
 
 def ensure_claude_import(path: Path) -> bool:
-    """Make sure Claude Code loads the instruction file.
+    """Make ``CLAUDE.md`` import ``AGENTS.md``, unless it already does.
 
-    Claude Code reads ``CLAUDE.md`` and not ``AGENTS.md``, so the block is
-    reached through the ``@AGENTS.md`` import. A symlink also works but needs
-    Administrator privileges or Developer Mode on Windows. Returns whether the
-    file was written.
+    Claude Code reads ``CLAUDE.md`` and not ``AGENTS.md``, so it needs the line
+    ``@AGENTS.md`` to see the block about PyPhi. A comment below the line records that
+    PyPhi added it.
 
-    Notes
-    -----
-    A file that already imports ``AGENTS.md`` is left as it is. Where the
-    import is added, :data:`CLAUDE_IMPORT_MARKER` goes on the line under it,
-    which is how :func:`remove_claude_import` knows the line is not the
-    user's own.
+    Parameters
+    ----------
+    path : Path
+        The ``CLAUDE.md`` of the project. It is created if it does not exist.
+
+    Returns
+    -------
+    bool
+        Whether the file was changed.
 
     References
     ----------
@@ -477,17 +522,20 @@ def ensure_claude_import(path: Path) -> bool:
 
 
 def remove_claude_import(path: Path) -> bool:
-    """Drop the ``@AGENTS.md`` import that :func:`ensure_claude_import` added.
+    """Remove the import of ``AGENTS.md`` that :func:`ensure_claude_import` added.
 
-    Only an import that carries :data:`CLAUDE_IMPORT_MARKER` is removed, with
-    the marker. An import without one was written by the user, or by a PyPhi
-    that did not mark its own, and is left in place. The file is deleted if
-    the installer created it and nothing else has been added since.
+    An import without PyPhi's comment below it is not removed, because the user may have
+    written it. If there is nothing else in the file, it is deleted.
+
+    Parameters
+    ----------
+    path : Path
+        The ``CLAUDE.md`` of the project.
 
     Returns
     -------
     bool
-        Whether anything was removed.
+        Whether there was an import to remove.
     """
     if not path.exists() or path.is_symlink():
         return False
@@ -516,8 +564,15 @@ def remove_claude_import(path: Path) -> bool:
 
 
 def has_unmarked_import(path: Path) -> bool:
-    """Whether ``path`` imports ``AGENTS.md`` on a line the installer does not
-    claim, which ``uninstall`` therefore leaves in place."""
+    """Return whether ``CLAUDE.md`` imports ``AGENTS.md`` without PyPhi's comment.
+
+    ``pyphi-mcp uninstall`` leaves such an import in place.
+
+    Parameters
+    ----------
+    path : Path
+        The ``CLAUDE.md`` of the project.
+    """
     if not path.exists() or path.is_symlink():
         return False
     lines = _read(path).splitlines()
@@ -531,11 +586,17 @@ def has_unmarked_import(path: Path) -> bool:
 
 
 def writes_project_files(scope: str, client: str) -> bool:
-    """Whether a registration comes with files in the project directory.
+    """Return whether :func:`install` changes ``AGENTS.md`` and ``CLAUDE.md``.
 
-    Only a project-scoped Claude Code registration does. A user-scoped one,
-    and Claude Desktop's, apply to every session and belong to no project, so
-    they write no instruction block.
+    It does so only for Claude Code with ``scope="project"``. Other registrations are for
+    all projects of the user.
+
+    Parameters
+    ----------
+    scope : {"project", "user"}
+        As for :func:`config_path`.
+    client : {"claude-code", "claude-desktop"}
+        As for :func:`config_path`.
     """
     return scope == "project" and client == "claude-code"
 
@@ -556,29 +617,46 @@ def install(
     spec: str | None = None,
     force: bool = False,
 ) -> list[str]:
-    """Register the server and write the instruction block.
+    """Register the server with a client, and add the block about PyPhi to a project.
+
+    ``AGENTS.md`` and ``CLAUDE.md`` are changed only for Claude Code with
+    ``scope="project"``. The skills and the plugin that ``pyphi-mcp install`` offers are
+    installed by :mod:`pyphi.mcp.agents`.
+
+    Parameters
+    ----------
+    directory : Path
+        The project.
+    scope : {"project", "user"}, optional
+        Whether the server is for this project (the default) or for all projects of the
+        user.
+    client : {"claude-code", "claude-desktop"}, optional
+        The application to register with. The default is ``"claude-code"``.
+    spec : str, optional
+        A package specification for starting the server with ``uvx``, as for
+        :func:`registration`. By default, the current Python interpreter is used.
+    force : bool, optional
+        Whether to replace an existing entry for PyPhi that is different. Default False.
 
     Returns
     -------
     list of str
-        One line per action taken, for reporting. A single line beginning
-        ``already up to date`` when nothing needed to change.
+        What was done, one line for each step. If nothing had to be changed, a single
+        line that says so.
 
     Raises
     ------
     FileExistsError
-        If the client already registers a different ``pyphi`` server and
-        ``force`` is not set.
+        If the client has a different entry for PyPhi and ``force`` is False.
+    RuntimeError
+        If ``spec`` is not given and the current environment is a temporary one.
     ValueError
-        If ``directory`` does not exist, the client's configuration cannot
-        be read, or the instruction file holds a damaged block.
+        If the project does not exist, the client's configuration is not valid, or a
+        marker of an existing block is missing or repeated.
 
     Notes
     -----
-    Everything that can be refused is checked before anything is written, so
-    a refusal leaves every file as it was. The instruction block and the
-    Claude Code import are written only for a project-scoped Claude Code
-    registration (see :func:`writes_project_files`).
+    All of these errors are raised before any file is changed.
     """
     directory = Path(directory)
     project = writes_project_files(scope, client)
@@ -627,19 +705,27 @@ def install(
 def uninstall(
     directory: Path, *, scope: str = "project", client: str = "claude-code"
 ) -> list[str]:
-    """Undo :func:`install`, leaving everything it did not write untouched.
+    """Remove what :func:`install` added, and nothing else.
+
+    Parameters
+    ----------
+    directory : Path
+        The project.
+    scope : {"project", "user"}, optional
+        The ``scope`` that was given to :func:`install`. Default ``"project"``.
+    client : {"claude-code", "claude-desktop"}, optional
+        The ``client`` that was given to :func:`install`. Default ``"claude-code"``.
 
     Returns
     -------
     list of str
-        One line per action taken, empty when there was nothing to remove.
+        What was done, one line for each step. Empty if there was nothing to remove.
 
     Raises
     ------
     ValueError
-        If ``directory`` does not exist, the client's configuration cannot
-        be read, or the instruction file holds a damaged block. Nothing is
-        changed in any of these cases.
+        If the project does not exist, the client's configuration is not valid, or a
+        marker of the block is missing or repeated. No file is changed then.
     """
     directory = Path(directory)
     project = writes_project_files(scope, client)
@@ -677,17 +763,26 @@ def uninstall(
 def unregistered_agents(
     names: list[str], paths: list[Path], client: str, spec: str | None = None
 ) -> list[str]:
-    """Say which agents hold the PyPhi skill without the server it drives.
+    """Return a note about agents that have the PyPhi skill but not the server.
 
-    The installer registers the server with Claude Code or Claude Desktop
-    only. Another agent that was given the skill is told to use tools its
-    client has not been told how to start.
+    :func:`install` registers the server only with Claude Code or Claude Desktop. The
+    skill of another agent then describes tools that it does not have, until the user
+    adds the server to that agent.
+
+    Parameters
+    ----------
+    names, paths : list
+        The agents, as for :func:`pyphi.mcp.agents.resolve`.
+    client : {"claude-code", "claude-desktop"}
+        The application with which the server is registered.
+    spec : str, optional
+        As for :func:`registration`.
 
     Returns
     -------
     list of str
-        One note naming those agents and the launch command to register
-        with them, or nothing where there is no such agent.
+        One line that names the agents and gives the command to register with them. Empty
+        if there are no such agents.
     """
     registered = "claude-code" if client == "claude-code" else None
     holding = [
@@ -755,7 +850,7 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The ``pyphi-mcp`` command line. With no subcommand, the server runs."""
+    """Return the parser for the arguments of the ``pyphi-mcp`` command."""
     parser = argparse.ArgumentParser(
         prog="pyphi-mcp",
         description=(
@@ -826,7 +921,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Carry out an ``install`` or ``uninstall`` and report what happened."""
+    """Carry out ``pyphi-mcp install`` or ``uninstall``, and print what was done.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The arguments, from :func:`build_parser`.
+
+    Returns
+    -------
+    int
+        The exit status: 0 for success, or 1 for an error, whose message is printed.
+    """
     try:
         if args.command == "install":
             if args.print_only:

@@ -1,5 +1,9 @@
 # substrate_generator/ising.py
-"""Utilities for implementing the Ising model."""
+"""Units that follow the Ising model: ON with a probability set by the local field.
+
+:func:`probability` is the unit function called ``"ising"`` in
+:func:`~pyphi.substrate_generator.build_substrate`.
+"""
 
 import math
 
@@ -25,16 +29,25 @@ def _temperature(
 def _probabilities(
     logits: NDArray[np.float64],
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Compute both letters symmetrically, preserving the smaller tail."""
+    """Return the probabilities of OFF and ON, computing the smaller one directly."""
     tail = expit(-np.abs(logits))
     return np.where(logits > 0, tail, 1 - tail), np.where(logits > 0, 1 - tail, tail)
 
 
 def energy(element, weights, state):
-    """Return the local field acting on the given spin.
+    """Return the local field on a unit, ``Σᵢ weights[i, element] · state[i]``.
 
-    This is the weighted sum of the spin's inputs, ``Σ_i w_iⱼ sᵢ`` for
-    element ``j``; larger values bias the spin toward the ON (+1) state.
+    The larger it is, the more probable it is that the unit is ON.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : Sequence[int]
+        Current state of every unit in the substrate, as −1 or +1.
     """
     return math.fsum(weights[:, element] * state)
 
@@ -48,39 +61,34 @@ def probability(
     constant_log_odds=False,
     **kwargs,
 ):
-    """Return the probability that the given spin is ON (+1) at the next step.
+    """Return the probability that an Ising unit is ON at the next step.
 
-    The binary ``state`` is first mapped to spins (0 → -1) and the local field
-    ``E`` is passed through a logistic function, giving the Glauber-style
-    activation probability ``σ((E - field) / temperature)``.
+    The probability is ``σ((Σᵢ wᵢ xᵢ − field) / temperature)``, where ``wᵢ`` is the
+    weight of input ``i``, ``xᵢ`` its state as −1 or +1, and ``σ`` the logistic
+    function. It equals :func:`~pyphi.substrate_generator.mechanisms.sigmoid` with
+    ``determinism = 1 / temperature`` and ``threshold = field``.
 
     Parameters
     ----------
     element : int
-        Index of the spin whose activation probability is computed.
+        Index of the unit.
     weights : numpy.ndarray
-        Connection weight matrix; ``weights[i, j]`` couples input ``i`` to
-        element ``j``.
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
     state : Sequence[int]
-        Binary state of the substrate (entries in ``{0, 1}``).
+        Current state of every unit in the substrate, 0 or 1.
     temperature : float, optional
-        Logistic temperature. Higher values flatten the response toward 0.5.
-        Must be nonzero.
+        How random the unit is: the higher the temperature, the closer the
+        probability is to 0.5. Must not be 0. Default 1.
     field : float, optional
-        External field subtracted from the energy before the logistic.
+        External field, subtracted from the weighted input. Default 0.
     constant_log_odds : bool, optional
-        When ``True``, the temperature is scaled by the total input weight to
-        ``element`` (``Σ_i weights[i, element]``), so that the log-odds ratio of
-        ON to OFF when every input is ON does not depend on the total weight.
+        If True, multiply the temperature by the unit's total input weight
+        ``Σᵢ wᵢ`` (unless this is 0). With no external field, the odds of ON
+        when all inputs are ON then do not depend on the total weight. Default
+        False.
     **kwargs : Any
-        Ignored. Accepted so that
-        :func:`~pyphi.substrate_generator.build_tpm` can pass one set of
-        keywords to every unit function.
-
-    Returns
-    -------
-    float
-        The activation probability in [0, 1].
+        Ignored.
 
     Raises
     ------

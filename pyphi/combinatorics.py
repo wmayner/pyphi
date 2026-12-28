@@ -1,5 +1,15 @@
 # combinatorics.py
-"""Combinatorial utilities."""
+"""Counts of subsets and partitions, and sums over subsets.
+
+The sums over subsets give the total φ of the relations among many distinctions without
+listing the relations (:mod:`pyphi.relations`). The numbers of partitions help to
+predict how long an analysis will take.
+
+The number of subsets grows as a power of two, and soon becomes too large for a float.
+The sums are therefore computed with exact integers and rounded only once, at the end
+(:class:`ScaledSum`). A sum that is itself too large for a float is given as a
+*mantissa* ``m`` and an *exponent* ``e``, which stand for ``m × 2**e``, or as ``inf``.
+"""
 
 from __future__ import annotations
 
@@ -22,22 +32,25 @@ from pyphi.cache.registry import register as _register_cache
 
 
 def pair_indices(n: int, m: int | None = None, k: int = 0) -> Generator[tuple[int, int]]:
-    """Yield index pairs ``(i, j)`` with ``0 <= i < min(n, m)`` and ``j >= i + k``.
+    """Yield the pairs of indices in the upper triangle of a matrix.
+
+    These are the pairs ``(i, j)`` with ``j >= i + k``. ``i`` is below the smaller of the
+    two dimensions and ``j`` is below the larger.
 
     Parameters
     ----------
     n : int
-        First dimension (or sole dimension when ``m`` is ``None``).
+        One dimension of the matrix.
     m : int, optional
-        Second dimension. Defaults to ``n``.
+        The other dimension. By default the matrix is square.
     k : int, optional
-        Diagonal offset (default ``0``, which includes ``(i, i)``; pass ``1``
-        for strictly upper-triangular pairs ``i < j``).
+        How far above the diagonal to start. The default, 0, includes the pairs
+        ``(i, i)``, and 1 leaves them out.
 
     Yields
     ------
-    tuple[int, int]
-        Index pairs ``(i, j)``.
+    tuple of int
+        A pair of indices.
     """
     if m is None:
         m = n
@@ -48,29 +61,27 @@ def pair_indices(n: int, m: int | None = None, k: int = 0) -> Generator[tuple[in
 
 
 def pairs(seq: Sequence, k: int = 0) -> Generator[tuple[Any, Any]]:
-    """Yield unordered pairs ``(seq[i], seq[j])`` with ``j >= i + k``.
-
-    Note that this is *not* the Cartesian product; pass ``k=1`` to omit
-    self-pairs ``(seq[i], seq[i])``.
+    """Yield the pairs of elements of a sequence, each pair in one order only.
 
     Parameters
     ----------
-    seq : Sequence
-        Sequence of elements to pair.
+    seq : sequence
+        The elements.
     k : int, optional
-        Minimum index separation ``j - i`` (default ``0``).
+        The smallest distance between the positions of the two elements. The default, 0,
+        includes the pairs of an element with itself, and 1 leaves them out.
 
     Yields
     ------
-    tuple[Any, Any]
-        Pairs of elements from ``seq``.
+    tuple
+        Two elements, in the order of the sequence.
     """
     for i, j in pair_indices(len(seq), k=k):
         yield seq[i], seq[j]
 
 
 def _encode_set_bitmasks(sets: Sequence[frozenset]) -> list[int]:
-    """Encode a sequence of sets as integer bitmasks over their element union."""
+    """Return each set as an integer with one bit for each element of their union."""
     elem_to_bit: dict[Any, int] = {}
     masks: list[int] = []
     for s in sets:
@@ -92,29 +103,29 @@ def combinations_with_nonempty_intersection(
     *,
     required_prefix: int | None = None,
 ) -> Generator[frozenset[int]]:
-    """Yield index-combinations whose set-intersection is nonempty.
-
-    Each yielded ``frozenset`` holds indices ``i`` into ``sets`` such that the
-    intersection of the corresponding sets is nonempty. Combinations are
-    enumerated by depth-first search over bitmask-encoded sets in increasing
-    index order, pruning a whole subtree as soon as the running intersection
-    becomes empty (sound because intersection is monotone non-increasing under
-    adding elements). Singletons are never yielded; the effective minimum size
-    is ``max(2, min_size)``.
+    """Yield the combinations of two or more sets that have an element in common.
 
     Parameters
     ----------
-    sets : Sequence[frozenset]
-        The sets to consider. They must be ``frozenset`` instances.
-    min_size : int
-        The minimum size of the combinations to yield (default 0).
-    max_size : int or None
-        The maximum size of the combinations to yield. If ``None`` (the
-        default), there is no upper bound.
-    required_prefix : int or None, optional
-        If given, yield only combinations containing at least one index in
-        ``range(required_prefix)`` without exploring combinations outside that
-        prefix.
+    sets : sequence of frozenset
+        The sets.
+    min_size : int, optional
+        The smallest number of sets in a combination. It is never less than 2.
+    max_size : int, optional
+        The largest number of sets in a combination. By default there is no limit.
+    required_prefix : int, optional
+        If given, yield only the combinations that include at least one of the first
+        ``required_prefix`` sets.
+
+    Yields
+    ------
+    frozenset of int
+        The indices in ``sets`` of the sets in one combination.
+
+    Notes
+    -----
+    A set can only make an intersection smaller, so once the sets of a combination have
+    nothing in common, the combinations that contain it are skipped.
     """
     n = len(sets)
     effective_min = max(2, min_size)
@@ -148,13 +159,25 @@ def combinations_with_nonempty_intersection(
 
 
 def num_subsets_larger_than_one_element(n: int) -> int:
-    """Return the number of subsets on N elements with size >1.
+    """Return the number of subsets of ``n`` elements that have more than one element.
 
-    ::
+    It is ``2**n − n − 1``: all subsets except the ``n`` single elements and the empty
+    set.
 
-        |X| = |P(n)| - |{S ∈ P(n) | |S| = 1}| - |{S ∈ P(n) | |S| = 0}|
-            = 2^n    - (n choose 1)             - |{ø}|
-            = 2^n    - n                        - 1
+    Parameters
+    ----------
+    n : int
+        The number of elements.
+
+    Returns
+    -------
+    int
+        The number of subsets.
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is negative.
     """
     if n < 0:
         raise ValueError(f"n must be nonnegative; got {n}")
@@ -162,16 +185,23 @@ def num_subsets_larger_than_one_element(n: int) -> int:
 
 
 def saturating_pow2(exponents: Any) -> np.ndarray:
-    """Return ``2.0 ** exponents`` in float64, saturating to ``inf``.
+    """Return powers of two as floats, with ``inf`` for those that are too large.
 
-    Powers are exact for integer exponents through 1023 (every power of two
-    in float64's range is exactly representable) and saturate to ``inf``
-    beyond — a valid, uninformative ceiling — without raising or warning.
-    Callers must mask values that may not multiply an infinite count (a zero
-    value contributes zero, not ``0 × inf = nan``). A count that saturates
-    here makes any product with it infinite even when the product itself is
-    representable; sums of such products are evaluated with
-    :class:`ScaledSum` instead.
+    Parameters
+    ----------
+    exponents : array_like
+        The exponents. The power is exact for an integer from −1074 to 1023.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``2.0 ** exponents``.
+
+    Notes
+    -----
+    Multiplying one of these powers by 0 gives ``nan`` if the power is ``inf``, and the
+    product with a small number is ``inf`` even if the true product is not too large. Use
+    :class:`ScaledSum` to add such products.
     """
     with np.errstate(over="ignore"):
         return 2.0 ** np.asarray(exponents, dtype=float)
@@ -182,12 +212,7 @@ _SCALED_SUM_GUARD_BITS = 256
 
 
 def _round_scaled(total: int, low: int) -> tuple[float, int]:
-    """Return ``total × 2**low`` as ``(mantissa, exponent)``, correctly rounded.
-
-    The integer is reduced to 64 bits with a sticky bit recording whether any
-    discarded bit was set, so that the conversion to float rounds the exact
-    value to nearest, ties to even.
-    """
+    """Return ``total × 2**low`` as a mantissa and an exponent, rounded once."""
     if total == 0:
         return 0.0, 0
     magnitude = abs(total)
@@ -200,7 +225,11 @@ def _round_scaled(total: int, low: int) -> tuple[float, int]:
 
 
 def _round_sparse(terms: Iterable[tuple[int, int]]) -> tuple[float, int]:
-    """Round a signed dyadic sum without allocating across exponent gaps."""
+    """Return a sum of integers times powers of two, rounded once.
+
+    Exponents that are far apart do not need a long integer, because the sum is computed
+    in separate blocks of 128 bits.
+    """
     width = 128
     half = 1 << (width - 1)
     blocks: dict[int, int] = defaultdict(int)
@@ -240,7 +269,7 @@ def _round_sparse(terms: Iterable[tuple[int, int]]) -> tuple[float, int]:
 
 
 def _scaled_shifts(shifts: Any, size: int) -> np.ndarray:
-    """Leave room for frexp exponents when adding shifts in machine integers."""
+    """Return exponents as an array of integers that can be added to without overflow."""
     if isinstance(shifts, int):
         if shifts == 0:
             return np.zeros(size, dtype=np.int64)
@@ -260,22 +289,18 @@ def _scaled_shifts(shifts: Any, size: int) -> np.ndarray:
 
 
 class ScaledSum:
-    """An accumulator for ``Σ value × coefficient × 2**shift``, rounded once.
+    """A sum of terms ``value × coefficient × 2**shift`` that is rounded only once.
 
-    Closed-form sums over subsets multiply floats by counts such as
-    ``2**k − 1`` or binomial coefficients, which outgrow float64 long before
-    the sums stop being meaningful. This accumulator keeps every term as an
-    exact integer significand and binary exponent, adds the terms in integer
-    arithmetic, and rounds the total once, returning it as a mantissa and a
-    base-2 exponent of unbounded size.
+    A sum over subsets multiplies floats by numbers of subsets, such as ``2**k − 1`` or a
+    binomial coefficient, which can be too large for a float even if the sum is not. This
+    class keeps each term as an exact integer times a power of two and adds the integers.
+    Its result is the float nearest to the true sum, with an exponent of any size.
 
     Notes
     -----
-    A first pass keeps 256 bits starting at the largest term and bounds
-    the discarded tails. If the ends of that interval round differently,
-    the sum is recomputed in sparse signed blocks. This preserves small
-    terms through cancellation and resolves rounding ties even across
-    large gaps between exponents.
+    The terms are first added to 256 bits, counted from the largest term. If the
+    neglected bits could change the rounded result, the sum is computed again with all
+    bits, so small terms are not lost when large ones cancel.
 
     Examples
     --------
@@ -301,26 +326,24 @@ class ScaledSum:
         shifts: Any = 0,
         coefficients: Iterable[int] | None = None,
     ) -> None:
-        """Add the terms ``values[i] × coefficients[i] × 2**shifts[i]``.
+        """Add the terms ``values[i] × coefficients[i] × 2**shifts[i]`` to the sum.
 
         Parameters
         ----------
         values : array_like of float
-            The finite float factor of each term.
+            The first factor of each term, which must be finite.
         shifts : int or array_like of int, optional
-            The binary exponent of each term's power-of-two factor: one for
-            all terms, or one per term.
-        coefficients : Iterable[int], optional
-            An integer factor of any size for each term. When omitted every
-            coefficient is 1 and the terms are handled in vectorized form.
+            The exponent of each term's power of two, either one for all terms or one for
+            each. The default is 0.
+        coefficients : iterable of int, optional
+            An integer factor of any size for each term. By default they are all 1.
 
         Raises
         ------
         ValueError
-            If ``coefficients`` is given and a value is not finite, or the
-            number of coefficients differs from the number of values; no
-            term is added in either case. Without ``coefficients``, values
-            are checked for finiteness in :meth:`result`.
+            If ``coefficients`` is given and a value is not finite, or if there are more
+            coefficients than values or fewer. No term is added then. Without
+            ``coefficients``, :meth:`result` checks that the values are finite.
         """
         array = np.asarray(values, dtype=float)
         if array.ndim != 1:
@@ -343,13 +366,13 @@ class ScaledSum:
         self._integer_terms.extend(terms)
 
     def result(self) -> tuple[float, int]:
-        """Return the total as ``(mantissa, exponent)``.
+        """Return the sum as a mantissa and an exponent.
 
         Returns
         -------
-        tuple[float, int]
-            ``(m, e)`` with total = ``m × 2**e`` and ``0.5 ≤ |m| < 1``, or
-            ``(0.0, 0)`` when the total is zero.
+        tuple of (float, int)
+            ``(m, e)``, where the sum is ``m × 2**e`` and ``0.5 ≤ |m| < 1``. It is
+            ``(0.0, 0)`` if the sum is 0.
 
         Raises
         ------
@@ -425,11 +448,17 @@ class ScaledSum:
 def scaled_to_float(mantissa: float, exponent: int) -> float:
     """Return ``mantissa × 2**exponent`` as a float.
 
-    A magnitude beyond float64 range saturates to ``±inf`` without raising
-    or warning, the policy for every closed-form subset sum in this module:
-    a total beyond float64 range is reported as ``inf``, and a total within
-    range is reported exactly even when the counts it is built from are not
-    representable.
+    Parameters
+    ----------
+    mantissa : float
+        The mantissa.
+    exponent : int
+        The exponent.
+
+    Returns
+    -------
+    float
+        The product, or positive or negative infinity if it is too large for a float.
     """
     try:
         return math.ldexp(mantissa, exponent)
@@ -441,12 +470,30 @@ type Score = float | tuple[float, int]
 
 
 def comparable_scores(scores: Iterable[Score]) -> list[float]:
-    """Put nonnegative scores on a common scale for selecting the maximum.
+    """Return scores in a form in which the largest one can be found.
 
-    Retain absolute tolerance in original units for ordinary values. When
-    the maximum could overflow, shift everything by a common power of two.
-    The largest score stays at least one, so relative tolerance governs
-    membership in the maximum tier on both scales.
+    Parameters
+    ----------
+    scores : iterable of float or tuple of (float, int)
+        The scores, which must not be negative. Each is a number, or a mantissa and an
+        exponent as :meth:`ScaledSum.result` returns them.
+
+    Returns
+    -------
+    list of float
+        The scores. If the largest is too large for a float, all are divided by the same
+        power of two.
+
+    Raises
+    ------
+    ValueError
+        If a score is not finite.
+
+    Notes
+    -----
+    After such a division the largest score is still above 1. A comparison then depends
+    on its relative tolerance and not on its absolute one, so different scores do not
+    count as equal just because they were made smaller.
     """
     parts = [s if isinstance(s, tuple) else math.frexp(s) for s in scores]
     if any(not math.isfinite(m) for m, _ in parts):
@@ -459,12 +506,19 @@ def comparable_scores(scores: Iterable[Score]) -> list[float]:
 
 
 def scaled_log2(mantissa: float, exponent: int) -> float:
-    """Return ``log₂(mantissa × 2**exponent)`` for a non-negative scaled value.
+    """Return the base-2 logarithm of ``mantissa × 2**exponent``.
 
-    Zero maps to ``-inf``. A value inside float64 range is converted before
-    the logarithm is taken, which keeps full relative accuracy near
-    ``log₂ = 0``; a value outside it is evaluated as
-    ``exponent + log₂(mantissa)``.
+    Parameters
+    ----------
+    mantissa : float
+        The mantissa, which must not be negative.
+    exponent : int
+        The exponent.
+
+    Returns
+    -------
+    float
+        The logarithm, which is ``-inf`` if the mantissa is 0.
     """
     if mantissa == 0.0:
         return -math.inf
@@ -476,17 +530,15 @@ def scaled_log2(mantissa: float, exponent: int) -> float:
 def _ascending(
     values: Any, marked: Any = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray]:
-    """Sort ``values`` ascending and count, per position, what ranks above it.
+    """Sort values in ascending order, and count the values after each one.
 
     Returns
     -------
     tuple
-        ``(ordered, above, is_marked, marked_above, order)``: the sorted
-        values; the number of elements ranked above each position; the
-        marks in sorted order and the number of marked elements ranked
-        strictly above each position (both ``None`` when ``marked`` is
-        ``None``); and the permutation that sorts ``values``. Ties are
-        ranked in input order.
+        ``(ordered, above, is_marked, marked_above, order)``: the sorted values, the
+        number of values after each one, whether each one is marked, the number of marked
+        values after it, and the permutation that sorts the values. The third and
+        fourth are ``None`` if ``marked`` is. Equal values stay in their original order.
     """
     array = np.asarray(values, dtype=float)
     if array.ndim != 1:
@@ -503,39 +555,41 @@ def _ascending(
 def accumulate_minimum_among_subsets(
     total: ScaledSum, values: Any, marked: Any = None, *, multiplicity: int = 1
 ) -> None:
-    """Add to ``total`` the sum of ``min(S)`` over subsets ``S`` with ``|S| > 1``.
+    """Add the smallest value of every subset with more than one element to a sum.
 
-    When ``marked`` is given, only the subsets containing at least one
-    marked element are summed. ``multiplicity`` scales every added term by a
-    positive integer in exact arithmetic (used for multinomial symmetry
-    folding).
+    The added amount is the sum of ``min(S)`` over all subsets ``S`` of the values with
+    ``|S| > 1``. If ``marked`` is given, only the subsets with at least one marked value
+    count.
 
     Parameters
     ----------
     total : ScaledSum
-        The accumulator that receives the terms.
+        The sum to add to.
     values : array_like of float
-        The non-negative values.
+        The values, which must not be negative.
     marked : array_like of bool, optional
-        Flags aligned with ``values``.
+        Whether each value is marked.
     multiplicity : int, optional
-        Positive integer multiplier applied to every term (default ``1``).
+        A positive integer to multiply the added amount by. The default is 1.
+
+    Raises
+    ------
+    ValueError
+        If ``multiplicity`` is less than 1.
 
     Notes
     -----
-    Rank the values ascending, ``v₁ ≤ … ≤ vₙ``, and let ``aᵢ = n − i`` be the
-    number of values ranked above position ``i``. A subset has minimum
-    ``vᵢ`` exactly when its lowest-ranked member is ``i``, that is, when it
-    consists of ``i`` and a non-empty set ``U`` drawn from the ``aᵢ`` higher
-    ranks, so the unrestricted sum is ``Σᵢ vᵢ · (2^aᵢ − 1)``. With ``sᵢ`` marked
-    values ranked above ``i``, the subset contains a marked element exactly
-    when ``i`` is marked or ``U`` contains one; ``2^aᵢ − 2^(aᵢ − sᵢ)`` of
-    the sets ``U`` do. The restricted sum is therefore ``Σᵢ vᵢ · cᵢ`` with
-    ``cᵢ = 2^aᵢ − 1`` for a marked ``i`` and
-    ``cᵢ = 2^(aᵢ − sᵢ) · (2^sᵢ − 1)`` otherwise. Every coefficient is
-    non-negative, and a family with no marked element contributes nothing,
-    so the restricted sum is never formed as a difference of two larger
-    sums.
+    Sort the values in ascending order, ``v₁ ≤ … ≤ vₙ``, and let ``aᵢ = n − i`` be the
+    number of values after position ``i``. The minimum of a subset is ``vᵢ`` if the
+    subset consists of ``i`` and a nonempty set ``U`` of later positions, of which there
+    are ``2^aᵢ − 1``. The sum over all subsets is therefore ``Σᵢ vᵢ · (2^aᵢ − 1)``.
+
+    Let ``sᵢ`` be the number of marked values after position ``i``. The subset contains a
+    marked value if ``i`` is marked or ``U`` contains one, which holds for
+    ``2^aᵢ − 2^(aᵢ − sᵢ)`` of the sets ``U``. The sum over these subsets is therefore
+    ``Σᵢ vᵢ · cᵢ``, where ``cᵢ = 2^aᵢ − 1`` if ``i`` is marked and
+    ``cᵢ = 2^(aᵢ − sᵢ) · (2^sᵢ − 1)`` if not. No coefficient is negative, so the sum is
+    not a difference between two larger ones.
     """
     if multiplicity < 1:
         raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
@@ -565,28 +619,26 @@ def accumulate_minimum_among_subsets(
 def accumulate_minimum_of_size_among_subsets(
     total: ScaledSum, values: Any, size: int, marked: Any = None
 ) -> None:
-    """Add to ``total`` the sum of ``min(S)`` over subsets ``S`` with ``|S| == size``.
+    """Add the smallest value of every subset of a given size to a sum.
 
-    When ``marked`` is given, only the subsets containing at least one
-    marked element are summed.
+    If ``marked`` is given, only the subsets with at least one marked value count.
 
     Parameters
     ----------
     total : ScaledSum
-        The accumulator that receives the terms.
+        The sum to add to.
     values : array_like of float
-        The non-negative values.
+        The values, which must not be negative.
     size : int
-        The subset size.
+        The number of elements in each subset.
     marked : array_like of bool, optional
-        Flags aligned with ``values``.
+        Whether each value is marked.
 
     Notes
     -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, position
-    ``i`` is the minimum of ``C(aᵢ, size − 1)`` subsets of the given size,
-    of which ``C(aᵢ − sᵢ, size − 1)`` avoid every marked element when ``i``
-    is itself unmarked. The counts are exact integers.
+    In the notation of :func:`accumulate_minimum_among_subsets`, the value at position
+    ``i`` is the minimum of ``C(aᵢ, size − 1)`` subsets of this size. If ``i`` is not
+    marked, ``C(aᵢ − sᵢ, size − 1)`` of these contain no marked value.
     """
     ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
     if size < 1 or size > ordered.size:
@@ -611,12 +663,21 @@ def accumulate_minimum_of_size_among_subsets(
 def accumulate_minimum_by_size_among_subsets(
     totals: Sequence[ScaledSum], values: Any, marked: Any = None
 ) -> None:
-    """Add ``min(S)`` sums for every subset size ``2 <= |S| <= len(values)``.
+    """Add the smallest value of every subset to a separate sum for each subset size.
 
-    ``totals[size]`` receives the terms for subsets of size ``size``.
-    Equivalent to calling :func:`accumulate_minimum_of_size_among_subsets`
-    for each size, but sorts ``values`` once and advances binomial
-    coefficients by exact integer recurrence.
+    This gives the same results as :func:`accumulate_minimum_of_size_among_subsets` for
+    each size from 2, but sorts the values only once.
+
+    Parameters
+    ----------
+    totals : sequence of ScaledSum
+        The sums to add to. ``totals[size]`` receives the subsets of that size. Larger
+        subsets are left out.
+    values : array_like of float
+        The values, which must not be negative.
+    marked : array_like of bool, optional
+        Whether each value is marked. If given, only the subsets with at least one marked
+        value count.
     """
     ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
     n_vals = ordered.size
@@ -662,12 +723,12 @@ def accumulate_minimum_by_size_among_subsets(
 def _accumulate_inverse_size_weights(
     total: ScaledSum, values: np.ndarray, above: np.ndarray, sign: int = 1
 ) -> None:
-    """Add ``sign × Σᵢ valuesᵢ · K(aboveᵢ)`` with ``K(a) = Σⱼ C(a, j) / (j + 1)``.
+    """Add a weighted sum of ``values`` to a total, as part of a sum over subsets.
 
-    The sum over ``j`` runs from 1 to ``a`` and equals
-    ``(2^(a+1) − a − 2) / (a + 1)`` by the hockey-stick identity; ``K(0)``
-    is zero. Each value is divided by ``a + 1`` in floating point (one
-    rounding) and the integer numerator is applied exactly.
+    It is ``sign × Σᵢ valuesᵢ · K(aboveᵢ)``, where ``K(a) = Σⱼ C(a, j) / (j + 1)`` and
+    ``j`` goes from 1 to ``a``. This equals ``(2^(a+1) − a − 2) / (a + 1)``, because
+    ``C(a, j) / (j + 1) = C(a + 1, j + 1) / (a + 1)``. The division is rounded, but the
+    multiplication by the integer numerator is exact.
     """
     positive = above > 0
     if not positive.any():
@@ -684,28 +745,26 @@ def _accumulate_inverse_size_weights(
 def accumulate_minimum_over_size_among_subsets(
     total: ScaledSum, values: Any, marked: Any = None
 ) -> None:
-    """Add to ``total`` the sum of ``min(S) / |S|`` over subsets with ``|S| > 1``.
+    """Add ``min(S) / |S|`` for every subset ``S`` with more than one element to a sum.
 
-    When ``marked`` is given, only the subsets containing at least one
-    marked element are summed.
+    If ``marked`` is given, only the subsets with at least one marked value count.
 
     Parameters
     ----------
     total : ScaledSum
-        The accumulator that receives the terms.
+        The sum to add to.
     values : array_like of float
-        The non-negative values.
+        The values, which must not be negative.
     marked : array_like of bool, optional
-        Flags aligned with ``values``.
+        Whether each value is marked.
 
     Notes
     -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, summing
-    ``1 / |S|`` over the subsets whose minimum is at position ``i`` gives
-    ``K(aᵢ) = (2^(aᵢ+1) − aᵢ − 2) / (aᵢ + 1)``. Restricted to subsets with
-    a marked element, the coefficient is ``K(aᵢ)`` for a marked ``i`` and
-    ``K(aᵢ) − K(aᵢ − sᵢ)`` otherwise, which is non-negative because ``K``
-    is increasing.
+    In the notation of :func:`accumulate_minimum_among_subsets`, the sum of ``1 / |S|``
+    over the subsets whose minimum is at position ``i`` is
+    ``K(aᵢ) = (2^(aᵢ+1) − aᵢ − 2) / (aᵢ + 1)``. If only the subsets with a marked value
+    count, the coefficient of ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked and
+    ``K(aᵢ) − K(aᵢ − sᵢ)`` if not.
     """
     ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
     if ordered.size < 2:
@@ -724,28 +783,28 @@ def accumulate_minimum_over_size_among_subsets(
 def accumulate_marked_share_of_minimum_among_subsets(
     total: ScaledSum, values: Any, marked: Any
 ) -> None:
-    """Add to ``total`` the sum of ``min(S) · |S ∩ M| / |S|`` over subsets
-    with ``|S| > 1``, where ``M`` is the set of marked elements.
+    """Add each subset's minimum, times the marked fraction of the subset, to a sum.
+
+    If each minimum is divided equally among the elements of its subset, the added amount
+    is what the marked elements receive. Only subsets with more than one element count.
 
     Parameters
     ----------
     total : ScaledSum
-        The accumulator that receives the terms.
+        The sum to add to.
     values : array_like of float
-        The non-negative values.
+        The values, which must not be negative.
     marked : array_like of bool
-        Flags aligned with ``values``.
+        Whether each value is marked.
 
     Notes
     -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, a subset
-    made of ``i`` and ``U`` holds ``[i ∈ M] + |U ∩ M|`` marked elements. Summing
-    ``1 / |S|`` over the sets ``U`` gives ``K(aᵢ)`` (see
-    :func:`accumulate_minimum_over_size_among_subsets`), and summing it over
-    the sets ``U`` that contain one given higher-ranked element gives
-    ``L(a) = Σⱼ C(a − 1, j) / (j + 2) = ((a − 1) · 2^a + 1) / (a (a + 1))``,
-    with ``j`` from 0 to ``a − 1``. The coefficient of ``vᵢ`` is therefore
-    ``[i ∈ M] · K(aᵢ) + sᵢ · L(aᵢ)``, every part of which is non-negative.
+    In the notation of :func:`accumulate_minimum_among_subsets`, the coefficient of
+    ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked, or else 0, plus ``sᵢ · L(aᵢ)``. ``K`` is
+    given in :func:`accumulate_minimum_over_size_among_subsets`. ``L(a)`` is the sum of
+    ``1 / |S|`` over the subsets that contain ``i`` and one given later position:
+    ``L(a) = Σⱼ C(a − 1, j) / (j + 2) = ((a − 1) · 2^a + 1) / (a (a + 1))``, for ``j``
+    from 0 to ``a − 1``.
     """
     ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
     if ordered.size < 2 or is_marked is None or marked_above is None:
@@ -769,35 +828,33 @@ def accumulate_marked_share_of_minimum_among_subsets(
 def accumulate_minimum_among_subsets_containing(
     total: ScaledSum, values: Any, index: int, marked: Any = None
 ) -> None:
-    """Add to ``total`` the sum of ``min(S)`` over the subsets ``S`` with
-    ``|S| > 1`` that contain element ``index``.
+    """Add the smallest value of every subset that contains a given element to a sum.
 
-    When ``marked`` is given, only the subsets that also contain at least
-    one marked element are summed.
+    Only subsets with more than one element count. If ``marked`` is given, they must also
+    contain at least one marked value.
 
     Parameters
     ----------
     total : ScaledSum
-        The accumulator that receives the terms.
+        The sum to add to.
     values : array_like of float
-        The non-negative values.
+        The values, which must not be negative.
     index : int
-        The position in ``values`` of the element every subset must contain.
+        The position in ``values`` of the element that every subset contains.
     marked : array_like of bool, optional
-        Flags aligned with ``values``.
+        Whether each value is marked.
 
     Notes
     -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, let ``p``
-    be the rank of the required element. A subset containing it has its
-    minimum at ``p`` or at a lower rank ``i``, in which case it consists of
-    ``i``, ``p`` and a set ``U′`` drawn freely from the other ``aᵢ − 1``
-    higher ranks. Without marks the coefficients are ``2^(aᵢ − 1)`` for
-    ``i < p`` and ``2^aₚ − 1`` for ``p``. With marks, and the required
-    element itself unmarked, a subset with an unmarked minimum must draw a
-    marked element from the higher ranks: ``2^(aᵢ − 1) − 2^(aᵢ − 1 − sᵢ)``
-    for ``i < p`` and ``2^aₚ − 2^(aₚ − sₚ)`` for ``p``. All coefficients
-    are non-negative.
+    In the notation of :func:`accumulate_minimum_among_subsets`, let ``p`` be the
+    position of the given element after sorting. The minimum is at ``p`` or at an earlier
+    position ``i``. In the second case the subset consists of ``i``, ``p`` and any of the
+    other ``aᵢ − 1`` later positions. The coefficients are therefore ``2^(aᵢ − 1)`` for
+    ``i < p`` and ``2^aₚ − 1`` for ``p``.
+
+    If a marked value is required and the given element is not marked, they are
+    ``2^(aᵢ − 1) − 2^(aᵢ − 1 − sᵢ)`` for an unmarked ``i < p`` and ``2^aₚ − 2^(aₚ − sₚ)``
+    for ``p``. For a marked ``i < p`` nothing changes.
     """
     ordered, above, is_marked, marked_above, order = _ascending(values, marked)
     if ordered.size < 2:
@@ -831,12 +888,15 @@ _MAX_SUFFIX = _BINARY_SCALE + sys.float_info.max_exp + sys.maxsize.bit_length() 
 
 
 def _share_denominator(size: int) -> int:
-    """Return a common denominator for every possible suffix size."""
+    """Return an integer that every possible subset size divides."""
     return math.lcm(*range(2, min(size, _MAX_SUFFIX) + 1))
 
 
 def _density_units(value: float) -> int:
-    """Express a finite density in exact binary64 units."""
+    """Return a float as an exact integer multiple of 2⁻¹⁰⁷⁴.
+
+    This is the smallest positive float.
+    """
     if not math.isfinite(value):
         raise ValueError("a scaled sum requires finite values")
     mantissa, exponent = math.frexp(value)
@@ -849,7 +909,7 @@ def _density_units(value: float) -> int:
 
 
 def _rounded_total(units: int, divisor: int) -> float:
-    """Round once after combining all contributions across atoms."""
+    """Return an exact total from :func:`_subset_totals`, divided and rounded once."""
     try:
         return units / (divisor << _BINARY_SCALE)
     except OverflowError:
@@ -862,18 +922,23 @@ def _subset_totals(
     *,
     denominator: int | None = None,
 ) -> Generator[tuple[int, int]]:
-    """Yield each member index and incident sum or share of all subset minima.
+    """Yield each value's index and the sum of ``min(S)`` over subsets that contain it.
 
-    Sort the densities in ascending order. The increment from the previous
-    density contributes to every non-singleton subset of the remaining
-    suffix of size ``t``. Each member belongs to ``2**(t-1) - 1`` such subsets.
-    If a mark is required, an unmarked member must select at least one
-    of the remaining marks.
+    Only subsets with more than one element count, and only those with at least one
+    marked value if ``marked`` is given. If ``denominator`` is given, each minimum is
+    divided by the number of elements in its subset. ``denominator`` must then be a
+    multiple of every subset size (:func:`_share_denominator`), and the sums are
+    multiplied by it.
 
-    With a common denominator, split each minimum equally among its
-    recipients. By symmetry each receives ``(2**t - 1 - t) / t`` times the
-    increment. Accumulating exact multiples of these increments keeps ties
-    independent of the order in which equally dense members were visited.
+    The sums are exact integer multiples of 2⁻¹⁰⁷⁴, so equal values have equal sums
+    whatever their order.
+
+    Notes
+    -----
+    Sort the values in ascending order. The increase from one value to the next
+    contributes to every subset of the ``t`` values from there on. Each of these values
+    belongs to ``2**(t − 1) − 1`` such subsets, and its equal shares of their minima add
+    up to ``(2**t − 1 − t) / t`` times the increase.
     """
     n = len(values)
     remaining = 0 if marked is None else int(sum(marked))
@@ -912,12 +977,18 @@ def _subset_totals(
 
 
 def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:
-    """Return the sum of the minimum of all subsets with size >1 of the values.
+    """Return the sum of the smallest values of all subsets with more than one element.
 
-    The count that multiplies each value is applied in exact arithmetic
-    before the total is converted to a float (see :class:`ScaledSum`), so a
-    total within float64 range is returned correctly rounded and a total
-    beyond it saturates to ``inf`` (see :func:`scaled_to_float`).
+    Parameters
+    ----------
+    values : sequence of float
+        The values, which must not be negative.
+
+    Returns
+    -------
+    float
+        The sum of ``min(S)`` over all subsets ``S`` with ``|S| > 1``, or ``inf`` if it
+        is too large for a float.
     """
     total = ScaledSum()
     accumulate_minimum_among_subsets(total, values)
@@ -927,21 +998,17 @@ def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:
 def sum_of_minimum_over_size_among_subsets(
     values: Sequence[float] | np.ndarray,
 ) -> float:
-    """Return the sum of ``min(S) / |S|`` over all subsets ``S`` with size > 1.
+    """Return the sum of ``min(S) / |S|`` over all subsets with more than one element.
 
-    For values sorted ascending as ``v_0 <= ... <= v_{n-1}``, ``v_i`` is the
-    minimum of exactly those subsets containing ``i`` whose other elements all
-    come from the ``a = n - 1 - i`` larger positions. Summing ``1/|S|`` over
-    those subsets gives the closed-form coefficient
+    Parameters
+    ----------
+    values : sequence of float
+        The values, which must not be negative.
 
-        Σ_{k=2}^{a+1} C(a, k-1) / k  =  (2^{a+1} - 1 - (a+1)) / (a+1)
-
-    via the hockey-stick identity, so the result is a sorted dot product.
-    This is the apportioned (``φ_r / |r|``) analogue of
-    :func:`sum_of_minimum_among_subsets`. Each value is divided by ``a + 1``
-    before the exact integer numerator is applied, so a total within float64
-    range is returned to within a few units in the last place and a total
-    beyond it saturates to ``inf`` (see :func:`scaled_to_float`).
+    Returns
+    -------
+    float
+        The sum, or ``inf`` if it is too large for a float.
     """
     total = ScaledSum()
     accumulate_minimum_over_size_among_subsets(total, values)
@@ -949,17 +1016,19 @@ def sum_of_minimum_over_size_among_subsets(
 
 
 def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> float:
-    """Return the sum of ``min(S)`` over all subsets ``S`` with ``|S| == size``.
+    """Return the sum of the smallest values of all subsets of a given size.
 
-    For values sorted ascending, the ``i``-th smallest value is the minimum of
-    exactly ``C(n − 1 − i, size − 1)`` subsets of size ``size`` (its
-    companions must all come from the larger positions), so the result is a
-    sorted dot product with binomial coefficients. This is the
-    fixed-degree analogue of :func:`sum_of_minimum_among_subsets`. The
-    binomial coefficients are exact integers applied before the total is
-    converted to a float, so a total within float64 range is returned
-    correctly rounded and a total beyond it saturates to ``inf`` (see
-    :func:`scaled_to_float`).
+    Parameters
+    ----------
+    values : sequence of float
+        The values, which must not be negative.
+    size : int
+        The number of elements in each subset.
+
+    Returns
+    -------
+    float
+        The sum, or ``inf`` if it is too large for a float.
     """
     total = ScaledSum()
     accumulate_minimum_of_size_among_subsets(total, values, size)
@@ -967,12 +1036,18 @@ def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> 
 
 
 def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:
-    """Return every nonempty intersection of a nonempty subfamily of ``sets``.
+    """Return all nonempty sets that are intersections of one or more of the given sets.
 
-    The closure is computed by repeatedly intersecting the frontier with the
-    base family until no new element appears. Its size is bounded by ``2``
-    raised to the size of the union of all sets, but is typically far smaller
-    for structured families.
+    Parameters
+    ----------
+    sets : iterable of frozenset
+        The sets.
+
+    Returns
+    -------
+    set of frozenset
+        The given sets, except an empty one, and their intersections. If the sets have
+        ``k`` different elements in all, there can be up to ``2**k − 1``.
     """
     base = [frozenset(s) for s in sets if s]
     closure: set[frozenset] = set()
@@ -989,13 +1064,10 @@ def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:
 
 
 def _update_bitmask_closure(closure: set[int], new_masks: Iterable[int]) -> None:
-    """Extend an intersection-closed set of nonnegative bitmasks in place.
+    """Add sets, given as bit masks, and all their intersections to a set of masks.
 
-    Because ``closure`` is already closed under bitwise ``&``, every new
-    element in ``cl(closure | added)`` is a nonempty intersection of one or
-    more masks in ``added`` with at most one mask from ``closure``. One pass
-    of ``added`` against ``closure`` and ``added`` seeds the frontier, and
-    subsequent waves only need to intersect the frontier with ``added``.
+    ``closure`` must already contain every intersection of its own elements. It is
+    changed in place.
     """
     added = [m for m in dict.fromkeys(new_masks) if m and m not in closure]
     if not added:
@@ -1023,12 +1095,11 @@ def _update_bitmask_closure(closure: set[int], new_masks: Iterable[int]) -> None
 def _bitmask_mobius_counts(
     closure: Iterable[int], mask_counts: Counter[int]
 ) -> dict[int, int]:
-    """Möbius inversion over bitmask intersection closure with multiplicities.
+    """Return :func:`exact_intersection_counts` for sets that are given as bit masks.
 
-    Maintains inverted bit indices for both ``mask_counts`` and discovered
-    strict supersets in ``exact`` so superset lookups run as C-level
-    ``set.intersection`` calls (and O(1) lookups for 1-bit masks) rather than
-    quadratic scans over the closure.
+    The counts of all strict supersets are subtracted from each mask's count (Möbius
+    inversion). Indices from each bit to the masks that contain it make the supersets
+    quick to find.
     """
     items_by_bit: defaultdict[int, set[int]] = defaultdict(set)
     max_item_bits = 0
@@ -1106,17 +1177,24 @@ def _bitmask_mobius_counts(
 
 
 def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]:
-    """Map each intersection-closure element to the number of subfamilies
-    whose intersection is exactly that element.
+    """Return, for each possible intersection, how many combinations of sets have it.
 
-    Subfamilies are index-subsets of ``sets`` of size ≥ 2 (duplicates in
-    ``sets`` are distinct members). For a closure element ``P`` with ``m``
-    supersets among ``sets``, ``2**m − m − 1`` subfamilies intersect to at
-    least ``P``; Möbius inversion down the closure (subtracting the exact
-    counts of every strict superset of ``P``) leaves the exact count. Closure
-    elements that are never the exact intersection of a size-≥2 subfamily have
-    an exact count of zero and are omitted from the result. All counts are
-    Python ints.
+    Parameters
+    ----------
+    sets : sequence of frozenset
+        The sets. Equal sets count as different members of a combination.
+
+    Returns
+    -------
+    dict of frozenset to int
+        The number of combinations of two or more sets whose intersection is exactly this
+        set. An intersection that no combination has is left out, as is the empty set.
+
+    Notes
+    -----
+    If ``m`` of the sets contain ``P``, then ``2**m − m − 1`` combinations have an
+    intersection that contains ``P``. Subtracting the counts for all larger intersections
+    leaves the combinations whose intersection is exactly ``P`` (Möbius inversion).
     """
     elem_to_bit: dict[Any, int] = {}
     bit_to_elem: list[Any] = []
@@ -1151,7 +1229,19 @@ def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]
 
 
 def only_nonsubsets(sets: Iterable[set]) -> list[set]:
-    """Find sets that are not proper subsets of any other set."""
+    """Return the sets that are not contained in any other of the given sets.
+
+    Parameters
+    ----------
+    sets : iterable of set
+        The sets.
+
+    Returns
+    -------
+    list of set
+        The sets that are left, from the largest to the smallest. Equal sets are listed
+        once.
+    """
     sets = sorted(map(set, sets), key=len, reverse=True)
     keep: list[set] = []
     for a in sets:
@@ -1163,12 +1253,12 @@ def only_nonsubsets(sets: Iterable[set]) -> list[set]:
 def _set_partition_order(
     labels: Sequence[int],
 ) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]:
-    """Return the order key and blocks for a partition given by unit labels.
+    """Return a partition's position in the :func:`set_partitions` order, and its parts.
 
-    Equal labels put units in the same block. From the last unit back,
-    :func:`set_partitions` tries existing blocks in order, then prepends
-    a new one. Store the blocks in reverse so each keeps a fixed index.
-    The first unit visited has only one choice, omitted from the key.
+    ``labels`` gives the part of each unit. The position is a tuple of integers, one for
+    each unit from the second-last to the first, that says which part the unit is put in.
+    Such tuples compare in the order in which :func:`set_partitions` yields the
+    partitions.
     """
     indices: dict[int, int] = {}
     blocks: list[list[int]] = []
@@ -1190,6 +1280,7 @@ def _set_partition_order(
 def _set_partitions(
     collection: Sequence[Any], max_blocks: int
 ) -> Generator[list[list[Any]]]:
+    """Yield the partitions for :func:`set_partitions`."""
     collection = list(collection)
 
     if not collection or max_blocks < 1:
@@ -1210,22 +1301,23 @@ def _set_partitions(
 def set_partitions(
     collection: Sequence[Any], nontrivial: bool = False, *, max_blocks: int | None = None
 ) -> Generator[list[list[Any]]] | itertools.islice[list[list[Any]]]:
-    """Generate set partitions of a collection.
+    """Return every way to divide a collection into nonempty parts.
 
     Parameters
     ----------
     collection : sequence
-        Elements to partition.
+        The elements.
     nontrivial : bool, optional
-        Exclude the partition with a single block.
-    max_blocks : int or None, optional
-        Generate only partitions with at most this many blocks, in their
-        usual order. By default the number of blocks is unrestricted.
+        Whether to leave out the partition that has only one part. The default is to
+        include it.
+    max_blocks : int, optional
+        The largest number of parts. By default there is no limit. A limit does not
+        change the order of the partitions.
 
     Returns
     -------
-    iterator
-        Each partition is a list of blocks, each a list of elements.
+    iterator of list of list
+        The partitions. Each is a list of parts, and each part is a list of elements.
 
     Examples
     --------
@@ -1245,7 +1337,26 @@ def set_partitions(
 
 @functools.lru_cache(maxsize=256)
 def stirling_second_row(n: int) -> tuple[int, ...]:
-    """Row ``n`` of Stirling numbers of the second kind ``S(n, 0..n)``."""
+    """Return how many partitions of ``n`` elements have each possible number of parts.
+
+    These are the Stirling numbers of the second kind. No part is empty.
+
+    Parameters
+    ----------
+    n : int
+        The number of elements.
+
+    Returns
+    -------
+    tuple of int
+        The number of partitions into ``k`` parts at index ``k``, for ``k`` from 0 to
+        ``n``.
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is negative.
+    """
     if n < 0:
         raise ValueError(f"n must be nonnegative; got {n}")
     row = [0] * (n + 1)
@@ -1258,14 +1369,42 @@ def stirling_second_row(n: int) -> tuple[int, ...]:
 
 
 def stirling_second(n: int, k: int) -> int:
-    """Number of partitions of ``n`` labeled elements into ``k`` nonempty blocks."""
+    """Return the number of ways to divide ``n`` elements into ``k`` nonempty parts.
+
+    This is the Stirling number of the second kind, S(n, k).
+
+    Parameters
+    ----------
+    n : int
+        The number of elements.
+    k : int
+        The number of parts.
+
+    Returns
+    -------
+    int
+        The number of ways, which is 0 if ``n`` or ``k`` is negative.
+    """
     if n < 0 or k < 0 or k > n:
         return 0
     return stirling_second_row(n)[k]
 
 
 def bell_number(n: int) -> int:
-    """Number of set partitions of ``n`` labeled elements (``B_n``)."""
+    """Return the number of ways to divide ``n`` elements into nonempty parts.
+
+    This is the Bell number of ``n``.
+
+    Parameters
+    ----------
+    n : int
+        The number of elements.
+
+    Returns
+    -------
+    int
+        The number of ways, which is 0 if ``n`` is negative.
+    """
     if n < 0:
         return 0
     return sum(stirling_second_row(n))
@@ -1273,10 +1412,26 @@ def bell_number(n: int) -> int:
 
 @functools.lru_cache(maxsize=512)
 def joint_partition_count(m: int, p: int) -> int:
-    """Count disintegrating joint partitions of ``m`` mechanism and ``p`` purview units.
+    """Return the number of partitions of a mechanism and its purview into any parts.
 
-    Matches :func:`pyphi.partition.all_joint_partitions` in closed form without
-    enumerating partitions.
+    This is how many :func:`pyphi.partition.all_joint_partitions` yields.
+
+    Parameters
+    ----------
+    m : int
+        The number of units in the mechanism.
+    p : int
+        The number of units in the purview.
+
+    Returns
+    -------
+    int
+        The number of partitions, which is 0 if ``m`` or ``p`` is 0.
+
+    Raises
+    ------
+    ValueError
+        If ``m`` or ``p`` is negative.
     """
     if m < 0 or p < 0:
         raise ValueError(f"m and p must be nonnegative; got ({m}, {p})")
@@ -1289,21 +1444,83 @@ def joint_partition_count(m: int, p: int) -> int:
 
 
 def joint_bipartition_count(m: int, p: int) -> int:
-    """Number of joint bipartitions of ``m`` mechanism and ``p`` purview units."""
+    """Return the number of partitions of a mechanism and its purview into two parts.
+
+    This is how many :func:`pyphi.partition.joint_bipartitions` yields.
+
+    Parameters
+    ----------
+    m : int
+        The number of units in the mechanism.
+    p : int
+        The number of units in the purview.
+
+    Returns
+    -------
+    int
+        The number of partitions, which is 0 if ``m`` or ``p`` is 0.
+
+    Raises
+    ------
+    ValueError
+        If ``m`` or ``p`` is negative.
+    """
     if m < 0 or p < 0:
         raise ValueError(f"m and p must be nonnegative; got ({m}, {p})")
     return (1 << (m + p - 1)) - 1 if m and p else 0
 
 
 def wedge_tripartition_count(m: int, p: int) -> int:
-    """Number of wedge tripartitions of ``m`` mechanism and ``p`` purview units."""
+    """Return the number of wedge tripartitions of a mechanism and its purview.
+
+    This is how many :func:`pyphi.partition.wedge_tripartitions` yields.
+
+    Parameters
+    ----------
+    m : int
+        The number of units in the mechanism.
+    p : int
+        The number of units in the purview.
+
+    Returns
+    -------
+    int
+        The number of partitions, which is 0 if ``m`` or ``p`` is 0.
+
+    Raises
+    ------
+    ValueError
+        If ``m`` or ``p`` is negative.
+    """
     if m < 0 or p < 0:
         raise ValueError(f"m and p must be nonnegative; got ({m}, {p})")
     return ((1 << (m - 1)) - 1) * (3**p - 1) + 1 if m and p else 0
 
 
 def directed_set_partition_count(n: int, *, include_total: bool = False) -> int:
-    """Number of directed set partitions of ``n`` units (closed form)."""
+    """Return the number of partitions of a system that IIT 4.0 considers.
+
+    This is how many :func:`pyphi.partition.directed_set_partitions` yields.
+
+    Parameters
+    ----------
+    n : int
+        The number of units in the system.
+    include_total : bool, optional
+        Whether to count the partition that severs every connection, including those of
+        units to themselves. The default is to count it only for a single unit. In an
+        analysis, ``config.formalism.iit.system_partition_include_total`` has this role.
+
+    Returns
+    -------
+    int
+        The number of partitions.
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is negative.
+    """
     if n < 0:
         raise ValueError(f"n must be nonnegative; got {n}")
     return int(n == 1 or include_total) + sum(

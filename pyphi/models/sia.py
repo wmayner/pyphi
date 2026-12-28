@@ -1,10 +1,10 @@
 # models/sia.py
-"""IIT 3.0 ``SystemIrreducibilityAnalysis`` (system-level Φ result).
+"""The analysis of a system under IIT 3.0.
 
-The system irreducibility analysis of IIT is the class of the same name in
-:mod:`pyphi.formalism.iit4`. The class here is the result type that
-:func:`pyphi.formalism.iit3.sia` produces, used to reproduce results
-published under IIT 3.0 (see :doc:`/howto/earlier-versions`).
+:class:`IIT3SystemIrreducibilityAnalysis` is used to reproduce results
+published under IIT 3.0 (see :doc:`/howto/earlier-versions`). For the current
+version of the theory, the class is
+:class:`pyphi.formalism.iit4.SystemIrreducibilityAnalysis`.
 """
 
 from __future__ import annotations
@@ -46,42 +46,55 @@ _RENAMED_ATTRIBUTES = {
 class IIT3SystemIrreducibilityAnalysis(
     HasProvenance, Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable
 ):
-    """An analysis of system irreducibility (Φ).
+    """The irreducibility of a system under IIT 3.0, with its Φ.
 
-    Contains the Φ value of the :class:`~pyphi.system.System` and the
-    intermediate results obtained in the course of computing it.
+    ``pyphi.analyze(substrate, state, formalism="IIT_3_0").sia`` returns one. In
+    IIT 3.0, Φ is the distance between the cause-effect structures of the system
+    before and after its minimum information partition, the partition that makes
+    the least difference.
 
-    These can be compared with the built-in Python comparison operators (``<``,
-    ``>``, etc.). Ordering is by :meth:`order_by`: raw Φ values are compared
-    first, then the minimum-information partition's lexicographic key.
-    Precision-tolerant clustering is applied at decision sites by
-    :mod:`pyphi.resolve_ties`, not by these operators.
+    Use :meth:`explain` for what determined Φ, :meth:`diff` to compare two
+    analyses, ``to_pandas()`` for a table and ``save()`` to write one to a file.
 
     Attributes
     ----------
     phi : float
-        The Φ value for the system, i.e. the distance between the
-        unpartitioned and partitioned cause-effect structures under the
-        minimum-information partition.
-    distinctions : Distinctions
-        The cause-effect structure of the unpartitioned system, computed in
-        the course of the Φ analysis. ``None`` when the analysis
-        short-circuited to zero Φ before the cause-effect structure was
-        computed (e.g. the system is not strongly connected); retrieve it via
-        :func:`pyphi.formalism.iit3.ces` in that case.
+        Φ, the system-level quantity of IIT 3.0.
+    distinctions : Distinctions or None
+        The distinctions of the unpartitioned system. ``None`` if Φ was found to be
+        0 before they were computed.
     partitioned_distinctions : Distinctions
-        The cause-effect structure when the system is partitioned according to
-        the MIP.
+        The distinctions of the system under the minimum information partition.
     partition : DirectedBipartition
-        The minimum-information partition.
+        The minimum information partition.
     unit_indices : tuple[int, ...]
-        Indices of the nodes the analysis was computed over.
+        The indices of the system's units.
     unit_labels : UnitLabels
-        Labels corresponding to ``unit_indices``.
+        The labels of the substrate's units.
     current_state : tuple[int, ...]
-        The state of the system's units at the time of analysis, one entry
-        per unit in ``unit_indices`` (not the state of the whole
-        substrate).
+        The state of each unit in ``unit_indices``.
+    reasons : list[NullResultReason]
+        Why Φ is 0 without a full search. Empty if the search was made.
+    runner_up : RunnerUp or None
+        The partition with the next larger Φ. ``None`` if there was no other or
+        the search stopped at a partition with Φ = 0.
+    config : ConfigSnapshot or None
+        The settings used for the analysis.
+    provenance : Provenance or None
+        The versions, time and duration of the computation.
+    system_fingerprint : str or None
+        Identifies the system that was analyzed. PyPhi uses it to refuse an
+        analysis that belongs to another system.
+    search_domain : str or None
+        ``"configured"`` for an analysis computed by PyPhi, and ``None`` if this
+        was not recorded.
+
+    Notes
+    -----
+    An analysis is true in a boolean test when Φ > 0. ``<``, ``>`` and ``max()``
+    compare Φ exactly, then the partitions in a fixed order. Where PyPhi itself
+    selects among analyses, it treats values of Φ that are equal at the
+    configured precision as tied.
     """
 
     _formalism_family = "IIT_3_0"
@@ -212,7 +225,14 @@ class IIT3SystemIrreducibilityAnalysis(
         return tuple(findings)
 
     def explain(self) -> Explanation:
-        """A typed account of why this Φ value came out as it did."""
+        """Explain what determined Φ.
+
+        Returns
+        -------
+        Explanation
+            The minimum information partition and the runner-up, or why the
+            result is null.
+        """
         return Explanation(
             subject=f"Φ = {format_value(self.phi)}",
             level="system",
@@ -220,7 +240,24 @@ class IIT3SystemIrreducibilityAnalysis(
         )
 
     def diff(self, other) -> ResultDiff:
-        """Structured delta from this SIA to ``other`` (``a.diff(b)``)."""
+        """Compare this analysis with another and return what changed.
+
+        Parameters
+        ----------
+        other : IIT3SystemIrreducibilityAnalysis
+            The analysis to compare with.
+
+        Returns
+        -------
+        ResultDiff
+            The change in Φ from this analysis to ``other`` (``delta_phi``),
+            whether the partition changed, and the settings that differ.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` was not computed under IIT 3.0.
+        """
         if not isinstance(other, IIT3SystemIrreducibilityAnalysis):
             raise TypeError(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
@@ -237,7 +274,7 @@ class IIT3SystemIrreducibilityAnalysis(
         )
 
     def print(self):
-        """Print this SystemIrreducibilityAnalysis."""
+        """Print the analysis as text."""
         import sys
 
         sys.stdout.write(str(self) + "\n")
@@ -262,7 +299,7 @@ class IIT3SystemIrreducibilityAnalysis(
     def __bool__(self):
         """Return whether Φ is positive at the precision of this analysis.
 
-        A Φ that is zero within tolerance or negative is falsy. A negative Φ
+        A Φ that is zero within tolerance or negative is false. A negative Φ
         arises only from a system-level measure that is a signed difference
         (``ces_measure="SUM_SMALL_PHI"``), where it means that the minimum
         information partition does not lower the summed φ, so the system is
@@ -292,18 +329,24 @@ class IIT3SystemIrreducibilityAnalysis(
         raise AttributeError(message)
 
     def order_by(self) -> tuple[Any, bytes]:
-        """Sort key: ``(phi, partition.lex_key())``."""
+        """Return the values that comparison operators use.
+
+        Returns
+        -------
+        tuple[float, bytes]
+            Φ, then a key that puts partitions in a fixed order.
+        """
         if self.partition is None:
             return (self.phi, b"")
         return (self.phi, self.partition.lex_key())
 
     @property
     def ties(self) -> list[Any]:
-        """The full tied set this SIA belongs to (winner first, peers after).
+        """This analysis, and one for each other partition with the same Φ.
 
-        For an SIA without ties, returns a single-element list containing self.
-        Populated by ``set_ties`` after partition evaluation; preserved across
-        JSON round-trips via ``_tie_peers``.
+        A list in the order in which the partitions were evaluated. Only the
+        analysis returned by the search records its ties; for each of the others,
+        this property is a list of itself.
         """
         try:
             ties = self._ties
@@ -312,6 +355,13 @@ class IIT3SystemIrreducibilityAnalysis(
         return ties if ties else [self]
 
     def set_ties(self, ties: list[Any]) -> None:
+        """Record the analyses that tie with this one.
+
+        Parameters
+        ----------
+        ties : list[IIT3SystemIrreducibilityAnalysis]
+            The whole group, including this analysis.
+        """
         items = list(ties)
         self._ties = () if (len(items) == 1 and items[0] is self) else items
 
@@ -321,10 +371,10 @@ def _null_sia(
     phi: float = 0.0,
     reasons: Any | None = None,
 ) -> IIT3SystemIrreducibilityAnalysis:
-    """Return an IIT3SystemIrreducibilityAnalysis with zero phi.
+    """Return an analysis with Φ = 0.
 
-    This is the analysis result for a reducible system. ``reasons`` records
-    why (a list of :class:`~pyphi.models.explanation.NullResultReason`).
+    ``reasons`` says why the system is reducible, as a list of
+    :class:`~pyphi.models.explanation.NullResultReason`.
     """
     return IIT3SystemIrreducibilityAnalysis(
         phi=phi,

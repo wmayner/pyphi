@@ -1,31 +1,20 @@
 # models/ces.py
-"""Cause-effect structure: distinctions + relations (Albantakis et al. 2023).
+"""The cause-effect structure that a system specifies.
 
-Albantakis et al. (2023) distinguish two terms:
+:class:`CauseEffectStructure` holds a system's distinctions and the relations
+among them. A *Φ-structure* is the cause-effect structure of a complex
+(Albantakis et al. 2023, p. 11). PyPhi uses the same class for both: a
+structure is a Φ-structure when the system that specifies it is a complex.
 
-- *Cause-effect structure* — the distinctions plus relations specified by
-  *any* candidate system (reducible or not).
-- *Φ-structure* — the cause-effect structure of a *complex* (a maximally
-  irreducible substrate). The paper (p. 11) reserves the Greek-Φ
-  spelling for that complex-specific reading.
-
-PyPhi exposes only :class:`CauseEffectStructure` as a runtime type;
-the "this is a Φ-structure" reading is communicated by context (the
-substrate that specified the CES is a maximal substrate, i.e. a
-complex). The bag-of-distinctions side (without relations) is
-:class:`pyphi.models.distinctions.Distinctions` — see that module's
-docstring.
-
-The algorithm that computes cause-effect structures is ``ces()`` in
-:mod:`pyphi.formalism.iit4`.
+:class:`PhiFold` and :class:`InducedSubstructure` are parts of a structure,
+returned by its :meth:`~CauseEffectStructure.fold` and
+:meth:`~CauseEffectStructure.induce` methods.
 
 Notes
 -----
-For results computed under an earlier version of IIT (see
-:doc:`/howto/earlier-versions`): IIT 3.0 has no relations, so
-``ces()`` in :mod:`pyphi.formalism.iit3` returns a
-:class:`CauseEffectStructure` whose relations are an empty
-:class:`~pyphi.relations.NullRelations`.
+IIT 3.0 has no relations (see :doc:`/howto/earlier-versions`). A structure
+computed under it holds an empty :class:`~pyphi.relations.NullRelations`, and
+its Φ is the system-level value ``ces.sia.phi``.
 """
 
 from __future__ import annotations
@@ -121,39 +110,68 @@ def _same_relations(a: Relations, b: Relations, seeds: Iterable | None = None) -
 class CauseEffectStructure(
     HasProvenance, Displayable, cmp.Orderable, ToPandasMixin, Serializable
 ):
-    """A Φ-structure: SIA + distinctions + relations.
+    """The cause-effect structure of a system: its distinctions and relations.
 
-    System-level quantities are reached through the wrapped
-    :attr:`sia`: the system integrated information value via ``ps.sia.phi``,
-    the system partition via ``ps.sia.partition``, and the specified system
-    state via ``ps.sia.system_state``.
+    ``pyphi.analyze(substrate, state).ces`` and
+    :meth:`System.ces() <pyphi.system.System.ces>` return one. Iterating over it
+    gives its distinctions, and ``relations`` holds its relations. Its Φ is
+    :attr:`big_phi`; φₛ and the rest of the system's analysis are in ``sia``.
 
-    A structure is also a container of its distinctions. ``len(ces)`` is
-    their number and iterating yields them. Indexing with an integer or a
-    slice is positional (``ces[0]``, ``ces[:2]``); indexing with a mechanism,
-    given as unit labels or unit indices, returns the distinction that
-    mechanism specifies (``ces["A"]``, ``ces["A", "B"]``, ``ces[(0, 1)]``)
-    and raises :class:`KeyError` when it specifies none. A single unit given
-    by index is written as a one-element tuple, ``ces[(0,)]``, since a bare
-    integer is a position. :meth:`get` and ``in`` take a mechanism the same
-    way.
+    Use ``to_pandas()`` for a table with one row per distinction,
+    :meth:`explain` for what determined φₛ, :meth:`diff` to compare two
+    structures, :meth:`plot` to draw one, and ``save()`` to write it to a file.
+    :meth:`fold` and :meth:`induce` select a part of it.
+
+    Attributes
+    ----------
+    sia : SystemIrreducibilityAnalysis
+        The analysis of the system that specifies this structure, with φₛ
+        (``sia.phi``), the minimum partition (``sia.partition``) and the
+        specified cause-effect state (``sia.system_state``).
+    distinctions : ResolvedDistinctions
+        The distinctions whose cause and effect are congruent with the system's
+        specified state.
+    relations : Relations
+        The relations among those distinctions. By default they are counted and
+        summed in closed form without being listed; see
+        :class:`~pyphi.relations.AnalyticalRelations`.
+    config : ConfigSnapshot or None
+        The settings used for the computation, or ``None`` if unknown.
+    provenance : Provenance or None
+        The versions, time and duration of the computation, or ``None`` if they
+        were not recorded.
+    scope : CESScope or None
+        The limits placed on the mechanisms and purviews considered, or ``None``
+        if there were none.
 
     Notes
     -----
-    A structure is truthy when it has at least one distinction, whatever its
-    system integrated information: a reducible system (φₛ = 0) still
-    specifies a cause-effect structure. Test ``ces.sia`` for irreducibility.
+    ``len(ces)`` is the number of distinctions. An integer or a slice selects by
+    position (``ces[0]``, ``ces[:2]``). Unit labels, or a tuple of unit indices,
+    name a mechanism and select the distinction it specifies (``ces["A"]``,
+    ``ces["A", "B"]``, ``ces[(0, 1)]``, and ``ces[(0,)]`` for a single unit); a
+    mechanism that specifies none raises :class:`KeyError`. :meth:`get` and
+    ``in`` take a mechanism in the same form.
 
-    Structures are ordered by the system integrated information of
-    :attr:`sia` (φₛ; Φ for a structure computed under IIT 3.0), the quantity
-    by which complexes are selected, and not by the structure integrated
-    information :attr:`big_phi`.
+    A structure is true in a boolean test when it has at least one distinction.
+    A system with φₛ = 0 still specifies a cause-effect structure, so test
+    ``ces.sia`` to ask whether φₛ is positive.
 
-    Two structures are equal when their system analyses, distinctions and
-    relations are equal. The form in which the relations are stored is not
-    part of the value: a structure computed with
-    ``relation_computation="ANALYTICAL"`` equals the same structure computed
-    with ``"CONCRETE"``.
+    ``<``, ``>`` and ``max()`` compare structures by φₛ, the quantity that
+    selects complexes, and not by Φ. Two structures are equal when their system
+    analyses, distinctions, relations and scopes are equal. Relations in closed
+    form equal the same relations listed one by one.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> ces = pyphi.examples.basic_system().ces()
+    >>> [distinction.mechanism_label for distinction in ces]
+    ['b', 'c']
+    >>> ces["C"].effect_purview
+    (0, 1)
+    >>> ces.big_phi
+    1.125
     """
 
     sia: Any  # SystemIrreducibilityAnalysis of the formalism that computed it
@@ -181,18 +199,14 @@ class CauseEffectStructure(
 
     @property
     def components(self) -> Iterator[Any]:
-        """Every component of the structure: each distinction, then each
-        relation.
+        """Every distinction in the structure, followed by every relation.
 
         Notes
         -----
-        Relations held in closed form
-        (``relation_computation="ANALYTICAL"``, the default) are enumerated
-        for this, with
-        :meth:`~pyphi.relations.AnalyticalRelations.materialize`. Their
-        number grows exponentially with the number of distinctions, so
-        check ``relations.num_relations()`` before iterating a large
-        structure.
+        Iterating lists the relations one by one, even when the structure holds
+        them in closed form (the default). Their number can grow exponentially
+        with the number of distinctions, so check ``relations.num_relations()``
+        first.
         """
         from pyphi.relations import AnalyticalRelations
 
@@ -203,7 +217,7 @@ class CauseEffectStructure(
         yield from relations
 
     def _unit_labels(self) -> Any:
-        """The node labels of the structure's units, or ``None``."""
+        """The labels of the structure's units, or ``None``."""
         labels = getattr(self.sia, "unit_labels", None)
         if labels is None:
             labels = self.distinctions._unit_labels()
@@ -223,7 +237,7 @@ class CauseEffectStructure(
             If ``mechanism`` is not a label or a sequence of units.
         ValueError
             If it names an unknown unit, or names a unit by label when the
-            structure has no node labels.
+            structure has no unit labels.
         """
         return self.distinctions._mechanism_indices(
             mechanism,
@@ -248,7 +262,7 @@ class CauseEffectStructure(
         )
 
     def get(self, mechanism: Any, default: Any = None) -> Any:
-        """Return the distinction specified by ``mechanism``, or ``default``.
+        """Return the distinction specified by a mechanism, or a default.
 
         Parameters
         ----------
@@ -309,15 +323,19 @@ class CauseEffectStructure(
 
     @property
     def relation_closed(self) -> bool:
-        """Whether every relation's relata are members of ``distinctions``.
+        """Whether every relation is among this object's own distinctions.
 
-        True for complete structures and induced substructures; False for
-        folds, whose incident relations may reference distinctions outside
-        the seed set.
+        True for a whole structure and for an :class:`.InducedSubstructure`.
+        False for a :class:`.PhiFold`, whose relations can include distinctions
+        outside the fold.
         """
         return True
 
     def order_by(self) -> float:
+        """Return φₛ, the value that comparison operators use.
+
+        Under IIT 3.0 it is that version's system-level Φ.
+        """
         return self.sia.phi
 
     def __hash__(self) -> int:
@@ -352,23 +370,51 @@ class CauseEffectStructure(
 
     @property
     def reading_status(self) -> str | None:
-        """Certainty of the mechanism readings after the Composition appeal."""
+        """How settled the choice among tied causes and effects is.
+
+        A mechanism can have several causes, or several effects, that tie: more
+        than one purview with the same maximal φ, or more than one state that it
+        specifies equally strongly. Each possible answer is called a *reading*
+        of the mechanism. PyPhi keeps the combination of readings, one per
+        distinction, that gives the largest Φ. This property says how certain
+        that choice is:
+
+        - ``"unique"``: only one combination is possible, or only one gives the
+          largest Φ.
+        - ``"tied"``: several combinations give the largest Φ. The structure
+          shows the first of them in a fixed order.
+        - ``"indeterminate"``: several do, and at least two of the resulting
+          structures differ by more than the names of their units.
+        - ``"unknown"``: the combination shown gives the largest Φ, but PyPhi did
+          not establish whether others do too.
+        - ``"uncertified"``: the readings were chosen one distinction at a time,
+          so another combination may give a larger Φ.
+        - ``None``: not recorded.
+
+        See :doc:`/howto/tie-breaking`.
+        """
         from .quality import reading_quality
 
         return reading_quality(self.distinctions)["reading_status"]
 
     @property
     def big_phi_is_lower_bound(self) -> bool:
-        """Whether scoped Φ bounds full Φ for the same system and specified state.
+        """Whether Φ here is a certified lower bound on the full structure's Φ.
 
-        False for a full structure and when the recorded scope or resolution
-        method is insufficient to certify a bound. The bound requires exact
-        mechanism partitions, all purviews, and readings whose contributions
-        cannot change when additional mechanisms are included.
-        Even if this subset was searched exhaustively, joint resolution on
-        the full set can change a reading or fall back to a greedy pass.
-        A scope inherited from precomputed distinctions describes their
-        selection. It cannot establish a bound for the receiving system.
+        This matters for a structure computed with a ``scope``, which leaves out
+        some mechanisms or purviews. When True, the Φ of the same system in the
+        same specified state, computed without a scope, is at least
+        :attr:`big_phi`. It is always False for a structure without a scope,
+        whose Φ is already the full value.
+
+        Notes
+        -----
+        The bound holds only when the scope limits mechanisms and not purviews,
+        every partition search was exact and covered the configured partitions,
+        and no choice among tied causes and effects could change as mechanisms
+        are added (``distinctions.resolution_method`` is ``"unique"`` or
+        ``"equivalent"``). A scope that came with precomputed distinctions does
+        not qualify, because it cannot be checked against this system.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -498,22 +544,26 @@ class CauseEffectStructure(
 
     @property
     def sum_phi_relations(self):
+        """Σφ_r, the sum of φ over the relations."""
         return self.relations.sum_phi()
 
     @property
     def sum_phi_distinctions(self):
+        """Σφ_d, the sum of φ over the distinctions."""
         return self.distinctions.sum_phi()
 
     @property
     def big_phi(self):
-        """float: Φ, the structure integrated information — the sum of
-        distinction and relation φ.
+        """Φ, the structure integrated information.
+
+        The sum of φ over the distinctions and relations. It is a different
+        quantity from φₛ, which is ``sia.phi``.
 
         Raises
         ------
         AttributeError
-            For a structure computed under IIT 3.0, which has no relations and
-            so no structure integrated information. That version's Φ is the
+            If the structure was computed under IIT 3.0, which has no relations
+            and so no structure integrated information. That version's Φ is the
             system-level value ``sia.phi``.
         """
         if system_phi_label(self.config, self.sia) == "Φ":
@@ -552,13 +602,30 @@ class CauseEffectStructure(
         return self.distinctions._selection(tuple(members.values()))
 
     def fold(self, distinctions) -> PhiFold:
-        """Return the Φ-fold seeded by the given distinctions.
+        """Return the Φ-fold of one or more distinctions.
 
-        ``distinctions`` is an iterable of :class:`Distinction` objects or
-        mechanisms drawn from this structure, each mechanism given as unit
-        labels or unit indices (``("A", "B")``, ``"A"`` or ``(0, 1)``). The
-        fold contains those distinctions and every relation incident to at
-        least one of them. Each mechanism counts once.
+        A Φ-fold is a set of distinctions together with every relation that
+        includes at least one of them. Use it to ask which part of the structure
+        a mechanism is responsible for.
+
+        Parameters
+        ----------
+        distinctions : Iterable
+            Distinctions of this structure, or their mechanisms as unit labels
+            or unit indices. Give a list even for one mechanism, as in
+            ``ces.fold([("A", "B")])``. A repeated mechanism counts once.
+
+        Returns
+        -------
+        PhiFold
+            The distinctions and their relations, with this structure as its
+            ``parent``.
+
+        Raises
+        ------
+        ValueError
+            If a mechanism specifies no distinction in this structure, or if the
+            structure was computed under IIT 3.0, which has no relations.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -595,29 +662,28 @@ class CauseEffectStructure(
         )
 
     def distinction_folds(self):
-        """Yield the single-distinction Φ-fold of each distinction, in order."""
+        """Yield the Φ-fold of each distinction by itself, in order."""
         for distinction in self.distinctions:
             yield self.fold([distinction])
 
     def distinction_importance(self):
-        """Rank the distinctions by their additive contribution to Φ.
+        """Return each distinction's contribution to Φ, largest first.
 
-        Each distinction's importance is its single-distinction Φ-fold
-        contribution: its own φ plus its share of each incident relation's
-        φ (``φ_r / |r|`` per bound seed). These contributions sum to
-        ``big_phi`` up to floating-point rounding. The analytical backend
-        sorts each overlap group once and accumulates the shares for all
-        distinctions in the group together. The concrete backend visits
-        each stored relation to apportion its strength to all its members.
+        A distinction contributes its own φ_d and an equal share of the φ_r of
+        each relation it belongs to: φ_r divided by the number of distinctions in
+        the relation. The contributions sum to :attr:`big_phi`, up to rounding.
 
         Returns
         -------
         list[tuple[Distinction, float]]
-            ``(distinction, contribution)`` pairs, sorted by descending
-            contribution; ties are broken by mechanism for determinism. The
-            removal cost of a distinction (everything its relations carry,
-            not just its share) is the ``big_phi`` of its fold:
-            ``self.fold([distinction]).big_phi``.
+            Pairs of a distinction and its contribution. Equal contributions are
+            ordered by mechanism.
+
+        Notes
+        -----
+        The Φ that would be lost along with a distinction is at least as large,
+        because its relations are lost entirely and not only its share of them.
+        That value is ``ces.fold([distinction]).big_phi``.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -635,20 +701,30 @@ class CauseEffectStructure(
         return sorted(pairs, key=lambda pair: (-pair[1], tuple(pair[0].mechanism)))
 
     def induce(self, distinctions) -> InducedSubstructure:
-        """Return the induced substructure on the given distinctions: those
-        distinctions plus exactly the relations whose relata are all among
-        them.
+        """Return the part of the structure made up of the given distinctions.
 
-        ``distinctions`` is an iterable of :class:`Distinction` objects or
-        mechanisms drawn from this structure, each mechanism given as unit
-        labels or unit indices (``("A", "B")``, ``"A"`` or ``(0, 1)``).
-        Each mechanism counts once. Because a relation's φ depends only on
-        its relata, the induced relation set equals what computing relations
-        over the subset from scratch would produce. The result is
-        relation-closed (no dangling relata), so it
-        can be displayed, aggregated, and projected as a self-contained
-        object — but it is a view of this structure, not the cause-effect
-        structure of any system.
+        It contains those distinctions and every relation whose members are all
+        among them. Because a relation's φ depends only on its members, these
+        are the relations that the distinctions would have on their own.
+
+        Parameters
+        ----------
+        distinctions : Iterable
+            Distinctions of this structure, or their mechanisms as unit labels
+            or unit indices. Give a list even for one mechanism, as in
+            ``ces.induce([("A", "B")])``. A repeated mechanism counts once.
+
+        Returns
+        -------
+        InducedSubstructure
+            The selected distinctions and relations, with this structure as its
+            ``parent``. It is a part of this structure, not the cause-effect
+            structure of a smaller system.
+
+        Raises
+        ------
+        ValueError
+            If a mechanism specifies no distinction in this structure.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -678,17 +754,14 @@ class CauseEffectStructure(
         )
 
     def _check_same_frame(self, other: CauseEffectStructure) -> None:
-        """Raise unless ``other`` has the same candidate-system node indices
-        and current state.
+        """Raise unless ``other`` has the same system units and current state.
 
-        Value-based distinction identity is only meaningful within one
-        frame; combining structures across frames would silently produce
-        empty results instead of raising. A structure does not record its
-        substrate, so two structures from *different substrates* with
-        identical node indices and state cannot be detected here; for such
-        pairs the combination degrades safely to an empty intersection,
-        because distinction equality also compares purviews, φ, and
-        repertoires. The config snapshots are not compared.
+        Distinctions of different systems or states can be equal, so combining
+        their structures would give a result instead of an error. A structure
+        does not record its substrate, so two structures from *different
+        substrates* with the same unit indices and state are not detected here.
+        Their combination contains only the distinctions that agree in purviews,
+        φ and repertoires. The configurations are not compared.
         """
         from pyphi.condensation import _sia_unit_indices
 
@@ -707,27 +780,63 @@ class CauseEffectStructure(
             )
 
     def meet(self, other: CauseEffectStructure) -> InducedSubstructure:
-        """The induced substructure on the distinctions common to both
-        structures (value equality).
+        """Return the distinctions that two structures share, with their relations.
 
-        Because a relation's φ depends only on its relata, the result's
-        relation set equals the intersection of the two structures'
-        relation sets. Requires both structures to be in the same frame;
-        raises ``ValueError`` otherwise. The result is a view of ``self``.
+        Distinctions are shared when they have the same mechanism, cause, effect
+        and φ. The relations are those common to both structures.
+
+        Parameters
+        ----------
+        other : CauseEffectStructure
+            A structure of the same units in the same state, for example one
+            computed with another setting.
+
+        Returns
+        -------
+        InducedSubstructure
+            The shared part, taken from this structure.
+
+        Raises
+        ------
+        ValueError
+            If the two structures have different units or a different state.
         """
         self._check_same_frame(other)
         common = set(self.distinctions) & set(other.distinctions)
         return self.induce(d.mechanism for d in common)
 
     def relabel(self, mapping, unit_labels=None) -> CauseEffectStructure:
-        """Return this structure rewritten through the node-index bijection
-        ``mapping``. See :func:`pyphi.relabel.relabel_ces`."""
+        """Return this structure with its units renumbered.
+
+        No φ value changes. See ``pyphi.relabel.relabel_ces()``.
+
+        Parameters
+        ----------
+        mapping : Mapping[int, int] or Sequence[int]
+            The new index of each unit, keyed by its current index, or a
+            permutation whose entry ``i`` is the new index of unit ``i``.
+        unit_labels : UnitLabels, optional
+            The labels to use with the new indices. By default the current
+            labels are kept, so that a unit takes the label of its new index.
+
+        Returns
+        -------
+        CauseEffectStructure
+            The renumbered structure.
+        """
         from pyphi.relabel import relabel_ces
 
         return relabel_ces(self, mapping, unit_labels=unit_labels)
 
     def explain(self) -> Any:
-        """Explain the underlying SIA together with this structure's φ totals."""
+        """Explain what determined φₛ, and add the structure's φ totals.
+
+        Returns
+        -------
+        Explanation
+            The explanation of ``sia``, followed by Σφ_d, Σφ_r and Φ, and by
+            how tied causes and effects were chosen if there was a choice.
+        """
         from dataclasses import replace
 
         from pyphi.relations import NullRelations
@@ -851,26 +960,40 @@ class CauseEffectStructure(
         return tuple(changes)
 
     def diff(self, other) -> ResultDiff:
-        """Structured delta from this cause-effect structure to ``other``.
+        """Compare this structure with another and return what changed.
 
-        Under IIT 4.0 a structure has two integrated-information values and
-        the delta reports both under their own names: ``delta_big_phi`` is
-        the change in structure integrated information Φ, which the subject
-        line states, and ``delta_phi`` is the change in system integrated
-        information φₛ. Under IIT 3.0, which has a single system-level Φ,
-        ``delta_phi`` is the change in that Φ and ``delta_big_phi`` is
-        ``None``.
+        Changes are from this structure to ``other``: the change in Φ
+        (``delta_big_phi``) and in φₛ (``delta_phi``), the distinctions gained,
+        lost or changed, and how the relations differ. A distinction counts as
+        changed if its φ_d or one of its purviews differs.
 
-        The structural changes include differences visible at the finer
-        of the two recorded precisions. If either record is missing, the
-        comparison uses the active precision.
+        Relations are compared by their number and Σφ_r, in total and for each
+        degree (the number of distinctions that a relation joins). By default,
+        structures hold their relations in closed form. The individual relations
+        gained and lost are listed only if neither structure does.
+
+        Parameters
+        ----------
+        other : CauseEffectStructure
+            The structure to compare with.
+
+        Returns
+        -------
+        ResultDiff
+            The differences.
 
         Raises
         ------
         TypeError
-            If ``other`` is not a cause-effect structure, or if one
-            structure was computed under IIT 3.0 and the other under
-            IIT 4.0, whose Φ are different quantities.
+            If ``other`` is not a cause-effect structure, or if only one of the
+            two was computed under IIT 3.0. Their Φ are different quantities.
+
+        Notes
+        -----
+        Values are compared at the finer of the two recorded precisions, or at
+        the current precision if either is unknown. For two structures computed
+        under IIT 3.0, ``delta_phi`` is the change in that version's Φ and
+        ``delta_big_phi`` is ``None``.
         """
         if not isinstance(other, CauseEffectStructure):
             raise TypeError(
@@ -911,10 +1034,18 @@ class CauseEffectStructure(
 
 @dataclass(frozen=True, eq=False, repr=False)
 class StructureView(CauseEffectStructure):
-    """A part of a cause-effect structure, carrying the structure it was
-    taken from as ``parent``. Concrete views are :class:`PhiFold`
-    (seeds + incident relations) and :class:`InducedSubstructure`
-    (distinction subset + the relations contained in it)."""
+    """A part of a cause-effect structure.
+
+    This is the base class of :class:`PhiFold` and :class:`InducedSubstructure`,
+    which :meth:`CauseEffectStructure.fold` and
+    :meth:`CauseEffectStructure.induce` return. A part cannot be saved; save its
+    ``parent`` and select the part again after loading.
+
+    Attributes
+    ----------
+    parent : CauseEffectStructure
+        The structure that this part was taken from.
+    """
 
     parent: CauseEffectStructure = field(kw_only=True)
 
@@ -926,45 +1057,51 @@ class StructureView(CauseEffectStructure):
         )
 
     def save(self, target: Any, **kwargs: Any) -> None:
-        """Views have no serialized form; save the parent structure."""
+        """Not available for a part of a structure. Save ``parent`` instead.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError(self._not_serializable_message())
 
 
 @dataclass(frozen=True, eq=False, repr=False)
 class InducedSubstructure(StructureView):
-    """A relation-closed slice of a cause-effect structure: a subset of its
-    distinctions together with exactly the relations whose relata all
-    belong to the subset.
+    """Some of a structure's distinctions, with the relations among them.
 
-    Every relation endpoint is present (``relation_closed`` is True), so
-    aggregation and projection treat it as self-contained. It is not the
-    cause-effect structure of any system: its distinctions were computed
-    and congruence-resolved in the parent structure's frame.
+    :meth:`CauseEffectStructure.induce` and :meth:`CauseEffectStructure.meet`
+    return one. It has the attributes and methods of a
+    :class:`CauseEffectStructure`, but it is not the cause-effect structure of
+    any system: whether its causes and effects are congruent, and how ties among
+    them were resolved, was decided in the whole structure (``parent``).
     """
 
 
 @dataclass(frozen=True, eq=False, repr=False)
 class PhiFold(StructureView):
-    """A slice of a cause-effect structure: a set of seed distinctions and
-    the relations incident to them.
+    """A Φ-fold: some of a structure's distinctions and all of their relations.
 
-    ``distinctions`` holds the seeds; ``relations`` holds every relation that
-    binds at least one seed; ``sia`` and ``config`` come from the structure the
-    fold was taken from, available as ``parent``. A fold is not a self-contained
-    cause-effect structure — its relations may reference distinctions outside
-    ``distinctions`` — so it is not accepted by ``plot_ces``/``project_ces``;
-    use :meth:`plot` or :func:`~pyphi.visualize.highlight_phi_fold` to
-    visualize it against its parent structure.
+    :meth:`CauseEffectStructure.fold` returns one. A Φ-fold is a part of the
+    cause-effect structure (Albantakis et al. 2023). The fold of one distinction
+    consists of that distinction and every relation it belongs to; the fold of
+    several is the union of theirs.
+
+    ``distinctions`` holds the chosen distinctions, ``relations`` every relation
+    that includes at least one of them, and ``parent`` the whole structure. The
+    relations can include distinctions outside the fold, so draw a fold with
+    :meth:`plot`, which shows it within its parent, rather than with
+    :func:`~pyphi.visualize.plot_ces`.
     """
 
     @property
     def relation_closed(self) -> bool:
-        """False: incident relations may reference non-seed distinctions."""
+        """False, because relations can include distinctions outside the fold."""
         return False
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this Φ-fold against its parent structure with
-        :func:`pyphi.visualize.highlight_phi_fold`.
+        """Draw this Φ-fold highlighted within its parent structure.
 
         Parameters
         ----------
@@ -1031,9 +1168,11 @@ class PhiFold(StructureView):
 
     @property
     def sum_phi_relations_contribution(self):
-        """Σ over incident relations of ``φ_r · |r ∩ F| / |r|``, where ``F``
-        is the set of seed distinctions — the seeds' share of each incident
-        relation's φ.
+        """The fold's share of Σφ_r.
+
+        Each relation counts in proportion to its members inside the fold: φ_r
+        times the number of its distinctions in the fold, divided by the number
+        of its distinctions.
         """
         from pyphi.relations import AnalyticalFoldRelations
 
@@ -1043,10 +1182,12 @@ class PhiFold(StructureView):
 
     @property
     def big_phi_contribution(self):
-        """The fold's additive contribution to the structure's Φ: the seed
-        distinctions' full φ plus the seeds' share of each incident
-        relation's φ (``φ_r · |r ∩ F| / |r|``). Summing this over the folds
-        of any partition of the structure's distinctions recovers
-        ``big_phi``.
+        """The fold's share of the parent structure's Φ.
+
+        The φ_d of its distinctions plus :attr:`sum_phi_relations_contribution`.
+        If the parent's distinctions are divided among several folds, their
+        contributions sum to its Φ. ``big_phi`` is larger than this share when a
+        relation includes distinctions outside the fold, because it counts the
+        whole φ of every relation.
         """
         return self.sum_phi_distinctions + self.sum_phi_relations_contribution

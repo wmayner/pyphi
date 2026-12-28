@@ -1,23 +1,25 @@
 # cache/__init__.py
-"""Memoization and caching utilities.
+"""Caches of results, and functions to inspect and empty them.
 
-Threading
----------
-Module-level caches and content-addressed caches share a process-wide memory
-budget. Their lock protects recency, byte accounting, statistics and
-invalidation. Cache misses compute outside the lock.
+PyPhi keeps repertoires, candidate purviews and other intermediate results in
+memory, so that each has to be computed only once. When the process reaches the
+share of the memory that ``pyphi.config.memory_ceiling_percentage`` allows, new
+results replace those that have gone unused for longest.
 
-Public surface
---------------
-- ``info()``: dict of name -> _CacheInfo across every registered cache.
-- ``clear_all()``: clear every registered in-memory cache. Persistent
-  on-disk stores are skipped; clear those by name.
-- ``clear(name)``: clear one cache by name (including persistent ones).
-- ``register(policy)``: register a CachePolicy adapter.
-- ``unregister(name)``: remove a registration.
+- :func:`~pyphi.cache.info` shows how many results each cache holds and how
+  often they were used.
+- :func:`~pyphi.cache.clear_all` empties the caches in memory, and
+  :func:`~pyphi.cache.clear` empties one cache.
 
-See :mod:`pyphi.cache.policy` for the CachePolicy Protocol and
-:mod:`pyphi.cache.registry` for the registry implementation.
+If ``pyphi.config.disk_cache_results`` is ``True``, complete results are also
+kept on disk, in the folder ``__pyphi_cache__`` in the working directory. This
+folder can also contain matrices of the distances between states, which the
+earth mover's distance of IIT 3.0 uses for large repertoires.
+
+Each process has its own caches in memory. All of its threads share them, and
+can use them at the same time.
+
+See :doc:`/howto/cache` for a guide.
 """
 
 import threading
@@ -32,11 +34,10 @@ from .cache_utils import _make_key
 
 
 class _DiskMemory:
-    """An on-disk joblib cache whose directory is created on first use.
+    """A cache on disk whose directory is created when it is first used.
 
-    ``joblib.Memory`` creates its directory when it is constructed and again
-    when a function is decorated, so building it at import would write to the
-    working directory of every program that imports PyPhi.
+    ``joblib.Memory`` creates its directory at once, so using it directly would
+    write to the working directory of every program that imports PyPhi.
     """
 
     def cache(self, func):
@@ -63,31 +64,31 @@ joblib_memory = _DiskMemory()
 
 
 def cache(typed: bool = False):
-    """Memoization decorator bounded by bytes.
+    """Return a decorator that keeps the results of a function in memory.
 
-    Arguments to the cached function must be hashable. Entries are held in a
-    :class:`pyphi.cache.cache_utils.ByteBoundedStore`, so the cache grows
-    freely until resident memory reaches the configured ceiling and then holds
-    its occupancy steady, evicting least recently used entries to admit new
-    ones.
-
-    The bound is on bytes rather than on entry count because a cached value
-    may be anything from a scalar to an array whose size grows exponentially
-    in the size of the system.
+    When the function is called again with the same arguments, the earlier
+    result is returned. The arguments must be hashable. The cache follows the
+    memory limit that is described in :mod:`pyphi.cache`, and
+    :func:`~pyphi.cache.info` lists it under the module and name of the
+    function.
 
     Parameters
     ----------
     typed : bool, optional
-        If ``True``, arguments of different types are cached separately: for
-        example, ``f(3.0)`` and ``f(3)`` are treated as distinct calls with
-        distinct results. Defaults to ``False``.
+        Whether equal arguments of different types, such as ``3`` and ``3.0``,
+        count as different (default ``False``).
+
+    Returns
+    -------
+    callable
+        The decorator, to be used as ``@cache()``.
 
     Notes
     -----
-    The decorated function exposes ``cache_info()``, which returns a
-    ``(hits, misses, currsize, nbytes, evictions, admissions, rejections)`` named tuple;
-    ``cache_clear()``, which empties the cache and resets its statistics; and
-    ``__wrapped__``, the underlying function.
+    The decorated function has three additional attributes. ``cache_info()``
+    returns the statistics that :func:`~pyphi.cache.info` describes.
+    ``cache_clear()`` empties the cache and resets them. ``__wrapped__`` is the
+    original function.
     """
     store = ByteBoundedStore()
     entries = store.data

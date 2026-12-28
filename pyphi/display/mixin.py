@@ -1,4 +1,4 @@
-"""The Displayable mixin: the single site that reads repr_verbosity."""
+"""The base class of everything that PyPhi displays, and the levels of detail."""
 
 from __future__ import annotations
 
@@ -20,39 +20,32 @@ def _verbosity() -> int:
 
 
 class Displayable:
-    """Provides ``repr`` / ``str`` / HTML from a subclass ``_describe()`` hook.
+    """Base class of objects that are printed as a summary in a box.
 
-    Verbosity policy (read from ``config.infrastructure.repr_verbosity``):
+    ``config.infrastructure.repr_verbosity`` sets how much is shown:
 
-    - ``LOW`` (0): the one-line compact form only.
-    - ``MEDIUM`` (1): the full card minus expensive embedded TPM grids
-      (e.g. a ``Substrate``'s TPM, a ``System``'s conditioned cause/effect
-      TPMs — which require computing marginals).
-    - ``HIGH`` (2, the default): everything in the standard card.
-    - ``FULL`` (3): the card plus all mathematical content (e.g. the
-      cut-matrix grid for an RIA/MICE partition).
-    - ``PROVENANCE`` (4): ``FULL`` plus a provenance section recording how,
-      when, and by what code the result was computed.
+    - ``LOW`` (0): one line, if the class has a one-line form.
+    - ``MEDIUM`` (1): the summary, without large tables such as a transition
+      probability matrix.
+    - ``HIGH`` (2, the default): the full summary.
+    - ``FULL`` (3): also details, such as the margin of each choice and the
+      connections that the partition of a mechanism cuts.
+    - ``PROVENANCE`` (4): also when, how and with which versions of the software
+      the result was computed.
 
-    ``_describe(verbosity)`` honors this: it returns a compact-only
-    ``Description`` at ``LOW`` (so no heavy sections are built) and gates
-    embedded TPM grids behind ``HIGH``.
+    A notebook shows the same content as HTML. In IPython, an object that is
+    inside a list or another container is shown on one line.
 
     Notes
     -----
-    ``repr`` and ``str`` of a subclass are the same card, including when the
-    subclass is a dataclass declared without ``repr=False``. The
-    :func:`~dataclasses.dataclass` decorator generates a ``__repr__`` that
-    lists the fields unless the class body already defines one, so a
-    subclass that inherits ``__repr__`` from this class has it placed in its
-    own namespace when it is created, before the decorator runs. A subclass
-    that defines ``__repr__`` itself, or inherits it from another class,
-    keeps its own.
+    A subclass implements ``_describe(verbosity)``, which returns a
+    :class:`~pyphi.display.description.Description`. At ``LOW`` it should set only
+    the title and the one-line form, and leave out anything slow to compute.
 
-    IPython's pretty printer uses the first class in the method resolution
-    order whose namespace holds ``_repr_pretty_`` or ``__repr__``, so
-    ``_repr_pretty_`` is placed in the subclass namespace together with
-    ``__repr__``; otherwise the latter would hide the former.
+    ``__repr__`` and ``_repr_pretty_`` are copied into each subclass when it is
+    created. Without this, the :func:`~dataclasses.dataclass` decorator would
+    replace ``__repr__``, and IPython would ignore ``_repr_pretty_``. A subclass
+    that defines or inherits another ``__repr__`` keeps it.
     """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -80,12 +73,7 @@ class Displayable:
     __str__ = __repr__
 
     def _compact_repr(self) -> str:
-        """A one-line summary suitable for embedding in another object's repr.
-
-        Describes at ``LOW`` so the compact form is produced without building
-        the (potentially expensive) full card. Returns the description's
-        ``compact`` form when defined, otherwise the title.
-        """
+        """Return a one-line summary, to show the object inside another one."""
         description = self._describe(LOW)
         return (
             description.compact if description.compact is not None else description.title
@@ -102,9 +90,7 @@ class Displayable:
         return render(description, backend="html", verbosity=verbosity)
 
     def _repr_pretty_(self, p, cycle: bool) -> None:
-        """IPython's pretty printer: the card on its own, the compact form
-        inside a container, so a list of results prints one line per item.
-        """
+        """Print the object in IPython: on one line if it is inside a container."""
         if cycle or len(p.stack) > 1:
             p.text(self._compact_repr())
         else:

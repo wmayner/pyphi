@@ -1,12 +1,4 @@
-"""Relational-role scatter renderer for CES projections.
-
-Positions come from a deterministic PCA of each distinction's composition
-vector (mechanism, cause purview, and effect purview unit memberships) — a
-reproducible stand-in for the t-SNE composition embedding of Haun & Tononi
-2019 (Figs 7-8). Roles are derived from the projection's purview-union
-inclusion flags (the closest computed structure to the paper's
-relation-defined extendedness).
-"""
+"""The ``"scatter"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
@@ -29,14 +21,11 @@ if TYPE_CHECKING:
 
 
 def _pca_coords(projection: CESProjection) -> list[tuple[float, float]]:
-    """First two principal components of distinction composition.
+    """Return the first two principal components of the units in each distinction.
 
-    Each distinction's vector concatenates the unit memberships of its
-    mechanism, cause purview, and effect purview, so no two distinctions
-    share a vector (mechanisms are unique). Components are sign-fixed
-    (largest-magnitude loading positive); zero-variance components fall
-    back to spreading nodes evenly by id, and points that still project
-    onto the same spot are spread apart on a small circle.
+    They are computed from which units are in the mechanism, the cause purview and the
+    effect purview. The same structure always gives the same coordinates. Distinctions
+    that would have the same position are moved apart, onto a small circle.
     """
     units = sorted(
         {
@@ -70,11 +59,10 @@ def _role(node) -> str:
 
 
 def _connected(projection: CESProjection) -> set[int]:
-    """Ids of distinctions related to at least one other distinction.
+    """Return the ids of the distinctions that have a relation with at least one other.
 
-    Read from the projection's ``related``, which covers every relation of
-    the structure. A projection assembled by hand without it is read from
-    its ``edges``, which are then taken to be every relation.
+    If ``projection.related`` is ``None``, ``projection.edges`` are taken to be all the
+    relations.
     """
     if projection.related is not None:
         return set(projection.related)
@@ -93,14 +81,27 @@ def render_scatter(
     size_by: str | None = "sum_phi_relations",
     color_by: str = "role",
 ) -> go.Figure:
-    """Scatter distinctions by composition, encoding relational roles.
+    """Draw which distinctions of a structure consist of similar units.
 
-    Marker size encodes ``size_by``; color encodes the relational-role
-    category (``color_by="role"``) or a numeric channel; circles mark
-    distinctions related to at least one other distinction, open diamonds
-    those that have no relation with another distinction. Sizes and symbols
-    are computed over every relation of the structure, whatever number of
-    relations the projection carries as edges.
+    This is the ``"scatter"`` view of :func:`~pyphi.visualize.plot_ces`, which explains
+    the figure. It covers every relation of the structure, however many are in
+    ``projection.edges``.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+    size_by, color_by
+        As in :func:`~pyphi.visualize.plot_ces`.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
     """
     go = require_plotly()
     check_choice("size_by", size_by, (None, *CHANNEL_TITLES))

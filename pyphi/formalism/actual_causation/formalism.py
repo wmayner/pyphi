@@ -1,4 +1,4 @@
-"""The AC_2019 actual-causation formalism object."""
+"""The class that defines actual causation for the configuration."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from . import compute
 
 
 class _Algorithms(TypedDict):
-    """Resolved callables shared by a request and its workers."""
+    """The measure and partition rules used throughout one analysis."""
 
     alpha_measure: DistributionMeasure
     mechanism_partition_scheme: MechanismPartitionScheme
@@ -37,14 +37,11 @@ def _resolve_ac_measures(
     partitioned_repertoire_scheme_name: str | None = None,
     mechanism_partition_scheme_name: str | None = None,
 ) -> _Algorithms:
-    """Resolve AC measure/scheme config into callables, checking compatibility.
+    """Return the measure and partition rules for an analysis, as functions.
 
-    Mirrors IIT's ``_resolve_system_measures``: an explicitly-passed name
-    overrides config; otherwise the live ``config.formalism.actual_causation``
-    is read so runtime overrides take effect. The chosen ``alpha_measure``
-    name is checked against ``formalism.compatible_measures`` before
-    resolution. Resolve both partition schemes here so every worker in a
-    search uses the same callables, including user-registered schemes.
+    Each is taken from the configuration unless its name is given. They are looked up
+    once, and the functions themselves are passed to parallel workers. Raises
+    ``MeasureNotCompatibleError`` if the formalism does not accept the measure.
     """
     from pyphi.measures.distribution import resolve_actual_causation_measure
 
@@ -77,14 +74,17 @@ def _resolve_ac_measures(
 
 @dataclass(frozen=True)
 class AC2019Formalism:
-    """Actual Causation formalism (Albantakis et al. 2019, "What Caused What?").
+    """Actual causation as defined by Albantakis et al. (2019).
 
-    The registered AC analog of the IIT formalism objects. Selected when
-    ``config.formalism.actual_causation.version == "AC_2019"``. Each method
-    resolves the configured ``alpha_measure`` (checked against
-    :attr:`compatible_measures`) and both partition schemes via
-    :func:`_resolve_ac_measures`, then delegates to the algorithms in
-    :mod:`.compute`.
+    :mod:`pyphi.actual` uses it when ``config.formalism.actual_causation.version`` is
+    ``"AC_2019"``, which is the only built-in version. To change part of the
+    definition, subclass it and register an instance (see
+    :class:`~pyphi.formalism.base.FormalismRegistry`).
+
+    Notes
+    -----
+    ``config.formalism.actual_causation.alpha_measure`` can be ``"PMI"``, the
+    definition in the paper, or ``"WPMI"``.
     """
 
     name: ClassVar[str] = "AC_2019"
@@ -93,7 +93,7 @@ class AC2019Formalism:
     _resolved: _Algorithms | None = field(default=None, repr=False, compare=False)
 
     def _for_request(self) -> AC2019Formalism:
-        """Bind one algorithm selection to a sweep over multiple transitions."""
+        """Return a copy that keeps the current settings for a series of transitions."""
         return replace(self, _resolved=self._algorithms())
 
     def _algorithms(self) -> _Algorithms:
@@ -106,11 +106,23 @@ class AC2019Formalism:
     def evaluate_account(
         self, transition: Any, direction: Any = Direction.BIDIRECTIONAL, **kwargs: Any
     ) -> Any:
-        """Compute the account (bidirectional) or directed account of a transition.
+        """Return the causal account of a transition.
 
-        A bidirectional call returns an :class:`~pyphi.models.Account`;
-        a directional call returns a :class:`~pyphi.models.DirectedAccount`.
-        Mechanism and purview restrictions apply in each requested direction.
+        Parameters
+        ----------
+        transition : Transition
+            The transition.
+        direction : Direction
+            ``Direction.CAUSE`` for the actual causes only, ``Direction.EFFECT`` for
+            the actual effects only. By default, both.
+        **kwargs
+            ``mechanisms``, ``purviews``, ``allow_neg``, ``parallel`` and ``progress``,
+            as in :func:`pyphi.actual.account`. Other names are ignored.
+
+        Returns
+        -------
+        Account or DirectedAccount
+            The irreducible causal links, in both directions or in one.
         """
 
         seen: Seen = {}
@@ -133,7 +145,25 @@ class AC2019Formalism:
     def evaluate_system(
         self, transition: Any, direction: Any = Direction.BIDIRECTIONAL, **kwargs: Any
     ) -> Any:
-        """Compute the system irreducibility analysis (big-alpha) of a transition."""
+        """Return the irreducibility analysis of a transition, with its 𝒜.
+
+        Parameters
+        ----------
+        transition : Transition
+            The transition.
+        direction : Direction
+            ``Direction.CAUSE`` to consider the actual causes only,
+            ``Direction.EFFECT`` for the actual effects only. By default, both.
+        **kwargs
+            ``parallel``, ``progress`` and the other keys of
+            ``config.infrastructure.parallel_partition_evaluation`` override that
+            option. Other names are ignored.
+
+        Returns
+        -------
+        AcSystemIrreducibilityAnalysis
+            The analysis for the minimum information partition.
+        """
         return compute._sia(
             transition,
             direction,
@@ -149,7 +179,27 @@ class AC2019Formalism:
         purview: Any,
         **kwargs: Any,
     ) -> Any:
-        """Compute the mechanism MIP over a purview."""
+        """Return the irreducibility analysis of an occurrence over a purview.
+
+        Parameters
+        ----------
+        transition : Transition
+            The transition.
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : tuple[int, ...]
+            The unit indices of the occurrence.
+        purview : tuple[int, ...]
+            The unit indices of the purview.
+        **kwargs
+            ``allow_neg``: whether α can be negative (default False). Other names are
+            ignored.
+
+        Returns
+        -------
+        AcRepertoireIrreducibilityAnalysis
+            The analysis for the minimum information partition.
+        """
         return compute._find_mip(
             transition,
             direction,
@@ -162,7 +212,28 @@ class AC2019Formalism:
     def evaluate_causal_link(
         self, transition: Any, direction: Any, mechanism: Any, **kwargs: Any
     ) -> Any:
-        """Compute the maximally-irreducible causal link for a mechanism."""
+        """Return the actual cause or effect of an occurrence.
+
+        Parameters
+        ----------
+        transition : Transition
+            The transition.
+        direction : Direction
+            ``Direction.CAUSE`` for the actual cause, ``Direction.EFFECT`` for the
+            actual effect.
+        mechanism : tuple[int, ...]
+            The unit indices of the occurrence.
+        **kwargs
+            ``purviews``: the unit indices of each purview to consider (default all).
+            ``allow_neg``: whether α can be negative (default False). Other names are
+            ignored.
+
+        Returns
+        -------
+        CausalLink
+            The link to the purview with the largest α. It is false if there is no
+            actual cause or effect.
+        """
         return compute._find_causal_link(
             transition,
             direction,

@@ -1,18 +1,13 @@
 # pyright: strict
-"""Build-time map from flat field name to owning (layer, sub-namespace) path.
+"""Which group each option belongs to, and the messages for names that do not exist.
 
-Used by :class:`pyphi.conf._global._GlobalConfig` ``__setattr__`` and
-``__getattribute__`` to route ``config.precision = 6`` to the correct frozen
-layer, and by ``override(**kwargs)`` to dispatch kwargs across layers.
+``FIELD_TO_LAYER`` gives the group of each option, and for the options of
+``formalism`` the subgroup, ``"iit"`` or ``"actual_causation"``.
+``pyphi.config`` uses it to read and set options by name. The names that are in
+both subgroups are left out, because they have to be used with a path.
 
-For non-formalism layers, the sub-namespace is ``None``. For formalism,
-it is ``"iit"`` or ``"actual_causation"``. Fields that collide between
-``IITConfig`` and ``ActualCausationConfig`` are EXCLUDED from
-:data:`FIELD_TO_LAYER` — flat writes to those names raise.
-
-The module also records former option names (:data:`RENAMED_FIELDS`,
-:data:`REMOVED_FIELDS`) and builds the error messages for unknown options and
-for assignments to the read-only layers, so each says how to write the option.
+The module also lists the option names of earlier versions of PyPhi, so that the
+error for an old name says which option to use.
 """
 
 from __future__ import annotations
@@ -31,13 +26,25 @@ from pyphi.constants import MIGRATION_GUIDE_URL
 
 
 class ConfigurationError(ValueError):
-    """Raised on config schema problems (collisions, unknown options, etc.)."""
+    """An option of ``pyphi.config`` does not exist, or its value cannot be used.
+
+    It is raised when an option is set, whether by assignment, in
+    ``pyphi.config.override`` or from a file, and the configuration stays as it
+    was. The message names the option and says what to change. One common cause
+    is to set ``version`` alone: a version of IIT needs its own measures and
+    partitions, so apply its preset, such as ``pyphi.iit3``.
+
+    It is a ``ValueError``. A value of the wrong type, or a number out of range,
+    usually raises ``ValueError`` itself.
+    """
 
 
 class UnregisteredValueError(ConfigurationError):
-    """A configured name that nothing is registered under, such as a misspelt
-    measure. No change to the other options makes it valid, so its message
-    carries no advice about options that must agree."""
+    """An option was set to a measure, scheme or rule that does not exist.
+
+    The message lists the names that can be used, and suggests one if the name
+    is misspelt.
+    """
 
 
 _MEASURES = ("formalism.iit.mechanism_phi_measure", "formalism.iit.system_phi_measure")
@@ -71,13 +78,10 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
     ),
     "validate_subsystem_states": ("infrastructure.validate_system_states",),
 }
-"""Former option names, lowercased, mapped to the dotted paths of the options
-that replace them.
+"""The options that take the place of each renamed option.
 
-Covers every renamed option in the migration guide's table of 1.x options and
-the options renamed during the 2.0 release candidates. Options whose name only
-changed case are not listed: their uppercase spelling still works.
-"""
+The keys are the earlier names in lower case. An option that only changed from
+upper to lower case is not listed, because its uppercase name still works."""
 
 REMOVED_FIELDS: dict[str, str] = {
     "repertoire_distance_differentiation": (
@@ -113,9 +117,10 @@ REMOVED_FIELDS: dict[str, str] = {
         "it had a single value and did not affect results",
     ),
 }
-"""Former option names, lowercased, that have no replacement option, mapped to
-what to do instead or why the option is gone (empty when there is nothing to
-say)."""
+"""What to do in place of each option that was removed.
+
+The keys are the earlier names in lower case. The text is empty if there is
+nothing to say."""
 
 
 def _build_field_map() -> dict[str, tuple[str, str | None]]:
@@ -171,28 +176,25 @@ _COLLIDING_FORMALISM_FIELDS: frozenset[str] = frozenset(
 
 
 def colliding_formalism_fields() -> set[str]:
-    """Field names existing in both IIT and AC sub-namespaces.
+    """Return the option names that IIT and actual causation both have.
 
-    Excluded from :data:`FIELD_TO_LAYER` — flat writes to these raise.
+    These options are read and set by their path, as in
+    ``pyphi.config["iit.version"]``.
     """
     return set(_COLLIDING_FORMALISM_FIELDS)
 
 
 def layer_path(field_name: str) -> str:
-    """Return the dotted path of the routable option ``field_name``.
-
-    ``"precision"`` gives ``"numerics.precision"``; ``"shortcircuit_sia"``
-    gives ``"formalism.iit.shortcircuit_sia"``.
-    """
+    """Return the path of an option, such as ``numerics.precision`` for ``precision``."""
     layer, sub_namespace = FIELD_TO_LAYER[field_name]
     return ".".join(p for p in (layer, sub_namespace, field_name) if p)
 
 
 def former_option_location(name: str) -> str | None:
-    """Describe where the PyPhi 1.x option ``name`` is now, or return None.
+    """Return which option takes the place of one from PyPhi 1.x, or ``None`` if unknown.
 
-    Covers options that only changed case (``PRECISION`` is
-    ``'numerics.precision'``), renamed options and removed ones.
+    It covers options whose name only changed to lower case, renamed options,
+    and options that were removed.
     """
     key = name.lower()
     if key in FIELD_TO_LAYER:
@@ -216,10 +218,10 @@ FILE_VERSION_ADVICE = (
 
 
 def version_advice(version: Any = None) -> str:
-    """Say how to select ``version`` of IIT: with its preset, never alone.
+    """Return a sentence that says how to select a version of IIT with its preset.
 
-    The example names the preset for ``version`` when it is a known version
-    name, and ``iit4_2023`` otherwise.
+    The example in it uses the preset of ``version``, or ``iit4_2023`` if that
+    is not a version.
     """
     # The alias table is shared within the ``conf`` package.
     from pyphi.conf.presets import _ALIASES  # pyright: ignore[reportPrivateUsage]
@@ -236,11 +238,10 @@ def version_advice(version: Any = None) -> str:
 
 
 def unknown_option_hint(name: str) -> str:
-    """Return a sentence for an option name the config does not have.
+    """Return a sentence that helps with an option name that does not exist.
 
-    Names the replacement of a former option, says that a removed option is
-    gone, suggests the closest current option for a typo, and otherwise
-    points to the migration guide.
+    It gives the current name of a renamed option, says that an option was
+    removed, suggests a similar name, or refers to the migration guide.
     """
     key = name.lower()
     if key in RENAMED_FIELDS:
@@ -260,7 +261,7 @@ def unknown_option_hint(name: str) -> str:
 
 
 def write_hint(path: str, value: Any) -> str:
-    """Return how to set the option at dotted ``path`` on ``pyphi.config``."""
+    """Return a sentence that shows how to set the option at ``path`` to ``value``."""
     if path == "formalism.iit.version":
         return version_advice(value)
     name = path.rsplit(".", 1)[-1]
@@ -298,10 +299,9 @@ _LAYER_FIELD_NAMES: dict[type[object], frozenset[str]] = {
 
 
 def layer_write_error(layer: object, name: str, value: Any) -> ConfigurationError:
-    """Return the error for assigning ``value`` to ``name`` on a frozen layer.
+    """Return the error for an assignment to a read-only group of options.
 
-    The layers are immutable; the message shows how to change the option on
-    ``pyphi.config`` instead.
+    Its message shows how to set the option on ``pyphi.config``.
     """
     layer_cls = type(layer)
     cls_name = layer_cls.__name__

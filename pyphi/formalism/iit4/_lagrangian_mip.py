@@ -1,41 +1,58 @@
 # pyright: strict
-"""Exact Lagrangian subset-partition DP for IIT 4.0 mechanism MIP search.
+"""Exact minimum partition of a large mechanism and purview by Lagrangian bounds.
 
-A disintegrating partition θ of a mechanism M and purview Z (Albantakis et
-al. 2023, Eq. 38) assigns each target i ∈ T a retained source subset
-A_i ⊆ S such that the distinct nonempty masks {B_1, ..., B_r} are pairwise
-disjoint. Relative to the complete cut (A_i = ∅ for all i), assigning
-target i to a nonempty block B changes the Dinkelbach reduced cost
-a_i(A) − λ b(A) by
+:mod:`pyphi.formalism.iit4._mechanism_mip` uses this module for pairs with 11 to
+16 sources and 4 to 16 targets when some unit is not binary, or when
+:mod:`pyphi.formalism.iit4._mask_mip` exceeds its limits. *Sources* are the
+units at the earlier end of the connections (the mechanism for effects, the
+purview for causes) and *targets* those at the later end.
+
+*The problem.* A disintegrating partition of a mechanism and purview (Albantakis
+et al. 2023, Eq. 38) [1]_ gives each target i a set of sources A_i, and the
+distinct nonempty sets, called blocks, are pairwise disjoint. Dinkelbach's
+method [2]_ reduces the search for the least normalized φ to a sequence of
+tests: for a value λ, does any partition have φ − λK < 0, where K is its maximum
+possible φ? If one does, its normalized φ is the next λ. If none does, λ is the
+minimum. The quantity φ − λK is the *reduced cost*. Relative to the complete cut
+(A_i = ∅ for all i), giving target i the block B changes it by
 
 .. math::
     Δ_i(B; λ) = a_i(B) − a_i(∅) + λ w(B),
 
-where w(B) = b(∅) − b(B) is the total weight of sources in B.
+where a_i(B) is the contribution of target i to φ if it keeps the sources in B,
+and w(B) is the total weight of these sources. The task is to choose disjoint
+blocks, and at most one block per target, with the least total.
 
-Minimizing :math:`C_0(λ) + \\sum_{i, B} Δ_i(B; λ) z_{i, B}` over pairwise
-disjoint source blocks :math:`\\sum_{B \\ni u} y_B \\le 1`, target packing
-:math:`\\sum_B z_{i, B} \\le 1`, and coupling :math:`z_{i, B} \\le y_B`
-gives two Lagrangian lower bounds:
+*The bounds.* One of the two constraints is dropped, and a price is charged for
+breaking it (a Lagrange multiplier). Dynamic programming over subsets then
+solves the problem exactly, and for any nonnegative prices the result is a lower
+bound on the reduced cost of every partition.
 
-- **Source-side (Primal-S):** Relaxing target packing with multipliers
-  :math:`\\mu \\in \\mathbb{R}_{\\ge 0}^t` decouples the inner problem by
-  source block into a subset-packing dynamic program over :math:`U \\subseteq S`
-  with block weights :math:`\\psi_\\mu(B) = \\sum_i \\min(0, Δ_i(B) + \\mu_i)`
-  (for causes, enforcing at most t − 1 targets per block for every B). An
-  analytic no-double-counting multiplier :math:`\\mu^{\\text{nodup}}` computed
-  in :math:`O(t s 2^s)` via subset minima eliminates target double-counting
-  immediately. Online non-decomposable block pruning skips every block
-  beaten by a disjoint split, and high-bit slice factoring bounds dense
-  memory for up to 16 sources.
-- **Target-side (Primal-T):** Relaxing source disjointness with multipliers
-  :math:`\\nu \\in \\mathbb{R}_{\\ge 0}^s` yields an :math:`O(3^t)` DP over
-  target subsets, used when t is small and the source table is dense.
+- With prices ``mu`` on the targets (``primal_s`` in the code), a target may be
+  counted in several blocks. The program runs over subsets of the s sources, in
+  O(3ˢ) steps, with block weights ψ_μ(B) = Σ_i min(0, Δ_i(B) + μ_i). For causes
+  at most t − 1 of the t targets may keep the same block, because the mechanism
+  must be split. The starting prices take O(t s 2ˢ) steps and already prevent a
+  target from being counted twice in disjoint proper blocks.
+- With prices ``nu`` on the sources (``primal_t`` in the code), a source may be
+  used by several blocks. The program runs over subsets of the targets, in O(3ᵗ)
+  steps. It is used for at most 7 targets and at least 14 sources, when many
+  blocks could be used.
 
-For a residual integrality gap, try DP backtracking and Ryan-Foster
-branching on a double-counted target. Decline if the budget runs out.
-Bounds discard provably suboptimal cuts only; surviving candidates are
-scored and ordered in :func:`pyphi.partition.all_joint_partitions` order.
+*Why the result is exact.* The prices are improved step by step. Once the lower
+bound reaches zero, no partition has a normalized φ below λ. If the bound stays
+negative although no better partition is found, the search lists the partitions
+within the remaining gap, or else splits the problem on whether one target keeps
+a given source (Ryan-Foster branching). If its work limit is reached it raises
+:exc:`~pyphi.formalism.iit4._separable_mip.TooManyPartitions` instead of
+reporting an unproved minimum.
+
+The bounds discard only partitions that provably cannot be selected. The others
+are evaluated from the factor tables and put in the order of
+:func:`pyphi.partition.all_joint_partitions`. Where the general search would
+stop at the first partition over which φ is zero, the set partitions of the
+mechanism are built one unit at a time in that order, and those whose bound is
+positive are skipped.
 
 References
 ----------
@@ -74,13 +91,16 @@ from . import _separable_mip
 from . import _system_dp
 
 MAX_SOURCES = _few_targets_mip.MAX_SOURCES
-"""Largest number of sources supported by the subset-partition DP."""
+"""Largest number of sources this search supports."""
 
 MAX_TARGETS = _separable_mip.MAX_TARGETS
-"""Largest number of targets supported by the subset-partition DP."""
+"""Largest number of targets this search supports."""
 
 _MAX_BASE_SPLIT_BITS = 12
-"""Largest source width whose full ``3^k / 2`` split table is cached (~2 MiB)."""
+"""Largest set of sources whose full table of splits is cached.
+
+The table for k sources has about 3ᵏ / 2 entries, or 2 MiB for twelve.
+"""
 
 _WINDOW = 1e-9
 _MAX_DINKELBACH_ITERS = 32
@@ -97,7 +117,7 @@ type _PrefixHit = tuple[
 
 
 def supports(sources: int, targets: int) -> bool:
-    """Whether this pair lies within the Lagrangian subset-DP size bounds."""
+    """Whether a pair of these sizes is within the limits of this search."""
     return 2 <= sources <= MAX_SOURCES and 4 <= targets <= MAX_TARGETS
 
 
@@ -108,7 +128,7 @@ def supports(sources: int, targets: int) -> bool:
 def _base_splits(
     size: int,
 ) -> tuple[tuple[int, NDArray[np.int32], NDArray[np.int32]], ...]:
-    """Return cached LSB-anchored submask splits for ``1 <= size <= 12``."""
+    """Return every split of each set into a block with its lowest unit and the rest."""
     return tuple(_system_dp._lsb_splits(size))  # pyright: ignore[reportPrivateUsage]
 
 
@@ -116,7 +136,7 @@ def _base_splits(
 def _high_pairs(
     extra: int, shift: int
 ) -> tuple[tuple[NDArray[np.int32], NDArray[np.int32]], ...]:
-    """Return shifted ``(sub_hi, comp_hi)`` column arrays per high-bit mask."""
+    """Return the subsets of each set of high bits, with their complements."""
     raw = _system_dp._high_bit_pairs(extra, shift)  # pyright: ignore[reportPrivateUsage]
     out: list[tuple[NDArray[np.int32], NDArray[np.int32]]] = [
         (np.empty(0, dtype=np.int32), np.empty(0, dtype=np.int32))
@@ -130,7 +150,7 @@ def _high_pairs(
 
 @functools.lru_cache(maxsize=16)
 def _masks_by_popcount(s: int) -> tuple[NDArray[np.int32], ...]:
-    """Group all ``2**s`` masks by popcount for layered primitive DP."""
+    """Group all ``2**s`` masks by their number of sources."""
     all_masks = np.arange(1 << s, dtype=np.int32)
     pop = np.bitwise_count(all_masks)
     layers: list[NDArray[np.int32]] = []
@@ -156,7 +176,7 @@ def _solve_dual_lp(
     cuts_g: Sequence[_Costs],
     bounds: Sequence[tuple[float | None, float | None]],
 ) -> tuple[float, _Costs] | None:
-    """Solve the stabilized bundle master LP via HiGHS."""
+    """Solve the linear program that proposes the next prices."""
     from scipy import optimize  # pyright: ignore[reportMissingTypeStubs]
 
     dim = len(bounds) - 1
@@ -183,11 +203,10 @@ def _compute_psi(
     cause: bool,
     forbidden: frozenset[int] = frozenset(),
 ) -> tuple[_Costs, float]:
-    """Compute nonpositive block weights ``psi_mu(B)`` for proper masks and ``full``.
+    """Compute the weight ψ_μ(B) ≤ 0 of every proper block, and of the full set.
 
-    In the cause direction no legal partition (single- or multi-block) can
-    assign every target to the same nonempty block, so each block retains at
-    most ``t - 1`` targets.
+    For causes no valid partition assigns every target to the same nonempty block,
+    so each block keeps at most ``t - 1`` targets.
     """
     shifted = delta + mu[:, None]
     psi = np.minimum(0.0, shifted).sum(axis=0)
@@ -207,11 +226,12 @@ def _compute_psi(
 
 
 def _mu_nodup(delta: _Costs, forbidden: frozenset[int] = frozenset()) -> _Costs:
-    """Return the least ``mu >= 0`` ruling out target double-counting on proper blocks.
+    """Return the least prices that prevent a target from being counted twice.
 
-    For each target ``i``, computes
-    ``max(0, -min_{B1 & B2 == 0} max(delta[i, B1], delta[i, B2]))`` in
-    ``O(t s 2**s)`` time via :func:`~pyphi.formalism.iit4._kernels.subset_minima`.
+    For each target ``i`` this is
+    ``max(0, -min_{B1 & B2 == 0} max(delta[i, B1], delta[i, B2]))`` over proper
+    blocks, computed in ``O(t s 2**s)`` time via
+    :func:`~pyphi.formalism.iit4._kernels.subset_minima`.
     """
     if delta.shape[1] <= 2:
         return np.zeros(len(delta), dtype=np.float64)
@@ -227,7 +247,7 @@ def _mu_nodup(delta: _Costs, forbidden: frozenset[int] = frozenset()) -> _Costs:
 
 
 def _nondominated_negative_masks(psi: _Costs, s: int) -> NDArray[np.intp]:
-    """Return proper nonempty masks ``B`` strictly cheaper than every proper submask."""
+    """Return the proper blocks that weigh strictly less than all their subsets."""
     n_sub = 1 << s
     sub_min = _kernels.subset_minima(psi[None, :])[0]
     strict_sub = np.zeros(n_sub, dtype=np.float64)
@@ -241,11 +261,12 @@ def _nondominated_negative_masks(psi: _Costs, s: int) -> NDArray[np.intp]:
 
 
 def _subset_dp_dense(psi: _Costs, s: int) -> tuple[float, _Costs]:
-    """Exact ``O(3**s)`` disjoint packing DP with bounded split-table memory.
+    """Find the least total weight of disjoint blocks in ``O(3**s)`` steps.
 
-    Since ``psi[B] <= 0`` for every ``B`` (including singletons), every
-    minimum-weight disjoint packing is attained by a set partition with
-    zero-weight unused singletons.
+    Since ``psi[B] <= 0`` for every ``B`` (including single sources), the least
+    weight is attained by a set partition in which unused sources are blocks of
+    their own with zero weight. The table of splits is used in slices to limit
+    memory.
     """
     n_sub = 1 << s
     dp = np.zeros(n_sub, dtype=np.float64)
@@ -276,7 +297,7 @@ def _subset_dp_dense(psi: _Costs, s: int) -> tuple[float, _Costs]:
 def _subset_dp_sparse_lsb(
     psi: _Costs, active: NDArray[np.intp], s: int
 ) -> tuple[float, _Costs]:
-    """Top-down LSB-anchored sparse packing DP when few non-dominated blocks exist."""
+    """Find the least total weight of disjoint blocks when few blocks are useful."""
     n_sub = 1 << s
     full = n_sub - 1
     dp = np.zeros(n_sub, dtype=np.float64)
@@ -311,10 +332,12 @@ def _subset_dp_sparse_lsb(
 
 
 def _subset_dp_primitive(psi: _Costs, s: int) -> tuple[float, _Costs] | None:
-    """Popcount-layered DP pushing only non-decomposable blocks of size ``<= s // 2``.
+    """Find the least total weight of disjoint blocks, skipping those that decompose.
 
-    Returns ``None`` if the primitive count exceeds the dense crossover,
-    letting the caller run :func:`_subset_dp_dense` instead.
+    A block decomposes if disjoint smaller blocks inside it weigh no more. Sets are
+    processed in order of size, and only blocks of at most ``s // 2`` sources are
+    combined with others. Returns ``None`` if there are so many of them that
+    :func:`_subset_dp_dense` is preferable.
     """
     n_sub = 1 << s
     dp = np.zeros(n_sub, dtype=np.float64)
@@ -357,7 +380,7 @@ def _subset_dp_primitive(psi: _Costs, s: int) -> tuple[float, _Costs] | None:
 
 
 def _subset_dp(psi: _Costs, s: int) -> tuple[float, _Costs]:
-    """Select the fastest exact packing DP for ``psi``."""
+    """Return the least total weight of disjoint blocks, overall and in every set."""
     active = _nondominated_negative_masks(psi, s)
     if not active.size:
         return 0.0, np.zeros(1 << s, dtype=np.float64)
@@ -371,7 +394,7 @@ def _subset_dp(psi: _Costs, s: int) -> tuple[float, _Costs]:
 
 
 def _reconstruct_packing_from(psi: _Costs, dp: _Costs, mask: int) -> tuple[int, ...]:
-    """Recover an optimal disjoint block packing inside ``mask`` in ``O(2**|mask|)``."""
+    """Return disjoint blocks of least total weight inside ``mask``."""
     blocks: list[int] = []
     u = mask
     while u:
@@ -394,7 +417,7 @@ def _reconstruct_packing_from(psi: _Costs, dp: _Costs, mask: int) -> tuple[int, 
 
 
 def _reconstruct_packing(psi: _Costs, dp: _Costs, s: int) -> tuple[int, ...]:
-    """Recover an optimal disjoint block packing from ``dp[full]``."""
+    """Return disjoint blocks of least total weight."""
     return _reconstruct_packing_from(psi, dp, (1 << s) - 1)
 
 
@@ -405,7 +428,7 @@ def _evaluate_packing_primal(
     *,
     forbidden: frozenset[int] = frozenset(),
 ) -> tuple[float, _Row]:
-    """Find the optimal legal target assignment over ``{0} | blocks``."""
+    """Find the cheapest valid assignment of each target to one block or to none."""
     t = delta.shape[0]
     legal_blocks = tuple(b for b in blocks if b not in forbidden)
     if not legal_blocks:
@@ -434,7 +457,7 @@ def _evaluate_r1_exact(
     *,
     require_nonempty_target: bool = False,
 ) -> tuple[float, _Row]:
-    """Exact minimum over single-block partitions at ``mu = 0``."""
+    """Find the cheapest partition in which every kept source belongs to one block."""
     t, n_sub = delta.shape
     full = n_sub - 1
     zeros_mu = np.zeros(t, dtype=np.float64)
@@ -475,11 +498,12 @@ def _evaluate_r1_exact(
 
 
 def _legal_assignment(slots: Sequence[int], cause: bool) -> bool:
-    """Check the actual assignment even when some offered blocks go unused.
+    """Whether an assignment of targets to blocks splits the mechanism.
 
-    In the cause direction, assigning all targets to the same nonempty
-    block leaves the entire mechanism in one part. The all-empty assignment
-    is the complete cut. Effect blocks already exclude the full source set.
+    Some of the blocks offered may go unused. For causes, assigning all targets to
+    the same nonempty block leaves the entire mechanism in one part. The all-empty
+    assignment is the complete cut. Effect blocks already exclude the full source
+    set.
     """
     return not cause or slots[0] == 0 or any(slot != slots[0] for slot in slots)
 
@@ -493,7 +517,7 @@ def _enumerate_assignments_for_packing(
     require_all_used: bool = True,
     max_rows: int,
 ) -> list[_Row]:
-    """Enumerate all legal target assignments on ``blocks`` within ``budget_delta``."""
+    """List the valid assignments of targets to ``blocks`` within ``budget_delta``."""
     t = delta.shape[0]
     if not blocks:
         return [(0,) * t] if budget_delta >= 0.0 else []
@@ -556,10 +580,11 @@ def _backtrack_exact_rows(
     max_rows: int | None = None,
     max_packings: int = _MAX_PACKINGS_BT,
 ) -> set[_Row]:
-    """Enumerate every legal row with reduced cost at most ``budget_total``.
+    """List every valid partition with reduced cost at most ``budget_total``.
 
-    Uses exact single-block scanning at ``mu = 0`` and zero-dead-end DP
-    backtracking for multi-block packings under ``mu >= 0``.
+    Partitions with a single block are examined directly. Those with several are
+    found by following the table of the dynamic program backwards, which leaves out
+    only choices whose lower bound exceeds the budget.
     """
     cap = _separable_mip.MAX_COLLECTED if max_rows is None else max_rows
     t, n_sub = delta.shape
@@ -667,7 +692,7 @@ def _nu_subset_sums(nu: _Costs, s: int) -> _Costs:
 
 @dataclass(frozen=True)
 class _PrimalTState:
-    """Dual certificate from the target-side ``O(3**t)`` DP."""
+    """A lower bound with prices on the sources, and the tables that give it."""
 
     nu: _Costs
     sum_delta: _Costs
@@ -700,7 +725,7 @@ def _eval_primal_t_step(
     valid_s_end: int,
     splits_t: tuple[tuple[int, NDArray[np.int32], NDArray[np.int32]], ...],
 ) -> tuple[_Costs, _Costs, NDArray[np.int32], NDArray[np.int32]]:
-    """Run one ``O(3**t)`` Primal-T DP evaluation at multipliers ``nu``."""
+    """Run the dynamic program over sets of targets for the prices ``nu``."""
     n_sub_t = 1 << t
     full_t = n_sub_t - 1
     nu_b = _nu_subset_sums(nu, s)
@@ -733,7 +758,7 @@ def _primal_t_state_at(
     cause: bool,
     forbidden: frozenset[int] = frozenset(),
 ) -> _PrimalTState:
-    """Evaluate a :class:`_PrimalTState` at existing multipliers ``nu``."""
+    """Compute the lower bound and its tables for the prices ``nu``."""
     t, n_sub_s = delta.shape
     valid_s_end = n_sub_s if cause else n_sub_s - 1
     sum_delta = _build_sum_delta(delta, forbidden)
@@ -756,7 +781,7 @@ def _primal_t_extract_and_subgrad(
     best_b: NDArray[np.int32],
     choice: NDArray[np.int32],
 ) -> tuple[float, _Row, float, _Costs]:
-    """Recover a greedy feasible primal row and exact subgradient from Primal-T."""
+    """Return a valid partition and the subgradient of the bound from its tables."""
     c_blocks: list[int] = []
     b_blocks: list[int] = []
     u = full_t
@@ -803,7 +828,7 @@ def _solve_primal_t(
     forbidden: frozenset[int] = frozenset(),
     tol: float,
 ) -> tuple[str, float, float, _Row, _PrimalTState | None]:
-    """Solve the target-side Lagrangian dual ``O(3**t)`` when ``t <= 7`` and dense."""
+    """Find the best lower bound with prices on the sources, for at most 7 targets."""
     t, n_sub_s = delta.shape
     full_t = (1 << t) - 1
     valid_s_end = n_sub_s if cause else n_sub_s - 1
@@ -893,7 +918,7 @@ def _backtrack_primal_t_rows(
     allow_r0: bool = True,
     max_rows: int | None = None,
 ) -> set[_Row]:
-    """Enumerate every legal row within ``budget_total`` via the Primal-T DP."""
+    """List every valid partition within the budget from the tables over targets."""
     cap = _separable_mip.MAX_COLLECTED if max_rows is None else max_rows
     t = delta.shape[0]
     n_sub_t = 1 << t
@@ -977,7 +1002,13 @@ def _backtrack_primal_t_rows(
 
 @dataclass(frozen=True)
 class _LambdaResult:
-    """Outcome of testing ``min_theta (F_lambda(theta)) < 0``."""
+    """Whether some partition has a negative reduced cost at one value of λ.
+
+    ``status`` is ``"improving"`` if one was found, which is then ``row``. It is
+    ``"certified"``, ``"certified_bt"`` or ``"certified_bnb"`` if none exists, as
+    proved by the bound, by listing the partitions within the gap, or by branching.
+    It is ``"gap"`` if neither was shown.
+    """
 
     status: str  # "improving" | "certified" | "certified_bt" | "certified_bnb" | "gap"
     lb: float
@@ -992,7 +1023,11 @@ class _LambdaResult:
 def _pick_ryan_foster_branch(
     cur_delta: _Costs, best_mu: _Costs, best_blocks: tuple[int, ...]
 ) -> tuple[int, int]:
-    """Choose ``(target, source_bit)`` splitting a double-counted or unclaimed target."""
+    """Choose a target and a source to branch on.
+
+    The target is one that is counted in several blocks, or in none although its
+    price is positive.
+    """
     t = cur_delta.shape[0]
     shifted = cur_delta + best_mu[:, None]
     for i in range(t):
@@ -1024,7 +1059,10 @@ def _node_dual_relaxation(
     *,
     allow_r0: bool,
 ) -> tuple[float, float, _Row, tuple[int, ...], _Costs, _Costs, _Costs]:
-    """Evaluate ``mu_nodup`` and ``mu = 0`` at a B&B node and return the tighter LB."""
+    """Return the better of two lower bounds for one branch of the search.
+
+    One uses the prices of :func:`_mu_nodup`, the other zero prices.
+    """
     t = cur_delta.shape[0]
     zeros_mu = np.zeros(t, dtype=np.float64)
     mu_nd = _mu_nodup(cur_delta, forbidden)
@@ -1076,12 +1114,12 @@ def _ryan_foster_close(
     allow_r0: bool = True,
     max_rows: int | None = None,
 ) -> tuple[bool, float, _Row, set[_Row]]:
-    """Close an integrality gap (or collect all rows <= budget) via bit-branching.
+    """Decide by branching if a better partition exists, or list all in a budget.
 
-    If target ``i*`` is double-counted across disjoint blocks ``B_a, B_b``,
-    branching on a bit ``u* in B_a`` partitions feasible assignments into
-    ``u* in A_{i*}`` (or ``A_{i*} == 0``) and ``u* not in A_{i*}``, preserving
-    the exact ``O(3**s)`` DP structure in both children.
+    If a target is counted in two disjoint blocks, take a source of one of them.
+    Either the target keeps that source or keeps nothing, or it does not keep the
+    source. Every valid assignment belongs to one of these branches, and in both the
+    bound is computed by the same ``O(3**s)`` program.
     """
     t = delta.shape[0]
     cap = _separable_mip.MAX_COLLECTED if max_rows is None else max_rows
@@ -1198,7 +1236,10 @@ def _ryan_foster_close(
 def _primal_s_subgradient(
     delta: _Costs, mu: _Costs, blocks: tuple[int, ...], c0: float, cause: bool
 ) -> tuple[float, _Costs]:
-    """Compute exact subgradient ``g_i = n_i - 1`` respecting CAUSE's block cap."""
+    """Return the subgradient of the bound: each target's number of blocks minus one.
+
+    For causes at most ``t - 1`` targets count for a block.
+    """
     t = delta.shape[0]
     shifted = delta + mu[:, None]
     counts = np.zeros(t, dtype=np.float64)
@@ -1224,7 +1265,7 @@ def _bundle_step_primal_s(
     c0: float,
     tol: float,
 ) -> tuple[_Costs, float] | None:
-    """Solve the stabilized bundle LP step (with trust-region expansion check)."""
+    """Propose the next prices on the targets, or ``None`` if none raise the bound."""
     t = len(best_mu)
     bounds: Sequence[tuple[float | None, float | None]] = [
         (None, best_ub),
@@ -1266,7 +1307,7 @@ def _close_primal_s_gap(
     best_psi: _Costs,
     best_dp: _Costs,
 ) -> _LambdaResult:
-    """Close any residual Primal-S dual gap via backtracking then Ryan-Foster B&B."""
+    """Settle the test of λ by listing or branching when the bound does not."""
     t = delta.shape[0]
     try:
         rows = _backtrack_exact_rows(
@@ -1316,7 +1357,7 @@ def _solve_for_lambda(
     tol: float,
     close_gap: bool = True,
 ) -> _LambdaResult:
-    """Test whether any legal partition has reduced cost strictly below ``-tol``."""
+    """Test whether any valid partition has reduced cost strictly below ``-tol``."""
     t = delta.shape[0]
     zeros_mu = np.zeros(t, dtype=np.float64)
     best_ub = c0
@@ -1428,7 +1469,7 @@ def _seed_runner_up_trials(
     winner: _Row,
     lam_star: float,
 ) -> list[_Row]:
-    """Generate legal neighbors of ``winner`` to tighten the runner-up upper bound."""
+    """List valid partitions near ``winner``, to bound the second-least normalized φ."""
     cause = direction == Direction.CAUSE
     t, n_sub = terms.shape
     full = n_sub - 1
@@ -1475,7 +1516,7 @@ def _best_other_assignment_on_blocks(
     winner: _Row,
     cause: bool,
 ) -> _Row | None:
-    """Exact minimum legal assignment on ``{0} | winner_blocks`` != ``winner``."""
+    """Find the cheapest assignment to the winner's blocks other than the winner."""
     masks = (0, *winner_blocks)
     best = tuple(masks[int(i)] for i in delta[:, masks].argmin(axis=1))
     if best != winner and _legal_assignment(best, cause):
@@ -1511,13 +1552,12 @@ def _solve_strict_nonempty_packing(
     cause_r: bool,
     tol: float,
 ) -> tuple[str, float, _Row]:
-    """Minimize ``c0_r + sum delta_r`` over packings with >= 1 nonempty active block.
+    """Find the cheapest choice of blocks in which at least one block is used.
 
-    Used for Case ``|B*| + 1`` of runner-up search (winner blocks kept plus at
-    least one nonempty block inside the remaining unused sources ``R``).
-    ``cause_r`` enforces the CAUSE ``<= t - 1`` target cap on every block in
-    ``R``; ``allow_full_block`` permits ``B = R`` for EFFECT when ``R`` is a
-    proper subset of ``S``.
+    It serves the runner-up search for partitions that keep the winner's blocks and
+    use at least one block of the remaining sources ``R``. For causes a block keeps
+    at most ``t - 1`` targets. ``allow_full_block`` permits the block ``R`` itself,
+    for effects when ``R`` is a proper subset of the sources.
     """
     t, n_sub = delta_r.shape
     full = n_sub - 1
@@ -1578,7 +1618,7 @@ def _solve_strict_nonempty_packing(
 
 
 def _global_masks_for_bits(bits: Sequence[int]) -> NDArray[np.intp]:
-    """Map local ``r_s``-bit masks back into global ``s``-bit masks."""
+    """Map masks over the sources ``bits`` to masks over all sources."""
     r_s = len(bits)
     gmask = np.zeros(1 << r_s, dtype=np.intp)
     if r_s:
@@ -1597,7 +1637,7 @@ def _collect_forbidden_rivals(
     cert: _LambdaResult | None,
     pad: float,
 ) -> set[_Row]:
-    """Collect all rivals in exclusion case ``b_forbid`` within ``pad``."""
+    """List the partitions within ``pad`` that do not use the block ``b_forbid``."""
     forb = frozenset({b_forbid})
     if cert is not None and cert.primal_t is not None:
         pt_s = _primal_t_state_at(delta, cert.primal_t.nu, s, cause, forb)
@@ -1633,7 +1673,7 @@ def _collect_unused_block_rivals(
     cause: bool,
     pad: float,
 ) -> set[_Row]:
-    """Collect all rivals keeping ``winner_blocks`` plus >= 1 nonempty block in ``R``."""
+    """List the partitions that keep the winner's blocks and use at least one more."""
     base_masks = np.array([0, *winner_blocks], dtype=np.intp)
     base_costs = reduced[:, base_masks].min(axis=1)
     c0_r = math.fsum(base_costs.tolist())
@@ -1714,10 +1754,14 @@ def _find_runner_up_rows(
 ) -> set[_Row] | None:
     """Return every partition within rounding of the second-best normalized φ.
 
-    Partitions ``Theta \\ {winner}`` into:
-      - Case 0: same block set ``B*``, different target assignment ``sigma != winner``;
-      - Cases 1..|B*|: block ``B_j in B*`` is forbidden;
-      - Case |B*| + 1: ``B*`` kept plus >= 1 nonempty block in ``S \\ union(B*)``.
+    Every partition other than the winner belongs to at least one of these cases,
+    which are searched separately:
+
+    - it has the same blocks as the winner, assigned to other targets;
+    - it lacks one of the winner's blocks (one case per block);
+    - it has all the winner's blocks and at least one more.
+
+    Returns ``None`` if the second-best value cannot be proved.
     """
     cause = direction == Direction.CAUSE
     s, t = values.n_sources, values.n_targets
@@ -1854,7 +1898,7 @@ def _check_prefix_leaf(
     values: _kernels.MechanismFactors,
     review_stop: _separable_mip.StopReview | None,
 ) -> _PrefixHit | None:
-    """Locate, score, and check a single leaf's candidate rows for an early stop."""
+    """Return the partitions up to the first that stops the search, if one does."""
     if not rows:
         return None
     shared, parts, _ = _mask_mip._locate(rows, direction, sources, True)  # pyright: ignore[reportPrivateUsage]
@@ -1868,7 +1912,7 @@ def _check_prefix_leaf(
 
 
 def _effect_leaf_rows(terms: _Costs, blocks: list[int], pad: float) -> set[_Row]:
-    """Enumerate all target assignments on ``blocks`` with loss <= ``pad``."""
+    """List the assignments to these mechanism blocks with φ at most ``pad``."""
     t = terms.shape[0]
     cand_masks: list[int] = [0, *blocks]
     sub = terms[:, cand_masks]
@@ -1916,7 +1960,7 @@ def _first_zero_effect_prefix(
     pad: float,
     review_stop: _separable_mip.StopReview | None,
 ) -> _PrefixHit | None:
-    """Find the first nonpositive cut in ``all_joint_partitions`` order for EFFECT."""
+    """Find the first partition over which the φ of an effect is zero or negative."""
     t, n_sub = terms.shape
     m = values.n_sources
     full = n_sub - 1
@@ -1976,7 +2020,7 @@ def _first_zero_effect_prefix(
 def _cause_leaf_rows(
     terms: _Costs, blocks: list[list[int]], s: int, pad: float
 ) -> set[_Row]:
-    """Enumerate valid CAUSE rows for mechanism partition ``blocks`` within ``pad``."""
+    """List the partitions with φ at most ``pad`` for one division of the mechanism."""
     t = terms.shape[0]
     w_blk = np.stack([terms[blk].sum(axis=0) for blk in blocks], axis=0)
     c0 = math.fsum(w_blk[:, 0].tolist())
@@ -2006,7 +2050,7 @@ def _first_zero_cause_prefix(
     pad: float,
     review_stop: _separable_mip.StopReview | None,
 ) -> _PrefixHit | None:
-    """Find the first nonpositive cut in ``all_joint_partitions`` order for CAUSE."""
+    """Find the first partition over which the φ of a cause is zero or negative."""
     t = terms.shape[0]
     s = values.n_sources
     max_b = min(t, s + 1)
@@ -2062,7 +2106,21 @@ def _first_zero_cause_prefix(
 
 @dataclass(frozen=True)
 class Result:
-    """Candidates found by the Lagrangian subset-partition DP."""
+    """Partitions found by the Lagrangian search, in enumeration order.
+
+    Attributes
+    ----------
+    shared : numpy.ndarray
+        Shape ``(rows, targets)``: per partition and target, the sources in
+        the target's part, as a bitmask.
+    partitions : tuple[PositionalPartition, ...]
+        The partitions.
+    complete : bool
+        ``False`` if the general search would stop before its last partition.
+    beyond : callable
+        Returns the partitions nearest above a unique minimum, an empty
+        sequence if none are needed, or ``None`` if they cannot be found.
+    """
 
     shared: NDArray[np.int64]
     partitions: tuple[_separable_mip.PositionalPartition, ...]
@@ -2076,7 +2134,7 @@ def _row_is_nonpositive(
     pad: float,
     replay: _partition_scores.Replay | None,
 ) -> bool:
-    """Exact check whether a candidate row has signed φ <= 0."""
+    """Whether φ over a partition is zero or negative, decided exactly near zero."""
     if phi_val < -pad:
         return True
     if phi_val > pad:
@@ -2095,7 +2153,7 @@ def _make_beyond(
     winner_lam: float,
     pad: float,
 ) -> Callable[[], Sequence[_separable_mip.PositionalPartition] | None]:
-    """Build a deferred runner-up callback for a unique certified minimum."""
+    """Return a function that finds the partitions nearest above a unique minimum."""
     s = values.n_sources
 
     def beyond() -> Sequence[_separable_mip.PositionalPartition] | None:
@@ -2127,7 +2185,11 @@ def _search_reducible(
     review_stop: _separable_mip.StopReview | None,
     replay: _partition_scores.Replay | None,
 ) -> Result | None:
-    """Handle reducible pairs (``lambda* <= 0``) for both shortcircuit settings."""
+    """Find the partitions over which φ is zero, given that at least one exists.
+
+    With ``shortcircuit`` this is the first one, where the general search stops.
+    Otherwise it is all of them.
+    """
     if cutoff_ratio is not None and cutoff_ratio > 0.0:
         raise _separable_mip.BelowCutoff
     s, t = values.n_sources, values.n_targets
@@ -2213,7 +2275,7 @@ def _collect_positive_candidates(
     replay: _partition_scores.Replay | None,
     strategy: tuple[str, ...],
 ) -> set[_Row]:
-    """Collect every legal row within ``pad`` of the certified threshold."""
+    """List every valid partition with normalized φ at or below the threshold."""
     t = values.n_targets
     try:
         if last_res.primal_t is not None:
@@ -2270,7 +2332,11 @@ def _dinkelbach_loop(
     pad: float,
     cutoff_ratio: float | None,
 ) -> tuple[bool, float, _Row, _LambdaResult | None] | None:
-    """Iterate Dinkelbach's fractional program to exact optimum ``lambda*``."""
+    """Lower λ until no partition has a smaller normalized φ.
+
+    Returns whether φ is zero, the least λ, a partition that attains it, and the
+    last test, or ``None`` if a product of probabilities may underflow.
+    """
     s = values.n_sources
     last_res: _LambdaResult | None = None
     for _ in range(_MAX_DINKELBACH_ITERS):
@@ -2310,19 +2376,41 @@ def search(
     replay: _partition_scores.Replay | None = None,
     strategy: tuple[str, ...] = ("NORMALIZED_PHI", "NEGATIVE_PHI"),
 ) -> Result | None:
-    """Solve exact mechanism MIP via Lagrangian subset-partition DP.
+    """Find the minimum partition of a pair, its ties and its nearest rivals.
 
-    Returns a :class:`Result` carrying all winning partitions in canonical
-    :func:`pyphi.partition.all_joint_partitions` order and a deferred
-    ``beyond()`` callback for the exact runner-up when only a single winner
-    lies below the tie threshold.
+    Parameters
+    ----------
+    values : MechanismFactors
+        The factors, selectivity and probability of the pair.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    tolerance : float
+        Allowance for rounding when partitions that may be minimal are collected.
+    shortcircuit : bool
+        Whether the general search stops at the first partition over which φ is
+        zero or negative.
+    cutoff_ratio : float or None
+        If a valid partition has a smaller normalized φ, the search stops.
+    review_stop : callable, optional
+        Recomputes φ over the partitions that might stop the search, where rounding
+        could change its sign.
+    replay : Replay, optional
+        Computes the exact φ of a partition.
+    strategy : tuple[str, ...], optional
+        The configured rules for ties between partitions.
+
+    Returns
+    -------
+    Result or None
+        ``None`` if the pair is too large or too small, a probability is zero, or a
+        product of probabilities may underflow.
 
     Raises
     ------
     pyphi.formalism.iit4._separable_mip.BelowCutoff
-        If a verified legal partition lies strictly below ``cutoff_ratio``.
+        If a valid partition has normalized φ strictly below ``cutoff_ratio``.
     pyphi.formalism.iit4._separable_mip.TooManyPartitions
-        If the tie set or search budget exceeds the collection cap.
+        If too many partitions tie or the search exceeds its work limit.
     """
     s, t = values.n_sources, values.n_targets
     if not supports(s, t):
@@ -2408,7 +2496,7 @@ def _finalize_positive_result(
     replay: _partition_scores.Replay | None,
     strategy: tuple[str, ...],
 ) -> Result | None:
-    """Collect certified optimal ties and assemble deferred runner-up callback."""
+    """Return the tied minimum partitions, and how to find those nearest to them."""
     s = values.n_sources
     cause = direction == Direction.CAUSE
     guard = max(4.0 * tolerance, 1e-11)

@@ -1,4 +1,4 @@
-"""Pure 3-D layout and geometry for the hypergraph view (no plotting imports)."""
+"""Positions of the elements of the hypergraph view."""
 
 from __future__ import annotations
 
@@ -35,14 +35,52 @@ _ELEMENTS = (
 
 @dataclass(frozen=True)
 class HypergraphGeometry:
-    """Plot-space layout knobs for the hypergraph view.
+    """Distances between the elements of the hypergraph view.
 
-    ``z_spacing`` stacks the size shells vertically, so height encodes
-    subset size; set it to 0 for a flat (planar) arrangement. The
-    ``embed_*_weight`` fields weight the purview, mechanism, and direction
-    blocks of the global-embedding layout; purview dominates by default.
-    ``embed_planar`` flattens that layout to two dimensions (``z = 0``),
-    mirroring the planar scatter view.
+    Give this to :func:`~pyphi.visualize.plot_ces` as ``geometry``. Every setting has a
+    default, so give only those to change:
+
+    >>> geometry = HypergraphGeometry(z_spacing=0.8)
+
+    The figure is scaled to fit its frame, so only the proportions between the distances
+    matter.
+
+    Parameters
+    ----------
+    max_radius : float, optional
+        Purviews with the same number of units are placed on a circle, and so are
+        mechanisms. This is the radius of the circle for the largest number of units.
+        Circles for fewer units are smaller in proportion. A purview or mechanism that is
+        the only one of its size is at the center. With ``layout="embedding"``, this is
+        the largest distance from the center along any axis. Default 1.
+    z_spacing : float, optional
+        Difference in height between one size and the next. With 0, everything is in one
+        plane. Default 0.4.
+    direction_offset : float, optional
+        How far causes are moved to one side and effects to the other, so that a cause
+        and an effect with the same purview are apart. Default 0.3.
+    purview_jitter : float, optional
+        How far causes with the same purview, or effects with the same purview, are moved
+        apart. Default 0.1.
+    endpoint_placement : {"mechanism_anchored", "polygon"}, optional
+        Where they are moved: each toward its own mechanism (the default), or evenly
+        around their common position.
+    embedding_method : {"mds", "pca"}, optional
+        How ``layout="embedding"`` finds the positions of causes and effects: by
+        multidimensional scaling of the differences between them (the default), or by
+        principal component analysis of the units that they contain.
+    embed_purview_weight, embed_mechanism_weight : float, optional
+        How much a difference in purview and a difference in mechanism count in that
+        layout. Defaults 1 and 0.5.
+    embed_direction_weight : float, optional
+        How much the difference between a cause and an effect counts there. Default 0.5.
+    embed_planar : bool, optional
+        Whether that layout has two dimensions instead of three. Default False.
+
+    Raises
+    ------
+    ValueError
+        If ``endpoint_placement`` or ``embedding_method`` is not one of the values above.
     """
 
     max_radius: float = 1.0
@@ -62,7 +100,18 @@ class HypergraphGeometry:
 
 
 def check_star_min_degree(star_min_degree: Any) -> None:
-    """Raise unless ``star_min_degree`` is 2, 3, 4 or None (the default)."""
+    """Raise an error unless ``star_min_degree`` is 2, 3, 4 or None.
+
+    Parameters
+    ----------
+    star_min_degree : Any
+        The value to check, meant for :func:`~pyphi.visualize.plot_ces`.
+
+    Raises
+    ------
+    ValueError
+        If it is anything else.
+    """
     if star_min_degree is not None and star_min_degree not in (2, 3, 4):
         raise ValueError(
             f"star_min_degree must be 2, 3, or 4 (got {star_min_degree!r}); "
@@ -80,7 +129,7 @@ _N_ANGULAR_SWEEPS = 4
 
 
 def _polygon_points(n: int, radius: float, z: float) -> list[Point]:
-    """``n`` points evenly spaced on a circle of ``radius`` at height ``z``."""
+    """Return ``n`` points evenly spaced on a circle of ``radius`` at height ``z``."""
     return [
         (
             radius * math.cos(2 * math.pi * k / n),
@@ -92,7 +141,7 @@ def _polygon_points(n: int, radius: float, z: float) -> list[Point]:
 
 
 def _rings(subsets: Iterable[tuple[int, ...]]) -> Rings:
-    """Group unique subsets into size rings, members in sorted order."""
+    """Group the subsets by size, each group in sorted order and without duplicates."""
     by_size: Rings = defaultdict(list)
     for s in sorted(set(subsets)):
         by_size[len(s)].append(s)
@@ -102,12 +151,11 @@ def _rings(subsets: Iterable[tuple[int, ...]]) -> Rings:
 def _positions_from_rings(
     rings: Rings, geometry: HypergraphGeometry
 ) -> dict[tuple[int, ...], Point]:
-    """Place each subset on the shell for its size, in ring order.
+    """Place the subsets of each size on a circle, in the order given.
 
-    Subsets of size k share a circular shell whose radius grows linearly
-    with k up to ``max_radius``; within a shell, subsets sit on a regular
-    polygon in the given ring order, and a shell with a single subset sits
-    on the central axis. Shells stack in z by ``z_spacing``.
+    The radius is proportional to the size, up to ``max_radius`` for the largest. A
+    subset that is the only one of its size is at the center. Each size is higher than
+    the one before it by ``z_spacing``.
     """
     sizes = sorted(rings)
     k_max = max(sizes)
@@ -128,12 +176,12 @@ def _positions_from_rings(
 def _shell_positions(
     subsets: Iterable[tuple[int, ...]], geometry: HypergraphGeometry
 ) -> dict[tuple[int, ...], Point]:
-    """Place each unique subset on the shell for its size, sorted order."""
+    """Place the subsets of each size on a circle, in sorted order."""
     return _positions_from_rings(_rings(subsets), geometry)
 
 
 def _ring_angles(rings: Rings) -> dict[tuple[int, ...], float]:
-    """Polygon angle of each subset on a multi-member ring."""
+    """Return the angle of each subset that is not the only one of its size."""
     angles: dict[tuple[int, ...], float] = {}
     for members in rings.values():
         if len(members) > 1:
@@ -143,7 +191,7 @@ def _ring_angles(rings: Rings) -> dict[tuple[int, ...], float]:
 
 
 def _circular_mean(weighted_angles: list[tuple[float, float]]) -> float | None:
-    """Mean direction of (angle, weight) pairs; None if they cancel."""
+    """Return the mean direction of (angle, weight) pairs, or None if they cancel out."""
     x = sum(w * math.cos(a) for a, w in weighted_angles)
     y = sum(w * math.sin(a) for a, w in weighted_angles)
     if math.hypot(x, y) < 1e-12:
@@ -154,11 +202,10 @@ def _circular_mean(weighted_angles: list[tuple[float, float]]) -> float | None:
 def _subset_graph(
     projection: CESProjection,
 ) -> dict[tuple[int, ...], dict[tuple[int, ...], float]]:
-    """Weights between purview subsets connected by drawn elements.
+    """Return how strongly each pair of purviews is connected by lines in the figure.
 
-    Relation faces and cause-effect links are the edges actually drawn
-    between endpoints; each contributes weight between the (distinct)
-    purview subsets of its endpoints.
+    Two purviews are connected if they are in the same relation face or belong to the
+    same distinction. The faces and distinctions that connect them add to the weight.
     """
     graph: dict[tuple[int, ...], dict[tuple[int, ...], float]] = defaultdict(
         lambda: defaultdict(float)
@@ -184,13 +231,12 @@ def _reorder_rings(
     rings: Rings,
     graph: dict[tuple[int, ...], dict[tuple[int, ...], float]],
 ) -> Rings:
-    """Reorder each ring to put connected subsets at nearby angles.
+    """Reorder the subsets on each circle so that connected ones have similar angles.
 
-    Repeated anchored sweeps: each member's target angle is the circular
-    mean of its graph neighbors' current angles (updated sequentially in
-    sorted order for determinism), then the ring is re-spread evenly in
-    target order. A heuristic that shortens drawn edges; it does not minimize
-    crossings.
+    In each of several rounds, a subset is given the mean angle of those it is connected
+    to. The subsets of each circle are then spread evenly, in the order of these angles.
+    This makes the lines shorter, but does not minimize the number of crossings. The
+    result does not depend on chance.
     """
     rings = {size: list(members) for size, members in rings.items()}
     angles = _ring_angles(rings)
@@ -215,14 +261,12 @@ def _reorder_rings(
 
 
 def _anchored_offsets(ids, base_xy, mechanism_pos, projection, jitter):
-    """xy offsets that nudge each endpoint toward its mechanism.
+    """Return how far to move causes or effects that share a position, in x and y.
 
-    Each endpoint moves ``jitter`` from the shell point in the direction of its
-    distinction's mechanism. Endpoints whose mechanism direction is degenerate
-    (mechanism coincident with the shell point in xy) or collinear with another
-    member's (same quantized angle) carry no usable direction; those residual
-    subgroups fall back to the even polygon spread, so the result is always
-    collision-free and deterministic.
+    Each is moved by ``jitter`` toward the mechanism of its distinction. Those whose
+    mechanism is at the same x and y, or in the same direction as that of another, are
+    spread evenly around the common position instead. No two therefore end in the same
+    place.
     """
     bx, by = base_xy
     direction: dict[int, float | None] = {}
@@ -257,14 +301,11 @@ def _endpoint_positions(
     base: dict[tuple[int, ...], Point] | None = None,
     mechanism_pos: dict[int, Point] | None = None,
 ) -> dict[int, Point]:
-    """Position each endpoint near its purview's shell point.
+    """Return the position of each cause and effect, close to that of its purview.
 
-    Cause endpoints shift -x and effect endpoints +x by ``direction_offset``.
-    Endpoints sharing a purview and direction are separated by
-    ``endpoint_placement``: ``"mechanism_anchored"`` nudges each toward its
-    distinction's mechanism (so the dot sits on its mechanism-purview link),
-    while ``"polygon"`` spreads them on a small regular polygon of radius
-    ``purview_jitter``. Both keep the shell point's z.
+    Causes are moved toward −x and effects toward +x by ``direction_offset``. Those that
+    still share a position are moved apart by ``purview_jitter``, as
+    ``endpoint_placement`` says. Their height does not change.
     """
     check_choice("endpoint_placement", geometry.endpoint_placement, ENDPOINT_PLACEMENTS)
     if base is None:
@@ -300,7 +341,7 @@ def _mechanism_positions(
     geometry: HypergraphGeometry,
     base: dict[tuple[int, ...], Point] | None = None,
 ) -> dict[int, Point]:
-    """Position each distinction's mechanism on its size shell."""
+    """Return the position of each mechanism, on the circle for its size."""
     if base is None:
         base = _shell_positions((n.mechanism for n in projection.nodes), geometry)
     return {n.id: base[n.mechanism] for n in projection.nodes}
@@ -311,12 +352,11 @@ def _positions_3d(
     geometry: HypergraphGeometry,
     layout: str = "barycentric",
 ) -> tuple[dict[int, Point], dict[int, Point]]:
-    """Endpoint and mechanism positions under the chosen layout.
+    """Return the positions of causes and effects, and of mechanisms, in a given layout.
 
-    ``layout="sorted"`` orders each shell ring lexicographically.
-    ``layout="barycentric"`` reorders purview rings so subsets connected
-    by drawn elements sit at nearby angles, then orders each mechanism
-    ring by the mean angle of its distinction's purviews.
+    ``"sorted"`` orders each circle by unit index. ``"barycentric"`` orders purviews so
+    that connected ones have similar angles, and mechanisms by the mean angle of their
+    purviews.
     """
     check_choice("layout", layout, LAYOUTS)
     if layout == "embedding":

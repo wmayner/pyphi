@@ -1,11 +1,8 @@
-"""Execute one campaign task (in-memory or from disk) and produce its output.
+"""Run one task of a campaign.
 
-:func:`execute_task_in_memory` runs any task kind (``sweep_cells``,
-``map_items``, ``ces_shard``, ``sia_shard``) against loaded inputs and returns
-a :class:`~pyphi.campaign.models.CampaignTaskOutput` without touching disk, so
-in-process and Dask backends share the exact execution kernel with CLI workers.
-:func:`run_task` loads a task file from disk, delegates to
-:func:`execute_task_in_memory`, and atomically writes the output document.
+:func:`run_task` reads a task file, runs it and writes its output. The local,
+HTCondor and Slurm backends use it. :func:`execute_task_in_memory` runs a task
+that is already loaded and returns its output. The Dask backend uses that one.
 """
 
 from __future__ import annotations
@@ -71,7 +68,7 @@ def _task_labels(task: Any) -> set[str | int]:
 
 
 def _granted_memory_bytes() -> int:
-    """Memory allocation exported by the scheduler (``PYPHI_SHARD_MEMORY``), or 0."""
+    """Return the memory that the scheduler granted (``PYPHI_SHARD_MEMORY``), or 0."""
     value = os.environ.get("PYPHI_SHARD_MEMORY", "").strip()
     if not value:
         return 0
@@ -95,7 +92,7 @@ def _shard_config(task: Any) -> dict[str, Any]:
 
 
 def _cache_totals() -> tuple[int, int, int]:
-    """Summed ``(hits, misses, evictions)`` across this process's caches."""
+    """Return ``(hits, misses, evictions)`` over all the caches of this process."""
     from pyphi.cache import registry
 
     infos = registry.info().values()
@@ -107,7 +104,7 @@ def _cache_totals() -> tuple[int, int, int]:
 
 
 def _spec_metrics(task: Any) -> dict[str, Any]:
-    """Planned cost metadata attached to a task output for calibration."""
+    """Return the planned cost of a task, to be saved with its output."""
     if isinstance(task, CESShardTask):
         spec = task.spec
         n_mechs = len(spec.mechanisms) if isinstance(spec, MechanismsShardSpec) else 1
@@ -128,7 +125,7 @@ def _spec_metrics(task: Any) -> dict[str, Any]:
 def _prefix_contenders(
     indexed_candidates: list[tuple[int, Any]], primary: str
 ) -> list[tuple[int, Any]]:
-    """Return ``(index, candidate)`` pairs able to tie the primary min in any prefix."""
+    """Return the candidates that could be minimal wherever the search stops."""
     if not indexed_candidates or primary == "NONE":
         return list(indexed_candidates)
     key = resolve_ties.phi_object_tie_resolution_strategies[primary]
@@ -154,7 +151,7 @@ def _prefix_contenders(
 def _top_two_min_scores(
     indexed_candidates: list[tuple[int, Any]],
 ) -> tuple[tuple[tuple[int, float], ...], bool]:
-    """Return at most the two smallest ``(index, normalized_phi)`` pairs."""
+    """Return up to two ``(index, normalized_phi)`` pairs with the smallest values."""
     if not indexed_candidates:
         return (), True
     scored: list[tuple[float, int]] = []
@@ -180,7 +177,7 @@ def _top_two_min_scores(
 def _bounded_runner_candidates(
     indexed_candidates: list[tuple[int, Any]], strategy: Any
 ) -> tuple[RunnerCandidate, ...]:
-    """Keep every potentially distinct score up to the runner-up ceiling."""
+    """Keep every candidate that could be the runner-up of the whole search."""
     if not indexed_candidates:
         return ()
     from pyphi.formalism.iit4 import _system_dp
@@ -223,7 +220,7 @@ def _build_stride_summary(
     pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None,
     system_level: bool = False,
 ) -> StrideSummary:
-    """Build a :class:`StrideSummary` retaining all selectable contenders."""
+    """Summarize one task's share of a search, keeping every possible winner."""
     ties = (winner, *(peer for peer in peers if peer is not winner))
     tie_indices = tuple(partition_indices[tie.partition] for tie in ties)
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
@@ -288,7 +285,7 @@ def _build_stride_summary(
 def _mechanism_state_pins(
     system: Any, direction: Any, mechanism: Any, purview: Any
 ) -> tuple[Any, ...]:
-    """Specified-state pins of the mechanism MIP search under the active formalism."""
+    """Return the purview states for which the active formalism searches partitions."""
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -309,7 +306,31 @@ def partition_stride_entries(
     scheme: str,
     stride: tuple[int, int] = (0, 1),
 ) -> list[CellOutput]:
-    """Evaluate one mechanism partition-stride cell, returning one entry per pin."""
+    """Evaluate some of the partitions of one mechanism and purview.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+    direction : Direction
+        Cause or effect.
+    mechanism, purview : tuple of int
+        The unit indices.
+    parts : list
+        The partitions to evaluate.
+    indices : list of int
+        Their positions among all the partitions.
+    scheme : str
+        The name of the mechanism partition scheme.
+    stride : tuple of (int, int), optional
+        ``(i, k)`` if these are every *k*-th partition starting from *i*. The
+        default, ``(0, 1)``, stands for all of them.
+
+    Returns
+    -------
+    list of CellOutput
+        One outcome for each specified state that is searched.
+    """
     from pyphi.formalism.queries import evaluate_mechanism_partition_stride_summary
 
     pins = _mechanism_state_pins(system, direction, mechanism, purview)
@@ -341,7 +362,31 @@ def sia_stride_entries(
     *,
     whole: bool = False,
 ) -> list[CellOutput]:
-    """Evaluate one SIA task (either a whole solver run or an interleaved stride)."""
+    """Evaluate all or some of the partitions of a system.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+    parts : list
+        The partitions to evaluate. Ignored if ``whole`` is True.
+    indices : list of int
+        Their positions among all the partitions.
+    scheme : str
+        The name of the system partition scheme.
+    stride : tuple of (int, int), optional
+        ``(i, k)`` if these are every *k*-th partition starting from *i*. The
+        default, ``(0, 1)``, stands for all of them.
+    whole : bool, optional
+        If True, compute the system irreducibility analysis as usual, with
+        whatever method the configuration selects. Default False.
+
+    Returns
+    -------
+    list of CellOutput
+        One outcome for each pair of specified states that is searched, or a
+        single one for the whole analysis.
+    """
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -577,7 +622,25 @@ def execute_task_in_memory(
     shared: Mapping[str, Any] | None = None,
     task_digest: str | None = None,
 ) -> tuple[CampaignTaskOutput, bool]:
-    """Execute one deserialized task in memory and return ``(output, failed)``."""
+    """Run a task that is already loaded and return its output.
+
+    Parameters
+    ----------
+    task : SweepTask, MapTask, CESShardTask, or SIAShardTask
+        The task.
+    substrates : mapping, optional
+        The substrates that it uses, by label.
+    shared : mapping, optional
+        For a map, the keyword arguments that every call shares.
+    task_digest : str, optional
+        The checksum of the task and its inputs, to be saved with the output.
+
+    Returns
+    -------
+    tuple of (CampaignTaskOutput, bool)
+        The output, and whether any part of it failed. Errors in the computation
+        are recorded in the output, not raised.
+    """
     # Cache counters are process-wide and cannot be attributed to overlapping
     # tasks in a thread pool. Report them only for the main execution thread.
     threaded = threading.current_thread() is not threading.main_thread()
@@ -650,20 +713,28 @@ def run_task(
     *,
     shared_path: Any | None = None,
 ) -> int:
-    """Run one task file from disk; return ``0`` on success/skip, ``1`` on error.
+    """Run one task file and write its output.
+
+    This is what ``pyphi-campaign run`` calls on each worker.
 
     Parameters
     ----------
     task_path : str or os.PathLike
-        Path to a serialized campaign task of any kind.
+        The task file, from the ``tasks`` directory of a campaign.
     substrates_dir : str or os.PathLike, optional
-        Directory holding the campaign's serialized substrates.
+        The directory with the campaign's substrates.
     outputs_dir : str or os.PathLike, optional
-        Directory into which ``task-<id>.json.gz`` is atomically written.
+        The directory to write the output to, as ``task-<number>.json.gz``.
     shared_path : str or os.PathLike, optional
-        Path to ``shared.msgpack.gz`` for map tasks with shared kwargs;
-        defaults to a sibling of ``substrates_dir`` (or ``task_path``'s
-        campaign root) when present.
+        For a map, the file with the keyword arguments that every call shares.
+        By default, ``shared.msgpack.gz`` in the current directory if it exists,
+        and otherwise in the campaign directory.
+
+    Returns
+    -------
+    int
+        0 if everything in the task succeeded or was skipped, and 1 if there was
+        an error. The error is saved in the output.
     """
     task_path = Path(task_path)
     substrates_dir = Path(substrates_dir)

@@ -1,5 +1,5 @@
 # visualize/distribution.py
-"""Visualize distributions and forward repertoires."""
+"""Plots of probability distributions over states."""
 
 from __future__ import annotations
 
@@ -20,7 +20,19 @@ from pyphi.visualize.theme import Theme
 
 
 def all_states_str(*args: Any, **kwargs: Any):
-    """Return all states as bit strings."""
+    """Yield every state as a string of digits, in little-endian order.
+
+    Parameters
+    ----------
+    *args, **kwargs : Any
+        Passed to ``pyphi.utils.all_states``: the number of binary units, or the
+        number of states of each unit.
+
+    Examples
+    --------
+    >>> list(all_states_str(2))
+    ['00', '10', '01', '11']
+    """
     for state in utils.all_states(*args, **kwargs):
         yield "".join(map(str, state))
 
@@ -55,8 +67,11 @@ def _distribution_frame(
     lineplot_threshold: int = 64,
     validate: bool = True,
 ):
-    """Tidy frame of probabilities by state and series, plus the default
-    state-space label (unit names) when the states are inferred."""
+    """Return the probabilities in long format, and the label for the axis of states.
+
+    There is a row for each state in each distribution. The label has a letter for each
+    unit. It is ``None`` if ``states`` is given or if the states are only numbered.
+    """
     import pandas as pd
 
     if not distributions:
@@ -147,66 +162,55 @@ def plot_distribution(
     theme: Theme | None = None,
     **kwargs: Any,
 ):
-    """Plot one or more distributions over states.
+    """Plot one or more probability distributions over the same states.
 
-    Distributions with at most ``lineplot_threshold`` states are drawn as a bar
-    panel; larger ones are drawn as a line plot.
+    Each state has a bar whose height is its probability, with one color per
+    distribution. Above ``lineplot_threshold`` states, each distribution is a line
+    instead.
 
     Parameters
     ----------
     *distributions : array_like
-        The distributions to plot, at least one, all over the same states.
-        Multidimensional distributions are flattened with
-        :func:`pyphi.distribution.flatten`, in little-endian order.
-    states : Iterable or None, optional
-        The states corresponding to the probabilities. If ``None``, they are
-        inferred. A distribution with one axis per unit (a repertoire) is
-        labeled with its states in little-endian order, whatever the number
-        of states per unit. A flat vector does not say how many states each
-        unit has: one whose length is a power of 2 is taken to cover binary
-        units and labeled with little-endian bit strings, and one of any
-        other length is labeled with integer indices. Pass ``states`` for a
-        flat vector over multi-valued units.
-    label : str or None, optional
-        State-space label drawn beneath the bar panel. Defaults to the unit
-        names (``A``, ``B``, ...) inferred alongside the states.
+        The distributions, such as cause or effect repertoires.
+    states : Iterable, optional
+        Labels of the states, in little-endian order. By default, a state is written as
+        the states of the units, first unit first. This needs an array with one axis per
+        unit, as repertoires have. A flat array is taken to be over binary units if its
+        length is a power of 2, and otherwise the states are numbered.
+    label : str, optional
+        Text at the left of the state labels, by default the letters ``AB...`` for the
+        units.
     figsize : tuple of float, optional
-        Figure size, used only when a new figure is created.
-    fig : matplotlib.figure.Figure or None, optional
-        Existing figure to draw into.
-    ax : matplotlib.axes.Axes or None, optional
-        Existing axes to draw into.
+        Width and height of a new figure, in inches.
+    fig, ax : matplotlib Figure and Axes, optional
+        An existing figure or axes to draw in.
     lineplot_threshold : int, optional
-        Above this many states, the distribution is drawn as a line plot rather
-        than a bar plot.
-    title : str or None, optional
-        Axes title.
+        The largest number of states for which bars are drawn. Default 64.
+    title : str, optional
+        Title of the plot.
     y_label : str, optional
-        Y-axis label.
+        Label of the vertical axis.
     validate : bool, optional
-        If true, check that each distribution sums to 1 and that their indices
-        match.
-    labels : list of str or None, optional
-        Series labels shown in the legend; default is the series index. A
-        single distribution with no label is drawn without a legend.
+        Whether to check that each distribution sums to 1. Default True.
+    labels : list of str, optional
+        Names of the distributions, for the legend. By default they are numbered.
     theme : Theme, optional
-        Visual theme applied to the figure background and typography.
-    **kwargs
-        Passed to :func:`seaborn.barplot` (or :func:`seaborn.lineplot` above
-        ``lineplot_threshold``).
+        Background color and fonts.
+    **kwargs : Any
+        Passed to ``seaborn.barplot``, or to ``seaborn.lineplot`` for lines.
 
     Returns
     -------
-    tuple
-        The matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
 
     Raises
     ------
     TypeError
         If no distribution is given.
     ValueError
-        If ``validate`` is true and a distribution does not sum to 1, or the
-        distributions are not over the same states.
+        If ``validate`` is True and a distribution does not sum to 1, or if the
+        distributions are not over the same number of states.
     """
     plt = require_matplotlib()
     data, default_label = _distribution_frame(
@@ -266,8 +270,10 @@ _REPERTOIRE_AXIS_LABELS = {
 
 
 def _repertoire_comparison(system: Any, sia: Any):
-    """Forward repertoires of the system and its partitioned counterpart,
-    keyed by direction, then by "unpartitioned"/"partitioned"."""
+    """Return the forward repertoires of the system and of the partitioned system.
+
+    They are keyed by direction, then by "unpartitioned" and "partitioned".
+    """
     measure = config.formalism.iit.mechanism_phi_measure
     if measure not in _FORWARD_REPERTOIRE_MEASURES:
         raise NotImplementedError(
@@ -298,45 +304,37 @@ def _repertoire_comparison(system: Any, sia: Any):
 def plot_repertoires(
     system: Any, sia: Any, *, theme: Theme | None = None, **kwargs: Any
 ):
-    """Compare a system's forward repertoires with those of its MIP.
+    """Plot the cause and effect probabilities of a system before and after partition.
 
-    One panel per direction overlays the unpartitioned and partitioned
-    forward repertoires of the whole system. The function draws IIT 4.0
-    results; under an IIT 3.0 configuration it raises.
+    The figure shows what the minimum partition changes, which is what φₛ measures. Each
+    panel has two bars per state, for the intact and for the partitioned system. The
+    upper panel shows, for each cause state, the probability of the current state given
+    that cause state. These bars do not have to sum to 1. The lower panel shows the
+    probability of each effect state given the current state.
 
     Parameters
     ----------
     system : System
         The system.
-    sia : SystemIrreducibilityAnalysis or ~pyphi.Analysis
-        Its system irreducibility analysis, whose partition is applied. A
-        full analysis is accepted in its place and its ``sia`` is used.
+    sia : SystemIrreducibilityAnalysis or pyphi.Analysis
+        Its system irreducibility analysis, or its full analysis. This gives the
+        partition.
     theme : Theme, optional
-        Visual theme applied to figure background, typography, and cause/effect
-        panel accents.
-    **kwargs
+        Background color, fonts, and the colors of causes and effects.
+    **kwargs : Any
         Passed to :func:`plot_distribution`.
 
     Returns
     -------
-    tuple
-        The Matplotlib figure and its two axes (cause, effect).
+    tuple[matplotlib.figure.Figure, numpy.ndarray]
+        The figure and its two axes, for causes and for effects.
 
     Raises
     ------
     NotImplementedError
-        If the current configuration is not an IIT 4.0 one.
+        If the configuration is for IIT 3.0, which does not use these probabilities.
     ValueError
-        If the analysis has no partition.
-
-    Notes
-    -----
-    The two panels show different kinds of quantity, and their axes are
-    labeled accordingly. The effect panel is a probability distribution over
-    the next states of the system given its current state, and sums to 1.
-    The cause panel gives, for each candidate cause state, the probability
-    of the current state given that cause state. It is a likelihood over the
-    cause states, so its bars need not sum to 1.
+        If ``sia`` has no partition.
     """
     plt = require_matplotlib()
     if not hasattr(sia, "partition") and hasattr(sia, "sia"):

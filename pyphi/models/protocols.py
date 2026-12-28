@@ -1,12 +1,10 @@
 # pyright: strict
-"""Protocols declaring the cross-formalism surface of analysis results.
+"""What the results of all formalisms have in common.
 
-These Protocols use ``runtime_checkable`` so ``isinstance()`` works at
-runtime; the declared attributes are the shared surface, not the full
-field set of any concrete class. Formalism-specific extras
-(IIT 4.0's ``normalized_phi`` / ``cause`` / ``effect`` / ``system_state``,
-IIT 3.0's ``partitioned_distinctions``) live on the concrete classes and
-are accessible via direct attribute access or ``isinstance()`` dispatch.
+These protocols list the attributes that code can rely on for a result of any
+version of the theory. ``isinstance()`` works with them, but checks only that
+the attributes exist. For the attributes of one version, such as
+``normalized_phi`` under IIT 4.0, see its result class.
 """
 
 from __future__ import annotations
@@ -18,10 +16,26 @@ from typing import runtime_checkable
 
 @runtime_checkable
 class SIAInterface(Protocol):
-    """The system-irreducibility analysis surface common to all formalisms.
+    """What every system irreducibility analysis has.
 
-    Implementations: :class:`pyphi.models.sia.IIT3SystemIrreducibilityAnalysis`,
-    :class:`pyphi.formalism.iit4.SystemIrreducibilityAnalysis`.
+    :class:`pyphi.formalism.iit4.SystemIrreducibilityAnalysis` and
+    :class:`pyphi.models.sia.IIT3SystemIrreducibilityAnalysis` satisfy it. A null
+    analysis, with φₛ = 0, is false in a boolean test.
+
+    Attributes
+    ----------
+    phi : float
+        φₛ, the system integrated information, or Φ under IIT 3.0.
+    partition : DirectedSetPartition or other partition
+        The minimum partition.
+    current_state : tuple[int, ...] or None
+        The current state of the system's units.
+    unit_indices : tuple[int, ...] or None
+        The indices of the system's units.
+    unit_labels : UnitLabels or None
+        Their labels.
+    config : ConfigSnapshot or None
+        The settings used for the computation.
     """
 
     phi: Any
@@ -31,16 +45,30 @@ class SIAInterface(Protocol):
     unit_labels: Any
     config: Any
 
-    def order_by(self) -> Any: ...
+    def order_by(self) -> Any:
+        """Return the values that comparison operators use."""
+        ...
+
     def __bool__(self) -> bool: ...
 
 
 @runtime_checkable
 class CauseEffectStructureInterface(Protocol):
-    """The cause-effect structure surface common to all formalisms.
+    """What every cause-effect structure has.
 
-    Implementations: :class:`pyphi.models.ces.CauseEffectStructure` (used
-    by both IIT 3.0 and IIT 4.0; the relations field is empty for IIT 3.0).
+    :class:`pyphi.models.ces.CauseEffectStructure` satisfies it, and is used for
+    both IIT 4.0 and IIT 3.0.
+
+    Attributes
+    ----------
+    sia : SIAInterface
+        The irreducibility analysis of the system.
+    distinctions : Distinctions
+        The distinctions.
+    relations : Relations
+        The relations among them. IIT 3.0 has none.
+    config : ConfigSnapshot or None
+        The settings used for the computation.
     """
 
     sia: SIAInterface
@@ -51,13 +79,37 @@ class CauseEffectStructureInterface(Protocol):
 
 @runtime_checkable
 class AcSIAInterface(Protocol):
-    """The actual-causation system-irreducibility analysis surface.
+    """What every irreducibility analysis of a transition has.
 
-    Implementations:
-    :class:`pyphi.models.actual_causation.AcSystemIrreducibilityAnalysis`.
+    :class:`pyphi.models.actual_causation.AcSystemIrreducibilityAnalysis` satisfies
+    it, and describes the attributes in more detail.
 
-    Uses ``alpha`` rather than ``phi`` per the actual-causation paper
-    (Albantakis et al. 2019).
+    Attributes
+    ----------
+    alpha : float
+        𝒜, the irreducibility of the causal account.
+    direction : Direction
+        The direction or directions of the causal links.
+    account : Account
+        The causal links of the transition.
+    partitioned_account : Account
+        The causal links under the partition.
+    partition : DirectedJointPartition
+        The minimum information partition.
+    before_state : tuple[int, ...]
+        The state of the substrate before the transition.
+    after_state : tuple[int, ...]
+        The state of the substrate after the transition.
+    unit_indices : tuple[int, ...] or None
+        The indices of all units in the transition.
+    cause_indices : tuple[int, ...] or None
+        The indices of the units considered as causes.
+    effect_indices : tuple[int, ...] or None
+        The indices of the units considered as effects.
+    unit_labels : UnitLabels or None
+        The labels of the units.
+    config : ConfigSnapshot or None
+        The settings used for the computation.
     """
 
     alpha: Any

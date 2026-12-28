@@ -1,10 +1,23 @@
-"""Disk-backed content-addressed store for top-level results.
+"""The cache of complete results on disk.
 
-Persists serialized results to one file per key under
-``DISK_CACHE_LOCATION``. Keys are opaque hex strings built by the key
-module functions. Values are ``serialize``-encoded results. A truncated or
-unreadable file decodes to ``None`` (a cache miss). The key includes the
-scientific configuration, code version and serialization format version.
+If ``pyphi.config.disk_cache_results`` is ``True``, each system irreducibility
+analysis and cause-effect structure is saved in ``__pyphi_cache__/results`` in
+the working directory. When the same one is requested again, also by another
+process, it is loaded from there.
+
+The name of a file is a checksum of everything that the result depends on: the
+system, the options in ``formalism`` and ``numerics``, the version of PyPhi and
+the format of the file. In some cases there is no such checksum, and the result
+is computed without the cache, with a warning in the log:
+
+- PyPhi runs from a repository with uncommitted changes.
+- The settings select a measure or a partition scheme that is not part of PyPhi.
+  A function can be given a ``__pyphi_cache_id__``, a string that must change
+  when the function does, so that its results can be cached.
+- The analysis is called with arguments other than ``partition_scheme``,
+  ``parallel`` and ``progress``.
+
+A file that cannot be read is ignored, and its result is computed again.
 """
 
 from __future__ import annotations
@@ -29,7 +42,7 @@ log = logging.getLogger(__name__)
 
 
 def __getattr__(name: str) -> Any:
-    """Lazily expose ``pyphi.serialize`` on first attribute access."""
+    """Import :mod:`pyphi.serialize` when it is first needed."""
     if name == "serialize":
         from pyphi import serialize as _serialize
 
@@ -39,17 +52,16 @@ def __getattr__(name: str) -> Any:
 
 
 def _get_serialize() -> Any:
-    """Return ``pyphi.serialize``, respecting module-level monkeypatches."""
+    """Return :mod:`pyphi.serialize`, or what a test has put in its place."""
     mod = globals().get("serialize")
     return mod if mod is not None else __getattr__("serialize")
 
 
 def _decode_or_none(data: bytes, unit_labels: Any = None) -> Any | None:
-    """Deserialize a stored result; ``None`` on any error (a cache miss).
+    """Return the result in ``data``, or ``None`` if it cannot be read.
 
-    The key already accounts for code, configuration and format changes.
-    ``unit_labels`` replaces the stored label frame, so a hit is decoded in
-    the requesting system's labels.
+    ``unit_labels`` replaces the labels that were saved, because an equal system
+    with other labels can have saved the result.
     """
     try:
         return _get_serialize().loads(data, format="msgpack", unit_labels=unit_labels)
@@ -60,16 +72,30 @@ def _decode_or_none(data: bytes, unit_labels: Any = None) -> Any | None:
 
 @lru_cache(maxsize=64)
 def _warn_bypass(reason: str) -> None:
-    """Report each fallback reason once per process."""
+    """Log that the disk cache is not used, once for each reason."""
     log.warning("Disk result cache bypassed (%s). Computing the result.", reason)
 
 
 class DiskCache:
-    """A content-addressed file store satisfying the CachePolicy surface.
+    """A cache that keeps each entry in a file.
 
-    Marked ``persistent``, so registry-wide :func:`pyphi.cache.clear_all` —
-    whose purpose is recovering memory — leaves the durable files alone.
-    Clear explicitly with :meth:`clear` or ``pyphi.cache.clear(name)``.
+    :func:`pyphi.cache.clear_all` does not empty it. To delete the files, use
+    :meth:`clear` or ``pyphi.cache.clear(name)``.
+
+    Parameters
+    ----------
+    name : str
+        The name under which :func:`pyphi.cache.info` lists the cache.
+    subdir : str
+        The folder for the files, inside ``__pyphi_cache__`` in the working
+        directory.
+
+    Attributes
+    ----------
+    hits : int
+        How often this process found an entry.
+    misses : int
+        How often it did not.
     """
 
     persistent = True
@@ -87,6 +113,7 @@ class DiskCache:
         return constants.DISK_CACHE_LOCATION / self._subdir
 
     def get(self, key: str) -> bytes | None:
+        """Return the contents of an entry, or ``None`` if it cannot be read."""
         try:
             data = (self._dir / key).read_bytes()
         except FileNotFoundError:
@@ -103,6 +130,7 @@ class DiskCache:
         return data
 
     def put(self, key: str, data: bytes) -> None:
+        """Write an entry. Other processes see the complete file or no file."""
         self._dir.mkdir(parents=True, exist_ok=True)
         # The temp name is unique per call, not just per process: two threads
         # writing the same key must not collide on the temp path.
@@ -114,6 +142,7 @@ class DiskCache:
             tmp.unlink(missing_ok=True)
 
     def clear(self) -> None:
+        """Delete every file of the cache."""
         if self._dir.exists():
             for path in self._dir.iterdir():
                 if path.is_file():
@@ -121,12 +150,14 @@ class DiskCache:
 
     @property
     def size(self) -> int:
+        """The number of files."""
         if not self._dir.exists():
             return 0
         return sum(1 for path in self._dir.iterdir() if path.is_file())
 
     @property
     def nbytes(self) -> int:
+        """The total size of the files, in bytes."""
         if not self._dir.exists():
             return 0
         total = 0
@@ -139,17 +170,17 @@ class DiskCache:
         return total
 
     def info(self) -> _CacheInfo:
+        """Return the statistics that :func:`pyphi.cache.info` describes."""
         with self._lock:
             hits, misses = self.hits, self.misses
         return _CacheInfo(hits, misses, self.size, self.nbytes)
 
 
 def _config_digest(snapshot: Any) -> bytes:
-    """Digest every formalism and numerics configuration field.
+    """Return every option in ``formalism`` and ``numerics``, as bytes for the checksum.
 
-    Complete by construction: any field added to the formalism or numerics
-    layers automatically enters the key. Infrastructure settings are excluded
-    because they must not affect result values.
+    Options in ``infrastructure`` are left out, because they do not affect
+    results.
     """
     return repr(
         (
@@ -160,11 +191,12 @@ def _config_digest(snapshot: Any) -> bytes:
 
 
 def _partition_identities(iit: Any, system_scheme: str | None) -> tuple[str, ...] | None:
-    """Persistent identities of the selected mechanism and system generators.
+    """Return names that identify the partition schemes and their versions.
 
-    Built-in functions are versioned with PyPhi. An extension can supply a
-    namespaced, versioned string in ``__pyphi_cache_id__``; its author must
-    change that ID whenever the generator's semantics or dependencies change.
+    A scheme that is part of PyPhi changes only with the version of PyPhi. Any
+    other needs a ``__pyphi_cache_id__``, which its author has to change
+    whenever the scheme gives different partitions. Returns ``None`` if it does
+    not have one.
     """
     from pyphi import partition
 
@@ -197,7 +229,11 @@ def _partition_identities(iit: Any, system_scheme: str | None) -> tuple[str, ...
 def _registry_callable_identity(
     obj: Any, module: Any, *, kind: str, name: str
 ) -> str | None:
-    """Return a persistent implementation identity for a registered callable."""
+    """Return a name that identifies a measure or similar function and its version.
+
+    Returns ``None`` for a function that is not part of PyPhi and has no
+    ``__pyphi_cache_id__``.
+    """
     target = getattr(obj, "func", obj)
     while hasattr(target, "__wrapped__"):
         target = target.__wrapped__
@@ -229,7 +265,10 @@ def _lookup_distribution_measure(name: str, dist_mod: Any) -> Any:
 
 
 def _measure_identities(iit: Any) -> tuple[str, ...] | None:
-    """Persistent identities of the configured measures and normalizations."""
+    """Return names that identify the measures and similar functions in the settings.
+
+    Returns ``None`` if one of them has no such name.
+    """
     import pyphi.relations as rel_mod
     from pyphi.measures import ces as ces_mod
     from pyphi.measures import distribution as dist_mod
@@ -300,10 +339,24 @@ def _measure_identities(iit: Any) -> tuple[str, ...] | None:
 def result_cache_key(
     system: Any, kind: str, snapshot: Any, *, partition_scheme: str | None = None
 ) -> str | None:
-    """Hex cache key, or ``None`` if code, scheme, or measure lacks an ID.
+    """Return the name of the file for a result, or ``None`` if it cannot be cached.
 
-    The code-version component is the git sha in a checkout, else the released
-    pyphi version, so a code change that alters results changes the key.
+    Parameters
+    ----------
+    system : System
+        The system that is analyzed.
+    kind : str
+        The kind of result, ``"sia"`` or ``"ces"``.
+    snapshot : ConfigSnapshot
+        The settings.
+    partition_scheme : str, optional
+        The partition scheme for the system, if it is not the one in the
+        settings.
+
+    Returns
+    -------
+    str or None
+        A checksum in hexadecimal. The module docstring says when there is none.
     """
     sha, dirty = _git_info()
     if dirty:
@@ -336,14 +389,25 @@ _RESULT_DISK_CACHE = DiskCache("disk.results", "results")
 
 
 def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -> Any:
-    """Return a disk-cached result for ``compute()`` when it is safe to.
+    """Return a result from the disk cache, or compute it and save it there.
 
-    Bypasses (just calls ``compute()``) when the cache is disabled, when the
-    caller passed result-affecting kwargs the key cannot capture, or when the
-    git tree is dirty (``result_cache_key`` returns ``None``). A hit is
-    decoded with the requesting system's node labels (the key is label-free,
-    so an equivalent system with different labels may have produced the
-    entry).
+    Parameters
+    ----------
+    system : System
+        The system that is analyzed. The result has its unit labels.
+    kind : str
+        The kind of result, ``"sia"`` or ``"ces"``.
+    user_kwargs : dict
+        The arguments with which the analysis was called.
+    compute : callable
+        A function without arguments that computes the result.
+
+    Returns
+    -------
+    object
+        The result. It is computed without the cache if the cache is off or
+        cannot be used, for the reasons that the module docstring lists. If it
+        cannot be saved, this is only logged.
     """
     from pyphi.conf import config
 

@@ -1,5 +1,5 @@
 # visualize/dynamics.py
-"""Visualize state trajectories."""
+"""Plots of a sequence of states."""
 
 from __future__ import annotations
 
@@ -29,46 +29,40 @@ def plot_dynamics(
     *,
     theme: Theme | None = None,
 ) -> tuple[Any, Any]:
-    """Plot an array of states over time.
+    """Plot how the state of each unit changes over time.
 
-    States are shown as an image with time on the horizontal axis and substrate
-    units on the vertical axis; cell color encodes each unit's state, with one
-    color per state.
+    Each row is a unit, with the first at the top, and each column a time step. Color
+    shows the state.
 
     Parameters
     ----------
-    data : ArrayLike
-        An array of states with shape ``(timesteps, units)``, each entry a
-        state index (0 or 1 for a binary unit, 0 to k − 1 for a unit with k
-        states).
-    unit_labels : optional
-        Labels for the substrate units, used as y-axis tick labels.
+    data : array_like
+        The states, one per row: an array of shape ``(time steps, units)``, such as
+        :func:`pyphi.dynamics.simulate` returns.
+    unit_labels : Sequence[str], optional
+        Labels of the units. By default they are numbered.
     title : str, optional
-        Axes title.
-    fig : matplotlib.figure.Figure, optional
-        Existing figure to draw into.
-    ax : matplotlib.axes.Axes, optional
-        Existing axes to draw into.
+        Title of the plot.
+    fig, ax : matplotlib Figure and Axes, optional
+        An existing figure or axes to draw in.
     figsize : tuple of float, optional
-        Figure size, used only when a new figure is created.
+        Width and height of a new figure, in inches.
     num_states : int, optional
-        The number of states of the unit with the most states, which fixes
-        the color scale. Defaults to the largest state index in ``data`` plus
-        one, and to no fewer than 2. Pass it so that several trajectories
-        share one scale even when one of them never visits the highest state.
+        How many states the color scale covers. By default it ends at the highest state
+        in ``data``, or at 1 if that is higher. Give the number of states of the units if
+        several plots are to have the same colors.
     theme : Theme, optional
-        Visual theme applied to the figure background, colormap, and typography.
+        Background color, colormap and fonts.
 
     Returns
     -------
-    tuple
-        The matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
 
     Raises
     ------
     ValueError
-        If ``data`` holds a negative state, or a state index at or above
-        ``num_states``.
+        If a state is negative, or is ``num_states`` or higher.
     """
     plt = require_matplotlib()
     # Plot time horizontally.

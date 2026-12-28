@@ -1,4 +1,4 @@
-"""Shared Matplotlib styling helpers for :class:`~pyphi.visualize.Theme`."""
+"""Apply a :class:`~pyphi.visualize.Theme` to Matplotlib figures."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ _PLOTLY_TO_MPL_CMAP: dict[str, str] = {
 
 
 def resolve_mpl_cmap(colorscale: str) -> str:
-    """Map a :attr:`Theme.colorscale` name to a Matplotlib colormap name."""
+    """Return the name of the Matplotlib colormap for a Plotly color scale."""
     return _PLOTLY_TO_MPL_CMAP.get(colorscale.lower(), colorscale)
 
 
@@ -45,10 +45,9 @@ def apply_theme_to_mpl(
     axes: Any,
     theme: Theme | None,
 ) -> None:
-    """Apply ``theme`` background and typography to Matplotlib figure/axes.
+    """Set the background and fonts of a Matplotlib figure and its axes.
 
-    Does nothing when ``theme`` is ``None`` so callers without an explicit
-    theme retain active Matplotlib ``rcParams``.
+    Without a theme (``None``), Matplotlib's own settings stay in force.
     """
     if theme is None:
         return

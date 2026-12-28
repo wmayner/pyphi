@@ -1,13 +1,11 @@
 # pyright: strict
-"""Bounded stores for the objects the server holds between tool calls.
+"""Storage for the substrates and results that the server keeps between calls.
 
-The server hands out short handles for the substrates it builds and the
-results it computes, and keeps the objects in memory so that later calls can
-refer to them. A :class:`Registry` bounds that memory: it holds a fixed number
-of entries and drops the least recently used one to make room. It also
-recognizes identical work, so that a repeated call gets the handle it was
-given before, and it remembers where each dropped entry came from, so that a
-request for one says how to get it back.
+The server gives each object a short handle, by which later calls refer to it. A
+:class:`Registry` limits the memory that this takes: it holds a fixed number of objects,
+and drops the one that was used least recently to make room for a new one. It remembers
+which call created each object, so that the error for a dropped handle says how to get
+the object back. It also recognizes a repeated call, which gets the same handle again.
 """
 
 from __future__ import annotations
@@ -33,19 +31,19 @@ FORGOTTEN = "forgotten"
 
 
 def limit_from_environment(variable: str, default: int) -> int:
-    """Return a registry limit, read from an environment variable if set.
+    """Return the largest number of objects to hold, from an environment variable.
 
     Parameters
     ----------
     variable : str
         The name of the environment variable.
     default : int
-        The limit when the variable is unset or empty.
+        The number to return if the variable is not set or is empty.
 
     Returns
     -------
     int
-        The limit, at least 1.
+        The number, at least 1.
 
     Raises
     ------
@@ -68,11 +66,11 @@ def limit_from_environment(variable: str, default: int) -> int:
 
 
 class UnknownHandle(KeyError):
-    """A handle that a registry does not hold.
+    """Raised for a handle that does not refer to any object that the server holds.
 
-    The message says whether the handle never existed or was dropped, and in
-    the second case how to get the object back. ``str()`` gives the message
-    as written; a plain :class:`KeyError` would wrap it in quotation marks.
+    The message says whether the handle never existed or was dropped, and in the second
+    case how to get the object back. Unlike for other :class:`KeyError` exceptions,
+    ``str()`` returns the message without quotation marks around it.
     """
 
     def __str__(self) -> str:
@@ -81,19 +79,19 @@ class UnknownHandle(KeyError):
 
 @dataclass
 class Entry:
-    """One object in a :class:`Registry`.
+    """An object in a :class:`Registry`, with where it came from.
 
     Attributes
     ----------
     value : Any
         The object.
     origin : str
-        The tool call that produced it, written as a caller would write it.
+        The tool call that created it, as text.
     key : Hashable or None
-        What identifies the work that produced it, or None when a repeated
-        call must not be answered with this entry.
+        What identifies that call, so that a repeated one can be recognized. ``None`` if
+        a repeated call must create a new object.
     info : dict
-        Whatever else the server keeps about the entry.
+        Anything else that the server records about the object.
     """
 
     value: Any
@@ -103,31 +101,29 @@ class Entry:
 
 
 class Registry:
-    """Objects held under short handles, the least recently used dropped first.
+    """A limited number of objects, each stored under a short handle.
+
+    When there are more than the limit, the object that was used least recently is
+    dropped. :meth:`entry` and :meth:`find` count as use.
 
     Parameters
     ----------
     prefix : str
-        Handles are ``prefix`` followed by a running number, never reused.
+        The beginning of each handle. A number follows, which is not used again before
+        :meth:`reset`.
     noun : str
-        What the registry holds, for messages (``"result"``).
+        What the objects are, for messages, such as ``"result"``.
     argument : str
-        What the tools call a handle of this registry (``"result_ref"``).
+        What the tools call a handle, for messages, such as ``"result_ref"``.
     hint : str
-        What to do about a handle that never existed.
+        What to do about a handle that never existed, for messages.
     recover : str
-        The words that introduce an entry's origin in the message for a
-        dropped handle (``"Recompute it with"``).
+        The words before the call that created a dropped object, for messages, such as
+        ``"Recompute it with"``.
     limit : int
-        The most entries held.
+        The largest number of objects to hold.
     variable : str
-        The environment variable that sets ``limit``, named in the message
-        for an evicted handle.
-
-    Notes
-    -----
-    Use counts as recent: :meth:`entry` and :meth:`find` move an entry to the
-    recent end, and :meth:`add` drops entries from the other end.
+        The environment variable that sets ``limit``, for messages.
     """
 
     def __init__(
@@ -160,13 +156,13 @@ class Registry:
         return handle in self._entries
 
     def handles(self) -> list[str]:
-        """Return the held handles, most recently used first."""
+        """Return the handles of all objects, the most recently used first."""
         return list(reversed(self._entries))
 
     def items(self) -> list[tuple[str, Entry]]:
-        """Return the held entries by handle, most recently used first.
+        """Return the handle and entry of each object, the most recently used first.
 
-        Listing does not count as use.
+        This does not count as use.
         """
         return list(reversed(self._entries.items()))
 
@@ -178,20 +174,21 @@ class Registry:
         pinned: Collection[str] = (),
         **info: Any,
     ) -> str:
-        """Hold ``value`` and return its new handle.
+        """Store an object and return its new handle.
 
         Parameters
         ----------
         value : Any
-            The object to hold.
+            The object.
         origin : str
-            The tool call that produced it.
+            The tool call that created it, as text.
         key : Hashable, optional
-            What identifies the work, for :meth:`find`.
+            What identifies the call, for :meth:`find`. By default, a repeated call is
+            not recognized.
         pinned : Collection[str], optional
-            Handles that must not be dropped to make room.
+            Handles of objects that must not be dropped to make room.
         **info
-            Kept on the entry.
+            Anything else to record in the :class:`Entry`.
 
         Returns
         -------
@@ -200,9 +197,8 @@ class Registry:
 
         Notes
         -----
-        Entries beyond ``limit`` are dropped, least recently used first. The
-        new entry and the pinned ones are never dropped, so the registry can
-        exceed its limit by the number of pinned entries.
+        The new object and the pinned ones are never dropped here, so there can be more
+        objects than the limit if many are pinned.
         """
         handle = f"{self.prefix}{next(self._counter)}"
         self._entries[handle] = Entry(value, origin, key, dict(info))
@@ -218,9 +214,14 @@ class Registry:
         return handle
 
     def find(self, key: Hashable) -> str | None:
-        """Return the handle of the entry added under ``key``, if it is held.
+        """Return the handle of the object that was stored with ``key``, or ``None``.
 
-        Finding an entry counts as use.
+        This counts as use of the object.
+
+        Parameters
+        ----------
+        key : Hashable
+            What identifies the call that created it.
         """
         handle = self._by_key.get(key)
         if handle is not None:
@@ -228,14 +229,23 @@ class Registry:
         return handle
 
     def entry(self, handle: Any) -> Entry:
-        """Return the entry held under ``handle``, and count it as used.
+        """Return the entry for a handle, and count it as used.
+
+        Parameters
+        ----------
+        handle : str
+            The handle.
+
+        Returns
+        -------
+        Entry
+            The object with where it came from.
 
         Raises
         ------
         UnknownHandle
-            If the handle is not held. The message distinguishes a handle
-            that was dropped, and says how to get the object back, from one
-            that never existed.
+            If there is no such object. The message says whether it was dropped, and if
+            so, how to get it back.
         """
         entry = self._entries.get(handle) if isinstance(handle, str) else None
         if entry is None:
@@ -244,12 +254,21 @@ class Registry:
         return entry
 
     def drop(self, handle: str, reason: str = FORGOTTEN) -> bool:
-        """Stop holding ``handle``, remembering its origin.
+        """Drop an object, and remember how it was created.
+
+        Parameters
+        ----------
+        handle : str
+            The handle of the object.
+        reason : str, optional
+            Why it is dropped, for the message that a later request for it gets:
+            ``"forgotten"``, the default, if this was requested, or ``"evicted"`` if it
+            makes room for another.
 
         Returns
         -------
         bool
-            Whether the handle was held.
+            Whether there was such an object.
         """
         entry = self._entries.pop(handle, None)
         if entry is None:
@@ -262,14 +281,14 @@ class Registry:
         return True
 
     def reset(self) -> None:
-        """Empty the registry and restart its numbering."""
+        """Drop all objects, forget how they were created, and start numbering again."""
         self._entries.clear()
         self._by_key.clear()
         self._dropped.clear()
         self._counter = itertools.count(1)
 
     def _missing(self, handle: Any) -> str:
-        """The message for a handle that is not held."""
+        """Return the message for a handle that does not refer to any object."""
         record = self._dropped.get(handle) if isinstance(handle, str) else None
         if record is not None:
             reason, origin = record

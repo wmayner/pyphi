@@ -1,14 +1,9 @@
 # models/ria.py
-"""Mechanism-level repertoire irreducibility analysis (RIA).
+"""The irreducibility of a mechanism over a purview.
 
-A :class:`RepertoireIrreducibilityAnalysis` records the result of testing a
-mechanism's irreducibility against a single partition in one temporal
-direction. It carries both the canonical ``|·|+``-clamped ``phi`` (Eqs.
-19-20) and the raw ``signed_phi`` for diagnostic use.
-
-:class:`~pyphi.models.explanation.NullResultReason` enumerates reasons the
-analysis returned a trivial null result. ``_null_ria`` is the convenience
-constructor used when short-circuiting.
+:class:`RepertoireIrreducibilityAnalysis` holds the φ of one mechanism over
+one purview, as a cause or as an effect, together with the minimum partition
+and the probabilities that φ is computed from.
 """
 
 from __future__ import annotations
@@ -83,10 +78,11 @@ _ria_dict_attrs = [
 def _repertoire_table(
     repertoire: NDArray, partitioned: NDArray | None, mark_states: list
 ) -> Table:
-    """Distribution grid for a repertoire: rows = purview states, columns = ``Pr``
-    (and ``Pr (cut)`` when a partitioned repertoire of matching shape is given).
+    """Return a table of a repertoire, with one row for each purview state.
 
-    Tied specified states are marked with ``*``.
+    The columns are the probabilities before and, if ``partitioned`` has the
+    same shape, after the partition. The states in ``mark_states`` are marked
+    with ``*``.
     """
     r = repertoire.squeeze()
     p = partitioned.squeeze() if partitioned is not None else None
@@ -113,11 +109,29 @@ class RepertoireIrreducibilityAnalysis(
     ToPandasMixin,
     Serializable,
 ):
-    """An analysis of the irreducibility (φ) of a mechanism over a purview,
-    for a given partition, in one temporal direction.
+    """The irreducibility of a mechanism over one purview, in one direction.
 
-    These can be compared with the built-in Python comparison operators (``<``,
-    ``>``, etc.). Comparison is by φ value (:meth:`order_by`).
+    ``distinction.cause.ria`` and ``distinction.effect.ria`` are the analyses
+    behind a distinction, and
+    :meth:`System.find_mip() <pyphi.system.System.find_mip>` returns one for any
+    mechanism and purview. ``sia.cause`` and ``sia.effect`` are the same analysis
+    for a system as a whole: its mechanism and purview are all of the system's
+    units, and its partition is the system's minimum partition.
+
+    PyPhi creates these objects. The arguments of the constructor are the values
+    of the properties with the same names.
+
+    Attributes
+    ----------
+    precision : int
+        The number of decimal places to which φ and the margins are compared.
+
+    Notes
+    -----
+    An analysis is true in a boolean test when φ > 0. ``<``, ``>`` and ``max()``
+    compare φ. Two analyses are equal when they agree in direction, mechanism,
+    purview, specified state, φ and repertoire. The partition is not compared,
+    because several partitions can tie.
     """
 
     _phi: float
@@ -233,54 +247,59 @@ class RepertoireIrreducibilityAnalysis(
     @property
     # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
-        """float: Canonical φ value (``|·|+`` clamped).
+        """φ, the integrated information of the mechanism over the purview.
 
-        This is ``positive_part(signed_phi)`` — the integrated information
-        value with the ``|·|+`` positive-part operator applied. That operator
-        is defined in Albantakis et al. (2023), Eqs. 19-20, where it sets
-        negative integrated-information values to zero. Always non-negative.
-        For the raw value before clamping (which may be negative under
-        preventative-cause semantics), see ``signed_phi``.
+        How much the minimum partition reduces what the mechanism specifies about
+        the purview. Under IIT 4.0 it is the selectivity times the logarithm (base
+        2) of the ratio between the probabilities in :attr:`repertoire` and
+        :attr:`partitioned_repertoire`, or 0 if that is negative (Albantakis et
+        al. 2023, Eqs. 41 and 44). Under IIT 3.0 it is the distance between the
+        two repertoires.
         """
         return self._phi
 
     @property
     def signed_phi(self) -> float | DistanceResult:
-        """The raw φ before the ``|·|+`` clamp.
+        """φ before negative values are set to 0.
 
-        When negative, flags preventative-cause structure that the
-        clamped ``phi`` hides. Surfaced for diagnostic inspection of
-        substrates with preventative mechanisms.
+        It is negative when the partition raises the probability that φ is based
+        on instead of lowering it; :attr:`phi` is then 0.
         """
         return self._signed_phi
 
     @property
     def normalized_phi(self):
-        """float or None: Canonical normalized φ (``|·|+`` clamped).
+        """φ divided by the capacity of the connections that the partition cuts.
 
-        Absent when normalization is undefined or an older result recorded
-        neither the value nor the normalization rule.
+        Partitions are compared by this value to find the minimum partition.
+        Between binary units, the capacity is the number of connections cut.
+        Under IIT 3.0, which does not normalize, this equals φ. ``None`` if it is
+        undefined or was not recorded.
         """
         return self._normalized_phi
 
     @property
     def signed_normalized_phi(self):
-        """float or None: Raw normalized φ before the ``|·|+`` clamp, if known."""
+        """Normalized φ before negative values are set to 0, or ``None`` if unknown."""
         return self._signed_normalized_phi
 
     @property
     def direction(self):
-        """Direction: CAUSE or EFFECT."""
+        """``Direction.CAUSE`` or ``Direction.EFFECT``."""
         return self._direction
 
     @property
     def mechanism(self):
-        """tuple[int]: The mechanism that was analyzed."""
+        """The mechanism, as unit indices."""
         return self._mechanism
 
     @property
     def mechanism_label(self):
-        """tuple[str]: The labels of the mechanism nodes."""
+        """The labels of the mechanism, showing the current state of each unit.
+
+        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
+        """
         assert self.unit_labels is not None
         return self.unit_labels.label_string(
             self.mechanism,
@@ -290,20 +309,22 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def mechanism_state(self):
-        """tuple[int]: The current state of the mechanism."""
+        """The current state of each unit in the mechanism."""
         return self._mechanism_state
 
     @property
     def purview(self):
-        """tuple[int]: The purview over which the mechanism was analyzed."""
+        """The purview, as unit indices."""
         return self._purview
 
     @property
     def purview_label(self):
-        """str: The purview node labels, cased by the specified state (see
-        :meth:`pyphi.labels.UnitLabels.label_string`). Uncased when the
-        analysis specifies no state: null analyses, and IIT 3.0, which has
-        no specified states."""
+        """The labels of the purview, showing the state specified for each unit.
+
+        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`. If no state is
+        specified, as under IIT 3.0, the labels are shown as they are.
+        """
         assert self.unit_labels is not None
         if self.specified_state is None:
             return fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
@@ -311,52 +332,80 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def current_state(self):
-        """tuple[int]: The current state of the purview units. The state the
-        mechanism specifies over them is ``specified_state.state``."""
+        """The current state of each unit in the purview.
+
+        It can differ from the state that the mechanism specifies for them,
+        which is ``specified_state.state``.
+        """
         return self._current_state
 
     @property
     def partition(self):
-        """JointPartition: The partition of the mechanism-purview pair that was
-        analyzed.
+        """The partition that φ is measured over.
+
+        This is normally the minimum partition, the one that makes the least
+        difference: a :class:`~pyphi.models.partitions.JointPartition` of the
+        mechanism and purview, or the system partition for ``sia.cause`` and
+        ``sia.effect``.
         """
         return self._partition
 
     @property
     def repertoire(self):
-        """np.ndarray: The repertoire of the mechanism over the purview."""
+        """The unpartitioned probabilities that φ is computed from.
+
+        Under IIT 4.0 this is one probability, in an array without dimensions.
+        For an effect, it is the probability of the specified state given the
+        mechanism's state. For a cause, it is the probability of the mechanism's
+        state given the specified state. Under IIT 3.0 it is the whole cause or
+        effect repertoire.
+
+        For the whole repertoire under any version, use
+        :meth:`System.cause_repertoire() <pyphi.system.System.cause_repertoire>`
+        or :meth:`System.effect_repertoire()
+        <pyphi.system.System.effect_repertoire>`.
+        """
         return self._repertoire
 
     @property
     def partitioned_repertoire(self):
-        """np.ndarray: The partitioned repertoire of the mechanism over the
-        purview. This is the product of the repertoires of each part of the
-        partition.
+        """The same probabilities as :attr:`repertoire`, with the partition applied.
+
+        Each part of the mechanism then acts only on its own part of the
+        purview. ``None`` for a null result.
         """
         return self._partitioned_repertoire
 
     @property
     def selectivity(self):
-        """float: The selectivity factor."""
+        """The probability of the specified state, given the mechanism's state.
+
+        It is one of the two factors of φ under IIT 4.0, and is lower when the
+        probability is spread over many states (Albantakis et al. 2023).
+        ``None`` under IIT 3.0.
+        """
         return self._selectivity
 
     @property
     def reasons(self):
-        """Reasons why the computation short-circuited."""
+        """Why φ is 0 without a full search, or ``None``.
+
+        One or more :class:`~pyphi.models.explanation.NullResultReason`.
+        """
         return self._reasons
 
     @property
     def partition_margin(self) -> float | None:
-        """The gap in (clamped) normalized φ between this MIP and the best
-        competing mechanism partition.
+        """How far the nearest competing partition was from being chosen instead.
 
-        Zero when a competitor's normalized φ is at or below the
-        selected value. :attr:`partition_ties` lists the partitions
-        remaining after every tie breaker. A positive margin can
-        trigger :attr:`effectively_tied` for sensitivity analysis.
-        ``None`` when there is no competitor or the sweep stops early.
-        Set ``shortcircuit_sia=False`` to disable the early stop. Excluded
-        from equality and hashing.
+        The difference between its normalized φ and that of :attr:`partition`. It
+        is 0 if they are equal, even if a further rule then decided between them;
+        :attr:`partition_ties` lists only the partitions that remain tied.
+
+        ``None`` when there was no other partition, or when they were not all
+        compared. The search stops at the first partition that leaves φ at 0
+        unless ``config.formalism.iit.shortcircuit_sia`` is off. The margin is
+        ignored when comparing objects for equality.
         """
         return self._partition_margin
 
@@ -366,9 +415,10 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def state_margin(self) -> float | None:
-        """The intrinsic-information gap between the specified purview state
-        and the best competing state
-        (:attr:`~pyphi.models.state_specification.StateSpecification.state_margin`).
+        """How far the nearest competing state was from being specified instead.
+
+        See :attr:`StateSpecification.state_margin
+        <pyphi.models.state_specification.StateSpecification.state_margin>`.
         """
         if self.specified_state is None:
             return None
@@ -376,8 +426,11 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether the partition or specified-state selection is within
-        ``config.numerics.precision`` of a tie."""
+        """Whether the partition or the specified state was chosen from a tie.
+
+        True if some alternative scores the same as the one chosen, at the
+        precision of the analysis.
+        """
         return any(
             margin is not None
             and numerics.eq(float(margin), 0.0, precision=self.precision)
@@ -427,7 +480,13 @@ class RepertoireIrreducibilityAnalysis(
         return tuple(findings)
 
     def explain(self) -> Explanation:
-        """A typed account of why this φ value came out as it did."""
+        """Explain what determined φ.
+
+        Returns
+        -------
+        Explanation
+            The purview, partition and margins, or why the result is null.
+        """
         return Explanation(
             subject=f"φ = {format_value(self.phi)}",
             level="mechanism",
@@ -435,10 +494,24 @@ class RepertoireIrreducibilityAnalysis(
         )
 
     def diff(self, other) -> ResultDiff:
-        """Structured delta from this analysis to ``other`` (``a.diff(b)``).
+        """Compare this analysis with another and return what changed.
 
-        A mechanism-level result carries no :class:`ConfigSnapshot`, so
-        ``config_diff`` is always empty.
+        Parameters
+        ----------
+        other : RepertoireIrreducibilityAnalysis
+            The analysis to compare with.
+
+        Returns
+        -------
+        ResultDiff
+            The change in φ from this analysis to ``other`` (``delta_phi``), and
+            whether the purview and the partition changed. It lists no
+            differences in settings, because this object does not record its own.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` is not an analysis of the same kind.
         """
         if not isinstance(other, RepertoireIrreducibilityAnalysis):
             raise TypeError(
@@ -462,12 +535,23 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def specified_state(self):
-        """The state with the maximal absolute intrinsic difference between
-        the unpartitioned and partitioned repertoires among all ties."""
+        """The purview state that the mechanism specifies.
+
+        A :class:`~pyphi.models.state_specification.StateSpecification`. It holds
+        the state that the mechanism picks out most strongly and selectively, the
+        one with the greatest intrinsic specification (Albantakis et al. 2023,
+        Eq. 36, where it is called intrinsic information). The states that tie
+        with it are in ``specified_state.ties``. ``None`` under IIT 3.0, which
+        specifies no states.
+        """
         return self._specified_state
 
     @functools.cached_property
     def purview_units(self):
+        """The units of the purview in their specified states.
+
+        A frozen set of :class:`~pyphi.models.state_specification.UnitState`.
+        """
         assert self.unit_labels is not None
         assert self.specified_state is not None
         return frozenset(
@@ -482,12 +566,30 @@ class RepertoireIrreducibilityAnalysis(
         )
 
     def is_congruent(self, specified_state):
-        """Whether the state specified by this RIA is congruent to the given one."""
+        """Return whether the specified state agrees with another specified state.
+
+        Parameters
+        ----------
+        specified_state : StateSpecification
+            A specified state in the same direction, such as
+            ``sia.system_state.cause`` for a cause.
+
+        Returns
+        -------
+        bool
+            True if the two have the same direction and give the same state to
+            every unit that they share.
+        """
         assert self.specified_state is not None
         return self.specified_state.is_congruent(specified_state)
 
     @property
     def state_ties(self) -> tuple[RepertoireIrreducibilityAnalysis, ...]:
+        """This analysis, and one for each other state that ties with its own.
+
+        States tie when the mechanism specifies them equally strongly and with
+        the same φ.
+        """
         if (
             isinstance(self._partition_ties, PartitionTieSequence)
             and self is not self._partition_ties.winner
@@ -496,6 +598,13 @@ class RepertoireIrreducibilityAnalysis(
         return (self,) if self._state_ties is None else self._state_ties
 
     def set_state_ties(self, ties):
+        """Record the tied states on this analysis and on those tied with it.
+
+        Parameters
+        ----------
+        ties : Iterable[RepertoireIrreducibilityAnalysis]
+            The whole group, including this analysis.
+        """
         ties = tuple(ties)
         self._state_ties = None if (len(ties) == 1 and ties[0] is self) else ties
         # Update tie references in partition ties without materializing lazy sets.
@@ -508,18 +617,28 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def partition_ties(self):
-        """The RIAs of the mechanism partitions that the
-        ``mip_tie_resolution`` cascade leaves tied, this one among them.
+        """This analysis, and one for each other partition that ties with its own.
 
-        For certified exact-zero symbolic families (such as flat or decoupled
-        tables with millions or billions of co-optimal partitions), this
-        returns a compact, canonically ordered, lazily iterable ``Sequence``
-        exposing exact arbitrary-precision cardinality via ``.size`` and
-        random access/slicing without materializing all ties.
+        These are the partitions that remain tied after every rule in
+        ``config.formalism.iit.mip_tie_resolution``.
+
+        If φ is 0, the search stops at the first partition that makes no
+        difference, and others that tie with it are listed only if
+        ``config.formalism.iit.shortcircuit_sia`` is off. There can then be
+        billions of them, in a sequence that creates each analysis only when it is
+        asked for. Index or slice it instead of converting it to a list, and read
+        its ``size`` for the exact count.
         """
         return (self,) if self._partition_ties is None else self._partition_ties
 
     def set_partition_ties(self, ties):
+        """Record the tied partitions on this analysis and on those tied with it.
+
+        Parameters
+        ----------
+        ties : Iterable[RepertoireIrreducibilityAnalysis]
+            The whole group, including this analysis.
+        """
         if isinstance(ties, PartitionTieSequence):
             self._partition_ties = ties
         else:
@@ -537,6 +656,10 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def ties(self):
+        """An iterator over the analyses that tie in state or in partition.
+
+        It includes this one and gives each of them once.
+        """
         # RIA equality deliberately ignores the partition, so deduplication
         # must key on (RIA, partition) or co-optimal MIPs with distinct
         # partitions would collapse to one tie.
@@ -559,6 +682,7 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def num_state_ties(self):
+        """How many other states tie with the one shown."""
         if (
             isinstance(self._partition_ties, PartitionTieSequence)
             and self is not self._partition_ties.winner
@@ -568,6 +692,7 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def num_partition_ties(self):
+        """How many other partitions tie with the one shown."""
         if self._partition_ties is None:
             return 0
         if isinstance(self._partition_ties, PartitionTieSequence):
@@ -576,7 +701,7 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def unit_labels(self):
-        """UnitLabels for this system."""
+        """The labels of the units, as a :class:`~pyphi.labels.UnitLabels`."""
         return self._unit_labels
 
     def __eq__(self, other: object) -> bool:  # noqa: PLR0911
@@ -746,7 +871,7 @@ def _null_ria(
     phi: float = 0.0,
     **kwargs: Any,
 ) -> RepertoireIrreducibilityAnalysis:
-    """The irreducibility analysis for a reducible mechanism."""
+    """Return an analysis with φ = 0 and an empty partition."""
     return RepertoireIrreducibilityAnalysis(
         direction=direction,
         mechanism=mechanism,

@@ -1,72 +1,34 @@
-"""Eager config-combination validation.
+"""Checks that the options in ``pyphi.config`` agree with one another.
 
-Single-field validity is enforced by each config dataclass's
-``__post_init__``. This module adds the orthogonal layer of *cross-field*
-constraints: combinations of individually-valid options that together compute
-nonsense or a silently-different quantity. They are evaluated on every write
-to ``pyphi.config``: after each assignment, and once after all the values of an
-:meth:`~pyphi.conf._global._GlobalConfig.override` or ``load_yaml`` call are
-applied (gated by ``config.infrastructure.validate_config``). A wrong
-combination fails at the point of configuration with a
-:class:`~pyphi.conf.ConfigurationError` that names the two conflicting fields
-and a concrete fix, rather than at compute time, deep in the math, or not at
-all. Snapshots installed in parallel workers come from an already-checked
-configuration and are not checked again.
+Each option checks its own value when it is set. The checks here are about
+combinations: values that are each valid, but that together match no version of
+IIT. They run after every assignment, and once after all the values of an
+``override`` or ``load_yaml`` call are in place. A combination that fails raises
+:class:`~pyphi.conf.ConfigurationError`, which names the options and says what
+to change, and the configuration stays as it was.
 
-A constraint fires only on a combination that is wrong, not one that is
-merely inert. An option left at a default that the active formalism
-never consults is not flagged — for example, an IIT 3.0 config leaves
-``system_phi_measure`` at its IIT 4.0 default, but IIT 3.0 never reads it.
+They also check that a measure, scheme or rule exists. Users can register their
+own, so the names are looked up when the option is set. An unknown one also
+raises :class:`~pyphi.conf.ConfigurationError`, and the message lists the names
+that exist.
 
-The measure/version constraint reproduces the reactive
-``check_measure_compatible`` boundary (each formalism's ``compatible_measures``)
-eagerly, so the two cannot diverge from what the compute path enforces. A
-formalism that accepts different measures for mechanisms and for systems
-declares ``compatible_mechanism_measures`` and ``compatible_system_measures``,
-and each field is checked against the set for its role: under IIT 4.0,
-``INTRINSIC_INFORMATION`` is a system measure (and a specification measure)
-but not a mechanism measure.
-
-Register a constraint by appending a :class:`ConfigConstraint` to
-:data:`CONFIG_CONSTRAINTS`, or with :func:`register_constraint`. A check
-returns a message for a combination that is wrong, and raises
-:class:`~pyphi.conf._field_routing.UnregisteredValueError` for a name that
-nothing is registered under (a misspelt measure, scheme or strategy), which no
-other option can fix.
-
-An option whose value names an entry of a registry is checked here as well,
-not in its dataclass: the registries live in modules that import
-:mod:`pyphi.conf`, and reading them at the time of the write means that an
-entry a user registers after import can be selected.
+To compute with a combination that is rejected here, set
+``pyphi.config.validate_config`` to ``False``. This also turns off the same
+checks during the computation.
 
 Notes
 -----
-The intrinsic-information requirement (Eq. 23) is keyed on the system
-measure (``applies_intrinsic_information_requirement``), and each IIT 4.0
-formalism declares whether it is defined by the requirement. The two must
-agree. ``IIT_4_0_2026`` with a measure that lacks the requirement would compute
-the 2023 quantity while reporting version 2026; ``IIT_4_0_2023`` with a
-measure that applies it would compute the 2026 quantity while reporting
-version 2023. Both are formalism mixtures matching no paper. The second is
-also what setting ``formalism.iit.version`` alone produces, since the default
-system measure applies the requirement.
+What each version accepts is defined by its formalism class, in attributes such
+as ``compatible_measures``, and the computation checks the same attributes.
 
-The ``background_conditioning_compatible_with_version`` constraint pins IIT 3.0 to
-``CONDITION_CURRENT_STATE`` (the shipped preset's convention). The marginalized IIT 3.0
-variant opts out via ``validate_config=False``, which also disables the matching
-dispatch-boundary checks.
+An option that a version does not use is not checked. IIT 3.0 does not use
+``system_phi_measure``, for example.
 
-``precision`` is not constrained against any other field.
-
-The ``system_partition_scheme_compatible_with_version`` constraint binds only
-under formalisms that restrict their system partition schemes. IIT 3.0 accepts
-only ``DIRECTED_BIPARTITION`` / ``DIRECTED_BIPARTITION_CUT_ONE`` (its
-``sia_partitions`` raises for any other scheme), so the constraint mirrors that
-boundary eagerly via the formalism's ``compatible_system_partition_schemes``.
-IIT 4.0 accepts any registered scheme — a non-default scheme computes a
-well-defined per-scheme phi — so it declares
-``compatible_system_partition_schemes = None`` and its partition scheme is left
-unconstrained.
+``version`` and ``system_phi_measure`` have to agree about the
+intrinsic-information requirement (Mayner et al. 2026, Eq. 23).
+``"IIT_4_0_2026"`` includes it and ``"IIT_4_0_2023"`` does not, so with a
+mismatch the result would carry the name of one version and the value of the
+other.
 """
 
 from __future__ import annotations
@@ -89,17 +51,40 @@ ConstraintCheck = Callable[[Any], str | None]
 
 @dataclass(frozen=True)
 class ConfigConstraint:
-    """A named cross-field config constraint."""
+    """A check that some options agree with one another.
+
+    Attributes
+    ----------
+    name : str
+        What it checks.
+    check : callable
+        A function of the configuration. It returns a message if the options do
+        not agree and ``None`` if they do.
+    """
 
     name: str
     check: ConstraintCheck
 
 
 CONFIG_CONSTRAINTS: list[ConfigConstraint] = []
+"""The checks, in the order in which they run."""
 
 
 def register_constraint(name: str) -> Callable[[ConstraintCheck], ConstraintCheck]:
-    """Decorator registering a constraint-check function under ``name``."""
+    """Return a decorator that adds a function to the checks of the configuration.
+
+    Parameters
+    ----------
+    name : str
+        A name for what the function checks.
+
+    Returns
+    -------
+    callable
+        The decorator. The function that it is applied to takes the
+        configuration. It returns a message that says which options do not agree
+        and what to change, or ``None`` if they agree.
+    """
 
     def decorator(func: ConstraintCheck) -> ConstraintCheck:
         CONFIG_CONSTRAINTS.append(ConfigConstraint(name=name, check=func))
@@ -109,10 +94,17 @@ def register_constraint(name: str) -> Callable[[ConstraintCheck], ConstraintChec
 
 
 def check_config_constraints(config: Any) -> None:
-    """Run every registered constraint against ``config``.
+    """Raise an error if the options do not agree with one another.
 
-    Raises :class:`~pyphi.conf.ConfigurationError` on the first violation, with
-    a message naming the two conflicting fields and a concrete fix.
+    Parameters
+    ----------
+    config : object
+        ``pyphi.config``, or another object with the same groups of options.
+
+    Raises
+    ------
+    ConfigurationError
+        For the first check that fails. The message says what to change.
     """
     for constraint in CONFIG_CONSTRAINTS:
         message = constraint.check(config)
@@ -128,7 +120,7 @@ _FORMALISM_UNAVAILABLE = object()
 
 
 def _get_module(name: str) -> Any | None:
-    """Return an imported module by name, or ``None`` if unavailable."""
+    """Return a module, importing it if needed, or ``None`` if it cannot be imported."""
     mod = sys.modules.get(name)
     if mod is not None:
         return mod
@@ -139,13 +131,11 @@ def _get_module(name: str) -> Any | None:
 
 
 def _active_formalism(version: str) -> Any:
-    """Return the formalism instance for ``version``.
+    """Return the formalism object for ``version``.
 
-    Returns ``None`` if ``version`` is unregistered (which includes a value
-    that is not a string), or :data:`_FORMALISM_UNAVAILABLE` if the formalism
-    registry can't be imported yet (the bootstrap window; see
-    :data:`_FORMALISM_UNAVAILABLE`). Imported lazily: ``pyphi.formalism``
-    depends on ``pyphi.conf``, so a module-level import would be circular.
+    Returns ``None`` if there is no such version, and
+    :data:`_FORMALISM_UNAVAILABLE` while ``pyphi`` itself is being imported and
+    the formalisms are not yet available.
     """
     mod = _get_module("pyphi.formalism.base")
     if mod is None:
@@ -160,8 +150,11 @@ def _active_formalism(version: str) -> Any:
 
 
 def _compatible_measures(version: str) -> frozenset[str] | None | object:
-    """Return the active formalism's ``compatible_measures`` (or the ``None`` /
-    :data:`_FORMALISM_UNAVAILABLE` sentinels from :func:`_active_formalism`)."""
+    """Return the measures that ``version`` accepts.
+
+    If there is no formalism object for it, return what
+    :func:`_active_formalism` returns.
+    """
     formalism = _active_formalism(version)
     if formalism is None or formalism is _FORMALISM_UNAVAILABLE:
         return formalism
@@ -170,10 +163,9 @@ def _compatible_measures(version: str) -> frozenset[str] | None | object:
 
 
 def _strategy_components(strategy: Any) -> tuple[str, ...] | None:
-    """Return the component names of a tie-resolution strategy value.
+    """Return the rules in the value of a tie-resolution option.
 
-    A strategy is one registered name or a sequence of them. Returns ``None``
-    for any other value.
+    The value is one name or a sequence of names. Anything else gives ``None``.
     """
     t = type(strategy)
     if t is str:
@@ -193,13 +185,10 @@ def _strategy_components(strategy: Any) -> tuple[str, ...] | None:
 def _require_registered_partition_scheme(
     path: str, scheme: Any, registry_name: str
 ) -> None:
-    """Raise :class:`UnregisteredValueError` if ``scheme`` is not a registered
-    scheme name.
+    """Raise :class:`UnregisteredValueError` if a partition scheme does not exist.
 
-    ``registry_name`` names a partition-scheme registry in
-    :mod:`pyphi.partition`, imported lazily because ``pyphi.partition`` depends
-    on ``pyphi.conf``. The check is skipped while that module cannot be
-    imported yet (the bootstrap window).
+    ``registry_name`` is the name of a registry in :mod:`pyphi.partition`.
+    Nothing is checked while ``pyphi`` itself is being imported.
     """
     mod = _get_module("pyphi.partition")
     if mod is None:
@@ -224,11 +213,10 @@ def _require_registered(
 ) -> None:
     """Raise :class:`UnregisteredValueError` if ``value`` is not in ``known``.
 
-    ``component`` marks ``value`` as one entry of the option at ``path``. The
-    message suggests the closest known name. ``accepted_by`` names the
-    formalism that fixes ``known``; the message then says ``value`` is not
-    accepted by it, which also covers a measure that is registered but
-    belongs to another formalism.
+    The message suggests the most similar name. ``component`` says that
+    ``value`` is one entry of the option at ``path``. ``accepted_by`` is the
+    formalism that accepts only the names in ``known``, if that is the reason
+    for the check.
     """
     if type(value) is str and value in known:
         return
@@ -248,12 +236,10 @@ def _require_registered(
 
 
 def _require_registered_measure(field_name: str, value: Any) -> None:
-    """Raise :class:`UnregisteredValueError` if no measure is registered under
-    ``value`` for the IIT option ``field_name``.
+    """Raise :class:`UnregisteredValueError` if there is no measure with this name.
 
-    A name that is not registered cannot be fixed by changing the version, so
-    it is reported as unregistered rather than as incompatible. Registries are
-    imported lazily: :mod:`pyphi.measures` depends on :mod:`pyphi.conf`.
+    A measure that does not exist is reported in this way, and not as one that
+    does not fit the version, because changing the version would not help.
     """
     from pyphi.measures import ces
     from pyphi.measures import distribution as d
@@ -278,9 +264,22 @@ def measure_role_error(
     version: str,
     accepted: frozenset[str],
 ) -> str:
-    """Build the diagnostic when a measure belongs to a formalism but not to
-    the requested role (mechanism vs system). Shared by the config constraint
-    layer and the IIT 4.0 runtime check."""
+    """Return the message for a measure that is used in the wrong place.
+
+    An IIT 4.0 measure can be valid for systems but not for mechanisms. The
+    computation uses this message as well.
+
+    Parameters
+    ----------
+    field_name : str
+        The option, ``"mechanism_phi_measure"`` or ``"system_phi_measure"``.
+    measure : str
+        Its value.
+    version : str
+        The version of IIT.
+    accepted : frozenset of str
+        The measures that the version accepts for this option.
+    """
     role = "mechanism" if field_name == "mechanism_phi_measure" else "system"
     reason = (
         " It is defined for systems only: its minimum with the "
@@ -308,33 +307,31 @@ def _phi_measure_violation(
     accepted: frozenset[str],
     compatible: frozenset[str],
 ) -> str:
-    """Describe a φ measure that the active formalism rejects in one role.
+    """Return the message for a measure that the version does not accept for an option.
 
     Parameters
     ----------
     field_name : str
-        The offending field, ``"mechanism_phi_measure"`` or
-        ``"system_phi_measure"``.
+        The option, ``"mechanism_phi_measure"`` or ``"system_phi_measure"``.
     measure : str
-        The configured measure name.
+        Its value.
     version : str
-        The configured ``formalism.iit.version``.
+        The version of IIT.
     accepted : frozenset of str
-        The measures the formalism accepts in the field's role.
+        The measures that the version accepts for this option.
     compatible : frozenset of str
-        Every measure the formalism defines, in any role.
+        The measures that the version accepts for any option.
 
     Returns
     -------
     str
-        The violation message. A measure that the formalism defines for the
-        other role is reported as such; any other measure is reported as
-        incompatible with the version.
+        The message. It says whether the measure is valid for the other option
+        or not valid for the version at all.
 
     Raises
     ------
-    ConfigurationError
-        If ``measure`` is not a registered measure at all.
+    UnregisteredValueError
+        If there is no such measure.
     """
     if measure in compatible:
         return measure_role_error(field_name, measure, version, accepted)
@@ -351,11 +348,10 @@ def _phi_measure_violation(
 
 @register_constraint("measure_compatible_with_version")
 def _measure_compatible_with_version(config: Any) -> str | None:
-    """The configured measures must be defined by the active IIT formalism.
+    """The version of IIT accepts the measures.
 
-    Pairing a version with a measure outside its ``compatible_measures`` (e.g.
-    ``IIT_3_0`` with ``INTRINSIC_INFORMATION``, or ``IIT_4_0_2023`` with
-    ``EMD``) computes a different mathematical object than that formalism's φ.
+    With another measure, such as ``"EMD"`` under IIT 4.0, the result would not
+    be the φ of that version.
     """
     iit = config.formalism.iit
     version = iit.version
@@ -452,14 +448,10 @@ def _measure_compatible_with_version(config: Any) -> str | None:
 
 @register_constraint("system_partition_scheme_compatible_with_version")
 def _system_partition_scheme_compatible_with_version(config: Any) -> str | None:
-    """The system partition scheme must be registered and be one the active
-    formalism accepts.
+    """The system partition scheme exists, and the version of IIT accepts it.
 
-    IIT 3.0 only supports ``DIRECTED_BIPARTITION`` /
-    ``DIRECTED_BIPARTITION_CUT_ONE`` system schemes (its ``sia_partitions``
-    raises otherwise); pairing it with any other scheme computes nothing usable.
-    Formalisms that accept any registered scheme declare
-    ``compatible_system_partition_schemes = None`` and are not constrained.
+    IIT 3.0 accepts ``"DIRECTED_BIPARTITION"`` and
+    ``"DIRECTED_BIPARTITION_CUT_ONE"``. IIT 4.0 accepts every scheme.
     """
     iit = config.formalism.iit
     _require_registered_partition_scheme(
@@ -490,16 +482,11 @@ def _system_partition_scheme_compatible_with_version(config: Any) -> str | None:
 
 @register_constraint("mechanism_partition_scheme_compatible_with_version")
 def _mechanism_partition_scheme_compatible_with_version(config: Any) -> str | None:
-    """The mechanism partition schemes must be registered, and the IIT one
-    must be one the active formalism accepts.
+    """The mechanism partition schemes exist, and the version of IIT accepts its own.
 
-    The actual-causation scheme is checked for registration only. IIT 3.0
-    defines mechanism-level φ over bipartitions (with the wedge
-    tripartition as its registered variant); pairing it with the IIT 4.0
-    ``JOINT_PARTITION_ALL`` family silently computes a different quantity
-    than the 2014 paper's φ. Formalisms that accept any registered scheme
-    declare ``compatible_mechanism_partition_schemes = None`` and are not
-    constrained.
+    IIT 3.0 accepts ``"JOINT_BIPARTITION"`` and ``"WEDGE_TRIPARTITION"``. With
+    another scheme, the result would not be the φ of Oizumi et al. (2014). IIT
+    4.0 and actual causation accept every scheme.
     """
     formalism_cfg = config.formalism
     iit = formalism_cfg.iit
@@ -549,14 +536,10 @@ def _mechanism_partition_scheme_compatible_with_version(config: Any) -> str | No
 
 @register_constraint("sia_tie_resolution_compatible_with_version")
 def _sia_tie_resolution_compatible_with_version(config: Any) -> str | None:
-    """The SIA tie-resolution strategies must be ones the active formalism's
-    SIA result type supports.
+    """The version of IIT can use the rules for ties between system partitions.
 
-    IIT 3.0 SIA results carry only raw phi and the MIP, so strategies reading
-    ``normalized_phi`` or ``purview`` (e.g. the IIT 4.0 default
-    ``NORMALIZED_PHI``) raise ``AttributeError`` at compute time. Formalisms
-    whose SIA type supports every registered strategy declare
-    ``compatible_sia_tie_strategies = None`` and are not constrained.
+    A system analysis under IIT 3.0 has no normalized φ and no purview, so rules
+    that compare those cannot be used.
     """
     iit = config.formalism.iit
     version = iit.version
@@ -584,14 +567,10 @@ def _sia_tie_resolution_compatible_with_version(config: Any) -> str | None:
 
 @register_constraint("tie_resolution_strategies_registered")
 def _tie_resolution_strategies_registered(config: Any) -> str | None:
-    """Every tie-resolution strategy component must name a registered
-    strategy, so a typo fails at configuration time rather than in the
-    middle of a computation.
+    """The rules for ties exist.
 
-    Imported lazily: ``pyphi.resolve_ties`` depends on ``pyphi.conf``, so a
-    module-level import would be circular; during the bootstrap window the
-    check is skipped (every post-import ``override`` / ``load_yaml`` still
-    validates).
+    A misspelt rule is then found when it is set, and not in the middle of a
+    computation.
     """
     mod = _get_module("pyphi.resolve_ties")
     if mod is None:
@@ -670,15 +649,7 @@ _REGISTRY_KEYED_OPTIONS_PARSED: tuple[
 
 @register_constraint("registry_keyed_options_registered")
 def _registry_keyed_options_registered(config: Any) -> str | None:
-    """Each option in :data:`_REGISTRY_KEYED_OPTIONS` must name a registered
-    entry of its registry.
-
-    The registry is read when the option is checked, so an entry registered
-    after import (a normalization or scheme a user adds) is accepted. The
-    modules that hold the registries depend on :mod:`pyphi.conf` and are
-    imported lazily; a check whose module cannot be imported yet (the
-    bootstrap window) is skipped.
-    """
+    """The value of each option in ``_REGISTRY_KEYED_OPTIONS`` exists in its registry."""
     formalism = config.formalism
     for path, parts, module_name, registry_name, kind in _REGISTRY_KEYED_OPTIONS_PARSED:
         mod = _get_module(module_name)
@@ -704,17 +675,12 @@ def _registry_keyed_options_registered(config: Any) -> str | None:
 
 @register_constraint("background_conditioning_compatible_with_version")
 def _background_conditioning_compatible_with_version(config: Any) -> str | None:
-    """The cause-side background-conditioning convention must be one the
-    active formalism defines.
+    """The version of IIT accepts the treatment of the background in cause repertoires.
 
-    PyPhi's IIT 3.0 formalism fixes background units at their observed
-    current state on the cause side (the PyPhi 1.x / post-2014-literature
-    convention, pinned by the shipped preset). Oizumi et al. (2014) itself
-    fixed them at their actual past state for causes (IIT 4.0, S2 Text).
-    Pairing it with IIT 4.0's causal marginalization silently
-    computes a different phi on proper-subset systems. Formalisms that accept
-    any registered convention declare
-    ``compatible_background_conditioning = None`` and are not constrained.
+    IIT 3.0 accepts only ``"CONDITION_CURRENT_STATE"``, the convention of PyPhi
+    1.x. The other value gives different results for a system that is part of a
+    larger substrate. Oizumi et al. (2014) used the actual past state of the
+    background for causes (Albantakis et al. 2023, S2 Text).
     """
     iit = config.formalism.iit
     version = iit.version
@@ -739,12 +705,11 @@ def _background_conditioning_compatible_with_version(config: Any) -> str | None:
 
 @register_constraint("system_measure_matches_requirement")
 def _system_measure_matches_requirement(config: Any) -> str | None:
-    """The system measure applies the intrinsic-information requirement
-    (Eq. 23) exactly when the version is defined by it.
+    """The version and the system measure agree about the requirement of Eq. 23.
 
-    A mismatch computes one version's quantity while reporting another's; see
-    the module Notes. Registered after the measure constraint, so
-    ``system_phi_measure`` is known resolvable here.
+    This is the intrinsic-information requirement of Mayner et al. (2026). See
+    the Notes of the module. It runs after the check of the measures, so
+    ``system_phi_measure`` is known to exist.
     """
     iit = config.formalism.iit
     version = iit.version
@@ -782,7 +747,7 @@ def _system_measure_matches_requirement(config: Any) -> str | None:
 
 @register_constraint("mip_search_compatible_with_version")
 def _mip_search_compatible_with_version(config: Any) -> str | None:
-    """``mip_search="UPPER_BOUND"`` applies to IIT 4.0 only."""
+    """``mip_search="UPPER_BOUND"`` is used only with IIT 4.0."""
     iit = config.formalism.iit
     if iit.mip_search == "EXACT":
         return None

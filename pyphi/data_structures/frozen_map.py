@@ -1,5 +1,6 @@
 # pyright: strict
 # data_structures/frozen_map.py
+"""A dictionary that cannot be changed."""
 
 import typing
 
@@ -8,14 +9,20 @@ V = typing.TypeVar("V")
 
 
 class FrozenMap(typing.Mapping[K, V]):
-    """An immutable mapping from keys to values.
+    """A mapping that cannot be changed, so it can be used as a dictionary key.
 
-    Notes
-    -----
-    Instances are used as cache keys (repertoires are memoized on the
-    mapping from mechanism node to that node's state), so the hash must
-    distinguish mappings that differ only in which key holds which value.
+    It is created like a :class:`dict`, and is equal to a dictionary with the same
+    items.
 
+    Parameters
+    ----------
+    *args, **kwargs
+        The items, as for :class:`dict`.
+
+    Examples
+    --------
+    >>> FrozenMap({"a": 1}).replace(b=2)
+    FrozenMap({'a': 1, 'b': 2})
     """
 
     __slots__ = ("_dict", "_hash")
@@ -59,4 +66,16 @@ class FrozenMap(typing.Mapping[K, V]):
         return self._hash
 
     def replace(self, /, **changes: V) -> "FrozenMap[K, V]":
+        """Return a copy with some values added or changed.
+
+        Parameters
+        ----------
+        **changes
+            The new values, by key. Only keys that are strings can be given.
+
+        Returns
+        -------
+        FrozenMap
+            The new mapping.
+        """
         return self.__class__(self, **changes)

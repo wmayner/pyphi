@@ -1,17 +1,34 @@
-"""Layered configuration system for PyPhi.
+"""PyPhi's settings: the ``pyphi.config`` object, the presets and the option classes.
 
-Three frozen dataclass layers (:class:`FormalismConfig`,
-:class:`InfrastructureConfig`, :class:`NumericsConfig`) wrapped in a
-:class:`ConfigSnapshot` value type, accessed through the :data:`config`
-singleton (:class:`_GlobalConfig`). Both flat (``config.precision``) and
-layered (``config.numerics.precision``) reads work; writes use the flat
-form (``config.precision = 6``) or :meth:`config.override` for scoped
-changes.
+``pyphi.config`` holds the options that are in effect. They are in three groups,
+or layers:
 
-If a ``pyphi_config.yml`` file exists in the working directory at import
-time, its layered-format contents are auto-applied. A YAML file using the
-uppercase flat format raises :class:`ConfigurationError` with a pointer to
-the rename map.
+- ``formalism`` (:class:`~pyphi.conf.FormalismConfig`): what is computed, that
+  is, the version of IIT, its measures and partitions, and how ties are
+  resolved.
+- ``infrastructure`` (:class:`~pyphi.conf.InfrastructureConfig`): how PyPhi
+  runs, that is, speed, memory, printed output and checks.
+- ``numerics`` (:class:`~pyphi.conf.NumericsConfig`): how close two numbers must
+  be to count as equal.
+
+An option can be read by its name, set by assignment, or changed for one block
+of code::
+
+    pyphi.config.precision
+    pyphi.config.progress_bars = False
+    with pyphi.config.override(parallel=True):
+        analysis = pyphi.analyze(substrate, state)
+
+The presets :data:`~pyphi.conf.presets.iit3`,
+:data:`~pyphi.conf.presets.iit4_2023` and :data:`~pyphi.conf.presets.iit4_2026`
+hold the settings of each version of IIT. Each result records the settings that
+it was computed with as a :class:`~pyphi.conf.ConfigSnapshot`.
+
+If the working directory has a file called ``pyphi_config.yml`` when PyPhi is
+imported, the options in it are applied.
+
+See :doc:`/howto/configure` for a guide and :doc:`/reference/configuration` for
+every option.
 """
 
 from __future__ import annotations
@@ -45,12 +62,11 @@ config: _GlobalConfig = _GlobalConfig()
 def _config_file_error(
     error: ConfigurationError, *, combination: bool = False
 ) -> ConfigurationError:
-    """Return ``error`` restated as a problem with ``pyphi_config.yml``.
+    """Return ``error`` with a message that says it comes from ``pyphi_config.yml``.
 
-    Used for errors raised while ``import pyphi`` applies the file, so that the
-    message names the file. ``combination`` marks an error about options that
-    must agree, whose message then says how to select a version of IIT in the
-    file.
+    Used for errors raised while ``import pyphi`` applies the file.
+    ``combination`` marks an error about options that do not agree. Its message
+    also says how to select a version of IIT in the file.
     """
     message = f"{PYPHI_USER_CONFIG_PATH.resolve()} is not a valid configuration: {error}"
     if combination and not isinstance(error, UnregisteredValueError):

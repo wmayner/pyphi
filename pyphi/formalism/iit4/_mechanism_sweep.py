@@ -1,9 +1,17 @@
-"""Bounded scalar replay of a crowded binary mechanism search.
+"""Evaluate every partition of a small binary mechanism and purview together.
 
-An assignment of the purview depends only on its size and the number of
-mechanism blocks. Each block probability depends only on its own units.
-The scalar probability product and the number of severed links then
-determine the score. Share these operations without regrouping products.
+:mod:`pyphi.formalism.iit4._mechanism_mip` uses this module when its searches
+find too many partitions that tie or nearly tie, for a single mechanism and
+purview of up to six binary units each that have too many partitions to
+tabulate.
+
+The ways of distributing the purview among the parts depend only on its size
+and on the number of parts of the mechanism. The probability of a part depends
+only on its own units. φ over a partition then depends only on the product of
+its parts' probabilities and on the number of severed connections. Each of these
+is computed once. The products are exact integers, so ties are exact too, and
+the partitions keep their enumeration order, so the result is that of evaluating
+them one at a time.
 """
 
 from __future__ import annotations
@@ -38,7 +46,11 @@ type _Blocks = tuple[tuple[int, ...], ...]
 
 @functools.lru_cache(maxsize=36)
 def _assignments(k: int, z: int) -> NDArray[np.uint8]:
-    """Encode each purview block as a mask in the public traversal order."""
+    """Return every distribution of ``z`` purview units among ``k`` mechanism parts.
+
+    Each row has one mask per part, and a last one for the units severed from the
+    whole mechanism, in the order of :func:`pyphi.partition.all_joint_partitions`.
+    """
     if k == 1:
         masks = np.array([[0, (1 << z) - 1]], dtype=np.uint8)
     else:
@@ -61,11 +73,32 @@ def repeated_scores(
     selectivity: float,
     shortcircuit: bool,
 ) -> _kernels.Selection | None:
-    """Try the ordinary binary sweep for the default two ranking keys.
+    """Evaluate every partition of a small binary pair and select the minimum.
 
-    An excess of distinct products or final ties, or any unsafe product,
-    leaves the pair to the general search. Only the selected partitions
-    and one nearest rival survive the sweep.
+    The result is that of the general search under the default rule, which takes the
+    least normalized φ and, among ties, the largest φ.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism, purview : tuple[int, ...]
+        Units, in ascending order.
+    state : tuple[int, ...]
+        The specified state of the purview.
+    selectivity : float
+        The factor that multiplies the logarithm in φ.
+    shortcircuit : bool
+        Whether to stop at the first partition over which φ is zero or negative.
+
+    Returns
+    -------
+    Selection or None
+        The selected partitions and one nearest rival. ``None`` if a side has more
+        than six units, a product of probabilities is zero, or there are too many
+        distinct products or ties. The pair is then left to the general search.
     """
     m, z = len(mechanism), len(purview)
     if max(m, z) > _MAX_SIDE:

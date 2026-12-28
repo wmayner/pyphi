@@ -1,10 +1,9 @@
-"""HTCondor / CHTC campaign execution backend.
+"""Run a campaign's tasks as HTCondor jobs.
 
-Generates ``pyphi.sub``, a portable POSIX ``run_task.sh``, and a 3-column
-``remaining.txt`` (``task_id, memory, input_files``) so every Condor job
-transfers only the task file and substrate(s) it actually reads, writes to a
-shared ``logs/campaign.log``, avoids overwriting logs across retries, and
-suppresses PyPhi's welcome banner.
+:meth:`HTCondorBackend.stage` writes three files. ``pyphi.sub`` describes the
+jobs, ``run_task.sh`` runs one task, and ``remaining.txt`` has a line for each
+task with its number, its memory request and the files it reads, so that each
+job receives only what it needs.
 """
 
 from __future__ import annotations
@@ -82,36 +81,48 @@ def _format_extra_submit(
 
 @dataclass(frozen=True)
 class HTCondorBackend:
-    """Stage and optionally submit a campaign on HTCondor / CHTC.
+    """Run the tasks of a campaign as HTCondor jobs, for example at CHTC.
+
+    :meth:`stage` writes the job files, which you submit by running
+    ``condor_submit pyphi.sub`` in the campaign directory. :meth:`submit` does
+    both. Each task is one job with one CPU, run in a container.
 
     Parameters
     ----------
     container_image : str, optional
-        Apptainer/Singularity/OSDF container image URI or filename.
+        The Apptainer image to run the jobs in, as a file name or URL. It must
+        have the version of PyPhi that planned the campaign. Default
+        ``"pyphi.sif"``.
     request_disk : str, optional
-        Per-job disk request (e.g. ``"4GB"``).
-    code_files : Sequence[Path or str], optional
-        Local Python modules or package directories to copy into
-        ``<campaign>/code/``, transfer to every execute node, and add to
-        ``PYTHONPATH``.
-    extra_files : Sequence[Path or str], optional
-        Additional data files to transfer alongside each task.
-    extra_submit : Mapping[str, str] or Sequence[str], optional
-        Additional HTCondor submit lines appended before ``queue ...``
-        (e.g. ``{"+LongJob": "true", "requirements": "..."}``).
+        The disk space to request for each job. Default ``"4GB"``.
+    code_files : sequence of Path or str, optional
+        Your own Python modules or packages that the tasks import. They are
+        copied to ``code/`` in the campaign directory and sent with every job.
+    extra_files : sequence of Path or str, optional
+        Data files to send with every job.
+    extra_submit : mapping or sequence of str, optional
+        More commands for the submit file, such as ``{"+LongJob": "true"}``.
     retry_request_memory : str, optional
-        Higher memory ceiling passed as HTCondor's native
-        ``retry_request_memory`` directive for jobs held on OOM.
+        The memory to request when HTCondor runs a job again because it ran out
+        of memory. This is HTCondor's command of the same name.
     auto_memory_retry : bool, optional
-        When true and ``retry_request_memory`` is omitted, sets
-        ``retry_request_memory`` to ``max(2 × max_task_memory, 8GB)``.
+        If True, and ``retry_request_memory`` is not given, set it to twice the
+        largest memory request in the campaign, and at least 8 GB. Default
+        False.
     max_retries : int, optional
-        HTCondor ``max_retries`` directive for non-zero exits.
+        How many times HTCondor may run a job again after an error. This is
+        HTCondor's command of the same name.
     batch_name : str, optional
-        HTCondor ``batch_name`` label shown in ``condor_q``.
+        The name to show in ``condor_q``.
     python_executable : str, optional
-        Explicit Python interpreter path inside the execute container.
-        Defaults to auto-detecting ``python3`` then ``python``.
+        The Python to use in the container. By default, ``python3`` if there is
+        one, and otherwise ``python``.
+
+    Raises
+    ------
+    ValueError
+        If ``retry_request_memory`` is not in MB or GB, or ``max_retries`` is
+        negative.
     """
 
     container_image: str = "pyphi.sif"
@@ -139,7 +150,18 @@ class HTCondorBackend:
             )
 
     def stage(self, campaign: Campaign) -> list[Path]:
-        """Write ``remaining.txt``, ``run_task.sh``, and ``pyphi.sub``."""
+        """Write the job files for a campaign's remaining tasks.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        list of Path
+            ``remaining.txt``, ``run_task.sh`` and ``pyphi.sub``.
+        """
         directory = campaign.directory
         manifest = campaign.manifest
         st = campaign.sync(write_remaining_file=False)
@@ -234,7 +256,25 @@ class HTCondorBackend:
         return [remaining_path, run_task_path, submit_path]
 
     def submit(self, campaign: Campaign) -> str:
-        """Stage HTCondor files and submit ``pyphi.sub`` via ``condor_submit``."""
+        """Write the job files and submit them with ``condor_submit``.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        str
+            What ``condor_submit`` printed, or a message that no tasks remain.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``condor_submit`` is not installed on this machine.
+        subprocess.CalledProcessError
+            If ``condor_submit`` fails.
+        """
         self.stage(campaign)
         remaining_text = (campaign.directory / "remaining.txt").read_text(
             encoding="utf-8"

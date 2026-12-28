@@ -1,9 +1,8 @@
-"""System value type — ``(Substrate, state, node_subset, partition)``.
+"""The system: some units of a substrate, in a state.
 
-A System is the unit of analysis for IIT: a substrate evaluated in a specific
-state over a specific subset of its nodes, optionally with a partition
-applied. Immutable, hashable. The partition is a constructor argument
-(default :class:`NullCut`, i.e. no edges severed), not a hidden mode.
+A :class:`System` is what IIT analyzes. Its methods give the quantities of the analysis
+one by one, from the probabilities that a mechanism specifies to the cause-effect
+structure of the whole. To compute them all at once, use :func:`pyphi.analyze`.
 """
 
 from __future__ import annotations
@@ -68,7 +67,7 @@ if TYPE_CHECKING:
 
 
 def _given(**options: Any) -> dict[str, Any]:
-    """Return the options a caller set, dropping those left at ``None``."""
+    """Return the options that are not None."""
     return {name: value for name, value in options.items() if value is not None}
 
 
@@ -83,17 +82,18 @@ _PARALLEL_OPTIONS = ("parallel", "progress", "chunksize", "sequential_threshold"
 
 
 def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
+    """Raise an error for an option that the method does not have."""
     from pyphi.conf import reject_unknown_kwargs
 
     reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *_PARALLEL_OPTIONS])
 
 
 def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Check and resolve the options of a mechanism-level MIP query.
+    """Check the options of a search for a mechanism's minimum partition.
 
-    Measure names resolve to measures, a measure the active version of IIT
-    does not define raises :class:`~pyphi.formalism.base.MeasureNotCompatibleError`,
-    and ``state`` must be a specified state.
+    The names of measures are replaced by the measures. A measure that the active
+    version of IIT does not define raises
+    :class:`~pyphi.formalism.base.MeasureNotCompatibleError`.
     """
     from pyphi.conf import config as _config
     from pyphi.formalism.base import FORMALISM_REGISTRY
@@ -134,7 +134,7 @@ def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _resolve_measure(argument: str, measure: Any, resolve: Any) -> Any:
-    """Return the measure a name or measure argument stands for."""
+    """Return the measure for a name, or the measure itself if one is given."""
     if measure is None or (callable(measure) and hasattr(measure, "name")):
         return measure
     if isinstance(measure, str):
@@ -166,37 +166,86 @@ _RENAMED_ATTRIBUTES = {
 
 @dataclass(frozen=True, eq=False, repr=False)
 class System(Displayable, ToPandasMixin, Serializable):
-    """A substrate evaluated in a specific state over a node subset, with partition.
+    """A set of units of a substrate, in a state.
 
-    A state contains one value per substrate unit, in substrate order.
-    Integer state alphabets use their declared labels, including reordered
-    or nonzero-based alphabets. String alphabets accept labels or positional
-    indices. The stored ``state`` contains indices and can be passed directly
-    to another System. Use :meth:`from_indices` for a bare tuple of indices.
+    To analyze a system, call :func:`pyphi.analyze` with the substrate, the state and
+    the units. Create a ``System`` to compute single quantities, such as the cause of
+    one mechanism, or to evaluate your own partitions.
 
-    The keyword-only ``subset`` argument gives the units of the candidate
-    system, by index or label; ``None`` uses every unit of the substrate.
-    The resolved units are the ``unit_indices`` attribute.
+    Units can be given as indices or labels in every method, and mechanisms and purviews
+    as tuples of them.
 
-    The ``external_indices`` field specifies which substrate units are the
-    background when computing repertoires. When ``None`` (the default), it
-    resolves in ``__post_init__`` to ``substrate - unit_indices``, the
-    background units W = U \\ S, which under the default convention are
-    causally marginalized conditional on the current state (Albantakis et al.
-    2023, Eqs. 3-4). An explicit override (used by
-    ``TransitionSystem`` for actual-causation analysis) may overlap with
-    ``unit_indices``.
+    Parameters
+    ----------
+    substrate : Substrate
+        The network that the units belong to.
+    state : Sequence
+        The current state of every unit of the *substrate*, in order. If the substrate
+        has custom state labels, use the labels.
+    subset : Sequence of int or str, optional
+        The units of the system. By default, all units of the substrate. The other
+        units are the *background*.
+    partition : DirectedBipartition, optional
+        A partition that cuts connections between the system's units. By default, no
+        connection is cut. :meth:`apply_partition` returns the system with a partition.
+    external_indices : Sequence of int, optional
+        The background units, if they are not simply the units outside the system. Only
+        needed for special cases, such as actual causation.
+    background_conditioning : str, optional
+        How the previous states of the background units are treated when computing
+        causes. By default, the option ``config.formalism.iit.background_conditioning``
+        decides when a result is computed.
+    background_state : Sequence, optional
+        The state of every unit of the substrate that the background is held in, if it
+        differs from ``state``. Only needed for actual causation.
 
-    The ``background_conditioning`` field pins this System to one
-    cause-side background convention. ``None`` (the default) resolves
-    ``config.formalism.iit.background_conditioning`` at compute time.
+    Attributes
+    ----------
+    unit_indices : tuple[int, ...]
+        The indices of the system's units, in ascending order.
+    state : tuple[int, ...]
+        The state of the substrate, as the position of each unit's state in its list of
+        states. For binary units, this is 0 or 1.
 
-    The ``background_state`` field supplies the state at which external
-    units are conditioned, when that differs from ``state``. ``None``
-    (the default) conditions them at ``state``. Used by
-    ``TransitionSystem`` for actual causation, where the cause direction
-    evaluates mechanisms against the observed after-state while the
-    background is fixed at the observed before-state.
+    Raises
+    ------
+    ~pyphi.exceptions.StateUnreachableError
+        If no previous state of the substrate can lead to ``state``. The option
+        ``config.infrastructure.validate_system_states`` turns this check off.
+
+    Notes
+    -----
+    Systems cannot be changed after they are created. Two systems are equal if they have
+    the same transition probabilities, connections, state, units and partition.
+
+    **Version of IIT.** Every method follows the settings, which select IIT 4.0 (2026) by
+    default. :meth:`sia`, :meth:`ces`, :meth:`distinctions` and :meth:`all_distinctions`
+    also have an argument for another version, ``formalism``. For the other methods,
+    change the settings, as in the last example.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> system = pyphi.System(substrate, (0, 1, 1), subset=("A", "B"))
+
+    The probability that B will be OFF and ON, given that A is OFF:
+
+    >>> system.effect_repertoire(("A",), ("B",)).squeeze().round(3)
+    array([0.997, 0.003])
+
+    What A specifies irreducibly, as its cause and its effect:
+
+    >>> distinction = system.distinction(("A",))
+    >>> round(distinction.phi, 4)
+    0.3327
+
+    The same under IIT 3.0:
+
+    >>> with pyphi.config.override(**pyphi.iit3):
+    ...     distinction = system.distinction(("A",))
+    >>> round(distinction.phi, 4)
+    0.2059
     """
 
     substrate: Substrate
@@ -296,7 +345,27 @@ class System(Displayable, ToPandasMixin, Serializable):
         background_state: Sequence[int] | None = None,
         **kwargs: Any,
     ) -> Self:
-        """Build a system from positional state and background-state indices."""
+        """Create a system from a state given as positions in each unit's list of states.
+
+        This only matters for substrates whose state labels are integers in another
+        order than 0, 1, 2. For these, a plain tuple would be read as labels.
+
+        Parameters
+        ----------
+        substrate : Substrate
+            The network that the units belong to.
+        state : Sequence of int
+            The position of each unit's state.
+        background_state : Sequence of int, optional
+            The same for the state of the background.
+        **kwargs : Any
+            Further arguments of :class:`System`.
+
+        Returns
+        -------
+        System
+            The system.
+        """
         return cls(
             substrate,
             substrate.state_from_indices(state),
@@ -309,20 +378,39 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def inactivate(self, fixed: Mapping[int | str, Any]) -> System:
-        """Evaluate this system's state and subset on the inactivated substrate.
+        """Return this system with some units of its substrate inactivated.
 
-        The fixed input values follow :meth:`Substrate.inactivate`. The
-        resulting system undergoes the usual state reachability check.
+        An inactivated unit is fixed in one state and has no cause-effect power. See
+        :meth:`Substrate.inactivate <pyphi.substrate.Substrate.inactivate>`.
+
+        Parameters
+        ----------
+        fixed : Mapping[int or str, Any]
+            The units to inactivate and the state in which to fix each.
+
+        Returns
+        -------
+        System
+            The same units in the same state, in the changed substrate.
         """
         return replace(self, substrate=self.substrate.inactivate(fixed))
 
     def plot(self, sia: Any = None, **kwargs: Any) -> Any:
-        """Plot the system's repertoires alongside those under its minimum partition.
+        """Plot the system's repertoires with and without its minimum partition.
 
-        An optional precomputed SIA or :class:`~pyphi.Analysis` avoids
-        repeating the partition search. The plot uses the recorded scientific
-        settings and the current display settings.
-        Additional options are passed to :func:`pyphi.visualize.plot_repertoires`.
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        sia : SystemIrreducibilityAnalysis or pyphi.Analysis, optional
+            The system's analysis, if you have it. By default, it is computed first.
+        **kwargs : Any
+            Options for :func:`pyphi.visualize.plot_repertoires`.
+
+        Returns
+        -------
+        tuple[matplotlib.figure.Figure, numpy.ndarray]
+            The figure and its two axes, for causes and for effects.
         """
         from pyphi.conf import config
         from pyphi.visualize import plot_repertoires
@@ -351,8 +439,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             return plot_repertoires(self, analysis, **kwargs)
 
     def _validate_state_reachable(self) -> None:
-        """Raise if the state is unreachable under this system's dynamics, and
-        record the background conditioning it was checked under."""
+        """Raise an error if no previous state can lead to the current one.
+
+        The treatment of background units that this was checked for is stored.
+        """
         validate.state_reachable(self)
         object.__setattr__(
             self, "_checked_conditioning", self._resolved_background_conditioning()
@@ -362,7 +452,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def _analysis_context(
         self, formalism: Any = None, **settings: Any
     ) -> Iterator[None]:
-        """Apply this system's pin and check reachability under the final settings."""
+        """Apply the settings of one call, and check the state under them."""
         with analysis_context(
             formalism, background_conditioning=self.background_conditioning, **settings
         ):
@@ -370,7 +460,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             yield
 
     def _check_precomputed(self, *, sia: Any = None, distinctions: Any = None) -> None:
-        """Check supplied results against this system and the active settings."""
+        """Check that supplied results fit this system and the active settings."""
         if sia is not None:
             from pyphi.formalism._reuse import check_sia
 
@@ -381,13 +471,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             check_distinctions(self, distinctions)
 
     def _recheck_state(self) -> None:
-        """Check the state again when the background conditioning now in
-        effect differs from the one it was checked under.
+        """Check the state again if background units are treated differently than before.
 
-        Reachability depends on the background conditioning, which the
-        active formalism sets unless the System pins it. A System built with
-        ``validate_system_states`` off was never checked and is not checked
-        here.
+        Whether a state is reachable depends on that treatment, which the version of IIT
+        determines unless the system does. A system that was created without the check
+        is not checked here either.
         """
         from pyphi.conf import config as _config
 
@@ -457,13 +545,12 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _fingerprint(self) -> bytes:
-        """blake2b-256 digest of the label-free system math identity.
+        """A hash of everything that :meth:`__eq__` compares.
 
-        Serializes exactly the components :meth:`__eq__` compares: the substrate
-        math fingerprint, the index-coerced state, the node and external indices,
-        the partition's mathematical content (``indices`` + ``removed_edges``),
-        and the pinned background convention. Used as the repertoire kernel
-        cache key so distinct-but-equivalent systems share entries.
+        This is the substrate, the state, the units, the background units, the
+        connections cut by the partition and the treatment of the background, but no
+        labels. It identifies the system in the cache of repertoires, which equal
+        systems share.
         """
         h = hashlib.blake2b(digest_size=32)
         h.update(self.substrate._fingerprint)
@@ -478,12 +565,17 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @property
     def fingerprint(self) -> str:
-        """Label-independent mathematical identity, including background and grain."""
+        """A hash that identifies the system, whatever its labels.
+
+        Systems with the same transition probabilities, connections, state and units
+        have the same one. Results record it, so that PyPhi can check which system they
+        belong to.
+        """
         return self._fingerprint.hex()
 
     @cached_property
     def _purview_fingerprint(self) -> bytes:
-        """blake2b-192 digest of connectivity and node indices for purview caching."""
+        """A hash of the connections and the units, for the cache of purviews."""
         cm = np.asarray(self.cm)
         h = hashlib.blake2b(digest_size=24)
         h.update(str(cm.shape[0]).encode())
@@ -497,7 +589,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         return len(self.unit_indices)
 
     def _unit_labels(self) -> tuple[str, ...]:
-        """The system's per-unit display labels (node names), in node order."""
+        """The labels of the system's units, in order."""
         return tuple(
             str(label) for label in self.unit_labels.coerce_to_labels(self.unit_indices)
         )
@@ -589,14 +681,23 @@ class System(Displayable, ToPandasMixin, Serializable):
         raise AttributeError(message)
 
     def apply_partition(self, partition: DirectedBipartition) -> System:
-        """Return a new System with the given partition applied.
+        """Return this system with a partition that cuts some of its connections.
 
-        ``substrate``, ``state``, and ``unit_indices`` are unchanged. The
-        cause/effect marginals and state reachability depend only on those
-        inputs — the cut enters downstream through the cut connectivity matrix
-        when unit factors marginalize out severed inputs — so the marginals are
-        materialized on this instance and shared with the new one without
-        re-running state validation on every partition.
+        Parameters
+        ----------
+        partition : DirectedBipartition or None
+            The partition. ``None`` restores all connections.
+
+        Returns
+        -------
+        System
+            A new system. A unit receives independent, uniformly distributed input in
+            place of each connection that is cut.
+
+        Raises
+        ------
+        ValueError
+            If the partition is not of this system's units.
         """
         from pyphi.conf import config as _config
         from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
@@ -665,14 +766,25 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def unit_labels(self) -> Any:
+        """The labels of all units of the substrate."""
         return self.substrate.unit_labels
 
     def to_networkx(self, connectivity: str = "inferred") -> Any:
-        """Return the substrate's :class:`networkx.DiGraph` with node attributes.
+        """Return the network as a NetworkX graph with the current states.
 
-        Each node carries ``state`` and ``in_system``. Edges default to the
-        TPM-inferred causal connectivity (``connectivity="declared"`` for the
-        declared ``cm``).
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        connectivity : {"inferred", "declared"}, optional
+            ``"inferred"`` (the default) includes the connections that make a difference
+            to the transition probabilities. ``"declared"`` includes those of ``cm``.
+
+        Returns
+        -------
+        networkx.DiGraph
+            A graph of all units of the substrate. Each node has the attributes
+            ``state`` and ``in_system``.
         """
         from pyphi import graph
 
@@ -680,16 +792,16 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def proper_state(self) -> Any:
+        """The states of the system's own units, in order."""
         return utils.state_of(self.unit_indices, self.state)
 
     @cached_property
     def _typed_tpm(self) -> Any:
-        """The canonical FactoredTPM stored on the substrate."""
+        """The transition probabilities of the substrate."""
         return self.substrate.factored_tpm
 
     def _resolved_background_conditioning(self) -> str:
-        """The cause-side background convention in effect for this System:
-        the instance pin when set, else the live config value."""
+        """Return how the background is treated, by this system or by default."""
         if self.background_conditioning is not None:
             return self.background_conditioning
         from pyphi.conf import config as _config
@@ -698,31 +810,34 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _cause_tails(self) -> _CauseTails:
-        """Unrounded low-probability letters under causal marginalization."""
+        """Probabilities that an average over background units would round to 0."""
         return {}
 
     @cached_property
     def _cause_marginals(self) -> dict[str, CauseMarginals]:
-        """Per-convention cause factors, computed on demand."""
+        """Cause probabilities by treatment of the background, computed when needed."""
         return {}
 
     @cached_property
     def _proper_cause_marginals(self) -> dict[str, FactoredTPM]:
-        """Per-convention restricted cause TPMs, computed on demand."""
+        """The same for the system's own units only."""
         return {}
 
     @property
     def _background_reference_state(self) -> tuple[int, ...]:
-        """The state at which external units are conditioned: the explicit
-        ``background_state`` when set, else ``state``."""
+        """The state in which background units are held."""
         return self.background_state if self.background_state is not None else self.state
 
     @property
     def cause_marginal(self) -> CauseMarginals:
-        """Per-system-unit cause factors under the active background
-        convention: the marginalization of Albantakis et al. (2023), Eq. 4, or
-        the background conditioned at its observed state
-        (``CONDITION_CURRENT_STATE``).
+        """The transition probabilities used for causes.
+
+        They give the probability of each system unit's current state, conditional on
+        the previous states of the system's units. The previous states of the background
+        units are averaged over, weighted by their probability given the current state
+        of the substrate (Albantakis et al. 2023, Eq. 4). If ``background_conditioning``
+        is ``"CONDITION_CURRENT_STATE"``, these units are held in their current states
+        instead.
         """
         convention = self._resolved_background_conditioning()
         if convention not in self._cause_marginals:
@@ -748,7 +863,12 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def effect_marginal(self) -> FactoredTPM:
-        """Forward TPM conditioned on the external units at their observed state."""
+        """The transition probabilities used for effects.
+
+        They give the probability of each unit's next state, conditional on the current
+        states of the system's units. The background units are held in their current
+        states (Albantakis et al. 2023, Eq. 3).
+        """
         external_state = utils.state_of(
             self.external_indices, self._background_reference_state
         )
@@ -757,16 +877,11 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def proper_effect_marginal(self) -> FactoredTPM:
-        """Effect TPM restricted to system units.
+        """The transition probabilities used for effects, with the system's units only.
 
-        Per system unit ``i`` in ``unit_indices``, the returned FactoredTPM
-        carries the forward factor of :attr:`effect_marginal` — the external
-        units (``external_indices``) conditioned at the background reference
-        state — with all non-system input dims dropped, so the returned
-        shape is ``(*system_alphabet, k_i)`` per system output unit.
-        Substrate units neither in the system nor external are marginalized
-        uniformly (the noise-background convention). The effect-side dual of
-        :attr:`proper_cause_marginal`.
+        This is :attr:`effect_marginal` without the axes of the units outside the
+        system. Units that are neither in the system nor in the background are averaged
+        over uniformly.
         """
         factored = self.effect_marginal
         system = set(self.unit_indices)
@@ -796,13 +911,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def _restrict_to_system_inputs(self, factor: np.ndarray) -> np.ndarray:
-        """Drop a factor's non-system input dims.
+        """Remove the axes of units outside the system from a table of probabilities.
 
-        Non-system axes that are size 1 — conditioned at the background
-        state, or marginalized under the weighting of Albantakis et al.
-        (2023), Eq. 4 — are squeezed. Non-system axes left free (units
-        neither in the system nor external, as under the noise-background
-        convention) are marginalized uniformly.
+        Axes of units that are neither in the system nor in the background are averaged
+        over uniformly.
         """
         system = set(self.unit_indices)
         drop = tuple(j for j in range(self._typed_tpm.n_units) if j not in system)
@@ -815,17 +927,11 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @property
     def proper_cause_marginal(self) -> FactoredTPM:
-        """Cause TPM restricted to system units.
+        """The transition probabilities used for causes, with the system's units only.
 
-        Per system unit ``i`` in ``unit_indices``, the returned FactoredTPM
-        carries the cause factor of :attr:`cause_marginal` — background
-        handled per the active convention (the marginalization of Albantakis
-        et al. (2023), Eq. 4, or the external units conditioned at the
-        background reference state) — with all non-system input dims dropped,
-        so the returned shape is ``(*system_alphabet, k_i)`` per system output
-        unit.
-        Substrate units neither in the system nor external are marginalized
-        uniformly (the noise-background convention).
+        This is :attr:`cause_marginal` without the axes of the units outside the system.
+        Units that are neither in the system nor in the background are averaged over
+        uniformly.
         """
         from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
 
@@ -852,7 +958,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         return self._proper_cause_marginals[convention]
 
     def _proper_cause_marginal_compact(self, convention: str) -> FactoredTPM:
-        """Build ``proper_cause_marginal`` via compact factors past 63 units."""
+        """Compute :attr:`proper_cause_marginal` from tables over inputs only.
+
+        NumPy arrays cannot have one axis per unit for more than 63 units.
+        """
         if convention == "CONDITION_CURRENT_STATE":
             return self.proper_effect_marginal
 
@@ -879,22 +988,30 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def cm(self) -> Any:
+        """The substrate's connectivity matrix, without the connections that are cut."""
         return self.partition.apply_cut(self.substrate.cm)
 
     @cached_property
     def proper_cm(self) -> Any:
+        """The connections among the system's units, without those that are cut."""
         return connectivity.subadjacency(self.cm, self.unit_indices)
 
     @cached_property
     def connectivity_matrix(self) -> Any:
+        """Another name for :attr:`cm`."""
         return self.cm
 
     @cached_property
     def partition_indices(self) -> UnitIndices:
+        """The indices of the units that a partition divides.
+
+        These are the system's units.
+        """
         return self.unit_indices
 
     @cached_property
     def partition_unit_labels(self) -> Any:
+        """The labels of the units that a partition divides."""
         from pyphi.labels import UnitLabels
 
         if self.partition_indices == self.unit_indices:
@@ -904,19 +1021,22 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def is_partitioned(self) -> bool:
+        """Whether some of the system's connections are cut."""
         return not isinstance(self.partition, NullCut)
 
     @cached_property
     def size(self) -> int:
+        """The number of units in the system."""
         return len(self.unit_indices)
 
     @cached_property
     def tpm_size(self) -> int:
+        """The number of units in the substrate."""
         return self.substrate.size
 
     @cached_property
     def units(self) -> tuple[Any, ...]:
-        """The units of this system in their current states."""
+        """The system's units, each with its index, label and current state."""
         from pyphi.models.state_specification import UnitState
 
         return tuple(
@@ -930,14 +1050,21 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def partitioned_mechanisms(self) -> Any:
+        """The mechanisms that the partition divides.
+
+        A mechanism is divided if a connection between two of its units is cut. Every
+        subset of the units is checked, so the time taken doubles with each unit.
+        """
         return list(self.partition.all_cut_mechanisms())
 
     @cached_property
     def _index2unit_by_convention(self) -> dict[str, dict[int, _UnitFactors]]:
+        """The factors of each unit, by treatment of the background."""
         return {}
 
     @property
     def _index2unit(self) -> dict[int, _UnitFactors]:
+        """The factors of each unit for the current treatment of the background."""
         from pyphi.core._unit_factors import build_unit_factors
 
         convention = self._resolved_background_conditioning()
@@ -953,6 +1080,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def null_distinction(self) -> Any:
+        """The distinction of an empty mechanism, with φ = 0."""
         from pyphi.core import repertoire_algebra as ra
 
         return ra.null_distinction(self)
@@ -960,28 +1088,28 @@ class System(Displayable, ToPandasMixin, Serializable):
     # ---- repertoire algebra proxies ----
 
     def cause_repertoire(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:
-        """Return the cause repertoire of a mechanism over a purview.
+        """Return the probability of each previous state of a purview, given a mechanism.
 
-        The distribution over the purview's previous states that the
-        mechanism in its current state specifies (Albantakis et al. 2023,
-        Eq. 33).
+        This is the cause repertoire: a distribution that is conditional on the
+        mechanism's current state. It follows from :meth:`forward_cause_repertoire` by
+        Bayes' rule, with a uniform prior (Albantakis et al. 2023, Eq. 33).
 
         Parameters
         ----------
-        mechanism : tuple of int or str
-            The mechanism's units, as indices or labels, in any order.
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
-        **kwargs
-            State overrides are unsupported. Use :meth:`forward_cause_repertoire`
-            for the likelihood of a specified mechanism state.
+        mechanism : Sequence of int or str
+            The units whose current state is given.
+        purview : Sequence of int or str
+            The units whose previous states are considered.
+        **kwargs : Any
+            There are no further options. For another state of the mechanism, use
+            :meth:`forward_cause_repertoire`.
 
         Returns
         -------
         numpy.ndarray
-            The repertoire, with one axis per substrate unit (size 1 off the
-            purview), so axes follow ascending unit order whatever order the
-            purview was given in.
+            The probabilities, with one axis for each unit of the *substrate*, in index
+            order. Units outside the purview have an axis of size 1, which ``squeeze()``
+            removes.
         """
         from pyphi.core import repertoire_algebra as ra
 
@@ -993,27 +1121,27 @@ class System(Displayable, ToPandasMixin, Serializable):
         return ra.cause_repertoire(self, mechanism, purview, **kwargs)
 
     def effect_repertoire(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:
-        """Return the effect repertoire of a mechanism over a purview.
+        """Return the probability of each next state of a purview, given a mechanism.
 
-        The distribution over the purview's next states that the mechanism
-        in its current state specifies (Albantakis et al. 2023, Eq. 29).
+        This is the effect repertoire: a distribution that is conditional on the
+        mechanism's current state (Albantakis et al. 2023, Eq. 29).
 
         Parameters
         ----------
-        mechanism : tuple of int or str
-            The mechanism's units, as indices or labels, in any order.
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
-        **kwargs
-            ``mechanism_state``: the mechanism's state, in the order of
-            ``mechanism``, instead of the system's.
+        mechanism : Sequence of int or str
+            The units whose current state is given.
+        purview : Sequence of int or str
+            The units whose next states are considered.
+        **kwargs : Any
+            ``mechanism_state``: another state of the mechanism to use, in the order of
+            ``mechanism``.
 
         Returns
         -------
         numpy.ndarray
-            The repertoire, with one axis per substrate unit (size 1 off the
-            purview), so axes follow ascending unit order whatever order the
-            purview was given in.
+            The probabilities, with one axis for each unit of the *substrate*, in index
+            order. Units outside the purview have an axis of size 1, which ``squeeze()``
+            removes.
         """
         from pyphi.core import repertoire_algebra as ra
 
@@ -1027,8 +1155,25 @@ class System(Displayable, ToPandasMixin, Serializable):
     def repertoire(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
     ) -> Any:
-        """Return :meth:`cause_repertoire` or :meth:`effect_repertoire`,
-        by ``direction``."""
+        """Return the cause or effect repertoire of a mechanism over a purview.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` for :meth:`cause_repertoire`, or ``Direction.EFFECT``
+            for :meth:`effect_repertoire`.
+        mechanism : Sequence of int or str
+            The units whose current state is given.
+        purview : Sequence of int or str
+            The units whose previous or next states are considered.
+        **kwargs : Any
+            Further options of the method for that direction.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities.
+        """
         from pyphi.direction import Direction
 
         if direction == Direction.CAUSE:
@@ -1039,32 +1184,59 @@ class System(Displayable, ToPandasMixin, Serializable):
         raise AssertionError("unreachable")
 
     def unconstrained_cause_repertoire(self, purview: Any) -> Any:
-        """Return the cause repertoire of the empty mechanism over a purview.
+        """Return the cause repertoire of a purview without a mechanism.
+
+        It is a uniform distribution.
 
         Parameters
         ----------
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
+        purview : Sequence of int or str
+            The units whose previous states are considered.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities, laid out as for :meth:`cause_repertoire`.
         """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_cause_repertoire(self, self._coerce_units(purview))
 
     def unconstrained_effect_repertoire(self, purview: Any) -> Any:
-        """Return the effect repertoire of the empty mechanism over a purview.
+        """Return the effect repertoire of a purview without a mechanism.
+
+        It is the product of the distributions of the purview's units, each averaged
+        over all states of the unit's inputs.
 
         Parameters
         ----------
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
+        purview : Sequence of int or str
+            The units whose next states are considered.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities, laid out as for :meth:`effect_repertoire`.
         """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_effect_repertoire(self, self._coerce_units(purview))
 
     def unconstrained_repertoire(self, direction: Any, purview: Any) -> Any:
-        """Return the unconstrained cause or effect repertoire, by
-        ``direction``."""
+        """Return the cause or effect repertoire of a purview without a mechanism.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        purview : Sequence of int or str
+            The units whose previous or next states are considered.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_repertoire(self, direction, self._coerce_units(purview))
@@ -1077,30 +1249,31 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism_measure: Any,
         **kwargs: Any,
     ) -> Any:
-        """Evaluate a joint partition with a mechanism measure.
+        """Return the repertoire of a mechanism and purview that are partitioned.
+
+        Each part of the purview then depends only on the mechanism units in the same
+        part, so the result is the product of the parts' own repertoires.
 
         Parameters
         ----------
         direction : Direction
-            Cause or effect.
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
         partition : JointPartition
-            The parts of the mechanism and purview.
+            The parts, each with some units of the mechanism and of the purview.
         mechanism_measure : str or measure
-            Measure determining the shape of the result.
-        **kwargs
-            A composite measure requires ``state``, the purview state in
-            ``partition.purview`` order (ascending unit indices). For a
-            composite measure in either direction or an effect distribution,
-            ``mechanism_state`` overrides the system state in
-            ``partition.mechanism`` order (concatenated parts). Both states
-            use zero-based positions in each unit's alphabet. The override
-            preserves the system's background conditioning.
+            The measure of difference that the result is for. It determines whether one
+            probability or a whole distribution is returned.
+        **kwargs : Any
+            ``state``: the state of the purview, which the measures of IIT 4.0 require.
+            ``mechanism_state``: another state of the mechanism to use. Both are given
+            in the order of ``partition.purview`` and ``partition.mechanism``, as
+            positions in each unit's list of states.
 
         Returns
         -------
         float or numpy.ndarray
-            The product of the parts' forward probabilities for a composite
-            measure, or the product of their repertoires otherwise.
+            For the measures of IIT 4.0, the probability of ``state``. For other
+            measures, the distribution over all states of the purview.
         """
         from pyphi.core import repertoire_algebra as ra
         from pyphi.measures.distribution import resolve_mechanism_measure
@@ -1139,6 +1312,30 @@ class System(Displayable, ToPandasMixin, Serializable):
         repertoire_array: Any,
         new_purview: Any | None = None,
     ) -> Any:
+        """Return a repertoire extended to more units.
+
+        The added units are independent of the others and have their unconstrained
+        repertoire.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``, the kind of repertoire.
+        repertoire_array : numpy.ndarray
+            The repertoire.
+        new_purview : Sequence of int or str, optional
+            The larger purview. By default, all units of the system.
+
+        Returns
+        -------
+        numpy.ndarray
+            The distribution over the larger purview.
+
+        Raises
+        ------
+        ValueError
+            If ``new_purview`` does not contain the original purview.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.expand_repertoire(
@@ -1151,6 +1348,20 @@ class System(Displayable, ToPandasMixin, Serializable):
     def expand_cause_repertoire(
         self, repertoire_array: Any, new_purview: Any | None = None
     ) -> Any:
+        """Return a cause repertoire extended to more units.
+
+        Parameters
+        ----------
+        repertoire_array : numpy.ndarray
+            The repertoire.
+        new_purview : Sequence of int or str, optional
+            The larger purview, as in :meth:`expand_repertoire`.
+
+        Returns
+        -------
+        numpy.ndarray
+            The distribution over the larger purview.
+        """
         from pyphi.direction import Direction
 
         return self.expand_repertoire(Direction.CAUSE, repertoire_array, new_purview)
@@ -1158,6 +1369,20 @@ class System(Displayable, ToPandasMixin, Serializable):
     def expand_effect_repertoire(
         self, repertoire_array: Any, new_purview: Any | None = None
     ) -> Any:
+        """Return an effect repertoire extended to more units.
+
+        Parameters
+        ----------
+        repertoire_array : numpy.ndarray
+            The repertoire.
+        new_purview : Sequence of int or str, optional
+            The larger purview, as in :meth:`expand_repertoire`.
+
+        Returns
+        -------
+        numpy.ndarray
+            The distribution over the larger purview.
+        """
         from pyphi.direction import Direction
 
         return self.expand_repertoire(Direction.EFFECT, repertoire_array, new_purview)
@@ -1170,23 +1395,28 @@ class System(Displayable, ToPandasMixin, Serializable):
         *,
         mechanism_state: Any | None = None,
     ) -> Any:
-        """Return the forward cause repertoire of a mechanism over a purview.
+        """Return the probability of a mechanism's state, given each purview state.
 
-        For each purview state, the probability that it leads to the
-        specified mechanism state.
+        This is the forward cause repertoire (Albantakis et al. 2023, Eq. 30). Divided
+        by its sum, it is the :meth:`cause_repertoire`.
 
         Parameters
         ----------
-        mechanism : tuple of int or str
-            The mechanism's units, as indices or labels, in any order.
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
-        purview_state : tuple of int, optional
-            One purview state, in the order of ``purview``, to evaluate
-            alone. The other entries of the result are NaN.
-        mechanism_state : tuple of int, optional
-            The mechanism's state in the order of ``mechanism``. Defaults
-            to the current state.
+        mechanism : Sequence of int or str
+            The units whose current state is considered.
+        purview : Sequence of int or str
+            The units whose previous states are given.
+        purview_state : Sequence of int, optional
+            A single state of the purview to evaluate, in the order of ``purview``. The
+            result is NaN for all others.
+        mechanism_state : Sequence of int, optional
+            Another state of the mechanism to use, in the order of ``mechanism``.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities, laid out as for :meth:`cause_repertoire`. They do not add
+            up to 1 in general.
         """
         from pyphi.core import repertoire_algebra as ra
 
@@ -1200,9 +1430,22 @@ class System(Displayable, ToPandasMixin, Serializable):
     def forward_effect_repertoire(
         self, mechanism: Any, purview: Any, **kwargs: Any
     ) -> Any:
-        """Return the forward effect repertoire of a mechanism over a purview:
-        the effect repertoire. Takes the arguments of
-        :meth:`effect_repertoire`."""
+        """Return the forward effect repertoire, which is the effect repertoire.
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units whose current state is given.
+        purview : Sequence of int or str
+            The units whose next states are considered.
+        **kwargs : Any
+            Further options of :meth:`effect_repertoire`.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         mechanism, purview, state = self._coerce_pair(
@@ -1220,12 +1463,27 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview_state: Any | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Return :meth:`forward_cause_repertoire` or
-        :meth:`forward_effect_repertoire`, by ``direction``.
+        """Return the forward cause or effect repertoire of a mechanism over a purview.
 
-        State entries are zero-based positions in each unit's alphabet,
-        in the given unit order. Only the cause direction restricts the
-        result to ``purview_state``. Both directions check its positions.
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` for :meth:`forward_cause_repertoire`, or
+            ``Direction.EFFECT`` for :meth:`forward_effect_repertoire`.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        purview_state : Sequence of int, optional
+            A single state of the purview to evaluate, in the order of ``purview``. It
+            has no influence on an effect repertoire.
+        **kwargs : Any
+            Further options of the method for that direction.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities.
         """
         from pyphi.direction import Direction
 
@@ -1255,9 +1513,23 @@ class System(Displayable, ToPandasMixin, Serializable):
     def unconstrained_forward_cause_repertoire(
         self, mechanism: Any, purview: Any
     ) -> Any:
-        """Return the forward cause repertoire with the mechanism's state
-        unconstrained (Albantakis et al. 2023, Eq. 32). Units are given as
-        in :meth:`cause_repertoire`."""
+        """Return the forward cause repertoire averaged over the purview's states.
+
+        It gives the probability of the mechanism's state without knowledge of the
+        purview (Albantakis et al. 2023, Eq. 32).
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units whose current state is considered.
+        purview : Sequence of int or str
+            The units whose previous states are averaged over.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probability, repeated for every state of the purview.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_forward_cause_repertoire(
@@ -1267,8 +1539,23 @@ class System(Displayable, ToPandasMixin, Serializable):
     def unconstrained_forward_effect_repertoire(
         self, mechanism: Any, purview: Any
     ) -> Any:
-        """Return the forward effect repertoire with the mechanism's state
-        unconstrained. Units are given as in :meth:`effect_repertoire`."""
+        """Return the effect repertoire averaged over all states of the mechanism.
+
+        Intrinsic information compares the effect repertoire with this one (Albantakis
+        et al. 2023, Eq. 31).
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units whose states are averaged over.
+        purview : Sequence of int or str
+            The units whose next states are considered.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities, laid out as for :meth:`effect_repertoire`.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_forward_effect_repertoire(
@@ -1278,8 +1565,22 @@ class System(Displayable, ToPandasMixin, Serializable):
     def unconstrained_forward_repertoire(
         self, direction: Any, mechanism: Any, purview: Any
     ) -> Any:
-        """Return the unconstrained forward cause or effect repertoire, by
-        ``direction``."""
+        """Return the unconstrained forward cause or effect repertoire.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+
+        Returns
+        -------
+        numpy.ndarray
+            The probabilities.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_forward_repertoire(
@@ -1293,20 +1594,24 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview_state: Any,
         mechanism_state: Any | None = None,
     ) -> float:
-        """Return the probability that a purview state leads to the
-        mechanism's state.
+        """Return the probability of a mechanism's state, given one purview state.
 
         Parameters
         ----------
-        mechanism : tuple of int or str
-            The mechanism's units, as indices or labels, in any order.
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
-        purview_state : tuple of int
-            Zero-based alphabet positions, in the order of ``purview``.
-        mechanism_state : tuple of int, optional
-            Zero-based alphabet positions, in the order of ``mechanism``.
-            Defaults to its current state.
+        mechanism : Sequence of int or str
+            The units whose current state is considered.
+        purview : Sequence of int or str
+            The units whose previous state is given.
+        purview_state : Sequence of int
+            The state of the purview, in the order of ``purview``, as positions in each
+            unit's list of states.
+        mechanism_state : Sequence of int, optional
+            Another state of the mechanism to use, in the order of ``mechanism``.
+
+        Returns
+        -------
+        float
+            The probability.
         """
         from pyphi.core import repertoire_algebra as ra
 
@@ -1324,19 +1629,24 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview_state: Any,
         mechanism_state: Any | None = None,
     ) -> float:
-        """Return the probability that a mechanism state leads to a purview state.
+        """Return the probability of one next purview state, given a mechanism's state.
 
         Parameters
         ----------
-        mechanism : tuple of int or str
-            The mechanism's units, as indices or labels, in any order.
-        purview : tuple of int or str
-            The purview's units, as indices or labels, in any order.
-        purview_state : tuple of int
-            Zero-based alphabet positions, in the order of ``purview``.
-        mechanism_state : tuple of int, optional
-            Zero-based alphabet positions, in the order of ``mechanism``.
-            Defaults to its current state.
+        mechanism : Sequence of int or str
+            The units whose current state is given.
+        purview : Sequence of int or str
+            The units whose next state is considered.
+        purview_state : Sequence of int
+            The state of the purview, in the order of ``purview``, as positions in each
+            unit's list of states.
+        mechanism_state : Sequence of int, optional
+            Another state of the mechanism to use, in the order of ``mechanism``.
+
+        Returns
+        -------
+        float
+            The probability.
         """
         from pyphi.core import repertoire_algebra as ra
 
@@ -1355,11 +1665,27 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview_state: Any,
         **kwargs: Any,
     ) -> float:
-        """Return :meth:`forward_cause_probability` or
-        :meth:`forward_effect_probability`, by ``direction``.
+        """Return the forward probability of a mechanism and a purview in given states.
 
-        Supply zero-based alphabet positions in the given order of each
-        unit set, including when a unit has integer state labels.
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` for :meth:`forward_cause_probability`, or
+            ``Direction.EFFECT`` for :meth:`forward_effect_probability`.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        purview_state : Sequence of int
+            The state of the purview, in the order of ``purview``, as positions in each
+            unit's list of states.
+        **kwargs : Any
+            Further options of the method for that direction.
+
+        Returns
+        -------
+        float
+            The probability.
         """
         from pyphi.direction import Direction
 
@@ -1377,13 +1703,11 @@ class System(Displayable, ToPandasMixin, Serializable):
     # ---- info / phi proxies ----
 
     def _info_kwargs(self, caller: str, kwargs: dict[str, Any]) -> dict[str, Any]:
-        """The options of an information query, with the measure resolved.
+        """Check the options of :meth:`cause_info` and similar methods.
 
-        Any option but ``repertoire_distance`` and ``state`` raises
-        ``TypeError``. A measure name resolves to its measure. Without an
-        explicit measure the configured ``mechanism_phi_measure`` is used,
-        which only IIT 3.0 defines for these quantities; under another
-        version of IIT that raises ``TypeError``.
+        They are returned with the measure in place of its name. Without a measure, the
+        configured ``mechanism_phi_measure`` is used. Only IIT 3.0
+        defines these quantities for it, so under other versions a measure is required.
         """
         from pyphi.conf import config as _config
         from pyphi.conf import reject_unknown_kwargs
@@ -1421,7 +1745,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def _info(
         self, query: Any, mechanism: Any, purview: Any, kwargs: dict[str, Any]
     ) -> float:
-        """Pair a stateful distance's state with the given purview order."""
+        """Compute a quantity such as :meth:`cause_info` for units in any order."""
         if kwargs.get("state") is None:
             mechanism, purview = self._coerce_pair(mechanism, purview)
         else:
@@ -1433,23 +1757,70 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def cause_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
-        """Return the distance between the cause repertoire and the
-        unconstrained one. Units are given as in :meth:`cause_repertoire`;
-        ``repertoire_distance`` names the distance (IIT 3.0's by default)."""
+        """Return the cause information of a mechanism over a purview, from IIT 3.0.
+
+        This is the distance between the cause repertoire and the unconstrained one.
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            ``repertoire_distance``: the name of the distance. It is required unless the
+            active version is IIT 3.0. ``state``: the state of the purview, for
+            distances that depend on it.
+
+        Returns
+        -------
+        float
+            The distance.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return self._info(ra.cause_info, mechanism, purview, kwargs)
 
     def effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
-        """Return the distance between the effect repertoire and the
-        unconstrained one. Units are given as in :meth:`effect_repertoire`;
-        ``repertoire_distance`` names the distance (IIT 3.0's by default)."""
+        """Return the effect information of a mechanism over a purview, from IIT 3.0.
+
+        This is the distance between the effect repertoire and the unconstrained one.
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            The options of :meth:`cause_info`.
+
+        Returns
+        -------
+        float
+            The distance.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return self._info(ra.effect_info, mechanism, purview, kwargs)
 
     def cause_effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
-        """Return the smaller of :meth:`cause_info` and :meth:`effect_info`."""
+        """Return the smaller of the cause and effect information, from IIT 3.0.
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            The options of :meth:`cause_info`.
+
+        Returns
+        -------
+        float
+            The smaller of :meth:`cause_info` and :meth:`effect_info`.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return self._info(ra.cause_effect_info, mechanism, purview, kwargs)
@@ -1463,39 +1834,31 @@ class System(Displayable, ToPandasMixin, Serializable):
         specification_measure: Any,
         **kwargs: Any,
     ) -> Any:
-        """Return the state a mechanism specifies over a purview.
+        """Return the state that a mechanism specifies over a purview.
 
-        The specified state is the purview state of maximal intrinsic
-        specification (Mayner et al. 2026, Eq. 12).
+        This is the state of the purview for which the mechanism's current state makes
+        the most difference (Mayner et al. 2026, Eq. 12).
 
         Parameters
         ----------
         direction : Direction
-            Cause or effect.
-        mechanism : tuple[int, ...]
-            The mechanism's node indices.
-        purview : tuple[int, ...]
-            The purview's node indices.
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
         specification_measure : str or measure
-            The measure of intrinsic specification maximized over the purview
-            states: a name that ``config.formalism.iit.specification_measure``
-            accepts, or the measure
-            :func:`~pyphi.measures.distribution.resolve_mechanism_measure`
-            returns for one.
-        **kwargs
-            Passed to
-            :func:`pyphi.core.repertoire_algebra.intrinsic_specification`;
-            ``states`` restricts the candidate purview states. Each entry
-            is a zero-based position in the corresponding unit's alphabet,
-            in the order of ``purview``. Integer labels are resolved only
-            when constructing a system from labels.
+            The quantity to maximize over the purview's states. The configured one is
+            ``config.formalism.iit.specification_measure``.
+        **kwargs : Any
+            ``states``: the states of the purview to consider, in the order of
+            ``purview``. By default, all of them.
 
         Returns
         -------
         StateSpecification
-            The specified state and its intrinsic specification. States that
-            tie with it within ``config.numerics.precision`` are on its
-            ``ties``.
+            The state and its value. If other states have the same value, to within
+            ``config.numerics.precision``, its ``ties`` list them all.
         """
         from pyphi.core import repertoire_algebra as ra
         from pyphi.measures.distribution import resolve_mechanism_measure
@@ -1550,71 +1913,52 @@ class System(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> Any:
-        """Return the system irreducibility analysis of this system.
+        """Compute φₛ, the system integrated information, and what determines it.
 
         Parameters
         ----------
-        formalism : str, mapping, or None, optional
-            The version of IIT, selected as by :func:`pyphi.analyze`, for
-            this call only. ``None`` uses the active configuration.
+        formalism : str, optional
+            An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
         system_state : SystemStateSpecification, optional
-            The system's specified state, when already computed. It must be
-            the specification the analysis would itself compute. IIT 4.0
-            checks the directions, units and alphabet positions of the
-            requested states and their ties. You remain responsible for
-            their optimality. Supplying this
-            argument bypasses the disk result cache, so a non-canonical state
-            cannot enter the plain ``sia()`` result.
-        partitions : iterable, optional
-            The system partitions to evaluate, in place of those the
-            partition scheme generates.
+            The state that the system specifies, if you have computed it already. It has
+            to be the one that this method would compute. Whether it is optimal is not
+            checked.
+        partitions : Iterable of DirectedBipartition, optional
+            The partitions to evaluate, in place of all partitions of the scheme.
         partition_scheme : str, optional
-            The system partition scheme. ``None`` uses
+            Which partitions to consider, in place of
             ``config.formalism.iit.system_partition_scheme``.
-        directions : iterable of Direction, optional
-            One or both of ``Direction.CAUSE`` and ``Direction.EFFECT``,
-            without duplicates. ``None`` computes both. A one-direction
-            search ignores the other side of a supplied ``system_state``.
+        directions : Iterable of Direction, optional
+            ``[Direction.CAUSE]`` or ``[Direction.EFFECT]`` to consider only causes or
+            effects. By default, both.
         system_measure : str or measure, optional
-            The system φ measure, in place of
-            ``config.formalism.iit.system_phi_measure``: a name that option
-            accepts, such as ``"GENERALIZED_INTRINSIC_DIFFERENCE"``, or the
-            measure :func:`~pyphi.measures.distribution.resolve_system_measure`
-            returns for one. Selecting a different IIT 4.0 system measure
-            selects its matching version (2023 or 2026) for this call,
-            keeping the other settings.
+            The measure of φₛ, in place of ``config.formalism.iit.system_phi_measure``.
+            The measure of the other version of IIT 4.0 also selects that version.
         specification_measure : str or measure, optional
-            The measure of intrinsic specification, in place of
-            ``config.formalism.iit.specification_measure``: a name that option
-            accepts, or the measure
-            :func:`~pyphi.measures.distribution.resolve_mechanism_measure`
-            returns for one.
-        parallel : bool or None, optional
-            Evaluate the partitions in parallel. ``None`` defers to
-            ``config.infrastructure.parallel_partition_evaluation``.
-        progress : bool or None, optional
-            Show a progress bar. ``None`` defers to the configuration.
+            The measure that determines the specified state, in place of
+            ``config.formalism.iit.specification_measure``.
+        parallel : bool, optional
+            Whether to evaluate partitions in several processes. By default, the
+            configuration decides.
+        progress : bool, optional
+            Whether to show a progress bar. By default, the configuration decides.
 
         Returns
         -------
         SystemIrreducibilityAnalysis
-            The analysis and its effective settings in ``result.config``.
+            φₛ (``phi``), the minimum partition, the specified state and the intrinsic
+            information. ``config`` holds the settings that were used.
 
         Raises
         ------
         TypeError
-            Under IIT 3.0, if any option other than ``parallel`` or
-            ``progress`` is given: that version has no specified states,
-            partition schemes or system measures to set. Also if a measure
-            is neither a name nor a measure object.
+            If an option other than ``parallel`` or ``progress`` is given under IIT 3.0.
         ValueError
-            If a measure or partition scheme is unknown, the direction
-            selection is invalid, or a supplied state is incompatible.
-        ~pyphi.exceptions.StateUnreachableForwardsError
-            If the state is unreachable under the background conditioning of
-            the formalism in effect for the call, as :func:`pyphi.analyze`
-            would raise. Not raised for a System built with
-            ``config.infrastructure.validate_system_states`` off.
+            If a measure or partition scheme is unknown, or if ``system_state`` does not
+            fit this system.
+        ~pyphi.exceptions.StateUnreachableError
+            If no previous state can lead to the system's state under the version of IIT
+            that is used.
         """
         from pyphi.cache.disk import maybe_disk_cached
         from pyphi.conf import config
@@ -1675,71 +2019,50 @@ class System(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> CauseEffectStructure:
-        """Return the cause-effect structure of this system (Eq. 57).
-
-        The result is a :class:`CauseEffectStructure`: the distinctions plus
-        their relations.
+        """Compute the cause-effect structure: the distinctions, their relations and Φ.
 
         Parameters
         ----------
-        formalism : str, mapping, or None, optional
-            The version of IIT, selected as by :func:`pyphi.analyze`, for
-            this call only. ``None`` uses the active configuration.
+        formalism : str, optional
+            An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
         sia : SystemIrreducibilityAnalysis, optional
-            The system's analysis, when already computed. Its specified
-            state resolves the distinctions' congruence. An IIT 4.0
-            analysis must cover both directions.
+            The result of :meth:`sia`, if you have it. By default, it is computed first.
         distinctions : Distinctions, optional
-            The system's distinctions, when already computed. Use unfiltered
-            :meth:`distinctions` to compare alternative specified states.
-            A filtered collection can have lost mechanisms needed by another
-            state. The result retains the collection's scope for reporting.
-            Pass ``scope=`` directly to compute a certifiable lower bound.
+            The result of :meth:`distinctions`, if you have it. By default, they are
+            computed. To compare structures for different states that the system
+            specifies, use those from ``distinctions()`` without ``congruent=True``.
         allow_unverified : bool, optional
-            Accept an older or manually supplied result without a system
-            fingerprint, or an explicitly restricted system search. Known
-            incompatibilities are still rejected.
+            Accept a ``sia`` or ``distinctions`` for which PyPhi cannot check that they
+            belong to this system, such as those from an old file. By default, they are
+            rejected.
         scope : CESScope, optional
-            Restrict which mechanisms and purviews are evaluated (see
-            :class:`~pyphi.scope.CESScope`). Cannot be combined with
-            precomputed ``distinctions``.
-        parallel : bool or None, optional
-            Run the computation in parallel; ``None`` follows the
-            configuration.
-        progress : bool or None, optional
-            Show progress bars; ``None`` follows
-            ``config.infrastructure.progress_bars``.
+            The mechanisms and purviews to evaluate. By default, all of them. It cannot
+            be combined with ``distinctions``.
+        parallel : bool, optional
+            Whether to use several processes. By default, the configuration decides.
+        progress : bool, optional
+            Whether to show progress bars. By default, the configuration decides.
 
         Returns
         -------
         CauseEffectStructure
-            The cause-effect structure under the selected formalism.
+            The structure. Its ``big_phi`` is Φ (Albantakis et al. 2023, Eq. 57).
 
         Raises
         ------
         ValueError
-            If a supplied result conflicts with the requested scientific
-            settings, units or states, or if both ``distinctions`` and
-            ``scope`` are given.
-        ~pyphi.exceptions.StateUnreachableForwardsError
-            If the state is unreachable under the background conditioning of
-            the formalism in effect for the call, as :func:`pyphi.analyze`
-            would raise. Not raised for a System built with
-            ``config.infrastructure.validate_system_states`` off.
+            If a result that you supply was computed for another system or with other
+            settings, or if ``distinctions`` and ``scope`` are combined.
+        ~pyphi.exceptions.StateUnreachableError
+            If no previous state can lead to the system's state under the version of IIT
+            that is used.
 
         Notes
         -----
-        Reuse checks the analysis's units and state, the distinctions'
-        mechanisms, purviews and mechanism states, and the available
-        settings and congruence state. The system fingerprint includes dynamics
-        and background state. Older files can lack some of these records.
-        The search strategy may differ between stages, for example when
-        combining an upper-bound system search with exact distinctions.
+        Only the distinctions that agree with the state specified by the system are part
+        of the structure.
 
-        For results computed under an earlier version of IIT (see
-        :doc:`/howto/earlier-versions`): IIT 3.0 has no relations, so under it
-        the CES holds the distinctions and an empty
-        :class:`~pyphi.relations.NullRelations`.
+        Under IIT 3.0, the structure has no relations and no Φ in this sense.
         """
         from pyphi.cache.disk import maybe_disk_cached
         from pyphi.conf import config
@@ -1815,49 +2138,35 @@ class System(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> Distinctions:
-        """Return the :class:`Distinctions` of this system.
-
-        The set of irreducible cause-effect distinctions specified by
-        mechanisms in the system, without the relations that bind them.
+        """Compute the distinctions of the system, without its relations or φₛ.
 
         Parameters
         ----------
-        formalism : str, mapping, or None, optional
-            The version of IIT for this call, as in :func:`pyphi.analyze`.
-        congruent : bool
-            Filter to the distinctions congruent with the system's specified
-            state, as the cause-effect structure does, but without the
-            system-partition search. ``analyze(..., compute="distinctions")``
-            returns this filtered set. The result is a
-            :class:`~pyphi.models.distinctions.ResolvedDistinctions` equal to
-            ``ces().distinctions`` when the specified state is untied, and
-            the unfiltered
-            :class:`~pyphi.models.distinctions.UnresolvedDistinctions` when it
-            ties (see
-            :func:`~pyphi.formalism.iit4.congruent_distinctions`).
+        formalism : str, optional
+            An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
+        congruent : bool, optional
+            Whether to keep only the distinctions that agree with the state specified by
+            the system, as in the cause-effect structure. The default is ``False``,
+            unlike in ``pyphi.analyze(..., compute="distinctions")``.
         scope : CESScope, optional
-            Restrict which mechanisms and purviews are evaluated (see
-            :class:`~pyphi.scope.CESScope`).
-        parallel : bool or None, optional
-            Evaluate distinctions in parallel; ``None`` follows the
-            configuration.
-        progress : bool or None, optional
-            Show progress bars; ``None`` follows
-            ``config.infrastructure.progress_bars``.
+            The mechanisms and purviews to evaluate. By default, all of them.
+        parallel : bool, optional
+            Whether to use several processes. By default, the configuration decides.
+        progress : bool, optional
+            Whether to show progress bars. By default, the configuration decides.
+
+        Returns
+        -------
+        Distinctions
+            The irreducible distinctions. With ``congruent=True``, the same as in
+            :meth:`ces`, unless several states tie for the state that the system
+            specifies. In that case, all distinctions are returned.
 
         Notes
         -----
-        The result records its settings in ``config``. Keep the unfiltered
-        collection to reuse across tied system states with :meth:`ces`.
-
-        Congruence filtering can remove every distinction — a system whose
-        mechanisms specify states incongruent with the system's own has a
-        nonempty unfiltered set and an empty cause-effect structure. The
-        unfiltered count and Σφ_d are therefore upper bounds, not estimates.
-
-        For results computed under an earlier version of IIT (see
-        :doc:`/howto/earlier-versions`): IIT 3.0 has no tied specified states,
-        so its distinctions are congruent as computed.
+        Without ``congruent=True``, the number of distinctions and the sum of their φ
+        are upper bounds for those of the cause-effect structure. They can be far from
+        it: a structure can be empty although every mechanism has a cause and an effect.
         """
         from pyphi.conf import config as _config
 
@@ -1888,42 +2197,40 @@ class System(Displayable, ToPandasMixin, Serializable):
     def find_mip(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
     ) -> Any:
-        """Return the minimum partition for a mechanism over a purview.
+        """Find the minimum partition of a mechanism and a purview, and φ.
+
+        The settings determine the version of IIT (see :class:`System`).
 
         Parameters
         ----------
         direction : Direction
             ``Direction.CAUSE`` or ``Direction.EFFECT``.
-        mechanism : tuple[int, ...]
-            The mechanism's node indices.
-        purview : tuple[int, ...]
-            The purview's node indices.
-        **kwargs
-            ``partitions``: the mechanism partitions to search (default:
-            every partition of the configured scheme). ``state``: the
-            specified state (a
-            :class:`~pyphi.models.state_specification.StateSpecification`)
-            to evaluate at, instead of searching the specified states.
-            ``mechanism_measure`` and ``specification_measure``: a measure
-            name or a measure, overriding the configuration. ``parallel``,
-            ``progress``, ``chunksize`` and ``sequential_threshold`` tune the
-            parallel evaluation of the partitions.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            ``partitions``: the partitions to evaluate, instead of all of them.
+            ``state``: the :class:`~pyphi.models.state_specification.StateSpecification`
+            of the purview to evaluate, instead of the state that the mechanism
+            specifies. ``mechanism_measure`` and ``specification_measure``: measures to
+            use instead of the configured ones. ``parallel``, ``progress``,
+            ``chunksize`` and ``sequential_threshold``: how to divide the work among
+            processes.
 
         Returns
         -------
         RepertoireIrreducibilityAnalysis
-            The minimum partition and its φ.
+            The partition that makes the least difference, and the difference φ.
 
         Raises
         ------
         TypeError
-            If an option is not one of these, or ``state`` is not a
-            specified state.
+            If an option is unknown, or ``state`` has the wrong type.
         ValueError
-            If ``direction`` is neither cause nor effect, or a measure name
-            is not registered.
+            If ``direction`` is neither cause nor effect, or a measure is unknown.
         ~pyphi.formalism.base.MeasureNotCompatibleError
-            If a measure is not defined by the active version of IIT.
+            If the version of IIT that is used does not define a measure.
         """
         return self._find_mip("find_mip", direction, mechanism, purview, kwargs)
 
@@ -1935,6 +2242,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview: Any,
         kwargs: dict[str, Any],
     ) -> Any:
+        """Check the arguments of a search for the minimum partition, and run it."""
         from pyphi.conf import config as _config
         from pyphi.formalism import find_mip as _find_mip
         from pyphi.measures.distribution import resolve_mechanism_measure
@@ -1957,27 +2265,67 @@ class System(Displayable, ToPandasMixin, Serializable):
         return _find_mip(self, direction, mechanism, purview, **kwargs)
 
     def cause_mip(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:
-        """Return the minimum partition of a mechanism's cause over a purview.
+        """Find the minimum partition of a mechanism's cause over a purview, and φ.
 
-        Takes the options of :meth:`find_mip`.
+        The settings determine the version of IIT (see :class:`System`).
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            The options of :meth:`find_mip`.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The partition that makes the least difference, and the difference φ.
         """
         from pyphi.direction import Direction
 
         return self._find_mip("cause_mip", Direction.CAUSE, mechanism, purview, kwargs)
 
     def effect_mip(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:
-        """Return the minimum partition of a mechanism's effect over a purview.
+        """Find the minimum partition of a mechanism's effect over a purview, and φ.
 
-        Takes the options of :meth:`find_mip`.
+        The settings determine the version of IIT (see :class:`System`).
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            The options of :meth:`find_mip`.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The partition that makes the least difference, and the difference φ.
         """
         from pyphi.direction import Direction
 
         return self._find_mip("effect_mip", Direction.EFFECT, mechanism, purview, kwargs)
 
     def phi_cause_mip(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
-        """Return the φ of :meth:`cause_mip`, or 0 when it is null.
+        """Return φ of a mechanism's cause over a purview.
 
-        Takes the options of :meth:`find_mip`.
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            The options of :meth:`find_mip`.
+
+        Returns
+        -------
+        float
+            φ, which is 0 if the purview is empty.
         """
         from pyphi.direction import Direction
 
@@ -1987,9 +2335,21 @@ class System(Displayable, ToPandasMixin, Serializable):
         return mip.phi if mip else 0
 
     def phi_effect_mip(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
-        """Return the φ of :meth:`effect_mip`, or 0 when it is null.
+        """Return φ of a mechanism's effect over a purview.
 
-        Takes the options of :meth:`find_mip`.
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        **kwargs : Any
+            The options of :meth:`find_mip`.
+
+        Returns
+        -------
+        float
+            φ, which is 0 if the purview is empty.
         """
         from pyphi.direction import Direction
 
@@ -1999,42 +2359,43 @@ class System(Displayable, ToPandasMixin, Serializable):
         return mip.phi if mip else 0
 
     def phi(self, mechanism: Any, purview: Any) -> float:
-        """Return the φ of a mechanism over one purview.
+        """Return the smaller of a mechanism's cause and effect φ over one purview.
 
-        φ is the smaller of the cause and effect φ at their minimum
-        partitions, both evaluated over ``purview``.
+        In a distinction, the cause and the effect have purviews of their own. For the φ
+        of a distinction, use :meth:`phi_max`.
 
         Parameters
         ----------
-        mechanism : tuple[int, ...]
-            The mechanism's node indices.
-        purview : tuple[int, ...]
-            The purview's node indices.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview, for both the cause and the effect.
 
         Returns
         -------
         float
-            The mechanism's φ over ``purview``.
+            The smaller of the two values.
         """
         from pyphi.formalism import phi as _phi
 
         return _phi(self, mechanism, purview)
 
     def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
-        """Sorted node indices for ``nodes``, given as indices or labels.
+        """Return the sorted indices of units given by index or label.
 
-        Raises ``TypeError`` for ``None`` and ``ValueError`` for an unknown
-        label, an index outside the substrate, or a unit named twice.
+        Raises ``TypeError`` for ``None``, and ``ValueError`` for a unit that does not
+        exist or occurs twice.
         """
         return coerce_units(self.substrate, nodes)
 
     def _coerce_pair(
         self, mechanism: Any, purview: Any, *states: Any
     ) -> tuple[Any, ...]:
-        """Sort both sets of units, consuming a shared iterator only once.
+        """Return the sorted indices of a mechanism and a purview, and their states.
 
-        When states are supplied, the first goes with the mechanism and
-        the rest with the purview. Use None for an unspecified state.
+        The first state is the mechanism's and the others are the purview's. They are
+        put in the order of the sorted indices. ``None`` stands for a state that is not
+        given.
         """
         if not states:
             return unit_pair(self._coerce_units, mechanism, purview)
@@ -2048,8 +2409,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         return mechanism, purview, state, *ordered
 
     def _coerce_with_states(self, nodes: Any, *states: Any) -> tuple[Any, ...]:
-        """Sorted node indices for ``nodes``, and each of ``states`` (given in
-        the order of ``nodes``, or None) reordered to match them."""
+        """Return the sorted indices of some units, and their states in that order."""
         if nodes is not None and not isinstance(nodes, (tuple, list, np.ndarray, str)):
             nodes = tuple(nodes)  # an iterator would be consumed below
         units = self._coerce_units(nodes)
@@ -2075,6 +2435,25 @@ class System(Displayable, ToPandasMixin, Serializable):
         return (units, *ordered)
 
     def find_mice(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
+        """Find the cause or effect of a mechanism: the purview with the largest φ.
+
+        The settings determine the version of IIT (see :class:`System`).
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` for :meth:`mic`, or ``Direction.EFFECT`` for
+            :meth:`mie`.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        **kwargs : Any
+            ``purviews``: the purviews to consider. By default, all of them.
+
+        Returns
+        -------
+        MaximallyIrreducibleCause or MaximallyIrreducibleEffect
+            The cause or effect.
+        """
         from pyphi.formalism import find_mice as _find_mice
 
         _reject_unknown("find_mice", kwargs, "purviews")
@@ -2082,69 +2461,96 @@ class System(Displayable, ToPandasMixin, Serializable):
         return _find_mice(self, direction, mechanism, **kwargs)
 
     def mic(self, mechanism: Any, *, purviews: Any = None) -> Any:
-        """Return the maximally irreducible cause of a mechanism.
+        """Find the cause of a mechanism: the purview with the largest cause φ.
+
+        The settings determine the version of IIT (see :class:`System`).
 
         Parameters
         ----------
-        mechanism : tuple
-            The mechanism's units, as node indices or labels in any order.
-        purviews : iterable of tuple, optional
-            The candidate purviews to search, each as node indices or labels
-            in any order. Candidates outside this system or reducible by its
-            connectivity are skipped. ``None`` searches every purview of the
-            system that the connectivity does not rule out.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purviews : Iterable of Sequence of int or str, optional
+            The purviews to consider. By default, all sets of the system's units. In
+            either case, only :meth:`potential_purviews` are evaluated.
 
         Returns
         -------
         MaximallyIrreducibleCause
-            The cause purview of maximal φ, with its minimum partition
-            and specified state.
+            The cause, with its purview, the state that the mechanism specifies, the
+            minimum partition and φ.
 
         Raises
         ------
         ValueError
-            If the mechanism or a purview names an unknown label or an index
-            outside the substrate, or names a unit more than once.
+            If a unit does not exist or is given twice.
         """
         from pyphi.formalism import mic as _mic
 
         return _mic(self, mechanism, purviews=purviews)
 
     def mie(self, mechanism: Any, *, purviews: Any = None) -> Any:
-        """Return the maximally irreducible effect of a mechanism.
+        """Find the effect of a mechanism: the purview with the largest effect φ.
+
+        The settings determine the version of IIT (see :class:`System`).
 
         Parameters
         ----------
-        mechanism : tuple
-            The mechanism's units, as node indices or labels in any order.
-        purviews : iterable of tuple, optional
-            The candidate purviews to search, each as node indices or labels
-            in any order. Candidates outside this system or reducible by its
-            connectivity are skipped. ``None`` searches every purview of the
-            system that the connectivity does not rule out.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purviews : Iterable of Sequence of int or str, optional
+            The purviews to consider. By default, all sets of the system's units. In
+            either case, only :meth:`potential_purviews` are evaluated.
 
         Returns
         -------
         MaximallyIrreducibleEffect
-            The effect purview of maximal φ, with its minimum partition
-            and specified state.
+            The effect, with its purview, the state that the mechanism specifies, the
+            minimum partition and φ.
 
         Raises
         ------
         ValueError
-            If the mechanism or a purview names an unknown label or an index
-            outside the substrate, or names a unit more than once.
+            If a unit does not exist or is given twice.
         """
         from pyphi.formalism import mie as _mie
 
         return _mie(self, mechanism, purviews=purviews)
 
     def phi_max(self, mechanism: Any) -> float:
+        """Return φ_d of a mechanism, the smaller of its cause φ and its effect φ.
+
+        The settings determine the version of IIT (see :class:`System`).
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+
+        Returns
+        -------
+        float
+            φ_d. If it is 0, the mechanism does not specify a distinction.
+        """
         from pyphi.formalism import phi_max as _phi_max
 
         return _phi_max(self, mechanism)
 
     def distinction(self, mechanism: Any) -> Any:
+        """Compute what a mechanism specifies: its cause and its effect.
+
+        The settings determine the version of IIT (see :class:`System`).
+
+        Parameters
+        ----------
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+
+        Returns
+        -------
+        Distinction
+            The cause, the effect and φ_d, which is the smaller of their two values. If
+            φ_d is 0, the mechanism does not contribute to the system's structure.
+        """
         from pyphi.formalism import distinction as _distinction
 
         return _distinction(self, self._coerce_units(mechanism))
@@ -2157,10 +2563,19 @@ class System(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> Any:
-        """Return all irreducible distinctions of this system (unfiltered).
+        """Compute all distinctions, whether or not they agree with the system's state.
 
-        Accepts the same ``formalism``, ``scope``, ``parallel``, and ``progress``
-        options as :meth:`distinctions`.
+        The same as :meth:`distinctions` with ``congruent=False``.
+
+        Parameters
+        ----------
+        formalism, scope, parallel, progress : optional
+            As for :meth:`distinctions`.
+
+        Returns
+        -------
+        Distinctions
+            The irreducible distinctions.
         """
         return self.distinctions(
             formalism=formalism, scope=scope, parallel=parallel, progress=progress
@@ -2174,6 +2589,29 @@ class System(Displayable, ToPandasMixin, Serializable):
         partition: Any,
         **kwargs: Any,
     ) -> Any:
+        """Evaluate one partition of a mechanism and a purview.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        purview : Sequence of int or str
+            The units of the purview.
+        partition : JointPartition
+            The partition.
+        **kwargs : Any
+            ``state``: the :class:`~pyphi.models.state_specification.StateSpecification`
+            of the purview, which IIT 4.0 requires. See
+            :func:`pyphi.formalism.queries.evaluate_partition` for the others.
+
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The analysis for this partition. Its ``phi`` is the difference that the
+            partition makes.
+        """
         from pyphi.formalism import evaluate_partition as _evaluate_partition
 
         if isinstance(kwargs.get("state"), (tuple, list, np.ndarray)):
@@ -2196,6 +2634,28 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
+        """Return the candidates for the purview of a mechanism's cause or effect.
+
+        Purviews are left out if their connections with the mechanism fall into separate
+        groups. They can't be the best: φ is zero, or a purview unit has no connection
+        with the mechanism and φ is at least as large without it.
+
+        Parameters
+        ----------
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : Sequence of int or str
+            The units of the mechanism.
+        **kwargs : Any
+            ``purviews``: consider only these purviews. ``max_order``: consider only
+            purviews of at most this many units. ``purview_indices``: consider only
+            purviews of these units.
+
+        Returns
+        -------
+        tuple[tuple[int, ...], ...]
+            The purviews, as unit indices, ordered by size.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         if kwargs.get("purviews") is None:
@@ -2209,6 +2669,18 @@ class System(Displayable, ToPandasMixin, Serializable):
         return ra.potential_purviews(self, direction, mechanism, **kwargs)
 
     def indices2units(self, indices: Any) -> Any:
+        """Return the units that have the given indices, with their current states.
+
+        Parameters
+        ----------
+        indices : Sequence of int
+            Indices of units of the system.
+
+        Returns
+        -------
+        tuple of UnitState
+            The units, in the same order.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.indices2units(self, self.unit_labels._ordered_indices(indices))
@@ -2216,18 +2688,26 @@ class System(Displayable, ToPandasMixin, Serializable):
     # ---- cache surface + serialization ----
 
     def cache_info(self) -> dict[str, Any]:
+        """Return how many repertoires and related results are cached, for all systems.
+
+        Returns
+        -------
+        dict[str, Any]
+            The statistics of each cache.
+        """
         from pyphi.core import repertoire_algebra as ra
 
         return ra.cache_info()
 
     def clear_caches(self) -> None:
+        """Delete the cached repertoires and related results of this system."""
         from pyphi.core import repertoire_algebra as ra
 
         ra.clear_caches(self)
 
 
 def _subset(self: System) -> UnitIndices:
-    """The units of the system, as passed to ``subset``: ``unit_indices``."""
+    """The indices of the system's units, the same as ``unit_indices``."""
     return self.unit_indices
 
 

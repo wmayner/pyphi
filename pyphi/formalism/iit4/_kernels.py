@@ -25,8 +25,8 @@ probability as a product over parts, and each part's probability is again a
 product over its units in which the mechanism units outside the part are
 averaged.
 
-The tables are exact. Each entry is computed by the same operations, in the
-same order, as the corresponding quantity in
+The tables reproduce the general calculation. Each entry is computed by the
+same operations, in the same order, as the corresponding quantity in
 :mod:`pyphi.core.repertoire_algebra` evaluated on a partitioned system:
 inputs are averaged one at a time in ascending unit order, and the remaining
 inputs are fixed at their state.
@@ -127,9 +127,8 @@ def subset_table(
     input axis by two slots, the conditional at the kept state and its mean
     over the axis, so an entry with several inputs averaged is a nested mean
     taken in ascending input order. This is the order in which
-    :func:`pyphi.core.tpm._unit_ops.marginalize_out` averages. Use the
-    same summation order within each input as well, even when a kept
-    output axis changes the strides.
+    :func:`pyphi.core.tpm._unit_ops.marginalize_out` averages. The terms of each
+    mean are also added in the same order, whether or not there is an output axis.
 
     The largest intermediate array is no larger than ``conditional``.
     """
@@ -172,8 +171,11 @@ class FactorTables:
     ----------
     units : tuple[int, ...]
         The system's unit indices, ascending.
+    effect_inputs, cause_inputs : dict[int, tuple[int, ...]]
+        For each unit, the system units that are its inputs, ascending. The two
+        can differ only in a macro system.
     inputs : dict[int, tuple[int, ...]]
-        For each unit, the system units that are its inputs, ascending.
+        The same as ``effect_inputs``.
     alphabet_sizes : tuple[int, ...]
         The number of states of each substrate unit, indexed by unit.
 
@@ -283,11 +285,12 @@ class FactorTables:
 
     @functools.cached_property
     def exact_products(self) -> bool:
-        """Can every partition probability be represented without rounding?
+        """Whether every partition probability is represented without rounding.
 
-        For a deterministic binary table each uniform mean has at most
-        one denominator bit per input. The sum of those widths bounds
-        every partial and final product, regardless of grouping.
+        This holds when the system is a whole substrate of at most seven deterministic
+        binary units. Each uniform mean has at most one denominator bit per input, and
+        the sum of those widths bounds every partial and final product, whatever the
+        grouping.
         """
         return (
             self._full_system
@@ -301,7 +304,7 @@ class FactorTables:
         )
 
     def _keep_cause_tails(self, system: Any) -> None:
-        """Keep unrounded likelihoods for the current cause letters."""
+        """Keep cause factors that rounding could lose, as mantissas and exponents."""
         from pyphi.core import repertoire_algebra as ra
 
         if getattr(system, "_cause_tails", None) or not supports(system):
@@ -315,7 +318,11 @@ class FactorTables:
     def cause_subset_powers(
         self, unit: int, kept: tuple[int, ...]
     ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-        """Tabulate Eq. 4 means while retaining each entry's exponent."""
+        """Tabulate the cause factors of a unit as separate mantissas and exponents.
+
+        Used where an average is too small for a float. The entries are those of
+        :meth:`cause_table`, and ``kept`` is the state of each of the unit's inputs.
+        """
         from pyphi.core.tpm.marginalization import _frexp_sum
 
         m, e = self.cause_tails[unit]
@@ -394,7 +401,7 @@ class FactorTables:
         return table
 
     def cause_likelihood(self, unit: int) -> NDArray[np.float64]:
-        """Return the un-marginalized cause likelihood array of ``unit``.
+        """Return the probability of a unit's current state given each input state.
 
         Parameters
         ----------
@@ -404,36 +411,41 @@ class FactorTables:
         Returns
         -------
         numpy.ndarray
-            An array shaped by the alphabet sizes of ``cause_inputs[unit]``,
-            holding the probability of ``unit`` being in its current state for
-            every past state of its cause inputs.
+            One axis per unit in ``cause_inputs[unit]``, indexed by its state at the
+            previous time.
         """
         return self._cause[unit]
 
     def effect_likelihood(self, unit: int, next_state: int) -> NDArray[np.float64]:
-        """Return the un-marginalized effect likelihood array of ``unit``.
+        """Return the probability of one next state of a unit given each input state.
 
         Parameters
         ----------
         unit : int
             A unit of the system.
         next_state : int
-            Target next state of ``unit``.
+            The next state of ``unit``.
 
         Returns
         -------
         numpy.ndarray
-            An array shaped by the alphabet sizes of ``effect_inputs[unit]``,
-            holding ``P(unit_{t+1} = next_state | parents_t)``.
+            One axis per unit in ``effect_inputs[unit]``, indexed by its current
+            state.
         """
         return self._effect[unit][..., next_state]
 
     def unconstrained_effect(self, unit: int) -> NDArray[np.float64]:
-        """Return ``p_e(z_unit | ∅)`` (all inputs averaged), matching column 0."""
+        """Return the probability of each next state of a unit, all inputs averaged.
+
+        At the specified state it is column 0 of :meth:`intact_factors`.
+        """
         return self.effect_table(unit)[-1]
 
     def unconstrained_cause(self, unit: int) -> float:
-        """Return ``p_c(m_unit | ∅)`` (all inputs averaged), matching column 0."""
+        """Return the probability of a unit's current state, all inputs averaged.
+
+        It is column 0 of :meth:`intact_factors`.
+        """
         val = self._unconstrained_cause.get(unit)
         if val is None:
             zeros = (0,) * len(self.cause_inputs[unit])
@@ -465,9 +477,8 @@ class FactorTables:
             ``unit`` is intact: every input outside the subset is averaged,
             including inputs that are not in ``over``.
         direction : Direction, optional
-            Selects whether ``effect_inputs[unit]`` or ``cause_inputs[unit]``
-            is indexed (identical on plain systems, potentially distinct on
-            macro systems).
+            Whether to use ``effect_inputs[unit]``, the default, or
+            ``cause_inputs[unit]``.
 
         Returns
         -------
@@ -498,7 +509,11 @@ class FactorTables:
     def system_likelihood(
         self, unit: int, direction: Direction, specified: dict[int, int]
     ) -> tuple[NDArray[np.float64], tuple[int, ...], tuple[int, ...]]:
-        """Return a unit's raw likelihood, its inputs and their intact state."""
+        """Return a unit's unaveraged probabilities, its inputs and the inputs' states.
+
+        The inputs are at the current state for effects and at the state in
+        ``specified`` for causes. For effects ``specified`` gives the unit's next state.
+        """
         if direction == Direction.CAUSE:
             inputs = self.cause_inputs[unit]
             raw = self.cause_likelihood(unit)
@@ -691,12 +706,29 @@ def supports(system: Any) -> bool:
 def system_log_ratio(
     system: Any, direction: Direction, state: tuple[int, ...], partition: Any
 ) -> float:
-    """Sum the unit log ratios for a system cut at extreme probabilities.
+    """Return log₂ of a system's intact over its partitioned probability.
 
-    A cut averages a slice containing the intact cell, so a positive
-    intact likelihood implies a positive cut likelihood. Compute
-    p/mean(slice) as (p * size)/sum(slice), preserving even half the
-    least subnormal without ever forming a product across units.
+    The ratios are taken unit by unit and their logarithms added, so nothing is
+    lost when the probabilities themselves are too small for a float. The result
+    is zero if the intact probability is zero.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        An unpartitioned system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    state : tuple[int, ...]
+        The specified state of the system in that direction.
+    partition : partition
+        The partition of the system.
+
+    Notes
+    -----
+    A partition averages cells that include the intact one, so a positive intact
+    probability implies a positive partitioned one. The ratio of p to the mean of
+    the cells is computed as (p · size) / sum(cells), because the mean itself can
+    round to zero when p is among the smallest subnormal numbers.
     """
     tables = factor_tables(system)
     specified = dict(zip(tables.units, state, strict=True))
@@ -770,10 +802,10 @@ def integrated_information(
 
 
 def subset_minima(costs: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Minimize each row over all submasks of each mask on the last axis.
+    """Return, for each set, the least cost over all its subsets.
 
-    After processing a bit, entries with that bit set also admit
-    subsets without it. The result has the same shape as the input.
+    Sets are bitmasks on the last axis. The result has the same shape as
+    ``costs``.
     """
     minima = costs.copy()
     width = 1
@@ -785,17 +817,15 @@ def subset_minima(costs: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def binary_source_weights(n: int) -> NDArray[np.float64]:
-    """Count the sources outside each mask, in increasing mask order."""
+    """Return, for each set of ``n`` sources, the number of sources outside it."""
     masks = np.arange(1 << n, dtype=np.uint32)
     return np.bitwise_count(masks)[::-1].astype(np.float64)
 
 
 def subset_weights(alphabet_sizes: Sequence[int]) -> NDArray[np.float64]:
-    """Sum log alphabet sizes for every subset in source order.
+    """Return, for each set of units, the sum of log₂ of their numbers of states.
 
-    Appending one source doubles the table. Each new entry adds its
-    weight to an existing entry, so the total work is linear in the
-    number of subsets.
+    Sets are bitmasks. The work is linear in the number of sets.
     """
     weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
     weights[0] = 0.0
@@ -808,10 +838,22 @@ def subset_weights(alphabet_sizes: Sequence[int]) -> NDArray[np.float64]:
 def mixed_cut_weights(
     masks: NDArray[np.integer], alphabet_sizes: Sequence[int], *, retained: bool
 ) -> NDArray[np.float64]:
-    """Sum severed weights by alphabet size, using retained or severed masks.
+    """Return the maximum possible φ over each partition, for any alphabet sizes.
 
-    Count each group before multiplying by its weight. Summing groups
-    in order of alphabet size reproduces the scalar partition methods.
+    Parameters
+    ----------
+    masks : numpy.ndarray
+        Shape ``(rows, targets)``: a bitmask of sources for each target.
+    alphabet_sizes : Sequence[int]
+        The number of states of each source.
+    retained : bool
+        Whether a mask holds the sources that the target keeps, rather than those
+        whose connection to it is severed.
+
+    Notes
+    -----
+    Connections are counted per alphabet size, and the terms are added in order of
+    alphabet size, as the partition classes do.
     """
     sizes = sorted(set(alphabet_sizes))
     counts = np.empty((len(masks), len(sizes)), dtype=np.int64)
@@ -880,16 +922,24 @@ class MechanismFactors:
         return int(self.factors.shape[1]).bit_length() - 1
 
     def log_costs(self) -> tuple[float, NDArray[np.float64]]:
-        """Return the offset and per-target costs for partition search.
+        """Return an offset, and a cost for each target and set of retained sources.
 
-        For any partition, add the offset to the cost of each target's
-        retained mask, summed over targets. This estimates signed φ for
-        ranking candidates. Score the selected masks with :meth:`signed_phi`.
+        The offset plus the targets' costs is signed φ over a partition, up to
+        rounding. The searches use it to rank partitions, and evaluate the selected
+        ones with :meth:`signed_phi`.
 
-        A rare cause can have selectivity near one. Center each term at
-        its intact likelihood so a common scale cancels before taking
-        logarithms. The offset accounts for any discrepancy between the
-        supplied forward probability and the product of intact factors.
+        Returns
+        -------
+        tuple[float, numpy.ndarray]
+            The offset, and an array of shape ``(targets, 2**sources)``.
+
+        Notes
+        -----
+        Unless a probability is zero or subnormal, each cost is relative to the
+        target's intact probability, so that a common scale cancels before the
+        logarithm is taken. This matters for a rare cause whose selectivity is near
+        one. The offset accounts for any difference between the given forward
+        probability and the product of the intact factors.
         """
         intact = self.factors[:, -1]
         reference = math.prod(intact.tolist())
@@ -1025,7 +1075,7 @@ class MechanismFactors:
 
 @dataclass(frozen=True, eq=False)
 class Neighbors:
-    """Re-iterable view of margin candidates from the current search."""
+    """The partitions that may set the margin, built each time they are iterated over."""
 
     rows: NDArray[np.intp]
     partition: Callable[[int], Any]
@@ -1046,21 +1096,33 @@ class Selection:
     ties : tuple
         The partitions that tie as the minimum partition under the
         applicable tie-resolution strategy, the first of them being the one
-        reported.
+        reported. If ``symbolic_ties`` is set, only the first.
     signed_phi : tuple[float, ...]
         Integrated information of each tied partition before the
         positive-part operator, as computed from the tables.
     runner_up : partition or None
-        The partition ranked next after the minimum partition, when every
-        partition was evaluated and one exists.
+        The partition ranked next after the minimum partition, when the search
+        covered every partition and one exists.
     nearest : iterable
         The partitions, other than the reported one, whose normalized φ is
         least, up to rounding in the tables; the least of their evaluated
         values is the one the partition margin is measured to. Empty unless
-        every partition was evaluated and another exists.
+        the search covered every partition and another exists.
     complete : bool
-        Whether the selection covers a full sweep. False if a clamped
-        raw φ of zero stopped the sweep before the end.
+        Whether the search covered every partition. False if it stopped at a
+        partition over which signed φ is zero or negative, or if it was not
+        exhaustive.
+    symbolic_ties : PartitionFamily or None
+        All the partitions that tie when each has φ of exactly zero, described by
+        a rule instead of a list.
+    replay : Replay or None
+        Recomputes the φ of a partition exactly.
+    runner_up_gap : float or None
+        How much the runner-up exceeds the minimum partition on the criterion that
+        ranks it, if that had to be recomputed exactly.
+    zero_margin : bool
+        Whether another partition is proved to have the same normalized φ, so that
+        the partition margin is zero.
     """
 
     ties: tuple[Any, ...]
@@ -1075,7 +1137,11 @@ class Selection:
 
 
 def partition_margin(winner: float, others: Iterable[float]) -> float | None:
-    """Measure a nonnegative margin, stopping at any exact witness of zero."""
+    """Return the distance from the winner's value to the nearest other value.
+
+    ``None`` if there is no other. Zero as soon as a value does not exceed the
+    winner's.
+    """
     nearest = None
     for value in others:
         # Selection is complete. A nonpositive gap fixes the margin at zero.
@@ -1087,7 +1153,10 @@ def partition_margin(winner: float, others: Iterable[float]) -> float | None:
 
 
 def first_reducible(phi: NDArray[np.float64]) -> int | None:
-    """Return the first nonpositive loss after refining ambiguous signs."""
+    """Return the index of the first φ that is zero or negative, or ``None``.
+
+    Values whose sign is in doubt must already have been recomputed exactly.
+    """
     # numerics: exact — ambiguous signs have already been recomputed.
     reducible = phi <= 0
     index = int(np.argmax(reducible))
@@ -1118,9 +1187,10 @@ def resolve_rows(
         For each strategy name, a function from an array of row indices to
         the keys of those rows, a float array or a list of exact keys.
     replay : callable, optional
-        Reconstruct the loss of a candidate near a partition minimum.
+        Returns the exact φ of a row. It decides between rows whose values are
+        close.
     guard : float, optional
-        Window for recomputation.
+        How close to the extremum a value must be to be recomputed exactly.
 
     Returns
     -------

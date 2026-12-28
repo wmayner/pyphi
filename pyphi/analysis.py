@@ -1,11 +1,8 @@
-"""One high-level entry point for IIT analysis.
+"""Analyze a system in one call.
 
-``analyze`` takes a substrate and a state, builds the candidate system, runs
-the analysis, and returns an :class:`Analysis` — a small bundle exposing the
-system irreducibility analysis, the cause-effect structure, and their scalar
-values. A ``compute`` argument selects a cheaper or custom result instead of
-the bundle; a ``grains`` argument runs the bounded intrinsic-unit search over
-the whole substrate instead, returning its complexes.
+:func:`analyze` takes a substrate and a state, and returns an :class:`Analysis`: the
+system's integrated information φₛ, its minimum partition, its distinctions and
+relations, and Φ. :func:`analyze_trajectory` does the same for a sequence of states.
 """
 
 from __future__ import annotations
@@ -58,23 +55,34 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, repr=False)
 class Analysis(Displayable, ToPandasMixin, Serializable):
-    """A single system's analysis: its SIA, its CES, and their scalar values.
+    """The result of analyzing one system, returned by :func:`pyphi.analyze`.
 
-    The cause-effect structure embeds the system irreducibility analysis, and
-    ``sia``, ``ces``, and ``phi`` are always populated.
+    It combines the two parts of an IIT analysis: whether the system exists as one whole
+    (``sia``), and what its cause-effect structure is (``ces``).
+
+    Attributes
+    ----------
+    system : System
+        The system that was analyzed: a set of units in a state.
+    sia : SystemIrreducibilityAnalysis
+        φₛ and what determines it: the state that the system specifies, its minimum
+        partition and its intrinsic information.
+    ces : CauseEffectStructure
+        The distinctions and the relations among them, with their total Φ.
 
     Notes
     -----
     ``phi`` and ``big_phi`` are different quantities. ``phi`` is φₛ, the system
-    integrated information, which decides whether the system exists as one
-    whole; ``big_phi`` is Φ, the structure integrated information, the sum of φ
-    over the Φ-structure's distinctions and relations. A system can have
-    φₛ = 0 — it is reducible — while its distinctions still sum to a nonzero Φ.
+    integrated information, which decides whether the system exists as one whole.
+    ``big_phi`` is Φ, the structure integrated information, which is the sum of φ over
+    its distinctions and relations. A system with φₛ = 0 can have a positive Φ.
 
-    For results computed under an earlier version of IIT (see
-    :doc:`/howto/earlier-versions`): under IIT 3.0 the CES has no relations,
-    the system-level quantity ``phi`` is that version's Φ, and ``big_phi`` is
-    not defined.
+    An analysis does not say whether the system is a complex. For that, its φₛ has to be
+    compared with those of the systems that share units with it. See
+    :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>`.
+
+    Under IIT 3.0, ``phi`` is that version's Φ, the structure has no relations, and
+    ``big_phi`` is not defined. See :doc:`/howto/earlier-versions`.
     """
 
     system: System
@@ -83,31 +91,51 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
 
     @property
     def phi(self) -> float:
-        """float: φₛ, the system integrated information."""
+        """φₛ, the system integrated information. Under IIT 3.0, that version's Φ."""
         return float(self.sia.phi)
 
     @property
     def system_phi(self) -> float:
-        """System integrated information (φₛ in IIT 4.0, Φ in IIT 3.0)."""
+        """The same value as :attr:`phi`, under a name that cannot be confused with Φ."""
         return self.phi
 
     @property
     def structure_phi(self) -> float | None:
-        """Structure integrated information Φ, undefined under IIT 3.0."""
+        """Φ, the structure integrated information, or None under IIT 3.0.
+
+        The same value as :attr:`big_phi`, which raises an error under IIT 3.0.
+        """
         return None if self.formalism == "IIT_3_0" else self.big_phi
 
     @property
     def config(self) -> ConfigSnapshot | None:
-        """Settings of this analysis, or None for a file without a snapshot."""
+        """The settings that the analysis was computed with.
+
+        None for a file saved without them.
+        """
         return self.sia.config or self.ces.config
 
     @property
     def provenance(self) -> Provenance | None:
-        """Provenance record of this analysis, or None if unrecorded."""
+        """A record of the versions, time and platform used for the computation.
+
+        None if it was not recorded.
+        """
         return self.ces.provenance or self.sia.provenance
 
     def with_provenance(self, **fields: Any) -> Analysis:
-        """Update provenance metadata on the underlying results and return ``self``."""
+        """Add to the provenance record, and return this analysis.
+
+        Parameters
+        ----------
+        **fields : Any
+            Fields of :class:`~pyphi.provenance.Provenance` to set, such as ``note``.
+
+        Returns
+        -------
+        Analysis
+            The same object, whose records have been updated.
+        """
         self.ces.with_provenance(**fields)
         if hasattr(self.sia, "with_provenance"):
             self.sia.with_provenance(**fields)
@@ -115,10 +143,11 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
 
     @property
     def formalism(self) -> str:
-        """str: The version of IIT that produced this analysis:
-        ``"IIT_4_0_2026"`` (the default), ``"IIT_4_0_2023"``, or ``"IIT_3_0"``.
-        An older file without a snapshot identifies only the family,
-        ``"IIT_3_0"`` or ``"IIT_4_0"``."""
+        """The version of IIT that was used, such as ``"IIT_4_0_2026"``.
+
+        The others are ``"IIT_4_0_2023"`` and ``"IIT_3_0"``. An old file that does not
+        record its settings only gives ``"IIT_4_0"`` or ``"IIT_3_0"``.
+        """
         return _recorded_formalism(self.sia, self.ces.config)
 
     @property
@@ -127,15 +156,15 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
 
     @property
     def big_phi(self) -> float:
-        """float: Φ, the structure integrated information — the sum of φ over
-        the Φ-structure's distinctions and relations.
+        """Φ, the structure integrated information.
+
+        This is the sum of φ over the distinctions and relations of the cause-effect
+        structure.
 
         Raises
         ------
         AttributeError
-            For a result computed under IIT 3.0, which has no relations and so
-            no structure integrated information. That version's Φ is
-            :attr:`phi`.
+            Under IIT 3.0, which has no relations. That version's Φ is :attr:`phi`.
         """
         return float(self.ces.big_phi)
 
@@ -146,21 +175,53 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
 
     @property
     def relations(self):
-        """The relations among the distinctions."""
+        """The relations among the distinctions.
+
+        By default, their number and their total φ are computed with a formula. Use
+        ``relations.materialize()`` to list them, if there are few enough.
+        """
         return self.ces.relations
 
     def explain(self) -> Explanation:
-        """Explain the system result and report its structure's contributions."""
+        """Explain what determined φₛ, and add the structure's φ totals.
+
+        Returns
+        -------
+        Explanation
+            One row for each finding: the minimum partition, the runner-up, how close
+            the choices were, and which of the quantities that make up φₛ is the
+            smallest. ``to_pandas()`` gives them as a table.
+        """
         return self.ces.explain()
 
     def diff(self, other: Analysis) -> ResultDiff:
-        """Compare system integration and structural changes from this result to another.
+        """Compare this analysis with another one.
 
-        ``delta_phi`` is the system-level difference. Under IIT 4.0,
-        ``delta_big_phi`` is the difference in structure Φ and the
-        ``big_phi`` change records both structure Φ values. Structural
-        changes use the finer of the two recorded precisions when both
-        are known.
+        Use it to see the effect of a change, for example of cutting a connection
+        (:meth:`Substrate.lesion <pyphi.substrate.Substrate.lesion>`) or of using
+        another state.
+
+        Parameters
+        ----------
+        other : Analysis
+            The analysis to compare with. Differences are ``other`` minus this one.
+
+        Returns
+        -------
+        ResultDiff
+            The differences: ``delta_phi`` for φₛ, ``delta_big_phi`` for Φ, and
+            ``changes``, a list of everything that changed, including the distinctions
+            that were gained or lost.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` is not an :class:`Analysis`.
+
+        Notes
+        -----
+        Values are treated as equal if they agree to the ``precision`` that the analyses
+        were computed with, or the finer of the two if they differ.
         """
         if not isinstance(other, Analysis):
             raise TypeError(f"expected another Analysis, got {type(other).__name__}")
@@ -183,7 +244,20 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         )
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot the cause-effect structure with :func:`pyphi.visualize.plot_ces`."""
+        """Draw the cause-effect structure as an interactive figure.
+
+        This needs the ``visualize`` extra.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Options for :func:`pyphi.visualize.plot_ces`.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            The figure.
+        """
         from pyphi.visualize import plot_ces
 
         return plot_ces(self.ces, **kwargs)
@@ -271,25 +345,27 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         }
 
     def to_pandas(self) -> pd.DataFrame:
-        """A one-row DataFrame that identifies the analysis and gives its
-        values.
+        """Return the values of the analysis as a table with one row.
 
-        The identifiers are ``formalism`` (the version name), ``subset``
-        (the system's sorted unit indices) and ``state`` (the substrate's
-        state), as in a sweep's rows, and ``current_state`` (the system's
-        state), as in the SIA's own row. The values are φₛ (``phi``),
-        ``normalized_phi``, Φ (``big_phi``), ``n_distinctions``,
-        ``sum_phi_d`` and ``sum_phi_r``, the same columns as a sweep's rows
-        for ``compute="ces"`` or ``compute=None``.
+        Use :func:`pandas.concat` to combine the rows of several analyses. For one row
+        per distinction, use ``analysis.distinctions.to_pandas()``.
+
+        Returns
+        -------
+        pandas.DataFrame
+            The columns include ``formalism``, ``subset`` (unit indices), ``state`` (of
+            the substrate), ``current_state`` (of the system), ``phi`` (φₛ),
+            ``big_phi`` (Φ), ``n_distinctions``, ``sum_phi_d`` and ``sum_phi_r``. The
+            names are the same as in the table of a :func:`pyphi.sweep`.
         """
         return super().to_pandas()
 
 
 def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
-    """The scalar summary of one system's analysis, keyed by column name.
+    """The values that summarize one system's analysis, by column name.
 
-    IIT 3.0 defines no relations and no structure integrated information, so
-    there ``sum_phi_r`` and ``big_phi`` are NaN rather than zero.
+    Under IIT 3.0, which has no relations and no Φ in the sense of IIT 4.0,
+    ``sum_phi_r`` and ``big_phi`` are NaN and not 0.
     """
     from pyphi.models.quality import structure_quality
     from pyphi.models.quality import system_quality
@@ -321,7 +397,11 @@ type Compute = Product | Callable[[System], Any] | None
 
 @dataclass(frozen=True, slots=True)
 class AnalysisRequest:
-    """The validated product and candidate limits shared by cost and execution."""
+    """What an analysis should compute, after checking that the options fit together.
+
+    It is shared by :func:`analyze` and :func:`pyphi.estimate_analysis`, so that both
+    accept the same requests.
+    """
 
     compute: Compute
     scope: Any
@@ -338,7 +418,17 @@ class AnalysisRequest:
         grains: Any = None,
         subset: Any = None,
     ) -> AnalysisRequest:
-        """Normalize names and validate scientific restrictions before dispatch."""
+        """Check the options of a request and bring them into a standard form.
+
+        The arguments are those of :func:`analyze`.
+
+        Raises
+        ------
+        ValueError
+            If an option is unknown, or if options that exclude each other are combined.
+        TypeError
+            If ``scope`` is not a :class:`~pyphi.scope.CESScope`.
+        """
         _check_compute(compute)
         if not callable(compute) and compute == "full":
             compute = None
@@ -352,12 +442,12 @@ class AnalysisRequest:
 
     @property
     def needs_system_search(self) -> bool:
-        """Does a built-in request require system partition evaluation?"""
+        """Whether the partitions of the system have to be searched."""
         return self.compute != "distinctions"
 
     @property
     def needs_distinctions(self) -> bool:
-        """Does the requested output include distinctions?"""
+        """Whether distinctions have to be computed."""
         return self.compute != "sia"
 
 
@@ -468,96 +558,83 @@ def analyze(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> Analysis | Any:
-    """Analyze one candidate system over ``substrate`` in ``state``, or run
-    a grain search over the whole substrate.
+    """Analyze a system: a set of units in a state.
 
     Parameters
     ----------
-    substrate
-        The substrate to analyze.
-    state : tuple
-        One state label per unit, as in :class:`System`. For positional
-        indices use :meth:`Substrate.state_from_indices`. When the bounds' maximum micro
-        grain (``max_update_grain ** max_depth``) exceeds 1, a sequence of
-        that many micro states (oldest first) instead — see
-        :func:`pyphi.macro.complexes`.
-    subset : optional
-        Node indices of the candidate system; ``None`` uses the whole
-        substrate. Incompatible with ``grains``.
-    formalism : str or None, optional
-        Leave unset to compute IIT under the active configuration. Pass an
-        earlier version's name (``"IIT_4_0_2023"`` or ``"IIT_3_0"``) only to
-        reproduce published results; it applies to this call only. The name
-        a preset is exported under (``"iit3"``) and the preset itself
-        (``pyphi.iit3``) select the same version; a modified copy of a preset
-        raises ``ValueError``, since this argument only selects published
-        versions (apply modified settings with ``pyphi.config.override`` and
-        leave ``formalism`` unset). ``"IIT_4_0_2026"`` names the
-        default; passing it applies that version's complete preset, which
-        differs from leaving ``formalism`` unset only if the active
-        configuration has been customized. See :doc:`/howto/earlier-versions`.
-    compute : optional
-        ``None`` returns an :class:`Analysis` bundle; ``"sia"``, ``"ces"``,
-        or ``"distinctions"`` returns the raw result object; a callable
-        returns ``compute(system)``. Incompatible with ``grains``.
-        ``"distinctions"`` skips the system-partition search. Under IIT 4.0
-        it still searches for the system's specified state by default,
-        as in :meth:`System.distinctions(congruent=True)
-        <pyphi.system.System.distinctions>`. Calling that method directly
-        defaults to the unfiltered set.
-    scope : CESScope or None, optional
-        Restrict which mechanisms and purviews are evaluated for ``compute``
-        in ``(None, "full", "ces", "distinctions")`` (see
-        :class:`~pyphi.scope.CESScope`). Incompatible with
-        ``grains``, ``compute="sia"``, or a callable ``compute``. Check
-        :attr:`~pyphi.models.ces.CauseEffectStructure.big_phi_is_lower_bound`
-        to test whether a scoped structure certifies a lower bound on full Φ
-        for the same specified state.
+    substrate : Substrate
+        The network that the units belong to.
+    state : Sequence
+        The current state of every unit of the substrate, in order. For a search over
+        grains with update grains above 1, a sequence of such states, oldest first.
+    subset : Sequence of int or str, optional
+        The units of the system, as indices or labels. The other units are treated as
+        background. By default, the system is the whole substrate.
+    formalism : str, optional
+        An earlier version of IIT to use for this call, ``"IIT_4_0_2023"`` or
+        ``"IIT_3_0"``. Its complete preset is applied, which overrides your settings.
+        By default, the active configuration is used. See
+        :doc:`/howto/earlier-versions`.
+    compute : {"sia", "ces", "distinctions"} or callable, optional
+        Compute and return only a part of the analysis:
+
+        - ``"sia"``: φₛ and what determines it. This is much faster.
+        - ``"ces"``: the cause-effect structure.
+        - ``"distinctions"``: the distinctions, without φₛ or the relations.
+        - a function: whatever it returns when called with the
+          :class:`~pyphi.system.System`.
+
+        By default, everything is computed.
+    scope : CESScope, optional
+        The mechanisms and purviews to evaluate, for networks that are too large for a
+        complete structure. By default, all of them. See :doc:`/howto/large-systems`.
     congruent : bool, optional
-        Only used with ``compute="distinctions"`` (default ``True``). When
-        ``True``, filters distinctions for congruence with the system's
-        specified state. Pass ``congruent=False`` to skip system-level
-        specified-state search and return the unfiltered
-        :class:`~pyphi.models.distinctions.UnresolvedDistinctions` — useful
-        past the exact system specified-state treewidth ceiling (for example,
-        15×15 to 20×20 2D grids with a ``scope``). Passing ``congruent=False``
-        with any other ``compute`` value raises ``ValueError``.
-    grains : optional
-        ``None`` or ``False`` analyzes the single candidate system. ``True``
-        runs the bounded intrinsic-unit search with default
-        :class:`~pyphi.macro.SearchBounds`; a
-        :class:`~pyphi.macro.SearchBounds` instance runs it with those
-        bounds. The search returns its
-        :class:`~pyphi.macro.ComplexesResult`.
-    parallel : bool or None, optional
-        ``None`` follows the configuration. ``True`` runs this call in
-        parallel: a single system at the system-partition, purview and
-        distinction levels, a grain search over its candidate systems.
-        ``False`` runs it sequentially. Finer control is through the
-        per-level options in ``config.infrastructure``; see
+        Only for ``compute="distinctions"``. By default, only the distinctions that
+        agree with the state specified by the system are returned. If ``False``, that
+        state is not computed, and all distinctions are returned, with their ties
+        unresolved.
+    grains : bool or SearchBounds, optional
+        Search for the grain of the units at which φₛ is highest, instead of analyzing
+        one system. ``True`` uses the default limits, and a
+        :class:`~pyphi.macro.SearchBounds` sets them. It cannot be combined with
+        ``subset``, ``compute`` or ``scope``. See :doc:`/howto/grain-search`.
+    parallel : bool, optional
+        Whether to use several processes. By default, the configuration decides. See
         :doc:`/howto/parallel`.
-    progress : bool or None, optional
-        Show progress bars; ``None`` follows
-        ``config.infrastructure.progress_bars``.
+    progress : bool, optional
+        Whether to show progress bars. By default, the configuration decides.
 
     Returns
     -------
     Analysis
-        The full analysis bundle; the raw result object when ``compute``
-        selects one; or the grain search's
-        :class:`~pyphi.macro.ComplexesResult` when ``grains`` is set.
+        The complete analysis. With ``compute``, only the requested part. With
+        ``grains``, a :class:`~pyphi.macro.ComplexesResult`.
 
     Raises
     ------
+    ~pyphi.exceptions.StateUnreachableError
+        If no previous state of the substrate can lead to ``state``.
     ValueError
-        If ``formalism`` is not a known version name; if ``compute`` is not
-        ``"sia"``, ``"ces"``, ``"distinctions"``, a callable, or ``None``; if
-        ``grains`` is not a bool, a :class:`~pyphi.macro.SearchBounds`, or
-        ``None``; if ``grains`` is combined with ``subset``, ``compute``, or
-        ``scope``; or if ``scope`` is combined with ``compute="sia"`` or a
-        callable ``compute``.
+        If an option is unknown, or if options that exclude each other are combined.
     TypeError
-        If ``scope`` is neither ``None`` nor a :class:`~pyphi.scope.CESScope`.
+        If ``scope`` is not a :class:`~pyphi.scope.CESScope`.
+
+    Notes
+    -----
+    The work grows faster than exponentially with the number of units. Use
+    :func:`pyphi.estimate_analysis` before analyzing more than a handful.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> analysis = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B"))
+    >>> round(analysis.phi, 4)  # φₛ, system integrated information
+    0.0405
+    >>> round(analysis.big_phi, 4)  # Φ, structure integrated information
+    1.5627
+    >>> len(analysis.distinctions), analysis.relations.num_relations()
+    (3, 7)
     """
     request = AnalysisRequest.resolve(
         compute, scope=scope, congruent=congruent, grains=grains, subset=subset
@@ -588,10 +665,24 @@ def analyze(
 
 @dataclass(frozen=True, eq=False, repr=False)
 class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """Time-ordered states and the cached result for each reachable distinct state.
+    """The analyses of a sequence of states, from :func:`pyphi.analyze_trajectory`.
 
-    ``states`` and the keys of ``unique_results`` are positional state indices.
-    ``skipped`` lists distinct unreachable states in order of first visit.
+    Each distinct state is analyzed once. Use ``len()``, an index or a loop to get the
+    result for each time step, or :attr:`df` for a table.
+
+    Attributes
+    ----------
+    states : tuple[tuple[int, ...], ...]
+        The state at each time step, as indices.
+    unique_results : Mapping[tuple[int, ...], Any]
+        The result for each distinct state.
+    skipped : tuple[tuple[int, ...], ...]
+        The states that were left out because no previous state leads to them, in the
+        order in which they first occur.
+    config : ConfigSnapshot or None
+        The settings that were used.
+    provenance : Provenance or None
+        A record of how the results were computed.
     """
 
     states: tuple[tuple[int, ...], ...]
@@ -621,12 +712,12 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
 
     @property
     def df(self) -> pd.DataFrame:
-        """One row per time step, including skipped visits."""
+        """The results as a table with one row per time step, skipped ones included."""
         return self._frame
 
     @property
     def results(self) -> tuple[Any, ...]:
-        """Cached results in visit order, with None for skipped time steps."""
+        """The result at each time step, or None where the state was skipped."""
         return tuple(self.unique_results.get(state) for state in self.states)
 
     def __len__(self) -> int:
@@ -660,22 +751,32 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
         return self._frame.copy()
 
     def summary(self) -> pd.DataFrame:
-        """Descriptive statistics of numeric results, weighting each visit equally."""
+        """Return the mean, standard deviation and quantiles of each numeric column.
+
+        Every time step has the same weight, so a state counts as often as it occurs.
+
+        Returns
+        -------
+        pandas.DataFrame
+            The table that :meth:`pandas.DataFrame.describe` gives.
+        """
         values = self._frame.drop(columns=["time"]).select_dtypes(include="number")
         return values.describe() if len(values.columns) else values
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this trajectory analysis with :func:`pyphi.visualize.plot_trajectory`.
+        """Plot the results over time as an interactive figure.
+
+        This needs the ``visualize`` extra.
 
         Parameters
         ----------
         **kwargs : Any
-            Passed to :func:`pyphi.visualize.plot_trajectory`.
+            Options for :func:`pyphi.visualize.plot_trajectory`.
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_trajectory`.
+        plotly.graph_objects.Figure
+            The figure.
         """
         from pyphi.visualize import plot_trajectory
 
@@ -695,41 +796,54 @@ def analyze_trajectory(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> TrajectoryAnalysis:
-    """Analyze each distinct state once and restore trajectory order.
+    """Analyze a system at every step of a sequence of states.
+
+    Each distinct state is analyzed only once, however often it occurs.
 
     Parameters
     ----------
     substrate : Substrate
-        The substrate shared by every time step.
-    states : iterable of sequences
-        One full state per time step, using the same state labels as System.
-        States from ``substrate.simulate(...)`` can be passed directly.
-        For plain positional tuples on integer-labelled substrates, pass
-        ``(substrate.state_from_indices(s) for s in path)``.
-    subset : sequence, optional
-        Unit indices or names of the candidate system. Defaults to all units.
-    formalism : optional
-        Selects the IIT preset as in :func:`analyze`.
-    compute : str, callable or None, optional
-        The sweep computation. A callable is evaluated once per distinct state,
-        so each visit to that state shares the same result.
-    scope : CESScope or None, optional
-        Restrict which mechanisms and purviews are evaluated for ``compute``
-        in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
+        The network that the units belong to.
+    states : Iterable of Sequence
+        The state of every unit of the substrate at each time step, for example from
+        ``substrate.simulate(...)``.
+    subset : Sequence of int or str, optional
+        The units of the system, as indices or labels. By default, all of them.
+    formalism : str, optional
+        An earlier version of IIT to use, as in :func:`analyze`.
+    compute : {"sia", "ces", "distinctions"}, callable or None, optional
+        What to compute for each state, as in :func:`analyze`. By default, only φₛ and
+        what determines it (``"sia"``). ``None`` computes everything.
+    scope : CESScope, optional
+        The mechanisms and purviews to evaluate, as in :func:`analyze`.
     congruent : bool, optional
-        Only used with ``compute="distinctions"`` (default ``True``); pass
-        ``False`` to skip system-level congruence filtering, as in
-        :func:`analyze`.
+        Only for ``compute="distinctions"``, as in :func:`analyze`.
     on_unreachable : {"raise", "skip"}, optional
-        Raise on an unreachable state (the explicit-state sweep convention),
-        or keep its time steps with ``reachable=False`` and missing quantities.
-    parallel, progress : bool or None, optional
-        Run distinct states in parallel or display progress, as in a sweep.
+        What to do with a state that no previous state leads to. ``"skip"`` keeps its
+        row in the table, with ``reachable`` set to ``False`` and no values.
+    parallel : bool, optional
+        Whether to analyze the states in several processes.
+    progress : bool, optional
+        Whether to show a progress bar.
 
     Returns
     -------
     TrajectoryAnalysis
-        Cached analyses and a per-step table with a zero-based time column.
+        The results, and a table with one row per time step.
+
+    Raises
+    ------
+    ~pyphi.exceptions.StateUnreachableError
+        If a state is unreachable and ``on_unreachable`` is ``"raise"``.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> states = [(0, 1, 1), (0, 0, 0), (0, 1, 1)]
+    >>> trajectory = pyphi.analyze_trajectory(substrate, states)
+    >>> [round(result.phi, 4) for result in trajectory]
+    [0.1339, 0.0674, 0.1339]
     """
     import numpy as np
     import pandas as pd

@@ -1,4 +1,4 @@
-"""The triggered TPM: the system's fixed-lag response to each stimulus."""
+"""How a system responds to each stimulus, as probabilities of its states."""
 
 from __future__ import annotations
 
@@ -33,22 +33,27 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, eq=False, repr=False)
 class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
-    """Pr(Sₜ = s | ∂S_{t−τ} = x), one distribution over system states per
-    stimulus.
+    """The probability of each response of a system to each stimulus.
+
+    This is Pr(Sₜ = s | ∂S_{t−τ} = x), where x is the state of the sensory
+    interface at the stimulus and s the state of the system τ updates later. It
+    gives the two probabilities that a triggering coefficient compares
+    (Mayner, Juel & Tononi 2024, Section 2.3.1): :meth:`conditional_probability` p
+    and :meth:`marginal_probability` q. Obtain it from
+    :meth:`.PerceptualSystem.triggered_tpm`.
 
     Attributes
     ----------
     array : numpy.ndarray
-        A read-only multidimensional array with one axis per unit, as long as
-        the unit has states, ordered ``(sensory axes..., system axes...)``;
-        ``array[x + s]`` is Pr(S = s | ∂S = x). Marginalizing a unit subset
-        is a uniform axis sum.
-    sensory_indices : tuple of int
-        Substrate indices of the sensory-interface units, in axis order.
-    system_indices : tuple of int
-        Substrate indices of the system units, in axis order.
+        The probabilities. ``array[x + s]`` is the probability of system state
+        ``s`` given stimulus ``x``, both tuples with one state per unit. There is
+        one axis for each sensory unit, followed by one for each system unit.
+    sensory_indices : tuple[int, ...]
+        The units of the sensory interface, in the order of their axes.
+    system_indices : tuple[int, ...]
+        The units of the system, in the order of their axes.
     unit_labels : UnitLabels
-        Labels for the substrate units, for the labeled ``to_pandas`` view.
+        The labels of the substrate's units.
     """
 
     array: np.ndarray
@@ -92,7 +97,7 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
 
     @property
     def sensory_alphabet_sizes(self) -> tuple[int, ...]:
-        """The number of states of each sensory-interface unit."""
+        """The number of states of each unit of the sensory interface."""
         return tuple(self.array.shape[: len(self.sensory_indices)])
 
     @property
@@ -110,30 +115,39 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
 
     @property
     def stimuli(self) -> tuple[tuple[int, ...], ...]:
-        """Every stimulus (state of the sensory interface), in little-endian
-        order (first unit varying fastest)."""
+        """Every state of the sensory interface, in little-endian order."""
         return tuple(utils.all_states(self.sensory_alphabet_sizes))
 
     def row(self, stimulus: tuple[int, ...]) -> np.ndarray:
-        """The system-state distribution for one stimulus."""
+        """The probability of each system state in response to one stimulus.
+
+        Parameters
+        ----------
+        stimulus : tuple[int, ...]
+            The state of each unit of the sensory interface.
+
+        Returns
+        -------
+        numpy.ndarray
+            The distribution over system states, with one axis per system unit.
+        """
         indices = validate.state_indices(stimulus)
         validate.unit_states(indices, self.sensory_alphabet_sizes)
         return self.array[indices]
 
     def argmax_states(self, stimulus: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
-        """Every most-probable system state for a stimulus.
+        """The most probable responses to a stimulus, including all that are tied.
 
-        A state is among the most probable when its probability equals the
-        largest one up to ``config.numerics.precision``. States that are
-        equally probable in exact arithmetic (two exchangeable units, for
-        example) can differ in the last bit when computed, so an exact
-        comparison would pick between them by rounding error.
+        Parameters
+        ----------
+        stimulus : tuple[int, ...]
+            The state of each unit of the sensory interface.
 
         Returns
         -------
-        tuple of tuple of int
-            The tied states in little-endian order (first unit varying
-            fastest); a single state when the maximum is unique.
+        tuple[tuple[int, ...], ...]
+            The system states whose probability equals the largest one up to
+            ``config.numerics.precision``, in little-endian order.
         """
         row = self.row(stimulus)
         flat = row.ravel(order="F")
@@ -142,11 +156,18 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         return tuple(tuple(int(v) for v in state) for state in zip(*states, strict=True))
 
     def argmax_state(self, stimulus: tuple[int, ...]) -> tuple[int, ...]:
-        """The most-probable system state for a stimulus (the triggered state).
+        """The most probable response to a stimulus.
 
-        Ties, decided up to ``config.numerics.precision``, resolve to the
-        first tied state in little-endian state order; :meth:`argmax_states`
-        returns all of them.
+        Parameters
+        ----------
+        stimulus : tuple[int, ...]
+            The state of each unit of the sensory interface.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The state of each system unit. If several states tie, this is the first
+            in little-endian order; :meth:`argmax_states` lists all of them.
         """
         return self.argmax_states(stimulus)[0]
 
@@ -188,11 +209,42 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
     def conditional_probability(
         self, mechanism: Any, state: Any, stimulus: Any
     ) -> float:
-        """Pr(mechanism = state | ∂S = stimulus)."""
+        """p, the probability of a mechanism's state given a stimulus.
+
+        Parameters
+        ----------
+        mechanism : tuple of int or str
+            The mechanism's units, as indices or labels.
+        state : tuple[int, ...]
+            The state of each unit in ``mechanism``, in the same order.
+        stimulus : tuple[int, ...]
+            The state of each unit of the sensory interface.
+
+        Returns
+        -------
+        float
+            Pr(Mₜ = m | ∂S_{t−τ} = x).
+        """
         return self._marginalize_system(self.row(stimulus), mechanism, state)
 
     def marginal_probability(self, mechanism: Any, state: Any) -> float:
-        """Pr(mechanism = state), the uniform-prior marginal over stimuli."""
+        """q, the probability of a mechanism's state averaged over all stimuli.
+
+        Every stimulus has equal weight, whatever its probability in the environment
+        (Mayner, Juel & Tononi 2024, Section 2.3.1).
+
+        Parameters
+        ----------
+        mechanism : tuple of int or str
+            The mechanism's units, as indices or labels.
+        state : tuple[int, ...]
+            The state of each unit in ``mechanism``, in the same order.
+
+        Returns
+        -------
+        float
+            Pr(Mₜ = m).
+        """
         canon_mech, canon_state = self._canonical_mechanism_state(mechanism, state)
         reduced = self._marginal_cache.get(canon_mech)
         if reduced is None:
@@ -482,56 +534,51 @@ def _response_rows(
 def build_triggered_tpm(
     substrate, *, sensory_indices, system_indices, tau, tau_clamp
 ) -> TriggeredTPM:
-    """Construct the triggered TPM by clamp-then-noise evolution.
+    """The probability of each response of a system to each stimulus.
 
-    Clamp the sensory interface to the stimulus for ``tau_clamp`` steps, then
-    marginalize it for the remaining ``tau - tau_clamp`` steps; compose and
-    average over the initial system state with equal weights. Units may have
-    any number of states.
+    :meth:`.PerceptualSystem.triggered_tpm` is the same calculation for a system
+    that is already set up. The system starts in every state with equal
+    probability. The sensory interface is held at the stimulus for ``tau_clamp``
+    updates and replaced by noise for the rest of the ``tau`` updates.
 
     Parameters
     ----------
     substrate : Substrate
-        The full substrate.
-    sensory_indices : tuple of int
-        The sensory interface ∂S, strictly increasing. It must contain every
-        environment unit with a connection into the system.
-    system_indices : tuple of int
-        The system units, strictly increasing.
+        The substrate, which contains the system and its environment.
+    sensory_indices : tuple of int or str
+        The units of the sensory interface, as indices or labels, in substrate
+        order. They must include every unit outside the system that has a
+        connection into it.
+    system_indices : tuple of int or str
+        The units of the system, as indices or labels, in substrate order.
     tau : int
-        The lag at which the response is evaluated.
+        The delay between the stimulus and the response, in updates. At least 1.
     tau_clamp : int
-        The number of initial steps during which the interface is clamped.
+        For how many updates the stimulus is held, from 0 to ``tau``.
 
     Returns
     -------
     TriggeredTPM
-        One distribution over system states per stimulus.
+        One distribution over system states for each stimulus.
 
     Raises
     ------
     ValueError
-        If the index tuples are not strictly increasing, or an environment
-        unit outside ``sensory_indices`` has a connection into the system.
+        If ``tau`` or ``tau_clamp`` is out of range, if the units are out of
+        order or overlap, or if a unit outside ``sensory_indices`` and the system
+        has a connection into the system.
 
     Notes
     -----
-    With ``tau_clamp == tau`` the construction is that of the matching
-    paper: condition on ∂S = x for τ steps and marginalize the initial
-    system state. The paper defines only this case.
+    The paper defines only the case in which ``tau_clamp`` equals ``tau``.
 
-    With ``tau_clamp < tau`` the remaining steps *marginalize* the interface
-    in the sense of causal marginalization: each system unit's next-state
-    distribution is averaged over the interface states separately, and the
-    joint transition is the product of those per-unit distributions. Each
-    system unit therefore receives its own independent noise in place of its
-    sensory input. This differs from letting the sensory units themselves
-    run as uniform noise, under which two system units that read the same
-    sensory unit would receive the same noise and their next states would be
+    When ``tau_clamp`` is smaller, the interface is causally marginalized during
+    the remaining updates: the next-state distribution of each system unit is
+    averaged over the states of the interface separately, and the distributions
+    are then multiplied. Two system units that read the same sensory unit
+    therefore receive independent noise from it. If the sensory unit itself were
+    random they would receive the same noise, and their states would be
     correlated.
-
-    The one-step transitions are read from the substrate's per-unit factors
-    without constructing the joint TPM of the full substrate.
     """
     tau = as_integer("tau", tau, minimum=1)
     tau_clamp = as_integer("tau_clamp", tau_clamp, minimum=0)

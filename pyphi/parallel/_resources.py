@@ -1,5 +1,5 @@
 # pyright: strict
-"""CPU limits and environment settings shared by parallel workers."""
+"""How many cores the process may use, and environment variables for its workers."""
 
 import os
 from pathlib import Path
@@ -31,7 +31,7 @@ def _positive_int(raw: str | None) -> int | None:
 
 
 def _condor_cpus() -> int | None:
-    """Read the CPU allocation of the execute slot from its machine ClassAd."""
+    """Return the number of cores in the machine ad of an HTCondor job, or ``None``."""
     path = os.environ.get("_CONDOR_MACHINE_AD")
     if path:
         try:
@@ -45,7 +45,7 @@ def _condor_cpus() -> int | None:
 
 
 def _read_cgroup_cpu_limit(root: Path, membership: Path) -> int | None:
-    """Read the tightest cgroup CPU quota under ``root`` for ``membership``."""
+    """Return the lowest CPU quota in the control group files, or ``None``."""
     v2, v1 = cgroup_hierarchy_dirs(
         "cpu",
         v1_mounts=_V1_CPU_MOUNTS,
@@ -77,7 +77,10 @@ def _cgroup_cpu_limit(
     root: Path = _DEFAULT_CGROUP_ROOT,
     membership: Path = _DEFAULT_SELF_CGROUP,
 ) -> int | None:
-    """Return the tightest CPU quota at the process's group or an ancestor."""
+    """Return the CPU quota of the process's control group or of one above it.
+
+    The quota is rounded up to whole cores. It is ``None`` if there is no quota.
+    """
     if root == _DEFAULT_CGROUP_ROOT and membership == _DEFAULT_SELF_CGROUP:
         pid = os.getpid()
         if pid in _default_cgroup_cpu_cache:
@@ -90,7 +93,12 @@ def _cgroup_cpu_limit(
 
 
 def cpu_budget() -> int:
-    """Return the available logical CPU budget for the current process."""
+    """Return how many cores the process may use.
+
+    This is the smallest of the number of cores of the computer, the CPU
+    affinity, the allocation of a Slurm or HTCondor job, and the CPU quota of a
+    container.
+    """
     limits = [os.cpu_count() or 1]
     if hasattr(os, "sched_getaffinity"):
         try:

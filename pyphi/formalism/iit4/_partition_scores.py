@@ -1,14 +1,25 @@
-"""Refine ambiguous IIT 4.0 partition comparisons at the likelihoods.
+"""Exact comparison of partitions whose φ values are too close for floating point.
 
-The inputs are the system's directional conditional tables, including any
-background conditioning or causal marginalization. Their stored cells are
-exact dyadic numbers. A uniform mean, a product and the ratio of two such
-products are all rational. In particular the sign of the log ratio requires
-no logarithm. Rounding a mean or a product before comparing it can lose
-even that sign.
+The partition searches compare floating-point values of φ. When two values
+nearly agree, or one is near zero, rounding could decide which partition wins,
+whether there is a tie, or whether φ is zero. This module recomputes such
+values from the stored transition probabilities as rational numbers.
 
-Only candidates near a decision boundary need this arithmetic. Keep the
-means on the system's factor tables so tied states can share them.
+A stored probability is an exact fraction whose denominator is a power of two
+(a *dyadic* number). A uniform mean of such numbers, a product of means, and
+the ratio of an intact to a partitioned probability are therefore rational too.
+The sign of the logarithm of that ratio needs no logarithm. Two values of φ with the same
+normalization and selectivity are compared through their ratios, and many
+others through integer powers of the ratios. In the remaining cases the
+logarithms are bounded at increasing precision until the values separate or
+are proved equal; an :exc:`ArithmeticError` is raised if neither happens.
+
+With causal marginalization, the average over the background (Albantakis et
+al. 2023, Eq. 4) is also recomputed exactly, unless its sums would be too
+large. The stored average is then used.
+
+Only partitions near a decision boundary need this arithmetic. The means are
+kept with the system's factor tables, so tied states can share them.
 """
 
 from __future__ import annotations
@@ -78,11 +89,21 @@ def _log_bounds(value: Fraction, digits: int) -> tuple[Fraction, Fraction]:
 
 @dataclass(frozen=True, slots=True)
 class Loss:
-    """A signed score s log(p/q) / log(base), with exact inputs.
+    """The signed φ of a partition, normalized or not, held as exact numbers.
 
-    The base is 2 for raw φ and the product of the severed source
-    cardinalities for normalized φ. For a fixed mechanism and direction
-    the positive selectivity cancels from all comparisons.
+    Its value is ``selectivity · log(ratio) / log(base)``.
+
+    Attributes
+    ----------
+    ratio : fractions.Fraction
+        The intact probability divided by the partitioned probability.
+    selectivity : fractions.Fraction
+        The factor that multiplies the logarithm. It cancels from a comparison
+        when it is the same for both partitions, as for one mechanism and
+        direction.
+    base : int
+        2 for φ itself. For normalized φ, the product over severed connections of
+        the number of states of the unit at the earlier end.
     """
 
     ratio: Fraction
@@ -90,7 +111,7 @@ class Loss:
     base: int = 2
 
     def raw_value(self) -> float:
-        """Evaluate signed φ before normalizing by the partition capacity."""
+        """Return signed φ without the normalization, as a float."""
         raw = Loss(self.ratio, self.selectivity)
         value = raw.value()
         if abs(value) < float_info.min and self.ratio != 1 and self.selectivity:
@@ -99,7 +120,7 @@ class Loss:
         return value
 
     def value(self) -> float:
-        """Evaluate a raw loss without first rounding the probability ratio.
+        """Return the signed value as a float, without first rounding the ratio.
 
         Notes
         -----
@@ -124,7 +145,11 @@ class Loss:
         return float(self.selectivity) * log_ratio / math.log2(self.base)
 
     def key(self, name: str) -> Loss:
-        """Return the signed, clamped or negated comparison key for this rule."""
+        """Return the value that the tie-resolution criterion ``name`` compares.
+
+        A negative value counts as zero, except under ``"SIGNED_NORMALIZED_PHI"``. The
+        criteria that begin with ``NEGATIVE`` change the sign.
+        """
         p, q = self.ratio.numerator, self.ratio.denominator
         if not self.selectivity or p == q or (p < q and name != "SIGNED_NORMALIZED_PHI"):
             return ZERO
@@ -135,7 +160,7 @@ class Loss:
         return Loss(ratio, self.selectivity, base)
 
     def bounds(self, digits: int) -> tuple[Fraction, Fraction]:
-        """Enclose the signed score, accounting for both logarithms."""
+        """Return lower and upper bounds, from logarithms of ``digits`` digits."""
         if self.ratio == 1:
             return Fraction(0), Fraction(0)
         a, b = _log_bounds(self.ratio, digits)
@@ -145,7 +170,15 @@ class Loss:
         )
 
     def compare(self, other: Loss) -> int:
-        """Compare scores, proving common ties by rational identities."""
+        """Return −1, 0 or 1 as this value is below, equal to or above ``other``.
+
+        Zero is returned only for values proved equal.
+
+        Raises
+        ------
+        ArithmeticError
+            If the values can be neither separated nor proved equal.
+        """
         if self is other:
             return 0
         a, b = self.ratio.numerator, self.ratio.denominator
@@ -208,7 +241,7 @@ class Loss:
         return self._compare_bounds(other)
 
     def _compare_bounds(self, other: Loss) -> int:
-        """Separate general weighted logarithms with increasing precision."""
+        """Compare two values by bounds on their logarithms, at increasing precision."""
         for digits in _DIGITS:
             low, high = self.bounds(digits)
             other_low, other_high = other.bounds(digits)
@@ -221,7 +254,15 @@ class Loss:
         raise ArithmeticError("Could not separate two IIT 4.0 partition scores")
 
     def difference(self, other: Loss) -> float:
-        """Compute a gap even when both scores round to the same float."""
+        """Return this value minus ``other``, even when both round to the same float.
+
+        Raises
+        ------
+        ArithmeticError
+            If the difference cannot be determined to the precision of a float.
+        FloatingPointError
+            If a nonzero difference rounds to zero.
+        """
         if self.compare(other) == 0:
             return 0.0
         for digits in _DIGITS:
@@ -237,7 +278,10 @@ class Loss:
         raise ArithmeticError("Could not resolve an IIT 4.0 partition margin")
 
     def _same_powers(self, other: Loss) -> bool:
-        """Recognize proportional powers, including mixed alphabet capacities."""
+        """Whether two values are proved equal by integer powers of their ratios.
+
+        ``False`` means only that no such proof was found.
+        """
         # The two likelihood ratios may be rational powers of their
         # respective capacities. Guess one exponent, then prove both
         # identities using only integers. The multipliers can differ.
@@ -279,10 +323,18 @@ ZERO = Loss(Fraction(1), Fraction(1))
 def background_counts(
     system: Any, unit: int, inputs: tuple[int, ...]
 ) -> tuple[NDArray[np.object_], int] | None:
-    """Reconstruct a causally marginalized factor before rounding Eq. 4.
+    """Recompute a unit's cause probabilities, averaged over the background, exactly.
 
-    Observations in disconnected components cancel. The contraction keeps
-    only the receiver's exterior inputs, even on a large sparse substrate.
+    Units that are not connected to the background inputs of ``unit`` cancel, so
+    the sums stay small on a large sparse substrate.
+
+    Returns
+    -------
+    tuple or None
+        The probability of the unit's current state given each state of
+        ``inputs`` (Albantakis et al. 2023, Eq. 4), as integers, and their common
+        denominator. ``None`` if the unit has no inputs from a causally
+        marginalized background, or if the sums would be too large.
     """
     from pyphi.core import repertoire_algebra as ra
 
@@ -329,7 +381,12 @@ def background_counts(
 
 
 class DirectionLaw:
-    """Exact per-target likelihoods for one specified cause or effect."""
+    """The exact probabilities of each target for one specified cause or effect state.
+
+    The *targets* are the units at the later end of the connections: the purview
+    for effects, the mechanism for causes. The *sources* are the units at the
+    earlier end.
+    """
 
     def __init__(
         self,
@@ -438,7 +495,10 @@ class DirectionLaw:
         return num, shift
 
     def mean(self, unit: int, kept: tuple[int, ...]) -> Fraction:
-        """Average each omitted input independently, before any rounding."""
+        """Return a target's exact probability when only the inputs ``kept`` are fixed.
+
+        Its other inputs are averaged uniformly.
+        """
         raw, inputs = self.laws[unit]
         index = tuple(self.fixed[i] if i in kept else _AVERAGE for i in inputs)
         key = unit, None if self.cause else self.specified[unit], index
@@ -471,14 +531,19 @@ class DirectionLaw:
 
     @cached_property
     def intact(self) -> Fraction:
-        """Forward probability with all source connections intact."""
+        """The forward probability with every connection intact."""
         return math.prod(
             (self.mean(i, self.sources) for i in self.targets), start=Fraction(1)
         )
 
     @cached_property
     def selectivity(self) -> Fraction:
-        """Common mechanism multiplier, or exact system selectivity."""
+        """The factor that multiplies the logarithm in φ.
+
+        It is given for a mechanism. For a system it is computed exactly: the intact
+        probability for effects, and the posterior probability of the specified cause
+        state for causes.
+        """
         if self.given is not None:
             return Fraction(float(self.given))
         if not self.cause:
@@ -519,7 +584,7 @@ class DirectionLaw:
         return self.intact * scale / total
 
     def _binary_count_rows(self) -> list[list[int]]:
-        """Return integer likelihood rows indexed by retained mask."""
+        """Return :attr:`binary_counts` as one list of integers per target."""
         n_src = len(self.sources)
         src_pos = {u: idx for idx, u in enumerate(self.sources)}
         n_masks = 1 << n_src
@@ -568,11 +633,12 @@ class DirectionLaw:
 
     @cached_property
     def binary_counts(self) -> NDArray[np.object_]:
-        """Integer likelihoods by retained mask, with one divisor per target.
+        """Each target's probability for every set of retained sources, as integers.
 
-        Each uniform binary mean doubles a common denominator, including
-        the cells where the source was retained. Sum unconstrained inputs
-        first. Their common divisor cancels in every likelihood ratio.
+        All inputs must be binary. Entry ``[t, mask]`` is the probability of target
+        t's state when it keeps the sources in ``mask`` and the others are averaged,
+        times a divisor common to the row. The divisor cancels from every ratio of
+        intact to partitioned probability.
         """
         return np.asarray(self._binary_count_rows(), dtype=object)
 
@@ -581,7 +647,7 @@ class DirectionLaw:
         kept_per_target: list[tuple[int, ...]],
         base: int,
     ) -> Loss | None:
-        """Evaluate a partition loss in canonical dyadic arithmetic, or ``None``."""
+        """Return the exact φ from dyadic means, or ``None`` if a mean is not dyadic."""
         intact = self._intact_dyadic
         if intact is None:
             return None
@@ -611,10 +677,10 @@ class DirectionLaw:
         return Loss(ratio, self.selectivity, max(2, base))
 
     def _score(self, inputs: Iterable[tuple[int, ...]]) -> Loss:
-        """Evaluate the same cut law for retained masks and removed edges.
+        """Return the exact φ when each target keeps only the given sources.
 
-        Every severed source contributes its alphabet size to the capacity.
-        A target with no severed inputs has the same intact and cut means.
+        Every severed source multiplies the base by its number of states. φ is zero
+        when no severed source is an input of its target.
         """
         if self.given == 0:
             return ZERO
@@ -650,7 +716,7 @@ class DirectionLaw:
         return Loss(Fraction(p, q), self.selectivity, max(2, base))
 
     def retained(self, masks: NDArray[np.integer]) -> Loss:
-        """Score a mechanism cut directly from the retained source masks."""
+        """Return the exact φ when each target keeps the sources in its mask."""
         return self._score(
             tuple(s for bit, s in enumerate(self.sources) if mask & (1 << bit))
             for mask in masks.tolist()
@@ -659,7 +725,11 @@ class DirectionLaw:
     def loss(
         self, removed: frozenset[tuple[int, int]], *, reverse: bool = False
     ) -> Loss:
-        """Compute a signed loss from the actual connections removed."""
+        """Return the exact φ when the connections ``removed`` are severed.
+
+        The connections are ``(source, target)`` pairs, or ``(target, source)`` pairs
+        with ``reverse``.
+        """
         return self._score(
             tuple(
                 source
@@ -673,10 +743,10 @@ class DirectionLaw:
 def _binary_ratios(
     counts: list[list[int]], retained: NDArray[np.integer]
 ) -> tuple[list[Fraction | None], NDArray[np.intp]]:
-    """Compute each ratio once per multiset of exact target likelihoods.
+    """Compute each ratio of intact to partitioned probability once per product.
 
-    The intact and cut products have the same denominator. A missing
-    ratio represents zero loss, including an impossible intact event.
+    Both products have the same denominator. ``None`` stands for a φ of zero,
+    including when the intact probability is zero.
     """
     n_targets = len(counts)
     ids: dict[int, int] = {}
@@ -706,7 +776,22 @@ def _binary_ratios(
 
 
 class Replay:
-    """Recompute a fixed-state partition from its unaveraged unit tables."""
+    """Recomputes the φ of any partition exactly, for given specified states.
+
+    Calling it with a partition returns a :class:`Loss`.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The system.
+    states : dict[Direction, tuple[int, ...]]
+        The specified state in each direction that is evaluated.
+    pair : tuple, optional
+        The mechanism and purview. The whole system when omitted.
+    selectivity : float, optional
+        The factor that multiplies the logarithm in φ. Computed exactly when
+        omitted, which is correct only for a system.
+    """
 
     def __init__(
         self,
@@ -723,7 +808,7 @@ class Replay:
 
     @cached_property
     def laws(self) -> tuple[DirectionLaw, ...]:
-        """Build likelihood caches only when a comparison needs refinement."""
+        """The exact probabilities in each direction, built on first use."""
         m, z = self.pair or (self.system.unit_indices, self.system.unit_indices)
         return tuple(
             DirectionLaw(self.system, d, m, z, state, self.selectivity)
@@ -734,7 +819,10 @@ class Replay:
         return self.edges(partition.removed_edges())
 
     def edges(self, removed: frozenset[tuple[int, int]]) -> Loss:
-        """Take the lesser signed loss across requested directions."""
+        """Return the exact φ when the connections ``removed`` are severed.
+
+        The smaller value, if both directions are evaluated.
+        """
         best = None
         for law in self.laws:
             loss = law.loss(removed, reverse=self.pair is not None and law.cause)
@@ -749,12 +837,10 @@ class Replay:
     def binary_losses(
         self, severed: NDArray[np.integer]
     ) -> tuple[list[Loss], NDArray[np.intp]]:
-        """Share the comparison across equal integer products and cut weights.
+        """Compute the exact φ of many partitions of a system of binary units.
 
-        For a crowded binary system each direction has a single common
-        denominator. Deduplicate rows by the commutative multiset of target
-        counts before computing big-integer products or rational reductions,
-        preserving the original row order.
+        Rows with the same product and the same number of severed connections share one
+        result. Returns the distinct results and, for each row, the index of its own.
         """
         n_targets = severed.shape[1]
         retained = ((1 << n_targets) - 1) ^ severed
@@ -792,7 +878,11 @@ class Replay:
         return losses, inverse
 
     def gap(self, winner: Any, rival: Any, name: str, a: float, b: float) -> float:
-        """Refine a close difference after both candidate signs are known."""
+        """Return ``b − a``, computed exactly when the two values are close.
+
+        ``a`` and ``b`` are the values of ``winner`` and ``rival`` under the
+        tie-resolution criterion ``name``.
+        """
         if (a == b == 0.0) or abs(b - a) > GUARD * max(1, abs(a)):
             return b - a
         return (
@@ -800,7 +890,11 @@ class Replay:
         )
 
     def margin(self, winner: Any, others: Iterable[Any]) -> float | None:
-        """Measure the distance to the nearest normalized loss, including ties."""
+        """Return the distance from the winner's normalized φ to the nearest other.
+
+        Zero if another analysis ties with the winner, and ``None`` if there is no
+        other.
+        """
         from . import _kernels
 
         return _kernels.partition_margin(
@@ -820,7 +914,11 @@ class Replay:
 
 @dataclass(slots=True)
 class GroupedReplay:
-    """Exact losses indexed by a sorted subset of system partition rows."""
+    """The exact φ of some rows, where rows with equal products share one result.
+
+    Calling it with a row returns its :class:`Loss`. A row that is not among
+    ``rows`` is passed to ``fallback``.
+    """
 
     rows: NDArray[np.intp]
     losses: list[Loss]
@@ -834,7 +932,10 @@ class GroupedReplay:
         return self.fallback(row)
 
     def peer(self, row: int) -> int | None:
-        """Find another cut with the same exact products and cut weight."""
+        """Return another row with the same product and as many severed connections.
+
+        ``None`` if there is no such row.
+        """
         i = int(self.rows.searchsorted(row))
         if i == len(self.rows) or self.rows[i] != row:
             return None
@@ -847,7 +948,7 @@ class GroupedReplay:
 def _groups(
     rows: NDArray[np.intp], replay: Callable[[int], Loss]
 ) -> tuple[list[Loss], NDArray[np.intp]]:
-    """Group repeated score objects without hashing their large fractions."""
+    """Group rows that share a result, without comparing the large fractions."""
     if isinstance(replay, GroupedReplay):
         if np.array_equal(rows, replay.rows):
             return replay.losses, replay.inverse
@@ -879,7 +980,11 @@ def refine_minimum(
     *,
     guard: float = GUARD,
 ) -> NDArray[np.intp]:
-    """Compare close rows by their underlying losses, preserving sweep order."""
+    """Return the rows that attain the minimum, comparing close values exactly.
+
+    ``keys`` holds each row's value under the tie-resolution criterion ``name``.
+    The rows keep their order.
+    """
     least = float(keys.min())
     window = max(guard, GUARD) * max(1.0, abs(least))
     possible = np.flatnonzero(keys <= least + window)
@@ -911,7 +1016,11 @@ def runner_row(
     replay: Callable[[int], Loss],
     lex_key: Callable[[int], bytes],
 ) -> int | None:
-    """Find the smallest strictly higher score, then break ties lexically."""
+    """Return the row with the least value strictly above the winner's, or ``None``.
+
+    Values close to each other are compared exactly. Rows that tie are ordered by
+    ``lex_key``.
+    """
     value = float(values[winner])
     guard = GUARD * max(1, abs(value))
     eligible = values > value + guard
@@ -929,7 +1038,23 @@ def runner_row(
 
 
 def runner_up(winner: Any, candidates: list[Any], strategy: Any, replay: Replay) -> Any:
-    """Return the strict runner-up of a scalar or sharded system sweep."""
+    """Return the partition with the next larger value than the winner, or ``None``.
+
+    Used when the partitions of a system were evaluated one at a time or in
+    separate shards.
+
+    Parameters
+    ----------
+    winner : SystemIrreducibilityAnalysis
+        The selected analysis.
+    candidates : list
+        The analyses of the other partitions, or records that hold their
+        ``partition``, ``phi`` and ``normalized_phi``.
+    strategy : str or Sequence[str]
+        The tie-resolution rule, ``sia_tie_resolution``.
+    replay : Replay
+        Recomputes a partition's φ exactly.
+    """
     from pyphi.models.explanation import RunnerUp
     from pyphi.models.explanation import sia_runner_up_key
     from pyphi.models.explanation import sia_runner_up_strategy

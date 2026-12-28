@@ -1,5 +1,5 @@
 # pyright: strict
-"""Campaign directory validation and tool helpers for the MCP server."""
+"""The tools of the server that prepare, follow and collect campaigns."""
 
 from __future__ import annotations
 
@@ -22,16 +22,15 @@ from ._summaries import result_summary
 
 
 def campaign_directory(directory: str, existing: bool = False) -> str:
-    """Check a campaign tool's ``directory`` and return it with ``~`` expanded.
+    """Check a tool's ``directory`` argument and return it with ``~`` expanded.
 
     Raises
     ------
     ValueError
-        If the path is relative. The server's working directory is wherever
-        its client started it, so a relative path lands somewhere the caller
-        did not choose.
+        If the path is relative. The working directory of the server depends on the
+        client that started it, so the user would not know where the campaign is.
     FileNotFoundError
-        If ``existing`` is set and the directory holds no campaign.
+        If ``existing`` is true and there is no campaign in the directory.
     """
     path = Path(directory).expanduser()
     if not path.is_absolute():

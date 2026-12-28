@@ -1,10 +1,21 @@
 # formalism/iit4/__init__.py
-"""IIT 4.0 system-level analysis: SIA, distinctions, relations, Φ-structure.
+"""IIT 4.0 analysis of a system: specified states, φₛ and cause-effect structure.
 
-Implements the algorithms from Albantakis et al. (2023), plus the
-intrinsic-information requirement added by Mayner et al. (2026) and applied
-under the ``IIT_4_0_2026`` formalism. Concrete formalism classes wrapping
-these algorithms live in :mod:`pyphi.formalism.iit4.formalism`.
+Most users call :func:`pyphi.analyze`, or :meth:`~pyphi.system.System.sia` and
+:meth:`~pyphi.system.System.ces`, which select the measures of the active
+formalism and call the functions here:
+
+- :func:`system_intrinsic_specification` finds the cause and effect states that
+  a system specifies.
+- :func:`sia` finds the minimum partition of a system and its system integrated
+  information φₛ.
+- :func:`ces` computes the cause-effect structure: the system's distinctions and
+  the relations among them.
+
+The computation follows Albantakis et al. (2023). Under the ``IIT_4_0_2026``
+formalism it also applies the intrinsic-information requirement of Mayner et al.
+(2026). :mod:`pyphi.formalism.iit4.formalism` defines the two formalisms, and
+:mod:`pyphi.formalism.iit4.bounds` has upper bounds on each quantity.
 """
 
 from __future__ import annotations
@@ -114,7 +125,7 @@ its ``config`` and ``provenance`` unset, to be filled in by
 
 
 def _requires_factored_specification(n_units: int, n_states: int) -> bool:
-    """Whether dense repertoires exceed the rank or state-space limit."""
+    """Whether a system has too many units or states for dense repertoires."""
     return (
         n_units > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
         or n_states > repertoire._MAX_FORWARD_ARRAY_ENTRIES
@@ -125,7 +136,10 @@ _BOTH_DIRECTIONS = Direction.both()
 
 
 def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Direction, ...]:
-    """Keep one ordered selection across state specification and partition search."""
+    """Return ``directions`` as a tuple, both directions by default.
+
+    Raises ``ValueError`` if ``directions`` is empty or has duplicates.
+    """
     # The general search passes the same pair through every partition.
     if directions is None or directions is _BOTH_DIRECTIONS:
         return _BOTH_DIRECTIONS
@@ -148,26 +162,37 @@ def system_intrinsic_specification(
     ),
     directions: Iterable[Direction] | None = None,
 ) -> SystemStateSpecification:
-    """Return the cause/effect states specified by the system.
+    """Return the cause and effect states that a system specifies.
+
+    In each direction the specified state is the one with the greatest intrinsic
+    specification, given the current state of the system (Albantakis et al. 2023,
+    Eq. 12; Mayner et al. 2026, Eq. 12).
 
     Parameters
     ----------
     system : System
         The system in its current state.
     specification_measure : callable
-        The measure of intrinsic specification, passed explicitly by the
-        active formalism (not read from the configuration).
+        The measure of intrinsic specification, as returned by
+        :func:`~pyphi.measures.distribution.resolve_mechanism_measure`. It is not
+        read from the configuration.
     directions : Iterable[Direction], optional
         The directions to evaluate. Defaults to both.
 
     Returns
     -------
     SystemStateSpecification
-        The specified cause and effect states. When several states tie at
-        the maximal intrinsic specification, each direction's entry is one
-        of them and carries the whole tied family as ``ties``; :func:`sia`
-        evaluates every tied (cause, effect) pair and selects among them
-        (Albantakis et al. 2023, S1 Text).
+        The specified cause and effect states. When several states tie, the
+        entry for that direction is one of them, and its ``ties`` holds them
+        all. :func:`sia` evaluates every pair of tied states and selects among
+        them (Albantakis et al. 2023, S1 Text).
+
+    Raises
+    ------
+    ValueError
+        If ``directions`` is empty or has duplicates, or if the system has too
+        many states to compare one by one and is too densely connected for an
+        exact search by variable elimination.
     """
     directions = _resolve_directions(directions)
     alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
@@ -213,13 +238,27 @@ def diagnostic_system_state(
         | CompositeMeasure
     ),
 ) -> SystemStateSpecification:
-    """Return the congruence state used when a SIA has no ``system_state``.
+    """Return one specified state for a system whose analysis records none.
 
-    Tied specified states are chosen with
-    :func:`~pyphi.automorphism.canonical_state_pair`: the cause first, then
-    the effect given that cause. The choice does not depend on unit order
-    within the 5,040-relabeling cap, and when the fallback invariants still
-    distinguish the remaining candidates.
+    A system that is not strongly connected, for example, has a null analysis
+    without a specified state. Its distinctions are then tested for congruence
+    with this state.
+
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    specification_measure : callable
+        The measure of intrinsic specification.
+
+    Returns
+    -------
+    SystemStateSpecification
+        The cause and effect states of greatest intrinsic specification, with one
+        state in each direction. When states tie,
+        :func:`~pyphi.automorphism.canonical_state_pair` chooses the cause, then
+        the effect given that cause. The choice does not depend on the order of
+        the units, within the limits stated there.
     """
     resolution_state = system_intrinsic_specification(
         system, specification_measure=specification_measure
@@ -242,7 +281,7 @@ def _optional_eq(
     a: float | DistanceResult | None,
     b: float | DistanceResult | None,
 ) -> bool:
-    """Tolerance-equal comparison that handles ``None`` operands."""
+    """Whether two values are equal within the tolerance, or both ``None``."""
     if a is None or b is None:
         return a is b
     return numerics.eq(a, b)
@@ -254,10 +293,8 @@ def _optional_float(x: Any) -> float | None:
 
 
 def _intrinsic_differentiation_eq(a: dict | None, b: dict | None) -> bool:
-    """Tolerance-aware equality for ``intrinsic_differentiation`` dicts.
-
-    Returns True when both are ``None``, or when both have the same
-    direction keys and each per-direction value is tolerance-equal.
+    """Whether two ``intrinsic_differentiation`` mappings are equal within the
+    tolerance: both ``None``, or the same directions with equal values.
     """
     if a is None or b is None:
         return a is b
@@ -275,39 +312,113 @@ _set = object.__setattr__
 class SystemIrreducibilityAnalysis(
     HasProvenance, Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable
 ):
-    """System-level integrated information.
+    """The system integrated information φₛ of a system, and how it was found.
 
-    An analysis is immutable: assigning to or deleting one of its attributes
-    raises :class:`dataclasses.FrozenInstanceError`. Use
-    :func:`dataclasses.replace` to derive a changed copy.
+    :func:`sia` returns it. ``bool(sia)`` is whether φₛ is positive,
+    ``sia[Direction.CAUSE]`` is ``sia.cause``, and :meth:`explain` lists what
+    determines φₛ. An analysis is immutable: use :func:`dataclasses.replace` to
+    derive a changed copy.
 
-    ``phi`` is the non-negative integrated-information value defined by
-    Eqs. 19-20 (the ``|·|+`` operator applied to the raw integration).
-    ``signed_phi`` is the raw value before clamping; when negative, it
-    indicates preventative causation that the clamp hides. Construction
-    accepts the signed value as ``phi`` and ``__post_init__`` writes the
-    clamped value to ``phi`` while preserving the raw value on
-    ``signed_phi``. ``normalized_phi`` and ``signed_normalized_phi``
-    follow the same pattern.
-
-    ``partition_margin`` measures the gap to the best competing partition
-    in clamped normalized φ before the intrinsic-information requirement.
-    The margin is zero if the competitor scores as low as or lower than
-    the selected partition. It is ``None`` when there is no competitor or
-    the sweep stops early.
+    Attributes
+    ----------
+    phi : float
+        φₛ, the system integrated information, never negative.
+    partition : DirectedSetPartition or other system partition
+        The minimum partition (MIP).
+    normalized_phi : float
+        φₛ divided by the maximum possible φ over the partition.
+    cause : RepertoireIrreducibilityAnalysis or None
+        The analysis of the cause side over the partition. Its ``phi`` is φ_c,
+        the integrated cause information. ``None`` in a null analysis, or if
+        only the effect direction was requested.
+    effect : RepertoireIrreducibilityAnalysis or None
+        The same for the effect side, with φ_e, the integrated effect
+        information.
+    system_state : SystemStateSpecification or None
+        The cause and effect states that the system specifies.
+    current_state : tuple[int, ...]
+        The current state of the system's units.
+    unit_indices : tuple[int, ...]
+        The units of the system.
+    unit_labels : UnitLabels
+        The labels of the units.
+    intrinsic_differentiation : dict[Direction, float] or None
+        The intrinsic differentiation of the specified state in each direction
+        (Mayner et al. 2026, Eqs. 4 and 6). ``None`` in a null analysis.
+    reasons : list[NullResultReason] or None
+        In a null analysis, why φₛ is zero.
+    runner_up : RunnerUp or None
+        The partition with the next larger normalized φ after the minimum
+        partition, or the next larger φ if ``sia_tie_resolution`` compares φ
+        first. Partitions with the same value as the minimum partition are passed
+        over. ``None`` when there is none, or when the search did not compare all
+        the partitions.
+    partition_margin : float or None
+        How much larger the normalized φ of the best other partition is, before
+        the intrinsic-information requirement. Zero when another partition has
+        the same or a smaller value. ``None`` when there is no other partition,
+        or when the search did not compare them all.
+    signed_phi : float
+        φₛ before negative values are set to zero (the ``|·|₊`` of Albantakis et
+        al. 2023, Eqs. 19-20). A negative value means that the severed
+        connections make the transition to or from the specified state less
+        probable.
+    signed_normalized_phi : float
+        ``normalized_phi`` before negative values are set to zero.
+    config : ConfigSnapshot
+        The configuration in effect.
+    provenance : Provenance
+        When and with which software versions the analysis was computed.
+    system_fingerprint : str or None
+        A hash of the system's dynamics, units, state and background, used to
+        check that a precomputed analysis belongs to the system it is given for.
+    search_domain : str or None
+        ``"configured"`` when both directions and all the partitions of the
+        scheme in ``config`` were searched. Otherwise the restrictions, separated
+        by commas: ``"cause"`` or ``"effect"`` for a single direction,
+        ``"custom_partitions"``, and ``"fixed_state"`` when the specified state
+        was given.
+    state_tie : StateTieEvidence or None
+        How a tie in φₛ among tied specified states was resolved, if there was
+        one.
+    specified_state_certified : bool or None
+        Whether the specified state of a very large system is proved to be the
+        unique maximum.
+    partition_score : float or None
+        Normalized φ over the partition before the intrinsic-information
+        requirement.
+    pre_specificity_phi : float or None
+        The φₛ of a system whose specified state is not unique, which makes
+        ``phi`` zero.
 
     Notes
     -----
-    With ``shortcircuit_sia=True`` (the default), the exact search can stop
-    at the first nonpositive signed loss. For a fixed specified state
-    this proves a zero minimum. The signed loss of the witness can
-    depend on the order of the units.
+    By default the exact search stops at the first partition over which φ is zero
+    or negative, since that proves that φₛ = 0 for the specified state
+    (``shortcircuit_sia``). ``signed_phi`` is then the value over that partition,
+    which can depend on the order of the units. Set ``shortcircuit_sia=False`` to
+    compare all the partitions. Even then, partitions that sever different
+    numbers of connections can tie exactly on a negative signed normalized φ, and
+    the order of the units decides which ``signed_phi`` is reported. See
+    :ref:`tie-early-stop`.
 
-    Set ``shortcircuit_sia=False`` to disable the early stop. The exact
-    search then resolves ties over the full set of candidate partitions.
-    Even there, cuts of different weights can tie exactly on negative
-    signed normalized φ. Unit order can then determine which value of
-    ``signed_phi`` is reported. See :doc:`/howto/tie-breaking`.
+    The constructor takes signed values as ``phi`` and ``normalized_phi``. It
+    keeps them as ``signed_phi`` and ``signed_normalized_phi``, and sets ``phi``
+    and ``normalized_phi`` to their positive parts.
+
+    Examples
+    --------
+    φₛ is the smaller of φ_c and φ_e, and here it is below ii(s):
+
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> sia = pyphi.System(substrate, (0, 1, 1)).sia()
+    >>> round(float(sia.phi), 2)
+    0.13
+    >>> round(float(sia.cause.phi), 2), round(float(sia.effect.phi), 2)
+    (0.13, 0.16)
+    >>> round(sia.intrinsic_information, 2)
+    0.72
     """
 
     _formalism_family = "IIT_4_0"
@@ -337,30 +448,34 @@ class SystemIrreducibilityAnalysis(
     search_domain: str | None = None
     state_tie: StateTieEvidence | None = None
     specified_state_certified: bool | None = None
-    """Whether the factored search certified a unique specified state.
+    """Whether the specified state of a very large system is proved to be the
+    unique state of greatest intrinsic specification.
 
-    False indicates an unresolved tie or an exhausted search budget. None
-    indicates no recorded certificate, including dense searches and results
-    saved before the certificate was recorded.
+    It is recorded when the states are too many to compare one by one and are
+    searched by variable elimination. ``False`` means that states tie or that the
+    search reached its limit first. ``None`` means that nothing was recorded, as
+    for a search that compares every state and for results saved without this
+    field.
     """
     partition_score: float | None = None
-    """Normalized partition φ before applying the intrinsic information cap.
+    """Normalized φ over the partition, before the intrinsic-information requirement.
 
-    For a fixed cause and effect state, any legal cut supplies an upper
-    bound on the minimum of this score. The reported φₛ and normalized φₛ
-    can both be lower than their values at the true minimum partition.
-    None for a null analysis or an older result with no recorded score.
+    For the reported specified states, the score of any valid partition is an
+    upper bound on the smallest score, even when the search was not exhaustive
+    (``mip_search="UPPER_BOUND"``). The same is not true of ``phi`` and
+    ``normalized_phi``, which can be lower than at the true minimum partition.
+    ``None`` for a null analysis and for results saved without this field.
     """
     pre_specificity_phi: float | None = None
-    """Common φₛ of the tied specified states when state non-uniqueness
-    nullifies the analysis (``NullResultReason.NONUNIQUE_SYSTEM_STATE``).
+    """The φₛ of a system whose specified state is not unique.
 
-    When multiple specified-state readings tie at the same positive φₛ and
-    structure integrated information Φ with non-isomorphic Φ-structures, the
-    information postulate is violated and :attr:`phi` is ``0.0``; this field
-    preserves that tied φₛ so callers can distinguish specificity failure from
-    zero integration. ``None`` when state selection succeeded, when no positive
-    tied φₛ existed, or for older results without this field.
+    It is set when tied specified states have the same positive φₛ and the same
+    Φ, but structures that are not isomorphic. That violates the information
+    postulate, so ``phi`` is 0 and ``reasons`` holds
+    ``NullResultReason.NONUNIQUE_SYSTEM_STATE``. This field keeps the common φₛ of
+    the tied states, which distinguishes such a system from one with no
+    integrated information. ``None`` otherwise, and for results saved without
+    this field.
     """
 
     def __post_init__(self):
@@ -405,6 +520,7 @@ class SystemIrreducibilityAnalysis(
         # fabricated zero.
 
     def order_by(self):
+        """Return φₛ, the value by which analyses are ordered."""
         return self.phi
 
     def __getattr__(self, name: str) -> Any:
@@ -416,6 +532,16 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def ties(self):
+        """The analyses that tie with this one, itself included.
+
+        Their partitions tie on every criterion of ``sia_tie_resolution``. The last
+        criterion of the default, ``"PARTITION_LEX"``, separates any two partitions
+        that sever different connections, so other partitions with the same φ are
+        then not listed. ``partition_margin`` is zero if there are any.
+
+        When several states tie for the greatest intrinsic specification, these are
+        instead the analyses of those states that have the same φₛ.
+        """
         try:
             ties = self._ties
         except AttributeError:
@@ -423,6 +549,13 @@ class SystemIrreducibilityAnalysis(
         return ties if ties else [self]
 
     def set_ties(self, ties):
+        """Record the analyses that tie with this one.
+
+        Parameters
+        ----------
+        ties : tuple of SystemIrreducibilityAnalysis
+            The tied analyses, including this one.
+        """
         if len(ties) == 1 and ties[0] is self:
             _set(self, "_ties", ())
         else:
@@ -430,9 +563,11 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def state_margins(self) -> dict[Direction, float | None]:
-        """Per-direction intrinsic-specification gap between the specified
-        system state and the best competing state
-        (:attr:`StateSpecification.state_margin`)."""
+        """How far each specified state is ahead of the best competing state.
+
+        The difference in intrinsic specification, for each direction. ``None`` for
+        a direction with no specified state or no competing state.
+        """
         margins: dict[Direction, float | None] = {}
         for direction in Direction.both():
             spec = (
@@ -443,14 +578,17 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def tied_selections(self) -> tuple[str, ...]:
-        """Selections with a zero margin at the precision of this analysis.
+        """Which of the partition, cause state and effect state selections are tied.
 
-        The result is a subset of ``("partition", "cause_state", "effect_state")``.
+        A subset of ``("partition", "cause_state", "effect_state")``. A selection is
+        tied when its margin (``partition_margin`` or :attr:`state_margins`) is zero
+        at the precision of this analysis. A missing margin does not count as a tie,
+        so an empty tuple can also mean that a selection was not compared with any
+        other.
 
-        A missing margin does not count as a tie. An empty tuple can
-        therefore mean that some selections were never checked. See the
-        per-direction :attr:`StateSpecification.state_margin` on
-        ``system_state`` and :attr:`partition_margin`.
+        The partition counts as tied when another has the same normalized φ, even if
+        a later criterion chose between them, such as the larger φ. :attr:`ties` then
+        does not list the other one.
         """
         precision = _recorded_precision(self)
         margins = self.state_margins
@@ -476,21 +614,21 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether :attr:`tied_selections` is nonempty at the recorded precision."""
+        """Whether any selection is tied at the precision of this analysis.
+
+        :attr:`tied_selections` names them.
+        """
         return bool(self.tied_selections)
 
     @property
     def intrinsic_information(self) -> float | None:
-        """The system intrinsic information ii(s) (Mayner et al. 2026, Eq. 13).
+        """ii(s), the intrinsic information of the system's specified state.
 
-        The minimum over directions of min(i_spec, i_diff), where i_spec
-        is the intrinsic specification of the specified state and i_diff its
-        intrinsic differentiation, each rectified by ``|·|⁺``.
-        Partition-independent given the specified states. φₛ = min{φ_c, φ_e,
-        ii(s)}, so φₛ ≤ ii(s); a result computed under IIT 4.0 as published
-        in 2023, which lacks this requirement, can exceed it. ``None`` when no
-        system state is available or the intrinsic differentiation was not
-        computed (e.g. on null SIAs).
+        The smallest, over the directions evaluated, of the intrinsic specification
+        and the intrinsic differentiation of the specified state, with negative
+        values set to zero (Mayner et al. 2026, Eq. 13). It does not depend on the
+        partition. Under the 2026 formalism φₛ cannot exceed it; under the 2023
+        formalism it can. ``None`` in a null analysis.
         """
         if self.system_state is None or not self.intrinsic_differentiation:
             return None
@@ -504,14 +642,10 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def intrinsic_specification(self) -> dict[Direction, float | None]:
-        """Per-direction intrinsic specification of the specified system
-        state (Mayner et al. 2026, Eqs. 7 and 9).
+        """The intrinsic specification of the specified state, in each direction.
 
-        Parallel in shape to :attr:`intrinsic_differentiation`; together
-        the two give ``ii(s) = min over directions of min(i_spec, i_diff)``
-        (2026, Eq. 13), exposed as :attr:`intrinsic_information`. An entry
-        is ``None`` when that direction's state was not specified (null
-        analyses).
+        See Mayner et al. (2026), Eqs. 7 and 9. ``None`` for a direction with no
+        specified state.
         """
         out: dict[Direction, float | None] = {}
         for direction in Direction.both():
@@ -525,13 +659,11 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def integrated_fraction(self) -> float | None:
-        """The integrated fraction φₛ / ii(s) of the system intrinsic information.
+        """φₛ / ii(s), the fraction of the intrinsic information that is integrated.
 
-        Lies in [0, 1], since φₛ = min{φ_c, φ_e, ii(s)}; for a result
-        computed under IIT 4.0 as published in 2023, which lacks this
-        requirement, it may exceed 1.
-        ``None`` when ii(s) is unavailable or zero (no finite ratio is
-        defined).
+        Between 0 and 1 under the 2026 formalism. Under the 2023 formalism, which has
+        no intrinsic-information requirement, it can exceed 1. ``None`` when ii(s) is
+        unavailable or zero.
         """
         ii = self.intrinsic_information
         if ii is None or not numerics.strictly_positive(ii):
@@ -539,13 +671,10 @@ class SystemIrreducibilityAnalysis(
         return float(self.phi) / ii
 
     def resolve_system_state(self) -> None:
-        """Update system_state to reflect the specified states resolved by the MIP.
+        """Set ``system_state`` to the states at which each direction was evaluated.
 
-        When the system has tied specified states, the MIP resolves the tie by
-        selecting the state most vulnerable to the winning partition. This
-        back-propagates that resolution into system_state so that downstream
-        consumers (e.g., congruence filtering in ces) see the correct
-        specified states.
+        These are the specified states held by ``cause`` and ``effect``. Distinctions
+        are tested for congruence with ``system_state``.
         """
         if self.system_state is None:
             return
@@ -593,13 +722,13 @@ class SystemIrreducibilityAnalysis(
         )
 
     def __bool__(self):
-        """Whether the selected system has strictly positive φₛ."""
+        """Whether φₛ is greater than zero."""
         return numerics.strictly_positive(self.phi)
 
     __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
 
     def __getitem__(self, direction: Direction) -> Any:
-        """Return the cause or effect repertoire analysis for ``direction``."""
+        """Return ``cause`` or ``effect``, the analysis of the given direction."""
         if direction is Direction.CAUSE:
             return self.cause
         if direction is Direction.EFFECT:
@@ -843,7 +972,9 @@ class SystemIrreducibilityAnalysis(
         return tuple(findings)
 
     def _is_upper_bound_search(self) -> bool:
-        """Whether this result was computed with heuristic upper-bound MIP search."""
+        """Whether ``mip_search="UPPER_BOUND"`` was in effect, so that the partition
+        search was not exhaustive.
+        """
         return (
             self.config is not None
             and self.config.formalism.iit.mip_search == "UPPER_BOUND"
@@ -872,8 +1003,9 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _applies_requirement(self) -> bool:
-        """Whether the result's own configuration applies the
-        intrinsic-information requirement (Mayner et al. 2026, Eq. 23)."""
+        """Whether the configuration of this result applies the intrinsic-information
+        requirement (Mayner et al. 2026, Eq. 23).
+        """
         if self.config is None:
             return False
         try:
@@ -885,7 +1017,16 @@ class SystemIrreducibilityAnalysis(
         return bool(getattr(measure, "applies_intrinsic_information_requirement", False))
 
     def explain(self) -> Explanation:
-        """A typed account of why this φ_s value came out as it did."""
+        """Return an account of what determines φₛ.
+
+        Returns
+        -------
+        Explanation
+            The findings that apply: why the analysis is null, the minimum partition
+            and how close the next one is, the selections that are tied, whether φ_c
+            or φ_e is smaller, and whether the intrinsic-information requirement
+            sets φₛ.
+        """
         return Explanation(
             subject=f"φ_s = {format_value(self.phi)}",
             level="system",
@@ -900,8 +1041,9 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _binding_direction_changed(self, other) -> bool | None:
-        """Whether the binding direction (the lower-φ side) flipped between the
-        two analyses; ``None`` when either lacks both a cause and an effect."""
+        """Whether the direction with the smaller φ differs between two analyses, or
+        ``None`` if either lacks a cause or an effect.
+        """
         a = self._binding_direction()
         b = other._binding_direction()
         if a is None or b is None:
@@ -909,7 +1051,24 @@ class SystemIrreducibilityAnalysis(
         return a.value != b.value
 
     def diff(self, other) -> ResultDiff:
-        """Structured delta from this SIA to ``other`` (``a.diff(b)``)."""
+        """Return what changes from this analysis to another.
+
+        Parameters
+        ----------
+        other : SystemIrreducibilityAnalysis
+            The analysis to compare with.
+
+        Returns
+        -------
+        ResultDiff
+            The φₛ of ``other`` minus this one, whether the minimum partition and the
+            direction with the smaller φ differ, and which settings differ.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` is not an IIT 4.0 system analysis.
+        """
         if not isinstance(other, SystemIrreducibilityAnalysis):
             raise TypeError(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
@@ -930,11 +1089,9 @@ class SystemIrreducibilityAnalysis(
 def _attach_provenance(analysis: SystemIrreducibilityAnalysis) -> None:
     """Record the configuration and environment on an analysis that lacks them.
 
-    Every analysis that a search returns carries both, including the tied
-    partitions reachable through its ``ties``. The search evaluates each
-    candidate partition without them and attaches them only to the
-    analyses it keeps, since capturing them costs as much as evaluating a
-    small partition.
+    Capturing them costs as much as evaluating a small partition, so a search
+    evaluates each candidate partition without them and attaches them only to
+    the analyses it keeps: the minimum partition and its ties.
     """
     if analysis.config is None:
         _set(analysis, "config", config.snapshot())
@@ -943,6 +1100,14 @@ def _attach_provenance(analysis: SystemIrreducibilityAnalysis) -> None:
 
 
 class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
+    """An analysis in which φₛ is zero and there is no minimum partition.
+
+    ``reasons`` says why: for example, the system is not strongly connected, it
+    specifies no cause or no effect, or its tied specified states give different
+    structures. ``partition`` is a :class:`~pyphi.models.partitions.NullCut`, and
+    ``cause`` and ``effect`` are ``None``.
+    """
+
     def __init__(self, unit_indices=None, unit_labels=None, **kwargs):
         from pyphi.models import NullCut
 
@@ -960,13 +1125,13 @@ class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
 
 
 def _alphabet_sizes_unless_binary(system: System) -> tuple[int, ...] | None:
-    """Return the alphabet sizes of the substrate's units, or ``None`` when
+    """Return the number of states of each unit of the substrate, or ``None`` when
     every unit is binary.
 
-    ``None`` selects the binary normalization, which counts severed
-    connections; a tuple (indexed by unit index) selects the general one,
-    which weights each severed connection by log₂ of its source unit's
-    alphabet size.
+    This is the ``alphabet_sizes`` argument of :func:`normalization_factor`.
+    ``None`` counts severed connections; the numbers of states, indexed by unit,
+    weight each severed connection by log₂ of the number of states of its source
+    unit.
     """
     sizes = system.substrate.factored_tpm.alphabet_sizes
     if all(size == 2 for size in sizes):
@@ -978,7 +1143,10 @@ def normalization_factor(
     partition: DirectedBipartition | EdgeCut | NullCut,
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> float:
-    """Return the factor by which φ over a system partition is normalized.
+    """Return the factor that normalizes φ over a system partition.
+
+    Partitions are compared on φ times this factor, because a partition that
+    severs more connections can lose more.
 
     Parameters
     ----------
@@ -991,11 +1159,11 @@ def normalization_factor(
     Returns
     -------
     float
-        One over the maximum possible φ over the partition (Albantakis et
-        al. 2023, Eq. 23): the sum over severed connections a→b of log₂ of
-        the number of states of the source unit a, which over binary units
-        is the number of severed connections (Marshall et al. 2023,
-        Theorem 1). ``1.0`` for a partition that severs nothing.
+        One over the maximum possible φ over the partition (Albantakis et al.
+        2023, Eq. 23). Over binary units the maximum is the number of severed
+        connections (Marshall et al. 2023, Theorem 1). In general it is the sum
+        over severed connections a→b of log₂ of the number of states of the
+        source unit a. ``1.0`` for a partition that severs nothing.
 
     See Also
     --------
@@ -1026,7 +1194,7 @@ def _integration_value_for_state(
         | CompositeMeasure
     ),
 ) -> RepertoireIrreducibilityAnalysis:
-    """Compute the integration value for a single specified state."""
+    """Return φ_c or φ_e over a partition for one specified state."""
     mechanism = purview = system.unit_indices
     if satisfies_composite_measure(repertoire_distance):
         if (
@@ -1075,17 +1243,34 @@ def integration_value(
     system_measure: CompositeMeasure,
     cut_system: System | None = None,
 ) -> RepertoireIrreducibilityAnalysis:
-    """Compute the integration value for a partition along a direction.
+    """Return φ_c or φ_e, the integrated cause or effect information over a partition.
 
-    Evaluates against the spec stored at ``system_state[direction]``;
-    tied specified states are handled at the orchestration layer (see
-    :func:`sia`) by enumerating them and calling this function per
-    candidate. ``system_measure`` is a Protocol-typed composite measure
-    passed explicitly by the caller (no config fallback).
+    It compares the partitioned system with the intact one (Albantakis et al.
+    2023, Eqs. 19 and 20): for a cause, on the probability of the current state
+    given the specified cause state, and for an effect, on the probability of the
+    specified effect state given the current state.
 
-    The induced ``cut_system`` depends only on the partition, not the
-    direction, so a caller evaluating both directions may build it once
-    and pass it in to avoid rebuilding it per direction.
+    Parameters
+    ----------
+    direction : Direction
+        ``Direction.CAUSE`` for φ_c, ``Direction.EFFECT`` for φ_e.
+    system : System
+        The system in its current state.
+    partition : DirectedBipartition or other system partition
+        The partition to evaluate.
+    system_state : SystemStateSpecification
+        The specified states. Only ``system_state[direction]`` is used; its ties
+        are not evaluated.
+    system_measure : callable
+        The measure that compares the two probabilities.
+    cut_system : System, optional
+        ``system`` with ``partition`` applied. Pass it to avoid building it once
+        for each direction.
+
+    Returns
+    -------
+    RepertoireIrreducibilityAnalysis
+        Its ``phi`` is φ_c or φ_e.
     """
     if cut_system is None:
         cut_system = system.apply_partition(partition)
@@ -1105,14 +1290,26 @@ def intrinsic_differentiation_value(
     system: System,
     specified_state: tuple[int, ...],
 ) -> float:
-    """Intrinsic differentiation i_diff(s, s′) for the Eq. 23 requirement.
+    """Return the intrinsic differentiation of a system's specified state.
 
-    The forward repertoire is evaluated at the *specified* state s′
-    (Mayner et al. 2026, Eqs. 4 and 6, with s′ per Eq. 12) — not at the
-    current state. On the cause side the forward array holds the
-    likelihoods p_c(s | s̄), which Eq. 11 normalizes into the posterior
-    p←_c(s̄ | s) before the surprisal is taken; on the effect side the
-    forward repertoire is already the conditional distribution p_e(s̄ | s).
+    This is −log₂ of the probability of the specified state s′ given the current
+    state s (Mayner et al. 2026, Eq. 4 for effects and Eq. 6 for causes). The
+    cause probability is the posterior p←_c(s′ | s) of Eq. 11.
+
+    Parameters
+    ----------
+    direction : Direction
+        The direction to evaluate.
+    system : System
+        The system in its current state.
+    specified_state : tuple[int, ...]
+        The state s′ that the system specifies in that direction, which is
+        generally not its current state.
+
+    Returns
+    -------
+    float
+        The intrinsic differentiation, in ibits.
     """
     mechanism = purview = system.unit_indices
 
@@ -1161,23 +1358,38 @@ def evaluate_partition(
     intrinsic_differentiation: dict | None = None,
     capture_provenance: bool = True,
 ) -> SystemIrreducibilityAnalysis:
-    """Evaluate a system-level partition and return the resulting SIA.
+    """Return the analysis of a system over one given partition.
 
-    ``system_measure`` is a Protocol-typed composite measure used at the
-    system level; passed explicitly by the caller (no config fallback).
-    Partition integration uses ``system_measure.partition_measure`` if
-    set (otherwise ``system_measure`` itself), and the intrinsic-information
-    requirement (Mayner et al. 2026, Eq. 23) is applied by
-    :func:`sia` after selecting the minimum partition.
+    Its ``phi`` is the smaller of φ_c and φ_e over the partition (Albantakis et
+    al. 2023, Eq. 21). The intrinsic-information requirement is not applied:
+    :func:`sia` applies it to the minimum partition once that is known.
 
-    ``intrinsic_differentiation`` depends only on ``(direction, system)``,
-    not the partition; a caller evaluating many partitions of the same
-    system may compute it once and pass it in to avoid rebuilding it per
-    partition.
+    Parameters
+    ----------
+    partition : DirectedBipartition or other system partition
+        The partition to evaluate.
+    system : System
+        The system in its current state.
+    system_state : SystemStateSpecification
+        The specified states.
+    system_measure : callable
+        The system φ measure. If it has a ``partition_measure``, that is used to
+        compare the intact and the partitioned system.
+    directions : Iterable[Direction], optional
+        The directions to evaluate. Defaults to both.
+    intrinsic_differentiation : dict[Direction, float], optional
+        The intrinsic differentiation of the specified states. It does not depend
+        on the partition, so pass it when evaluating many partitions. Computed
+        when omitted.
+    capture_provenance : bool, optional
+        Whether to record the configuration and environment on the result. A
+        search records them only on the analyses it keeps.
 
-    With ``capture_provenance=False`` the returned analysis has no
-    ``config`` or ``provenance``; a search that evaluates many partitions
-    attaches them to the analyses it keeps (:func:`_attach_provenance`).
+    Returns
+    -------
+    SystemIrreducibilityAnalysis
+        The analysis over ``partition``, whether or not it is the minimum
+        partition.
     """
     directions = _resolve_directions(directions)
 
@@ -1260,7 +1472,7 @@ def _has_no_cause_or_effect(system_state):
     Parameters
     ----------
     system_state : SystemStateSpecification
-        The specified cause and effect states, each with its tied family.
+        The specified cause and effect states, each with its ties.
 
     Returns
     -------
@@ -1271,9 +1483,9 @@ def _has_no_cause_or_effect(system_state):
 
     Notes
     -----
-    Test the whole family of tied specifications. If any member has
-    positive intrinsic specification, even below the configured
-    comparison tolerance, the partition search must run.
+    All the tied states are tested. If any of them has positive intrinsic
+    specification, even below the comparison tolerance, the partition search must
+    run.
     """
     reasons = []
     for direction, reason in zip(
@@ -1294,11 +1506,11 @@ def _cap_one(
     sia: SystemIrreducibilityAnalysis,
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> None:
-    """Apply the Eq. 23 requirement to a single SIA's φ values, in place.
+    """Apply the intrinsic-information requirement to one analysis, in place.
 
-    The minimum is taken on the raw ``signed_phi`` (so preventative-cause
-    metadata is preserved) and the |·|+-clamped, normalized values are
-    re-derived. Idempotent: re-applying with the same ii(s) is a no-op.
+    The minimum of Eq. 23 (Mayner et al. 2026) is taken with ``signed_phi``, so a
+    negative value is kept there. ``phi`` and the normalized values are then
+    derived from it. Applying the requirement twice changes nothing.
     ``alphabet_sizes`` is the argument of :func:`normalization_factor`.
     """
     ii = sia.intrinsic_information
@@ -1323,18 +1535,16 @@ def _apply_ii_cap(
     sia: SystemIrreducibilityAnalysis,
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> SystemIrreducibilityAnalysis:
-    """Apply the intrinsic-information requirement (Mayner et al. 2026, Eq. 23).
+    """Apply the intrinsic-information requirement to an analysis and its ties.
 
-    The MIP is selected on the normalized integrated information without
-    the requirement, exactly as in IIT 4.0 (Eqs. 21-22); this applies
-    ``φ_s = min{φ_c, φ_e, ii(s)}`` once per SIA after its MIP is chosen,
-    where ``ii(s) = min_d min(i_spec_d, i_diff_d)`` is partition-independent
-    given the (cause, effect) specified-state pair. The requirement is
-    applied to ``sia`` **and every member of its tie set**, each with its
-    own ii(s), so tied SIAs stay mutually comparable — φ_s is the quantity
-    under the requirement by definition. Mutates and returns ``sia``.
-    ``alphabet_sizes`` is the argument of :func:`normalization_factor`
-    (``None`` for a system of binary units).
+    Sets φₛ = min{φ_c, φ_e, ii(s)} (Mayner et al. 2026, Eq. 23). "Cap" in the names
+    of these functions means this requirement. It is applied after the minimum
+    partition is chosen, because the choice uses normalized φ without the
+    requirement (Eqs. 21-22 of the same paper), as in the 2023 formalism. For given
+    specified states ii(s) does not depend on the partition. Each tied analysis
+    uses the ii(s) of its own states, so that ties are compared on their φₛ.
+    Changes and returns ``sia``. ``alphabet_sizes`` is the argument of
+    :func:`normalization_factor`.
     """
     members = {id(sia): sia}
     for tied in sia.ties or ():
@@ -1345,7 +1555,9 @@ def _apply_ii_cap(
 
 
 def _degenerate_sia_reason(system: System) -> NullResultReason | None:
-    """Return the null-result reason for a trivially reducible system, or ``None``."""
+    """Return why φₛ is zero whatever the partitions, or ``None`` if they must be
+    searched.
+    """
     if not system:
         return NullResultReason.NO_SYSTEM
     if not connectivity.is_strong(system.cm, system.unit_indices):
@@ -1369,7 +1581,13 @@ def _try_factored_upper_bound_sia(
     directions: tuple[Direction, ...],
     system_state: SystemStateSpecification | None,
 ) -> SystemIrreducibilityAnalysis | None:
-    """Use factored ``s*`` + upper-bound MIP when state space exceeds the dense limit."""
+    """Analyze a system with too many states to enumerate, or return ``None``.
+
+    Applies with ``mip_search="UPPER_BOUND"``, the partitions of the scheme and no
+    given specified state. The specified state is found by variable elimination and
+    the partition by a search that is not exhaustive (see
+    :mod:`~pyphi.formalism.iit4._upper_bound_mip`).
+    """
     if (
         config.formalism.iit.mip_search != "UPPER_BOUND"
         or not scheme_partitions
@@ -1411,7 +1629,14 @@ def _make_fast_mip_finder(
     system_measure: CompositeMeasure,
     directions: tuple[Direction, ...],
 ):
-    """Return a fast single-state MIP finder (upper-bound or exact tables), or None."""
+    """Return a function that finds the minimum partition for one pair of specified
+    states without evaluating every partition, or ``None`` if no such method applies.
+
+    With ``mip_search="UPPER_BOUND"`` it is the search of
+    :mod:`~pyphi.formalism.iit4._upper_bound_mip`, which is not exhaustive.
+    Otherwise it is the exact search of :mod:`~pyphi.formalism.iit4._system_mip`.
+    The function returns ``None`` when it cannot give an answer.
+    """
     if not scheme_partitions:
         return None
     if config.formalism.iit.mip_search == "UPPER_BOUND":
@@ -1473,7 +1698,14 @@ def _evaluation_context(
     system_measure: CompositeMeasure | None = None,
     partition_scheme: str | None = None,
 ) -> AbstractContextManager[Any]:
-    """Keep direct calls and registry dispatch under the same settings."""
+    """Return the configuration context in which to run one analysis.
+
+    The measures and partition scheme given as arguments become the configured
+    ones, so a result records the settings it was computed with, whether the
+    function was called directly or through a formalism. Raises
+    ``ConfigurationError`` under IIT 3.0, and ``ValueError`` if a measure is not the
+    one registered under its name.
+    """
     iit = config.formalism.iit
     if iit.version == "IIT_3_0":
         raise conf.ConfigurationError(
@@ -1524,17 +1756,68 @@ def sia(
     system_state: SystemStateSpecification | None = None,
     **kwargs,
 ) -> SystemIrreducibilityAnalysis:
-    """Find the minimum partition of a system.
+    """Compute φₛ, the system integrated information, and the minimum partition.
 
-    ``system_measure`` and ``specification_measure`` are Protocol-typed
-    measure callables passed explicitly by the active formalism (no
-    config fallback). ``system_measure`` drives system-level partition
-    integration (and the ``ii(s)`` intrinsic-information requirement, if
-    ``INTRINSIC_INFORMATION``); ``specification_measure`` drives the
-    intrinsic-information computation of the system state. Other keyword
-    arguments must be options of the partition evaluation's
-    :func:`~pyphi.parallel.map_reduce` (``parallel``, ``progress``, ...);
-    any other name raises ``TypeError``.
+    :meth:`pyphi.system.System.sia` calls this with the measures of the active
+    formalism.
+
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    system_measure : callable
+        The system φ measure, as returned by
+        :func:`~pyphi.measures.distribution.resolve_system_measure`. With
+        ``"INTRINSIC_INFORMATION"`` the intrinsic-information requirement is
+        applied.
+    specification_measure : callable
+        The measure of intrinsic specification that selects the specified states,
+        as returned by
+        :func:`~pyphi.measures.distribution.resolve_mechanism_measure`.
+    directions : Iterable[Direction], optional
+        The directions to evaluate. Defaults to both.
+    partition_scheme : str, optional
+        The system partition scheme. Defaults to
+        ``config.formalism.iit.system_partition_scheme``.
+    partitions : Iterable, optional
+        The partitions to evaluate, in place of those of the scheme. They are
+        evaluated one at a time.
+    system_state : SystemStateSpecification, optional
+        The specified states. By default they are computed. The units and states
+        given are checked, but not that they are the ones the system specifies.
+    **kwargs
+        Options of :func:`~pyphi.parallel.map_reduce` for evaluating partitions,
+        such as ``parallel`` and ``progress``.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis
+        The analysis over the minimum partition, or a
+        :class:`NullSystemIrreducibilityAnalysis` whose ``reasons`` say why φₛ is
+        zero.
+
+    Raises
+    ------
+    TypeError
+        If an option is unknown, or ``system_state`` has the wrong type.
+    ~pyphi.conf.ConfigurationError
+        If the active formalism is IIT 3.0.
+    ValueError
+        If a measure is not the one registered under its name, ``directions`` is
+        empty or has duplicates, or ``system_state`` does not fit the system.
+
+    Notes
+    -----
+    The minimum partition is the one with the smallest normalized φ, before the
+    intrinsic-information requirement (Mayner et al. 2026, Eqs. 21-22). The
+    requirement φₛ = min{φ_c, φ_e, ii(s)} is applied to that partition (Eq. 23).
+
+    When several states tie for the greatest intrinsic specification, each pair of
+    a cause state and an effect state has its own minimum partition. The pair with
+    the largest φₛ is selected, then the one whose cause-effect structure has the
+    largest Φ (Albantakis et al. 2023, S1 Text). If structures with equal Φ are not
+    isomorphic, the system does not specify a unique state and the analysis is
+    null.
     """
     conf.reject_unknown_kwargs("sia", kwargs)
     with _evaluation_context(
@@ -1556,7 +1839,7 @@ def sia(
 
 
 def _sia(system: System, **kwargs) -> SystemIrreducibilityAnalysis:
-    """Record the effective competitor domain without consuming iterators twice."""
+    """Run :func:`_search_sia` and record on the result how the search was restricted."""
     from pyphi.formalism._reuse import record_search
 
     restrictions = []
@@ -1588,6 +1871,20 @@ def _search_sia(  # noqa: C901
     system_state: SystemStateSpecification | None = None,
     **kwargs,
 ) -> SystemIrreducibilityAnalysis:
+    """Find the minimum partition of a system with the method that applies.
+
+    In order:
+
+    1. If φₛ is zero whatever the partitions, a null analysis.
+    2. With ``mip_search="UPPER_BOUND"`` and too many states to enumerate, the
+       methods of :mod:`~pyphi.formalism.iit4._upper_bound_mip`.
+    3. Otherwise, for each pair of tied specified states, the search returned by
+       :func:`_make_fast_mip_finder`. If there is none, or it gives no answer, every
+       partition is evaluated (:func:`_find_mip_for_fixed_state`).
+
+    The intrinsic-information requirement is applied to the minimum partition of
+    each pair, and :func:`_resolve_pair_sias` then selects a pair.
+    """
     partition_scheme = fallback(
         partition_scheme, config.formalism.iit.system_partition_scheme
     )
@@ -1827,36 +2124,36 @@ def _check_system_phi_bounds(
     *,
     requirement_applied: bool,
 ) -> None:
-    """Check φ_s against each certified ceiling that applies to it.
+    """Check φₛ against each certified upper bound that applies to it.
 
     Parameters
     ----------
     system : System
-        The analysed system.
+        The analyzed system.
     mip_sia : SystemIrreducibilityAnalysis
         The analysis of the selected partition.
     requirement_applied : bool
-        Whether φ_s was computed under the intrinsic-information
+        Whether φₛ was computed under the intrinsic-information
         requirement (Mayner et al. 2026, Eq. 23).
 
     Raises
     ------
     BoundViolationError
-        If φ_s exceeds a ceiling that is certified for this system and
+        If φₛ exceeds an upper bound that is certified for this system and
         configuration.
 
     Notes
     -----
-    Three ceilings are checked, each only where its assumptions hold.
+    Three bounds are checked, each only where its assumptions hold.
 
-    - The maximum possible φ over the selected partition itself (Marshall
-      et al. 2023, Theorem 1). It holds for every partition, including the
-      total cut and the single partition of a one-unit system.
-    - The size-based ceiling n(n − 1) (Zaeemzadeh & Tononi 2024, Table 2),
-      which assumes that no self-connection is severed and is therefore
-      skipped when the selected partition severs one.
-    - Under the requirement, with the cause direction evaluated, the
-      ceiling on ii(s) of
+    - The maximum possible φ over the selected partition (Marshall et al. 2023,
+      Theorem 1). It holds for every partition, including the total cut and the
+      single partition of a one-unit system.
+    - The size-based bound n(n − 1) (Zaeemzadeh & Tononi 2024, Table 2). It assumes
+      that no self-connection is severed, so it is skipped when the selected
+      partition severs one.
+    - Under the requirement, with the cause direction evaluated, the bound on
+      ii(s) of
       :func:`~pyphi.formalism.iit4.bounds.intrinsic_information_upper_bound`,
       which follows from the cause side alone.
     """
@@ -1896,14 +2193,18 @@ def _resolve_pair_sias(
     per_pair_sias: dict,
     system_state: SystemStateSpecification,
 ) -> SystemIrreducibilityAnalysis:
-    """Select the winning (cause, effect) specified-state pair per S1.
+    """Select one pair of tied specified states and return its analysis.
 
-    ``per_pair_sias`` maps ``(cause_state, effect_state)`` keys to each
-    pair's MIP-searched SIA. Applies the per-state max-min cascade at the
-    Integration level, escalates φ_s ties to Composition, applies the
-    canonical tie-break, and attaches the tie metadata. Shared by the
-    in-process SIA search and the sharded-campaign merge, so both resolve
-    state pairs identically.
+    ``per_pair_sias`` maps each ``(cause_state, effect_state)`` to the analysis of
+    its minimum partition. The pair with the largest φₛ is selected (Albantakis et
+    al. 2023, S1 Text). If several pairs have the same positive φₛ,
+    :func:`_escalate_state_tie_to_composition` compares the Φ of their structures.
+    If that leaves a tie between isomorphic structures, or if φₛ is zero, one pair is
+    chosen independently of the order of the units. A tie between structures that
+    are not isomorphic gives a null analysis. The result records the tied states,
+    and its ``ties`` become the analyses of the tied pairs, in place of any tied
+    partitions. A single search and a campaign that divides the partitions both use
+    this function, so they select the same pair.
     """
     # Apply the per-state max-min cascade at the Integration level.
     # The Composition step of the cascade requires a ``big_phi`` value
@@ -2015,20 +2316,37 @@ def sia_stride_search(
     return_candidates: bool = False,
     stride_summary_spec: dict[str, Any] | None = None,
 ) -> tuple[str, Any]:
-    """One campaign stride's SIA search: every (cause, effect) specified-state
-    pair's MIP over ``partitions``, without the intrinsic-information
-    requirement.
+    """Find the minimum partition of a system within one share of its partitions.
 
-    Returns ``("short_circuit", sia)`` when the search never consults the
-    partitions (monad conventions, missing cause or effect under the
-    short-circuit option), else ``("pairs", [(key, pair_sia), ...])`` with
-    one local minimum per pair, keyed by ``(cause_state, effect_state)``.
-    The pair enumeration is partition-independent, so every stride reports
-    the same pair set. MIP selection compares normalized φ without the
-    requirement (Eqs. 21-22), so strides must not apply it;
-    :func:`merge_pair_minima` applies it once the cross-stride MIP per pair
-    is chosen, exactly as the in-process search does once its own MIP is
-    chosen.
+    A campaign divides the partitions of a system into shares. Each task calls this
+    function on one share, and :func:`merge_pair_minima` combines the results. The
+    intrinsic-information requirement is not applied here, because the minimum
+    partition is chosen without it (Mayner et al. 2026, Eqs. 21-22) and is only
+    known after the merge.
+
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    partitions : Iterable
+        The partitions in this share.
+    directions : Iterable[Direction], optional
+        The directions to evaluate. Defaults to both.
+    return_candidates : bool, optional
+        Also return the analysis of every partition evaluated.
+    stride_summary_spec : dict, optional
+        The position of this share among all the partitions. When given, a summary
+        of the search, which the merge needs to find ties and margins across
+        shares, is also returned.
+
+    Returns
+    -------
+    tuple[str, Any]
+        ``("short_circuit", sia)`` when φₛ is zero without evaluating a partition.
+        Otherwise ``("pairs", entries)``, with one entry for each pair of tied
+        specified states: ``((cause_state, effect_state), sia)``, followed by the
+        candidates or the summary if requested. Every share has the same pairs,
+        since they do not depend on the partitions.
     """
     from pyphi.formalism.base import FORMALISM_REGISTRY
     from pyphi.formalism.iit4.formalism import _resolve_system_measures
@@ -2124,14 +2442,23 @@ def sia_stride_search(
 def merge_pair_minima(
     system: System, merged_pairs: dict
 ) -> SystemIrreducibilityAnalysis:
-    """Finish a sharded SIA from the per-pair cross-stride minima.
+    """Combine the minimum partitions found by the shares of a campaign.
 
-    The merge-side counterpart of the in-process search tail: applies the
-    intrinsic-information requirement (when the active system measure
-    applies it) to each pair's globally minimal SIA, then runs the
-    pair-selection cascade via :func:`_resolve_pair_sias`. A single-pair
-    cell returns its minimum, with the requirement applied, directly,
-    matching the in-process single-pair fast path.
+    It applies the intrinsic-information requirement, if the active system measure
+    has one, and selects among tied specified states, as :func:`sia` does.
+
+    Parameters
+    ----------
+    system : System
+        The system that was analyzed.
+    merged_pairs : dict
+        For each ``(cause_state, effect_state)`` pair of tied specified states, the
+        analysis of its minimum partition over all the shares.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis
+        The analysis of the system.
     """
     from pyphi.formalism.base import FORMALISM_REGISTRY
     from pyphi.formalism.iit4.formalism import _resolve_system_measures
@@ -2167,10 +2494,25 @@ def mechanism_state_pins(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> tuple:
-    """The specified-state pins a mechanism MIP search maximizes over.
+    """Return the states that a mechanism specifies over a purview, with ties.
 
-    Partition-independent, so campaign shards enumerate the identical pin
-    set the unsharded :func:`pyphi.formalism.queries.find_mip` uses.
+    :func:`pyphi.formalism.queries.find_mip` finds a minimum partition for each of
+    these states and selects the largest φ. They do not depend on the partitions, so
+    every share of a campaign uses the same states.
+
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    direction : Direction
+        The direction to evaluate.
+    mechanism, purview : tuple[int, ...]
+        The mechanism and the purview.
+
+    Returns
+    -------
+    tuple[StateSpecification, ...]
+        The states of greatest intrinsic specification.
     """
     specification_measure = resolve_mechanism_measure(
         config.formalism.iit.specification_measure
@@ -2188,24 +2530,19 @@ def _escalate_state_tie_to_composition(
     per_pair_sias: dict,
     tied_keys: list,
 ) -> tuple[list, bool]:
-    """Composition escalation for specified-state readings tied at φ_s > 0.
+    """Compare specified states that tie at a positive φₛ on the Φ of their structures.
 
-    Per Albantakis et al. (2023) S1, states tied at φ_s "need to be resolved
-    in order to determine the system\'s cause-effect structure": the reading
-    that maximizes the structure integrated information Φ is selected. The
-    mechanism sweep is computed once and shared; each tied reading pays only
-    its congruence resolution plus the closed-form relation sum.
+    The state whose cause-effect structure has the largest Φ is selected (Albantakis
+    et al. 2023, S1 Text). If several have the largest Φ, the tie is acceptable when
+    their structures are isomorphic, that is, identical up to a relabeling of the
+    units. Otherwise the system violates the information postulate and does not
+    qualify as a complex.
 
-    A Φ tie among readings whose structures are "actually identical from the
-    intrinsic perspective" (isomorphic up to unit relabeling) is extrinsic
-    and not a violation of the information postulate; a Φ tie among genuinely
-    distinct structures is a violation, and the system does not qualify as a
-    complex.
+    The distinctions are computed once. For each state, the congruent ones are
+    selected and their relations are summed in closed form.
 
-    Returns ``(winners, violation)``: ``winners`` is the Φ-maximal subset of
-    ``tied_keys`` (a single key when Φ resolves the tie; the extrinsically
-    tied subset otherwise), and ``violation`` is True for the strict
-    non-isomorphic Φ tie.
+    Returns ``(winners, violation)``: the members of ``tied_keys`` with the largest Φ,
+    and whether their structures are not all isomorphic.
     """
     from pyphi import automorphism
     from pyphi.relations import AnalyticalRelations
@@ -2243,9 +2580,8 @@ def _escalate_state_tie_to_composition(
 
 
 def _spec_candidates(state_spec: StateSpecification | None) -> tuple:
-    """Return the tied set of state specs, or ``(state_spec,)`` if untied.
-
-    Empty tuple when ``state_spec`` is ``None`` (degenerate / null state).
+    """Return the tied states of a specification, itself included, or an empty tuple
+    for ``None``.
     """
     if state_spec is None:
         return ()
@@ -2256,10 +2592,8 @@ def _build_untied_system_state(
     cause: StateSpecification | None,
     effect: StateSpecification | None,
 ) -> SystemStateSpecification:
-    """Build a ``SystemStateSpecification`` whose ``cause`` and ``effect``
-    fields are the given specs with empty ``ties``. Used by the
-    system-state cascade to force a single (cause, effect) pair through
-    one MIP search.
+    """Return a system state with the given cause and effect and no ties, so that a
+    search evaluates this pair only.
     """
     cause_untied = replace(cause, _ties=()) if cause is not None else None
     effect_untied = replace(effect, _ties=()) if effect is not None else None
@@ -2275,10 +2609,11 @@ def _restore_tie_metadata(
     original_cause: StateSpecification | None,
     original_effect: StateSpecification | None,
 ) -> None:
-    """Set ``sia_result.system_state.cause.ties`` and ``.effect.ties`` to
-    the tied sets from ``original_cause`` / ``original_effect`` while
-    keeping the chosen state values. Surfaces the full tied set to
-    downstream consumers that inspect ``sia.system_state.cause.ties``.
+    """Record all the tied specified states on the ``system_state`` of an analysis.
+
+    Each pair of tied states is searched without its ties. The selected cause and
+    effect states are kept, and their ``ties`` become those of ``original_cause`` and
+    ``original_effect``.
     """
     if sia_result.system_state is None:
         return
@@ -2314,12 +2649,14 @@ def _find_mip_for_fixed_state(
     total_partitions: int | None = None,
     stride_summary_spec: dict[str, Any] | None = None,
 ) -> Any:
-    """Find the MIP for a given (fixed) system state.
+    """Find the minimum partition for one pair of specified states by evaluating
+    partitions one at a time.
 
-    Streams candidate partitions through a bounded-memory selection fold so
-    peak memory depends on the surviving tie set rather than the full
-    partition space, while preserving exact selection, ties, runner-up,
-    partition margin, and short-circuit semantics.
+    The candidates are compared as they are evaluated, so memory depends on the
+    number of tied partitions and not on the number of partitions. The search stops
+    at the first partition with zero φ when ``shortcircuit_sia`` is set. The result
+    records its ties, runner-up and margin. With ``return_candidates`` or
+    ``stride_summary_spec``, the evaluated analyses or a summary are also returned.
     """
     # ``intrinsic_differentiation`` depends only on (direction, system, the
     # direction's specified state), not the partition, so compute it once here
@@ -2476,21 +2813,20 @@ def _find_mip_from_tables(
     system_measure: CompositeMeasure,
     directions: tuple[Direction, ...],
 ) -> SystemIrreducibilityAnalysis | None:
-    """Find the MIP for a given (fixed) system state from factor tables.
+    """Find the minimum partition for one pair of specified states by the exact search
+    of :mod:`~pyphi.formalism.iit4._system_mip`.
 
-    The counterpart of :func:`_find_mip_for_fixed_state` for systems that
-    :func:`pyphi.formalism.iit4._system_mip.applicable` accepts. The table
-    search decides which partitions are selected; each selected partition
-    is then evaluated by :func:`evaluate_partition`, so the returned
-    analysis and its ties hold the same values as the general search
-    returns.
+    That search selects the partitions. Each selected partition is then evaluated
+    by :func:`evaluate_partition`, so the analysis and its ties hold the values that
+    evaluating every partition would give.
 
     Returns
     -------
     SystemIrreducibilityAnalysis or None
-        The analysis of the minimum partition, or ``None`` if the tables
-        and :func:`evaluate_partition` disagree about a selected partition,
-        in which case the caller runs the general search.
+        The analysis of the minimum partition. ``None`` if the search gives no
+        answer, or if its φ over a selected partition differs from that of
+        :func:`evaluate_partition`, which gives a warning. The caller then
+        evaluates every partition.
     """
     selection = _system_mip.find_minimum_partition(
         system,
@@ -2591,6 +2927,8 @@ def _find_mip_from_tables(
 
 
 class NullCauseEffectStructure(CauseEffectStructure):
+    """A cause-effect structure with no distinctions and no relations."""
+
     def __init__(self, **kwargs):
         if "sia" not in kwargs:
             kwargs["sia"] = NullSystemIrreducibilityAnalysis()
@@ -2610,27 +2948,34 @@ def congruent_distinctions(
     ),
     **kwargs: Any,
 ) -> Distinctions:
-    """Return the system's distinctions without the system-partition search.
+    """Return the distinctions congruent with the system's specified state.
 
-    The specified state used for congruence filtering is the state of
-    maximal intrinsic specification (Mayner et al. 2026, Eq. 12), found
-    without a system irreducibility analysis, so no system partition is
-    evaluated.
+    No system partition is evaluated: the specified state is the one of greatest
+    intrinsic specification (Mayner et al. 2026, Eq. 12).
+    :meth:`pyphi.system.System.distinctions` calls this with ``congruent=True``.
+
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    specification_measure : callable
+        The measure of intrinsic specification, as returned by
+        :func:`~pyphi.measures.distribution.resolve_mechanism_measure`.
+    **kwargs
+        Options for computing the distinctions, such as ``scope`` and
+        ``parallel``.
 
     Returns
     -------
     ResolvedDistinctions
-        When neither direction's specified state ties. These are exactly
-        the distinctions of the system's :func:`ces`: a :func:`sia` over an
-        untied specified state evaluates every partition against that same
-        state and leaves it unchanged, so the cause-effect structure
-        filters congruence against it too.
+        When the specified state is unique in both directions. These are exactly
+        the distinctions of :func:`ces`, since the partition search cannot change
+        a unique specified state.
     UnresolvedDistinctions
-        When either direction's specified state ties. The tie is broken by
-        the φₛ cascade over the tied (cause, effect) pairs (Albantakis et
-        al. 2023, S1 Text), which needs the partition search, so which
-        distinctions are congruent is not determined here. Their number and
-        Σφ_d are upper bounds on the cause-effect structure's.
+        When specified states tie. Which of them is selected depends on φₛ, and so
+        on the partition search (Albantakis et al. 2023, S1 Text). All the
+        distinctions are then returned, congruent or not. Their number and Σφ_d are
+        upper bounds on those of the cause-effect structure.
     """
     with _evaluation_context(system, specification_measure):
         system_state = system_intrinsic_specification(
@@ -2643,7 +2988,21 @@ def congruent_distinctions(
 def resolve_intrinsic_congruence(
     distinctions: Distinctions, system_state: SystemStateSpecification
 ) -> Distinctions:
-    """Filter by intrinsic specification only when both directions are untied."""
+    """Filter distinctions for congruence if the specified state is unique.
+
+    Parameters
+    ----------
+    distinctions : Distinctions
+        The distinctions of a system.
+    system_state : SystemStateSpecification
+        The states the system specifies, with their ties.
+
+    Returns
+    -------
+    Distinctions
+        The congruent distinctions, or ``distinctions`` unchanged if the cause or
+        the effect state is tied, since only the partition search can select one.
+    """
     tied = (
         len(_spec_candidates(system_state.cause)) > 1
         or len(_spec_candidates(system_state.effect)) > 1
@@ -2671,15 +3030,63 @@ def ces(
     ces_kwargs: dict | None = None,
     relations_kwargs: dict | None = None,
 ) -> CauseEffectStructure:
-    """Analyze the irreducible cause-effect structure of a system (Eq. 58).
+    """Compute the cause-effect structure of a system: its distinctions and relations.
 
-    ``system_measure`` and ``specification_measure`` are Protocol-typed
-    measure callables passed explicitly by the active formalism (no
-    config fallback). Pass ``scope`` (a :class:`~pyphi.scope.CESScope`)
-    to compute a scoped subset of mechanisms and purviews. Supplied
-    analytical relations must summarize the resolved distinctions.
-    Concrete relations may cover a subset and must refer only to members
-    of that collection.
+    The structure holds the distinctions congruent with the system's specified
+    state and the relations among them (Albantakis et al. 2023, Eq. 57). For a
+    complex it is the Φ-structure (Eq. 58). :meth:`pyphi.system.System.ces` calls
+    this with the measures of the active formalism.
+
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    system_measure, specification_measure : callable
+        The measures for the system analysis, as for :func:`sia`.
+    sia : SystemIrreducibilityAnalysis, optional
+        The analysis of the system, if already computed. It must cover both
+        directions.
+    distinctions : Distinctions, optional
+        The distinctions of the system, if already computed.
+    relations : Relations, optional
+        The relations, if already computed. Analytical relations must be those of
+        the congruent distinctions. Concrete relations can be only some of the
+        relations among them.
+    scope : CESScope, optional
+        Which mechanisms and purviews to evaluate. Defaults to all. Cannot be
+        combined with ``distinctions``.
+    sia_kwargs : dict, optional
+        Options for :func:`sia`, if it is called.
+    ces_kwargs : dict, optional
+        Options for computing the distinctions, if they are not given.
+    relations_kwargs : dict, optional
+        Options for :func:`pyphi.relations.relations`, if it is called.
+
+    Returns
+    -------
+    CauseEffectStructure
+        The structure. Its ``big_phi`` is Φ, and its ``sia.phi`` is φₛ.
+
+    Raises
+    ------
+    TypeError
+        If a precomputed input has the wrong type.
+    ValueError
+        If ``distinctions`` and ``scope`` are both given, if ``sia_kwargs`` asks for
+        one direction only, or if a precomputed input does not belong to this system
+        or to the active settings.
+    ~pyphi.conf.ConfigurationError
+        If the active formalism is IIT 3.0.
+    ~pyphi.exceptions.UnresolvedCompositionError
+        If tied distinctions leave too many combinations to find the one with the
+        largest Φ exactly, and
+        ``config.infrastructure.allow_greedy_composition`` is off.
+
+    Notes
+    -----
+    If the analysis of the system records no specified state, as when the system is
+    not strongly connected, the distinctions are tested for congruence with
+    :func:`diagnostic_system_state`.
     """
     with _evaluation_context(
         system,

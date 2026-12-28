@@ -1,8 +1,9 @@
-"""Slurm job-array campaign execution backend.
+"""Run a campaign's tasks as a Slurm job array.
 
-Generates ``pyphi.sbatch`` and ``remaining.txt`` so a campaign directory can
-run on any Slurm HPC cluster using either a native Python environment or an
-Apptainer/Singularity container image.
+:meth:`SlurmBackend.stage` writes ``pyphi.sbatch``, the script to submit, and
+``slurm-<digest>.txt``, the list of tasks that this array reads. Keep the list
+until the array has finished. ``remaining.txt`` has the same content, but later
+calls change it.
 """
 
 from __future__ import annotations
@@ -54,36 +55,48 @@ def _format_extra_sbatch(
 
 @dataclass(frozen=True)
 class SlurmBackend:
-    """Stage and optionally submit a campaign as a Slurm job array.
+    """Run the tasks of a campaign as a Slurm job array.
+
+    :meth:`stage` writes the job script, which you submit by running
+    ``sbatch pyphi.sbatch`` in the campaign directory. :meth:`submit` does both.
+    Each task is one element of the array. The compute nodes need access to the
+    campaign directory and the version of PyPhi that planned the campaign.
 
     Parameters
     ----------
     container_image : str, optional
-        Optional Apptainer/Singularity ``.sif`` image. When omitted, jobs run
-        in the active Python environment on compute nodes.
+        An Apptainer image to run the tasks in. By default, they use the Python
+        that is available in the job.
     time : str, optional
-        Per-array-task wall-time limit (e.g. ``"24:00:00"``).
+        The time limit of each task. Default ``"24:00:00"``.
     partition : str, optional
-        Slurm partition name (``--partition``).
+        The Slurm partition. By default, the cluster's own default.
     account : str, optional
-        Slurm billing/allocation account (``--account``).
+        The Slurm account to charge. By default, the cluster's own default.
     cpus_per_task : int, optional
-        CPUs per array element (default ``1``).
+        The CPUs to request for each task. Default 1.
     memory : str, optional
-        Memory per array element (e.g. ``"4GB"``). Defaults to the maximum
-        per-task memory requirement among remaining tasks.
-    code_files : Sequence[Path or str], optional
-        Local Python modules or package directories copied into ``code/`` and
-        prepended to ``PYTHONPATH`` inside every array task.
-    extra_files : Sequence[Path or str], optional
-        Additional data files copied into the campaign directory.
-    extra_sbatch : Mapping[str, str] or Sequence[str], optional
-        Extra ``#SBATCH`` directives appended to the header.
+        The memory to request for each task, in MB or GB. By default, the
+        largest request among the remaining tasks, since all the elements of an
+        array have the same one.
+    code_files : sequence of Path or str, optional
+        Your own Python modules or packages that the tasks import. They are
+        copied to ``code/`` in the campaign directory.
+    extra_files : sequence of Path or str, optional
+        Data files to copy to the campaign directory.
+    extra_sbatch : mapping or sequence of str, optional
+        More ``#SBATCH`` options, such as ``{"mail-type": "END"}``.
     job_name : str, optional
-        Slurm ``--job-name`` (defaults to ``pyphi-<directory-name>``).
+        The name of the job. By default, ``pyphi-`` and the name of the campaign
+        directory.
     python_executable : str, optional
-        Explicit Python executable path on compute nodes (or inside the
-        container). Defaults to auto-detecting ``python3`` then ``python``.
+        The Python to use. By default, ``python3`` if there is one, and
+        otherwise ``python``.
+
+    Raises
+    ------
+    ValueError
+        If ``memory`` is not in MB or GB, or ``cpus_per_task`` is less than 1.
     """
 
     container_image: str | None = None
@@ -108,7 +121,21 @@ class SlurmBackend:
             parse_memory(self.memory)
 
     def stage(self, campaign: Campaign) -> list[Path]:
-        """Write ``remaining.txt`` and ``pyphi.sbatch``."""
+        """Write the job script for a campaign's remaining tasks.
+
+        It also writes ``slurm-<digest>.txt``, the list of tasks that this array
+        reads. Keep that file until the array has finished.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        list of Path
+            ``remaining.txt`` and ``pyphi.sbatch``.
+        """
         directory = campaign.directory
         manifest = campaign.manifest
         st = campaign.sync(write_remaining_file=False)
@@ -224,7 +251,25 @@ class SlurmBackend:
         return [remaining_path, sbatch_path]
 
     def submit(self, campaign: Campaign) -> str:
-        """Stage Slurm files and submit ``pyphi.sbatch`` via ``sbatch``."""
+        """Write the job script and submit it with ``sbatch``.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        str
+            What ``sbatch`` printed, or a message that no tasks remain.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``sbatch`` is not installed on this machine.
+        subprocess.CalledProcessError
+            If ``sbatch`` fails.
+        """
         self.stage(campaign)
         if "#SBATCH --array=" not in (campaign.directory / "pyphi.sbatch").read_text(
             encoding="utf-8"

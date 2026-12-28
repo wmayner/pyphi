@@ -1,11 +1,7 @@
-"""Process-local registry of cache policies.
+"""The list of the caches in this process.
 
-Every PyPhi cache (kernel, module-level, instance-level) registers a
-``CachePolicy`` adapter here at construction time. The registry exposes
-a uniform ``info()`` / ``clear_all()`` / ``clear(name)`` surface,
-re-exported from :mod:`pyphi.cache`.
-
-Registrations are process-local. Worker threads share the in-memory caches.
+PyPhi's caches are added to it when they are created. The functions are also
+available from :mod:`pyphi.cache`.
 """
 
 from __future__ import annotations
@@ -18,31 +14,63 @@ _registry: dict[str, CachePolicy] = {}
 
 
 def register(policy: CachePolicy) -> None:
-    """Register a cache policy. Replaces silently on duplicate name."""
+    """Add a cache to those that :func:`info` lists and :func:`clear_all` empties.
+
+    Parameters
+    ----------
+    policy : CachePolicy
+        The cache. It takes the place of any cache with the same name.
+    """
     with _lock:
         _registry[policy.name] = policy
 
 
 def unregister(name: str) -> None:
-    """Remove a registration. ``KeyError`` if name unknown."""
+    """Remove a cache from the list, without emptying it.
+
+    Parameters
+    ----------
+    name : str
+        The name of the cache.
+
+    Raises
+    ------
+    KeyError
+        If there is no cache with this name.
+    """
     with _lock:
         del _registry[name]
 
 
 def info() -> dict[str, _CacheInfo]:
-    """Return per-cache stats for every registered policy."""
+    """Return the statistics of every cache.
+
+    Returns
+    -------
+    dict[str, CacheInfo]
+        For each cache, by name, a named tuple with these fields:
+
+        - ``hits``: how often a result was found in the cache.
+        - ``misses``: how often it was not, and had to be computed.
+        - ``currsize``: the number of results in the cache.
+        - ``nbytes``: their size in bytes, which is an estimate for caches in
+          memory.
+        - ``evictions``: how many results were removed to make room for others.
+        - ``admissions``: how many results were added.
+        - ``rejections``: how many were not added, because there was no room.
+
+        The last four are 0 for caches that do not record them.
+    """
     with _lock:
         policies = dict(_registry)
     return {name: policy.info() for name, policy in policies.items()}
 
 
 def clear_all() -> None:
-    """Clear every registered in-memory cache.
+    """Empty every cache that is in memory.
 
-    A policy whose ``persistent`` attribute is true (the durable on-disk
-    result store) is skipped: this function's purpose is recovering memory,
-    not discarding saved results. Clear a persistent cache explicitly with
-    :func:`clear`.
+    This frees the memory that they use. Results on disk are kept. To delete
+    those as well, use ``pyphi.cache.clear("disk.results")``.
     """
     with _lock:
         policies = list(_registry.values())
@@ -52,7 +80,18 @@ def clear_all() -> None:
 
 
 def clear(name: str) -> None:
-    """Clear one named cache. ``KeyError`` if unknown."""
+    """Empty one cache.
+
+    Parameters
+    ----------
+    name : str
+        The name of the cache, as in :func:`info`.
+
+    Raises
+    ------
+    KeyError
+        If there is no cache with this name.
+    """
     with _lock:
         policy = _registry[name]
     policy.clear()

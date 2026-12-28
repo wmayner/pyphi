@@ -1,13 +1,34 @@
 # visualize/__init__.py
-"""Visualization capabilities for PyPhi objects.
+"""Plots of cause-effect structures, substrates and other PyPhi results.
 
-Pure projection and styling primitives (:func:`project_ces`, :class:`Theme`,
-:data:`DEFAULT_THEME`, :class:`HypergraphGeometry`) require no plotting
-packages. Backend renderers load only the optional libraries they actually use
-(``plotly`` for interactive figures, ``matplotlib`` plus ``networkx`` or
-``seaborn`` where needed for static figures), raising
-:class:`~pyphi.exceptions.MissingOptionalDependenciesError` only if a required
-backend package is absent.
+- :func:`~pyphi.visualize.plot_ces` plots the distinctions and relations of a
+  cause-effect structure, and :func:`~pyphi.visualize.highlight_phi_fold` one Φ-fold
+  within it.
+- :func:`~pyphi.visualize.plot_system`, :func:`~pyphi.visualize.plot_graph` and
+  :func:`~pyphi.visualize.plot_tpm` plot the connections between units and their
+  transition probabilities.
+- :func:`~pyphi.visualize.plot_repertoires` and
+  :func:`~pyphi.visualize.plot_distribution` plot probabilities of states, and
+  :func:`~pyphi.visualize.plot_dynamics` a sequence of states.
+- :func:`~pyphi.visualize.plot_complexes`, :func:`~pyphi.visualize.plot_diff`,
+  :func:`~pyphi.visualize.plot_sweep`, :func:`~pyphi.visualize.plot_trajectory`,
+  :func:`~pyphi.visualize.plot_landscape` and :func:`~pyphi.visualize.plot_optimization`
+  plot the results of the functions with similar names.
+- :func:`~pyphi.visualize.plot_phi_posterior`, :func:`~pyphi.visualize.plot_coverage` and
+  :func:`~pyphi.visualize.plot_edge_probability` plot estimates from data
+  (:mod:`pyphi.estimate`).
+- :func:`~pyphi.visualize.plot_matching`, :func:`~pyphi.visualize.plot_perception` and
+  :func:`~pyphi.visualize.plot_differentiation` plot the results of
+  :mod:`pyphi.matching`.
+- :mod:`pyphi.visualize.ising` plots the response of Ising units.
+
+The plots of connections, transition probabilities, states and Ising units use
+Matplotlib, and return a figure and its axes. All others are interactive Plotly figures:
+call ``fig.show()``, or ``fig.write_html(path)`` to save one. A
+:class:`~pyphi.visualize.Theme` changes the colors, sizes and fonts.
+
+The packages needed come with the ``visualize`` extra. Without them, the functions raise
+:class:`~pyphi.exceptions.MissingOptionalDependenciesError`.
 """
 
 from __future__ import annotations
@@ -126,16 +147,15 @@ def __dir__() -> list[str]:
 
 
 def _as_structure(obj: Any, function: str) -> Any:
-    """The cause-effect structure ``function`` was asked to draw.
+    """Return the cause-effect structure in ``obj``, for use by ``function``.
 
-    A structure (anything carrying ``distinctions`` and ``relations``) is
-    returned as it is, and a full analysis gives its ``ces``.
+    A structure (anything with ``distinctions`` and ``relations``) is returned as it is,
+    and a full analysis gives its ``ces``.
 
     Raises
     ------
     TypeError
-        For anything else, naming the object that was passed and what to
-        pass in its place.
+        For anything else. The message says what was passed and what to pass instead.
     """
     distinctions = getattr(obj, "distinctions", None)
     if (
@@ -175,94 +195,99 @@ def plot_ces(
     star_min_degree: int | None = None,
     max_relations: int | None = None,
 ) -> Any:
-    """Plot a :class:`~pyphi.models.ces.CauseEffectStructure`.
+    """Plot a cause-effect structure in one of five interactive views.
+
+    ``"lattice"``, the default
+        Shows which distinctions include which others. Each marker is a distinction,
+        labeled with its mechanism. Its size shows Σφ_r, the sum of φ_r over its
+        relations, and its color φ_d. A line leads down to each distinction whose units
+        are a subset of its own, unless a third distinction comes between them. Height
+        shows how many distinctions are nested below it (see ``rank``). Horizontal
+        position has no meaning.
+    ``"hypergraph"``
+        Shows causes, effects and relations in three dimensions. Each distinction has a
+        marker for its cause purview (brown label) and one for its effect purview (green
+        label). Their size and color show the φ of that cause or effect. Lines connect
+        the two to each other and to the name of the mechanism. Each diamond is a
+        relation face, connected by lines to the causes and effects that overlap in it.
+        It is larger and more opaque the higher its φ_r. The more units a purview or a
+        mechanism has, the higher up it is.
+    ``"scatter"``
+        Shows which distinctions consist of similar units. Those with similar mechanisms
+        and purviews are near each other: the position is given by the first two
+        principal components of the units in them. Size shows Σφ_r. Color shows whether
+        the units in a distinction's purviews include those of another distinction
+        (blue), are included in those of another (red), both (yellow) or neither (gray).
+        A circle is a distinction related to another one, and an open diamond a
+        distinction that is not.
+    ``"matrix"``
+        Shows how strongly each pair of distinctions is related: a heatmap of the sum of
+        φ_r over the relations that contain both. The diagonal shows the φ_r of the
+        relation between a distinction's own cause and effect. Distinctions are in order
+        of the size of their mechanisms.
+    ``"spectrum"``
+        Shows how Σφ_r is distributed over relations of different degree (the number of
+        distinctions in a relation), as a bar for each degree.
+
+    Labels are in upper case for units that are ON and lower case for units that are OFF.
+    Hover over an element to see its values. If the structure covers only some
+    mechanisms, or is one of several tied ones, a note above the figure says so.
 
     Parameters
     ----------
-    ces_ : CauseEffectStructure or ~pyphi.Analysis
-        The cause-effect structure to plot (distinctions and relations). A
-        full analysis is accepted in its place and its ``ces`` is plotted.
-    view : str, optional
-        Which rendering of the structure to produce.
-
-        ``"lattice"``
-            An inclusion partial order over the distinctions drawn as a 2-D
-            Hasse diagram, with marker size given by each distinction's total
-            relation φ and color by its φ.
-        ``"hypergraph"``
-            The 3-D view with cause/effect purviews as vertices and relation
-            faces drawn as star expansions (hub + spokes) by default; raise
-            ``star_min_degree`` to keep degree-2 faces as line segments and
-            degree-3 faces as triangles.
-        ``"scatter"``
-            Distinctions on a deterministic PCA embedding of their unit
-            composition, sized by total relation φ and colored by relational
-            role.
-        ``"matrix"``
-            A distinctions-by-distinctions heatmap of shared relation φ, with
-            self-relation strength on the diagonal. Every relation of the
-            structure is counted, in closed form.
-        ``"spectrum"``
-            A 2-D bar panel of relation count and sum of φ per relation degree,
-            summarizing the high-degree structure.
+    ces_ : CauseEffectStructure or pyphi.Analysis
+        The structure, or a full analysis, whose structure is plotted.
+    view : {"lattice", "hypergraph", "scatter", "matrix", "spectrum"}, optional
+        Which view to draw. Default ``"lattice"``.
     theme : Theme, optional
-        Visual theme.
+        Colors, sizes and fonts.
     unit_labels : UnitLabels, optional
-        Labels for substrate units. Defaults to the labels carried by the
-        distinctions.
+        Labels to use instead of those of the substrate.
     fig : plotly.graph_objects.Figure, optional
-        An existing plotly figure to draw into.
-    layout : str, optional
-        Within-level ordering. In the lattice view, ``"barycentric"`` orders
-        each rank by the mean position of its cover neighbors to reduce edge
-        crossings; in the hypergraph view it orders each shell ring so subsets
-        connected by drawn elements sit at nearby angles, shortening edges.
-        ``"sorted"`` orders by label in both views. ``"embedding"`` (hypergraph
-        view) ignores the shells and positions each MICE by a deterministic
-        embedding of its composition (``HypergraphGeometry.embedding_method``
-        selects ``"mds"``, the default, or ``"pca"``), so proximity reflects
-        compositional similarity.
-    order : str, optional
-        Which partial order the lattice view shows: ``"mechanism"`` orders
-        distinctions by subset relation on their mechanisms; ``"purview_union"``
-        by subset relation on the unions of their cause and effect purviews.
-    rank : str, optional
-        Vertical placement in the lattice view: ``"chain"`` places each
-        distinction at its longest-down-chain rank (compact); ``"size"`` at the
-        cardinality of its mechanism or purview union, leaving gaps at sizes
-        with no distinctions.
-    size_by : str, optional
-        Marker size encoding (lattice and scatter views):
-        ``"sum_phi_relations"``, ``"phi"``, or ``None`` for uniform markers.
-    color_by : str, optional
-        Marker color encoding (lattice and scatter views). ``None`` (the
-        default) uses the view's default — ``"phi"`` for the lattice, ``"role"``
-        for the scatter. Both views accept ``"phi"`` and ``"sum_phi_relations"``;
-        the scatter additionally accepts ``"role"``.
+        A figure to add the plot to. By default, a new one is made.
+    layout : {"barycentric", "sorted", "embedding"}, optional
+        The arrangement of the lattice and the hypergraph. ``"barycentric"``, the
+        default, puts connected elements near each other. ``"sorted"`` puts those at the
+        same height in the order of their labels. ``"embedding"``, only for the
+        hypergraph, puts causes and effects that consist of similar units near each
+        other, whatever their size.
+    order : {"mechanism", "purview_union"}, optional
+        What the lattice compares to decide whether one distinction includes another: the
+        units of their mechanisms (the default), or those of their cause and effect
+        purviews combined.
+    rank : {"chain", "size"}, optional
+        What height in the lattice shows. With ``"chain"``, the default, it is the length
+        of the longest series of distinctions below, each including the next. With
+        ``"size"`` it is the number of units that ``order`` compares.
+    size_by : {"sum_phi_relations", "phi"} or None, optional
+        What the size of the markers shows in the lattice and the scatter view: Σφ_r (the
+        default), φ_d or, if None, nothing.
+    color_by : {"phi", "sum_phi_relations", "role"}, optional
+        What the color of the markers shows in the lattice and the scatter view: φ_d (the
+        default of the lattice), Σφ_r or, only in the scatter view, the overlap of
+        purviews described above (its default).
     geometry : HypergraphGeometry, optional
-        Layout knobs for the hypergraph view.
+        Distances between the elements of the hypergraph.
     show : tuple of str, optional
-        Element classes the hypergraph view draws, from ``"purviews"``,
-        ``"mechanisms"``, ``"cause_effect_links"``,
-        ``"mechanism_purview_links"``, ``"two_faces"``, ``"three_faces"`` and
-        ``"higher_faces"``. Defaults to all of them.
+        What to draw in the hypergraph: any of ``"purviews"``, ``"mechanisms"``,
+        ``"cause_effect_links"``, ``"mechanism_purview_links"``, ``"two_faces"``,
+        ``"three_faces"`` and ``"higher_faces"``. The default is everything. Faces drawn
+        as diamonds, by default all of them, belong to ``"higher_faces"`` whatever their
+        degree.
     degrees : int or tuple of int, optional
-        Restrict the hypergraph view to relation faces of these degrees.
-        Defaults to all degrees present.
-    star_min_degree : int, optional
-        In the hypergraph view, the lowest relation-face degree drawn as a star
-        expansion (hub + spokes); lower degrees keep their geometric form
-        (degree-2 lines, degree-3 triangles). Must be 2, 3, or 4. ``2`` (the
-        default) draws every face as a star; ``4`` keeps degree-2 lines and
-        degree-3 triangles.
+        The degrees of the relation faces to draw in the hypergraph. The degree of a face
+        is the number of causes and effects that overlap in it. The default is every
+        degree.
+    star_min_degree : {2, 3, 4}, optional
+        The lowest degree of the relation faces that are drawn as diamonds in the
+        hypergraph. Below it, a face of degree 2 is a line and one of degree 3 a
+        triangle. Default 2.
     max_relations : int, optional
-        Draw only the strongest ``max_relations`` relations by φ_r as relation
-        faces in the hypergraph view, which says so in its title. If None,
-        every relation is drawn when the set is enumerable; analytically
-        computed relations (not enumerable) default to the strongest 1000.
-        Only the hypergraph view draws individual relations. Marker sizes
-        and symbols, the matrix and the spectrum are totals over every
-        relation of the structure and do not depend on this limit.
+        How many relations to draw in the hypergraph. If there are more, those with the
+        highest φ_r are drawn, and the title says how many that is. The default is 1000,
+        unless the structure holds a list of its relations
+        (:class:`~pyphi.relations.ConcreteRelations`), which are then all drawn. The
+        other views always cover every relation.
 
     Returns
     -------
@@ -272,16 +297,18 @@ def plot_ces(
     Raises
     ------
     TypeError
-        If ``ces_`` is neither a cause-effect structure nor a full analysis;
-        if it is not relation-closed (e.g. a :class:`PhiFold`; use
-        :func:`highlight_phi_fold` to render a fold against its parent
-        structure); or if ``show``, ``degrees``, ``geometry`` or
-        ``max_relations`` has the wrong type.
+        If ``ces_`` is not a structure or a full analysis, or if it is a Φ-fold, for
+        which :func:`highlight_phi_fold` is the function to use. Also if ``show``,
+        ``degrees``, ``geometry`` or ``max_relations`` has the wrong type.
     ValueError
-        If ``view``, ``layout``, ``order``, ``rank``, ``size_by``,
-        ``color_by``, ``star_min_degree`` or an element of ``show`` is not
-        one of the values listed above, or ``max_relations`` is negative.
-        The arguments are checked whichever view is drawn.
+        If the structure has no distinctions, or if an argument is not one of the values
+        above. This is checked even for arguments that the view does not use.
+
+    Examples
+    --------
+    >>> from pyphi import examples
+    >>> ces = examples.grid3_system().ces()
+    >>> fig = plot_ces(ces, view="matrix")
     """
     ces_ = _as_structure(ces_, "plot_ces")
     if not getattr(ces_, "relation_closed", True):
@@ -355,7 +382,7 @@ def plot_ces(
 
 
 def _label_coverage(figure: Any, structure: Any) -> Any:
-    """Identify a restricted or representative structure on the exported plot."""
+    """Add a note to ``figure`` if ``structure`` is partial or one of several."""
     labels = []
     scope = getattr(structure, "scope", None)
     if scope is not None:
@@ -399,54 +426,31 @@ def highlight_phi_fold(
     star_min_degree: int | None = None,
     max_relations: int | None = None,
 ) -> Any:
-    """Plot a cause-effect structure dimmed, highlighting a Φ-fold.
+    """Plot a cause-effect structure in gray, with one Φ-fold in color.
 
-    The whole structure is drawn in grey in the hypergraph view, and over it,
-    in the theme's colors, the fold: its distinctions and the faces of every
-    relation that contains at least one of them. Those relations reach
-    distinctions outside the fold, so a highlighted face may end on a
-    purview that stays grey.
-
-    Call with a single :class:`PhiFold` to highlight it against its own
-    ``parent``, or with ``(ces_, phi_fold)`` to highlight any object with a
-    ``distinctions`` attribute against an explicit structure.
+    A Φ-fold is a set of distinctions together with every relation that contains at least
+    one of them. The figure is the hypergraph view of :func:`plot_ces`, in which the
+    distinctions of the Φ-fold and the faces of its relations are in color. Its relations
+    can contain distinctions outside the Φ-fold, so a colored face can be connected to
+    gray markers.
 
     Parameters
     ----------
-    ces_ : CauseEffectStructure or PhiFold
-        The full cause-effect structure, or a fold (whose ``parent`` supplies
-        the background).
-    phi_fold : object, optional
-        An object with a ``distinctions`` attribute giving the distinctions to
-        highlight; they are matched to the structure's by mechanism. Omit when
-        ``ces_`` is a fold. For a relation-closed object (an
-        :class:`InducedSubstructure`), only the faces whose relata all belong
-        to it are highlighted, since those are its relations.
+    ces_ : PhiFold or CauseEffectStructure or pyphi.Analysis
+        The Φ-fold, which is shown within the structure it was taken from. Alternatively
+        the structure, with the part to highlight as ``phi_fold``.
+    phi_fold : PhiFold or InducedSubstructure, optional
+        The part of ``ces_`` to highlight. Its distinctions are found in ``ces_`` by
+        their mechanisms. For an :class:`~pyphi.models.ces.InducedSubstructure`, which
+        has only the relations among its own distinctions, only those are highlighted.
     theme : Theme, optional
-        Visual theme for the highlighted fold; the dimmed background style is
-        derived from it.
-    unit_labels : UnitLabels, optional
-        Labels for substrate units.
-    fig : plotly.graph_objects.Figure, optional
-        An existing plotly figure to draw into.
-    geometry : HypergraphGeometry, optional
-        Layout knobs.
-    show : tuple of str, optional
-        Element classes to draw.
-    layout : str, optional
-        ``"barycentric"``, ``"sorted"`` or ``"embedding"``, as in the
-        hypergraph view of :func:`plot_ces`.
-    degrees : int or tuple of int, optional
-        Restrict both passes to relation faces of these degrees.
-    star_min_degree : int, optional
-        The lowest relation-face degree drawn as a star expansion, as in
-        :func:`plot_ces`.
+        Colors, sizes and fonts of the highlighted part.
+    unit_labels, fig, geometry, show, layout, degrees, star_min_degree
+        As in :func:`plot_ces`.
     max_relations : int, optional
-        Draw only the strongest ``max_relations`` relations of the structure
-        by φ_r; defaults to the strongest 1000 for analytically-computed
-        relations. The fold's relations are highlighted among those drawn,
-        so a fold whose relations are all weaker than the limit admits shows
-        no highlighted face; raise the limit to see them.
+        How many relations of the structure to draw, as in :func:`plot_ces`. Relations of
+        the Φ-fold that are not among them are missing from the figure; raise the limit
+        to see them.
 
     Returns
     -------
@@ -456,7 +460,16 @@ def highlight_phi_fold(
     Raises
     ------
     TypeError
-        If called with a single argument that is not a :class:`PhiFold`.
+        If ``phi_fold`` is not given and ``ces_`` is not a Φ-fold, or if ``ces_`` is not
+        a structure or a full analysis.
+    ValueError
+        If the structure has no distinctions.
+
+    Examples
+    --------
+    >>> from pyphi import examples
+    >>> ces = examples.grid3_system().ces()
+    >>> fig = highlight_phi_fold(ces.fold([(0, 1)]))
     """
     from pyphi.models.ces import PhiFold
 

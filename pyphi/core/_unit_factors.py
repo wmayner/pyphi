@@ -1,5 +1,5 @@
 # pyright: strict
-"""Internal per-unit marginalized TPM factors for repertoire algebra."""
+"""Each unit's inputs, outputs and transition probabilities within a system."""
 
 from __future__ import annotations
 
@@ -17,12 +17,27 @@ from pyphi.utils import state_of
 
 @dataclass(frozen=True, slots=True)
 class _UnitFactors:
-    """Cached per-unit marginalized cause/effect factors and local wiring.
+    """One unit's connections and transition probabilities within a system.
 
-    Internal computation helper owned by :class:`~pyphi.system.System` for
-    :mod:`pyphi.core.repertoire_algebra` and IIT 4.0 kernels. Public code
-    uses :class:`~pyphi.core.unit.Unit` (substrate-level) and
-    :class:`~pyphi.models.state_specification.UnitState` (system-level).
+    A :class:`~pyphi.system.System` keeps one for each of its units, for the
+    functions of :mod:`pyphi.core.repertoire_algebra`. The public descriptions of
+    a unit are :class:`~pyphi.core.unit.Unit` and
+    :class:`~pyphi.models.state_specification.UnitState`.
+
+    Attributes
+    ----------
+    index : int
+        The unit's index in the substrate.
+    state : int
+        The unit's current state.
+    inputs, outputs : frozenset of int
+        The units with a connection to this unit, and those it has a connection
+        to, after any partition of the system.
+    cause_marginal, effect_marginal : numpy.ndarray
+        The unit's cause and effect transition probabilities, with one input axis
+        per substrate unit and a last axis for the unit's own state. They are
+        averaged over the states of the units that are not inputs, whose axes
+        have size 1.
     """
 
     index: int
@@ -40,7 +55,24 @@ def build_unit_factors(
     substrate_state: tuple[int, ...],
     indices: tuple[int, ...],
 ) -> dict[int, _UnitFactors]:
-    """Build per-unit marginalized cause/effect factors keyed by unit index."""
+    """Compute the connections and transition probabilities of each unit of a system.
+
+    Parameters
+    ----------
+    cause_marginal, effect_marginal : CauseMarginals or FactoredTPM
+        The system's cause and effect transition probabilities.
+    cm : numpy.ndarray
+        The connectivity matrix, without the connections that a partition cuts.
+    substrate_state : tuple of int
+        The current state of the whole substrate.
+    indices : tuple of int
+        The units of the system.
+
+    Returns
+    -------
+    dict of int to _UnitFactors
+        One entry per unit in ``indices``.
+    """
     unit_states = state_of(indices, substrate_state)
     result: dict[int, _UnitFactors] = {}
     for index, state in zip(indices, unit_states, strict=True):

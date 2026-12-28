@@ -1,5 +1,21 @@
 # pyright: strict
-"""Causal marginalization — named operations against IIT 4.0 Eq. 3 / Eq. 4."""
+"""A system's transition probabilities with its background units accounted for.
+
+The units of a substrate outside a candidate system are its background. They
+contribute nothing to the system's cause-effect power, so their influence is
+removed from the transition probabilities first:
+
+- For effects, :func:`effect_marginal` holds the background units in their
+  current states (Albantakis et al. 2023, Eq. 3).
+- For causes, :func:`cause_marginal` averages over the previous states of the
+  background units, weighted by their probability given the current state of the
+  whole substrate (Eq. 4). :func:`cause_conditioned` instead holds them in given
+  states, the convention used for IIT 3.0.
+
+All of these are forward probabilities, of a unit's state given the preceding
+state. The backward probabilities of a cause repertoire follow from them by
+Bayes' rule (:func:`pyphi.core.repertoire_algebra.cause_repertoire`).
+"""
 
 from __future__ import annotations
 
@@ -24,23 +40,22 @@ _MAX_INTERMEDIATE_ELEMENTS = 2**27
 
 
 type _CauseTails = dict[tuple[int, int], tuple[NDArray[np.float64], NDArray[np.int64]]]
-"""Per-letter Eq. 4 likelihoods that lose precision when stored in binary64.
+"""Probabilities from Eq. 4 that are too small to be stored accurately as floats.
 
-Each pair holds the mantissas and exponents before final rounding. The
-axes are the in-system parents in ascending order. Only rare likelihoods
-need this extra representation. The marginal itself stays in [0, 1].
+The keys are a unit and one of its states. Each value holds the mantissas and
+the exponents of the probabilities before the final rounding, with one axis per
+parent of the unit in the system, in ascending order.
 """
 
 
 class CauseMarginals:
-    """Cause factors for a set of output units — IIT 4.0 Eq. 4.
+    """Each system unit's transition probabilities given the system's previous state.
 
-    Maps each output unit ``i`` to its cause factor of shape
-    ``(*alphabet_sizes, k_i)`` in the substrate-global axis convention
-    (size-1 input axes mark non-dependence, exactly as in
-    :class:`~pyphi.core.tpm.factored.FactoredTPM` factors, and
-    ``.factor(i)`` mirrors that class's accessor). Holds only the
-    requested output units.
+    :attr:`System.cause_marginal <pyphi.system.System.cause_marginal>` returns one.
+    ``factor(i)[(*s, v)]`` is the probability that unit ``i`` is in state ``v``
+    when the previous state was ``s``, with the background units accounted for
+    as in :func:`cause_marginal` or :func:`cause_conditioned`. Only the system's
+    units have a factor.
     """
 
     __slots__ = ("_factors",)
@@ -50,11 +65,25 @@ class CauseMarginals:
 
     @property
     def indices(self) -> tuple[int, ...]:
-        """The output-unit indices, ascending."""
+        """The units of the system, in ascending order."""
         return tuple(sorted(self._factors))
 
     def factor(self, i: int) -> NDArray[np.float64]:
-        """The cause factor for output unit ``i``."""
+        """Return unit ``i``'s probabilities given the previous state of the system.
+
+        Parameters
+        ----------
+        i : int
+            The index of the unit, one of :attr:`indices`.
+
+        Returns
+        -------
+        numpy.ndarray
+            An array with one axis per unit of the substrate, for its previous
+            state, and a last axis for unit ``i``'s own state. The axes of the
+            background units, and of units that unit ``i`` does not depend on, have
+            size 1.
+        """
         return self._factors[i]
 
     def __eq__(self, other: object) -> bool:
@@ -74,6 +103,7 @@ class CauseMarginals:
 
 
 def _check_intermediate(size: int) -> None:
+    """Raise an error if a table would have too many entries."""
     if size > _MAX_INTERMEDIATE_ELEMENTS:
         raise exceptions.IntractableCauseInversionError(
             f"cause inversion would materialize an intermediate of {size} "
@@ -83,7 +113,7 @@ def _check_intermediate(size: int) -> None:
 
 
 def _merged_elements(shapes: list[tuple[int, ...]]) -> int:
-    """Element count of the broadcast product of arrays with these shapes."""
+    """Return the number of entries in the product of arrays with these shapes."""
     size = 1
     for k in range(len(shapes[0])):
         size *= max(s[k] for s in shapes)
@@ -97,7 +127,7 @@ _UNDERFLOW_SHIFT = -1080
 def _frexp_from_array(
     arr: NDArray[np.float64],
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Split a non-negative array into ``(mantissa, int64 exponent)``."""
+    """Return a nonnegative array as an array of mantissas and one of exponents."""
     m, e = np.frexp(np.asarray(arr, dtype=np.float64))
     return np.asarray(m, dtype=np.float64), np.asarray(e, dtype=np.int64)
 
@@ -108,7 +138,7 @@ def _frexp_mul(
     m2: NDArray[np.float64],
     e2: NDArray[np.int64],
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Multiply two ``(mantissa, exponent)`` arrays without underflow."""
+    """Multiply two arrays that are given as mantissas and exponents."""
     m, carry = np.frexp(m1 * m2)
     e = np.where(m > 0.0, e1 + e2 + carry, 0)
     return np.asarray(m, dtype=np.float64), np.asarray(e, dtype=np.int64)
@@ -121,11 +151,10 @@ def _frexp_sum(
     *,
     keepdims: bool = False,
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Sum a non-negative ``(mantissa, exponent)`` array along ``axis``.
+    """Sum an array that is given as mantissas and exponents over some axes.
 
-    Masks zero mantissas before finding each reduction slice's maximum exponent
-    (including all-zero slices), shifts each slice relative to its own maximum,
-    and re-normalizes the summed mantissa into ``(sum_m, sum_e)``.
+    The entries that are added together are first scaled by the largest of them, so that
+    the sum is correct even if they are all too small for a float.
     """
     if isinstance(axis, tuple) and not axis:
         return m, e
@@ -152,7 +181,7 @@ def _frexp_sum(
 
 
 def _frexp_sum_all(m: NDArray[np.float64], e: NDArray[np.int64]) -> tuple[float, int]:
-    """Sum all entries of a non-negative ``(mantissa, exponent)`` array."""
+    """Return the sum of all entries of an array of mantissas and exponents."""
     pos = m > 0.0
     if not pos.any():
         return 0.0, 0
@@ -172,11 +201,13 @@ def _replay_binary_cause(
     result: NDArray[np.float64],
     mask: NDArray[np.bool_],
 ) -> None:
-    """Round small Eq. 4 entries on the same binary law as a micro-unit.
+    """Recompute small cause probabilities of a binary unit with exact integers.
 
-    The full observation is already known to have positive likelihood.
-    Independent components cancel in the posterior normalization. Use
-    compact parent labels so this works above NumPy's dimension limit.
+    These are entries of :func:`_cause_marginal_factored`. The current state must be
+    known to have a positive probability. Only the units that are connected to the unit's
+    background inputs are used (:func:`~pyphi.core.tpm._dyadic.connected_outputs`),
+    because the others cancel when the weights are normalized. No array has an axis for
+    every unit, so there can be more units than an array can have axes.
     """
     parents = factored.parents(unit)
     keep = tuple(i for i in parents if i not in system)
@@ -221,7 +252,10 @@ def _check_binary_rounding(
     unit: int,
     result: NDArray[np.float64],
 ) -> None:
-    """Include exact subnormal products that never raised an underflow."""
+    """Recompute the smallest probabilities exactly.
+
+    As floats they can lose accuracy without NumPy reporting an underflow.
+    """
     mask = (result > 0) & (result < 2.0**-1021)
     if np.any(mask) and all(a == 2 for a in factored.alphabet_sizes):
         _replay_binary_cause(factored, state, system, unit, result, mask)
@@ -238,7 +272,12 @@ def _divide_cause_frexp(
     unit: int,
     tails: _CauseTails | None,
 ) -> NDArray[np.float64]:
-    """Normalize an exponent-tracked cause factor and recheck small entries."""
+    """Return a unit's cause probabilities as floats, given their unnormalized values.
+
+    The probabilities near the smallest float are computed again with exact integers if
+    this is possible. If ``tails`` is given, it receives the mantissas and exponents of
+    the output states for which a probability is too small to be accurate as a float.
+    """
     pos = num_m > 0.0
     if not pos.any():
         return np.zeros(num_m.shape, dtype=np.float64)
@@ -287,7 +326,7 @@ def _sum_product_frexp_raw(
     slices: list[NDArray[np.float64]],
     keep_axes: frozenset[int],
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Per-cell ``(mantissa, exponent)`` greedy elimination without normalization."""
+    """Compute :func:`_sum_product` with a separate exponent for each entry."""
     factors = [_frexp_from_array(s) for s in slices]
     n = factors[0][0].ndim
     remaining = [k for k in range(n) if k not in keep_axes]
@@ -320,19 +359,16 @@ def _sum_product(
     slices: list[NDArray[np.float64]],
     keep_axes: frozenset[int],
 ) -> NDArray[np.float64]:
-    """Marginal of ``∏ slices`` over ``keep_axes`` by greedy elimination.
+    """Multiply arrays and sum the product over all axes except ``keep_axes``.
 
-    All arrays are full-ndim with size-1 axes marking non-dependence, so
-    ufunc broadcasting aligns factors with no explicit axis bookkeeping
-    (valid up to numpy's 64-dimension limit; ``np.einsum`` and
-    ``np.broadcast_shapes`` have lower caps and cannot be used here). Each
-    step eliminates the axis whose merged product of involved slices is
-    smallest, ties breaking toward the lowest axis index — deterministic
-    given shapes.
+    All arrays have the same number of axes. An axis of size 1 means that the array does
+    not depend on that variable. The axes are summed over one at a time, each time the
+    one for which the product of the arrays that depend on it is smallest, or the first
+    of these. ``np.einsum`` is not used because it allows fewer axes than an array can
+    have.
 
-    Runs in plain float64 (bit-identical to dense elimination); callers run
-    under ``np.errstate(under="raise")`` and fall back to
-    :func:`_sum_product_frexp_raw` on ``FloatingPointError``.
+    Callers make NumPy raise ``FloatingPointError`` on underflow, and then use
+    :func:`_sum_product_frexp_raw` instead.
     """
     factors = list(slices)
     n = factors[0].ndim
@@ -371,11 +407,11 @@ def _cause_marginal_factored_frexp(
     background_axes: tuple[int, ...],
     tails: _CauseTails | None,
 ) -> CauseMarginals:
-    """Exponent-tracked ``(mantissa, exponent)`` Eq. 4 fallback delaying division.
+    """Compute :func:`_cause_marginal_factored` with a separate exponent for each entry.
 
-    Preserves Boolean support on the stored input factors across arbitrary
-    intermediate products and sums. Binary probabilities near the
-    subnormal range can then use the compact integer calculation.
+    This is for probabilities that are too small for a float. The division is delayed to
+    the end, so that no product or sum before it is lost to underflow. Binary
+    probabilities near the smallest float are then recomputed with exact integers.
     """
     pr_m, pr_e = _sum_product_frexp_raw(slices, keep_axes=relevant)
     norm_m, norm_e = _frexp_sum_all(pr_m, pr_e)
@@ -403,20 +439,19 @@ def _cause_marginal_factored(
     *,
     _tails: _CauseTails | None = None,
 ) -> CauseMarginals:
-    """Cause factors for the system units — IIT 4.0 Eq. 4.
+    """Return each system unit's cause factor (Albantakis et al. 2023, Eq. 4).
 
-    For each system unit ``i`` and output value ``s_i``:
+    For a unit ``i``, a previous state ``s`` of the system and a state ``v`` of the
+    unit::
 
-        factor_i(s_t)[s_i] = Σ_{w_t} P(s_i | s_t, w_t) · (pr_bg(s_t, w_t) / norm)
+        factor_i[s, v] = Σ_w P(s_i = v | s, w) · weight(w) / Σ_w weight(w)
 
-    where ``pr_bg`` is the joint likelihood of the observed state summed
-    over the system past, ``norm`` sums it over all past states, and the
-    outer sum runs over background past states. Evaluated as a sum-product
-    contraction over the factored TPM's dependence structure: the joint
-    likelihood is never materialized over all substrate units, and the
-    background weight carries real extent only on background axes some
-    system factor depends on. Factors are returned only for output units
-    in ``unit_indices``.
+    where ``w`` runs over the previous states of the background units and
+    ``weight(w)`` is the probability of the observed current state of the
+    substrate, summed over the previous states of the system. The weight is
+    computed by eliminating one unit at a time, so no array over every unit of the
+    substrate is needed, and it has an axis only for the background units that some
+    system unit depends on.
     """
     n = factored.n_units
     system = frozenset(unit_indices)
@@ -464,7 +499,7 @@ def _checked_keep_shape(
     keep_vars: frozenset[int],
     alphabet_sizes: tuple[int, ...],
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Validate and return ``(shape, sorted_vars)`` for a kept-variable array."""
+    """Return the shape of a table over ``keep_vars``, and these variables in order."""
     out_vars = tuple(sorted(keep_vars))
     shape = tuple(int(alphabet_sizes[v]) for v in out_vars)
     _check_intermediate(math.prod(shape))
@@ -475,7 +510,10 @@ def _align_and_multiply_compact(
     factors: list[tuple[NDArray[np.float64], tuple[int, ...]]],
     alphabet_sizes: tuple[int, ...],
 ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
-    """Multiply compact ``(array, var_indices)`` factors without full-ndim padding."""
+    """Multiply tables that have axes only for the variables that they depend on.
+
+    Returns the product and its variables.
+    """
     all_vars = tuple(sorted({v for _, vs in factors for v in vs}))
     shape = tuple(int(alphabet_sizes[v]) for v in all_vars)
     _check_intermediate(math.prod(shape))
@@ -499,7 +537,7 @@ def _align_and_mul_frexp_compact(
     factors: list[tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]],
     alphabet_sizes: tuple[int, ...],
 ) -> tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]:
-    """Multiply aligned compact ``(mantissa, exponent, var_indices)`` factors."""
+    """Compute :func:`_align_and_multiply_compact` for mantissas and exponents."""
     all_vars = tuple(sorted({v for _, _, vs in factors for v in vs}))
     shape = tuple(int(alphabet_sizes[v]) for v in all_vars)
     _check_intermediate(math.prod(shape))
@@ -536,7 +574,7 @@ def _compact_sum_product_frexp_raw(
     keep_vars: frozenset[int],
     alphabet_sizes: tuple[int, ...],
 ) -> tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]:
-    """Per-cell ``(mantissa, exponent)`` compact greedy elimination without scaling."""
+    """Compute :func:`_compact_sum_product` with a separate exponent for each entry."""
     active: list[tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]] = []
     for arr, vs in factors:
         peak = float(np.max(arr)) if arr.size else 0.0
@@ -615,13 +653,15 @@ def _compact_sum_product(
     keep_vars: frozenset[int],
     alphabet_sizes: tuple[int, ...],
 ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
-    """Marginal of ``∏ factors`` over ``keep_vars`` via compact greedy elimination.
+    """Multiply tables and sum the product over all variables except ``keep_vars``.
 
-    Rescales each intermediate product by its maximum so multiplying factors
-    across hundreds of units never underflows float64 (the positive scalar
-    cancels identically in ``weight = pr_bg / pr_bg.sum()``). Callers run
-    under ``np.errstate(under="raise")`` and fall back to
-    :func:`_compact_sum_product_frexp_raw` on ``FloatingPointError``.
+    The tables have axes only for the variables that they depend on. Each intermediate
+    result is divided by its largest entry, so that a product over hundreds of units does
+    not become too small for a float. The result is therefore correct only up to a common
+    factor, which cancels when it is normalized.
+
+    Callers make NumPy raise ``FloatingPointError`` on underflow, and then use
+    :func:`_compact_sum_product_frexp_raw` instead.
     """
     active: list[tuple[NDArray[np.float64], tuple[int, ...]]] = []
     for arr, vs in factors:
@@ -687,11 +727,10 @@ def _cause_marginal_compact_frexp(
     relevant: frozenset[int],
     tails: _CauseTails | None,
 ) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
-    """Exponent-tracked ``(mantissa, exponent)`` compact Eq. 4 fallback.
+    """Compute :func:`cause_marginal_compact` with a separate exponent for each entry.
 
-    Delays normalization until the final division, preserving Boolean support
-    on the stored input factors. The binary retry also uses compact
-    factors and keeps the observed and forward rows consistent.
+    This is for probabilities that are too small for a float. The division is delayed to
+    the end, so that no product or sum before it is lost.
     """
     alphabet = factored.alphabet_sizes
     system = frozenset(unit_indices)
@@ -747,13 +786,36 @@ def cause_marginal_compact(
     *,
     _tails: _CauseTails | None = None,
 ) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
-    """Compact cause factors for ``unit_indices`` without NumPy's 64-axis cap.
+    """Return :func:`cause_marginal`'s probabilities as tables over each unit's parents.
 
-    Computes the exact IIT 4.0 Eq. 4 background-marginalized cause factor for
-    each unit ``i`` in ``unit_indices`` directly over compact parent-only
-    arrays, returning ``(tables, inputs)`` where ``tables[i]`` has shape
-    ``(*(alphabet[p] for p in inputs[i]), alphabet[i])`` and ``inputs[i]``
-    contains only system parents in ascending unit order.
+    These tables have no axis for units that a unit does not depend on, so they
+    exist for substrates with more units than a NumPy array can have dimensions.
+
+    Parameters
+    ----------
+    factored : FactoredTPM
+        The TPM of the substrate.
+    state : tuple of int
+        The current state of the whole substrate, one entry per unit.
+    unit_indices : tuple of int
+        The units of the system. All other units are background.
+
+    Returns
+    -------
+    tables : dict of int to numpy.ndarray
+        For each system unit, its transition probabilities given the previous
+        states of its parents in the system: one axis per parent, then an axis
+        for the unit's own state.
+    parents : dict of int to tuple of int
+        For each system unit, the parents that index its table, in ascending
+        order.
+
+    Raises
+    ------
+    pyphi.exceptions.StateUnreachableBackwardsError
+        If no previous state of the substrate leads to ``state``.
+    pyphi.exceptions.IntractableCauseInversionError
+        As for :func:`cause_marginal`.
     """
     n = factored.n_units
     alphabet = factored.alphabet_sizes
@@ -829,21 +891,36 @@ def cause_marginal(
     *,
     _tails: _CauseTails | None = None,
 ) -> CauseMarginals:
-    """Cause factors for the system units — IIT 4.0 Eq. 4.
+    """Return each unit's transition probabilities given the system's previous state.
 
-    Returns a :class:`CauseMarginals` mapping each unit in ``unit_indices``
-    to its cause factor of shape ``(*alphabet_sizes, k_i)`` in the
-    substrate-global axis convention: ``P(s_i,t | s_{M,t+1} = state_M)``
-    per output unit, with background units marginalized under
-    ``pr_bg / norm`` weighting. Joint/array inputs are converted to
-    :class:`~pyphi.core.tpm.factored.FactoredTPM` first.
+    The previous states of the background units are averaged out, weighted by
+    their probability given the current state of the whole substrate, with a
+    uniform prior (Albantakis et al. 2023, Eq. 4).
+
+    Parameters
+    ----------
+    tpm : FactoredTPM or JointTPM
+        The TPM of the substrate.
+    state : tuple of int
+        The current state of the whole substrate, one entry per unit.
+    unit_indices : tuple of int
+        The units of the system. All other units are background.
+
+    Returns
+    -------
+    CauseMarginals
+        One array per system unit. The product of their entries for the system's
+        current state is the probability that a given previous state of the system
+        leads to it.
 
     Raises
     ------
+    pyphi.exceptions.StateUnreachableBackwardsError
+        If no previous state of the substrate leads to ``state``.
     pyphi.exceptions.IntractableCauseInversionError
-        If an intermediate contraction exceeds the size limit or a
-        binary posterior near the subnormal range cannot be resolved
-        within the integer budget.
+        If an intermediate array would be too large because the units are too
+        densely connected, or if a probability near the smallest float cannot be
+        computed exactly within the limits of the integer calculation.
     """
     if isinstance(tpm, FactoredTPM):
         return _cause_marginal_factored(tpm, state, unit_indices, _tails=_tails)
@@ -856,17 +933,27 @@ def cause_conditioned(
     unit_indices: tuple[int, ...],
     background: Mapping[int, int],
 ) -> CauseMarginals:
-    """Cause factors with background units conditioned at their observed
-    state — the PyPhi 1.x convention.
+    """Return each unit's transition probabilities with the background held fixed.
 
-    Each output unit ``i`` in ``unit_indices`` gets the forward factor
-    ``P(s_i,t+1 | s_t)`` with the background input axes fixed at
-    ``background`` (kept as size-1 dims), in the same
-    ``(*alphabet_sizes, k_i)`` substrate-global axis convention as
-    :func:`cause_marginal`. Equivalent to IIT 4.0 Eq. 4 evaluated on the
-    background-conditioned TPM, where the background weight is identically
-    1. Bayesian inversion and normalization happen downstream in the
-    repertoire algebra, exactly as for the marginalized factors.
+    This replaces :func:`cause_marginal` when
+    ``config.formalism.iit.background_conditioning`` is
+    ``"CONDITION_CURRENT_STATE"``, the convention of PyPhi 1.x and IIT 3.0. The
+    previous states of the background units are taken to be the given ones instead
+    of being averaged over.
+
+    Parameters
+    ----------
+    tpm : FactoredTPM or JointTPM
+        The TPM of the substrate.
+    unit_indices : tuple of int
+        The units of the system.
+    background : mapping of int to int
+        The background units, each with the state to hold it in.
+
+    Returns
+    -------
+    CauseMarginals
+        One array per system unit, laid out as for :func:`cause_marginal`.
     """
     if not isinstance(tpm, FactoredTPM):
         tpm = FactoredTPM.from_joint(tpm.to_array())
@@ -878,7 +965,23 @@ def effect_marginal(
     tpm: TPM,
     background: Mapping[int, int],
 ) -> TPM:
-    """Forward TPM conditioned on external state — IIT 4.0 Eq. 3."""
+    """Return the TPM of the substrate with the background held in its current state.
+
+    This gives a system's effect probabilities (Albantakis et al. 2023, Eq. 3).
+
+    Parameters
+    ----------
+    tpm : FactoredTPM or JointTPM
+        The TPM of the substrate.
+    background : mapping of int to int
+        The background units, each with its current state.
+
+    Returns
+    -------
+    FactoredTPM or JointTPM
+        A TPM over the same units, of the same class as ``tpm``, that no longer
+        depends on the background units. It still includes their own next states.
+    """
     if isinstance(tpm, FactoredTPM):
         return _effect_marginal_factored(tpm, background)
     return tpm.condition(background)
@@ -888,5 +991,5 @@ def _effect_marginal_factored(
     factored: FactoredTPM,
     background: Mapping[int, int],
 ) -> FactoredTPM:
-    """Condition a factored TPM on background nodes."""
+    """Condition a factored TPM on the background units."""
     return factored.condition(background)
