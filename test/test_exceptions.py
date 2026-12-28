@@ -21,7 +21,6 @@ from pyphi.formalism.iit4._product_bounds import ZeroTieCertificate
 from pyphi.formalism.iit4.bounds import BoundViolationError
 from pyphi.formalism.iit4.bounds import UpperBound
 from pyphi.models.distinctions import ResolvedDistinctions
-from pyphi.resolve_ties import NotAComplex
 
 _STATE = (1, 0)
 _BEFORE = (0, 1)
@@ -46,8 +45,6 @@ _CASES: tuple[tuple[type[BaseException], tuple[object, ...]], ...] = (
     (TransitionUnreachableError, (_BEFORE, _AFTER)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, _CUSTOM)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, "")),
-    (NotAComplex, ([("a",), ("b",)], "Existence")),
-    (NotAComplex, ([("a",), ("b",)], "Integration", "budget exhausted")),
     (BoundViolationError, ("system", 1.5, _BOUND)),
     (CertifiedZero, (ZeroTieCertificate((((0,), (1,)),), True),)),
     (_Underflow, (Decimal("1e-400"),)),

@@ -2183,22 +2183,19 @@ def _resolve_pair_sias(
     partitions. A single search and a campaign that divides the partitions both use
     this function, so they select the same pair.
     """
-    # Apply the per-state max-min cascade at the Integration level.
-    # The Composition step of the cascade requires a ``big_phi`` value
-    # on each per-pair SIA (CES Φ), which the SIA does not carry; the
-    # Integration budget keeps that key out of the resolver's read
-    # path.
-    ctx = resolve_ties.ResolutionContext(max_escalation_level="Integration")
-    outcome = resolve_ties.resolve_state_tie(per_pair_sias, context=ctx)
-    chosen_key = outcome.resolved
-    # If φₛ alone decides, nothing is tied. The outcome then lists every pair
-    # that was compared.
-    tied_keys: list = [] if chosen_key is not None else list(outcome.tied_set)
+    # numerics: exact — zero does not tie with a positive φₛ, however small.
+    positive = [key for key, sia in per_pair_sias.items() if sia.phi > 0]
+    candidates = positive or list(per_pair_sias)
+    # numerics: exact — ties are measured from the largest value itself.
+    best = max(float(per_pair_sias[key].phi) for key in candidates)
+    tied_keys: list = [
+        key for key in candidates if numerics.eq(float(per_pair_sias[key].phi), best)
+    ]
     alternatives: tuple[StatePair, ...] = tuple(tied_keys)
+    chosen_key = tied_keys[0] if len(tied_keys) == 1 else None
     information_violation = False
     winners: list = []
     if chosen_key is None:
-        assert tied_keys, "cascade outcome has neither winner nor ties"
         # S1: readings tied at φ_s escalate to Composition (Φ) — but only
         # among readings that exist. When every tied reading has φ_s = 0
         # the system is not a complex under any of them; nothing remains
@@ -2273,17 +2270,7 @@ def _resolve_pair_sias(
         original_cause=system_state.cause,
         original_effect=system_state.effect,
     )
-    # Only readings genuinely tied with the winner at φ_s are ties; the
-    # other evaluated specified-state readings lost the cascade outright.
-    # numerics: tolerant — same equality the cascade's argmax uses.
-    mip_sia.set_ties(
-        tuple(
-            pair_sia
-            for pair_sia in per_pair_sias.values()
-            if bool(pair_sia) == bool(mip_sia)
-            and numerics.eq(float(pair_sia.phi), float(mip_sia.phi))
-        )
-    )
+    mip_sia.set_ties(tuple(per_pair_sias[key] for key in alternatives))
     return mip_sia
 
 

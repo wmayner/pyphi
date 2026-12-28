@@ -1982,24 +1982,6 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_resolve_ties_cascade",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_maximal_existence_principle",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "implements",
-      "source": "pyphi_resolve_ties_cascade",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_resolving_ties",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
       "source": "pyphi_resolve_ties_partitions",
       "source_file": "pyphi/resolve_ties.py",
       "target": "papers_2023_iit_4_0_s1_tie_resolution",
@@ -2010,42 +1992,6 @@
       "confidence_score": 0.85,
       "relation": "implements",
       "source": "pyphi_resolve_ties_purviews",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_tie_resolution",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "implements",
-      "source": "pyphi_resolve_ties_resolve_complex_tie",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_maximal_existence_principle",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "implements",
-      "source": "pyphi_resolve_ties_resolve_complex_tie",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_tie_resolution",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "cites",
-      "source": "pyphi_resolve_ties_resolve_state_tie",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_resolving_ties",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "implements",
-      "source": "pyphi_resolve_ties_resolve_state_tie",
       "source_file": "pyphi/resolve_ties.py",
       "target": "papers_2023_iit_4_0_s1_tie_resolution",
       "weight": 1.0
@@ -4769,15 +4715,6 @@
     },
     {
       "_origin": "ast",
-      "community": 100,
-      "file_type": "code",
-      "id": "pyphi_resolve_ties_cascade",
-      "label": "cascade()",
-      "norm_label": "cascade()",
-      "source_file": "pyphi/resolve_ties.py"
-    },
-    {
-      "_origin": "ast",
       "community": 146,
       "file_type": "code",
       "id": "pyphi_resolve_ties_partitions",
@@ -4792,24 +4729,6 @@
       "id": "pyphi_resolve_ties_purviews",
       "label": "purviews()",
       "norm_label": "purviews()",
-      "source_file": "pyphi/resolve_ties.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 225,
-      "file_type": "code",
-      "id": "pyphi_resolve_ties_resolve_complex_tie",
-      "label": "resolve_complex_tie()",
-      "norm_label": "resolve_complex_tie()",
-      "source_file": "pyphi/resolve_ties.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 365,
-      "file_type": "code",
-      "id": "pyphi_resolve_ties_resolve_state_tie",
-      "label": "resolve_state_tie()",
-      "norm_label": "resolve_state_tie()",
       "source_file": "pyphi/resolve_ties.py"
     },
     {

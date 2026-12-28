@@ -175,7 +175,7 @@ class StateTieEvidence:
                 raise ValueError("a nonunique system state cannot select a winner")
             return
         if self.selected not in (self.maximizers or self.alternatives):
-            raise ValueError("selected system state did not survive the tie cascade")
+            raise ValueError("the selected system state is not one of those that tie")
         expected = (
             "inapplicable"
             if not self.maximizers

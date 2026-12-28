@@ -2398,7 +2398,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Resolving ties between specified states by the later "
                 "postulates: larger φₛ, then larger Φ (S1 Text)",
                 "",
-                "pyphi.resolve_ties.resolve_state_tie",
+                "pyphi.formalism.iit4.SystemIrreducibilityAnalysis.state_tie",
             ),
             (
                 "Analytical computation of Σφ_r and of the number of "

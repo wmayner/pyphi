@@ -101,24 +101,6 @@ class TestResolveClustering:
         assert survivors == [b]
 
 
-class TestCascadeClustering:
-    def test_apply_level_clusters_float_keys(self):
-        a, b = _mips((0.3, 0.15, 1), (0.3 + NOISE, 0.15, 2))
-        level = resolve_ties.CascadeLevel(
-            postulate="Integration", op="argmax", key=lambda m: m.phi
-        )
-        assert set(resolve_ties._apply_level([a, b], level)) == {a, b}
-
-    def test_apply_level_exact_for_bytes(self):
-        a, b = _mips((0.3, 0.15, 1), (0.3, 0.15, 2))
-        level = resolve_ties.CascadeLevel(
-            postulate="Determinism",
-            op="argmin",
-            key=lambda m: m.partition.lex_key(),
-        )
-        assert resolve_ties._apply_level([a, b], level) == (a,)
-
-
 @settings(max_examples=example_budget(200), deadline=None)
 @given(
     base=st.floats(min_value=0.01, max_value=10.0, allow_nan=False),

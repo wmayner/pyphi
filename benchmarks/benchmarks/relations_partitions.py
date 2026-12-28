@@ -144,7 +144,7 @@ class AnalyticalRelationsQueries:
 
 
 class TieResolution:
-    """Cascade and φ-object tie resolution throughput."""
+    """Time to find ties among 500 candidates."""
 
     def setup(self) -> None:
         rng = random.Random(99)
@@ -157,14 +157,6 @@ class TieResolution:
             )
             for _ in range(500)
         ]
-        self.ctx = resolve_ties.ResolutionContext("Composition")
-        self.levels = [
-            resolve_ties.CascadeLevel("Integration", "argmax", lambda c: c.phi),
-            resolve_ties.CascadeLevel("Exclusion", "argmax", lambda c: -len(c.purview)),
-        ]
-
-    def time_cascade_500(self) -> None:
-        resolve_ties.cascade(self.candidates, self.levels, context=self.ctx)
 
     def time_resolve_multi_strategy_500(self) -> None:
         list(
