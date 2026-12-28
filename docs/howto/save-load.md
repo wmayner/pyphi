@@ -91,22 +91,20 @@ record.pyphi_version, record.timestamp, record.wall_time
 
 ## Save your own data
 
-Often a script computes its own numbers from many results. The functions in
-{mod}`pyphi.provenance` save them together with the parameters of the script and the version of
-PyPhi:
+Often a script computes its own numbers from many results. {func}`pyphi.provenance.save_data` saves
+them together with the parameters of the script and the version of PyPhi:
 
 ```{code-cell} python
 from pyphi import provenance
 
-path = provenance.save_json(
+path = provenance.save_data(
     {"mean_phi": 0.13}, ".", "noise-study", params={"seed": 42, "trials": 60}
 )
 path.name
 ```
 
-They never replace a file. If you run the script again, the name ends in `_v2`.
-{func}`~pyphi.provenance.save_npz` does the same for NumPy arrays, and
-{func}`~pyphi.provenance.save_dataframe` for tables.
+It never replaces a file. If you run the script again, the name ends in `_v2`. With `format="npz"`
+it saves NumPy arrays, and with `format="parquet"` a table.
 
 {func}`~pyphi.provenance.read_metadata` returns the parameters and the record from each of these
 files:
