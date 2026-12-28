@@ -1,1 +1,0 @@
-For a substrate of more than 63 units, the error of the methods that return repertoires advised to remove units with `FactoredTPM.subtpm`. That gives the same φ only in IIT 3.0. In IIT 4.0 it changes the φ of causes, which are averaged over the previous states of those units. The error says now that IIT 4.0 can analyze a small part of such a substrate directly.
