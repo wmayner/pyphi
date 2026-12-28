@@ -629,7 +629,11 @@ def test_distinctions_are_those_of_the_structure(version):
         assert distinctions == structure.distinctions
         assert (len(distinctions), len(every)) == (6, 7)
         (other,) = (d for d in every if d.mechanism not in distinctions.mechanisms)
-        assert not other.is_congruent(structure.sia.system_state)
+        specified = structure.sia.system_state
+        assert not (
+            other.cause.is_congruent(specified.cause)
+            and other.effect.is_congruent(specified.effect)
+        )
         assert pyphi.analyze(substrate, state, compute="distinctions") == distinctions
         assert pyphi.analyze(substrate, state, compute="all_distinctions") == every
 
