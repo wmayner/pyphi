@@ -28,6 +28,34 @@ def format_count(n: int) -> str:
     return f"{n:,}" if n < 10**12 else f"~{Decimal(int(n)):.2e}"
 
 
+def format_duration(seconds: float) -> str:
+    """Return a duration in the largest unit that gives a number of at least 2.
+
+    Parameters
+    ----------
+    seconds : float
+        The duration, which can be infinite.
+
+    Returns
+    -------
+    str
+        For example ``"7 minutes"``, or ``"less than 2 seconds"``.
+    """
+    if math.isinf(seconds):
+        return "more than 1e+300 years"
+    for unit, length in (
+        ("years", 365.25 * 86_400),
+        ("days", 86_400),
+        ("hours", 3_600),
+        ("minutes", 60),
+        ("seconds", 1),
+    ):
+        if seconds >= 2 * length:
+            number = seconds / length
+            return f"{number:,.0f} {unit}" if number < 10**6 else f"{number:.1e} {unit}"
+    return "less than 2 seconds"
+
+
 def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:
     """Return a value as text.
 

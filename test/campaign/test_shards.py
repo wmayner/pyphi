@@ -210,7 +210,7 @@ def test_memory_classes_stratify_purview_ranges():
         # A budget above the costliest single purview but below any whole
         # mechanism forces rung 2 (purview-range) splitting.
         specs = plan_ces_shards(
-            _system(), CESScope(), units_per_job=200.0, memory_floor_bytes=0
+            _system(), CESScope(), units_per_job=40.0, memory_floor_bytes=0
         )
     ranges = [s for s in specs if s.kind == "purview_range"]
     assert ranges
@@ -223,7 +223,7 @@ def test_memory_classes_stratify_purview_ranges():
         units[s.mechanism, s.direction, s.memory_bytes].append(s.units)
     assert any(len(group) > 1 for group in units.values())
     for group in units.values():
-        assert len(group) == math.ceil(sum(group) / 200)
+        assert len(group) == math.ceil(sum(group) / 40)
 
 
 def test_plan_bounds_the_purview_enumeration(monkeypatch):

@@ -335,7 +335,6 @@ class TestScopedEstimation:
         assert scoped.purview_evaluations < full.purview_evaluations
 
     def test_mechanism_workloads_sum_matches_estimate(self):
-        from pyphi.cost import PURVIEW_EVALUATION_UNITS
         from pyphi.cost import mechanism_workloads
         from pyphi.scope import AxisScope
         from pyphi.scope import CESScope
@@ -345,10 +344,8 @@ class TestScopedEstimation:
         workloads = mechanism_workloads(substrate, scope=scope)
         scoped = estimate_analysis(substrate, compute="ces", scope=scope)
         assert set(workloads) == {(0,), (0, 1), (0, 2), (0, 1, 2)}
-        assert sum(w.units for w in workloads.values()) == (
-            PURVIEW_EVALUATION_UNITS * scoped.purview_evaluations
-            + scoped.mechanism_partition_sweeps
-        )
+        units = sum(w.units for w in workloads.values())
+        assert units == scoped.distinction_units > 0
 
     def test_partition_sweep_count_matches_enumeration(self):
         from pyphi.cost import partition_sweep_count
@@ -773,6 +770,29 @@ def test_a_system_that_is_not_strongly_connected_needs_no_search(version):
     assert structure.distinction_units == distinctions.distinction_units > 0
     states = None if version == "IIT_3_0" else 2 * 2**n
     assert structure.specified_state_evaluations == states
+
+
+def test_inputs_in_common_take_most_of_the_search_for_the_specified_state():
+    """The average of the effect repertoire over all states then takes long (Eq. 31)."""
+
+    def seconds(n, k):
+        parents = [tuple(sorted((i + d) % n for d in range(k))) for i in range(n)]
+        ring = pyphi.Substrate.from_factors([counting_factor(k)] * n, parents)
+        with pyphi.config.override(mip_search="UPPER_BOUND"):
+            return estimate_analysis(ring, compute="sia").estimated_seconds
+
+    assert seconds(20, 3) < 2
+    assert 10 < seconds(20, 10) < seconds(20, 12)
+
+
+def test_a_time_that_is_too_large_for_a_float_is_infinite():
+    copies = pyphi.Substrate.from_factors(
+        [np.array([[0.9, 0.1], [0.2, 0.8]])] * 1100,
+        [((i + 1) % 1100,) for i in range(1100)],
+    )
+    estimate = estimate_analysis(copies, compute="sia")
+    assert estimate.estimated_seconds == np.inf
+    assert "years" in str(estimate)
 
 
 def test_estimates_grow_with_the_system_whatever_the_method():
