@@ -10,10 +10,10 @@ from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.exceptions import UnresolvedCompositionError
 from pyphi.models import _composition
-from pyphi.models import distinctions as distinctions_module
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.models.distinctions import _congruent_pairs
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
 from pyphi.relations import AnalyticalRelations
@@ -67,29 +67,29 @@ def _effects(distinctions):
 
 
 @pytest.mark.parametrize(
-    ("method", "bound", "nodes", "effects", "sum_phi_r"),
+    ("method", "bound", "work", "effects", "sum_phi_r"),
     [
         ("exhaustive", 4, 0, [(1, 2), (1, 2)], 4),
-        ("exact", 3, 4096, [(1, 2), (1, 2)], 4),
+        ("exact", 3, 1000, [(1, 2), (1, 2)], 4),
         ("greedy", 3, 0, [(0,), (0,)], 3),
     ],
 )
 def test_ways_to_choose_among_combinations(
-    monkeypatch, method, bound, nodes, effects, sum_phi_r
+    monkeypatch, method, bound, work, effects, sum_phi_r
 ):
     # If both effects are (0,), each density is 6 / 2 and one unit is shared. If both
     # are (1, 2), each is 6 / 3 and two units are shared. Otherwise there is no
     # relation. While the second distinction still has its first effect, the first
     # distinction is better off with its own first effect.
-    monkeypatch.setattr(distinctions_module, "_JOINT_READING_BOUND", bound)
-    monkeypatch.setattr(_composition, "_MAX_NODES", nodes)
+    monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", bound)
+    monkeypatch.setattr(_composition, "_MAX_WORK", work)
     pair = [
         _distinction((0,), {4}, {(0,): 6.0, (1, 2): 6.0}),
         _distinction((1,), {5}, {(0,): 6.0, (1, 2): 6.0}),
     ]
     with IIT_4_CONFIG, config.override(allow_greedy_composition=method == "greedy"):
         if method == "greedy":
-            with pytest.warns(PyPhiWarning, match="resolving greedily"):
+            with pytest.warns(PyPhiWarning, match="reached its limit"):
                 resolved = _resolve(*pair)
         else:
             resolved = _resolve(*pair)
@@ -102,7 +102,6 @@ def test_ways_to_choose_among_combinations(
             assert record.gap_upper_bound >= 1
             with (
                 config.override(allow_greedy_composition=False),
-                pytest.warns(PyPhiWarning),
                 pytest.raises(UnresolvedCompositionError) as error,
             ):
                 _resolve(*pair)
@@ -145,7 +144,7 @@ def test_combinations_tie_with_the_largest_sum(monkeypatch, bound):
     Only combinations that tie with the largest sum count, whichever are compared
     first.
     """
-    monkeypatch.setattr(distinctions_module, "_JOINT_READING_BOUND", bound)
+    monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", bound)
     # The tolerance is 0.1. The φ_r of the relation of a distinction with itself is
     # half of the φ of the effect for the pair, and a third for the triple.
     with IIT_4_CONFIG, config.override(precision=1):
@@ -174,7 +173,7 @@ def test_the_choice_maximizes_the_sum_over_the_relations():
                 )
             ).sum_phi()
             for combination in itertools.product(
-                *(distinctions_module._congruent_pairs(d, state) for d in some)
+                *(_congruent_pairs(d, state) for d in some)
             )
         ]
         resolved = some.resolve_congruence(state)

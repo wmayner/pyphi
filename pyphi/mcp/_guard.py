@@ -27,6 +27,8 @@ from pyphi.cost import format_count
 # SPECIFIED_STATE_LIMIT (524,288 = 2 * 2^18). CES_SWEEP_LIMIT admits a fully
 # connected 6-unit binary cause-effect structure under JOINT_PARTITION_ALL
 # (31,938,830 sweeps) and refuses the 7-unit one (1,450,456,298 sweeps).
+# COMPOSITION_WORK_LIMIT allows about six seconds for choosing among tied causes and
+# effects.
 #
 # GUARD_COUNT_BUDGET is the number of steps that the guard spends on counting,
 # which take about five seconds. An analysis that needs more is refused: a
@@ -42,6 +44,7 @@ SIA_DP_UNIT_LIMIT = 1_500_000
 CES_SWEEP_LIMIT = 100_000_000
 CES_UPPER_BOUND_UNIT_LIMIT = 25_000_000
 SPECIFIED_STATE_LIMIT = 524_288
+COMPOSITION_WORK_LIMIT = 4_000_000
 GUARD_COUNT_BUDGET = 1_000_000
 
 
@@ -83,7 +86,6 @@ def runtime_budget(
     causes and effects, and to the number of relations that are listed one by one.
     """
     from pyphi.cache.cache_utils import memory_limit_bytes
-    from pyphi.models import _composition
 
     if estimate.system_solver in (
         "dp",
@@ -97,7 +99,7 @@ def runtime_budget(
     return _work.Budget(
         {
             "specified-state pairs": pairs,
-            "Composition work units": _composition._MAX_WORK,  # pyright: ignore[reportPrivateUsage]
+            "Composition work units": COMPOSITION_WORK_LIMIT,
             "concrete relations": min(
                 RELATION_LIMIT, memory_limit_bytes() // (4 * RELATION_BYTES)
             ),

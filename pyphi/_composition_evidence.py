@@ -63,8 +63,8 @@ class CompositionEvidence:
         found. This does not prove that there is none, because only a few
         combinations are examined.
     search_nodes : int or None
-        How many partial combinations the search visited. None if every combination
-        was compared.
+        How many steps the search took. Each looks at many combinations together. None
+        if every combination was compared.
     search_work : int or None
         How much of its budget of operations the search used.
     gap_upper_bound : float or None

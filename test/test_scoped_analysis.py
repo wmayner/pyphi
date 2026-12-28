@@ -690,29 +690,26 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
     from pyphi.warnings import PyPhiWarning
 
     sub, scope = _tied_structure_and_scope()
-    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
+    monkeypatch.setattr(_composition, "_MAX_WORK", 0)
     with pyphi.config.override(
         **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
     ):
         from pyphi.condensation import composition_score
         from pyphi.exceptions import UnresolvedCompositionError
 
-        with (
-            pytest.warns(PyPhiWarning, match="resolving greedily"),
-            pytest.raises(UnresolvedCompositionError) as err,
-        ):
+        with pytest.raises(UnresolvedCompositionError) as err:
             pyphi.analyze(sub, (0,) * 4)
         assert err.value.distinctions.composition.status == "uncertified"
         with (
             pyphi.config.override(allow_greedy_composition=True),
-            pytest.warns(PyPhiWarning, match="resolving greedily"),
+            pytest.warns(PyPhiWarning, match="reached its limit"),
         ):
             full = pyphi.analyze(sub, (0,) * 4)
             with pytest.raises(UnresolvedCompositionError):
                 composition_score(full.ces)
         with (
             pyphi.config.override(allow_greedy_composition=True),
-            pytest.warns(PyPhiWarning, match="resolving greedily"),
+            pytest.warns(PyPhiWarning, match="reached its limit"),
         ):
             part = pyphi.analyze(sub, (0,) * 4, scope=scope)
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 import warnings
 from collections import defaultdict
 from collections.abc import Iterable
@@ -48,6 +49,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
+from pyphi.provenance import _PACKAGE_ROOT
 from pyphi.provenance import _use_recorded_precision
 from pyphi.serializable import Serializable
 from pyphi.warnings import PyPhiWarning
@@ -623,11 +625,12 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             if ``system_state`` lacks a cause or an effect, or they cover
             different units.
         UnresolvedCompositionError
-            If more than 4,096 combinations of tied readings have to be compared,
-            the exact search does not find the best one within its budget, and
+            If the ties can be combined in so many ways that the search for the
+            best combination reaches its limit, and
             ``config.infrastructure.allow_greedy_composition`` is off. The
-            error's ``distinctions`` attribute holds an approximate choice. With
-            that setting on, the approximate choice is returned with a warning.
+            error's ``distinctions`` attribute holds the best combination that
+            the search found. With that setting on, this combination is returned
+            with a warning.
 
         Notes
         -----
@@ -663,13 +666,18 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         )
         if method == "greedy":
             result.check_composition()
+            warnings.warn(
+                "The causes and effects of the distinctions tie in so many ways that "
+                "the search for the combination with the largest Φ reached its limit. "
+                "The structure has the best combination found. Another one may have a "
+                "larger Φ",
+                PyPhiWarning,
+                skip_file_prefixes=(f"{_PACKAGE_ROOT}{os.sep}",),
+            )
         return result
 
 
 type _Pair = tuple[MaximallyIrreducibleCause, MaximallyIrreducibleEffect]
-
-# Up to this many combinations of readings are compared one by one.
-_JOINT_READING_BOUND = 4096
 
 
 def _reading_key(mice: MaximallyIrreducibleCauseOrEffect) -> tuple:
@@ -781,9 +789,8 @@ def _choose_congruent_readings(
 
     Notes
     -----
-    Every combination whose Σφ_r equals the exact maximum up to
-    ``config.numerics.precision`` counts as one of the best. :mod:`._composition`
-    describes how they are found.
+    Every combination whose Σφ_r equals the largest up to
+    ``config.numerics.precision`` counts as one of the best.
     """
     # A distinction with φ_d = 0 is not part of a structure either
     # (Albantakis et al. 2023, Eq. 48).
@@ -805,54 +812,29 @@ def _choose_congruent_readings(
 
     # Readings with the same contribution give the same Φ whatever the other
     # readings are, so only the first of them is compared.
-    groups: list[list[list[_Pair]]] = []
-    rows: list[list[_composition.Reading]] = []
+    groups: list[dict[_composition.Reading, list[_Pair]]] = []
     for _, pairs in entries:
-        by_contribution: defaultdict[_composition.Reading, list[_Pair]]
-        by_contribution = defaultdict(list)
+        same: dict[_composition.Reading, list[_Pair]] = {}
         for pair in pairs:
-            by_contribution[_contribution(*pair)].append(pair)
-        rows.append(list(by_contribution))
-        groups.append(list(by_contribution.values()))
-    combinations = math.prod(map(len, rows))
-
-    stats, gap = None, None
-    if combinations <= _JOINT_READING_BOUND:
-        method = "exhaustive" if combinations > 1 else "equivalent"
-        maximizers = _composition.maximizers(rows)
-        choice = maximizers[0]
-    else:
-        stats = _composition.SearchStats()
-        choice = _composition.select(rows, stats=stats)
-        if choice is not None:
-            method, maximizers = "exact", [choice]
-        else:
-            warnings.warn(
-                "Exact joint resolution could not certify a choice among "
-                f"{combinations} tied reading combinations. PyPhi is resolving "
-                "greedily per distinction, which may not attain the Φ-maximal "
-                "structure",
-                PyPhiWarning,
-                stacklevel=3,
-            )
-            method, maximizers = "greedy", []
-            choice, total = _composition.one_at_a_time(rows)
-            gap = stats.gap(total)
+            same.setdefault(_contribution(*pair), []).append(pair)
+        groups.append(same)
+    best = _composition.choose([list(same) for same in groups])
+    readings = [list(same.values()) for same in groups]
 
     def pairs_of(choice: Sequence[int]) -> list[_Pair]:
-        return [group[j][0] for group, j in zip(groups, choice, strict=True)]
+        return [row[j][0] for row, j in zip(readings, choice, strict=True)]
 
     def alternatives() -> Iterable[list[_Pair]]:
         """Yield the other combinations with the largest Φ."""
-        for maximizer in maximizers:
+        for maximizer in best.maximizers:
             pairs = pairs_of(maximizer)
-            if maximizer != choice:
+            if maximizer != best.choice:
                 yield pairs
             for i in tied:
-                for equivalent in groups[i][maximizer[i]][1:]:
+                for equivalent in readings[i][maximizer[i]][1:]:
                     yield [*pairs[:i], equivalent, *pairs[i + 1 :]]
 
-    resolved = build(pairs_of(choice))
+    resolved = build(pairs_of(best.choice))
     # There can be very many alternatives. Look for a different structure only
     # among the first few of them.
     profiles = _unit_profiles(resolved)
@@ -868,19 +850,19 @@ def _choose_congruent_readings(
         options=tuple(
             ReadingOptions(
                 tuple(map(int, entries[i][0].mechanism)),
-                tuple(tuple(map(_reading, group)) for group in groups[i]),
+                tuple(tuple(map(_reading, group)) for group in readings[i]),
             )
             for i in tied
         ),
-        selected=tuple(choice[i] for i in tied),
-        maximizers=tuple(tuple(m[i] for i in tied) for m in maximizers),
-        complete=method in ("equivalent", "exhaustive"),
+        selected=tuple(best.choice[i] for i in tied),
+        maximizers=tuple(tuple(m[i] for i in tied) for m in best.maximizers),
+        complete=best.method in ("equivalent", "exhaustive"),
         distinct_witness=witness,
-        search_nodes=None if stats is None else stats.nodes,
-        search_work=None if stats is None else stats.work,
-        gap_upper_bound=gap,
+        search_nodes=best.nodes,
+        search_work=best.work,
+        gap_upper_bound=best.gap,
     )
-    return resolved, method, evidence
+    return resolved, best.method, evidence
 
 
 class UnresolvedDistinctions(Distinctions):
@@ -985,8 +967,8 @@ class ResolvedDistinctions(Distinctions):
         - ``"exhaustive"``: the Φ of every combination was compared.
         - ``"exact"``: a search proved which combination gives the largest Φ
           without comparing them all.
-        - ``"greedy"``: ties were resolved one distinction at a time, so another
-          combination may give a larger Φ.
+        - ``"greedy"``: the search reached its limit. This is the best
+          combination that it found, and another one may give a larger Φ.
         - ``None``: not recorded.
 
         See :doc:`/howto/tie-breaking`.

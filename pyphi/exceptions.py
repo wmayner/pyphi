@@ -244,26 +244,26 @@ class UnresolvedCompositionError(RuntimeError):
     ties can be combined in so many ways that the search reaches its limit
     first.
 
-    ``distinctions`` has an approximate choice, made for one distinction after
-    another. To accept such choices, set
-    ``pyphi.config.allow_greedy_composition`` to ``True``. A comparison between
-    systems, or between tied states of a system, needs the exact value and
-    raises the error in either case.
+    ``distinctions`` has the best choice that the search found. To accept such
+    choices, set ``pyphi.config.allow_greedy_composition`` to ``True``. A
+    comparison between systems, or between tied states of a system, needs the
+    exact value and raises the error in either case.
 
     See :doc:`/howto/tie-breaking`.
 
     Attributes
     ----------
     distinctions : ResolvedDistinctions
-        The distinctions with the approximate choice of causes and effects.
+        The distinctions with the best choice of causes and effects found.
     """
 
     def __init__(self, distinctions: "ResolvedDistinctions") -> None:
         self.distinctions = distinctions
         super().__init__(
-            "The search budget could not certify the Φ-maximal mechanism readings. "
-            "Inspect exception.distinctions for the feasible representative. "
-            "Set allow_greedy_composition=True for best-effort reporting only."
+            "The causes and effects of the distinctions tie in so many ways that the "
+            "search for the combination with the largest Φ reached its limit. The "
+            "attribute 'distinctions' of this error has the best combination found. To "
+            "accept it, set allow_greedy_composition=True"
         )
 
     def __reduce__(self):

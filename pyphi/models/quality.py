@@ -73,7 +73,7 @@ class ReadingQuality(TypedDict):
     composition_certified : bool or None
         Whether the chosen combination is known to give the largest Φ.
     composition_search_nodes : int or None
-        How many partial combinations the search for the largest Φ visited.
+        How many steps the search for the largest Φ took.
     composition_search_work : int or None
         How much of its budget of operations that search used.
     composition_gap_upper_bound : float or None

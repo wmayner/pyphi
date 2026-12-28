@@ -208,7 +208,7 @@ it was found:
 | `"equivalent"` | All combinations give the same $\Phi$. |
 | `"exhaustive"` | PyPhi compared every combination, up to 4,096. |
 | `"exact"` | There were more. PyPhi proved which one is best without comparing them all. |
-| `"greedy"` | PyPhi chose the best option for one mechanism after another. $\Phi$ can fall short of the largest value. This happens only with `allow_greedy_composition=True`. |
+| `"greedy"` | The search reached its limit, and this is the best combination that it found. $\Phi$ can fall short of the largest value. This happens only with `allow_greedy_composition=True`. |
 | `None` | Not recorded, for example in an old file. |
 
 Whether other combinations give the same $\Phi$ is a different question, which
@@ -242,7 +242,7 @@ from the one shown, if PyPhi found one.
 If there are too many combinations, PyPhi may reach the limit of its search without a proof.
 It then raises an `UnresolvedCompositionError`
 ({ref}`what you can do about it <unresolved-composition>`). With
-`allow_greedy_composition=True` you get an approximation instead, and
+`allow_greedy_composition=True` you get the best combination that it found instead, and
 `composition.gap_upper_bound` says how much larger $\Phi$ could be at most. PyPhi doesn't use
 such a value to decide between tied states of a system, or between overlapping systems. In
 these cases it raises the error all the same.
