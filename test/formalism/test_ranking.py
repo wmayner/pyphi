@@ -149,7 +149,7 @@ def _assert_ranks(phi, rows, exact, rules):
 
     stopped = _minimum_partition(phi, rows, rules, stop=True)
     reducible = np.flatnonzero(exact <= 0)
-    if len(reducible) and reducible[0] < len(rows) - 1:
+    if len(reducible):
         assert len(stopped) == 1
         assert stopped.partition.number == reducible[0]
     else:

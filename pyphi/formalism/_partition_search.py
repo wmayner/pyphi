@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
+from collections.abc import Mapping
+from collections.abc import Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import islice
@@ -28,7 +30,7 @@ from ._ranking import Evaluated
 
 type Level = Literal["mechanism", "system"]
 type Bounds = tuple[int, int | None]
-type RangeOutcome = tuple[list[Any], bool]
+type RangeOutcome = list[Any]
 
 MAX_WAITING = 64
 """The number of analyses to collect before the ones that aren't needed are dropped."""
@@ -120,7 +122,16 @@ def search_partitions(
         return replacement[1](fn, partitions, criterion, keep, options)
     if keep is not None:
         partitions = filter(keep, partitions)
-    return map_fold(fn, partitions, folder=_PartitionFold(criterion), **options)
+    found = map_fold(fn, partitions, folder=_PartitionFold(criterion), **options)
+    # If the search could end at the last partition, it counts as one that ended before.
+    found.complete = found.complete and not _can_end(found.analyses, options)
+    return found
+
+
+def _can_end(analyses: Sequence[Any], options: Mapping[str, Any]) -> bool:
+    """Whether a search can end at the last of these analyses."""
+    stop = options.get("shortcircuit_func")
+    return bool(stop and analyses and stop(analyses[-1]))
 
 
 # ---- divided searches ----
@@ -164,9 +175,8 @@ def evaluate_range(
     -------
     list of tuple
         For each search, for example over each of several tied specified states: the
-        partitions that can affect the result, and whether every partition in the range
-        was evaluated. The search ends early at one with φ = 0 if ``shortcircuit_sia``
-        is on.
+        partitions that can affect the result. The last of them has φ = 0 if the search
+        ended there.
     """
     outcomes: list[RangeOutcome] = []
 
@@ -183,8 +193,7 @@ def evaluate_range(
             in_range = filter(keep, in_range)
         fold = _PartitionFold(criterion)
         found = map_fold(fn, in_range, folder=fold, **{**options, "total": None})
-        kept = [found.analyses[row].partition for row in found.needed()]
-        outcomes.append((kept, found.complete))
+        outcomes.append([found.analyses[row].partition for row in found.needed()])
         # The query goes on as if there were no partitions.
         return Evaluated([], criterion, complete=False)
 
@@ -220,19 +229,13 @@ def combine_ranges(
         keep: Callable[[Any], Any] | None,  # noqa: ARG001
         options: dict[str, Any],
     ) -> Evaluated:
-        stop = options.get("shortcircuit_func")
         more = options.get("map_kwargs") or {}
         analyses: list[Any] = []
-        complete = True
-        ranges = iter(next(searches))
-        for partitions_kept, whole in ranges:
+        for partitions_kept in next(searches):
             analyses.extend(fn(partition, **more) for partition in partitions_kept)
-            if not whole or (stop and partitions_kept and stop(analyses[-1])):
-                # The undivided search ends here. It has evaluated every partition only
-                # if this is the last one.
-                complete = whole and not any(partitions for partitions, _ in ranges)
-                break
-        return Evaluated(analyses, criterion, complete=complete)
+            if _can_end(analyses, options):
+                return Evaluated(analyses, criterion, complete=False)
+        return Evaluated(analyses, criterion)
 
     with _replace(level, search):
         return query()

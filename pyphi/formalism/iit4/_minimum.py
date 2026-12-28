@@ -113,9 +113,7 @@ class MinimumPartition(Ranking):
         if stop:
             for row in np.flatnonzero(found._phi <= values.rounding).tolist():
                 if found._is_reducible(row):
-                    # The last partition is found only after all the others.
-                    last = row + 1 == len(rows)
-                    return found if last else cls(of, values, rows[[row]], criterion)
+                    return cls(of, values, rows[[row]], criterion)
         return found
 
     def _refine(self, rows: NDArray[np.intp]) -> None:

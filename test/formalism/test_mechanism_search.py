@@ -721,8 +721,11 @@ def test_specified_states_that_tie_each_have_a_partition(stop):
 
 
 @pytest.mark.parametrize("direction", Direction.both())
-def test_a_zero_over_the_last_partition_leaves_a_margin(direction):
-    """All 2,085 partitions are evaluated if only the last one has φ = 0."""
+def test_a_zero_over_the_last_partition_leaves_no_margin(direction):
+    """As if it were another one, because the order depends on the numbers of the units.
+
+    Of the 2,085 partitions, only the last one has φ = 0.
+    """
     # In the all-ON state, a target has probability 48/64 if it keeps every source or
     # only the one in the reverse position, and 47/64 for every other set.
     odd = np.bitwise_count(np.arange(16)) % 2
@@ -736,8 +739,8 @@ def test_a_zero_over_the_last_partition_leaves_a_margin(direction):
         found = system.find_mip(direction, units, units, state=specified)
         with _tables.disabled():
             expected = system.find_mip(direction, units, units, state=specified)
-    assert found.phi == 0
-    assert found.partition_margin > 0
+    assert found.phi == expected.phi == 0
+    assert found.partition_margin is None
     assert_same_mip(found, expected)
 
 

@@ -15,7 +15,9 @@ little doesn't. In IIT 3.0, values tie up to ``config.numerics.precision``.
 *What is reported.* All the minimum partitions are reported, with their margin, which is
 how far the closest other partition is, and the runner-up, which is the closest one that
 doesn't tie. If φ is zero over some partition, the mechanism or system is reducible. Any
-such partition shows it, so only one is reported, and there is no runner-up.
+such partition shows it, so only one is reported, and there is no runner-up. By default
+the search ends there. Then there is no margin either, even if this partition is the last
+one, because the order of the partitions depends on how the units are numbered.
 """
 
 from __future__ import annotations
@@ -219,7 +221,7 @@ class Ranking(ABC):
         How they are compared.
     complete : bool, optional
         Whether every partition that could affect the margin or the runner-up is
-        included. It is false if the search ended when it found φ = 0.
+        included. It is false if φ is zero and the search could end there.
     """
 
     def __init__(self, criterion: Criterion, *, complete: bool = True) -> None:
