@@ -544,8 +544,9 @@ def _certified_ceiling_modes() -> tuple[bool, bool]:
 
     measure = resolve_system_measure(_config.formalism.iit.system_phi_measure)
     use_ii = bool(getattr(measure, "applies_intrinsic_information_requirement", False))
-    tol = 10.0 ** (-int(_config.numerics.precision))
-    use_perturbation = tol < 0.5 and _bounds._effect_perturbation_applicable()
+    use_perturbation = (
+        numerics.tolerance() < 0.5 and _bounds._effect_perturbation_applicable()
+    )
     return use_ii, use_perturbation
 
 
@@ -760,7 +761,7 @@ def _same_system(a: MacroSystem, b: MacroSystem) -> bool:
     return (
         windows(a) == windows(b)
         and all(
-            np.allclose(x.factor(i), y.factor(i), rtol=0.0, atol=numerics._epsilon())
+            np.allclose(x.factor(i), y.factor(i), rtol=0.0, atol=numerics.tolerance())
             for x, y in (
                 (a.cause_marginal, b.cause_marginal),
                 (a.effect_marginal, b.effect_marginal),

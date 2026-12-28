@@ -115,6 +115,7 @@ from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.state_specification import StateSpecification
+from pyphi.numerics import SMALLEST_NORMAL as _SMALLEST_NORMAL
 from pyphi.validate import state_index as _state_index
 
 type _Probabilities = NDArray[np.float64]
@@ -307,9 +308,6 @@ def _single_unit_effect_repertoire(
 
 
 _FLOAT_EPSILON = float(np.finfo(np.float64).eps)
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
-"""The smallest positive normal float64; a smaller positive value is
-subnormal and has lost some or all of its significant bits."""
 
 
 def _rescaled_product(
@@ -858,7 +856,7 @@ def compact_cause_repertoire_bundle(
     -------
     tuple of numpy.ndarray
         The three repertoires, each with one axis per purview unit, in ascending
-        order.
+        order. For an empty purview, each has a single entry.
     """
     extracted = compact_directional_unit_factors(cs)
     if extracted is None:
@@ -867,10 +865,7 @@ def compact_cause_repertoire_bundle(
     _, _, tables, inputs = extracted
     ordered_purview = tuple(sorted(purview))
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
-    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
-    if not ordered_purview:
-        one = _freeze(np.array([1.0], dtype=np.float64))
-        return one, one, one
+    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview) or (1,)
     _validate_array_size(
         math.prod(p_shape), "forward cause repertoire over purview", ordered_purview
     )
@@ -1483,7 +1478,9 @@ def forward_cause_repertoire(
     -------
     numpy.ndarray
         The probabilities, with one axis per unit of the substrate. Axes of units
-        outside the purview have size 1. In general they do not sum to 1.
+        outside the purview have size 1. In general they do not sum to 1. For an
+        empty purview, this is the probability of the mechanism's state with all its
+        inputs averaged out.
 
     Raises
     ------
@@ -1518,10 +1515,6 @@ def _forward_cause_repertoire_inner(
     shape = repertoire_shape(
         cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
     )
-    if not purview:
-        # An empty purview constrains nothing; the repertoire is the
-        # multiplicative identity, as for ``cause_repertoire``.
-        return np.array([1.0]).reshape(shape)
     _validate_array_size(
         math.prod(shape), "forward cause repertoire over purview", purview
     )
@@ -2194,39 +2187,6 @@ def _unconstrained_forward_effect_split_elim(
     return _freeze(out.reshape(shape))
 
 
-def contract_factor_mean(
-    factors: Sequence[tuple[Any, tuple[Any, ...]]],
-    sizes: dict[Any, int],
-    *,
-    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
-) -> float | None:
-    """Return the average of a product of factors over all of its variables.
-
-    Parameters
-    ----------
-    factors : sequence of tuple
-        The factors, each an array and its ``("m", i)`` variables.
-    sizes : dict
-        The number of states of each variable.
-    max_entries : int, optional
-        The largest number of entries in an intermediate table.
-
-    Returns
-    -------
-    float or None
-        The average, or ``None`` if it needs a larger table.
-    """
-    order = _elimination_order(
-        [variables for _, variables in factors], sizes, max_entries
-    )
-    if order is None:
-        return None
-    current = list(factors)
-    for variable in order:
-        current = _sum_out(current, variable, sizes)
-    return math.prod(float(np.asarray(arr).item()) for arr, _ in current)
-
-
 def _align_log_factors(
     touched: Sequence[tuple[Any, tuple[Any, ...]]],
     sizes: dict[Any, int],
@@ -2406,40 +2366,6 @@ def contract_log_posteriors(
             return -math.inf, -math.inf, assignment, -math.inf
         components.append(math.log(m.item()) + e.item() * ln2)
     return first - log_free, second - log_free, assignment, math.fsum(components)
-
-
-def contract_log_max_top2(
-    log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
-    sizes: dict[Any, int],
-    *,
-    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
-) -> tuple[float, float, dict[Any, int]] | None:
-    """Return the two largest values of a product of factors, and where the first is.
-
-    Parameters
-    ----------
-    log_factors : sequence of tuple
-        The factors, each an array of natural logarithms and its ``("m", i)``
-        variables. A probability of 0 is ``-inf``.
-    sizes : dict
-        The number of states of each variable, including those that no factor
-        depends on.
-    max_entries : int, optional
-        The largest number of entries in an intermediate table.
-
-    Returns
-    -------
-    tuple or None
-        ``(largest, second, state)``. The first two are logarithms, equal if two
-        states tie, and ``state`` gives the state of every variable. ``None`` if a
-        larger table is needed.
-    """
-    order = _elimination_order(
-        [variables for _, variables in log_factors], sizes, max_entries
-    )
-    if order is None:
-        return None
-    return _log_max_top2_in_order(log_factors, sizes, order)
 
 
 def _log_max_top2_in_order(

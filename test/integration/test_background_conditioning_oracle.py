@@ -95,9 +95,6 @@ class TestEndToEnd:
                 nodes = tuple(int(x) for x in key.strip("()").split(",") if x.strip())
                 system = System(basic, (1, 0, 0), subset=nodes)
                 phi = float(iit3.sia(system).phi)
-                # rel, not abs: the (0, 1, 2) full-substrate EMD sum carries
-                # the same ~1e-6 floating-point residual as the 2.3125
-                # canonical value elsewhere in the suite (e.g.
-                # test/formalism/test_complexes.py), which compares it with
-                # the same tolerance.
+                # PyPhi 1.2.0 rounds each φ and each distance to 6 decimal
+                # places before it adds them.
                 assert phi == pytest.approx(expected["phi"], rel=1e-6, abs=1e-6), key

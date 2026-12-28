@@ -93,6 +93,28 @@ def test_distinctions_hold_no_concepts_attribute():
     assert restored == distinctions
 
 
+@pytest.mark.parametrize(
+    "cls",
+    [
+        pyphi.System,
+        pyphi.actual.TransitionSystem,
+        pyphi.actual.Transition,
+        pyphi.formalism.iit4.SystemIrreducibilityAnalysis,
+        models.IIT3SystemIrreducibilityAnalysis,
+        models.AcSystemIrreducibilityAnalysis,
+        models.Distinctions,
+    ],
+)
+def test_an_error_inside_a_property_keeps_its_own_message(cls, monkeypatch):
+    """Python calls ``__getattr__`` also when a property raises AttributeError.
+
+    The message must then name what the property lacked, not the property.
+    """
+    monkeypatch.setattr(cls, "broken", property(lambda _: ().shape), raising=False)
+    with pytest.raises(AttributeError, match="'tuple' object has no attribute 'shape'"):
+        _ = cls.__new__(cls).broken
+
+
 def test_reachable_systems_takes_state_then_subset():
     from pyphi.substrate import reachable_systems
 

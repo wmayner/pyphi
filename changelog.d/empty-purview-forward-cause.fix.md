@@ -1,0 +1,1 @@
+Fixed `forward_cause_repertoire` and `unconstrained_forward_cause_repertoire` for an empty purview. They returned 1, and now return the probability of the mechanism's state with all its inputs averaged out, as `forward_cause_probability` does. No φ depends on this value.

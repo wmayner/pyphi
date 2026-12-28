@@ -5,6 +5,7 @@
 import hashlib
 from collections.abc import Generator
 from collections.abc import Iterable
+from collections.abc import Mapping
 from collections.abc import Sequence
 from itertools import chain
 from itertools import combinations
@@ -393,6 +394,40 @@ def iter_with_default(seq: Iterable[Any], default: object) -> Generator[Any]:
         if default is NO_DEFAULT:
             raise ValueError("Cannot iterate over empty sequence without default")
         yield default
+
+
+def missing_attribute(
+    obj: object, name: str, renamed: Mapping[str, str] | None = None
+) -> Any:
+    """Raise the error of an attribute that an object does not have.
+
+    This is for the ``__getattr__`` method of a class with attributes that PyPhi 2.0
+    renamed. Python calls that method also when a property raises
+    :exc:`AttributeError`. The property is then read again, so that the error says
+    what the property itself was missing.
+
+    Parameters
+    ----------
+    obj : object
+        The object.
+    name : str
+        The attribute.
+    renamed : Mapping[str, str], optional
+        The new name of each renamed attribute. The message gives it if ``obj`` has
+        an attribute of that name.
+
+    Raises
+    ------
+    AttributeError
+        If ``obj`` has no such attribute, or the property raises it.
+    """
+    if hasattr(type(obj), name):
+        return object.__getattribute__(obj, name)
+    message = f"{type(obj).__name__!r} object has no attribute {name!r}"
+    new = (renamed or {}).get(name)
+    if new is not None and hasattr(obj, new):
+        message += f". PyPhi 2.0 renamed it `{new}`"
+    raise AttributeError(message)
 
 
 # PyPhi 1.x comparison helpers that 2.0 moved to ``pyphi.numerics``.

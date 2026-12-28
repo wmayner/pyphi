@@ -1039,27 +1039,9 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "measures_distribution_absolute_pointwise_mutual_information",
-      "source_file": "pyphi/measures/distribution.py",
-      "target": "papers_2024_upper_bounds_pointwise_mutual_information",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
       "source": "measures_distribution_generalized_intrinsic_difference",
       "source_file": "pyphi/measures/distribution.py",
       "target": "papers_2026_intrinsic_cause_effect_power_intrinsic_specification",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.75,
-      "relation": "implements",
-      "source": "measures_distribution_iit_4_small_phi",
-      "source_file": "pyphi/measures/distribution.py",
-      "target": "papers_2026_intrinsic_cause_effect_power_intrinsic_information",
       "weight": 1.0
     },
     {
@@ -3211,29 +3193,11 @@
     },
     {
       "_origin": "ast",
-      "community": 57,
-      "file_type": "code",
-      "id": "measures_distribution_absolute_pointwise_mutual_information",
-      "label": "absolute_pointwise_mutual_information()",
-      "norm_label": "absolute_pointwise_mutual_information()",
-      "source_file": "pyphi/measures/distribution.py"
-    },
-    {
-      "_origin": "ast",
       "community": 25,
       "file_type": "code",
       "id": "measures_distribution_generalized_intrinsic_difference",
       "label": "generalized_intrinsic_difference()",
       "norm_label": "generalized_intrinsic_difference()",
-      "source_file": "pyphi/measures/distribution.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 57,
-      "file_type": "code",
-      "id": "measures_distribution_iit_4_small_phi",
-      "label": "iit_4_small_phi()",
-      "norm_label": "iit_4_small_phi()",
       "source_file": "pyphi/measures/distribution.py"
     },
     {

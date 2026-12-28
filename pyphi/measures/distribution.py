@@ -1,4 +1,3 @@
-# metrics/distribution.py
 """Measures of the difference between probability distributions.
 
 A φ value measures how much a probability distribution changes when a mechanism
@@ -76,29 +75,24 @@ from pyphi import numerics
 from pyphi import validate
 from pyphi.cache import registry as _cache_registry
 from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.distribution import flatten
 from pyphi.distribution import marginal
 from pyphi.distribution import marginal_zero
 from pyphi.exceptions import MissingOptionalDependenciesError
+from pyphi.measures.protocols import COMPOSITE_PARAMETERS
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
+from pyphi.measures.protocols import MeasureRegistry
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
-from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.measures.protocols import satisfies_distribution_measure
-from pyphi.measures.protocols import satisfies_state_aware_measure
 from pyphi.measures.protocols import satisfies_stateful_distribution_measure
-from pyphi.registry import Registry
 from pyphi.types import Repertoire
 from pyphi.types import State
 
 _LN_OF_2 = math.log(2.0)
 
-# The smallest positive normal float64. A quotient below it is subnormal or
-# zero and has lost some or all of its significant bits.
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 # |log₂| of every normal positive float64 is at most 1024, and at most 1022
 # for the smallest; a logarithm within ±1022 came from a normal quotient.
 _LOG2_NORMAL_BOUND = 1022.0
@@ -139,11 +133,6 @@ def _log2_ratio_by_exponent(p: Any, q: Any) -> Any:
 # ---------------------------------------------------------------------------
 # Alphabet-support helpers
 # ---------------------------------------------------------------------------
-
-
-def _any_alphabet(_alphabet_sizes: tuple[int, ...]) -> bool:
-    """Return ``True`` for units with any numbers of states."""
-    return True
 
 
 class DistanceResult(float):
@@ -324,373 +313,45 @@ class OptionalEMD:
 EMD = OptionalEMD()
 
 
-class DistributionMeasureRegistry(Registry):
-    """The registry for measures that compare two whole distributions.
+distribution_measures = MeasureRegistry("distances between distributions", ("p", "q"))
+"""The registered measures that compare two whole distributions.
 
-    PyPhi's own registry is :data:`distribution_measures`. IIT 3.0 takes its measure
-    for mechanisms from it (``config.formalism.iit.mechanism_phi_measure``).
+A measure takes two distributions ``p`` and ``q``, arrays of the same shape, and returns
+a ``float`` or a :class:`DistanceResult`. If it has an optional ``direction`` parameter,
+PyPhi passes the causal direction to it. IIT 3.0 takes its measure for mechanisms from
+this registry (``config.formalism.iit.mechanism_phi_measure``).
+"""
 
-    Examples
-    --------
-    >>> registry = DistributionMeasureRegistry()
-    >>> @registry.register("MAX_DIFFERENCE")
-    ... def max_difference(p, q):
-    ...     return max(abs(a - b) for a, b in zip(p, q))
-    >>> registry["MAX_DIFFERENCE"]([0.75, 0.25], [0.5, 0.5])
-    0.25
-    """
+composite_measures = MeasureRegistry("composite measures", COMPOSITE_PARAMETERS)
+"""The registered measures for φ and intrinsic information in IIT 4.0.
 
-    # pylint: disable=arguments-differ
+``mechanism_phi_measure``, ``system_phi_measure`` and ``specification_measure`` of
+``config.formalism.iit`` take their values from it. PyPhi calls a measure with the
+keyword arguments ``forward_repertoire``, ``partitioned_forward_repertoire`` and
+``selectivity_repertoire``. They are arrays when every state is evaluated, and single
+probabilities when one state is. The function also takes an optional ``state``: if it is
+given, the function returns the value at that state as a :class:`DistanceResult`. See
+:func:`generalized_intrinsic_difference` for an example.
+"""
 
-    desc = "distribution-to-distribution distance functions"
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Register the decorated function as a measure.
-
-        The function takes two distributions ``p`` and ``q``, arrays of the same shape,
-        and returns a ``float`` or :class:`DistanceResult`. If it also has an optional
-        ``direction`` parameter, PyPhi passes the causal direction to it. See
-        :mod:`pyphi.measures.distribution` for how to select it in the configuration.
-
-        Parameters
-        ----------
-        name : str
-            The name to register the measure under.
-        asymmetric : bool, optional
-            Whether the measure depends on the order of the two distributions. It is
-            stored as the function's ``asymmetric`` attribute.
-        supports_alphabet : callable, optional
-            A function that takes the number of states of each unit, as a tuple, and
-            returns whether the measure can be used for such units. By default the
-            measure can be used for any.
-
-        Returns
-        -------
-        callable
-            The decorator, which returns the function itself.
-
-        Raises
-        ------
-        TypeError
-            From the decorator, if the function's required parameters are not
-            exactly ``p`` and ``q``.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if not satisfies_distribution_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as DistributionMeasure {name!r}: "
-                    f"required params must be exactly (p, q); got "
-                    f"{list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-class StateAwareMeasureRegistry(Registry):
-    """The registry for measures of one distribution at one of its states.
-
-    PyPhi's own registry is :data:`state_aware_measures`. It holds
-    ``INTRINSIC_DIFFERENTIATION`` (:func:`intrinsic_differentiation`), which is part of
-    :func:`intrinsic_information`.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "pointwise state-aware measures"
-
-    def register(
-        self,
-        name: str,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Register the decorated function as a measure.
-
-        The function takes a distribution ``p`` and a ``state``, the index of an entry
-        of the squeezed distribution, and returns a ``float`` or :class:`DistanceResult`.
-
-        Parameters
-        ----------
-        name : str
-            The name to register the measure under.
-        supports_alphabet : callable, optional
-            A function that takes the number of states of each unit, as a tuple, and
-            returns whether the measure can be used for such units. By default the
-            measure can be used for any.
-
-        Returns
-        -------
-        callable
-            The decorator, which returns the function itself.
-
-        Raises
-        ------
-        TypeError
-            From the decorator, if the function's required parameters are not
-            exactly ``p`` and ``state``.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if not satisfies_state_aware_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as StateAwareMeasure {name!r}: "
-                    f"required params must be exactly (p, state); got "
-                    f"{list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-class CompositeMeasureRegistry(Registry):
-    """The registry for the measures that define φ and intrinsic information in IIT 4.0.
-
-    PyPhi's own registry is :data:`composite_measures`. The options
-    ``mechanism_phi_measure``, ``system_phi_measure`` and ``specification_measure`` of
-    ``config.formalism.iit`` take their values from it.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "composite measures"
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        applies_intrinsic_information_requirement: bool = False,
-        partition_measure: Callable[..., Any] | None = None,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        """Register the decorated function as a measure.
-
-        PyPhi calls the function with the keyword arguments ``forward_repertoire``,
-        ``partitioned_forward_repertoire`` and ``selectivity_repertoire``, so its first
-        three parameters must have these names. They are arrays when every state is
-        evaluated, and single probabilities when one state is. The function also takes
-        an optional ``state``: when it is given, the function returns the value at that
-        state as a :class:`DistanceResult`. See
-        :func:`generalized_intrinsic_difference` for an example, and
-        :mod:`pyphi.measures.distribution` for how to select a measure in the
-        configuration.
-
-        Parameters
-        ----------
-        name : str
-            The name to register the measure under.
-        asymmetric : bool, optional
-            Whether the measure depends on which repertoire is the partitioned one.
-            It is stored as the function's ``asymmetric`` attribute.
-        applies_intrinsic_information_requirement : bool, optional
-            Whether φₛ computed with this measure is limited by the intrinsic
-            information of the system's specified state (Mayner et al. 2026,
-            Eq. 23).
-        partition_measure : callable, optional
-            The composite measure that scores each partition when this measure is
-            selected for the system. ``None`` uses this measure itself.
-        supports_alphabet : callable, optional
-            A function that takes the number of states of each unit, as a tuple, and
-            returns whether the measure can be used for such units. By default the
-            measure can be used for any.
-
-        Returns
-        -------
-        callable
-            The decorator, which returns the function itself.
-
-        Raises
-        ------
-        TypeError
-            From the decorator, if the names of the first three parameters do not
-            contain ``forward``, ``partitioned`` and ``selectivity``, in that order.
-        """
-
-        def register_func(func: Callable[..., Any]) -> Callable[..., Any]:
-            if not satisfies_composite_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as CompositeMeasure {name!r}: "
-                    f"first three params must include 'forward', "
-                    f"'partitioned', and 'selectivity'; got "
-                    f"{list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
-            func.applies_intrinsic_information_requirement = (  # pyright: ignore[reportFunctionMemberAccess]
-                applies_intrinsic_information_requirement
-            )
-            func.partition_measure = partition_measure  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-class StatefulDistributionMeasureRegistry(Registry):
-    """The registry for measures that compare two distributions at one state.
-
-    PyPhi's own registry is :data:`stateful_distribution_measures`. No version of IIT
-    accepts these measures in the configuration. They are for direct use.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "two-distribution state-aware measures"
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Register the decorated function as a measure.
-
-        The function takes two distributions ``p`` and ``q``, arrays of the same shape,
-        and a ``state``, the index of an entry of the squeezed distributions. It returns
-        a ``float`` or :class:`DistanceResult`.
-
-        Parameters
-        ----------
-        name : str
-            The name to register the measure under.
-        asymmetric : bool, optional
-            Whether the measure depends on the order of the two distributions. It is
-            stored as the function's ``asymmetric`` attribute.
-        supports_alphabet : callable, optional
-            A function that takes the number of states of each unit, as a tuple, and
-            returns whether the measure can be used for such units. By default the
-            measure can be used for any.
-
-        Returns
-        -------
-        callable
-            The decorator, which returns the function itself.
-
-        Raises
-        ------
-        TypeError
-            From the decorator, if the function's required parameters are not
-            exactly ``p``, ``q`` and ``state``.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if not satisfies_stateful_distribution_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as StatefulDistributionMeasure "
-                    f"{name!r}: required params must be exactly (p, q, state); "
-                    f"got {list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-distribution_measures = DistributionMeasureRegistry()
-"""The registered measures that compare two whole distributions."""
-state_aware_measures = StateAwareMeasureRegistry()
+state_aware_measures = MeasureRegistry(
+    "measures of one distribution at one state", ("p", "state")
+)
 """The registered measures of one distribution at one of its states."""
-composite_measures = CompositeMeasureRegistry()
-"""The registered measures for φ and intrinsic information in IIT 4.0."""
-stateful_distribution_measures = StatefulDistributionMeasureRegistry()
+
+stateful_distribution_measures = MeasureRegistry(
+    "measures of two distributions at one state", ("p", "q", "state")
+)
 """The registered measures that compare two distributions at one state."""
 
+actual_causation_measures = MeasureRegistry("measures of causal strength")
+"""The registered measures of causal strength for actual causation.
 
-class ActualCausationMeasureRegistry(Registry):
-    """The registry for measures of causal strength in :mod:`pyphi.actual`.
-
-    PyPhi's own registry is :data:`actual_causation_measures`. The option
-    ``config.formalism.actual_causation.alpha_measure`` takes its value from it, but
-    accepts only the measures that the selected version of actual causation defines:
-    ``PMI`` and ``WPMI`` for ``AC_2019``. Other registered measures can be called
-    directly.
-
-    Examples
-    --------
-    >>> registry = ActualCausationMeasureRegistry()
-    >>> @registry.register("DIFFERENCE")
-    ... def difference(p, q):
-    ...     return p - q
-    >>> registry["DIFFERENCE"](0.75, 0.25)
-    0.5
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "distance functions for use in actual causation calculations"
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._asymmetric: list[str] = []
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Register the decorated function as a measure.
-
-        The function takes two probabilities to compare and returns a ``float``.
-
-        Parameters
-        ----------
-        name : str
-            The name to register the measure under.
-        asymmetric : bool, optional
-            Whether the measure depends on the order of the two probabilities.
-            :meth:`asymmetric` lists the names of the measures that do.
-        supports_alphabet : callable, optional
-            A function that takes the number of states of each unit, as a tuple, and
-            returns whether the measure can be used for such units. It is stored as
-            the function's ``supports_alphabet`` attribute, and is not checked.
-
-        Returns
-        -------
-        callable
-            The decorator, which returns the function itself.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if asymmetric:
-                if name not in self._asymmetric:
-                    self._asymmetric.append(name)
-            elif name in self._asymmetric:
-                self._asymmetric.remove(name)
-            # Measure metadata is stored as attributes on the function object.
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-    def asymmetric(self) -> list[str]:
-        """Return the names of the measures that were registered as asymmetric."""
-        return list(self._asymmetric)
-
-
-actual_causation_measures = ActualCausationMeasureRegistry()
-"""The registered measures of causal strength for actual causation."""
+A measure takes two probabilities ``p`` and ``q`` and returns a ``float``. The option
+``config.formalism.actual_causation.alpha_measure`` takes its value from this registry,
+but accepts only the measures that the selected version of actual causation defines:
+``PMI`` and ``WPMI`` for ``AC_2019``. Others can be called directly.
+"""
 
 
 class np_suppress(np.errstate, ContextDecorator):
@@ -1074,126 +735,6 @@ def absolute_information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
     return np.abs(information_density(p, q))
 
 
-def approximate_specified_state(
-    repertoire: ArrayLike, partitioned_repertoire: ArrayLike
-) -> np.ndarray:
-    r"""Return an estimate of the purview state at which two repertoires differ the most.
-
-    The exact state is the one that maximizes p log₂(p / q), the quantity whose maximum
-    is the :func:`intrinsic_difference`. Finding it means comparing every state. This
-    function instead chooses each unit's state in turn, which takes a time
-    proportional to the number of units. The result is often the exact state, but not
-    always.
-
-    Parameters
-    ----------
-    repertoire : array_like
-        The repertoire p, with one axis per unit. The units must be binary, and
-        independent of each other.
-    partitioned_repertoire : array_like
-        The repertoire q under a partition, of the same shape.
-
-    Returns
-    -------
-    numpy.ndarray
-        An array of shape ``(1, n)`` with the state of each of the ``n`` units
-        whose axes have more than one state.
-
-    Notes
-    -----
-    Each unit is described by its own probability distributions. If one of a unit's
-    states has a probability of at least 1/2 that the partition does not increase,
-    that state is chosen, and the first of them if both do.
-
-    The other units are then added one at a time. Suppose that the states chosen so
-    far have the joint probabilities :math:`p_k` and :math:`q_k`. In the next unit,
-    let :math:`p_z` and :math:`q_z` be the probabilities of the state that the
-    partition makes less probable, where :math:`p_z < 1/2`. The unit's other state gives
-    the larger value if
-
-    .. math::
-        \log_2 \left( \frac{p_k}{q_k} \right) > \frac{1}{1-2p_z} \left(
-        p_z \log_2 \left( \frac{p_z}{q_z} \right) - (1-p_z)
-        \log_2 \left( \frac{1-p_z}{1-q_z} \right) \right)
-
-    The left-hand side depends on the states already chosen. The units are added in
-    ascending order of the right-hand side.
-    """
-
-    def joint_to_marginals(rep: np.ndarray) -> np.ndarray:
-        """Return the distribution of each unit in a repertoire, one row per unit."""
-        rep = np.asarray(rep, dtype=float).squeeze()
-        if rep.ndim == 1:
-            return rep.reshape(1, -1)
-        axes = tuple(range(rep.ndim))
-        return np.vstack([rep.sum(axes[:n] + axes[n + 1 :]) for n in axes])
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        P = joint_to_marginals(np.asarray(repertoire))
-        Q = joint_to_marginals(np.asarray(partitioned_repertoire))
-
-        purview_size = P.shape[0]
-        specified_states = np.empty(purview_size, dtype=int)
-
-        # Find "fixed" nodes: those whose most selective state (p >= 1/2) is
-        # also informative (p >= q, up to numerical tolerance for equal marginals).
-        is_selective = P >= 0.5
-        informativeness = np.where((P == 0.0) & (Q == 0.0), 0.0, P / Q)
-        is_informative = (informativeness >= 1.0) | numerics.eq_mask(
-            informativeness, 1.0
-        )
-        fixed_mask = np.any(is_selective & is_informative, axis=1)
-        fixed_nodes = np.flatnonzero(fixed_mask)
-
-        # Lowest index wins ties, matching the documented tie-break rule.
-        inf_states = np.argmax(informativeness, axis=1)
-
-        tmp_inform = 0.0
-        for fixed_node in fixed_nodes:
-            # Tied states (e.g. P == Q == [0.5, 0.5]): lowest index wins.
-            state = int(
-                np.flatnonzero(is_selective[fixed_node] & is_informative[fixed_node])[0]
-            )
-            specified_states[fixed_node] = state
-            tmp_inform += float(np.log2(P[fixed_node, state] / Q[fixed_node, state]))
-
-        if fixed_nodes.size == purview_size:
-            return specified_states.reshape(1, -1)
-
-        # Estimate the state of remaining (non-fixed) nodes greedily by their
-        # discriminant, updating temporary informativeness incrementally.
-        nonfixed_nodes = np.flatnonzero(~fixed_mask)
-        nonfixed_inf = inf_states[nonfixed_nodes]
-        p = P[nonfixed_nodes, nonfixed_inf]
-        q = Q[nonfixed_nodes, nonfixed_inf]
-        discriminants = (p * np.log2(p / q) - (1 - p) * np.log2((1 - p) / (1 - q))) / (
-            1 - 2 * p
-        )
-
-        # Smaller discriminant -> more likely the true specified state violates
-        # p > q, so consider non-fixed nodes in ascending discriminant order.
-        for index in np.argsort(discriminants):
-            discriminant = float(discriminants[index])
-            nonfixed_node = nonfixed_nodes[index]
-            inf_state = int(inf_states[nonfixed_node])
-
-            # Binary units only: the alternative to a node's informative state is
-            # its complement. Exact comparison is intended: this is a documented
-            # approximation, so a sub-precision tie degrades an explicit guess,
-            # not an exact result.
-            if discriminant < tmp_inform:
-                state = 1 - inf_state
-            else:
-                state = inf_state
-
-            specified_states[nonfixed_node] = state
-            tmp_inform += float(
-                np.log2(P[nonfixed_node, state] / Q[nonfixed_node, state])
-            )
-
-    return specified_states.reshape(1, -1)
-
-
 @distribution_measures.register("ID", asymmetric=True)
 def intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
     """Return the intrinsic difference (ID) between two distributions, in ibits.
@@ -1223,14 +764,11 @@ def intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
 
 
 @distribution_measures.register("AID", asymmetric=True)
-@distribution_measures.register("KLM", asymmetric=True)  # Backwards-compatible alias
-@distribution_measures.register("BLD", asymmetric=True)  # Backwards-compatible alias
 def absolute_intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
     """Return the absolute intrinsic difference (AID) of two distributions, in ibits.
 
     This is ``maxᵢ |pᵢ log₂(pᵢ / qᵢ)|``, the :func:`intrinsic_difference` with the
-    absolute value taken before the maximum. ``KLM`` and ``BLD`` are other registered
-    names for it.
+    absolute value taken before the maximum.
 
     Parameters
     ----------
@@ -1244,64 +782,6 @@ def absolute_intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
     """
     return DistanceResult(
         np.max(absolute_information_density(p, q)), method="AID", asymmetric=True
-    )
-
-
-@stateful_distribution_measures.register("IIT_4.0_SMALL_PHI", asymmetric=True)
-def iit_4_small_phi(p: ArrayLike, q: ArrayLike, state: State) -> float:
-    """Return the absolute information density ``|p log₂(p / q)|`` of a state, in ibits.
-
-    Despite its name, no version of IIT 4.0 in PyPhi uses this measure for φ: see
-    :func:`generalized_intrinsic_difference`.
-
-    Parameters
-    ----------
-    p, q : array_like
-        The distributions, of equal shape.
-    state : int or tuple of int
-        The state, as an index into the distributions without their axes of
-        size 1.
-
-    Returns
-    -------
-    DistanceResult
-        The value at ``state``.
-    """
-    return DistanceResult(
-        absolute_information_density(p, q).squeeze()[state],
-        method="IIT_4.0_SMALL_PHI",
-        asymmetric=True,
-        state=state,
-    )
-
-
-@stateful_distribution_measures.register(
-    "IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE", asymmetric=True
-)
-def iit_4_small_phi_no_absolute_value(p: ArrayLike, q: ArrayLike, state: State) -> float:
-    """Return the information density p log₂(p / q) at one state, in ibits.
-
-    This is :func:`iit_4_small_phi` without the absolute value, so it is negative where
-    p < q.
-
-    Parameters
-    ----------
-    p, q : array_like
-        The distributions, of equal shape.
-    state : int or tuple of int
-        The state, as an index into the distributions without their axes of
-        size 1.
-
-    Returns
-    -------
-    DistanceResult
-        The value at ``state``.
-    """
-    return DistanceResult(
-        information_density(p, q).squeeze()[state],
-        method="IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE",
-        asymmetric=True,
-        state=state,
     )
 
 
@@ -1363,9 +843,6 @@ def generalized_intrinsic_difference(
     )
 
 
-intrinsic_specification = generalized_intrinsic_difference  # alias
-
-
 def pointwise_intrinsic_differentiation(p):
     """Return each state's intrinsic differentiation −log₂ pᵢ, in ibits.
 
@@ -1384,7 +861,6 @@ def pointwise_intrinsic_differentiation(p):
     return -np.log2(p, out=out, where=(p > 0))
 
 
-@state_aware_measures.register("INTRINSIC_DIFFERENTIATION")
 def intrinsic_differentiation(p, state):
     """Return the intrinsic differentiation −log₂ p of one state, in ibits.
 
@@ -1505,37 +981,6 @@ def intrinsic_information(
     )
 
 
-@stateful_distribution_measures.register("APMI", asymmetric=True)
-def absolute_pointwise_mutual_information(
-    p: ArrayLike, q: ArrayLike, state: int | tuple[int, ...]
-) -> float:
-    """Return the absolute pointwise mutual information ``|log₂(p / q)|``, in bits.
-
-    No version of IIT in PyPhi uses this measure.
-
-    Parameters
-    ----------
-    p, q : array_like
-        The distributions, of equal shape.
-    state : int or tuple of int
-        The state, as an index into the distributions without their axes of
-        size 1.
-
-    Returns
-    -------
-    float
-        The value at ``state``. It is infinite if exactly one of the
-        probabilities is 0, and 0 if both are.
-    """
-    p_i = float(np.asarray(p, dtype=float).squeeze()[state])
-    q_i = float(np.asarray(q, dtype=float).squeeze()[state])
-    if p_i == 0.0 and q_i == 0.0:
-        return 0.0
-    if p_i == 0.0 or q_i == 0.0:
-        return inf
-    return abs(_scalar_log2_ratio(p_i, q_i))
-
-
 def _scalar_log2_ratio(p: float, q: float) -> float:
     """Return log₂(p / q), which is finite if both are positive and finite.
 
@@ -1552,7 +997,7 @@ def _scalar_log2_ratio(p: float, q: float) -> float:
     ratio = p / q
     if 0.5 < ratio < 2.0:
         return log1p((p - q) / q) / _LN_OF_2
-    if _SMALLEST_NORMAL <= ratio < inf:
+    if numerics.SMALLEST_NORMAL <= ratio < inf:
         return log2(ratio)
     if p > 0.0 and q > 0.0 and p < inf and q < inf:
         mantissa_p, exponent_p = frexp(p)
@@ -1663,9 +1108,17 @@ def weighted_pointwise_mutual_information(p: float, q: float) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _resolve(name: str, kind: str, *registries: MeasureRegistry) -> Any:
+    """Return the measure with this name from the first registry that has it."""
+    for registry in registries:
+        if name in registry:
+            return registry[name]
+    available = sorted({name for registry in registries for name in registry})
+    raise ValueError(f"Unknown {kind} measure {name!r}. Available: {available}")
+
+
 def resolve_mechanism_measure(
     name: str,
-    alphabet_sizes: tuple[int, ...] | None = None,
 ) -> (
     DistributionMeasure
     | StateAwareMeasure
@@ -1680,9 +1133,6 @@ def resolve_mechanism_measure(
         The name of a measure in :data:`distribution_measures`,
         :data:`state_aware_measures`, :data:`stateful_distribution_measures` or
         :data:`composite_measures`.
-    alphabet_sizes : tuple of int, optional
-        The number of states of each unit. If given, the measure must support
-        such units.
 
     Returns
     -------
@@ -1693,41 +1143,15 @@ def resolve_mechanism_measure(
     ------
     ValueError
         If no measure has that name.
-    NotImplementedError
-        If the measure does not support units with these numbers of states.
     """
-    from typing import cast
-
-    if name in distribution_measures:
-        measure = cast(DistributionMeasure, distribution_measures[name])
-    elif name in state_aware_measures:
-        measure = cast(StateAwareMeasure, state_aware_measures[name])
-    elif name in stateful_distribution_measures:
-        measure = cast(StatefulDistributionMeasure, stateful_distribution_measures[name])
-    elif name in composite_measures:
-        measure = cast(CompositeMeasure, composite_measures[name])
-    else:
-        available = sorted(
-            set(distribution_measures)
-            | set(state_aware_measures)
-            | set(stateful_distribution_measures)
-            | set(composite_measures)
-        )
-        raise ValueError(f"Unknown mechanism measure {name!r}. Available: {available}")
-    if alphabet_sizes is not None:
-        supports = getattr(measure, "supports_alphabet", None)
-        if supports is not None and not supports(alphabet_sizes):
-            raise NotImplementedError(
-                f"Measure {name!r} does not support alphabet sizes "
-                f"{alphabet_sizes}. "
-                f"For multi-valued substrates, use an alphabet-generic "
-                f"measure (AID, GID, INTRINSIC_INFORMATION, "
-                f"GENERALIZED_INTRINSIC_DIFFERENCE). "
-                f"See Gomez et al. 2021 §2.3 "
-                f"(https://doi.org/10.3390/e23010006) for the theoretical "
-                f"rationale."
-            )
-    return measure
+    return _resolve(
+        name,
+        "mechanism",
+        distribution_measures,
+        state_aware_measures,
+        stateful_distribution_measures,
+        composite_measures,
+    )
 
 
 def resolve_system_measure(name: str) -> CompositeMeasure:
@@ -1748,13 +1172,7 @@ def resolve_system_measure(name: str) -> CompositeMeasure:
     ValueError
         If no composite measure has that name.
     """
-    from typing import cast
-
-    if name in composite_measures:
-        return cast(CompositeMeasure, composite_measures[name])
-    raise ValueError(
-        f"Unknown system measure {name!r}. Available: {sorted(composite_measures)}"
-    )
+    return _resolve(name, "system", composite_measures)
 
 
 def resolve_distribution_measure(name: str) -> DistributionMeasure:
@@ -1775,14 +1193,7 @@ def resolve_distribution_measure(name: str) -> DistributionMeasure:
     ValueError
         If no distribution measure has that name.
     """
-    from typing import cast
-
-    if name in distribution_measures:
-        return cast(DistributionMeasure, distribution_measures[name])
-    raise ValueError(
-        f"Unknown distribution measure {name!r}. "
-        f"Available: {sorted(distribution_measures)}"
-    )
+    return _resolve(name, "distribution", distribution_measures)
 
 
 def resolve_actual_causation_measure(name: str) -> DistributionMeasure:
@@ -1803,14 +1214,7 @@ def resolve_actual_causation_measure(name: str) -> DistributionMeasure:
     ValueError
         If no actual causation measure has that name.
     """
-    from typing import cast
-
-    if name in actual_causation_measures:
-        return cast(DistributionMeasure, actual_causation_measures[name])
-    raise ValueError(
-        f"Unknown actual-causation measure {name!r}. "
-        f"Available: {sorted(actual_causation_measures)}"
-    )
+    return _resolve(name, "actual-causation", actual_causation_measures)
 
 
 @functools.cache
@@ -1861,7 +1265,7 @@ def repertoire_distance(
     Returns
     -------
     float
-        The difference, rounded to ``config.numerics.precision`` decimal places.
+        The difference.
 
     Raises
     ------
@@ -1917,4 +1321,4 @@ def repertoire_distance(
             f"that takes two repertoires (DistributionMeasure or "
             f"StatefulDistributionMeasure)."
         )
-    return round(distance, config.numerics.precision)
+    return float(distance)

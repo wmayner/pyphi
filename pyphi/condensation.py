@@ -413,7 +413,7 @@ def gated_exclusion_cascade(
     from pyphi.conf import config as _config
 
     precision = _config.numerics.precision
-    tol = 10.0 ** (-precision)
+    tol = _numerics.tolerance(precision)
     order = {id(p): i for i, p in enumerate(pending)}
     pending_left = list(pending)
     evaluated: list[tuple[int, Candidate]] = []

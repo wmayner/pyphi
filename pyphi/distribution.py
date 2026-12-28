@@ -39,32 +39,6 @@ def normalize(a: Repertoire) -> Repertoire:
     return a / sum_a
 
 
-def uniform_distribution(number_of_nodes: int) -> Repertoire:
-    """Return the uniform distribution over the states of some binary units.
-
-    Parameters
-    ----------
-    number_of_nodes : int
-        The number of units.
-
-    Returns
-    -------
-    numpy.ndarray
-        An array with one axis of size 2 for each unit. Every entry is
-        ``1 / 2**number_of_nodes``.
-
-    Raises
-    ------
-    ValueError
-        If ``number_of_nodes`` is negative.
-    """
-    if number_of_nodes < 0:
-        raise ValueError(f"number_of_nodes must be non-negative; got {number_of_nodes}")
-    # The size of the state space for binary nodes is 2^(number of nodes).
-    number_of_states = 1 << number_of_nodes
-    return np.full((2,) * number_of_nodes, 1.0 / number_of_states)
-
-
 def marginal_zero(repertoire: Repertoire, node_index: int) -> np.floating:
     """Return the probability that a unit is in state 0.
 
@@ -216,43 +190,6 @@ def flatten(
     # For efficiency, use `ravel` (which returns a view of the array) instead
     # of `np.flatten` (which copies the whole array).
     return repertoire.squeeze().ravel(order=order)
-
-
-def unflatten(
-    repertoire: Repertoire,
-    purview: Purview,
-    N: int,
-    big_endian: bool = False,
-    alphabet_sizes: tuple[int, ...] | None = None,
-) -> Repertoire:
-    """Return a one-dimensional array of probabilities as a repertoire.
-
-    This is the inverse of :func:`flatten`.
-
-    Parameters
-    ----------
-    repertoire : numpy.ndarray
-        The probability of each state of the purview.
-    purview : iterable of int
-        The indices of the purview's units.
-    N : int
-        The number of units in the substrate.
-    big_endian : bool, optional
-        The order of the states in ``repertoire``, as for :func:`flatten`.
-    alphabet_sizes : tuple of int, optional
-        The number of states of each unit, in unit order. By default every unit is
-        binary.
-
-    Returns
-    -------
-    numpy.ndarray
-        The repertoire, with one axis for each unit of the substrate.
-    """
-    order = "C" if big_endian else "F"
-    return repertoire.reshape(
-        repertoire_shape(range(N), purview, alphabet_sizes=alphabet_sizes),
-        order=order,
-    )
 
 
 @cache()

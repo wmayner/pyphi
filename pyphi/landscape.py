@@ -42,9 +42,7 @@ the units decides which ``signed_phi`` is reported.
 
 **IIT 3.0.** The analyses have no specified states of the system, margins or
 signed values. A regime then depends on the partition alone, and Φ can jump
-within it where the purview of a concept changes. Φ is also rounded to
-``config.numerics.precision`` decimal places, which limits derivatives (see
-:func:`perturb`).
+within it where the purview of a concept changes.
 """
 
 from __future__ import annotations
@@ -52,7 +50,6 @@ from __future__ import annotations
 import functools
 import math
 import time
-import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -95,7 +92,6 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
-from pyphi.warnings import PyPhiWarning
 
 _QUANTITIES = frozenset({"phi", "signed_phi", "normalized_phi", "signed_normalized_phi"})
 
@@ -121,16 +117,6 @@ _COLUMNS: tuple[str, ...] = (
     "effectively_tied",
     "regime",
 )
-
-# Versions whose analyses round the system value to
-# ``config.numerics.precision`` decimal places
-# (``pyphi.formalism.iit3``).
-_ROUNDED_FORMALISMS = frozenset({"IIT_3_0"})
-
-# A central difference of rounded values is a multiple of
-# ``10**-precision / (2h)``; ``perturb`` warns when that spacing exceeds this
-# fraction of the estimate.
-_DERIVATIVE_RESOLUTION = 0.01
 
 
 def weight_axis(
@@ -833,8 +819,7 @@ def perturb(
     theta : float
         The parameter value.
     h : float, optional
-        The step to each side of ``theta``. The default, 10⁻⁴, suits IIT 4.0. Under
-        IIT 3.0, use about 10⁻³ (see Notes).
+        The step to each side of ``theta``.
     quantity : str, optional
         What to differentiate. The default, ``"signed_phi"``, is φₛ before a
         negative value is replaced by 0. The others are ``"phi"``,
@@ -862,22 +847,13 @@ def perturb(
     StateUnreachableError
         If the state cannot be reached at one of the three values.
 
-    Warns
-    -----
-    PyPhiWarning
-        Under IIT 3.0, if ``h`` is too small for the rounding of Φ.
-
     Notes
     -----
     This takes three full analyses, with every partition evaluated
     (``shortcircuit_sia=False``) as in :func:`landscape_section`.
 
-    IIT 3.0 rounds Φ to ``config.numerics.precision`` decimal places, 6 with the
-    ``iit3`` preset. The central difference is then a multiple of
-    ``10**-precision / (2 * h)``, which is 0.005 with the default step. The warning
-    appears if this is more than 1% of the estimate. A larger step gives a more
-    exact derivative unless Φ jumps within it, and only a difference between the
-    one-sided derivatives shows that.
+    Under IIT 3.0, Φ can jump between the three values without a change of the
+    partition. Only a difference between the one-sided derivatives shows that.
     """
     start = time.perf_counter()
     if quantity not in _QUANTITIES:
@@ -916,18 +892,6 @@ def perturb(
     sias = tuple(sia for _, sia in rows_and_sias)
     left, center, right = (row[quantity] for row in rows)
     derivative = (right - left) / (2 * h)
-    if version in _ROUNDED_FORMALISMS and not left == center == right == 0.0:
-        precision = int(sias[1].config.numerics.precision)
-        spacing = 10.0**-precision / (2 * h)
-        if spacing > _DERIVATIVE_RESOLUTION * abs(derivative):
-            warnings.warn(
-                f"{version} values are rounded to {precision} decimal places, "
-                f"so with h={h:g} the central difference is a multiple of "
-                f"{spacing:g} and the estimate {derivative:g} is not resolved "
-                f"to 1%; use a larger h",
-                PyPhiWarning,
-                stacklevel=2,
-            )
 
     margin_keys = {name: f"{name}_margin" for name in _MARGIN_NAMES}
     margins = {name: rows[1][margin_keys[name]] for name in _MARGIN_NAMES}

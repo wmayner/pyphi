@@ -1863,6 +1863,29 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert list(account[:0].to_pandas()) == list(frame)
 
 
+@pytest.mark.parametrize("off, on", [(0.31, 0.45), (0.62, 0.9)])
+def test_a_noisy_or_gate_has_an_indeterminate_cause(off, on):
+    """Each input alone has the same α as both, so the pair is not a cause.
+
+    A set is excluded if a part of it has the same α (Albantakis et al. 2019,
+    Definition 1). The three values are equal, but computed on different paths, so
+    they can differ in the last bit.
+    """
+    a, b = np.indices((2, 2))
+    gate = np.where(a | b, on, off)
+    substrate = Substrate(
+        np.stack([np.full((2, 2), 0.5)] * 2 + [gate], axis=-1)[:, :, None, :].repeat(
+            2, axis=2
+        )
+    )
+    with IIT_4_CONFIG:
+        transition = actual.Transition(substrate, (1, 1, 0), (0, 0, 1), (0, 1), (2,))
+        cause = transition.find_causal_link(Direction.CAUSE, (2,))
+    assert cause.extended_purview == ((0,), (1,))
+    mean = (off + 3 * on) / 4
+    assert cause.alpha == pytest.approx(np.log2(on / mean))
+
+
 def _or_gate_indeterminate_cause():
     """The OR-gate cause link of Albantakis et al. (2019), Fig. 7A.
 

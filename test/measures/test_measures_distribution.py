@@ -792,38 +792,6 @@ def test_emd_rejects_invalid_direction_and_mismatched_shapes():
         distribution.emd(p, p, direction="NOT_A_DIRECTION")  # type: ignore[arg-type]
 
 
-def test_approximate_specified_state_edge_cases():
-    # Regression: fixed node with P == Q == [0.25, 0.75] must record Q[1]=0.75
-    # (not Q[0]=0.25) so tmp_inform stays 0.0 and node 1 picks state 0 (+0.1875)
-    # rather than state 1 (-0.1251).
-    p = np.outer([0.25, 0.75], [0.25, 0.75])
-    q = np.outer([0.25, 0.75], [0.125, 0.875])
-    assert np.array_equal(
-        distribution.approximate_specified_state(p, q), np.array([[1, 0]])
-    )
-
-    # Regression: equal marginals with float-sum noise and deterministic 0/0
-    # entries must not raise ValueError/IndexError or emit RuntimeWarnings.
-    p_eq = np.outer([0.2, 0.8], [0.3, 0.7])
-    q_eq = np.outer([0.2, 0.8], [0.2, 0.8])
-    assert np.array_equal(
-        distribution.approximate_specified_state(p_eq, q_eq), np.array([[1, 0]])
-    )
-
-    p_det = np.outer([0.0, 1.0], [0.25, 0.75])
-    q_det = np.outer([0.0, 1.0], [0.125, 0.875])
-    with np.errstate(divide="raise", invalid="raise"):
-        assert np.array_equal(
-            distribution.approximate_specified_state(p_det, q_det), np.array([[1, 0]])
-        )
-
-    # Single-node purview works cleanly.
-    single = distribution.approximate_specified_state(
-        np.array([0.2, 0.8]), np.array([0.5, 0.5])
-    )
-    assert np.array_equal(single, np.array([[1]]))
-
-
 def test_measure_caches_registered_and_clearable():
     import pyphi
 
@@ -842,26 +810,3 @@ def test_measure_caches_registered_and_clearable():
     assert pyphi.cache.info()["measures.hamming_matrices"].currsize >= 1
     pyphi.cache.clear_all()
     assert pyphi.cache.info()["measures.hamming_matrices"].currsize == 0
-
-
-def test_actual_causation_registry_asymmetric_copy_and_dedupe():
-    reg = distribution.ActualCausationMeasureRegistry()
-
-    @reg.register("M1", asymmetric=True)
-    def m1(p, q):
-        return 0.0
-
-    @reg.register("M1", asymmetric=True)
-    def m1_again(p, q):
-        return 0.0
-
-    asym = reg.asymmetric()
-    assert asym == ["M1"]
-    asym.append("MUTATED")
-    assert reg.asymmetric() == ["M1"]
-
-    @reg.register("M1", asymmetric=False)
-    def m1_sym(p, q):
-        return 0.0
-
-    assert reg.asymmetric() == []

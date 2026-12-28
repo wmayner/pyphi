@@ -76,7 +76,7 @@ def _distinct_probabilities(ftpm: Any, precision: int) -> np.ndarray:
     values = np.unique(
         np.concatenate([np.ravel(ftpm.compact_factor(u)) for u in range(ftpm.n_units)])
     )
-    return values[np.diff(values, prepend=-np.inf) > numerics._epsilon(precision)]
+    return values[np.diff(values, prepend=-np.inf) > numerics.tolerance(precision)]
 
 
 def _ranks(probabilities: np.ndarray, distinct: np.ndarray) -> np.ndarray:

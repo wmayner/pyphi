@@ -936,7 +936,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         configuration active when it is read.
         """
         source = config if self.config is None else self.config
-        return 10.0 ** -int(source.numerics.precision)
+        return numerics.tolerance(source.numerics.precision)
 
     def _to_pandas(self) -> pd.DataFrame:
         n = len(self.samples)

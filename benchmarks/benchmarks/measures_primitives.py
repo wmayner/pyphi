@@ -72,8 +72,6 @@ class DistributionMeasures:
         self.p8 = rng.dirichlet(np.ones(256)).reshape((2,) * 8)
         self.q8 = rng.dirichlet(np.ones(256)).reshape((2,) * 8)
         self.s8 = rng.dirichlet(np.ones(256)).reshape((2,) * 8)
-        self.p10 = rng.dirichlet(np.ones(1024)).reshape((2,) * 10)
-        self.q10 = rng.dirichlet(np.ones(1024)).reshape((2,) * 10)
         # Warm ground-metric caches outside timed calls.
         mdist.hamming_emd(self.p322, self.q322)
 
@@ -94,10 +92,6 @@ class DistributionMeasures:
 
     def time_information_density_8u(self) -> None:
         mdist.information_density(self.p8, self.q8)
-
-    def time_approximate_specified_state_10u(self) -> None:
-        mdist.approximate_specified_state(self.p10, self.q10)
-
 
 class CESMeasures:
     """Cause-effect structure EMD ground distance and full IIT 3.0 CES EMD."""

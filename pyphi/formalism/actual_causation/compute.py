@@ -164,8 +164,7 @@ def probability_distance(
     Returns
     -------
     float
-        The value, rounded to ``config.numerics.precision`` decimal places. It is
-        negative if ``p`` is the smaller one.
+        The value. It is negative if ``p`` is the smaller one.
 
     Raises
     ------
@@ -217,7 +216,7 @@ def probability_distance(
         )
     else:
         dist = measure_func(float(p), float(q))
-    return round(dist, config.numerics.precision)
+    return float(dist)
 
 
 def account_distance(A1, A2):
@@ -550,7 +549,7 @@ def _evaluate_partition(
     alpha = account_distance(unpartitioned_account, partitioned_account)
 
     return AcSystemIrreducibilityAnalysis(
-        alpha=numerics.round_to_precision(alpha),
+        alpha=alpha,
         direction=direction,
         account=unpartitioned_account,
         partitioned_account=partitioned_account,
