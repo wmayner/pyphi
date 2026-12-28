@@ -35,15 +35,14 @@ from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
 from pyphi import exceptions
+from pyphi import numerics
 from pyphi._units import as_integer
-from pyphi.conf import config
 from pyphi.display import LOW
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
-from pyphi.numerics import relatively_close
 
 from . import _display
 
@@ -85,7 +84,7 @@ def probability_tolerance() -> float:
     float
         ``10 ** -config.numerics.precision``, but at least 1e-15.
     """
-    return max(10 ** (-config.numerics.precision), 1e-15)
+    return max(numerics.tolerance(), 1e-15)
 
 
 def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -112,7 +111,7 @@ def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64
         :func:`probability_tolerance` times the latter.
     """
     off, on = factors[..., 0], factors[..., 1]
-    if not relatively_close(1.0 - on, off, probability_tolerance()).all():
+    if not numerics.relatively_close(1.0 - on, off, probability_tolerance()).all():
         raise ValueError(
             "The ON-only TPM would lose OFF probabilities. Keep both letters "
             "in the explicit factors or use the state-by-state TPM."

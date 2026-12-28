@@ -115,6 +115,7 @@ from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.state_specification import StateSpecification
+from pyphi.numerics import SMALLEST_NORMAL as _SMALLEST_NORMAL
 from pyphi.validate import state_index as _state_index
 
 type _Probabilities = NDArray[np.float64]
@@ -307,9 +308,6 @@ def _single_unit_effect_repertoire(
 
 
 _FLOAT_EPSILON = float(np.finfo(np.float64).eps)
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
-"""The smallest positive normal float64; a smaller positive value is
-subnormal and has lost some or all of its significant bits."""
 
 
 def _rescaled_product(

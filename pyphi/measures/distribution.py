@@ -93,9 +93,6 @@ from pyphi.types import State
 
 _LN_OF_2 = math.log(2.0)
 
-# The smallest positive normal float64. A quotient below it is subnormal or
-# zero and has lost some or all of its significant bits.
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 # |log₂| of every normal positive float64 is at most 1024, and at most 1022
 # for the smallest; a logarithm within ±1022 came from a normal quotient.
 _LOG2_NORMAL_BOUND = 1022.0
@@ -1000,7 +997,7 @@ def _scalar_log2_ratio(p: float, q: float) -> float:
     ratio = p / q
     if 0.5 < ratio < 2.0:
         return log1p((p - q) / q) / _LN_OF_2
-    if _SMALLEST_NORMAL <= ratio < inf:
+    if numerics.SMALLEST_NORMAL <= ratio < inf:
         return log2(ratio)
     if p > 0.0 and q > 0.0 and p < inf and q < inf:
         mantissa_p, exponent_p = frexp(p)

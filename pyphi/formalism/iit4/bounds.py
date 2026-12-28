@@ -76,6 +76,7 @@ from typing import Any
 import numpy as np
 
 from pyphi import combinatorics
+from pyphi import numerics
 from pyphi import utils
 from pyphi.conf import config
 from pyphi.exceptions import _reduce_exception
@@ -924,7 +925,7 @@ def _effect_perturbation_gating_ceiling(system: Any) -> float | None:
     """
     if not _effect_perturbation_applicable():
         return None
-    tol = 10.0 ** (-int(config.numerics.precision))
+    tol = numerics.tolerance()
     if tol >= 0.5:
         return None
     min_sum = _effect_perturbation_min_sender_sum(system, exact=False)
@@ -1985,6 +1986,5 @@ def check_phi_bound(
         return
     if not certificate.certified:
         return
-    tolerance = 10.0**-config.numerics.precision
-    if float(value) > _float_or_inf(certificate.value) + tolerance:
+    if float(value) > _float_or_inf(certificate.value) + numerics.tolerance():
         raise BoundViolationError(label, float(value), certificate)
