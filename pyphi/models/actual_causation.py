@@ -42,6 +42,8 @@ from ._lookup import format_missing_mechanism
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
+from .diff import _difference
+from .diff import _item_changes
 from .frozen import Frozen
 from .frozen import set_fields
 from .pandas import ToPandasMixin
@@ -282,12 +284,9 @@ class AcRepertoireIrreducibilityAnalysis(
         return ResultDiff(
             subject=f"Δα = {format_value(common['delta_phi'])}",
             level="mechanism",
-            delta_phi=common["delta_phi"],
-            mip_changed=common["mip_changed"],
             changes=tuple(changes),
-            config_diff=common["config_diff"],
-            substrate_note=common["substrate_note"],
             delta_phi_label="Δα",
+            **common,
         )
 
     def __hash__(self) -> int:
@@ -926,35 +925,22 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             raise TypeError(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
             )
-
-        def key(link):
-            return (str(link.direction), link.mechanism, link._purview_key)
-
-        a_by = {key(link): link for link in self.causal_links}
-        b_by = {key(link): link for link in other.causal_links}
-        changes: list[Change] = []
-        changes.extend(
-            Change("link_lost", k, a_value=a_by[k].alpha)
-            for k in a_by.keys() - b_by.keys()
+        changes = _item_changes(
+            "link",
+            self,
+            other,
+            key=lambda link: (str(link.direction), link.mechanism, link._purview_key),
         )
-        changes.extend(
-            Change("link_gained", k, b_value=b_by[k].alpha)
-            for k in b_by.keys() - a_by.keys()
-        )
-        changes.extend(
-            Change("link_changed", k, a_by[k].alpha, b_by[k].alpha)
-            for k in a_by.keys() & b_by.keys()
-            if not numerics.eq(a_by[k].alpha, b_by[k].alpha)
-        )
+        delta = _difference(self._sum_alpha, other._sum_alpha)
+        labels = {link.unit_labels for link in (*self, *other)}
         return ResultDiff(
-            subject=f"ΔΣα ({len(self)} → {len(other)} links)",
+            subject=(f"ΔΣα = {format_value(delta)} ({len(self)} → {len(other)} links)"),
             level="system",
-            delta_phi=float(other._sum_alpha) - float(self._sum_alpha),
+            delta_phi=delta,
             mip_changed=False,
             changes=tuple(changes),
-            config_diff={},
-            substrate_note=None,
             delta_phi_label="ΔΣα",
+            unit_labels=labels.pop() if len(labels) == 1 else None,
         )
 
 
@@ -1247,11 +1233,8 @@ class AcSystemIrreducibilityAnalysis(
         return ResultDiff(
             subject=f"Δ𝒜 = {format_value(common['delta_phi'])}",
             level="system",
-            delta_phi=common["delta_phi"],
-            mip_changed=common["mip_changed"],
-            config_diff=common["config_diff"],
-            substrate_note=common["substrate_note"],
             delta_phi_label="Δ𝒜",
+            **common,
         )
 
     def is_orderable_with(self, other: object) -> bool:

@@ -515,11 +515,8 @@ class RepertoireIrreducibilityAnalysis(
         return ResultDiff(
             subject=f"Δφ = {format_value(common['delta_phi'])}",
             level="mechanism",
-            delta_phi=common["delta_phi"],
-            mip_changed=common["mip_changed"],
             changes=_purview_changes(self, other),
-            config_diff=common["config_diff"],
-            substrate_note=common["substrate_note"],
+            **common,
         )
 
     @property

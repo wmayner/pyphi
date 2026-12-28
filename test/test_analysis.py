@@ -22,7 +22,7 @@ def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
     sub = examples.iit4_2023_fig1a_substrate()
     with IIT_4_CONFIG:
         a = analyze(sub, (1, 0, 0), parallel=False)
-        b = analyze(sub, (0, 1, 1), parallel=False)
+        b = analyze(sub, (0, 0, 0), parallel=False)
     assert a.distinctions is a.ces.distinctions
     assert a.relations is a.ces.relations
     findings = {f.kind: f.value for f in a.explain().findings}

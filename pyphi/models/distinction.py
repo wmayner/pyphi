@@ -242,14 +242,12 @@ class Distinction(
         common = _diff_common(self, other)
         cause = self.cause.diff(other.cause)
         effect = self.effect.diff(other.effect)
+        common["mip_changed"] = cause.mip_changed or effect.mip_changed
         return ResultDiff(
             subject=f"Δφ = {format_value(common['delta_phi'])}",
             level="mechanism",
-            delta_phi=common["delta_phi"],
-            mip_changed=cause.mip_changed or effect.mip_changed,
             changes=cause.changes + effect.changes,
-            config_diff=common["config_diff"],
-            substrate_note=common["substrate_note"],
+            **common,
         )
 
     def mice(self, direction):

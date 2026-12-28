@@ -230,7 +230,8 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         changes = structure.changes
         subject = system.subject
         if structure.delta_big_phi is not None:
-            changes = (Change("big_phi", "Φ", self.big_phi, other.big_phi), *changes)
+            if structure.delta_big_phi:
+                changes = (Change("big_phi", "Φ", self.big_phi, other.big_phi), *changes)
             subject += f", ΔΦ = {format_value(structure.delta_big_phi)}"
         note = system.substrate_note
         if self.system.substrate != other.system.substrate:
