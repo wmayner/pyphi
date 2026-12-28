@@ -1178,63 +1178,6 @@ class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
         )
 
 
-def _alphabet_sizes_unless_binary(system: System) -> tuple[int, ...] | None:
-    """Return the number of states of each unit of the substrate, or ``None`` when
-    every unit is binary.
-
-    This is the ``alphabet_sizes`` argument of :func:`normalization_factor`.
-    ``None`` counts severed connections; the numbers of states, indexed by unit,
-    weight each severed connection by log₂ of the number of states of its source
-    unit.
-    """
-    sizes = system.substrate.tpm.alphabet_sizes
-    if all(size == 2 for size in sizes):
-        return None
-    return tuple(int(size) for size in sizes)
-
-
-def normalization_factor(
-    partition: SystemPartition,
-    alphabet_sizes: tuple[int, ...] | None = None,
-) -> float:
-    """Return the factor that normalizes φ over a system partition.
-
-    Partitions are compared on φ times this factor, because a partition that
-    severs more connections can lose more.
-
-    Parameters
-    ----------
-    partition : DirectedBipartition, EdgeCut, or NullCut
-        The system partition.
-    alphabet_sizes : tuple[int, ...], optional
-        The number of states of each unit, indexed by unit index. When
-        omitted, every unit is taken to be binary.
-
-    Returns
-    -------
-    float
-        One over the maximum possible φ over the partition (Albantakis et al.
-        2023, Eq. 23). Over binary units the maximum is the number of severed
-        connections (Marshall et al. 2023, Theorem 1). In general it is the sum
-        over severed connections a→b of log₂ of the number of states of the
-        source unit a. ``1.0`` for a partition that severs nothing.
-
-    See Also
-    --------
-    pyphi.models.partitions.EdgeCut.max_possible_phi
-    """
-    if alphabet_sizes is not None:
-        maximum = partition.max_possible_phi(alphabet_sizes)
-        return float(1 / maximum) if maximum else 1.0
-    if hasattr(partition, "normalization_factor"):
-        return partition.normalization_factor()  # pyright: ignore[reportAttributeAccessIssue]
-    # For EdgeCut, we need to check hasattr before accessing attributes
-    if hasattr(partition, "from_units") and hasattr(partition, "to_units"):
-        return 1 / (len(partition.from_units) * len(partition.to_units))  # pyright: ignore[reportAttributeAccessIssue]
-    # Default fallback
-    return 1.0
-
-
 def integration_value(
     direction: Direction,
     system: System,
@@ -1434,8 +1377,8 @@ def evaluate_partition(
     # which partition is the MIP — which can make the reported φ_s *exceed*
     # the 2023 value, contradicting the formalism.
 
-    norm = normalization_factor(partition, _alphabet_sizes_unless_binary(system))
-    normalized_phi = phi * norm
+    alphabet_sizes = system.substrate.tpm.alphabet_sizes
+    normalized_phi = phi * partition.normalization_factor(alphabet_sizes)
 
     token = _DEFER_PROVENANCE.set(not capture_provenance)
     try:
@@ -1524,16 +1467,12 @@ def _has_no_cause_or_effect(
     return reasons
 
 
-def _cap_one(
-    sia: SystemIrreducibilityAnalysis,
-    alphabet_sizes: tuple[int, ...] | None = None,
-) -> None:
+def _cap_one(sia: SystemIrreducibilityAnalysis, alphabet_sizes: tuple[int, ...]) -> None:
     """Apply the intrinsic-information requirement to one analysis, in place.
 
     The minimum of Eq. 23 (Mayner et al. 2026) is taken with ``signed_phi``, so a
     negative value is kept there. ``phi`` and the normalized values are then
     derived from it. Applying the requirement twice changes nothing.
-    ``alphabet_sizes`` is the argument of :func:`normalization_factor`.
     """
     ii = sia.intrinsic_information
     if ii is None:
@@ -1543,8 +1482,7 @@ def _cap_one(
     assert sia.signed_phi is not None
     # numerics: exact — Eq. 23 defines φ_s as a minimum, not a tie decision.
     capped_signed = min(float(sia.signed_phi), ii)
-    norm = normalization_factor(sia.partition, alphabet_sizes)
-    capped_norm = capped_signed * norm if norm is not None else capped_signed
+    capped_norm = capped_signed * sia.partition.normalization_factor(alphabet_sizes)
     _set(sia, "signed_phi", float(capped_signed))
     _set(sia, "phi", float(utils.positive_part(capped_signed)))
     _set(sia, "signed_normalized_phi", float(capped_norm))
@@ -1554,8 +1492,7 @@ def _cap_one(
 
 
 def _apply_ii_cap(
-    sia: SystemIrreducibilityAnalysis,
-    alphabet_sizes: tuple[int, ...] | None = None,
+    sia: SystemIrreducibilityAnalysis, alphabet_sizes: tuple[int, ...]
 ) -> SystemIrreducibilityAnalysis:
     """Apply the intrinsic-information requirement to an analysis and its ties.
 
@@ -1565,8 +1502,8 @@ def _apply_ii_cap(
     requirement (Eqs. 21-22 of the same paper), as in the 2023 formalism. For given
     specified states ii(s) does not depend on the partition. Each tied analysis
     uses the ii(s) of its own states, so that ties are compared on their φₛ.
-    Changes and returns ``sia``. ``alphabet_sizes`` is the argument of
-    :func:`normalization_factor`.
+    Changes and returns ``sia``. ``alphabet_sizes`` is the number of states of each unit
+    of the substrate.
     """
     members = {id(sia): sia}
     for tied in sia.ties or ():
@@ -1843,7 +1780,7 @@ def _search_sia(
         found = find_mip(state)
         _set(found, "specified_state_certified", certain)
         if applies_requirement:
-            _apply_ii_cap(found, _alphabet_sizes_unless_binary(system))
+            _apply_ii_cap(found, system.substrate.tpm.alphabet_sizes)
         return found
 
     if len(pairs) == 1:

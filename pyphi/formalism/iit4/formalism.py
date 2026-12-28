@@ -43,7 +43,6 @@ from pyphi.parallel import map_reduce
 from pyphi.utils import state_of
 from pyphi.warnings import MechanismFallbackWarning
 
-from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
 from . import _large_systems
 from . import _mechanism_mip
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
@@ -84,9 +83,8 @@ def _evaluate_partition_iit4(
     given. The result should be that of the measure up to rounding. A warning says so if
     it isn't.
 
-    Over units that are not all binary, the normalized φ of the returned analysis is φ
-    divided by the partition's maximum possible φ (see
-    :func:`signed_normalized_phi`).
+    The normalized φ of the returned analysis is φ times the
+    :func:`~pyphi.models.state_specification.normalization_factor` of the partition.
     """
 
     # Not the method of System: these units are already sorted indices, and
@@ -152,11 +150,11 @@ def _evaluate_partition_iit4(
             _check_agreement(partition, signed_phi, phi)
         phi = signed_phi
 
+    alphabet_sizes = system.substrate.tpm.alphabet_sizes
     return RepertoireIrreducibilityAnalysis(
         signed_phi=phi,
-        signed_normalized_phi=signed_normalized_phi(
-            phi, partition, direction, _alphabet_sizes_unless_binary(system)
-        ),
+        signed_normalized_phi=phi
+        * normalization_factor(partition, alphabet_sizes, direction),
         direction=direction,
         mechanism=mechanism,
         purview=purview,
@@ -180,50 +178,6 @@ def _check_agreement(partition: Any, exact: float, rounded: float) -> None:
             RuntimeWarning,
             stacklevel=2,
         )
-
-
-def signed_normalized_phi(
-    signed_phi: float,
-    partition: Any,
-    direction: Direction,
-    alphabet_sizes: tuple[int, ...] | None,
-) -> float:
-    """Return the value by which the partitions of a mechanism are compared.
-
-    Parameters
-    ----------
-    signed_phi : float
-        φ over the partition, before negative values are set to 0.
-    partition : JointPartition
-        The partition.
-    direction : Direction
-        ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    alphabet_sizes : tuple[int, ...] or None
-        The number of states of each unit, indexed by unit index. ``None`` if all
-        units are binary.
-
-    Returns
-    -------
-    float
-        Normalized φ, before negative values are set to 0.
-
-    Notes
-    -----
-    The minimum partition is the one with the least φ relative to the
-    maximum φ the partition could have over all TPMs (Albantakis et al.
-    2023, Eq. 43, and Eq. 23 for systems). Over binary units that maximum is
-    the number of connections the partition severs. A severed connection whose
-    earlier unit has k states contributes log₂ k, so in general the maximum is the
-    partition's
-    :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`, the sum
-    of log₂ k over the severed connections: for an effect the earlier unit
-    is the mechanism unit, for a cause the purview unit.
-    """
-    rule = config.formalism.iit.distinction_phi_normalization
-    if alphabet_sizes is None or rule != "NUM_CONNECTIONS_CUT":
-        return signed_phi * normalization_factor(partition)
-    maximum = partition.max_possible_phi(alphabet_sizes, direction)
-    return signed_phi / maximum if maximum else signed_phi
 
 
 def _given_or_configured(measure: Any, option: str) -> Any:

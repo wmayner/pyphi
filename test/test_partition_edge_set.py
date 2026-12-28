@@ -150,23 +150,8 @@ def test_equality_unchanged():
 
 
 @pytest.mark.parametrize("p", PARTITIONS, ids=lambda p: type(p).__name__)
-def test_normalization_factor_real_partition_is_not_none(p):
-    # Every real partition has num_connections_cut(), so NUM_CONNECTIONS_CUT
-    # normalization returns a real factor (1 for a zero-cut partition) — the
-    # AttributeError fallback that previously masked this is gone.
-    from pyphi.conf import config
-    from pyphi.models.state_specification import normalization_factor
-
-    with config.override(distinction_phi_normalization="NUM_CONNECTIONS_CUT"):
-        assert normalization_factor(p) is not None
-
-
-def test_normalization_factor_zero_cut_is_one():
-    from pyphi.conf import config
-    from pyphi.models.state_specification import normalization_factor
-
-    with config.override(distinction_phi_normalization="NUM_CONNECTIONS_CUT"):
-        assert normalization_factor(NullCut((0, 1))) == 1
+def test_every_partition_has_a_normalization_factor(p):
+    assert p.normalization_factor() == 1 / max(p.num_connections_cut(), 1)
 
 
 def test_directed_joint_partition_severs_only_into_the_receiving_side():

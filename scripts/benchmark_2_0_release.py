@@ -2373,7 +2373,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Normalization of φₛ by the maximum possible φ over a "
                 "partition, used to find the minimum partition",
                 "Eq. 23",
-                "pyphi.formalism.iit4.normalization_factor",
+                "pyphi.models.partitions.EdgeCut.normalization_factor",
             ),
             (
                 "Integrated information φ of a mechanism over a purview: "
@@ -2478,7 +2478,7 @@ PAPERS: list[dict[str, Any]] = [
             (
                 "Normalization factor of a system partition: one over that maximum",
                 "Theorem 1",
-                "pyphi.formalism.iit4.normalization_factor",
+                "pyphi.models.partitions.EdgeCut.normalization_factor",
             ),
             (
                 "Sigmoid (logistic) unit whose slope k sets its determinism",
