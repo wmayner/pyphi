@@ -243,9 +243,9 @@ def test_composition_budget():
 def test_sparse_estimate_budget():
     ring = noisy_ring(12, seed=0)
     with config.override(**presets.iit4_2026, parallel=False):
-        estimate = _timed(0.2, lambda: estimate_analysis(ring))
-    assert estimate.walk_capped
-    assert estimate.purview_evaluations == 170
+        estimate = _timed(450, lambda: estimate_analysis(ring))
+    assert not estimate.walk_capped
+    assert estimate.purview_evaluations == 1_076_206
 
 
 def test_scoped_estimate_budget():

@@ -17,8 +17,11 @@ functions help to divide a large analysis into the tasks of a
 
 from __future__ import annotations
 
+import functools
 import math
 import sys
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
@@ -33,15 +36,19 @@ from pyphi.combinatorics import directed_set_partition_count
 from pyphi.combinatorics import joint_bipartition_count as _joint_bipartitions
 from pyphi.combinatorics import joint_partition_count as _joint_partitions
 from pyphi.combinatorics import wedge_tripartition_count as _wedges
+from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.graph import _components
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.scope import CESScope
+from pyphi.scope import _iter_scoped_mechanisms
+from pyphi.scope import _normalize_scope
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     from pyphi.analysis import AnalysisRequest
     from pyphi.analysis import Product
     from pyphi.substrate import Substrate
@@ -451,7 +458,6 @@ def pair_work_units(
     int
         Work units, including :data:`PURVIEW_EVALUATION_UNITS`.
     """
-    from pyphi.direction import Direction
     from pyphi.formalism.iit4._mechanism_mip import config_mechanism_solver
 
     if raw_sweeps is None:
@@ -590,9 +596,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     Notes
     -----
-    If ``walk_capped`` is ``True``, the work for mechanisms includes only the
-    mechanisms of one unit, and the mechanism of all units over the purview of all
-    units. With a ``scope`` or a custom partition scheme, it is what was counted
+    If ``walk_capped`` is ``True``, the work for mechanisms is what was counted
     before the limit. A small ``total_units`` or ``estimated_seconds`` then does not
     mean that the analysis is feasible. Estimate again with a larger ``limit``.
 
@@ -851,11 +855,11 @@ def estimate_analysis(
         grains instead of the analysis of one system. It cannot be combined with
         ``subset``, ``compute`` or ``scope``.
     limit : int, optional
-        The largest number of mechanisms and purviews to go through while counting,
-        10⁶ by default. If a system needs more, counting stops, and the result has
-        ``walk_capped`` set and is too low. Fully connected systems are counted
-        with a formula unless there is a ``scope``, so the limit does not affect
-        them.
+        The largest number of steps to spend on counting, 10⁶ by default, which take
+        a few seconds. If a system needs more, counting stops, and the result has
+        ``walk_capped`` set and is too low. Without a ``scope``, only sparsely
+        connected systems of more than about 12 units need more. With one, every
+        mechanism and purview in the scope takes a step.
     scope : CESScope, optional
         The mechanisms and purviews to evaluate. By default, all of them.
 
@@ -953,25 +957,6 @@ def estimate_analysis(
         return _estimate_analysis(substrate, subset, request, limit)
 
 
-def _charged(sets, counter):
-    """Yield each set of units, and charge for it."""
-    for units in sets:
-        counter.charge(1)
-        yield units
-
-
-def _purviews(substrate, indices, direction, mechanism, scope, counter):
-    """Yield the purviews that the connections leave, and charge each one visited."""
-    cm = substrate.cm
-    irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
-    connected = connectivity.reachable_units(cm, direction, mechanism, indices)
-    # If φ is zero over all the connected units, it is zero over every purview.
-    if irreducible(connected):
-        axis = (scope or CESScope()).purview_axis(direction, mechanism)
-        candidates = axis._purviews(indices, connected)
-        yield from filter(irreducible, _charged(candidates, counter))
-
-
 def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
     """Count the mechanisms of a system that a scope allows.
 
@@ -1043,247 +1028,165 @@ def _classify_system_solver(
     return "enumerated", None
 
 
-def _dense_pair_totals(size: int, formula: Any, fast_mech: bool) -> tuple[int, int, int]:
-    """Return ``(purview_evaluations, sweeps, work_units)`` for a dense component."""
-    from pyphi.direction import Direction
-
-    nsets = (1 << size) - 1
-    sweeps = 0
-    work_units = 0
-    for a in range(1, size + 1):
-        ca = math.comb(size, a)
-        for b in range(1, size + 1):
-            mult = ca * math.comb(size, b)
-            raw = formula(a, b)
-            sweeps += 2 * mult * raw
-            work_units += mult * (
-                pair_work_units(
-                    a,
-                    b,
-                    Direction.CAUSE,
-                    raw_sweeps=raw,
-                    fast_kernel_enabled=fast_mech,
-                )
-                + pair_work_units(
-                    a,
-                    b,
-                    Direction.EFFECT,
-                    raw_sweeps=raw,
-                    fast_kernel_enabled=fast_mech,
-                )
-            )
-    return 2 * nsets**2, sweeps, work_units
-
-
-def _count_scoped_distinctions(
+def _walk(
     substrate: Substrate,
     indices: tuple[int, ...],
-    unit_scope: Any,
-    scheme: Any,
-    formula: Any,
+    scope: CESScope | None,
     counter: _Counter,
-    *,
-    fast_mech: bool,
-) -> tuple[int, int, int, int, bool]:
-    """Count ``(mechanisms, purview_evaluations, sweeps, work_units, walk_capped)``
-    under a scope.
+) -> Iterator[tuple[tuple[int, ...], Direction, tuple[int, ...]]]:
+    """Yield each mechanism, direction and purview that the connections leave.
+
+    One step is charged for every mechanism and every purview visited.
     """
-    from pyphi.direction import Direction
-    from pyphi.scope import enumerate_scoped_mechanisms_from_cm
+    cm = substrate.cm
+    scope = scope or CESScope()
+    for direction in Direction.both():
+        for mechanism in _iter_scoped_mechanisms(
+            cm,
+            indices,
+            scope,
+            directions=(direction,),
+            on_step=lambda: counter.charge(1),
+        ):
+            irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
+            connected = connectivity.reachable_units(cm, direction, mechanism, indices)
+            # If φ is zero over all the connected units, it is zero over every purview.
+            if not irreducible(connected):
+                continue
+            axis = scope.purview_axis(direction, mechanism)
+            for purview in axis._purviews(indices, connected):
+                counter.charge(1)
+                if irreducible(purview):
+                    yield mechanism, direction, purview
 
-    mechanisms = scoped_mechanism_count(indices, unit_scope.mechanisms)
-    purview_evaluations = 0
-    sweeps = 0
-    work_units = 0
-    try:
-        for direction in (Direction.CAUSE, Direction.EFFECT):
-            for mechanism in enumerate_scoped_mechanisms_from_cm(
-                substrate.cm,
-                indices,
-                unit_scope,
-                directions=(direction,),
-                only_positive_phi=True,
-                on_step=lambda: counter.charge(1),
-            ):
-                for purview in _purviews(
-                    substrate,
-                    indices,
-                    direction,
-                    mechanism,
-                    unit_scope,
-                    counter,
-                ):
-                    purview_evaluations += 1
-                    raw = _pair_count(scheme, formula, mechanism, purview, counter)
-                    sweeps += raw
-                    work_units += pair_work_units(
-                        len(mechanism),
-                        len(purview),
-                        direction,
-                        raw_sweeps=raw,
-                        fast_kernel_enabled=fast_mech,
+
+def _linked_groups(
+    cm: NDArray[Any], counter: _Counter
+) -> Iterator[tuple[int, int, int, int]]:
+    """Find the groups of inputs and outputs that are linked by connections.
+
+    The units at one time are the inputs, and the units at the next time are the
+    outputs. If connections link some inputs and some outputs into one group, the
+    outputs are an effect purview of the inputs, and the inputs are a cause purview
+    of the outputs. For every other mechanism and purview, φ is zero, or no larger
+    than without some unit of the purview.
+
+    Each group is grown from its first input along the connections, as in Wernicke's
+    (2006) enumeration of connected subgraphs. A unit that links the group to nothing
+    new can be added or left out without other consequences. Such units are not tried
+    one by one, so a fully connected system takes only a few steps.
+
+    Yields
+    ------
+    tuple of int
+        The number of inputs and outputs in a group, and the number of further inputs
+        and outputs of which any can be added.
+    """
+    n = len(cm)
+    to_outputs, _ = connectivity._cm_masks(cm)
+    to_inputs, _ = connectivity._cm_masks(np.asarray(cm).T)
+    # Bits 0 to n - 1 stand for the inputs and bits n to 2n - 1 for the outputs.
+    links = [outputs << n for outputs in to_outputs] + to_inputs
+    all_inputs = (1 << n) - 1
+    for first in range(n):
+        later = -1 << (first + 1)
+        stack = [(1, 0, links[first], 0, links[first])]
+        while stack:
+            inputs, outputs, border, optional, seen = stack.pop()
+            counter.charge(1)
+            leading_on = []
+            while border:
+                bit = border & -border
+                border ^= bit
+                new = links[bit.bit_length() - 1] & later & ~seen
+                if new:
+                    leading_on.append((bit, new))
+                else:
+                    optional |= bit
+            yield (
+                inputs,
+                outputs,
+                (optional & all_inputs).bit_count(),
+                (optional >> n).bit_count(),
+            )
+            # A group is found once: with its first unit that leads on, and without
+            # those before it.
+            untried = 0
+            for bit, new in reversed(leading_on):
+                is_input = bit <= all_inputs
+                stack.append(
+                    (
+                        inputs + is_input,
+                        outputs + (not is_input),
+                        untried | new,
+                        optional,
+                        seen | new,
                     )
-    except _LimitReached:
-        return mechanisms, purview_evaluations, sweeps, work_units, True
-    return mechanisms, purview_evaluations, sweeps, work_units, False
+                )
+                untried |= bit
 
 
-def _count_unscoped_distinctions(
+def _count_distinctions(
     substrate: Substrate,
     indices: tuple[int, ...],
-    scheme: Any,
-    formula: Any,
+    scope: CESScope | None,
     counter: _Counter,
-    *,
-    fast_mech: bool,
-) -> tuple[int, int, int, int, bool]:
-    """Count ``(mechanisms, purview_evaluations, sweeps, work_units, walk_capped)``."""
-    from pyphi.direction import Direction
+) -> tuple[int, int, int, bool]:
+    """Count the work of evaluating the mechanisms of a system.
 
-    m = len(indices)
-    nsets = (1 << m) - 1
-    cm = substrate.cm[np.ix_(indices, indices)]
-    if formula is not None and cm.all():
-        purview_evaluations, sweeps, work_units = _dense_pair_totals(
-            m, formula, fast_mech
-        )
-        return nsets, purview_evaluations, sweeps, work_units, False
-    if formula is not None and nsets * (1 + 2 * nsets) > counter.limit:
-        # Irreducible (mechanism, purview) pairs lie within a single weakly
-        # connected component of ``cm``. Modular or disconnected substrates can
-        # therefore be counted exactly even when ``2^m`` exceeds ``limit``.
-        components = _components(cm, "weak")
-        sparse_work = 0
-        dense_flags: list[bool] = []
-        for comp in components:
-            k = len(comp)
-            if k == 1:
-                dense_flags.append(bool(cm[comp[0], comp[0]]))
-                continue
-            is_dense = bool(cm[np.ix_(comp, comp)].all())
-            dense_flags.append(is_dense)
-            if not is_dense:
-                c_nsets = (1 << k) - 1
-                sparse_work += c_nsets * (1 + 2 * c_nsets)
-        if sparse_work <= counter.limit:
-            purview_evaluations = 0
-            sweeps = 0
-            work_units = 0
-            for comp, is_dense in zip(components, dense_flags, strict=True):
-                k = len(comp)
-                if k == 1:
-                    if is_dense:
-                        pe, sw, wu = _dense_pair_totals(1, formula, fast_mech)
-                        purview_evaluations += pe
-                        sweeps += sw
-                        work_units += wu
-                    continue
-                if is_dense:
-                    pe, sw, wu = _dense_pair_totals(k, formula, fast_mech)
-                    purview_evaluations += pe
-                    sweeps += sw
-                    work_units += wu
-                    continue
-                comp_indices = tuple(indices[i] for i in comp)
-                mechanisms = utils.powerset(comp_indices, nonempty=True)
-                for mechanism in _charged(mechanisms, counter):
-                    for direction in (Direction.CAUSE, Direction.EFFECT):
-                        for purview in _purviews(
-                            substrate,
-                            comp_indices,
-                            direction,
-                            mechanism,
-                            None,
-                            counter,
-                        ):
-                            purview_evaluations += 1
-                            raw = _pair_count(
-                                scheme, formula, mechanism, purview, counter
-                            )
-                            sweeps += raw
-                            work_units += pair_work_units(
-                                len(mechanism),
-                                len(purview),
-                                direction,
-                                raw_sweeps=raw,
-                                fast_kernel_enabled=fast_mech,
-                            )
-            return nsets, purview_evaluations, sweeps, work_units, False
+    Returns the number of purview evaluations, the number of mechanism partitions, the
+    work units, and whether counting stopped at the limit.
+    """
+    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
 
-        purview_evaluations = 0
-        sweeps = 0
-        work_units = 0
-        for direction, degrees in (
-            (Direction.CAUSE, cm.sum(axis=0)),
-            (Direction.EFFECT, cm.sum(axis=1)),
-        ):
-            for degree in degrees:
-                for p in range(1, int(degree) + 1):
-                    count = math.comb(int(degree), p)
-                    raw = formula(1, p)
-                    sweeps += count * raw
-                    purview_evaluations += count
-                    work_units += count * pair_work_units(
-                        1,
-                        p,
-                        direction,
-                        raw_sweeps=raw,
-                        fast_kernel_enabled=fast_mech,
-                    )
-        walk_capped = m > 1 and bool(cm.any())
-        if walk_capped and counter.spent < counter.limit:
-            counter.charge(1)
-            # The whole system is evaluated as a purview of itself only if every
-            # unit has an input and an output, and all of them are in one group.
-            irreducible = connectivity.irreducibility_test(
-                substrate.cm, Direction.CAUSE, indices
-            )
-            if cm.any(axis=1).all() and irreducible(indices):
-                raw_full = formula(m, m)
-                purview_evaluations += 2
-                sweeps += 2 * raw_full
-                work_units += pair_work_units(
-                    m,
-                    m,
-                    Direction.CAUSE,
-                    raw_sweeps=raw_full,
-                    fast_kernel_enabled=fast_mech,
-                ) + pair_work_units(
-                    m,
-                    m,
-                    Direction.EFFECT,
-                    raw_sweeps=raw_full,
-                    fast_kernel_enabled=fast_mech,
-                )
-        return nsets, purview_evaluations, sweeps, work_units, walk_capped
-
-    purview_evaluations = 0
-    sweeps = 0
-    work_units = 0
+    scheme = _mechanism_scheme()
+    formula = _mechanism_formula(scheme)
+    # Evaluations with the same sizes, direction and number of partitions cost the same.
+    evaluations: Counter[tuple[int, Direction, int, int]] = Counter()
+    groups: Counter[tuple[int, int, int, int]] = Counter()
+    capped = False
     try:
-        for mechanism in _charged(utils.powerset(indices, nonempty=True), counter):
-            for direction in (Direction.CAUSE, Direction.EFFECT):
-                for purview in _purviews(
-                    substrate,
-                    indices,
-                    direction,
-                    mechanism,
-                    None,
-                    counter,
-                ):
-                    purview_evaluations += 1
-                    raw = _pair_count(scheme, formula, mechanism, purview, counter)
-                    sweeps += raw
-                    work_units += pair_work_units(
-                        len(mechanism),
-                        len(purview),
-                        direction,
-                        raw_sweeps=raw,
-                        fast_kernel_enabled=fast_mech,
-                    )
+        if scope is None and formula is not None:
+            cm = np.asarray(substrate.cm)[np.ix_(indices, indices)]
+            groups.update(_linked_groups(cm, counter))
+        else:
+            for mechanism, direction, purview in _walk(
+                substrate, indices, scope, counter
+            ):
+                partitions = _pair_count(scheme, formula, mechanism, purview, counter)
+                evaluations[len(mechanism), direction, len(purview), partitions] += 1
     except _LimitReached:
-        return nsets, purview_evaluations, sweeps, work_units, True
-    return nsets, purview_evaluations, sweeps, work_units, False
+        capped = True
+    sizes: Counter[tuple[int, int]] = Counter()
+    for (inputs, outputs, more_inputs, more_outputs), count in groups.items():
+        for i in range(more_inputs + 1):
+            for j in range(more_outputs + 1):
+                sizes[inputs + i, outputs + j] += (
+                    count * math.comb(more_inputs, i) * math.comb(more_outputs, j)
+                )
+    for (inputs, outputs), count in sizes.items():
+        # A single input without an output is not a pair.
+        if outputs and formula is not None:
+            m, p = inputs, outputs
+            evaluations[m, Direction.EFFECT, p, formula(m, p)] += count
+            evaluations[p, Direction.CAUSE, m, formula(p, m)] += count
+    fast_mech = config_uses_fast_mechanism_kernel()
+    return (
+        evaluations.total(),
+        sum(count * partitions for (_, _, _, partitions), count in evaluations.items()),
+        sum(
+            count
+            * pair_work_units(
+                m,
+                p,
+                direction,
+                raw_sweeps=partitions,
+                fast_kernel_enabled=fast_mech,
+            )
+            for (m, direction, p, partitions), count in evaluations.items()
+        ),
+        capped,
+    )
 
 
 def _estimate_analysis(
@@ -1295,7 +1198,6 @@ def _estimate_analysis(
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
-    from pyphi.scope import _normalize_scope
 
     indices = (
         substrate.unit_indices
@@ -1326,15 +1228,13 @@ def _estimate_analysis(
         )
 
     mechanism_solver: str | None = None
-    fast_mech = False
     if counts_distinctions:
-        fast_mech = config_uses_fast_mechanism_kernel()
-        if fast_mech and config.formalism.iit.mip_search == "UPPER_BOUND":
-            mechanism_solver = "upper_bound"
-        elif fast_mech:
-            mechanism_solver = "fast"
-        else:
+        if not config_uses_fast_mechanism_kernel():
             mechanism_solver = "enumerated"
+        elif config.formalism.iit.mip_search == "UPPER_BOUND":
+            mechanism_solver = "upper_bound"
+        else:
+            mechanism_solver = "fast"
 
     # Congruence needs the system state even without a partition search.
     # The distinctions path can use elimination independently of mip_search.
@@ -1370,59 +1270,27 @@ def _estimate_analysis(
             system_solver not in ("upper_bound", "upper_bound_factored") or m <= 64
         ):
             system_partition_count = _system_partition_count(m, counter, indices)
-        if counts_distinctions:
-            scheme = _mechanism_scheme()
-            formula = _mechanism_formula(scheme)
-            if unit_scope is not None:
-                (
-                    mechanisms,
-                    purview_evaluations,
-                    sweeps,
-                    distinction_work_units,
-                    walk_capped,
-                ) = _count_scoped_distinctions(
-                    substrate,
-                    indices,
-                    unit_scope,
-                    scheme,
-                    formula,
-                    counter,
-                    fast_mech=fast_mech,
-                )
-            else:
-                (
-                    mechanisms,
-                    purview_evaluations,
-                    sweeps,
-                    distinction_work_units,
-                    walk_capped,
-                ) = _count_unscoped_distinctions(
-                    substrate,
-                    indices,
-                    scheme,
-                    formula,
-                    counter,
-                    fast_mech=fast_mech,
-                )
-        if system_solver == "iit3":
-            # Every cut evaluates unrestricted concepts even if only a
-            # scoped structure (or just the SIA) was requested.
-            if counts_distinctions and unit_scope is None:
-                iit3_per_cut_units = distinction_work_units
-            elif not walk_capped:
-                scheme = _mechanism_scheme()
-                _, _, _, iit3_per_cut_units, walk_capped = _count_unscoped_distinctions(
-                    substrate,
-                    indices,
-                    scheme,
-                    _mechanism_formula(scheme),
-                    counter,
-                    fast_mech=False,
-                )
     except _LimitReached as reached:
         walk_capped = True
-        if counts_system_partitions and system_partition_count is None:
-            system_partition_count = reached.lower_bound
+        system_partition_count = reached.lower_bound
+    if counts_distinctions and not walk_capped:
+        mechanisms = (
+            (1 << m) - 1
+            if unit_scope is None
+            else scoped_mechanism_count(indices, unit_scope.mechanisms)
+        )
+        purview_evaluations, sweeps, distinction_work_units, walk_capped = (
+            _count_distinctions(substrate, indices, unit_scope, counter)
+        )
+    if system_solver == "iit3":
+        # Every cut evaluates unrestricted concepts even if only a
+        # scoped structure (or just the SIA) was requested.
+        if counts_distinctions and unit_scope is None:
+            iit3_per_cut_units = distinction_work_units
+        elif not walk_capped:
+            _, _, iit3_per_cut_units, walk_capped = _count_distinctions(
+                substrate, indices, None, counter
+            )
 
     capped = walk_capped
     relations_closed_form = None
@@ -1534,85 +1402,45 @@ def mechanism_workloads(
         If counting needs more than ``limit`` steps. Raise the limit or narrow the
         scope.
     """
-    from pyphi.direction import Direction
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
-    from pyphi.scope import _normalize_scope
-    from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
     indices = (
         substrate.unit_indices
         if subset is None
         else substrate.unit_labels.coerce_to_indices(subset)
     )
+    resolved_scope = _normalize_scope(scope, substrate.unit_labels)
+    explicit = resolved_scope.mechanisms.explicit if resolved_scope else None
+    # A mechanism that the scope lists is in the result even if it needs no work.
+    listed = utils.explicit_subsets(indices, cast(Any, explicit or ()))
     alphabet = substrate.factored_tpm.alphabet_sizes
     counter = _Counter(limit)
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
-    fast_mech = config_uses_fast_mechanism_kernel()
-    resolved_scope = _normalize_scope(scope, substrate.unit_labels)
-    workloads_acc: dict[tuple[int, ...], list[int]] = {}
-
-    def _accumulate(mechanism: tuple[int, ...], direction: Any) -> tuple[int, int]:
-        units = 0
-        max_cells = 0
-        for purview in _purviews(
-            substrate,
-            indices,
-            direction,
-            mechanism,
-            resolved_scope,
-            counter,
-        ):
-            raw = _pair_count(scheme, formula, mechanism, purview, counter)
-            units += pair_work_units(
-                len(mechanism),
-                len(purview),
-                direction,
-                raw_sweeps=raw,
-                fast_kernel_enabled=fast_mech,
-            )
-            max_cells = max(max_cells, math.prod(int(alphabet[u]) for u in purview))
-        return units, max_cells
-
+    units_of = functools.cache(
+        functools.partial(
+            pair_work_units, fast_kernel_enabled=config_uses_fast_mechanism_kernel()
+        )
+    )
+    units = dict.fromkeys(listed, 0)
+    cells = dict(units)
     try:
-        if resolved_scope is not None and resolved_scope.mechanisms.explicit is not None:
-            explicit = cast(Any, resolved_scope.mechanisms.explicit)
-            mechanisms = utils.explicit_subsets(indices, explicit)
-            for mechanism in _charged(mechanisms, counter):
-                units = 0
-                max_cells = 0
-                for direction in (Direction.CAUSE, Direction.EFFECT):
-                    d_units, d_cells = _accumulate(mechanism, direction)
-                    units += d_units
-                    max_cells = max(max_cells, d_cells)
-                workloads_acc[tuple(mechanism)] = [units, max_cells]
-        else:
-            walk_scope = resolved_scope if resolved_scope is not None else CESScope()
-            for direction in (Direction.CAUSE, Direction.EFFECT):
-                for mechanism in enumerate_scoped_mechanisms_from_cm(
-                    substrate.cm,
-                    indices,
-                    walk_scope,
-                    directions=(direction,),
-                    only_positive_phi=True,
-                    on_step=lambda: counter.charge(1),
-                ):
-                    units, max_cells = _accumulate(mechanism, direction)
-                    if units:
-                        slot = workloads_acc.get(mechanism)
-                        if slot is None:
-                            workloads_acc[mechanism] = [units, max_cells]
-                        else:
-                            slot[0] += units
-                            slot[1] = max(slot[1], max_cells)
+        for mechanism, direction, purview in _walk(
+            substrate, indices, resolved_scope, counter
+        ):
+            partitions = _pair_count(scheme, formula, mechanism, purview, counter)
+            units[mechanism] = units.get(mechanism, 0) + units_of(
+                len(mechanism), len(purview), direction, raw_sweeps=partitions
+            )
+            cells[mechanism] = max(
+                cells.get(mechanism, 0), math.prod(int(alphabet[u]) for u in purview)
+            )
     except _LimitReached:
         raise ValueError(
             f"mechanism workload walk exceeded limit={limit}; narrow the "
             "scope or raise the limit"
         ) from None
     return {
-        mechanism: MechanismWorkload(units=pair[0], max_repertoire_cells=pair[1])
-        for mechanism, pair in sorted(
-            workloads_acc.items(), key=lambda item: (len(item[0]), item[0])
-        )
+        mechanism: MechanismWorkload(units[mechanism], cells[mechanism])
+        for mechanism in sorted(units, key=lambda m: (len(m), m))
     }

@@ -28,10 +28,9 @@ from pyphi.cost import format_count
 # connected 6-unit binary cause-effect structure under JOINT_PARTITION_ALL
 # (31,938,830 sweeps) and refuses the 7-unit one (1,450,456,298 sweeps).
 #
-# GUARD_COUNT_BUDGET bounds the guard's own counting work (purview
-# evaluations plus fresh partition enumerations; memoized counts are free).
-# A walk that exceeds it is refused conservatively: a workload too large to
-# count cheaply is treated as too large to run unconfirmed.
+# GUARD_COUNT_BUDGET is the number of steps that the guard spends on counting,
+# which take about five seconds. An analysis that needs more is refused: a
+# workload too large to count cheaply is treated as too large to run unconfirmed.
 # SPECIFIED_STATE_LIMIT admits an 18-unit binary system — matching the
 # kernel's own ``_MAX_FORWARD_SWEEP_STATES`` (chunked split-purview BLAS,
 # ~16 MiB working buffer, ~20 s at 18u dense) — and refuses larger ones,
@@ -43,7 +42,7 @@ SIA_DP_UNIT_LIMIT = 1_500_000
 CES_SWEEP_LIMIT = 100_000_000
 CES_UPPER_BOUND_UNIT_LIMIT = 25_000_000
 SPECIFIED_STATE_LIMIT = 524_288
-GUARD_COUNT_BUDGET = 3_000_000
+GUARD_COUNT_BUDGET = 1_000_000
 
 
 def scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
