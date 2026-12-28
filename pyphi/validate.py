@@ -101,7 +101,7 @@ def connectivity_matrix(cm: np.ndarray, n_units: int | None = None) -> bool:
     return True
 
 
-def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
+def connectivity(cm: np.ndarray, tpm: FactoredTPM) -> bool:
     """Check that a connectivity matrix has every connection that a TPM implies.
 
     The TPM implies a connection from unit ``i`` to unit ``j`` if the probabilities of
@@ -112,7 +112,7 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
     ----------
     cm : numpy.ndarray
         The connectivity matrix.
-    factored_tpm : FactoredTPM
+    tpm : FactoredTPM
         The TPM.
 
     Returns
@@ -125,11 +125,11 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
     ValueError
         If a connection is missing. The message lists the missing ones.
     """
-    implied = factored_tpm.infer_cm() == 1
+    implied = tpm.infer_cm() == 1
     cm = np.asarray(cm)
     missing = np.argwhere(implied & (cm == 0))
     if missing.size:
-        names = factored_tpm.unit_labels or range(factored_tpm.n_units)
+        names = tpm.unit_labels or range(tpm.n_units)
         connections = ", ".join(f"{names[i]} -> {names[j]}" for i, j in missing)
         if np.any(implied & (cm.T == 0)):
             remedy = "Add them, or leave out `cm=`"
@@ -401,7 +401,7 @@ def _transition_support(
     inputs (Albantakis et al. 2019, Eq. 2). The average is positive if any of its terms
     is.
     """
-    factored = substrate.factored_tpm
+    factored = substrate.tpm
     impossible = []
     for unit in effects:
         if fixed is None:
@@ -427,7 +427,7 @@ def _transition_support(
         )
 
 
-def _state_in_image(tpm: Any, state: Sequence[int]) -> bool:
+def _state_in_image(tpm: FactoredTPM, state: Sequence[int]) -> bool:
     """Return whether some previous state can lead to a given state of all units."""
     from .core.tpm._support import has_predecessor
 
@@ -461,7 +461,7 @@ def state_reachable(system: System) -> None:
     background units' previous states, given the current state of the substrate
     (Albantakis et al. 2023, Eq. 4 and S2 Text, "Background Conditions").
     """
-    if not _state_in_image(system.substrate.factored_tpm, system.state):
+    if not _state_in_image(system.substrate.tpm, system.state):
         raise exceptions.StateUnreachableForwardsError(system.state)
 
     # Subsystem-level: only when the background's past is held at its

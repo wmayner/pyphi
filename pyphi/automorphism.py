@@ -306,7 +306,7 @@ def substrate_automorphisms(
     """
     precision = config.numerics.precision
     cm = substrate.cm
-    ftpm = substrate.factored_tpm
+    ftpm = substrate.tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
     ess_parents, reduced_tables = _essential_factors(ftpm, precision)
     colors = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
@@ -423,7 +423,7 @@ def _canonical(
     and not their values, which can be compared only within a tolerance.
     """
     cm = substrate.cm
-    ftpm = substrate.factored_tpm
+    ftpm = substrate.tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
     n = substrate.size
     ess_parents, reduced_tables = _essential_factors(ftpm, precision)
@@ -500,8 +500,8 @@ def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
         return False
     precision = config.numerics.precision
     return _canonical(s1, precision)[0] == _canonical(s2, precision)[0] and _all_close(
-        _distinct_probabilities(s1.factored_tpm, precision),
-        _distinct_probabilities(s2.factored_tpm, precision),
+        _distinct_probabilities(s1.tpm, precision),
+        _distinct_probabilities(s2.tpm, precision),
     )
 
 
@@ -573,7 +573,7 @@ def _effect_perms(system: System) -> tuple[tuple[int, ...], ...] | None:
     """
 
     units = system.unit_indices
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     if not units or math.prod(sizes[u] for u in units) > (
         repertoire_algebra.MAX_FORWARD_ARRAY_ENTRIES
     ):

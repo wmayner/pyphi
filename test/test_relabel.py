@@ -353,7 +353,7 @@ def test_relabel_a_scope_that_names_a_unit_outside_the_system(field, limit):
         return pyphi.analyze(substrate, state, subset=(0, 1, 2), scope=scope).ces
 
     ring = noisy_ring(4, seed=1)
-    table = np.transpose(ring.tpm.to_array(), (*old_index, 4, 5))[..., old_index, :]
+    table = np.transpose(ring.tpm.to_joint(), (*old_index, 4, 5))[..., old_index, :]
     renumbered = pyphi.Substrate(table, cm=ring.cm[np.ix_(old_index, old_index)])
     with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
         ces = analyze(ring, (0, 1, 0, 0), limit)

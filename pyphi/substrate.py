@@ -41,7 +41,6 @@ from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
 from .core.tpm.factored import checked_state_by_state
-from .core.tpm.joint import JointTPM
 from .core.unit import Unit
 from .direction import Direction
 from .display import HIGH
@@ -203,8 +202,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         self._unit_labels = UnitLabels(unit_labels, self._unit_indices)
         # Only the inputs that have an effect count, whatever the form of the TPM.
         table = table._essential()._with_labels(tuple(self._unit_labels))
-        self._factored_tpm = table if cm is None else self._checked_against(cm, table)
-        self._cm = utils.np_immutable(self._factored_tpm.parents_cm())
+        self._tpm = table if cm is None else self._checked_against(cm, table)
+        self._cm = utils.np_immutable(self._tpm.parents_cm())
 
     @staticmethod
     def _checked_against(cm: ArrayLike, tpm: FactoredTPM) -> FactoredTPM:
@@ -273,19 +272,14 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         ``substrate.tpm.factor(i)``, varies only with the units that have an effect on
         it.
         """
-        return self._factored_tpm
-
-    @property
-    def factored_tpm(self) -> FactoredTPM:
-        """Another name for :attr:`tpm`."""
-        return self._factored_tpm
+        return self._tpm
 
     @property
     def state_space(self) -> tuple[tuple[Any, ...], ...]:
         """The states of each unit. For binary units, this is ``(0, 1)``."""
-        return self._factored_tpm.state_space
+        return self._tpm.state_space
 
-    def joint_tpm(self) -> JointTPM:
+    def joint_tpm(self) -> NDArray[np.float64]:
         """Return the transition probabilities as one array.
 
         The array has one axis for each unit's current state, then an axis for the unit
@@ -295,7 +289,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Returns
         -------
-        JointTPM
+        numpy.ndarray
             A read-only array. Units with fewer states than others have entries of 0 at
             the end of the last axis.
 
@@ -304,32 +298,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         The size of the array doubles with each binary unit. It is computed at each
         call.
         """
-        return JointTPM(self._factored_tpm.to_joint(), unit_labels=self._unit_labels)
-
-    @classmethod
-    def from_factored(
-        cls,
-        factored: FactoredTPM,
-        cm: ArrayLike | None = None,
-        unit_labels: Sequence[str] | UnitLabels | None = None,
-    ) -> Substrate:
-        """Create a substrate from a :class:`~pyphi.core.tpm.factored.FactoredTPM`.
-
-        Parameters
-        ----------
-        factored : FactoredTPM
-            The transition probabilities.
-        cm : array_like, optional
-            The connectivity matrix, as a check, as for :class:`Substrate`.
-        unit_labels : Sequence of str, optional
-            A name for each unit. By default, those of ``factored``.
-
-        Returns
-        -------
-        Substrate
-            The substrate.
-        """
-        return cls(factored, cm=cm, unit_labels=unit_labels)
+        return utils.np_immutable(self._tpm.to_joint())
 
     @classmethod
     def from_factors(
@@ -396,7 +365,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         It does not include any labels.
         """
-        return self._factored_tpm._fingerprint()
+        return self._tpm._fingerprint()
 
     @property
     def causally_significant_units(self) -> UnitIndices:
@@ -414,7 +383,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     @property
     def num_states(self) -> int:
         """The number of possible states, ``2**n`` for ``n`` binary units."""
-        return math.prod(self._factored_tpm.alphabet_sizes)
+        return math.prod(self._tpm.alphabet_sizes)
 
     @property
     def unit_indices(self) -> UnitIndices:
@@ -435,7 +404,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 label=self._unit_labels.index2label(i),
                 alphabet_size=int(k),
             )
-            for i, k in enumerate(self._factored_tpm.alphabet_sizes)
+            for i, k in enumerate(self._tpm.alphabet_sizes)
         )
 
     def potential_purviews(
@@ -738,7 +707,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return self.tpm.shape[-1]
 
     def _to_pandas(self):
-        return self.factored_tpm.to_pandas()
+        return self.tpm.to_pandas()
 
     def _describe(self, verbosity: int) -> Description:
         units = _display.format_units(self.unit_labels, self.unit_indices)

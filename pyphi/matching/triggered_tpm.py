@@ -376,7 +376,7 @@ def _validate_sensory_interface(substrate, sensory_indices, system_indices) -> N
 
 
 def _unit_responses(
-    factored_tpm: Any,
+    tpm: Any,
     sensory_indices: tuple[int, ...],
     system_indices: tuple[int, ...],
 ) -> list[np.ndarray]:
@@ -387,7 +387,7 @@ def _unit_responses(
     belong neither to the interface nor to the system are in state 0.
     """
     kept = (*sensory_indices, *system_indices)
-    sizes = factored_tpm.alphabet_sizes
+    sizes = tpm.alphabet_sizes
     shape = [sizes[i] for i in kept]
     n_stimuli = math.prod(sizes[i] for i in sensory_indices)
     index = tuple(slice(None) if i in kept else 0 for i in range(len(sizes)))
@@ -396,7 +396,7 @@ def _unit_responses(
     responses = []
     for unit in system_indices:
         response = np.broadcast_to(
-            factored_tpm.factor(unit)[index].transpose(order), (*shape, sizes[unit])
+            tpm.factor(unit)[index].transpose(order), (*shape, sizes[unit])
         )
         response = response.reshape((n_stimuli, -1, sizes[unit]), order="F")
         responses.append(np.ascontiguousarray(response))
@@ -486,7 +486,7 @@ def build_triggered_tpm(
         substrate.unit_labels, sensory_indices, system_indices
     )
     _validate_sensory_interface(substrate, sensory_indices, system_indices)
-    responses = _unit_responses(substrate.factored_tpm, sensory_indices, system_indices)
+    responses = _unit_responses(substrate.tpm, sensory_indices, system_indices)
     n_stimuli, n_states = responses[0].shape[:2]
     rows = np.full((n_stimuli, n_states), 1 / n_states)
     if tau_clamp:
@@ -500,7 +500,7 @@ def build_triggered_tpm(
         noisy = _joint_transitions([response.mean(axis=0) for response in responses])
         rows = _advance(rows, noisy, tau - tau_clamp)
 
-    sizes = substrate.factored_tpm.alphabet_sizes
+    sizes = substrate.tpm.alphabet_sizes
     shape = [sizes[i] for i in (*sensory_indices, *system_indices)]
     return TriggeredTPM(
         array=np.ascontiguousarray(rows.reshape(shape, order="F")),

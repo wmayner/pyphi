@@ -106,7 +106,7 @@ def test_weighted_subunit_weight_survives_connectivity_marker():
     )
     # The resonator's weight on input 0 (0.3) must remain, not be reset to the
     # mismatch_corrector's connectivity marker (1.0).
-    assert sub.factored_tpm is not None  # builds without conflict
+    assert sub.tpm is not None  # builds without conflict
     cm = np.asarray(sub.cm)
     assert cm[0, 1] == 1 and cm[1, 1] == 1
 
@@ -552,7 +552,7 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     sub_ising = build_substrate("ising", w, temperature=0.25)
     assert sub_ising.tpm.factors[0].size == 16  # 2**3 parent states * 2 next states
     assert np.array_equal(
-        sub_ising.tpm.to_array()[..., 1], build_tpm("ising", w, temperature=0.25)
+        sub_ising.tpm.to_joint()[..., 1], build_tpm("ising", w, temperature=0.25)
     )
 
     specs = [
@@ -566,7 +566,7 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     sub_res = create_substrate(specs)
     assert sub_res.tpm.factors[0].size == 16
     ref_tpm = build_tpm([_unit_function(s) for s in specs], sub_res.cm.astype(float))
-    assert np.array_equal(sub_res.tpm.to_array()[..., 1], ref_tpm)
+    assert np.array_equal(sub_res.tpm.to_joint()[..., 1], ref_tpm)
 
     # Sparse substrates with > 26 units build cleanly in factored form with default labels.
     n_big = 28

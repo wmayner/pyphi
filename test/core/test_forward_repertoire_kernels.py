@@ -70,7 +70,7 @@ def _pairs(system):
 
 def test_forward_cause_repertoire_is_the_probability_of_each_purview_state(system):
     """Entry by entry it equals the forward cause probability of that state."""
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     for mechanism, purview in _pairs(system):
         repertoire = ra.forward_cause_repertoire(system, mechanism, purview).squeeze()
         for state in itertools.product(*(range(sizes[unit]) for unit in purview)):
@@ -154,7 +154,7 @@ def test_selected_forward_cause_repertoire_obeys_array_limit(system, monkeypatch
 @pytest.mark.parametrize("direction", Direction.both())
 def test_dense_repertoire_limit_counts_output_entries(system, direction, monkeypatch):
     units = system.unit_indices
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     entries = math.prod(sizes[u] for u in units)
     state = (0,) * len(units)
     system.clear_caches()
@@ -187,7 +187,7 @@ def test_dense_repertoire_limit_covers_broadcast_products(
     units = system.unit_indices
     left, right = units[:1], units[1:]
     cut = JointPartition(Part(left, left), Part(right, right))
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     entries = math.prod(sizes[u] for u in units)
     monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", entries - 1)
     # Both factors fit on their own.
@@ -212,7 +212,7 @@ def test_dense_repertoire_limit_covers_broadcast_products(
 
 def test_unconstrained_forward_effect_repertoire_matches_the_average_over_states(system):
     """It averages the forward effect repertoire over the mechanism's states."""
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     for mechanism, purview in _pairs(system):
         average = np.mean(
             [
@@ -357,7 +357,7 @@ def test_scalar_probabilities_do_not_build_joint_repertoires(monkeypatch, n):
 def test_effect_probability_respects_the_given_mechanism_state(system):
     mechanism = system.unit_indices[::-1]
     purview = system.unit_indices
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     state = tuple(sizes[i] - 1 - system.state[i] for i in mechanism)
     expected = system.effect_repertoire(
         mechanism, purview, mechanism_state=state

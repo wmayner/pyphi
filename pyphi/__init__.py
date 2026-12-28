@@ -111,7 +111,6 @@ from .conf import iit4_2023
 from .conf import iit4_2026
 from .constants import MIGRATION_GUIDE_URL
 from .core.tpm import FactoredTPM
-from .core.tpm import JointTPM
 from .core.unit import Unit
 from .cost import AnalysisEstimate
 from .cost import estimate_analysis
@@ -251,7 +250,6 @@ __all__ += [
     "CESScope",
     "Direction",
     "FactoredTPM",
-    "JointTPM",
     "Substrate",
     "System",
     "TrajectoryAnalysis",

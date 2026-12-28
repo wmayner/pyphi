@@ -207,7 +207,6 @@ def test_reachability_matches_all_predecessors(
             entries = (entries + np.eye(k)[rng.integers(k, size=shape)]) / 2
         factors.append(entries)
     ft = FactoredTPM(factors, state_space=tuple(tuple(range(k)) for k in alphabets))
-    joint = ft.to_joint()
     states = list(product(*(range(a) for a in alphabets)))
     for state in states:
         expected = any(
@@ -215,7 +214,6 @@ def test_reachability_matches_all_predecessors(
             for prior in states
         )
         assert validate._state_in_image(ft, state) == expected
-        assert validate._state_in_image(joint, state) == expected
 
 
 @pytest.mark.parametrize("n", [26, 40, 60])
@@ -253,24 +251,20 @@ def test_positive_probability_underflow_is_reachable(background):
     validate.state_reachable(system)
 
 
-def test_compact_factor_parent_order_and_high_unit_indices():
-    # Factors use their declared parent order, including parent IDs beyond
-    # NumPy's dimension limit. Units 1 and 69 require the same ternary input.
-    class Compact:
-        def parents(self, i):
-            return (69, 68) if i in (1, 69) else ()
+def test_a_predecessor_is_found_whatever_the_order_and_number_of_the_parents():
+    """Units 1 and 69 need the same input, given by units beyond NumPy's 64 axes."""
+    from pyphi.core.tpm.factored import FactoredTPM
 
-        def compact_factor(self, i):
-            if i in (1, 69):
-                a, b = np.indices((3, 2))
-                return np.eye(3)[(a + b) % 3]
-            return np.array([1.0, 0.0])
-
-        def factor(self, _i):
-            raise AssertionError("inflated a compact factor")
-
+    off = np.array([1.0, 0.0])
+    a, b = np.indices((3, 2))
+    need = np.eye(3)[(a + b) % 3]
+    tables = [off] * 70
+    parents: list[tuple[int, ...]] = [()] * 70
+    tables[1] = tables[69] = need
+    parents[1] = parents[69] = (69, 68)
+    tpm = FactoredTPM.from_factors(tables, parents)
     state = [0] * 70
     state[1] = state[69] = 2
-    assert validate._state_in_image(Compact(), state)
+    assert validate._state_in_image(tpm, state)
     state[1] = 0
-    assert not validate._state_in_image(Compact(), state)
+    assert not validate._state_in_image(tpm, state)

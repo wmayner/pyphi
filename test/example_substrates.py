@@ -506,7 +506,7 @@ def permuted_system(system, perm):
     Assumes the system spans its whole substrate with binary units (dense
     TPM array of shape ``(2,) * n + (n, 2)``).
     """
-    arr = np.asarray(system.substrate.tpm.to_array())
+    arr = np.asarray(system.substrate.tpm.to_joint())
     n = len(system.unit_indices)
     arr2 = np.transpose(arr, axes=(*perm, n, n + 1))[..., list(perm), :]
     cm2 = np.asarray(system.substrate.cm)[np.ix_(perm, perm)]

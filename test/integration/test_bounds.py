@@ -629,7 +629,7 @@ class TestReport:
             alphabet_sizes = (2, 3)
 
         class FakeSubstrate:
-            factored_tpm = FakeTPM()
+            tpm = FakeTPM()
             size = 2
 
         with pytest.raises(ValueError, match="binary"):

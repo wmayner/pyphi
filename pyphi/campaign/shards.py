@@ -127,7 +127,7 @@ def plan_ces_shards(
         workloads = mechanism_workloads(
             system.substrate, subset=system.unit_indices, scope=scope, limit=limit
         )
-    alphabet = system.substrate.factored_tpm.alphabet_sizes
+    alphabet = system.substrate.tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []
     # The time for the longest part that can't be divided further, and what it is for.

@@ -149,9 +149,7 @@ def test_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     with config.override(**presets.iit4_2023, disk_cache_results=True):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
-        twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
-        )
+        twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
         warm = System(twin_sub, examples.basic_state()).sia()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     assert warm.phi == cold.phi
@@ -167,9 +165,7 @@ def test_ces_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     with config.override(**presets.iit4_2023, disk_cache_results=True):
         examples.basic_system().ces()
         sub = examples.basic_substrate()
-        twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
-        )
+        twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
         warm = System(twin_sub, examples.basic_state()).ces()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     d = next(iter(warm.distinctions))
@@ -185,9 +181,7 @@ def test_iit3_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     with IIT_3_CONFIG, config.override(disk_cache_results=True):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
-        twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
-        )
+        twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
         warm = System(twin_sub, examples.basic_state()).sia()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     assert warm.phi == cold.phi

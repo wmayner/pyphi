@@ -5,7 +5,6 @@ import math
 import numpy as np
 import pytest
 
-from pyphi.core.tpm._unit_ops import condition
 from pyphi.core.tpm._unit_ops import marginalize_out
 
 
@@ -28,19 +27,6 @@ def test_marginalize_out_multiple_axes():
 def test_marginalize_out_empty_is_identity():
     arr = np.arange(4, dtype=float).reshape(2, 2)
     out = marginalize_out(arr, [])
-    np.testing.assert_array_equal(out, arr)
-
-
-def test_condition_fixes_axis_and_keeps_ndim():
-    arr = np.arange(8, dtype=float).reshape(2, 2, 2)
-    out = condition(arr, {0: 1})
-    assert out.shape == (1, 2, 2)
-    np.testing.assert_array_equal(out, arr[1][np.newaxis, ...])
-
-
-def test_condition_skips_singleton_axis():
-    arr = np.arange(4, dtype=float).reshape(1, 2, 2)
-    out = condition(arr, {0: 0})
     np.testing.assert_array_equal(out, arr)
 
 

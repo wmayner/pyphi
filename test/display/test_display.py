@@ -1278,18 +1278,6 @@ def test_factored_tpm_is_displayable_card():
     assert "pyphi-grid" in h
 
 
-def test_joint_tpm_is_displayable_card():
-    import numpy as np
-
-    tpm = _binary_factored_tpm()
-    joint = pyphi.JointTPM(np.asarray(tpm.to_joint()))  # explicit-alphabet joint
-    r = repr(joint)
-    assert r.startswith("╭")
-    assert "JointTPM" in r
-    assert "P(next unit on | current state)" in r
-    assert "pyphi-grid" in joint._repr_html_()
-
-
 def test_factored_tpm_low_verbosity_compact():
     tpm = _binary_factored_tpm()
     with pyphi.config.override(repr_verbosity=0):
@@ -1360,29 +1348,15 @@ def test_tpm_to_xarray_names_units_by_label():
     substrate = pyphi.examples.prevention_transition().substrate
     table = substrate.tpm.to_pandas()
     tpm = substrate.tpm.to_xarray()
-    joint = substrate.joint_tpm().to_xarray()
 
     now = ("A_now", "B_now", "F_now")
     assert list(tpm.data_vars) == ["A", "B", "F"]
     assert tpm["F"].dims == (*now, "F_next")
-    assert joint.dims == (*now, "unit", "out")
     for state in table.index:
         current = dict(zip(now, state, strict=True))
         for unit in table.columns:
             on = table.loc[state, unit]
             assert float(tpm[unit].sel(current).sel({f"{unit}_next": 1})) == on
-            assert float(joint.sel(current).sel(unit=unit, out=1)) == pytest.approx(on)
-
-
-def test_tpm_to_xarray_accepts_any_unit_label():
-    # The joint array also has the axes "unit" and "out".
-    pytest.importorskip("xarray")
-    substrate = pyphi.Substrate(
-        pyphi.examples.xor_substrate().tpm, unit_labels=("unit", "out", "next")
-    )
-    joint = substrate.joint_tpm().to_xarray()
-    assert joint.dims == ("unit_now", "out_now", "next_now", "unit", "out")
-    assert list(joint.coords["unit"].values) == ["unit", "out", "next"]
 
 
 @pytest.mark.parametrize("name", ["A_now", "A_next"])

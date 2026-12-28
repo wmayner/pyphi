@@ -91,7 +91,7 @@ def test_an_iit3_analysis_of_a_three_state_unit_runs():
     pytest.importorskip("ot")
 
     substrate = examples.gomez_p53_mdm2_substrate()
-    assert max(substrate.factored_tpm.alphabet_sizes) == 3
+    assert max(substrate.tpm.alphabet_sizes) == 3
     with pyphi.config.override(progress_bars=False):
         analysis = pyphi.analyze(substrate, (0, 0, 1), formalism="IIT_3_0")
     assert analysis.sia.config.formalism.iit.mechanism_phi_measure == "EMD"
@@ -114,7 +114,7 @@ def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
     """Extra connections change nothing; a missing connection is an error
     that names it, under the default configuration."""
     base = examples.basic_substrate()
-    tpm = base.factored_tpm
+    tpm = base.tpm
     cm = np.array(base.cm)
     assert cm.sum() < cm.size
     assert pyphi.config.infrastructure.validate_connectivity is True

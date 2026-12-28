@@ -561,7 +561,7 @@ def test_projection_keeps_ordinary_off_probabilities(off):
     else:
         result = convert.to_2dimensional(convert.state_by_state2state_by_unit(table))
         np.testing.assert_array_equal(result, table[:, 1:])
-        np.testing.assert_array_equal(Substrate(table).factored_tpm, table[:, None, 1])
+        np.testing.assert_array_equal(Substrate(table).tpm, table[:, None, 1])
 
 
 @pytest.mark.parametrize("n", [3, 6, 9])

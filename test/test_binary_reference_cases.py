@@ -42,9 +42,7 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
     q = 2.0 ** (-exp)
     p = np.array([[1 / 16, 0.0], [2 * q * q, 1 / 4], [1 / 4, 2 * q * q], [q, q]])
     factors = [np.stack((a, 1 - a), axis=-1).reshape((2, 2, 2), order="F") for a in p.T]
-    sub = Substrate.from_factored(
-        FactoredTPM.from_factors(factors, parents=[(0, 1)] * 2)
-    )
+    sub = Substrate(FactoredTPM.from_factors(factors, parents=[(0, 1)] * 2))
     current = (0, 0)
     with config.override(**preset, parallel=False, progress_bars=False):
         identity_units = (
@@ -53,12 +51,8 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
         )
         cause_tpm, effect_tpm = macro_tpms(sub, identity_units, (current,))
         for i in range(2):
-            np.testing.assert_array_equal(
-                cause_tpm.factor(i), sub.factored_tpm.factor(i)
-            )
-            np.testing.assert_array_equal(
-                effect_tpm.factor(i), sub.factored_tpm.factor(i)
-            )
+            np.testing.assert_array_equal(cause_tpm.factor(i), sub.tpm.factor(i))
+            np.testing.assert_array_equal(effect_tpm.factor(i), sub.tpm.factor(i))
         micro = list(sub.complexes(current))
         result = complexes(sub, (current,), bounds=SearchBounds(max_depth=0))
         expected = (
@@ -75,7 +69,7 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
 @pytest.mark.parametrize("cache", [True, False])
 def test_temporal_unit_keeps_rare_off_branch(cache):
     q = 2.0**-60
-    sub = Substrate.from_factored(
+    sub = Substrate(
         FactoredTPM.from_factors([np.array([[q, 1.0], [0.0, 1.0]])], parents=[(0,)])
     )
     unit = MacroUnit((0,), 2, (0, 0, 1, 1))
@@ -107,7 +101,7 @@ def test_macro_tpms_normalizes_perturbed_rows_without_erasing_rare_off_rows():
     q = 2.0**-60
     delta = 2.0**-44
     factor = np.array([[q, 1.0], [0.25 + delta, 0.75]])
-    sub = Substrate.from_factored(FactoredTPM.from_factors([factor], parents=[(0,)]))
+    sub = Substrate(FactoredTPM.from_factors([factor], parents=[(0,)]))
     unit = MacroUnit((0,), 1, (0, 1))
     with IIT_4_CONFIG:
         cause, effect = macro_tpms(sub, (unit,), ((0,),))
@@ -126,7 +120,7 @@ def test_background_weights_normalize_asymmetric_perturbed_rows(exact):
     delta = 2.0**-44
     f0 = np.array([[0.25 + delta, 0.75], [0.25 - delta, 0.75]])
     f1 = np.array([0.5, 0.5])
-    sub = Substrate.from_factored(FactoredTPM.from_factors([f0, f1], parents=[(1,), ()]))
+    sub = Substrate(FactoredTPM.from_factors([f0, f1], parents=[(1,), ()]))
     a = (0.25 + delta) / (1.0 + delta)
     b = (0.25 - delta) / (1.0 - delta)
     expected = np.array([a / (a + b), b / (a + b)])
@@ -216,7 +210,7 @@ def test_figure_one_truth_table_and_specified_states(variant):
             if i == 3 and variant == "noisy":
                 expected = (2 + expected) / 5
             np.testing.assert_array_equal(
-                sub.factored_tpm.factor(i)[..., 1].reshape(-1, order="F"), expected
+                sub.tpm.factor(i)[..., 1].reshape(-1, order="F"), expected
             )
         s = sub.sia((1, 1, 0, 1))
         assert s.system_state.cause.state == (
@@ -634,7 +628,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
             arr = np.column_stack((np.tile(base, (4, 1)), np.full((16, 2), 2.0**-exp)))
             sub = Substrate(arr, cm=cm)
             state = (0, 0, 1, 1)
-            assert validate._state_in_image(sub.factored_tpm, state)
+            assert validate._state_in_image(sub.tpm, state)
             micro_sys = System(sub, state, subset=(0, 1))
             macro_sys = MacroSystem.from_micro(
                 sub, (micro_unit(0), micro_unit(1)), (state,)
@@ -658,7 +652,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         )
         assert all(float(r[0] * r[1]) == 0.0 for r in underflow_rows)
         sub_u = Substrate(underflow_rows)
-        assert validate._state_in_image(sub_u.factored_tpm, (1, 1))
+        assert validate._state_in_image(sub_u.tpm, (1, 1))
         mac_u = MacroSystem.from_micro(sub_u, (micro_unit(0), micro_unit(1)), ((1, 1),))
         assert mac_u.state == (1, 1)
 
@@ -674,8 +668,8 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         disjoint_tpm = FactoredTPM.from_factors(
             [f_need_one, f_need_zero], parents=[(0,), (0,)]
         )
-        sub_reach = Substrate.from_factored(reachable_tpm)
-        sub_disjoint = Substrate.from_factored(disjoint_tpm)
+        sub_reach = Substrate(reachable_tpm)
+        sub_disjoint = Substrate(disjoint_tpm)
         assert validate._state_in_image(reachable_tpm, (1, 1))
         assert not validate._state_in_image(disjoint_tpm, (1, 1))
         mac_reach = MacroSystem.from_micro(
@@ -845,7 +839,7 @@ def test_background_average_straddles_last_binary64_midpoint(preset):
             # The denominator a+b rounds to 1.5, erasing the strict order.
             norm = sum(map(Fraction, pair))
             want = [float(Fraction(t) * x / norm) for x in map(Fraction, pair)]
-            sub = Substrate.from_factored(tpm)
+            sub = Substrate(tpm)
             macro, _ = macro_tpms(sub, units, (state,))
             micro = cause_marginal(tpm, state, (0,))
             for table in (micro.factor(0), macro.factor(0)):
@@ -875,7 +869,7 @@ def test_macro_midpoint_is_independent_of_unused_or_units(preset):
     )
     with config.override(**preset, parallel=False, progress_bars=False):
         state = (0,) * 5 + (1,)
-        cause, _ = macro_tpms(Substrate.from_factored(tpm), units, (state,))
+        cause, _ = macro_tpms(Substrate(tpm), units, (state,))
         np.testing.assert_array_equal(cause.factor(0)[..., 1], t)
 
 

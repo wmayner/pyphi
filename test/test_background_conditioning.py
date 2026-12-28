@@ -170,7 +170,7 @@ class TestCauseTPM:
         from pyphi.core.tpm.marginalization import cause_conditioned
         from pyphi.core.tpm.marginalization import cause_marginal
 
-        tpm = substrate.factored_tpm
+        tpm = substrate.tpm
         background = {2: STATE[2]}
         direct = cause_conditioned(tpm, SYSTEM_NODES, background)
         via_eq4 = cause_marginal(tpm.condition(background), STATE, SYSTEM_NODES)

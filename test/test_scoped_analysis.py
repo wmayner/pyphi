@@ -302,7 +302,7 @@ class TestScopedAnalyzeAPI:
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
             source = pyphi.System(pyphi.examples.basic_substrate(), state)
             # Same units, state and readings. Adding noise decreases full Φ.
-            tpm = source.substrate.factored_tpm
+            tpm = source.substrate.tpm
             noisy = pyphi.Substrate.from_factors(
                 [0.25 + tpm.compact_factor(i) / 2 for i in range(3)],
                 parents=[tpm.parents(i) for i in range(3)],

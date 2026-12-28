@@ -669,7 +669,7 @@ def test_complexes_match_a_brute_force_exclusion(formalism, kwargs, state):
 def _conditioned_substrate(substrate, subset, state):
     """The subset's units alone, each unit's TPM conditioned on the
     background units at their current state."""
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     background = [i for i in range(substrate.size) if i not in subset]
     factors = []
     for j in subset:
@@ -856,7 +856,7 @@ def test_grain_search_is_invariant_under_unit_permutation(kwargs, history, p, bo
 def _transition_case(seed, n, alphabet=None):
     rng = np.random.default_rng(seed)
     substrate = random_substrate(seed, n, alphabet=alphabet, extreme=0.5)
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     before = tuple(int(rng.integers(k)) for k in tpm.alphabet_sizes)
     # Each unit's most likely next state, so the transition is realizable.
     after = tuple(int(np.argmax(tpm._factor_at(j, before))) for j in range(n))

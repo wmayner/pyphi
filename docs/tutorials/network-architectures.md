@@ -102,7 +102,7 @@ GREY, DARK, COMPLEX = "#80858c", "#33383d", "#1a9e96"
 
 def influence(network, i, j):
     """How much turning unit i ON changes the probability that j turns ON."""
-    p_on = network.factored_tpm.factor(j)[..., 1]
+    p_on = network.tpm.factor(j)[..., 1]
     p_on = p_on.mean(axis=tuple(k for k in network.unit_indices if k != i))
     return abs(p_on[-1] - p_on[0])
 

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from pyphi import exceptions
 from pyphi.validate import state_length
+
+if TYPE_CHECKING:
+    from pyphi.core.tpm.factored import FactoredTPM
 
 # Limit the size of a Boolean union formed during variable elimination.
 # Wider steps use a search over views of the participating tables.
@@ -124,12 +127,12 @@ def _eliminate(factors: list[_Factor]) -> bool:
     return True
 
 
-def has_predecessor(tpm: Any, state: Sequence[int]) -> bool:
+def has_predecessor(tpm: FactoredTPM, state: Sequence[int]) -> bool:
     """Return whether some previous state can lead to a given state of the substrate.
 
     Parameters
     ----------
-    tpm : FactoredTPM or JointTPM
+    tpm : FactoredTPM
         The TPM of the substrate.
     state : sequence of int
         The state of every unit of the substrate.
@@ -140,53 +143,27 @@ def has_predecessor(tpm: Any, state: Sequence[int]) -> bool:
         True if at least one state of the substrate gives every unit's entry of
         ``state`` a positive probability.
     """
-    compact = getattr(tpm, "compact_factor", None)
-    parents = getattr(tpm, "parents", None)
-    if compact is None and not hasattr(tpm, "factor"):
-        # JointTPM has explicit unit and output-state axes.
-        joint = np.asarray(tpm)
-        return bool(np.all(joint[..., np.arange(len(state)), state] > 0, axis=-1).any())
-
-    if compact is not None:
-        # Try two whole input assignments before constructing support tables.
-        # Tuple indexing works even when a flat iterator would exceed 32 axes.
-        first = last = True
-        for unit, outcome in enumerate(state):
-            f = compact(unit)
-            first = first and bool(f[(0,) * (f.ndim - 1) + (outcome,)] > 0)
-            last = last and bool(f[(-1,) * (f.ndim - 1) + (outcome,)] > 0)
-            if not first and not last:
-                break
-        else:
+    tables = [tpm.compact_factor(unit)[..., value] for unit, value in enumerate(state)]
+    # Often the state in which every unit is in its first or last state is enough.
+    for position in (0, -1):
+        if all(table[(position,) * table.ndim] > 0 for table in tables):
             return True
-
     factors = []
-    for unit, outcome in enumerate(state):
-        if compact is not None:
-            scope = tuple(tpm.parents(unit))
-            support = compact(unit)[..., outcome] > 0
-        else:
-            values = tpm.factor(unit)[..., outcome]
-            scope = (
-                tuple(sorted(parents(unit)))
-                if parents is not None
-                else tuple(i for i, size in enumerate(values.shape) if size > 1)
-            )
-            indices = tuple(slice(None) if i in scope else 0 for i in range(values.ndim))
-            support = values[indices] > 0
+    for unit, table in enumerate(tables):
+        support = table > 0
         if not support.any():
             return False
         if not support.all():
-            factors.append((scope, support))
+            factors.append((tpm.parents(unit), support))
     return _eliminate(factors)
 
 
-def require_predecessor(tpm: Any, state: Sequence[int]) -> None:
+def require_predecessor(tpm: FactoredTPM, state: Sequence[int]) -> None:
     """Raise an error unless some previous state can lead to the given state.
 
     Parameters
     ----------
-    tpm : FactoredTPM or JointTPM
+    tpm : FactoredTPM
         The TPM of the substrate.
     state : sequence of int
         The state of every unit of the substrate.

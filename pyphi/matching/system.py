@@ -60,7 +60,7 @@ def _check_response_has_causes(system: System, sensory_indices: tuple[int, ...])
                 "equal to tau.",
             )
         return
-    tpm = system.substrate.factored_tpm
+    tpm = system.substrate.tpm
     if has_predecessor(tpm, state):
         return
     # Name the units that are never in their state. If each of them can be, but not
@@ -387,7 +387,7 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         """One row per substrate unit with its role (system, sensory, environment)."""
         system_set = set(self.system_indices)
         sensory_set = set(self.sensory_indices)
-        sizes = self.substrate.factored_tpm.alphabet_sizes
+        sizes = self.substrate.tpm.alphabet_sizes
         rows = []
         for idx in self.substrate.unit_indices:
             role = (

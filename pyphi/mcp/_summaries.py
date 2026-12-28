@@ -95,7 +95,7 @@ def substrate_summary(substrate: Any) -> dict[str, Any]:
     states, that of each of its next states. What would be long is not listed.
     """
     labels = [str(label) for label in substrate.unit_labels]
-    alphabet = [int(size) for size in substrate.factored_tpm.alphabet_sizes]
+    alphabet = [int(size) for size in substrate.tpm.alphabet_sizes]
     binary = set(alphabet) == {2}
     num_states = math.prod(alphabet)
     summary: dict[str, Any] = {

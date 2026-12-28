@@ -105,7 +105,7 @@ def test_propagation_delay_d_gate_is_xor():
     import itertools
 
     substrate = examples.propagation_delay_substrate()
-    tpm = substrate.tpm.to_array()
+    tpm = substrate.tpm.to_joint()
     for previous in itertools.product((0, 1), repeat=9):
         expected = (previous[1] == 1) ^ (previous[5] == 1)
         assert tpm[previous][3][1] == expected, previous
@@ -143,7 +143,7 @@ def test_differentiation_macro_tpm_epsilon_zero_limit():
 def _p_on_given_one_unit_on(substrate, unit, source):
     """Probability that ``unit`` turns on when ``source`` alone is on."""
     state = tuple(int(index == source) for index in range(substrate.size))
-    return float(substrate.factored_tpm.factor(unit)[state][1])
+    return float(substrate.tpm.factor(unit)[state][1])
 
 
 def test_marshall_2023_fig3_default_is_the_forward_variant():
@@ -263,9 +263,9 @@ def test_ac_2019_three_candidate_election_compact_factors():
     cm[:, 7] = [1] * 7 + [0]
     np.testing.assert_array_equal(sub.cm, cm)
     for i in range(7):
-        assert sub.factored_tpm.parents(i) == (i,)
-        np.testing.assert_array_equal(sub.factored_tpm.compact_factor(i), np.eye(3))
-    assert sub.factored_tpm.parents(7) == tuple(range(7))
+        assert sub.tpm.parents(i) == (i,)
+        np.testing.assert_array_equal(sub.tpm.compact_factor(i), np.eye(3))
+    assert sub.tpm.parents(7) == tuple(range(7))
     # 5 votes for candidate 0, 2 for candidate 1 -> W = 1; 3-3-1 tie -> W = 0.
-    assert sub.factored_tpm.row((0, 0, 0, 0, 0, 1, 1, 0))[7, 1] == 1.0
-    assert sub.factored_tpm.row((0, 0, 0, 1, 1, 1, 2, 0))[7, 0] == 1.0
+    assert sub.tpm.row((0, 0, 0, 0, 0, 1, 1, 0))[7, 1] == 1.0
+    assert sub.tpm.row((0, 0, 0, 1, 1, 1, 2, 0))[7, 0] == 1.0

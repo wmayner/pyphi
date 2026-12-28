@@ -214,7 +214,7 @@ def test_memory_classes_stratify_purview_ranges():
         )
     ranges = [s for s in specs if s.kind == "purview_range"]
     assert ranges
-    alphabet = _system().substrate.factored_tpm.alphabet_sizes
+    alphabet = _system().substrate.tpm.alphabet_sizes
     times = defaultdict(list)
     for s in ranges:
         for p in s.purviews:

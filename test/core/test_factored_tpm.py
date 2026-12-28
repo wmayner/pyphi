@@ -7,7 +7,6 @@ import pickle
 import numpy as np
 import pytest
 
-from pyphi.core.tpm.base import TPM
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.exceptions import InvalidTPM
 
@@ -28,11 +27,6 @@ def test_factored_tpm_construction() -> None:
     f = _two_node_factored()
     assert f.n_units == 2
     assert f.alphabet_sizes == (2, 2)
-
-
-def test_factored_tpm_satisfies_protocol() -> None:
-    f = _two_node_factored()
-    assert isinstance(f, TPM)
 
 
 def test_factored_tpm_shape() -> None:
@@ -235,21 +229,6 @@ def test_from_joint_to_joint_bit_exact_for_legacy_binary() -> None:
     np.testing.assert_array_equal(reconstructed, expected)  # not allclose — exact
 
 
-def test_factored_per_node_matches_joint_marginalize() -> None:
-    """Per-node factor reads from FactoredTPM match the legacy
-    joint-then-marginalize computation."""
-    from pyphi.core.tpm.joint import JointTPM  # noqa: F401  (referenced for context)
-
-    rng = np.random.default_rng(2026)
-    joint_arr = rng.uniform(size=(2, 2, 2, 3))
-    factored = FactoredTPM.from_joint(joint_arr)
-    p_on_per_node = [joint_arr[..., i] for i in range(3)]
-    for i in range(3):
-        factor_i = factored.factor(i)
-        # factor_i shape (2,2,2,2); factor_i[..., 1] is P(node_i = 1)
-        np.testing.assert_allclose(factor_i[..., 1], p_on_per_node[i], atol=1e-12)
-
-
 # --- state_space tests ---
 
 
@@ -439,7 +418,5 @@ def test_proper_cause_marginal_large_background_avoids_strided_sum_drift() -> No
     factors = [f0] + [np.array([0.5, 0.5])] * (n - 1)
     parents = [tuple(range(n))] + [()] * (n - 1)
     ftpm = FactoredTPM.from_factors(factors, parents=parents)
-    pcm = System(
-        Substrate.from_factored(ftpm), (0,) * n, subset=(0,)
-    ).proper_cause_marginal
+    pcm = System(Substrate(ftpm), (0,) * n, subset=(0,)).proper_cause_marginal
     np.testing.assert_allclose(pcm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14)

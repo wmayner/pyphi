@@ -807,7 +807,7 @@ def test_every_example_state_fits_its_substrate():
             continue
         with_state += 1
         assert len(out["state"]) == out["num_units"], name
-        sizes = srv.get_substrate(out["handle"]).factored_tpm.alphabet_sizes
+        sizes = srv.get_substrate(out["handle"]).tpm.alphabet_sizes
         assert all(0 <= s < k for s, k in zip(out["state"], sizes, strict=True)), name
     assert with_state == len(
         set(examples.EXAMPLES["system"]) & set(examples.EXAMPLES["substrate"])

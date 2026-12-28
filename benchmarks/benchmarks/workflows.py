@@ -156,7 +156,7 @@ class DynamicsSimulation:
         self.context = ExitStack()
         self.context.enter_context(config.override(parallel=False, progress_bars=False))
         self.substrate = examples.iit4_2023_fig1a_substrate()
-        self.sbn = self.substrate.tpm.to_array()
+        self.sbn = np.asarray(self.substrate.tpm)
         self.explicit = self.substrate.joint_tpm()
         self.deterministic = examples.basic_substrate()
 

@@ -115,7 +115,7 @@ def _tpms_by_enumeration(substrate, units, history):
         # The smaller one is exact. The larger one can have been rounded.
         return Fraction(on) if on <= off else 1 - Fraction(off)
 
-    factors = [substrate.factored_tpm.factor(i) for i in micro]
+    factors = [substrate.tpm.factor(i) for i in micro]
     on = [np.broadcast_to(probability(f[..., 0], f[..., 1]), shape) for f in factors]
 
     def probability_of(state, on):
@@ -540,7 +540,7 @@ def test_background_average_keeps_both_rare_causes(order):
     factors = [np.array([[1.0 - x, x] for x in on[i]]) for i in order]
     tpm = FactoredTPM.from_factors(factors, parents=[(3,)] * 4)
     units = [micro_unit(i) for i in range(3)]
-    cause, _ = macro_tpms(Substrate.from_factored(tpm), units, (1,) * 4)
+    cause, _ = macro_tpms(Substrate(tpm), units, (1,) * 4)
     for i in range(3):
         np.testing.assert_array_equal(cause.factor(i), np.full((2, 2, 2, 2), 0.5))
 

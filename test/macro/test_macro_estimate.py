@@ -175,7 +175,7 @@ class TestCounts:
     def test_estimate_and_search_require_binary_units(self):
         rng = np.random.default_rng(0)
         factors = [rng.dirichlet(np.ones(k), size=(2, 3)) for k in (2, 3)]
-        substrate = Substrate.from_factored(FactoredTPM(factors))
+        substrate = Substrate(FactoredTPM(factors))
         message = r"must be binary; got alphabet sizes \(2, 3\)"
         with config.override(**presets.iit4_2026):
             with pytest.raises(ValueError, match=message):

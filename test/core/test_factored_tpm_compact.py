@@ -477,7 +477,7 @@ def test_dense_forms_of_a_large_tpm_fail_clearly():
         tpm.factor(3)
     with pytest.raises(ValueError, match="compact_factor"):
         _ = tpm.factors
-    for materialize in (tpm.to_joint, tpm.to_array, tpm.to_pandas, tpm.__array__):
+    for materialize in (tpm.to_joint, tpm.to_pandas, tpm.__array__):
         with pytest.raises(MemoryError, match="without materializing"):
             materialize()
     # The display card is capped by rows and needs no dense form.

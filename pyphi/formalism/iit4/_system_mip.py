@@ -247,7 +247,7 @@ def minimum_partition(
         ``None`` if too many partitions tie. The caller then runs the general search.
     """
     units = tuple(system.unit_indices)
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     selectivity = {
         direction: _large_systems.selectivity(system, direction, state)
         for direction, state in states.items()

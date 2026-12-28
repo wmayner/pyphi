@@ -17,7 +17,7 @@ from pyphi.substrate_generator import random_substrate
 def test_to_networkx_has_the_connections_of_the_probabilities():
     sub = pyphi.examples.grid3_substrate()
     g = sub.to_networkx()
-    inferred = sub.factored_tpm.infer_cm()
+    inferred = sub.tpm.infer_cm()
     labels = list(sub.unit_labels)
     expected = {
         (labels[a], labels[b])
@@ -32,7 +32,7 @@ def test_to_networkx_has_the_connections_of_the_probabilities():
 def test_to_networkx_preserves_self_loops_and_kary_labels():
     sub = pyphi.examples.gomez_p53_mdm2_substrate()  # k-ary (ternary P)
     g = sub.to_networkx()
-    inferred = sub.factored_tpm.infer_cm()
+    inferred = sub.tpm.infer_cm()
     labels = list(sub.unit_labels)
     assert g.number_of_nodes() == sub.size
     assert set(g.nodes()) == set(labels)
@@ -47,7 +47,7 @@ def test_from_networkx_round_trip():
     rebuilt = Substrate.from_networkx(
         g, sub.joint_tpm(), unit_labels=list(sub.unit_labels)
     )
-    assert np.array_equal(np.asarray(rebuilt.cm), sub.factored_tpm.infer_cm())
+    assert np.array_equal(np.asarray(rebuilt.cm), sub.tpm.infer_cm())
     assert list(rebuilt.unit_labels) == list(sub.unit_labels)
 
 
@@ -114,7 +114,7 @@ def test_from_networkx_real_valued_coupling_matrix_graph():
     )
     g = nx.from_numpy_array(weights, create_using=nx.DiGraph)
     rebuilt = Substrate.from_networkx(g, reference.joint_tpm())
-    inferred = np.asarray(reference.factored_tpm.infer_cm(), dtype=int)
+    inferred = np.asarray(reference.tpm.infer_cm(), dtype=int)
     assert np.array_equal(inferred, (weights != 0).astype(int))
     assert np.array_equal(np.asarray(rebuilt.cm), inferred)
     assert np.allclose(rebuilt.joint_tpm(), reference.joint_tpm())
@@ -182,7 +182,7 @@ def test_to_adjacency_labeled_dataframe():
     labels = list(sub.unit_labels)
     assert list(df.index) == labels
     assert list(df.columns) == labels
-    assert np.array_equal(df.to_numpy(), sub.factored_tpm.infer_cm())
+    assert np.array_equal(df.to_numpy(), sub.tpm.infer_cm())
 
 
 def test_topology_helpers_on_cyclic_substrate():
@@ -260,7 +260,7 @@ def _asymmetric_dbn_substrate():
     sub = Substrate(tpm, unit_labels=["A", "B", "C"])
     # Precondition: inferred parents are A<-{A}, B<-{A,C}, C<-{}.
     assert np.array_equal(
-        sub.factored_tpm.infer_cm(),
+        sub.tpm.infer_cm(),
         np.array([[1, 1, 0], [0, 0, 0], [0, 1, 0]]),
     )
     return sub
@@ -269,7 +269,7 @@ def _asymmetric_dbn_substrate():
 def test_dbn_dict_edges_match_inferred_cm():
     sub = _asymmetric_dbn_substrate()
     dbn = graph.substrate_to_dbn_dict(sub)
-    inferred = sub.factored_tpm.infer_cm()
+    inferred = sub.tpm.infer_cm()
     labels = list(sub.unit_labels)
     expected = {
         (labels[a], labels[b])
@@ -314,7 +314,7 @@ def test_dbn_dict_cpd_values_and_normalization():
 
 def test_dbn_dict_cpd_matches_reduced_factor():
     sub = _asymmetric_dbn_substrate()
-    ftpm = sub.factored_tpm
+    ftpm = sub.tpm
     cm = ftpm.infer_cm()
     cpds = graph.substrate_to_dbn_dict(sub)["cpds"]
     labels = list(sub.unit_labels)
@@ -326,7 +326,7 @@ def test_dbn_dict_cpd_matches_reduced_factor():
 
 def test_dbn_dict_kary_cpd_shapes():
     sub = pyphi.examples.gomez_p53_mdm2_substrate()  # k-ary (ternary node)
-    ftpm = sub.factored_tpm
+    ftpm = sub.tpm
     cm = ftpm.infer_cm()
     alphabets = ftpm.alphabet_sizes
     cpds = graph.substrate_to_dbn_dict(sub)["cpds"]
@@ -431,7 +431,7 @@ def test_from_networkx_constructs_substrate_once_and_accepts_factored_tpm(monkey
     assert calls == 1
     assert rebuilt == sub
 
-    rebuilt_factored = Substrate.from_networkx(g, sub.factored_tpm)
+    rebuilt_factored = Substrate.from_networkx(g, sub.tpm)
     assert calls == 2
     assert rebuilt_factored == sub
 

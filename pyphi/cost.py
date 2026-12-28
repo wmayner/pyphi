@@ -307,7 +307,7 @@ def _specified_state_work(
     """
     from pyphi.formalism.iit4 import _large_systems
 
-    sizes = [int(substrate.factored_tpm.alphabet_sizes[u]) for u in units]
+    sizes = [int(substrate.tpm.alphabet_sizes[u]) for u in units]
     states = math.prod(sizes)
     products = None
     entries = _large_systems.elimination_entries(substrate, units)
@@ -884,7 +884,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
 
     substrate, indices = request.substrate, request.subset
     m = len(indices)
-    alphabet = substrate.factored_tpm.alphabet_sizes
+    alphabet = substrate.tpm.alphabet_sizes
     compute = request.compute
     assert not callable(compute)
     iit4 = config.formalism.iit.version.startswith("IIT_4_0")
@@ -1083,7 +1083,7 @@ def mechanism_workloads(
     explicit = resolved_scope.mechanisms.explicit if resolved_scope else None
     # A mechanism that the scope lists is in the result even if it needs no work.
     listed = utils.explicit_subsets(indices, cast(Any, explicit or ()))
-    alphabet = substrate.factored_tpm.alphabet_sizes
+    alphabet = substrate.tpm.alphabet_sizes
     counter = _Counter(limit)
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)

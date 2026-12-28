@@ -35,7 +35,7 @@ def test_sparse_het_cause_repertoire_shape():
     s = System(substrate=sub, state=(0, 0, 0), subset=(0, 1, 2))
     r = s.repertoire(Direction.CAUSE, (2,), (0,))  # mechanism k=4, purview k=3
     expected = repertoire_shape(
-        s.unit_indices, (0,), alphabet_sizes=sub.factored_tpm.alphabet_sizes
+        s.unit_indices, (0,), alphabet_sizes=sub.tpm.alphabet_sizes
     )
     assert r.shape == tuple(expected)
     assert np.isclose(r.sum(), 1.0)
@@ -46,7 +46,7 @@ def test_sparse_het_effect_repertoire_shape():
     s = System(substrate=sub, state=(0, 0, 0), subset=(0, 1, 2))
     r = s.repertoire(Direction.EFFECT, (0,), (2,))  # mechanism k=3, purview k=4
     expected = repertoire_shape(
-        s.unit_indices, (2,), alphabet_sizes=sub.factored_tpm.alphabet_sizes
+        s.unit_indices, (2,), alphabet_sizes=sub.tpm.alphabet_sizes
     )
     assert r.shape == tuple(expected)
     assert np.isclose(r.sum(), 1.0)
@@ -68,9 +68,9 @@ def _sparse_binary_factors():
 
 def test_background_conditioning_on_size1_axis_matches_dense():
     factors = _sparse_binary_factors()
-    sparse_sub = Substrate.from_factored(FactoredTPM(factors=factors))
+    sparse_sub = Substrate(FactoredTPM(factors=factors))
     dense = [np.broadcast_to(f, (2, 2, 2, 2)).copy() for f in factors]
-    dense_sub = Substrate.from_factored(FactoredTPM(factors=dense))
+    dense_sub = Substrate(FactoredTPM(factors=dense))
     # Node 2 is background, fixed ON — a size-1 non-input axis of the free
     # units' factors. The sparse and dense forms are the same TPM, so the
     # analysis must agree.

@@ -53,7 +53,7 @@ def rarely_off(n_units):
 
 def first_state(substrate):
     """Return the state in which every unit is in its first state."""
-    return (0,) * len(substrate.factored_tpm.alphabet_sizes)
+    return (0,) * len(substrate.tpm.alphabet_sizes)
 
 
 SYSTEMS = {
@@ -144,7 +144,7 @@ def _exact_marginals(system, direction, after):
     ``after`` has the state of each unit in question. Every result is an array of
     fractions, with one axis for each unit of the substrate.
     """
-    tpm = system.substrate.factored_tpm
+    tpm = system.substrate.tpm
     sizes = tpm.alphabet_sizes
     background = [u for u in range(len(sizes)) if u not in system.unit_indices]
 

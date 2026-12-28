@@ -423,7 +423,7 @@ def test_weak_connections_are_severed(direction, n_sources, n_targets):
     cm[:n_sources, :n_targets] = 1
     mechanism, purview = (targets, sources) if direction == CAUSE else (sources, targets)
     with IIT_4_CONFIG, config.override(**QUIET):
-        substrate = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+        substrate = Substrate(FactoredTPM(factors=factors), cm=cm)
         system = System(substrate, (0,) * n)
         found = system.find_mip(direction, mechanism, purview)
         mice = system.find_mice(direction, mechanism, purviews=[purview])
@@ -821,7 +821,7 @@ def test_nearly_tied_partitions(direction, probabilities, rates, alphabet, monke
         factors.append(np.full((1, 1, 1, alphabet), 1.0 / alphabet))
     cm = np.zeros((3, 3), dtype=int)
     cm[:, : len(probabilities)] = 1
-    substrate = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+    substrate = Substrate(FactoredTPM(factors=factors), cm=cm)
     pair = direction, tuple(range(len(probabilities))), (0, 1, 2)
     with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=True):
         _assert_matches(monkeypatch, System(substrate, (0, 0, 0)), [pair])
@@ -897,7 +897,7 @@ def test_cutoff_rules_out_only_what_it_should(name, monkeypatch):
             # largest maximum possible φ, which is that of the complete cut. It is higher
             # by less than a millionth if the partition ties with a lower one.
             sources, targets = direction.order(mechanism, purview)
-            sizes = [system.substrate.factored_tpm.alphabet_sizes[u] for u in sources]
+            sizes = [system.substrate.tpm.alphabet_sizes[u] for u in sources]
             largest = len(targets) * sum(map(math.log2, sizes))
             with pytest.raises(BelowCutoff):
                 minimum(found.normalized_phi * largest * (1 + 2e-6), *pair)

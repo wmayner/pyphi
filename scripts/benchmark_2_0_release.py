@@ -621,7 +621,8 @@ def work_state_reachable(params: dict[str, Any]) -> dict[str, Any]:
     # those attributes isolates the check from the System constructor, which
     # runs the same check.
     system: Any = SimpleNamespace(
-        substrate=SimpleNamespace(factored_tpm=tpm),
+        # The second name is the one of earlier versions, for the baseline.
+        substrate=SimpleNamespace(tpm=tpm, factored_tpm=tpm),
         state=(0,) * n,
         _resolved_background_conditioning=lambda: "CAUSAL_MARGINALIZATION",
     )

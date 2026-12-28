@@ -54,7 +54,7 @@ def by_purview(
     The function takes any of the nonempty ``purviews``. Returns ``None`` if some
     input is not binary, or if the table would be too large or mostly unused.
     """
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     sources = tuple(sorted({u for p in purviews for u in p}))
     # Limit both peak memory and unused combinations. A hand-picked
     # list of purviews often needs only a small part of the table.
