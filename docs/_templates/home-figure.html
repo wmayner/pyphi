@@ -1,0 +1,78 @@
+<!-- The figure of the home page. Its drawings stand in a row, or below each other if
+     the column is narrow (see "home page figure" in _static/custom.css).
+     test/docs/test_guides.py compares its numbers with the computed values. -->
+<div class="pp-figure">
+<div class="pp-home-figure" role="img" aria-label="From a network in a state to its cause-effect structure" aria-describedby="home-figure-desc">
+  <p id="home-figure-desc" hidden>Left: the network of Fig. 1A of the IIT 4.0 paper, with unit A OFF and units B and C ON. A dashed line marks the system made of A and B. Middle: a call to pyphi.analyze. Right: the cause-effect structure of that system, with three distinctions a, B and aB joined by seven relations, a system integrated information of about 0.04 and a structure integrated information of about 1.56.</p>
+
+  <!-- The network. Edges follow the example's connectivity matrix. -->
+  <svg class="pp-fig-network" viewBox="0 0 210 262">
+    <defs>
+      <marker id="home-figure-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path class="pp-fig-arrowhead" d="M 0 0.8 L 9.5 5 L 0 9.2 z"/>
+      </marker>
+    </defs>
+    <text class="pp-fig-title" x="105" y="15" text-anchor="middle">Network in a state</text>
+    <text class="pp-fig-system" x="105" y="43" text-anchor="middle">system {A, B}</text>
+    <rect class="pp-fig-boundary" x="8" y="52" width="194" height="82" rx="41"/>
+    <g class="pp-fig-edge" marker-end="url(#home-figure-arrow)">
+      <path d="M 77 83 Q 105 70 131 83"/>
+      <path d="M 133 103 Q 105 116 79 103"/>
+      <path d="M 67 113 L 96 183"/>
+      <path d="M 114 183 L 143 114"/>
+      <path d="M 41 84 C 17 76 17 110 39 103"/>
+      <path d="M 169 84 C 193 76 193 110 171 103"/>
+      <path d="M 122 193 C 147 186 147 219 124 212"/>
+    </g>
+    <circle class="pp-fig-off" cx="58" cy="93" r="19"/>
+    <circle class="pp-fig-on" cx="152" cy="93" r="19"/>
+    <circle class="pp-fig-on" cx="105" cy="202" r="19"/>
+    <text class="pp-fig-unit" x="58" y="98.5" text-anchor="middle">A</text>
+    <text class="pp-fig-unit pp-fig-inverse" x="152" y="98.5" text-anchor="middle">B</text>
+    <text class="pp-fig-unit pp-fig-inverse" x="105" y="207.5" text-anchor="middle">C</text>
+    <text class="pp-fig-note" x="105" y="251" text-anchor="middle">A OFF, B and C ON</text>
+  </svg>
+
+  <!-- The call: an arrow to the right in the row, and downwards in the column. -->
+  <svg class="pp-fig-across" viewBox="215 0 170 262">
+    <text class="pp-fig-code" x="300" y="118" text-anchor="middle">pyphi.analyze</text>
+    <path class="pp-fig-call" d="M 238 132 L 361 132" marker-end="url(#home-figure-arrow)"/>
+  </svg>
+  <svg class="pp-fig-down" viewBox="0 0 280 78">
+    <text class="pp-fig-code" x="154" y="39" text-anchor="start">pyphi.analyze</text>
+    <path class="pp-fig-call" d="M 140 10 L 140 62" marker-end="url(#home-figure-arrow)"/>
+  </svg>
+
+  <!-- The cause-effect structure. A dot's area follows its distinction's φ_d and
+       a line's width its relation's φ_r: three self-relations (loops), three
+       relations between pairs (lines) and one among all three (the triangle). -->
+  <svg class="pp-fig-structure" viewBox="390 0 395 262">
+    <text class="pp-fig-title" x="500" y="15" text-anchor="middle">Cause-effect structure</text>
+    <path class="pp-fig-face" d="M 432 95 L 568 95 L 500 204 z"/>
+    <g class="pp-fig-relation">
+      <path d="M 432 95 L 568 95" stroke-width="2.9"/>
+      <path d="M 568 95 L 500 204" stroke-width="1.3"/>
+      <path d="M 432 95 L 500 204" stroke-width="0.8"/>
+      <circle cx="415" cy="76" r="20" stroke-width="6"/>
+      <circle cx="585" cy="76" r="20" stroke-width="2.9"/>
+      <circle cx="500" cy="218" r="11" stroke-width="0.8"/>
+    </g>
+    <g class="pp-fig-distinction">
+      <circle cx="432" cy="95" r="19"/>
+      <circle cx="568" cy="95" r="18.7"/>
+      <circle cx="500" cy="204" r="8.8"/>
+    </g>
+    <text class="pp-fig-unit pp-fig-inverse" x="432" y="100" text-anchor="middle">a</text>
+    <text class="pp-fig-unit pp-fig-inverse" x="568" y="100.5" text-anchor="middle">B</text>
+    <text class="pp-fig-unit" x="526" y="209" text-anchor="middle">aB</text>
+    <text class="pp-fig-note" x="500" y="251" text-anchor="middle">3 distinctions, 7 relations</text>
+    <text class="pp-fig-value" x="660" y="92"><tspan font-style="italic">φ</tspan><tspan font-size="15" dy="5">s</tspan><tspan dy="-5"> ≈ 0.04</tspan></text>
+    <text class="pp-fig-note" x="660" y="112">system integrated</text>
+    <text class="pp-fig-note" x="660" y="128">information</text>
+    <text class="pp-fig-value" x="660" y="178">Φ ≈ 1.56</text>
+    <text class="pp-fig-note" x="660" y="198">structure integrated</text>
+    <text class="pp-fig-note" x="660" y="214">information</text>
+  </svg>
+</div>
+<p class="pp-fig-caption">A lowercase letter means that the unit is OFF. Each dot is a distinction: a unit or a group of units with its cause and its effect. The lines, the loops and the triangle are relations, the overlaps between these causes and effects. A loop joins the cause and the effect of a single distinction. Larger dots and thicker lines have more integrated information (<i>φ</i>) of their own.</p>
+</div>
