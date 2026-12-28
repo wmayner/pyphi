@@ -1639,20 +1639,29 @@ def _phi_posterior(
     )
 
 
-def _split_transition_data(data: Any) -> tuple[NDArray[Any], NDArray[Any]]:
-    """Split a ``(T, n)`` trajectory or ``(current, next)`` pair into arrays."""
-    if isinstance(data, np.ndarray):
-        return data[:-1], data[1:]
+def _transitions(data: Any) -> tuple[NDArray[Any], NDArray[Any]]:
+    """Return the current and the next states, with a row for each transition."""
     if isinstance(data, (tuple, list)) and len(data) == 2:
-        first, second = np.asarray(data[0]), np.asarray(data[1])
+        current, following = np.asarray(data[0]), np.asarray(data[1])
         if (
-            first.ndim == 2
-            or second.ndim == 2
+            current.ndim == 2
+            or following.ndim == 2
             or (isinstance(data[0], np.ndarray) and isinstance(data[1], np.ndarray))
         ):
-            return first, second
-    trajectory = np.asarray(data)
-    return trajectory[:-1], trajectory[1:]
+            if current.ndim != 2 or current.shape != following.shape:
+                raise ValueError(
+                    "the current and the next states must be two arrays of equal "
+                    "shape, with a row for each transition and a column for each "
+                    f"unit; got shapes {current.shape} and {following.shape}"
+                )
+            return current, following
+    recording = np.asarray(data)
+    if recording.ndim != 2:
+        raise ValueError(
+            "a recording must have a row for each time step and a column for each "
+            f"unit; got an array of shape {recording.shape}"
+        )
+    return recording[:-1], recording[1:]
 
 
 def estimate_substrate(
@@ -1716,8 +1725,9 @@ def estimate_substrate(
         If ``alphabet`` does not contain integers.
     ValueError
         If ``regime`` is unknown, ``prior`` is not positive and finite, the arrays do
-        not have the shape described above, a value is not a state of its unit, or
-        ``alphabet`` or ``unit_labels`` does not fit the number of units.
+        not have the shape described above, there is no transition, a value is missing
+        or not a state of its unit, or ``alphabet`` or ``unit_labels`` does not fit the
+        number of units.
     NotImplementedError
         If ``model`` is not ``"counts"``.
 
@@ -1773,17 +1783,25 @@ def estimate_substrate(
     if not (prior > 0 and math.isfinite(prior)):
         raise ValueError(f"prior must be positive and finite, got {prior}")
 
-    current, next_ = _split_transition_data(data)
-    if current.ndim != 2 or current.shape != next_.shape:
-        raise ValueError(
-            "data must be a (T, n) trajectory or a pair of (T, n) arrays "
-            f"of equal shape; got shapes {current.shape} and {next_.shape}"
-        )
+    current, next_ = _transitions(data)
     n = current.shape[1]
+    if n < 1:
+        raise ValueError(
+            f"data must have at least one unit (column); got shape {current.shape}"
+        )
+    if not len(current):
+        raise ValueError(
+            "data must have at least one transition; a recording needs at least two rows"
+        )
     sizes = _as_alphabet(alphabet, n)
     for i, size in enumerate(sizes):
-        valid = np.isin(current[:, i], range(size)) & np.isin(next_[:, i], range(size))
-        if valid.all():
+        observed = np.concatenate([current[:, i], next_[:, i]])
+        if pd.isna(observed).any():
+            raise ValueError(
+                f"unit {i} has missing values; leave out the transitions that "
+                "contain them, and give the others as a tuple (current, next)"
+            )
+        if np.isin(observed, range(size)).all():
             continue
         if alphabet is None:
             raise ValueError(
@@ -1795,10 +1813,6 @@ def estimate_substrate(
         raise ValueError(
             f"data values of unit {i} must be state indices in range({size}) "
             f"(alphabet {sizes}), but it has other values"
-        )
-    if n < 1:
-        raise ValueError(
-            f"data must have at least one unit (column); got shape {current.shape}"
         )
     if unit_labels is not None:
         unit_labels = tuple(unit_labels)
