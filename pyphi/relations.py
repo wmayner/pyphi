@@ -40,6 +40,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from functools import cached_property
 from numbers import Integral
 from typing import TYPE_CHECKING
@@ -456,7 +457,16 @@ def _passes(relation, max_degree, min_phi):
     return True
 
 
-def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
+def all_relations(
+    distinctions: Sequence[Distinction],
+    min_degree: int = 2,
+    max_degree: int | None = None,
+    *,
+    parallel: bool | None = None,
+    progress: bool | None = None,
+    chunksize: int | None = None,
+    sequential_threshold: int | None = None,
+) -> Iterator[Relation]:
     """Yield every relation among a set of distinctions.
 
     Self-relations come first. Usually ``ces.relations`` or :func:`relations` is
@@ -473,8 +483,8 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
     max_degree : int, optional
         Leave out relations among more distinctions than this. If None, there is
         no limit.
-    **kwargs
-        Parallelization options that override
+    parallel, progress, chunksize, sequential_threshold : optional
+        How to divide the work among processes, in place of the values in
         ``config.infrastructure.parallel_relation_evaluation``.
 
     Yields
@@ -500,15 +510,18 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
     def worker(combination):
         return Relation(distinctions[i] for i in combination)
 
-    pkwargs = conf.parallel_kwargs(
-        config.infrastructure.parallel_relation_evaluation, **kwargs
-    )
     result = map_reduce(
         worker,
         combinations,
         desc="Evaluating relations",
         size_func=_relation_size_func([d.purview_union for d in distinctions]),
-        **pkwargs,
+        **conf.parallel_kwargs(
+            config.infrastructure.parallel_relation_evaluation,
+            parallel=parallel,
+            progress=progress,
+            chunksize=chunksize,
+            sequential_threshold=sequential_threshold,
+        ),
     )
     if result is not None:
         yield from result
@@ -2454,7 +2467,7 @@ relation_computations = RelationComputationsRegistry()
 
 @relation_computations.register("CONCRETE")
 def concrete_relations(
-    distinctions: Iterable[Distinction], **kwargs: Any
+    distinctions: Sequence[Distinction], **kwargs: Any
 ) -> ConcreteRelations:
     """List the relations among a set of distinctions.
 
@@ -2462,7 +2475,7 @@ def concrete_relations(
 
     Parameters
     ----------
-    distinctions : Iterable[Distinction]
+    distinctions : Sequence[Distinction]
         The distinctions to relate.
     **kwargs
         Options for :func:`all_relations`, such as ``max_degree``.

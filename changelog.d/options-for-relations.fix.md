@@ -1,0 +1,1 @@
+A misspelt option of `pyphi.relations.relations` or `pyphi.relations.all_relations`, such as `max_degre=2`, raises an error. It used to be ignored, so that the relations of every degree were returned.
