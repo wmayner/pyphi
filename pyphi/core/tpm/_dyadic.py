@@ -114,20 +114,23 @@ def _slice(source: _Source, index: tuple[slice | int, ...]) -> _Source:
 
 def integers(values: Likelihood) -> tuple[NDArray[np.object_], int]:
     """Return floats as exact integers with a common divisor, which is a power of two."""
-    # A compact factor can have many singleton axes. NumPy's flat
-    # iterator rejects more than 32 dimensions even on a two-entry row.
-    if isinstance(values, Binary):
-        ratios = [
-            binary_ratio(float(a), float(b))
-            for a, b in zip(
-                values.selected.reshape(-1), values.other.reshape(-1), strict=True
-            )
-        ]
-    else:
-        ratios = [float(value).as_integer_ratio() for value in values.reshape(-1)]
-    divisor = max(d for _, d in ratios)
-    numerators = [n * (divisor // d) for n, d in ratios]
-    return np.array(numerators, dtype=object).reshape(values.shape), divisor
+    pair = isinstance(values, Binary)
+    floats = np.minimum(values.selected, values.other) if pair else values
+    mantissas, exponents = np.frexp(floats.reshape(-1))
+    numerators = np.ldexp(mantissas, 53).astype(np.int64)
+    # Divide each integer by its largest power of two, so that the divisor is the
+    # smallest possible. That of 0 is taken to be 2**52.
+    powers = np.frexp((numerators & -numerators).astype(np.float64))[1] - 1
+    powers = np.where(numerators == 0, 52, powers)
+    exponents = np.where(numerators == 0, 0, exponents + powers - 53)
+    bits = -int(exponents.min(initial=0))
+    shifts = (exponents + bits).astype(object)
+    result = np.left_shift((numerators >> powers).astype(object), shifts, dtype=object)
+    divisor = 1 << bits
+    if pair:
+        larger = (values.selected > values.other).reshape(-1)
+        result[larger] = divisor - result[larger]
+    return result.reshape(values.shape), divisor
 
 
 def background_weights(
