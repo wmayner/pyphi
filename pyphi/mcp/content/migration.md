@@ -515,10 +515,11 @@ read this section before anything else.
   measure the version does not define, and `TypeError` for a `state` that is
   not a specified state. `System.sia(partition_scheme=<unknown>)` raises
   `ValueError` (was `KeyError`).
-- Units given as an iterator (a generator) raise `TypeError`; give a list or a
-  tuple. Integers as names of states (`state_space=((1, 2), (1, 2))`) raise an
-  error: an integer in a state is always the position of the unit's state in its
-  list, as in results, and names are strings (`("OFF", "ON")`).
+- A set of units or a state given as an iterator (a generator) raises
+  `TypeError`; give a list or a tuple. Integers as names of states
+  (`state_space=((1, 2), (1, 2))`) raise an error: an integer in a state is
+  always the position of the unit's state in its list, as in results, and names
+  are strings (`("OFF", "ON")`).
 - `System.cause_info` / `effect_info` / `cause_effect_info` with the
   configured measure are IIT 3.0 quantities; elsewhere they raise `TypeError`
   pointing to `mic`, `mie` and `intrinsic_specification` (rc3 failed on every

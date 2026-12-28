@@ -116,7 +116,8 @@ different structures have the same Φ, and the one you get is only a representat
 - **Structures that can't be determined** raise `UnresolvedCompositionError`, unless you
   accept an approximation with `allow_greedy_composition=True`.
 - **A string as a subset.** Write `subset=("A", "B")`, because `subset="AB"` is an error.
-- **An iterator of units**, such as a generator. Give a list or a tuple.
+- **An iterator, such as a generator, as a set of units or as a state.** Give a list or a
+  tuple.
 - **Integers as names of states**, such as `state_space=((1, 2), (1, 2))`. An integer in a
   state is always the position of the unit's state in its list, as it is in results. Names
   are strings, such as `("OFF", "ON")`.

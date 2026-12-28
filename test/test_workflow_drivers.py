@@ -1,7 +1,7 @@
 """Workflow drivers preserve provenance, output schemas and numerical results.
 
-Exercise iterator inputs, validation, skipped tasks, sequential and parallel
-execution, and reuse of system analyses in posterior calculations.
+Exercise invalid inputs, skipped tasks, sequential and parallel execution, and
+reuse of system analyses in posterior calculations.
 """
 
 from __future__ import annotations
@@ -399,47 +399,53 @@ def test_optimize_handles_nan_callable_objective_cleanly():
     assert res.best_objective == pytest.approx(res.trajectory["objective"].max())
 
 
-# ---- One-shot iterator safety across all workflow drivers -------------------
+# ---- States and units are read in the same way everywhere --------------------
 
 
-def test_one_shot_iterators_work_across_workflow_drivers():
-    sub = examples.iit4_2023_fig1a_substrate()
-    axis = _axis_1d()
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        sec = landscape_section(
-            axis,
-            iter(STATE),
-            (x for x in [0.55, 0.7]),
-            subset=(i for i in (0, 1)),
-        )
-        assert len(sec.df) == 2
+@pytest.fixture(scope="module")
+def analyses_of_a_state():
+    """Functions that analyze a substrate of two units, given a state and the units."""
+    substrate = pyphi.Substrate([[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]])
+    recording = substrate.simulate((1, 0), timesteps=20, seed=0)
+    posterior = estimate_substrate(recording, regime="observational")
 
-        pert = perturb(axis, iter(STATE), 0.7, subset=(i for i in (0, 1)))
-        assert math.isfinite(pert.derivative)
+    def build(theta):
+        return substrate
 
-        opt = optimize(
-            axis,
-            iter(STATE),
-            [(0.2, 1.2)],
-            seed=1,
-            subset=(i for i in (0, 1)),
-            popsize=2,
-            maxiter=0,
-        )
-        assert opt.n_evaluations >= 2
+    return {
+        "sweep": lambda state, units: sweep(substrate, states=[state], subsets=[units]),
+        "landscape_section": lambda state, units: landscape_section(
+            build, state, [0.5], subset=units
+        ),
+        "perturb": lambda state, units: perturb(build, state, 0.5, subset=units),
+        "optimize": lambda state, units: optimize(
+            build, state, [(0, 1)], seed=0, subset=units, popsize=2, maxiter=0
+        ),
+        "phi_posterior": lambda state, units: phi_posterior(
+            posterior, state, n_samples=1, seed=0, subset=units
+        ),
+        "simulate": lambda state, _: substrate.simulate(state, timesteps=1, seed=0),
+        "settle": lambda state, _: dynamics.settle(substrate, state),
+        "most_probable_next_state": lambda state, _: dynamics.most_probable_next_state(
+            substrate, state
+        ),
+    }
 
-        post = estimate_substrate(
-            sub.simulate(iter(STATE), timesteps=20, seed=1), regime="observational"
-        )
-        pp = phi_posterior(
-            post, iter(STATE), n_samples=2, seed=2, subset=(i for i in (0, 1))
-        )
-        assert len(pp.samples) == 2
 
-        step = dynamics.most_probable_next_state(sub, iter(STATE))
-        assert len(step) == 3
-        settled = dynamics.settle(examples.basic_substrate(), iter((0, 0, 0)))
-        assert settled[-1] == (0, 0, 0) or len(settled) >= 1
+@pytest.mark.parametrize(
+    "state", [{0: 1, 1: 0}, {0, 1}, iter((1, 0))], ids=["dict", "set", "iterator"]
+)
+def test_a_state_that_is_not_a_sequence_is_refused(state, analyses_of_a_state):
+    """The entries of such a dict are its keys, which are units and not states."""
+    for analyze_state in analyses_of_a_state.values():
+        with pytest.raises(TypeError, match="a state is a sequence"):
+            analyze_state(state, (0, 1))
+
+
+def test_an_iterator_of_units_is_refused(analyses_of_a_state):
+    for name in ("sweep", "landscape_section", "perturb", "optimize", "phi_posterior"):
+        with pytest.raises(TypeError, match="expected a list or tuple of unit"):
+            analyses_of_a_state[name]((1, 0), iter((0, 1)))
 
 
 def test_landscape_section_and_perturb_reject_unknown_formalism_eagerly():
@@ -554,7 +560,7 @@ def test_phi_posterior_validates_state_eagerly():
     )
     with pytest.raises(ValueError, match="one entry per unit"):
         phi_posterior(post, (0, 1), n_samples=2, seed=0)
-    with pytest.raises(ValueError, match="outside unit"):
+    with pytest.raises(ValueError, match="unit 1 has no state 2"):
         phi_posterior(post, (0, 2, 0), n_samples=2, seed=0)
 
 

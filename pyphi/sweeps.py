@@ -27,6 +27,7 @@ import pandas as pd
 
 from pyphi import utils
 from pyphi import validate
+from pyphi._units import is_sequence
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import run_batch
@@ -274,46 +275,12 @@ def _check_mode(axis: str, value: str, modes: tuple[str, ...]) -> None:
         )
 
 
-def _is_entry(x: Any) -> bool:
-    """Whether ``x`` is a whole axis entry (a sequence) rather than one element."""
-    return isinstance(x, Iterable) and not isinstance(x, str)
-
-
-def _explicit_axis(values: Any, axis: str) -> list[tuple[Any, ...]]:
-    """An explicit states or subsets axis as a list of tuples.
-
-    A flat sequence, none of whose items is itself a sequence, is one entry,
-    as ``analyze(subset=...)`` reads it; anything else is an iterable of
-    entries, such as the rows of a 2-D array.
-    """
-    values = list(values)
-    if values and not any(_is_entry(x) for x in values):
-        values = [values]
-    if not values:
-        raise ValueError(f"{axis} is empty")
-    for entry in values:
-        if not _is_entry(entry):
-            hint = (
-                "; 'full' and 'all' are valid only as the whole subsets value"
-                if entry in ("full", "all")
-                else ""
-            )
-            raise ValueError(
-                f"{axis} entry {entry!r} is not a sequence; give one tuple or "
-                f"an iterable of tuples{hint}"
-            )
-    # Numpy scalars become Python scalars, so entries serialize to JSON.
-    return [
-        tuple(x.item() if isinstance(x, np.generic) else x for x in entry)
-        for entry in values
-    ]
-
-
 def _axis_values(axis: Any, name: str) -> Any:
-    """Materialize an explicit axis once, so an iterator survives reuse.
+    """Return the states, or the sets of units, of a sweep as a list.
 
-    A mode string passes through; ``subsets=None`` means the whole system,
-    as ``analyze(subset=None)`` does.
+    A sequence that contains no other sequence is one state or one set of units. A
+    string, such as ``"all"``, is returned as it is. ``subsets=None`` stands for the
+    whole substrate, as ``subset=None`` does in :func:`pyphi.analyze`.
     """
     if axis is None:
         if name == "subsets":
@@ -321,7 +288,10 @@ def _axis_values(axis: Any, name: str) -> Any:
         raise ValueError(f"{name} is None; give a tuple, an iterable of them, or 'all'")
     if isinstance(axis, str):
         return axis
-    return _explicit_axis(axis, name)
+    values = list(axis)
+    if not values:
+        raise ValueError(f"{name} is empty")
+    return values if any(map(is_sequence, values)) else [axis]
 
 
 def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
@@ -330,10 +300,7 @@ def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
         return list(utils.all_states(substrate.factored_tpm.alphabet_sizes))
     # Repeats are kept: states drawn at random with replacement give one row
     # per draw.
-    return [
-        validate._coerce_state(state, substrate.state_space)
-        for state in _explicit_axis(states, "states")
-    ]
+    return [validate._coerce_state(state, substrate.state_space) for state in states]
 
 
 def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
@@ -345,12 +312,7 @@ def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
         return list(utils.powerset(nodes, nonempty=True))
     # Resolved indices, so one system has one key and runs once however it
     # was spelled.
-    return list(
-        dict.fromkeys(
-            substrate.unit_labels.coerce_to_indices(subset)
-            for subset in _explicit_axis(subsets, "subsets")
-        )
-    )
+    return list(dict.fromkeys(map(substrate.unit_labels.coerce_to_indices, subsets)))
 
 
 def _skips_unreachable(on_unreachable: Any, states: Any, subsets: Any) -> bool:

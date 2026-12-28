@@ -149,27 +149,6 @@ def run_batch[T, R](
         return [worker(item) for item in iterator]
 
 
-def materialize_state(state: Any) -> tuple[Any, ...]:
-    """Return a state as a tuple, so that it can be used more than once.
-
-    A tuple is returned as it is. This matters for the subclass of tuple that marks a
-    state as already converted to indices.
-    """
-    if isinstance(state, tuple):
-        return state
-    return tuple(state)
-
-
-def materialize_subset(subset: Any) -> Any:
-    """Return a set of units as a tuple, so that it can be used more than once.
-
-    None, a string and a tuple are returned as they are.
-    """
-    if subset is None or isinstance(subset, (str, tuple)):
-        return subset
-    return tuple(subset)
-
-
 def same_value(a: Any, b: Any) -> bool:
     """Return whether two values are equal, where NaN is equal to NaN."""
     if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):

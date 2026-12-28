@@ -22,6 +22,7 @@ from bisect import bisect_right
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from itertools import repeat
 from typing import Any
 from typing import cast
@@ -32,7 +33,6 @@ from numpy.typing import ArrayLike
 from . import utils
 from . import validate
 from ._units import as_integer
-from ._workflow import materialize_state
 from ._workflow import run_batch
 from .conf._helpers import check_parallel_flag
 from .core.tpm.factored import FactoredTPM
@@ -56,11 +56,6 @@ def _as_substrate(tpm: Any) -> Substrate:
             "Substrate, a FactoredTPM or an array of transition probabilities"
         )
     return tpm if isinstance(tpm, Substrate) else Substrate(tpm)
-
-
-def _state_indices(substrate: Substrate, state: Iterable[Any]) -> _State:
-    """Return a state as the index of each unit's state, or raise an error."""
-    return validate._coerce_state(materialize_state(state), substrate.state_space)
 
 
 def _sampler(tpm: FactoredTPM, rng: np.random.Generator) -> Callable[[_State], _State]:
@@ -218,7 +213,7 @@ def mean_dynamics(
 
 def simulate(
     tpm: ArrayLike | Any,
-    initial_state: Iterable[Any] | None = None,
+    initial_state: Sequence[Any] | None = None,
     timesteps: int | None = 100,
     clamp: Iterable[Mapping] | Mapping | None = None,
     *,
@@ -320,7 +315,7 @@ def simulate(
         if initial_state is None:
             start = tuple(int(rng.integers(k)) for k in substrate.tpm.alphabet_sizes)
         else:
-            start = _state_indices(substrate, initial_state)
+            start = validate._coerce_state(initial_state, substrate.state_space)
 
     clamps: Iterable[Mapping[int, int]]
     if clamp is None or isinstance(clamp, Mapping):
@@ -337,7 +332,7 @@ def simulate(
 
 
 def _state_by_state_model(
-    tpm: Any, initial_state: Iterable[Any] | None, rng: np.random.Generator
+    tpm: Any, initial_state: Sequence[Any] | None, rng: np.random.Generator
 ) -> tuple[_State, Callable[[_State], _State], Callable[[Any], Mapping[int, int]]]:
     """Return what a simulation needs, given a state-by-state DataFrame.
 
@@ -374,7 +369,8 @@ def _state_by_state_model(
     if initial_state is None:
         start = tpm.index[int(rng.integers(len(tpm.index)))]
     else:
-        start = materialize_state(initial_state)
+        validate.state_length(initial_state, len(unit_states))
+        start = tuple(initial_state)
         if start not in rows:
             raise ValueError(f"the TPM has no row for state {start}")
     return tuple(int(state) for state in start), step, fixed_states
@@ -414,7 +410,8 @@ def most_probable_next_state(tpm, state):
     network, create the substrate first.
     """
     substrate = _as_substrate(tpm)
-    probabilities = substrate.tpm.row(_state_indices(substrate, state))
+    state = validate._coerce_state(state, substrate.state_space)
+    probabilities = substrate.tpm.row(state)
     return tuple(probabilities.argmax(axis=1).tolist())
 
 
@@ -464,7 +461,8 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
     if max_steps is not None:
         max_steps = as_integer("max_steps", max_steps, minimum=0)
     fixed = substrate._fixed_indices(clamp or {})
-    state = apply_clamp(fixed, _state_indices(substrate, initial_state))
+    state = validate._coerce_state(initial_state, substrate.state_space)
+    state = apply_clamp(fixed, state)
     trajectory = [state]
     seen = {state}
     while True:
