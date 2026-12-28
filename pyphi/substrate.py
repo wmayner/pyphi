@@ -776,9 +776,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         formalism: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
-    ) -> tuple[Any, ...]:
-        """Return the substrate's complexes as
-        :class:`~pyphi.models.complex.Complex` objects; see :func:`complexes`.
+    ) -> Any:
+        """Return the substrate's complexes as a
+        :class:`~pyphi.models.complex.Complexes` tuple of
+        :class:`~pyphi.models.complex.Complex` objects (with any
+        exclusion-failing tie cliques on ``.ties``); see :func:`complexes`.
 
         ``formalism`` selects the version of IIT for this call only, as on
         :func:`pyphi.analyze`.

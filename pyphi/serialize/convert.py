@@ -2071,6 +2071,7 @@ def _enc_optional_direction(direction: Any) -> Any:
 
 def _register_complex() -> None:
     from pyphi.models.complex import Complex
+    from pyphi.models.complex import Complexes
 
     _ENCODERS[Complex] = lambda c: schema.ComplexSchema(
         sia=to_schema(c.sia),
@@ -2089,6 +2090,15 @@ def _register_complex() -> None:
             _compat.renamed(s, "macro_units", "units", default=None)
         ),
         unit_indices=_compat.renamed(s, "unit_indices", "node_indices", default=None),
+    )
+
+    _ENCODERS[Complexes] = lambda cs: schema.ComplexesSchema(
+        complexes=tuple(to_schema(c) for c in cs),
+        ties=tuple(tuple(to_schema(e) for e in clique) for clique in cs.ties),
+    )
+    _DECODERS[schema.ComplexesSchema] = lambda s: Complexes(
+        (from_schema(c) for c in s.complexes),
+        ties=tuple(tuple(from_schema(e) for e in clique) for clique in s.ties),
     )
 
 
