@@ -249,6 +249,21 @@ def test_a_flat_array_is_over_binary_units_or_numbered_states():
     assert names(axes.xaxis) == list("012345678")
 
 
+def test_a_single_label_means_one_unit_with_all_the_states():
+    _, axes = visualize.plot_distribution([0.1, 0.2, 0.3, 0.4], unit_labels=("A",))
+    assert names(axes.xaxis) == ["0", "1", "2", "3"]
+    assert axes.get_xlabel() == "state of A"
+
+
+def test_the_repertoires_of_a_unit_with_four_states():
+    substrate = random_substrate((4,), seed=2026)
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        system = pyphi.System(substrate, (1,))
+        _, (cause, effect) = visualize.plot_repertoires(system, system.sia())
+    for axes in (cause, effect):
+        assert names(axes.xaxis) == ["0", "1", "2", "3"]
+
+
 def test_many_states_are_drawn_as_a_line():
     values = np.random.default_rng(0).dirichlet(np.ones(128))
     _, axes = visualize.plot_distribution(values)

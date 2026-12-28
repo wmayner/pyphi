@@ -28,7 +28,8 @@ def _states_of(
     shape: tuple[int, ...], unit_labels: Sequence[str] | None
 ) -> tuple[list[str], str]:
     """Return the labels of the states of a distribution, and a title for their axis."""
-    if len(shape) == 1 and shape[0].bit_count() == 1:
+    one_unit = unit_labels is not None and len(unit_labels) == 1
+    if len(shape) == 1 and shape[0].bit_count() == 1 and not one_unit:
         shape = (2,) * (shape[0].bit_length() - 1)
     units = [i for i, size in enumerate(shape) if size > 1]
     states = state_labels(utils.all_states([shape[i] for i in units]))
@@ -71,7 +72,8 @@ def plot_distribution(
         Labels of the states, in little-endian order. By default, a state is written as
         the states of the units, first unit first. This needs an array with one axis per
         unit, as repertoires have. A flat array is taken to be over binary units if its
-        length is a power of 2, and otherwise the states are numbered.
+        length is a power of 2, unless ``unit_labels`` has only one label. Otherwise, the
+        states are numbered.
     unit_labels : Sequence of str, optional
         Labels of the units, one for each axis of the array, for the title of the
         horizontal axis. For a repertoire, these are the labels of all units of the
