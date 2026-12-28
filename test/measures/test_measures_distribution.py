@@ -807,11 +807,6 @@ def test_repertoire_distance_says_what_a_measure_needs():
     def largest(p):
         return p.max()
 
-    def distance(measure, **kwargs):
-        return distribution.repertoire_distance(p, q, None, measure, **kwargs)
-
-    assert distance(at_one_state, state=(0,), unused=1) == 0.5
-    with pytest.raises(TypeError, match=r"at_one_state.* Give it as `state`"):
-        distance(at_one_state)
-    with pytest.raises(TypeError, match=r"requires the arguments \(p, q\).* not \(p\)"):
-        distance(largest)
+    for measure, taken in [(at_one_state, "p, q, state"), (largest, "p")]:
+        with pytest.raises(TypeError, match=rf"arguments \(p, q\), not \({taken}\)"):
+            distribution.repertoire_distance(p, q, None, measure)

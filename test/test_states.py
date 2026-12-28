@@ -16,18 +16,10 @@ from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.exceptions import InvalidTPM
 from pyphi.formalism.iit4 import _large_systems
 from pyphi.formalism.iit4 import _upper_bound_mip
-from pyphi.measures.distribution import absolute_information_density
-from pyphi.measures.protocols import MeasureRegistry
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
-
-
-@MeasureRegistry("measures at one state", ("p", "q", "state")).register("DENSITY_AT")
-def _density_at(p, q, state):
-    """A measure of two repertoires at one state."""
-    return absolute_information_density(p, q).squeeze()[state]
 
 
 def _independent_units():
@@ -135,23 +127,6 @@ def test_no_false_tie_from_negative_position():
             )
 
 
-@pytest.mark.parametrize("name", ["cause_info", "effect_info", "cause_effect_info"])
-def test_stateful_distance_follows_supplied_order(name):
-    with IIT_4_CONFIG:
-        system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
-
-        def info(units, state):
-            return getattr(system, name)(
-                units, units, state=state, repertoire_distance=_density_at
-            )
-
-        expected = info((0, 2), (1, 0))
-        assert expected != info((0, 2), (0, 1))
-        assert info(("C", "A"), [False, np.bool_(True)]) == expected
-        with pytest.raises(ValueError, match="Invalid state"):
-            info((0, 2), (1, -2))
-
-
 @pytest.mark.parametrize("direction", list(Direction.both()))
 def test_partition_and_mip_validate_a_supplied_position(direction):
     with IIT_4_CONFIG:
@@ -185,63 +160,15 @@ def test_model_indices_are_scalars_and_serialize(fmt):
 
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
-def test_partition_distance_keeps_its_iit3_state_argument(direction):
+def test_iit3_has_no_specified_states(direction):
     units = (0, 2)
-    system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
-    with IIT_4_CONFIG:
-        specified = system.find_mip(direction, units, units).specified_state
-        specified = replace(specified, state=(1, 0), _ties=())
+    partition = JointPartition(Part((0,), (0,)), Part((2,), (2,)))
     with IIT_3_CONFIG:
         system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
-        part = system.find_mip(direction, units, units).partition
-        direct = system.evaluate_partition(
-            direction,
-            units,
-            units,
-            part,
-            state=(1, 0),
-            mechanism_measure=_density_at,
-        )
-        expected = _density_at(direct.repertoire, direct.partitioned_repertoire, (1, 0))
-        assert direct.phi == pytest.approx(float(expected), abs=1e-6)
-        assert direct.specified_state is None
-        with_specification = system.evaluate_partition(
-            direction,
-            units,
-            units,
-            part,
-            state=specified,
-            mechanism_measure=_density_at,
-        )
-        assert with_specification.phi == direct.phi
-        assert with_specification.specified_state is specified
-        ordered = system.evaluate_partition(
-            direction,
-            units,
-            ("C", "A"),
-            part,
-            state=[False, np.bool_(True)],
-            mechanism_measure=_density_at,
-        )
-        assert ordered.phi == direct.phi
-        for result in (direct, ordered):
-            assert result.purview_label
-            assert result.state_margin is None
-            assert repr(result)
-            for fmt in ("json", "msgpack"):
-                raw = serialize.dumps(result, format=fmt)
-                assert serialize.loads(raw, format=fmt) == result
         with pytest.raises(ValueError, match=r"IIT 3\.0 has no specified states"):
             system.find_mip(direction, units, (), state=(1, 0))
-        with pytest.raises(ValueError, match="Invalid state"):
-            system.evaluate_partition(
-                direction,
-                units,
-                units,
-                part,
-                state=(-1, 0),
-                mechanism_measure=_density_at,
-            )
+        with pytest.raises(ValueError, match=r"IIT 3\.0 has no specified states"):
+            system.evaluate_partition(direction, units, units, partition, state=(1, 0))
 
 
 @pytest.mark.parametrize("direction", list(Direction.both()))

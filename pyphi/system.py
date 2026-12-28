@@ -21,8 +21,6 @@ from functools import wraps
 from typing import TYPE_CHECKING
 from typing import Any
 
-import numpy as np
-
 from pyphi import cache
 from pyphi import connectivity
 from pyphi import exceptions
@@ -1162,57 +1160,39 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     # ---- info / phi proxies ----
 
-    def _info_kwargs(self, caller: str, kwargs: dict[str, Any]) -> dict[str, Any]:
-        """Check the options of :meth:`cause_info` and similar methods.
-
-        They are returned with the measure in place of its name. Without a measure, the
-        configured ``mechanism_phi_measure`` is used. Only IIT 3.0
-        defines these quantities for it, so under other versions a measure is required.
-        """
-        reject_unknown_kwargs(
-            f"System.{caller}", kwargs, ["repertoire_distance", "state"]
-        )
-        if kwargs.get("repertoire_distance") is not None:
-            kwargs["repertoire_distance"] = _resolve_measure(
-                "repertoire_distance",
-                kwargs["repertoire_distance"],
-                resolve_mechanism_measure,
-            )
-            return kwargs
-        version = config.formalism.iit.version
-        if version != "IIT_3_0":
-            raise TypeError(
-                f"System.{caller}() with the configured measure is an IIT 3.0 "
-                "quantity (the distance between a mechanism's repertoire and "
-                f"the unconstrained repertoire) and is not defined under "
-                f"{version}; pass repertoire_distance= to choose a distance, "
-                "such as 'KLD'. Under IIT 4.0, a mechanism's intrinsic "
-                "specification of its purview is on System.mic() and "
-                "System.mie() (mice.specified_state.intrinsic_specification) "
-                "or System.intrinsic_specification(), and the system's is "
-                "System.sia().intrinsic_specification."
-            )
-        kwargs["repertoire_distance"] = resolve_mechanism_measure(
-            config.formalism.iit.mechanism_phi_measure
-        )
-        return kwargs
-
     def _info(
-        self, query: Any, mechanism: Any, purview: Any, kwargs: dict[str, Any]
+        self, query: Any, mechanism: Any, purview: Any, repertoire_distance: Any
     ) -> float:
-        """Compute a quantity such as :meth:`cause_info` for units in any order."""
-        ra.require_axes(self)
-        if kwargs.get("state") is None:
-            mechanism, purview = self._coerce_pair(mechanism, purview)
-        else:
-            mechanism, purview, _, kwargs["state"] = self._coerce_pair(
-                mechanism, purview, None, kwargs["state"]
-            )
-        return query(
-            self, mechanism, purview, **self._info_kwargs(query.__name__, kwargs)
-        )
+        """Compute a quantity such as :meth:`cause_info` for units in any order.
 
-    def cause_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
+        Only IIT 3.0 defines these quantities for the configured
+        ``mechanism_phi_measure``, so under other versions a measure is required.
+        """
+        ra.require_axes(self)
+        mechanism, purview = self._coerce_pair(mechanism, purview)
+        if repertoire_distance is None:
+            iit = config.formalism.iit
+            if iit.version != "IIT_3_0":
+                raise TypeError(
+                    f"System.{query.__name__}() with the configured measure is an "
+                    "IIT 3.0 quantity (the distance between a mechanism's repertoire "
+                    "and the unconstrained repertoire) and is not defined under "
+                    f"{iit.version}; pass repertoire_distance= to choose a distance, "
+                    "such as 'KLD'. Under IIT 4.0, a mechanism's intrinsic "
+                    "specification of its purview is on System.mic() and "
+                    "System.mie() (mice.specified_state.intrinsic_specification) "
+                    "or System.intrinsic_specification(), and the system's is "
+                    "System.sia().intrinsic_specification."
+                )
+            repertoire_distance = iit.mechanism_phi_measure
+        measure = _resolve_measure(
+            "repertoire_distance", repertoire_distance, resolve_mechanism_measure
+        )
+        return query(self, mechanism, purview, measure)
+
+    def cause_info(
+        self, mechanism: Any, purview: Any, *, repertoire_distance: Any = None
+    ) -> float:
         """Return the cause information of a mechanism over a purview, from IIT 3.0.
 
         This is the distance between the cause repertoire and the unconstrained one
@@ -1224,19 +1204,20 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        **kwargs : Any
-            ``repertoire_distance``: the name of the distance. It is required unless the
-            active version is IIT 3.0. ``state``: the state of the purview, for
-            distances that depend on it.
+        repertoire_distance : str or measure, optional
+            The distance. Under IIT 3.0, it is by default
+            ``config.formalism.iit.mechanism_phi_measure``. Other versions require it.
 
         Returns
         -------
         float
             The distance.
         """
-        return self._info(ra.cause_info, mechanism, purview, kwargs)
+        return self._info(ra.cause_info, mechanism, purview, repertoire_distance)
 
-    def effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
+    def effect_info(
+        self, mechanism: Any, purview: Any, *, repertoire_distance: Any = None
+    ) -> float:
         """Return the effect information of a mechanism over a purview, from IIT 3.0.
 
         This is the distance between the effect repertoire and the unconstrained one
@@ -1248,17 +1229,19 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        **kwargs : Any
-            The options of :meth:`cause_info`.
+        repertoire_distance : str or measure, optional
+            The distance, as for :meth:`cause_info`.
 
         Returns
         -------
         float
             The distance.
         """
-        return self._info(ra.effect_info, mechanism, purview, kwargs)
+        return self._info(ra.effect_info, mechanism, purview, repertoire_distance)
 
-    def cause_effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
+    def cause_effect_info(
+        self, mechanism: Any, purview: Any, *, repertoire_distance: Any = None
+    ) -> float:
         """Return the smaller of the cause and effect information, from IIT 3.0.
 
         Parameters
@@ -1267,8 +1250,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        **kwargs : Any
-            The options of :meth:`cause_info`.
+        repertoire_distance : str or measure, optional
+            The distance, as for :meth:`cause_info`.
 
         Returns
         -------
@@ -1276,7 +1259,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             The smaller of :meth:`cause_info` and :meth:`effect_info` (Oizumi et al.
             2014, Eq. 3).
         """
-        return self._info(ra.cause_effect_info, mechanism, purview, kwargs)
+        return self._info(ra.cause_effect_info, mechanism, purview, repertoire_distance)
 
     def intrinsic_specification(
         self,
@@ -1945,9 +1928,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             The partition.
         state : StateSpecification, optional
             The specified state of the purview, such as the ``specified_state`` of the
-            analysis that :meth:`find_mip` returns. IIT 4.0 requires it. Under IIT 3.0,
-            it is only for measures that compare repertoires at one state, and can also
-            be the states of the units, in the order of ``purview``.
+            analysis that :meth:`find_mip` returns. IIT 4.0 requires it, and IIT 3.0 has
+            none.
         mechanism_measure : str or measure, optional
             The measure to use instead of the configured one.
         repertoire : numpy.ndarray, optional
@@ -1970,25 +1952,23 @@ class System(Displayable, ToPandasMixin, Serializable):
             If ``state`` is not a specified state under IIT 4.0, or an option is only
             for IIT 3.0.
         ValueError
-            If ``direction`` is neither cause nor effect, if a measure is unknown, or if
-            the partition or ``state`` is one of other units.
+            If ``direction`` is neither cause nor effect, if a measure is unknown, if
+            the partition or ``state`` is one of other units, or if ``state`` is given
+            under IIT 3.0.
         ~pyphi.exceptions.MeasureNotCompatibleError
             If the version of IIT 4.0 that is used does not define the measure.
         """
         from pyphi.formalism import _queries
 
         direction = validate._coerce_direction(direction)
-        if isinstance(state, (tuple, list, np.ndarray)):
-            mechanism, purview, _, state = self._coerce_pair(
-                mechanism, purview, None, state
-            )
-        else:
-            mechanism, purview = self._coerce_pair(mechanism, purview)
+        mechanism, purview = self._coerce_pair(mechanism, purview)
         mechanism_measure = _resolve_measure(
             "mechanism_measure", mechanism_measure, resolve_mechanism_measure
         )
-        if config.formalism.iit.version != "IIT_3_0":
-            # Under IIT 3.0, any measure of two repertoires can be used here.
+        if config.formalism.iit.version == "IIT_3_0":
+            # Any measure of two repertoires can be used here.
+            _queries.reject_specified_states(state=state)
+        else:
             _queries.check_measure(
                 "mechanism_measure", mechanism_measure, "mechanism_phi_measure"
             )

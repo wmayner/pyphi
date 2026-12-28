@@ -80,7 +80,6 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import cmp
 from pyphi.models import fmt
@@ -166,9 +165,7 @@ def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Directi
 def system_intrinsic_specification(
     system: System,
     *,
-    specification_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    specification_measure: DistributionMeasure | CompositeMeasure,
     directions: Iterable[Direction] | None = None,
 ) -> SystemStateSpecification:
     """Return the cause and effect states that a system specifies.
@@ -257,9 +254,7 @@ def _specify_states(
 def diagnostic_system_state(
     system: System,
     *,
-    specification_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    specification_measure: DistributionMeasure | CompositeMeasure,
 ) -> SystemStateSpecification:
     """Return one specified state for a system whose analysis records none.
 
@@ -1558,9 +1553,7 @@ def _apply_ii_cap(
     return sia
 
 
-type _SpecificationMeasure = (
-    DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-)
+type _SpecificationMeasure = DistributionMeasure | CompositeMeasure
 
 
 def _evaluation_context(
@@ -1616,9 +1609,7 @@ def sia(
     system: System,
     *,
     system_measure: CompositeMeasure,
-    specification_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    specification_measure: DistributionMeasure | CompositeMeasure,
     directions: Iterable[Direction] | None = None,
     partition_scheme: str | None = None,
     partitions: Iterable | None = None,
@@ -2297,9 +2288,7 @@ class NullCauseEffectStructure(CauseEffectStructure):
 def congruent_distinctions(
     system: System,
     *,
-    specification_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    specification_measure: DistributionMeasure | CompositeMeasure,
     **kwargs: Any,
 ) -> Distinctions:
     """Return the distinctions congruent with the system's specified state.
@@ -2370,9 +2359,7 @@ def ces(
     system: System,
     *,
     system_measure: CompositeMeasure,
-    specification_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    specification_measure: DistributionMeasure | CompositeMeasure,
     sia: SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
     relations: Relations | None = None,

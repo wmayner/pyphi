@@ -89,6 +89,13 @@ def check_state(
     validate._coerce_state(state.state, system.substrate.state_space, purview)
 
 
+def reject_specified_states(**options: Any) -> None:
+    """Raise an error if an option is given that is only for specified states."""
+    for option, value in options.items():
+        if value is not None:
+            raise ValueError(f"IIT 3.0 has no specified states, and so no `{option}`")
+
+
 def check_partition(
     system: System, mechanism: Mechanism, purview: Purview, partition: Any
 ) -> Any:
@@ -197,8 +204,10 @@ def find_mip_by_enumeration(
         partitions = map(
             partial(check_partition, system, mechanism, purview), partitions
         )
+    options = {"repertoire": repertoire, "mechanism_measure": mechanism_measure}
     state = error = None
     if specified_state is not None:
+        options["state"] = specified_state
         state = specified_state.state
         if mechanism_measure is generalized_intrinsic_difference:
             factors = TargetFactors(system, direction, mechanism, purview, state)
@@ -208,11 +217,7 @@ def find_mip_by_enumeration(
         partial(evaluate_partition, system, direction, mechanism, purview),
         partitions,
         criterion=mechanism_criterion(system, mechanism, purview, state, error),
-        map_kwargs={
-            "repertoire": repertoire,
-            "state": specified_state,
-            "mechanism_measure": mechanism_measure,
-        },
+        map_kwargs=options,
         total=total,
         shortcircuit_func=(
             utils.is_falsy if config.formalism.iit.shortcircuit_sia else None
@@ -260,11 +265,7 @@ def find_mip(
     formalism: Any = FORMALISM_REGISTRY[config.formalism.iit.version]
     specification = {"state": state, "specification_measure": specification_measure}
     if config.formalism.iit.version == "IIT_3_0":
-        for option, value in specification.items():
-            if value is not None:
-                raise ValueError(
-                    f"IIT 3.0 has no specified states, and so no `{option}`"
-                )
+        reject_specified_states(**specification)
         specification = {}
     elif state is not None:
         check_state(system, direction, purview, state)
