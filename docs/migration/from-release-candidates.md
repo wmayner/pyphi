@@ -105,7 +105,8 @@ different structures have the same Φ, and the one you get is only a representat
   modified. Copy one with `dict(pyphi.iit3)` and pass it to `config.override`. `formalism=`
   accepts only the original presets, where rc3 ignored your changes.
 - **States that can't occur.** `System.sia()` and `System.ces()` raise
-  `StateUnreachableForwardsError`, where rc3 gave Φ = 0. {doc}`/reference/errors` explains it.
+  `StateUnreachableForwardsError`, where rc3 gave Φ = 0. So do the searches for complexes,
+  where rc3 found none. {doc}`/reference/errors` explains it.
 - **Results from another system.** `ces(sia=..., distinctions=...)` checks that what you pass
   was computed for the same system. If it comes from an older file, which can't show this,
   add `allow_unverified=True`.
