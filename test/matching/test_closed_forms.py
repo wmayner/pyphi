@@ -8,7 +8,7 @@ second.
 
 import itertools
 import math
-from types import SimpleNamespace
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -16,6 +16,7 @@ import pytest
 import pyphi
 from pyphi import combinatorics
 from pyphi.conf import presets
+from pyphi.display.numbers import format_value
 from pyphi.matching import Differentiation
 from pyphi.matching import ExactMatchingResult
 from pyphi.matching import MatchingAnalysis
@@ -27,6 +28,8 @@ from pyphi.matching.perception import DistinctionInstance
 from pyphi.matching.perception import Perception
 from pyphi.matching.perception import accumulate_mean_weighted_minimum_among_subsets
 from pyphi.matching.perception import closed_form_richness
+from pyphi.models.ces import CauseEffectStructure
+from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.relations import AnalyticalRelations
 
 from ._structures import hierarchy_substrate
@@ -180,8 +183,8 @@ def test_perceptual_differentiation_matches_enumeration(perceptions, enumerated)
         for subset in itertools.combinations(stimuli, size):
             fast = Differentiation(tuple(perceptions[x] for x in subset))
             slow = Differentiation(tuple(enumerated[x] for x in subset))
-            assert fast._shared is not None
-            assert slow._shared is None
+            assert fast._pooled is not None
+            assert slow._pooled is None
             assert fast.perceptual_differentiation == pytest.approx(
                 slow.perceptual_differentiation, rel=1e-13, abs=1e-13
             )
@@ -204,7 +207,7 @@ def test_structures_that_share_nothing_sum_their_richness():
     substrate, sensory, system = hierarchy_substrate(1)
     perceptions = triggered_perceptions(substrate, sensory, system)
     d = Differentiation(tuple(perceptions.values()))
-    assert not d._shared
+    assert not d._pooled
     total = math.fsum(p.richness for p in perceptions.values())
     assert d.perceptual_differentiation == total
     assert d.perceptual_differentiation_bounds == (total, total)
@@ -453,7 +456,7 @@ def test_shared_components_on_synthetic_structures(layout):
                 return frozenset({0, 1})
 
         structures = _synthetic_structures(rng, n_structures, 8, atoms_of)
-        shared = _overlap.SharedComponents(structures, lambda serial: serial)  # pyright: ignore[reportArgumentType]
+        shared = _overlap.PooledStructures(structures, lambda serial: serial)  # pyright: ignore[reportArgumentType]
         assert shared
         multiplicities = [m for _c, _v, m in shared.relation_blocks()]
         if layout == "two units carried by all":
@@ -469,18 +472,42 @@ def test_shared_components_on_synthetic_structures(layout):
 # --- Differentiation D (Eq. 16) --------------------------------------------------
 
 
-def test_analytical_differentiation_matches_enumeration(perceptions, enumerated):
+def test_differentiation_matches_enumeration(perceptions, enumerated):
     stimuli = sorted(perceptions)
     for size in range(1, len(stimuli) + 1):
         for subset in itertools.combinations(stimuli, size):
             fast = Differentiation(tuple(perceptions[x] for x in subset))
             slow = Differentiation(tuple(enumerated[x] for x in subset))
-            assert fast.analytical_differentiation == pytest.approx(
-                slow.differentiation, rel=1e-13
-            )
+            assert fast.differentiation == pytest.approx(slow.differentiation, rel=1e-13)
 
 
-def test_analytical_differentiation_of_many_overlapping_structures(overlapping):
+def test_differentiation_does_not_enumerate_relations(perceptions, monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("relations were enumerated")
+
+    monkeypatch.setattr(AnalyticalRelations, "materialize", fail)
+    fresh = tuple(replace(perception) for perception in perceptions.values())
+    d = Differentiation(fresh)
+    assert d.differentiation >= max(float(p.ces.big_phi) for p in fresh)
+    assert format_value(d.differentiation) in str(d)
+
+
+def test_differentiation_of_enumerated_structures_uses_their_own_relations(enumerated):
+    """Relations that were left out of the structures don't count."""
+    perception = max(enumerated.values(), key=lambda p: len(p.ces.relations))
+    ces = perception.ces
+    pairs = type(ces.relations)(r for r in ces.relations if len(r) <= 2)
+    assert len(pairs) < len(ces.relations)
+    filtered = CauseEffectStructure(
+        sia=ces.sia, distinctions=ces.distinctions, relations=pairs
+    )
+    d = Differentiation((replace(perception, ces=filtered),))
+    assert d.differentiation == pytest.approx(float(filtered.big_phi), rel=1e-14)
+    assert d.differentiation < 0.9 * float(ces.big_phi)
+    assert format_value(d.differentiation) in str(d)
+
+
+def test_differentiation_of_many_overlapping_structures(overlapping):
     """Sixteen structures cut from one: 65,535 intersections, never formed."""
     base = list(
         max(overlapping.values(), key=lambda p: len(p.ces.distinctions)).ces.distinctions
@@ -493,9 +520,6 @@ def test_analytical_differentiation_of_many_overlapping_structures(overlapping):
             frozenset(rng.choice(len(base), size=len(base) - 2, replace=False).tolist())
         )
     structures = [[base[i] for i in sorted(cut)] for cut in sorted(cuts, key=sorted)]
-    stand_ins = tuple(
-        SimpleNamespace(ces=SimpleNamespace(distinctions=tuple(s))) for s in structures
-    )
     # Brute force: every set of distinctions inside one structure, once.
     union = {}
     for structure in structures:
@@ -515,8 +539,55 @@ def test_analytical_differentiation_of_many_overlapping_structures(overlapping):
             len(overlap) * min(float(d.phi) / len(d.purview_union) for d in subset)
         )
     expected = math.fsum(terms)
-    result = Differentiation(stand_ins).analytical_differentiation  # pyright: ignore[reportArgumentType]
-    assert result == pytest.approx(expected, rel=1e-13)
+    whole = max(overlapping.values(), key=lambda p: len(p.ces.distinctions))
+    d = Differentiation(
+        tuple(
+            replace(
+                whole,
+                ces=CauseEffectStructure(
+                    sia=whole.ces.sia,
+                    distinctions=ResolvedDistinctions(structure),
+                    relations=AnalyticalRelations(ResolvedDistinctions(structure)),
+                ),
+            )
+            for structure in structures
+        )
+    )
+    assert d.differentiation == pytest.approx(expected, rel=1e-13)
+
+
+def _structures_on_one_unit(*groups):
+    """Structures of distinctions with φ = 1 whose only purview unit is the same.
+
+    Every subset of two or more distinctions is then a relation with φ = 1, so a
+    structure of n distinctions has 2ⁿ − n − 1 relations.
+    """
+    structures = [
+        _SyntheticStructure(
+            DistinctionInstance(
+                distinction=serial,
+                triggering=1.0,
+                phi=1.0,
+                atoms=frozenset({0}),
+                self_overlap=0,
+            )
+            for serial in group
+        )
+        for group in groups
+    ]
+    return _overlap.PooledStructures(structures, lambda serial: serial)  # pyright: ignore[reportArgumentType]
+
+
+def test_differentiation_counts_common_relations_once():
+    relations = 2 * (2**12 - 13) - (2**8 - 9)
+    structures = _structures_on_one_unit(range(12), range(4, 16))
+    assert structures.differentiation() == 16 + relations
+
+
+def test_differentiation_beyond_the_floating_point_range_is_infinite():
+    # Each structure has about 2**1100 relations, and they share 2**1050.
+    structures = _structures_on_one_unit(range(1100), range(50, 1150))
+    assert structures.differentiation() == math.inf
 
 
 # --- Exact matching (Eq. 21) -----------------------------------------------------

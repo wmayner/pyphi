@@ -708,16 +708,19 @@ def work_richness(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def work_analytical_differentiation(params: dict[str, Any]) -> dict[str, Any]:
-    """``Differentiation.analytical_differentiation`` of K structures."""
-    from types import SimpleNamespace
+    """``Differentiation.differentiation`` of K structures, by the closed form."""
+    import dataclasses
 
     import numpy as np
 
     from pyphi.matching import Differentiation
+    from pyphi.matching.perception import Perception
 
     substrate, sensory, system = _matching_substrate(params["seed"], 2, 4)
-    structures, _ = _matching_structures(substrate, sensory, system)
-    base = list(structures[(0, 0)].distinctions)
+    structures, triggered = _matching_structures(substrate, sensory, system)
+    stimulus = (0, 0)
+    ces = structures[stimulus]
+    base = list(ces.distinctions)
     # K overlapping structures: each is the base structure with three of its
     # distinctions dropped at random.
     rng = np.random.default_rng(params["subset_seed"])
@@ -729,12 +732,17 @@ def work_analytical_differentiation(params: dict[str, Any]) -> dict[str, Any]:
             members.append(subset)
     values = []
 
+    def structure(subset: frozenset[Any]) -> Any:
+        distinctions = type(ces.distinctions)(subset)
+        relations = type(ces.relations)(distinctions)
+        return dataclasses.replace(ces, distinctions=distinctions, relations=relations)
+
     def run() -> None:
-        perceptions: Any = tuple(
-            SimpleNamespace(ces=SimpleNamespace(distinctions=tuple(subset)))
+        perceptions = tuple(
+            Perception(ces=structure(subset), triggered_tpm=triggered, stimulus=stimulus)
             for subset in members
         )
-        values.append(float(Differentiation(perceptions).analytical_differentiation))
+        values.append(float(Differentiation(perceptions).differentiation))
 
     timings = _repeat(run, params["repeats"])
     return {
@@ -1275,8 +1283,8 @@ WORKLOADS: list[dict[str, Any]] = [
         "worker": "analytical_differentiation",
         "category": "extensions",
         "title": "Differentiation of 16 cause-effect structures",
-        "detail": "analytical_differentiation of 16 overlapping structures",
-        "api": "pyphi.matching.Differentiation(perceptions).analytical_differentiation",
+        "detail": "differentiation of 16 overlapping structures",
+        "api": "pyphi.matching.Differentiation(perceptions).differentiation",
         "candidate": {
             "seed": SEEDS["matching_substrate"],
             "subset_seed": SEEDS["differentiation_subsets"],

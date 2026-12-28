@@ -1578,19 +1578,14 @@ def plot_differentiation(
         )
     )
 
-    if differentiation._shared is not None:
-        d_val = differentiation.analytical_differentiation
-        lo, hi = differentiation.perceptual_differentiation_bounds
-        dp_val = 0.5 * (lo + hi)
-        dp_label = (
-            f"D_p = {lo:.4g}"
-            if math.isclose(lo, hi, rel_tol=1e-9, abs_tol=1e-12)
-            else f"D_p ∈ [{lo:.4g}, {hi:.4g}]"
-        )
-    else:
-        d_val = differentiation.differentiation
-        dp_val = differentiation.perceptual_differentiation
-        dp_label = f"D_p = {dp_val:.4g}"
+    d_val = differentiation.differentiation
+    lo, hi = differentiation.perceptual_differentiation_bounds
+    dp_val = 0.5 * (lo + hi)
+    dp_label = (
+        f"D_p = {lo:.4g}"
+        if math.isclose(lo, hi, rel_tol=1e-9, abs_tol=1e-12)
+        else f"D_p ∈ [{lo:.4g}, {hi:.4g}]"
+    )
 
     if math.isfinite(dp_val):
         figure.add_hline(

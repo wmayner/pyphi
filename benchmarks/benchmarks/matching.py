@@ -3,7 +3,7 @@
 Covers ``build_triggered_tpm`` (binary & k-ary), ``TriggeredTPM.to_pandas``,
 ``triggering_coefficient``, ``Perception.richness`` and
 ``accumulate_mean_weighted_minimum_among_subsets``, ``Differentiation``
-(``analytical_differentiation``, ``perceptual_differentiation``,
+(``differentiation``, ``perceptual_differentiation``,
 ``perceptual_differentiation_bounds``), ``MatchingAnalysis.matching`` /
 ``exact_matching``, and Format 3 serialization roundtrips.
 """
@@ -143,9 +143,9 @@ class ClosedFormsAndMatching:
         )
         combinatorics.scaled_to_float(*total.result())
 
-    def time_analytical_differentiation(self) -> None:
+    def time_differentiation(self) -> None:
         d = Differentiation(tuple(self.perceptions.values()))
-        _ = d.analytical_differentiation
+        _ = d.differentiation
 
     def time_perceptual_differentiation_bounds(self) -> None:
         d = Differentiation(tuple(self.perceptions.values()))

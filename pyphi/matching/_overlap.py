@@ -1,9 +1,10 @@
-"""Components shared by the structures that several stimuli trigger.
+"""Sums over the components of several structures, each component counted once.
 
-Perceptual differentiation (Eq. 19) takes, for every unique component of the
-triggered structures, the largest perception value it attains in any of
-them. Summing each structure's perceptual richness counts a component once
-for every structure that holds it, so
+The structures are those that several stimuli trigger, and each holds every
+relation among its distinctions. Perceptual differentiation (Eq. 19) takes,
+for every unique component of the structures, the largest perception value it
+attains in any of them. Summing each structure's perceptual richness counts a
+component once for every structure that holds it, so
 
     D_p = Σ_i P_i − Σ_c [ Σ_{i ∈ T(c)} p_i(c) − max_{i ∈ T(c)} p_i(c) ]
 
@@ -13,7 +14,8 @@ c in structure i. The richness values have a closed form
 (:attr:`pyphi.matching.Perception.richness`), so only the shared components
 have to be listed. This module lists them, as blocks of perception values,
 and computes the two quantities that need no listing at all: the summed φ of
-the union of the structures' relations, and bounds on the bracket above.
+all components, which is the differentiation D (Eq. 16), and bounds on the
+bracket above.
 
 Throughout, a relation among two or more distinctions is identified with
 the set of its relata, and its φ_r is the number of state-tagged purview
@@ -27,16 +29,18 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import numpy as np
+
+from pyphi.combinatorics import ScaledSum
+from pyphi.combinatorics import scaled_to_float
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterator
     from collections.abc import Sequence
-
-    from pyphi.combinatorics import ScaledSum
 
     from .perception import DistinctionInstance
     from .perception import Perception
@@ -343,8 +347,10 @@ def _class_sum_with_largest_weights(
     return result
 
 
-class SharedComponents:
-    """The components that two or more of a set of structures hold.
+class PooledStructures:
+    """The components of several structures, and which structures hold each.
+
+    It is true if two or more structures have a component in common.
 
     Parameters
     ----------
@@ -358,22 +364,47 @@ class SharedComponents:
     ----------
     perceptions : tuple of Perception
         The structures, in the order the blocks index them.
-    richness : tuple of float
-        The perceptual richness of each structure, in closed form.
     """
 
     def __init__(self, perceptions: Sequence[Perception], key: Callable):
         self.perceptions = tuple(perceptions)
-        self.richness = tuple(float(p.richness) for p in perceptions)
         by_key: dict[object, dict[int, DistinctionInstance]] = {}
         for index, perception in enumerate(perceptions):
             for instance in perception._instances:
                 by_key.setdefault(key(instance.distinction), {})[index] = instance
-        #: For each shared distinction, its instance in each structure.
-        self._shared = [holders for holders in by_key.values() if len(holders) > 1]
+        #: For each distinction, its instance in each structure that holds it.
+        self._distinctions = list(by_key.values())
+        self._shared = [holders for holders in self._distinctions if len(holders) > 1]
 
     def __bool__(self) -> bool:
         return bool(self._shared)
+
+    @cached_property
+    def richness(self) -> tuple[float, ...]:
+        """The perceptual richness of each structure."""
+        return tuple(float(perception.richness) for perception in self.perceptions)
+
+    def differentiation(self) -> float:
+        """Return the summed φ of all components, each counted once.
+
+        It is ``inf`` if it exceeds the floating-point range.
+        """
+        phis: list[float] = []
+        on_unit: dict[object, list[tuple[float, int]]] = {}
+        for holders in self._distinctions:
+            # numerics: exact — φ_d of a component is the largest among equal instances
+            instance = max(holders.values(), key=lambda instance: instance.phi)
+            phis += (instance.phi, instance.self_relation_phi)
+            mask = sum(1 << structure for structure in holders)
+            for atom in instance.atoms:
+                on_unit.setdefault(atom, []).append((instance.density, mask))
+        total = ScaledSum()
+        total.add(phis)
+        full = (1 << len(self.perceptions)) - 1
+        for members in on_unit.values():
+            densities, masks = zip(*members, strict=True)
+            accumulate_union_relation_sum(total, densities, masks, full)
+        return scaled_to_float(*total.result())
 
     def distinction_blocks(self) -> Iterator[ValueBlock]:
         """Yield the values of the shared distinctions and self-relations."""
