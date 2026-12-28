@@ -6,31 +6,29 @@ cause repertoire is over the purview's previous states and an effect repertoire 
 over its next states. φ values are computed by comparing repertoires.
 
 The usual way to call these functions is through :class:`~pyphi.system.System`,
-which has a method of the same name for each of the following:
+which has a method of the same name for each of the following. Those that can be about
+causes or effects take a :class:`~pyphi.direction.Direction`:
 
-- ``cause_repertoire``, ``effect_repertoire``: the probability of each previous or
-  next state of the purview, given the mechanism's state.
-- ``unconstrained_cause_repertoire``, ``unconstrained_effect_repertoire``: the same
-  without a mechanism.
+- ``repertoire``: the probability of each previous or next state of the purview, given
+  the mechanism's state. ``cause_repertoire`` and ``effect_repertoire`` are the same for
+  one direction.
+- ``unconstrained_repertoire``: the same without a mechanism.
 - ``partitioned_repertoire``: the same when a partition cuts the mechanism and
   purview into independent parts.
-- ``expand_cause_repertoire``, ``expand_effect_repertoire``: a repertoire extended to
-  more units.
-- ``forward_cause_repertoire``: the probability of the mechanism's current state,
+- ``expand_repertoire``: a repertoire extended to more units.
+- ``forward_repertoire``: for causes, the probability of the mechanism's current state,
   given each previous state of the purview. Bayes' rule turns it into the cause
-  repertoire. ``forward_effect_repertoire`` is the effect repertoire itself.
-- ``unconstrained_forward_cause_repertoire``,
-  ``unconstrained_forward_effect_repertoire``: averages of the forward probabilities
-  over all states of the units that they are conditional on.
-- ``forward_cause_probability``, ``forward_effect_probability``: single entries of the
-  forward repertoires.
+  repertoire. For effects, the effect repertoire itself.
+- ``unconstrained_forward_repertoire``: averages of the forward probabilities over all
+  states of the units that they are conditional on.
+- ``forward_probability``: a single entry of the forward repertoire.
 - ``intrinsic_specification``: the purview state that the mechanism specifies.
 - ``potential_purviews``: the purviews that a mechanism could be irreducible over.
 - ``cause_info``, ``effect_info``, ``cause_effect_info``: the information measures of
   IIT 3.0.
 
-``repertoire``, ``unconstrained_repertoire`` and other functions without "cause" or
-"effect" in their names take the :class:`~pyphi.direction.Direction` as an argument.
+Functions with "cause" or "effect" in their names that aren't in this list are for one
+direction, and only in this module.
 
 In these functions the system comes first, as ``cs``, and the mechanism and purview
 are tuples of unit indices in ascending order. The methods of ``System`` also accept

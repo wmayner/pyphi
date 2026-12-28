@@ -147,6 +147,11 @@ system.cause_repertoire((0,), (0,)).ravel()
 
 The unit is OFF, which is three times as likely if it was OFF before.
 
+In the other direction, `np.asarray(substrate.tpm)` and
+{func}`~pyphi.convert.state_by_state2state_by_unit` give the probabilities of being ON only.
+They raise an error if a probability of being OFF couldn't be recovered from the result to one
+part in a million, which can happen below about 10⁻¹⁰.
+
 (cm-conventions)=
 ## Connectivity matrix
 
