@@ -452,6 +452,7 @@ def _require_reachable(
             try:
                 System(substrates[label], state, subset=subset)
             except _UNREACHABLE as error:
+                error.add_note(_note((label, formalism, subset, state)))
                 errors[key] = error
             else:
                 errors[key] = None
@@ -474,17 +475,26 @@ def _requests(
     ]
 
 
-def _run_request(request: AnalysisRequest, *, skip: bool) -> Any:
-    """Run an analysis.
+def _note(cell: tuple[Any, ...]) -> str:
+    """Say which cell an error belongs to, with the names of the table's columns."""
+    given = zip(_AXIS_NAMES, cell, strict=True)
+    values = (f"{name} {value!r}" for name, value in given if value is not None)
+    return "This happened for " + ", ".join(values)
+
+
+def _run_request(labeled: tuple[Any, AnalysisRequest], *, skip: bool) -> Any:
+    """Run an analysis, given with the label of its substrate, or None for no label.
 
     When ``skip`` is true, an unreachable state gives a :class:`_Skipped` instead
-    of an error.
+    of an error. An error gets a note that says which analysis failed.
     """
+    label, request = labeled
     try:
         return request.run()
-    except _UNREACHABLE:
-        if skip:
+    except Exception as error:
+        if skip and isinstance(error, _UNREACHABLE):
             return _Skipped()
+        error.add_note(_note((label, request.formalism, request.subset, request.state)))
         raise
 
 
@@ -700,6 +710,11 @@ def sweep(
         If there are more than 10 million combinations, as with all states and all
         subsets of 12 binary units.
 
+    Notes
+    -----
+    If an analysis fails, its error has a note that says for which substrate, system
+    and state.
+
     Examples
     --------
     >>> import pyphi
@@ -719,7 +734,10 @@ def sweep(
     requests = _requests(by_label, distinct, compute=compute, scope=scope)
     computed = run_batch(
         partial(_run_request, skip=skip),
-        requests,
+        [
+            (label, request)
+            for (label, *_), request in zip(distinct, requests, strict=True)
+        ],
         parallel=parallel,
         progress=progress,
         desc="sweep",
