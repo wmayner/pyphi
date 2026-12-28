@@ -219,11 +219,9 @@ def test_only_the_edge_cuts_in_the_range_are_checked(monkeypatch):
     checked = []
     is_strong = connectivity.is_strong
 
-    def record(cm, *units):
-        # The system before the cut is checked with its units.
-        if not units:
-            checked.append(cm)
-        return is_strong(cm, *units)
+    def record(*args):
+        checked.append(args)
+        return is_strong(*args)
 
     monkeypatch.setattr(connectivity, "is_strong", record)
     with config.override(
@@ -234,7 +232,8 @@ def test_only_the_edge_cuts_in_the_range_are_checked(monkeypatch):
     ):
         system = _example("basic", (1, 0, 0))
         evaluate_range(partial(queries.sia, system), "system", (20, 30))
-    assert len(checked) == 10
+    # The first check is for the system without a cut.
+    assert len(checked) == 1 + 10
 
 
 def test_search_by_a_faster_method_is_not_divided():
