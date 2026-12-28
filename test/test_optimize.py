@@ -14,6 +14,7 @@ from pyphi.optimization import _objective_value
 from pyphi.optimization import optimize
 from pyphi.optimization import weight_axes
 from pyphi.substrate_generator import ising
+from pyphi.warnings import PyPhiWarning
 from test.conftest import skip_if_no_emd_backend
 
 # The IIT 4.0 (2023) Fig. 1A substrate; STATE is reachable with positive φ_s.
@@ -186,6 +187,37 @@ def test_optimize_logs_unreachable_not_raised():
     )
     assert result.n_unreachable == result.n_evaluations
     assert not result.trajectory["reachable"].any()
+
+
+def _reachable_only_above(threshold):
+    """A builder whose substrate reaches STATE only for parameters above a threshold."""
+    never = pyphi.Substrate(np.zeros((8, 3)))
+    noisy = _fig1a_axis()(np.array([0.7]))
+    return lambda theta: noisy if theta[0] > threshold else never
+
+
+def test_the_search_goes_on_until_a_candidate_is_reachable():
+    """Candidates that are all unreachable are not a converged population."""
+    with pyphi.config.override(**pyphi.iit4_2026):
+        result = optimize(
+            _reachable_only_above(0.97),
+            STATE,
+            [(0.0, 1.0)],
+            seed=3,
+            popsize=5,
+            maxiter=30,
+            parallel=False,
+        )
+    table = result.trajectory
+    assert table.loc[table["reachable"], "generation"].min() >= 2
+    assert result.best_params[0] > 0.97
+
+
+def test_a_search_without_a_reachable_candidate_warns():
+    """It counts two generations of five candidates, each evaluated once."""
+    with pytest.warns(PyPhiWarning, match="unreachable for 10 of the 10 candidates"):
+        result = _unreachable_run()
+    assert result.best_sia is None
 
 
 def test_optimize_rejects_unknown_quantity_name():
