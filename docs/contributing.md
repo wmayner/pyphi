@@ -176,7 +176,7 @@ type hints. To run the same checks as CI:
 
 ```bash
 uv run --no-sync pre-commit run --all-files
-uv run --no-sync pyright pyphi
+uv run --no-sync pyright
 ```
 
 Update the Jupytext and Ruff hook revisions in
