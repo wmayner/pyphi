@@ -1674,6 +1674,7 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert set(cause.extended_purview) == {(0,), (1,)}
     assert cause.alpha == pytest.approx(np.log2(4 / 3))
     alternatives = f"{inputs[0]} or {inputs[1]}"
+    assert cause.purview_label == alternatives
     for result in (cause, account):
         assert alternatives in repr(result)
         assert alternatives in result._repr_html_()

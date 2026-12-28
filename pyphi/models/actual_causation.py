@@ -444,11 +444,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
 
     @property
     def purview_label(self) -> str:
-        """The labels of the purview."""
-        return self._ria.purview_label
-
-    @property
-    def _formatted_purview(self) -> str:
+        """The labels of the purview, or of all that tie, such as ``"A or B,C"``."""
         return " or ".join(
             fmt.fmt_units(purview or (), self.unit_labels)
             for purview in self.extended_purview or (self.purview,)
@@ -526,7 +522,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
             if finding.kind not in {"purview", "winning_partition"}
         ]
         findings.append(
-            Finding(kind="purview_ties", label="Purviews", value=self._formatted_purview)
+            Finding(kind="purview_ties", label="Purviews", value=self.purview_label)
         )
         findings.extend(
             Finding(
@@ -586,7 +582,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         mechanism_str = self.mechanism_label
-        purview_str = self._formatted_purview
+        purview_str = self.purview_label
         return Description(
             title=cls,
             sections=(
@@ -875,7 +871,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             lambda link: (
                 str(link.direction),
                 link.mechanism_label,
-                link._formatted_purview,
+                link.purview_label,
                 link.alpha,
             ),
             total=num_links,
@@ -907,8 +903,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             Finding(
                 kind="link",
                 label=(
-                    f"{link.direction}: {link.mechanism_label} → "
-                    f"{link._formatted_purview}"
+                    f"{link.direction}: {link.mechanism_label} → {link.purview_label}"
                 ),
                 value=link.alpha,
                 tone=tone_of(link.direction),
