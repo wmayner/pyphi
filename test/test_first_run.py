@@ -169,7 +169,7 @@ def test_the_card_says_why_a_deterministic_system_has_zero_system_phi(verbosity)
         )
         assert deterministic.phi == 0
         for result in (deterministic, deterministic.sia):
-            assert "differentiation (CAUSE)" in str(result)
+            assert "differentiation (CAUSE, EFFECT)" in str(result)
             assert "no repertoire of alternatives" in str(result)
         for result in (probabilistic, probabilistic.sia):
             assert "ii(s)" in str(result)

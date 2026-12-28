@@ -89,8 +89,8 @@ FAULTS = {
     ),
     "reverse state bits": Fault(
         "convert.py",
-        "index |= bit << shift",
-        "index |= bit << (len(state) - shift - 1)",
+        "index |= int(unit_state) << shift",
+        "index |= int(unit_state) << (len(state) - shift - 1)",
         SCIENCE + "test_first_unit_varies_fastest",
     ),
     "reverse the sign of φ": Fault(

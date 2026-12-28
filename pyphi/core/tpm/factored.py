@@ -1248,7 +1248,14 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 f"{float(array[bad])}, which is not a probability in [0, 1]"
             )
         factors = [np.stack([1.0 - on, on], axis=-1) for on in np.moveaxis(array, -1, 0)]
-        return cls(factors=factors, state_space=state_space)
+        spaces = _normalize_state_space(state_space, factors)
+        if any(len(space) != 2 for space in spaces):
+            raise ValueError(
+                f"a TPM with shape {array.shape} has the probabilities of being ON, so "
+                "its units are binary, but the state space has others. "
+                f"{MULTIVALUED_FORMS}"
+            )
+        return cls(factors=factors, state_space=spaces)
 
     def _checked_unit(self, unit: Any) -> int:
         """Return the index of a unit that is given by its index or its label."""

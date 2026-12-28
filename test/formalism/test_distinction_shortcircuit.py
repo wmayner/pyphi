@@ -259,4 +259,4 @@ def test_an_unreachable_state_is_named():
         ):
             assert result.phi == 0
             assert tuple(result.reasons) == (NullResultReason.UNREACHABLE_STATE,)
-            assert "unreachable state" in str(result.explain())
+            assert "could have led to the mechanism's state" in str(result.explain())
