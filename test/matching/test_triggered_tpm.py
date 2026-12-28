@@ -360,7 +360,7 @@ def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
 def test_binary_triggered_tpm_equals_the_state_by_node_construction(
     seed, sensory, system
 ):
-    """Binary substrates give bit-for-bit what the two-state construction gives."""
+    """Binary substrates give what the two-state construction gives."""
     rng = np.random.default_rng(seed)
     n = 5
     sbn = rng.random((2,) * n + (n,))
@@ -379,7 +379,42 @@ def test_binary_triggered_tpm_equals_the_state_by_node_construction(
         reference = _state_by_node_triggered_tpm(
             substrate, sensory, system, tau, tau_clamp
         )
-        assert np.array_equal(t.array, reference)
+        np.testing.assert_allclose(t.array, reference, rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("n_system", "n_sensory", "tau", "tau_clamp"),
+    [(2, 1, 40, 20), (7, 1, 8, 3), (4, 7, 3, 2)],
+    ids=["more updates than states", "large system", "many stimuli"],
+)
+def test_triggered_tpm_equals_a_product_of_matrix_powers(
+    n_system, n_sensory, tau, tau_clamp
+):
+    rng = np.random.default_rng(99)
+    n_states, n_stimuli = 2**n_system, 2**n_sensory
+    # The sensory units come last, so the rows of one stimulus follow each other.
+    on = rng.uniform(0.05, 0.95, size=(n_stimuli * n_states, n_system + n_sensory))
+    t = build_triggered_tpm(
+        Substrate(on),
+        system_indices=tuple(range(n_system)),
+        sensory_indices=tuple(range(n_system, n_system + n_sensory)),
+        tau=tau,
+        tau_clamp=tau_clamp,
+    )
+
+    next_state = np.arange(n_states)[:, None] >> np.arange(n_system) & 1
+
+    def power(p_on, times):
+        p_on = p_on[:, None, :]
+        step = np.where(next_state, p_on, 1 - p_on).prod(axis=-1)
+        return np.linalg.matrix_power(step, times)
+
+    p_on = on.reshape(n_stimuli, n_states, -1)[..., :n_system]
+    unclamped = power(p_on.mean(axis=0), tau - tau_clamp)
+    expected = [(power(p, tau_clamp) @ unclamped).mean(axis=0) for p in p_on]
+    np.testing.assert_allclose(
+        t.array.reshape((n_stimuli, n_states), order="F"), expected, rtol=1e-12, atol=0
+    )
 
 
 def test_build_triggered_tpm_rejects_unsorted_indices():

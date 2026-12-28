@@ -170,7 +170,7 @@ class ClosedFormsAndMatching:
 
 
 class TriggeredResponse:
-    """Short row propagation and long matrix powers on the same substrate."""
+    """A short and a long delay on the same substrate."""
 
     params = [3, 160]
     param_names = ["lag"]

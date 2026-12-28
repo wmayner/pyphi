@@ -377,121 +377,54 @@ def _validate_sensory_interface(substrate, sensory_indices, system_indices) -> N
         )
 
 
-def _factor_distributions_grid(
+def _unit_responses(
     factored_tpm: Any,
     sensory_indices: tuple[int, ...],
     system_indices: tuple[int, ...],
 ) -> list[np.ndarray]:
-    """Per-system-unit conditional distributions over ``(stimuli, sys_states, k_i)``.
+    """The next-state probabilities of each system unit.
 
-    For each system unit ``u``, slices axes outside sensory and system units at
-    state 0, reorders axes to ``(*sensory_indices, *system_indices, next_state)``,
-    reshapes sensory and system axes in little-endian (Fortran) order into
-    ``(n_stimuli, n_sys_states, k_u)``.
+    There is one array for each unit, of shape ``(stimuli, system states, states of
+    the unit)``, with stimuli and system states in little-endian order. The units that
+    belong neither to the interface nor to the system are in state 0.
     """
+    kept = (*sensory_indices, *system_indices)
     sizes = factored_tpm.alphabet_sizes
-    n = len(sizes)
-    sensory_sizes = tuple(int(sizes[i]) for i in sensory_indices)
-    system_sizes = tuple(int(sizes[i]) for i in system_indices)
-    n_stimuli = math.prod(sensory_sizes)
-    n_sys = math.prod(system_sizes)
-    kept_order = (*sensory_indices, *system_indices)
-    kept_set = set(kept_order)
-    # After dropping non-kept axes via integer index 0, remaining axes appear
-    # in ascending substrate index order.
-    sorted_kept = sorted(kept_order)
-    pos_after_slice = {u: pos for pos, u in enumerate(sorted_kept)}
-    perm = (*(pos_after_slice[u] for u in kept_order), len(kept_order))
-    target_shape = (*sensory_sizes, *system_sizes)
-
-    grids: list[np.ndarray] = []
+    shape = [sizes[i] for i in kept]
+    n_stimuli = math.prod(sizes[i] for i in sensory_indices)
+    index = tuple(slice(None) if i in kept else 0 for i in range(len(sizes)))
+    # Indexing leaves the kept axes in the order of the substrate.
+    order = [*(sorted(kept).index(i) for i in kept), len(kept)]
+    responses = []
     for unit in system_indices:
-        factor = factored_tpm.factor(unit)
-        k_u = int(sizes[unit])
-        # Slice every non-kept axis at 0 (axis may have length 1 when unit is
-        # not a parent, so index 0 is always valid).
-        idx = tuple(slice(None) if axis in kept_set else 0 for axis in range(n))
-        sliced = factor[idx]
-        # Transpose into (*sensory_indices, *system_indices, next_state) and
-        # broadcast any unit-1 axes to the full sensory × system shape.
-        transposed = sliced.transpose(perm)
-        broadcast = np.broadcast_to(transposed, (*target_shape, k_u))
-        # Reshape sensory and system axes in Fortran order so indices
-        # 0..n_stimuli-1 and 0..n_sys-1 follow utils.all_states little-endian
-        # order, keeping the trailing next-state axis intact.
-        lead = np.moveaxis(broadcast, -1, 0)  # (k_u, *sensory, *system)
-        grid = np.empty((n_stimuli, n_sys, k_u), dtype=float)
-        for v in range(k_u):
-            grid[:, :, v] = lead[v].reshape((n_stimuli, n_sys), order="F")
-        grids.append(grid)
-    return grids
+        response = np.broadcast_to(
+            factored_tpm.factor(unit)[index].transpose(order), (*shape, sizes[unit])
+        )
+        response = response.reshape((n_stimuli, -1, sizes[unit]), order="F")
+        responses.append(np.ascontiguousarray(response))
+    return responses
 
 
-def _joint_step_matrices(unit_grids: list[np.ndarray]) -> np.ndarray:
-    """Build state-by-state system TPMs from per-unit next-state arrays.
+def _joint_transitions(responses: list[np.ndarray]) -> np.ndarray:
+    """The transition probabilities of a system whose units respond independently.
 
-    ``unit_grids[i]`` has shape ``(..., n_sys, k_i)``. Returns an array of
-    shape ``(..., n_sys, n_sys)`` with next states in little-endian order
-    (first system unit varying fastest), matching sequential outer products
-    bit-for-bit.
+    The arrays have the shape ``(..., system states, states of the unit)``. The result
+    has the shape ``(..., system states, next system states)``, in little-endian order.
     """
-    lead_shape = unit_grids[0].shape[:-1]
-    joint = np.ones((*lead_shape, 1), dtype=float)
-    for grid in unit_grids:
-        # New unit varies slower than all units already folded into ``joint``,
-        # matching ``np.multiply.outer(distribution, joint).ravel()``.
-        joint = (grid[..., :, None] * joint[..., None, :]).reshape(*lead_shape, -1)
+    joint = np.ones((*responses[0].shape[:-1], 1))
+    for response in responses:
+        joint = response[..., :, None] * joint[..., None, :]
+        joint = joint.reshape(*joint.shape[:-2], -1)
     return joint
 
 
-def _lagged(step: np.ndarray, t: int) -> np.ndarray:
-    """The ``t``-step state-by-state TPM of a one-step one."""
-    return np.linalg.matrix_power(step, t)
-
-
-def _response_rows(
-    grids: list[np.ndarray],
-    noised: np.ndarray | None,
-    tau: int,
-    clamp: int,
-) -> np.ndarray:
-    """Propagate a uniform row for short lags, square matrices for long ones."""
-    n_stimuli, n_states = grids[0].shape[:2]
-    # With 128 states the crossover was between 32 and 64 steps. At
-    # 256 states it moved to 256 steps. Stay below the measured crossover.
-    direct = n_states >= 128 and tau <= min(n_states, n_states**2 // 512)
-    free = tau - clamp
-    if not direct and noised is not None:
-        noised = _lagged(noised, free)
-    if not clamp:
-        assert noised is not None
-        row = noised.mean(axis=0)
-        if direct:
-            for _ in range(free - 1):
-                row = row @ noised
-        return np.broadcast_to(row, (n_stimuli, n_states))
-
-    rows = np.empty((n_stimuli, n_states))
-    if direct:
-        for stimulus in range(n_stimuli):
-            step = _joint_step_matrices([grid[stimulus] for grid in grids])
-            row = step.mean(axis=0)
-            for _ in range(clamp - 1):
-                row = row @ step
-            if noised is not None:
-                for _ in range(free):
-                    row = row @ noised
-            rows[stimulus] = row
-    else:
-        # Batch small matrices to amortize NumPy dispatch. Limit a block
-        # to 128 KiB of transitions, or one matrix if it is larger.
-        block = max(1, (1 << 14) // n_states**2)
-        for start in range(0, n_stimuli, block):
-            batch = slice(start, start + block)
-            step = _joint_step_matrices([grid[batch] for grid in grids])
-            clamped = _lagged(step, clamp)
-            composed = clamped if noised is None else clamped @ noised
-            rows[batch] = composed.mean(axis=-2)
+def _advance(rows: np.ndarray, step: np.ndarray, times: int) -> np.ndarray:
+    """The distributions ``rows`` after ``times`` steps with the TPM ``step``."""
+    if times > step.shape[-1]:
+        # Squaring the TPM takes fewer operations than multiplying every row by it.
+        step, times = np.linalg.matrix_power(step, times), 1
+    for _ in range(times):
+        rows = (rows[..., None, :] @ step)[..., 0, :]
     return rows
 
 
@@ -555,39 +488,25 @@ def build_triggered_tpm(
         substrate.unit_labels, sensory_indices, system_indices
     )
     _validate_sensory_interface(substrate, sensory_indices, system_indices)
-    factored_tpm = substrate.factored_tpm
-    sizes = factored_tpm.alphabet_sizes
-    sensory_sizes = tuple(int(sizes[i]) for i in sensory_indices)
-    system_sizes = tuple(int(sizes[i]) for i in system_indices)
-    n_stimuli = math.prod(sensory_sizes)
+    responses = _unit_responses(substrate.factored_tpm, sensory_indices, system_indices)
+    n_stimuli, n_states = responses[0].shape[:2]
+    rows = np.full((n_stimuli, n_states), 1 / n_states)
+    if tau_clamp:
+        # As many stimuli at once as fit in 128 KiB of transition probabilities.
+        block = max(1, 2**14 // n_states**2)
+        for first in range(0, n_stimuli, block):
+            part = slice(first, first + block)
+            clamped = _joint_transitions([response[part] for response in responses])
+            rows[part] = _advance(rows[part], clamped, tau_clamp)
+    if tau_clamp < tau:
+        noisy = _joint_transitions([response.mean(axis=0) for response in responses])
+        rows = _advance(rows, noisy, tau - tau_clamp)
 
-    unit_grids = _factor_distributions_grid(
-        factored_tpm, sensory_indices, system_indices
-    )
-    free_steps = tau - tau_clamp
-    noised = None
-    if free_steps:
-        averaged_grids = []
-        for grid in unit_grids:
-            acc = np.zeros_like(grid[0])
-            for stimulus in grid:
-                acc += stimulus
-            acc /= n_stimuli
-            # Match ON-only rounding where the complement is accurate.
-            # Retain a directly summed small letter when subtraction loses it.
-            off = 1.0 - acc[:, 1:].sum(axis=1)
-            safe = np.abs(off - acc[:, 0]) <= (64 * np.finfo(float).eps) * acc[:, 0]
-            acc[safe, 0] = off[safe]
-            averaged_grids.append(acc)
-        noised = _joint_step_matrices(averaged_grids)
-    rows = _response_rows(unit_grids, noised, tau, tau_clamp)
-
-    # ``rows`` is (stimuli, system states) with both in little-endian order
-    # (first unit varying fastest), which is Fortran order over the axes.
-    array = rows.reshape(sensory_sizes + system_sizes, order="F")
+    sizes = substrate.factored_tpm.alphabet_sizes
+    shape = [sizes[i] for i in (*sensory_indices, *system_indices)]
     return TriggeredTPM(
-        array=np.ascontiguousarray(array),
-        sensory_indices=tuple(sensory_indices),
-        system_indices=tuple(system_indices),
+        array=np.ascontiguousarray(rows.reshape(shape, order="F")),
+        sensory_indices=sensory_indices,
+        system_indices=system_indices,
         unit_labels=substrate.unit_labels,
     )
