@@ -217,6 +217,12 @@ before partition evaluation, still count as zero rivals for exact
 `purview_margin`, and report `TPM_REDUCIBLE` when none remain; use
 `System.find_mip` to inspect a specific pair directly.
 
+A result with $\varphi=0$ reports one minimum partition and lists no
+other as tied, even after a full sweep. One partition that makes no
+difference already shows that the system or mechanism is reducible, and
+there can be hundreds of millions of others. When $\varphi>0$, the result
+lists every partition that is still tied after the last rule.
+
 ## How PyPhi compares scores and handles storage noise
 
 For states, purviews, $\Phi$, and overlapping systems, PyPhi compares positive

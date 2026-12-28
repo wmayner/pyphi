@@ -19,7 +19,9 @@ or ``"PURVIEW_SIZE"`` for the number of units in the purview.
 option can hold several names: the candidates that are best by the first are
 compared by the second, and so on. If several remain at the end, the first in
 PyPhi's fixed order is used, and the result records them all (for example in
-``mice.purview_ties``).
+``mice.purview_ties``). The exception is a minimum partition with φ = 0. One such
+partition shows that the mechanism or system is reducible, so only the first is
+recorded.
 
 Other ties follow a fixed rule. Tied specified states of a system are compared
 by φₛ and then by Φ, and tied causes or effects of a mechanism are chosen so that
@@ -1256,10 +1258,29 @@ def states[T](
     return resolve(rias, strategy, operation=max, **kwargs)
 
 
+def one_if_reducible[T](ties: Iterable[T]) -> Iterator[T]:
+    """Yield tied minimum partitions, or only the first if φ is 0.
+
+    A single partition that makes no difference shows that a mechanism or system
+    is reducible, however many others there are.
+
+    Parameters
+    ----------
+    ties : Iterable
+        The analyses of the partitions that tie. Each is true if its φ is positive.
+    """
+    for analysis in ties:
+        yield analysis
+        if not analysis:
+            return
+
+
 def partitions[T](
     mips: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
 ) -> Iterator[T]:
     """Yield the analyses of the minimum partition of a mechanism.
+
+    If φ is 0, only the first is yielded.
 
     Parameters
     ----------
@@ -1273,12 +1294,14 @@ def partitions[T](
     """
     strategy = fallback(strategy, config.formalism.iit.mip_tie_resolution)
     assert strategy is not None, "MIP_TIE_RESOLUTION config must be set"
-    return resolve(
-        mips,
-        strategy,
-        operation=min,
-        exact_partition=config.formalism.iit.version != "IIT_3_0",
-        **kwargs,
+    return one_if_reducible(
+        resolve(
+            mips,
+            strategy,
+            operation=min,
+            exact_partition=config.formalism.iit.version != "IIT_3_0",
+            **kwargs,
+        )
     )
 
 
@@ -1308,7 +1331,7 @@ def sias[T](
 ) -> Iterator[T]:
     """Yield the analyses of the minimum partition of a system.
 
-    For IIT 3.0, use :func:`iit3_sias`.
+    If φ is 0, only the first is yielded. For IIT 3.0, use :func:`iit3_sias`.
 
     Parameters
     ----------
@@ -1322,12 +1345,14 @@ def sias[T](
     """
     strategy = fallback(strategy, config.formalism.iit.sia_tie_resolution)
     assert strategy is not None, "sia_tie_resolution config must be set"
-    return resolve(
-        analyses,
-        strategy,
-        operation=min,
-        exact_partition=config.formalism.iit.version != "IIT_3_0",
-        **kwargs,
+    return one_if_reducible(
+        resolve(
+            analyses,
+            strategy,
+            operation=min,
+            exact_partition=config.formalism.iit.version != "IIT_3_0",
+            **kwargs,
+        )
     )
 
 

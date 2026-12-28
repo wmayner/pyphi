@@ -25,7 +25,6 @@ from pyphi.serializable import Serializable
 from . import cmp
 from .diff import ResultDiff
 from .diff import _diff_common
-from .diff import _mip_changed
 from .explanation import Explanation
 from .explanation import binding_direction_finding
 from .frozen import Frozen
@@ -235,9 +234,11 @@ class Distinction(
         -------
         ResultDiff
             The change in φ_d from this distinction to ``other``
-            (``delta_phi``), and whether the minimum partition of the cause or of
-            the effect changed (``mip_changed``). It lists no differences in
-            settings, because a distinction does not record its own.
+            (``delta_phi``), whether the minimum partition of the cause or of the
+            effect changed (``mip_changed``), and in ``changes`` whether the
+            purview of each changed or, if not, its specified state or its
+            repertoire. It lists no differences in settings, because a
+            distinction does not record its own.
 
         Raises
         ------
@@ -249,19 +250,14 @@ class Distinction(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
             )
         common = _diff_common(self, other)
-        # A distinction has no partition of its own; the MIP comparison is
-        # per-direction over the underlying repertoire analyses.
-        assert self.cause is not None and self.effect is not None
-        assert other.cause is not None and other.effect is not None
-        mip_changed = _mip_changed(self.cause.ria, other.cause.ria) or _mip_changed(
-            self.effect.ria, other.effect.ria
-        )
+        cause = self.cause.diff(other.cause)
+        effect = self.effect.diff(other.effect)
         return ResultDiff(
             subject=f"Δφ = {format_value(common['delta_phi'])}",
             level="mechanism",
             delta_phi=common["delta_phi"],
-            mip_changed=mip_changed,
-            changes=(),
+            mip_changed=cause.mip_changed or effect.mip_changed,
+            changes=cause.changes + effect.changes,
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
         )

@@ -455,16 +455,12 @@ def test_issue_161_xor_ring_12_whole_and_hard_orbits_no_fallback(
         assert cause_9_11.phi > 0.0
         assert cause_9_11.partition_margin is not None
 
-        # 12x6 EFFECT: reducible non-dyadic single-component zero family
-        # (4 free mechanism units -> 2^4 - 1 = 15 exact zero ties).
+        # 12x6 EFFECT: reducible, as four mechanism units have no effect here.
+        # Cutting off any of them makes no difference, which gives 15 partitions.
         eff_12_6 = system.find_mip(Direction.EFFECT, all12, tuple(range(6)))
         assert eff_12_6.phi == 0.0
-        if not shortcircuit:
-            assert len(eff_12_6.partition_ties) == 15
-            assert eff_12_6.partition_margin == 0.0
-        else:
-            assert eff_12_6.partition_margin is None
-            assert len(eff_12_6.partition_ties) == 1
+        assert len(eff_12_6.partition_ties) == 1
+        assert eff_12_6.partition_margin == (None if shortcircuit else 0.0)
 
 
 def test_issue_161_xor_ring_12_find_mice_no_fallback() -> None:

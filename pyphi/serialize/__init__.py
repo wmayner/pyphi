@@ -38,9 +38,8 @@ SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5})
 Version 1 stores the TPM of every unit in full. In version 2, half of a binary
 unit's TPM can be left out, since it follows from the other half. Version 3
 marks infinities and NaN explicitly and stores repeated analyses, repertoires
-and ties once. Version 4 records the system, the search and the precision behind
-a result, along with the evidence for ties. Version 5 can store a large set of
-tied partitions as a rule that generates them."""
+and ties once. Versions 4 and 5 record the system, the search and the precision
+behind a result, along with the evidence for ties."""
 
 
 class _Document(msgspec.Struct, frozen=True, omit_defaults=True):

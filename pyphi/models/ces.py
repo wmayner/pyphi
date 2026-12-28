@@ -46,6 +46,8 @@ from . import cmp
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
+from .diff import _distinction_changes
+from .diff import _system_state_changes
 from .distinctions import DISTINCTION_HEADER_TONES
 from .distinctions import DISTINCTION_HEADERS
 from .distinctions import ResolvedDistinctions
@@ -920,28 +922,10 @@ class CauseEffectStructure(
     def _changes(self, other) -> tuple[Change, ...]:
         from pyphi import numerics
 
-        changes: list[Change] = []
-        a_by_mech = {d.mechanism: d for d in self.distinctions}
-        b_by_mech = {d.mechanism: d for d in other.distinctions}
-        changes.extend(
-            Change("distinction_lost", mech, a_value=a_by_mech[mech].phi)
-            for mech in a_by_mech.keys() - b_by_mech.keys()
-        )
-        changes.extend(
-            Change("distinction_gained", mech, b_value=b_by_mech[mech].phi)
-            for mech in b_by_mech.keys() - a_by_mech.keys()
-        )
-        for mech in a_by_mech.keys() & b_by_mech.keys():
-            da, db = a_by_mech[mech], b_by_mech[mech]
-            changed = (
-                not numerics.eq(float(da.phi), float(db.phi))
-                or da.cause.purview != db.cause.purview
-                or da.effect.purview != db.effect.purview
-            )
-            if changed:
-                changes.append(
-                    Change("distinction_changed", mech, a_value=da.phi, b_value=db.phi)
-                )
+        changes: list[Change] = [
+            *_system_state_changes(self.sia, other.sia),
+            *_distinction_changes(self.distinctions, other.distinctions),
+        ]
         a_rels, b_rels = self.relations, other.relations
         if not numerics.eq(float(a_rels.sum_phi()), float(b_rels.sum_phi())):
             changes.append(
@@ -993,9 +977,12 @@ class CauseEffectStructure(
         """Compare this structure with another and return what changed.
 
         Changes are from this structure to ``other``: the change in Φ
-        (``delta_big_phi``) and in φₛ (``delta_phi``), the distinctions gained,
-        lost or changed, and how the relations differ. A distinction counts as
-        changed if its φ_d or one of its purviews differs.
+        (``delta_big_phi``) and in φₛ (``delta_phi``), the cause or effect state
+        that the system specifies, the distinctions gained, lost or changed, and
+        how the relations differ. A distinction counts as changed if its φ_d
+        differs, or a purview, its specified state or its repertoire. To see
+        which, compare the two with :meth:`Distinction.diff
+        <pyphi.models.distinction.Distinction.diff>`.
 
         Relations are compared by their number and Σφ_r, in total and for each
         degree (the number of distinctions that a relation joins). By default,

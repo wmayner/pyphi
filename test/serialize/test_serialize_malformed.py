@@ -115,8 +115,9 @@ def _saved_documents():
 def test_every_saved_fixture_has_a_supported_version_and_loads():
     documents = list(_saved_documents())
     versions = {doc["format_version"] for _, doc in documents}
-    # The fixtures exercise every version the reader claims to support.
-    assert versions == serialize.SUPPORTED_FORMAT_VERSIONS
+    # The fixtures exercise every earlier version that the reader claims to
+    # support. The other tests write and read the current one.
+    assert versions | {serialize.FORMAT_VERSION} == serialize.SUPPORTED_FORMAT_VERSIONS
     has_parquet = importlib.util.find_spec("pyarrow") is not None
     for path, doc in documents:
         if not has_parquet and doc["payload"]["type"] in {

@@ -502,12 +502,9 @@ def test_near_ties_with_small_positive_products(direction):
 
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypatch):
-    """Non-dyadic flat factors with stopping off cannot certify exact-zero ties and defer."""
+def test_fallback_warns_before_the_first_partition(direction, monkeypatch):
+    """The warning counts the partitions, and can stop a run before the first."""
     n = 11
-    state = (0,) * n
-    tpm = np.full((1 << n, n), 0.3)
-    sub = Substrate(tpm)
     pair = (tuple(range(n)), tuple(range(4)))
     if direction == Direction.CAUSE:
         pair = pair[::-1]
@@ -519,19 +516,10 @@ def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypa
         assert (kwargs["mechanism"], kwargs["purview"]) == pair
         raise Deferred
 
+    monkeypatch.setattr(mip, "find_mip", lambda *_a, **_kw: None)
     monkeypatch.setattr(queries, "_find_mip_single_state", scalar)
-    with (
-        IIT_4_CONFIG,
-        config.override(
-            parallel=False,
-            progress_bars=False,
-            precision=13,
-            mip_search="EXACT",
-            shortcircuit_sia=False,
-        ),
-    ):
-        estimate_analysis(sub, state, compute="ces")
-        system = System(sub, state)
+    with IIT_4_CONFIG, config.override(parallel=False):
+        system = System(Substrate(np.full((1 << n, n), 0.3)), (0,) * n)
         # The count is asymmetric in mechanism and purview. Both pairs
         # have eleven sources, with the purview supplying them for causes.
         count = "74,150,619" if direction == Direction.CAUSE else "74,152,651"
@@ -540,7 +528,6 @@ def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypa
             pytest.raises(Deferred),
         ):
             system.find_mip(direction, *pair)
-        # The warning can stop a run before even the first scalar call.
         with warnings.catch_warnings():
             warnings.simplefilter("error", MechanismFallbackWarning)
             with pytest.raises(MechanismFallbackWarning, match=count):

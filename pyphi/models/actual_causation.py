@@ -273,7 +273,9 @@ class AcRepertoireIrreducibilityAnalysis(
         changes = []
         if self.purview != other.purview:
             changes.append(
-                Change("purview_changed", self.mechanism, self.purview, other.purview)
+                Change(
+                    "purview_changed", str(self.direction), self.purview, other.purview
+                )
             )
         return ResultDiff(
             subject=f"Δα = {format_value(common['delta_phi'])}",
@@ -567,7 +569,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
             changes.append(
                 Change(
                     "purview_changed",
-                    self.mechanism,
+                    str(self.direction),
                     self._purview_key,
                     other._purview_key,
                 )

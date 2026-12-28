@@ -257,34 +257,6 @@ class TieTableSchema[Peer, Link](msgspec.Struct, frozen=True, omit_defaults=True
     list_groups: tuple[int, ...] = ()
 
 
-class PartitionOwnerSchema(msgspec.Struct, frozen=True, tag="partition_owner"):
-    """Refers to the first member of a set of ties that is stored as a rule."""
-
-    row: int
-
-
-class AllJointPartitionsTiesSchema(
-    msgspec.Struct, frozen=True, tag="symbolic_ties_all_joint", omit_defaults=True
-):
-    """The rule that all partitions of the mechanism and purview are tied."""
-
-    zero_loss: bool = True
-
-
-class ComponentPreservingTiesSchema(
-    msgspec.Struct, frozen=True, tag="symbolic_ties_components", omit_defaults=True
-):
-    """The rule that every partition that divides none of these components is tied."""
-
-    components: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
-    zero_loss: bool = True
-
-
-SymbolicPartitionTiesSchema = (
-    AllJointPartitionsTiesSchema | ComponentPreservingTiesSchema
-)
-
-
 class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     phi: PhiSchema
     direction: DirectionSchema
@@ -298,11 +270,8 @@ class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     precision: int | None = None
-    # A symbolic partition link names the winning row.
-    ties: (
-        TieTableSchema["RIASchema", tuple[int, int | PartitionOwnerSchema | None]] | None
-    ) = None
-    symbolic_partition_ties: SymbolicPartitionTiesSchema | None = None
+    # State and partition groups.
+    ties: TieTableSchema["RIASchema", tuple[int, int]] | None = None
     # Earlier layouts embedded only the first layer of each family.
     partition_tie_peers: tuple["RIASchema", ...] = ()
     state_tie_peers: tuple["RIASchema", ...] = ()
@@ -322,11 +291,7 @@ class MICESchema(msgspec.Struct, frozen=True, tag="mice", omit_defaults=True):
     purview_margin: PhiSchema | None = None
     # State, partition and purview groups.
     ties: (
-        TieTableSchema[
-            "MICEAnySchema",
-            tuple[int | None, int | PartitionOwnerSchema | None, int | None],
-        ]
-        | None
+        TieTableSchema["MICEAnySchema", tuple[int | None, int | None, int | None]] | None
     ) = None
     purview_tie_peers: tuple["MICEAnySchema", ...] | None = None
     # Whether the MICE is itself a member of its purview-tie tuple (a

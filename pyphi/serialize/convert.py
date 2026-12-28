@@ -13,7 +13,6 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
-from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import replace
@@ -725,79 +724,6 @@ def _opt_tuple(values: Any) -> Any:
     return tuple(values) if values is not None else None
 
 
-def _enc_symbolic_partition_ties(
-    ria: Any,
-) -> schema.SymbolicPartitionTiesSchema | None:
-    from pyphi.models._lazy_ties import AllJointPartitionsFamily
-    from pyphi.models._lazy_ties import ComponentPreservingFamily
-    from pyphi.models._lazy_ties import PartitionTieSequence
-
-    ties = ria._partition_ties
-    if not isinstance(ties, PartitionTieSequence) or ria is not ties.winner:
-        return None
-    family = ties.partitions
-    if isinstance(family, AllJointPartitionsFamily):
-        return schema.AllJointPartitionsTiesSchema(zero_loss=ties.zero_loss)
-    if isinstance(family, ComponentPreservingFamily):
-        return schema.ComponentPreservingTiesSchema(
-            components=family.components, zero_loss=ties.zero_loss
-        )
-    raise TypeError(
-        f"No serializer registered for symbolic partition family {type(family).__name__}"
-    )
-
-
-def _decode_partition_families(nodes: list[Any], rows: Sequence[Any]) -> None:
-    """Restore the sets of tied partitions that are stored as rules."""
-    from pyphi.models._lazy_ties import AllJointPartitionsFamily
-    from pyphi.models._lazy_ties import ComponentPreservingFamily
-    from pyphi.models._lazy_ties import PartitionTieSequence
-
-    legacy = []
-    for node, row in zip(nodes, rows, strict=True):
-        stored = row.symbolic_partition_ties
-        if stored is None:
-            continue
-        if isinstance(stored, schema.AllJointPartitionsTiesSchema):
-            family: Any = AllJointPartitionsFamily(
-                node.mechanism, node.purview, unit_labels=node.unit_labels
-            )
-        elif isinstance(stored, schema.ComponentPreservingTiesSchema):
-            family = ComponentPreservingFamily(
-                node.mechanism,
-                node.purview,
-                stored.components,
-                unit_labels=node.unit_labels,
-            )
-        else:
-            raise TypeError(f"unknown partition family {type(stored).__name__}")
-        if not family.size:
-            raise ValueError("empty symbolic partition family")
-        if node.partition != family.unrank(0):
-            if _DEC_FRAME.get().version == 4 and node.partition in family:
-                legacy.append((node, stored))
-                continue
-            raise ValueError("symbolic partition descriptor requires its winning row")
-        node._partition_ties = PartitionTieSequence(
-            node, family, zero_loss=stored.zero_loss
-        )
-
-    # The provisional format 4 writer repeated the descriptor on peers.
-    # The winning state can follow its peer in the table.
-    for peer, stored in legacy:
-        for owner, row in zip(nodes, rows, strict=True):
-            if (
-                isinstance(owner._partition_ties, PartitionTieSequence)
-                and owner._partition_ties.winner is owner
-                and row.symbolic_partition_ties == stored
-                and owner == peer
-            ):
-                peer._partition_ties = owner._partition_ties
-                break
-        else:
-            raise ValueError("missing symbolic partition owner")
-
-
 def _encode_ria_row(
     ria: Any, reference: schema.SpecifiedStateRefSchema | None = None
 ) -> schema.RIASchema:
@@ -814,7 +740,6 @@ def _encode_ria_row(
         partitioned_repertoire=_enc_array(ria.partitioned_repertoire),
         specified_state=reference or _enc_optional(ria.specified_state),
         unit_labels=_enc_labels(ria.unit_labels),
-        symbolic_partition_ties=_enc_symbolic_partition_ties(ria),
         partition_margin=_enc_optional(ria.partition_margin),
         signed_phi=_enc_optional(ria.signed_phi),
         selectivity=_optional_number(ria.selectivity),
@@ -827,7 +752,7 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
     spec = struct.specified_state
-    instance = RepertoireIrreducibilityAnalysis(
+    return RepertoireIrreducibilityAnalysis(
         phi=from_schema(struct.phi),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
@@ -853,7 +778,6 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
         selectivity=_dec_optional(struct.selectivity),
         reasons=_dec_reasons(struct.reasons),
     )
-    return instance
 
 
 def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
@@ -862,20 +786,11 @@ def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
 
 def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
     """Convert analyses and all the analyses that they refer to, in one table."""
-    from pyphi.models._lazy_ties import PartitionTieSequence
-
     first = roots[0]
     if (
         len(roots) == 1
         and (first._state_ties is None or _singleton(first._state_ties, first))
-        and (
-            first._partition_ties is None
-            or _singleton(first._partition_ties, first)
-            or (
-                isinstance(first._partition_ties, PartitionTieSequence)
-                and first._partition_ties.winner is first
-            )
-        )
+        and (first._partition_ties is None or _singleton(first._partition_ties, first))
     ):
         return _encode_ria_row(first), {id(first): 0}
 
@@ -895,8 +810,6 @@ def _decode_rias(struct: Any) -> list[Any]:
     ties = struct.ties
     if ties is None:
         instance = _decode_ria_row(struct, [])
-        if struct.symbolic_partition_ties is not None:
-            _decode_partition_families([instance], [struct])
         # v1 and v2 encoded only the owner's immediate peers.
         if struct.partition_tie_peers:
             _wire_tie_peers(
@@ -907,8 +820,7 @@ def _decode_rias(struct: Any) -> list[Any]:
         return [instance]
 
     nodes: list[Any] = []
-    rows = (struct, *ties.peers)
-    for row in rows:
+    for row in (struct, *ties.peers):
         if (
             (nodes and row.ties is not None)
             or row.partition_tie_peers
@@ -916,7 +828,6 @@ def _decode_rias(struct: Any) -> list[Any]:
         ):
             raise ValueError("conflicting or nested RIA tie tables")
         nodes.append(_decode_ria_row(row, nodes))
-    _decode_partition_families(nodes, rows)
     _references.attach_ties(nodes, ties, _references.RIA_FIELDS)
     return nodes
 

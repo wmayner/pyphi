@@ -300,24 +300,12 @@ reported scores are still limited by their floating-point representation.
     connection. The solver verifies that each target is maximal at its
     intact value and identifies exactly the sets of retained inputs
     that preserve it. A product can stay unchanged only if all of its
-    factors stay unchanged. This yields a family of zero cuts without
-    enumerating the cuts that break a dependency.
+    factors stay unchanged. This tells which cuts have zero loss without
+    enumerating any.
 
-  The first preserving partition wins with early stopping.
-  With stopping disabled and a compatible tie strategy, `partition_ties`
-  is a lazy sequence in ordinary enumeration order. Accessing one member
-  does not construct the preceding partitions. For a mechanism of size
-  $m$ and a purview of size $p$, let $b = \min(m,p+1)$. The mechanism
-  counting tables use $O(mb)$ integer entries for all partitions and
-  $O(mb^2)$ for component constraints. Each step of purview ranking counts
-  feasible prefixes by the number of open blocks, using at most $O(pb)$
-  arithmetic operations per candidate branch.
-
-  The sequence's `.size` is exact even when `len` would overflow.
-  Prefer indexing or slicing to converting the whole sequence to a list.
-  Membership and `index` distinguish tied analyses by partition, even
-  when the analyses compare equal. Format 5 saves the generating rule
-  and references to the winners in both JSON and MessagePack.
+  The first of these cuts in enumeration order is then the minimum
+  partition, and the result lists no others (see {ref}`tie-early-stop`).
+  With stopping disabled, a second one makes the partition margin zero.
 
   A cause query can share a zero selection across tied specified states
   if every varying input leaves each target likelihood unchanged for

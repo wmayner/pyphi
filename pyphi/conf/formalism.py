@@ -185,8 +185,8 @@ class IITConfig:
     """Whether the search for the minimum partition of a system or a mechanism can
     stop as soon as φ is known to be 0 (default ``True``). For a given specified
     state φ is the same either way. When it is 0, a search that stopped early
-    can report another partition, other ties and another ``signed_phi``, and has
-    no ``partition_margin``. ``False`` compares every partition. The search for
+    can report another partition and another ``signed_phi``, and has no
+    ``partition_margin``. ``False`` compares every partition. The search for
     a system's Φ under IIT 3.0 has its own rules for stopping early, which this
     option does not change. See :doc:`the guide to ties </howto/tie-breaking>`."""
     shortcircuit_distinctions: bool = True

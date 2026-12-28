@@ -1019,9 +1019,9 @@ def find_minimum_partition(
                     i = int(neighbors.searchsorted(peer))
                     if i < len(neighbors) and neighbors[i] == peer:
                         neighbors[0], neighbors[i] = neighbors[i], neighbors[0]
-        nearest = _kernels.Neighbors(neighbors, partition)
+        nearest = _kernels.LazyPartitions(neighbors, partition)
     return Selection(
-        ties=tuple(partition(int(row)) for row in ties),
+        ties=_kernels.LazyPartitions(ties, partition),
         signed_phi=tuple(float(signed_phi[row]) for row in ties),
         runner_up=None if runner_up is None else partition(runner_up),
         nearest=nearest,

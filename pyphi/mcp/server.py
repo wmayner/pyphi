@@ -914,10 +914,12 @@ def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
     dict
         ``delta_phi``, the difference in the φ that ``delta_phi_symbol`` names;
         ``delta_big_phi``, the difference in Φ; ``mip_changed``, which is false if the
-        minimum partitions differ only because of a tie; ``changes``, the distinctions
-        and relations that were gained, lost or changed; ``config_diff``, the settings
-        that differ; and ``card``, the comparison as text. ``result_ref`` is the handle
-        of the comparison for ``inspect`` and for ``plot`` with ``kind="diff"``.
+        minimum partitions differ only because of a tie or if both results are
+        reducible; ``changes``, the distinctions and relations that were gained, lost
+        or changed, and the specified states and purviews that changed;
+        ``config_diff``, the settings that differ; and ``card``, the comparison as
+        text. ``result_ref`` is the handle of the comparison for ``inspect`` and for
+        ``plot`` with ``kind="diff"``.
     """
     key = ("diff", ref_a, ref_b, path)
     ref = _results.find(key)

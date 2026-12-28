@@ -205,6 +205,9 @@ def repeated_scores(
     ranked = least(present.tolist(), "NORMALIZED_PHI")
     selected = least(ranked, "NEGATIVE_PHI")
     rows = np.flatnonzero(np.isin(codes, selected))
+    if loss(selected[0]).raw_value() <= 0:
+        # One partition with zero φ is enough.
+        rows = rows[:1]
     if len(rows) > _MAX_TIES:
         return None
     nearest = ()

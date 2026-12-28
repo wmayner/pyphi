@@ -44,10 +44,9 @@ from pyphi.serializable import Serializable
 
 from . import cmp
 from . import fmt
-from ._lazy_ties import PartitionTieSequence
-from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
+from .diff import _purview_changes
 from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
 from .state_specification import StateSpecification
@@ -145,9 +144,7 @@ class RepertoireIrreducibilityAnalysis(
     _repertoire: NDArray[np.float64] | None
     _partitioned_repertoire: NDArray[np.float64] | None
     _specified_state: StateSpecification | None
-    _partition_ties: (
-        tuple[RepertoireIrreducibilityAnalysis, ...] | PartitionTieSequence | None
-    )
+    _partition_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | None
     _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | None
     _selectivity: float | None
     _reasons: list[NullResultReason] | None
@@ -504,9 +501,11 @@ class RepertoireIrreducibilityAnalysis(
         Returns
         -------
         ResultDiff
-            The change in φ from this analysis to ``other`` (``delta_phi``), and
-            whether the purview and the partition changed. It lists no
-            differences in settings, because this object does not record its own.
+            The change in φ from this analysis to ``other`` (``delta_phi``),
+            whether the partition changed (``mip_changed``), and in ``changes``
+            whether the purview changed or, if not, its specified state or its
+            repertoire. It lists no differences in settings, because this object
+            does not record its own.
 
         Raises
         ------
@@ -518,17 +517,12 @@ class RepertoireIrreducibilityAnalysis(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
             )
         common = _diff_common(self, other)
-        changes = []
-        if self.purview != other.purview:
-            changes.append(
-                Change("purview_changed", self.mechanism, self.purview, other.purview)
-            )
         return ResultDiff(
             subject=f"Δφ = {format_value(common['delta_phi'])}",
             level="mechanism",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
-            changes=tuple(changes),
+            changes=_purview_changes(self, other),
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
         )
@@ -590,11 +584,6 @@ class RepertoireIrreducibilityAnalysis(
         States tie when the mechanism specifies them equally strongly and with
         the same φ.
         """
-        if (
-            isinstance(self._partition_ties, PartitionTieSequence)
-            and self is not self._partition_ties.winner
-        ):
-            return self._partition_ties.winner.state_ties
         return (self,) if self._state_ties is None else self._state_ties
 
     def set_state_ties(self, ties):
@@ -607,11 +596,8 @@ class RepertoireIrreducibilityAnalysis(
         """
         ties = tuple(ties)
         self._state_ties = None if (len(ties) == 1 and ties[0] is self) else ties
-        # Update tie references in partition ties without materializing lazy sets.
-        if isinstance(self._partition_ties, PartitionTieSequence):
-            winner = self._partition_ties.winner
-            winner._state_ties = None if (len(ties) == 1 and ties[0] is winner) else ties
-        elif self._partition_ties is not None:
+        # Update tie references in partition ties
+        if self._partition_ties is not None:
             for tie in self._partition_ties:
                 tie._state_ties = None if (len(ties) == 1 and ties[0] is tie) else ties
 
@@ -620,14 +606,9 @@ class RepertoireIrreducibilityAnalysis(
         """This analysis, and one for each other partition that ties with its own.
 
         These are the partitions that remain tied after every rule in
-        ``config.formalism.iit.mip_tie_resolution``.
-
-        If φ is 0, the search stops at the first partition that makes no
-        difference, and others that tie with it are listed only if
-        ``config.formalism.iit.shortcircuit_sia`` is off. There can then be
-        billions of them, in a sequence that creates each analysis only when it is
-        asked for. Index or slice it instead of converting it to a list, and read
-        its ``size`` for the exact count.
+        ``config.formalism.iit.mip_tie_resolution``. If φ is 0, this analysis is
+        the only one: a single partition that makes no difference shows that the
+        mechanism is reducible, so others like it are not recorded.
         """
         return (self,) if self._partition_ties is None else self._partition_ties
 
@@ -639,20 +620,14 @@ class RepertoireIrreducibilityAnalysis(
         ties : Iterable[RepertoireIrreducibilityAnalysis]
             The whole group, including this analysis.
         """
-        if isinstance(ties, PartitionTieSequence):
-            self._partition_ties = ties
-        else:
-            ties = tuple(ties)
-            self._partition_ties = None if (len(ties) == 1 and ties[0] is self) else ties
+        ties = tuple(ties)
+        self._partition_ties = None if (len(ties) == 1 and ties[0] is self) else ties
         # Update tie references in state ties
         if self._state_ties is not None:
             for tie in self._state_ties:
-                if isinstance(ties, PartitionTieSequence):
-                    tie._partition_ties = ties
-                else:
-                    tie._partition_ties = (
-                        None if (len(ties) == 1 and ties[0] is tie) else ties
-                    )
+                tie._partition_ties = (
+                    None if (len(ties) == 1 and ties[0] is tie) else ties
+                )
 
     @property
     def ties(self):
@@ -663,18 +638,6 @@ class RepertoireIrreducibilityAnalysis(
         # RIA equality deliberately ignores the partition, so deduplication
         # must key on (RIA, partition) or co-optimal MIPs with distinct
         # partitions would collapse to one tie.
-        if isinstance(self._partition_ties, PartitionTieSequence):
-            # The symbolic stream is already unique. Only the finite state
-            # group can overlap it, so never retain the emitted partition peers.
-            states = dict.fromkeys((ria, ria.partition) for ria in self.state_ties)
-            return chain(
-                (ria for ria, _ in states),
-                (
-                    ria
-                    for ria in self._partition_ties
-                    if (ria, ria.partition) not in states
-                ),
-            )
         return unique_everseen(
             chain.from_iterable([self.state_ties, self.partition_ties]),
             key=lambda ria: (ria, ria.partition),
@@ -683,21 +646,12 @@ class RepertoireIrreducibilityAnalysis(
     @property
     def num_state_ties(self):
         """How many other states tie with the one shown."""
-        if (
-            isinstance(self._partition_ties, PartitionTieSequence)
-            and self is not self._partition_ties.winner
-        ):
-            return self._partition_ties.winner.num_state_ties
         return 0 if self._state_ties is None else len(self._state_ties) - 1
 
     @property
     def num_partition_ties(self):
         """How many other partitions tie with the one shown."""
-        if self._partition_ties is None:
-            return 0
-        if isinstance(self._partition_ties, PartitionTieSequence):
-            return self._partition_ties.size - 1
-        return len(self._partition_ties) - 1
+        return 0 if self._partition_ties is None else len(self._partition_ties) - 1
 
     @property
     def unit_labels(self):

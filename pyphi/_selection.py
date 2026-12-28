@@ -1492,14 +1492,16 @@ class _ExactSelectionAccumulator[T]:
             "NONE" if self._strategy == ("NONE",) else list(self._strategy)
         )
         ties = tuple(
-            resolve_ties.resolve(
-                candidates,
-                strategy_arg,
-                operation=min,
-                default=self._default,
-                exact_partition=True,
-                partition_replay=replay,
-                lex_key=self._lex_key,
+            resolve_ties.one_if_reducible(
+                resolve_ties.resolve(
+                    candidates,
+                    strategy_arg,
+                    operation=min,
+                    default=self._default,
+                    exact_partition=True,
+                    partition_replay=replay,
+                    lex_key=self._lex_key,
+                )
             )
         )
         if not ties:
@@ -1905,6 +1907,8 @@ class _TolerantSelectionAccumulator[T]:
                 lex_key=self._lex_key,
             )
         )
+        if not self._maximize:
+            ties = tuple(resolve_ties.one_if_reducible(ties))
         winner = ties[0]
         winner_idx = index_of.get(id(winner), -1)
 
