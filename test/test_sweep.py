@@ -192,6 +192,8 @@ def test_sweep_on_unreachable_overrides_default():
         skipped = sweep(substrate, states=[(0, 1, 0), (1, 0, 0)], on_unreachable="skip")
         assert len(skipped.df) == 1
         assert len(skipped.skipped) == 1
+        empty = sweep(substrate, states=[(0, 1, 0)], on_unreachable="skip")
+        assert "Substrates" in str(skipped) and "Substrates" not in str(empty)
         # Enumerated "all" normally skips; on_unreachable="raise" fails loud.
         with pytest.raises(exceptions.StateUnreachableError):
             sweep(substrate, states="all", on_unreachable="raise")
@@ -592,6 +594,27 @@ def test_a_function_that_returns_an_analysis_adds_no_second_subset_column(tmp_pa
     assert result.df.columns.is_unique
     assert result.df["subset"].tolist() == [(0, 1), (0, 1, 2)]
     assert result.df["phi"].tolist() == [sia.phi for sia in result.results]
+    result.save(path := tmp_path / "sweep.json")
+    assert SweepResult.load(path) == result
+
+
+def _several_values(system):
+    distinction = system.distinction((0,))
+    return {
+        "phi": distinction.phi,
+        "purview": distinction.effect_purview,
+        "partition": distinction.effect.partition,
+        "state": "a second column with this name would be ambiguous",
+    }
+
+
+def test_each_key_of_a_dictionary_is_a_column(tmp_path):
+    result = sweep(_fig1a(), states=[(1, 0, 0), (0, 0, 0)], compute=_several_values)
+    axes = ["substrate", "formalism", "subset", "state"]
+    # A partition can't be saved in a table. It is still in the results.
+    assert list(result.df.columns) == [*axes, "phi", "purview"]
+    assert result.df["phi"].tolist() == [values["phi"] for values in result]
+    assert result.df["purview"].tolist() == [values["purview"] for values in result]
     result.save(path := tmp_path / "sweep.json")
     assert SweepResult.load(path) == result
 

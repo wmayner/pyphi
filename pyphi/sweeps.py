@@ -151,9 +151,11 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
       several states tie. Their number and sum are then upper bounds on those of the
       structure.
 
-    With a function, there is a ``value`` column if it returns a number or a
-    string, and the columns of the returned object's ``to_pandas()`` if that has
-    one row. Any other return value is only in ``results``.
+    With a function, there is a ``value`` column if it returns a number or a string.
+    If it returns a dictionary, there is a column for each key. The same goes for the
+    columns of an object whose ``to_pandas()`` has one row. The values can be numbers,
+    strings, ``None`` and tuples of these. Anything else is only in ``results``, and so
+    is a key that is one of the four names above.
 
     The remaining columns say how the values were obtained. A value that does not
     apply, or was not recorded, is missing.
@@ -238,40 +240,31 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
-        present = [name for name in _AXIS_NAMES if name in df.columns]
-        counts = {name: df[name].nunique() for name in present}
         rows = [Row("Rows", len(df)), Row("Skipped", len(self.skipped))]
-        if "formalism" in df.columns:
-            rows.append(Row("Formalisms", ", ".join(map(str, df.formalism.unique()))))
-        rows += [
-            Row(f"{name.capitalize()}s", counts[name])
-            for name in present
-            if name != "formalism"
-        ]
-        quantities = [c for c in df.columns if c not in _AXIS_NAMES]
-        sections = [Section(rows=tuple(rows))]
+        table = []
         if len(df):
+            present = [name for name in _AXIS_NAMES if name in df.columns]
+            counts = {name: df[name].nunique() for name in present}
+            if "formalism" in present:
+                versions = ", ".join(map(str, df["formalism"].unique()))
+                rows.append(Row("Formalisms", versions))
+            rows += [
+                Row(f"{name.capitalize()}s", counts[name])
+                for name in present
+                if name != "formalism"
+            ]
+            quantities = [c for c in df.columns if c not in _AXIS_NAMES]
             varying = [name for name in present if counts[name] > 1] or present[-1:]
             shown = [
                 c for c in ("phi", "big_phi", "n_distinctions", "sum_phi_d") if c in df
             ][:2] or quantities[:2]
             columns = varying + shown
-            sections.append(
-                Section(
-                    label="Table",
-                    body=(
-                        capped_table(
-                            tuple(columns),
-                            df[columns].itertuples(index=False),
-                            tuple,
-                            total=len(df),
-                        ),
-                    ),
-                )
-            )
+            values = df[columns].itertuples(index=False)
+            body = capped_table(tuple(columns), values, tuple, total=len(df))
+            table.append(Section(label="Table", body=(body,)))
         return Description(
             title="SweepResult",
-            sections=tuple(sections),
+            sections=(Section(rows=tuple(rows)), *table),
             compact=f"SweepResult({len(df)} rows, {len(self.skipped)} skipped)",
         )
 
@@ -578,16 +571,25 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
         return _row_structure(result)
     if compute in ("distinctions", "all_distinctions"):
         return _row_distinctions(result)
-    to_pandas = getattr(result, "to_pandas", None)
-    record = to_pandas() if to_pandas is not None else None
+    record = result.to_pandas() if hasattr(result, "to_pandas") else result
     if isinstance(record, pd.DataFrame) and len(record) == 1:
         record = record.iloc[0]
-    if isinstance(record, pd.Series):
+    if isinstance(record, (Mapping, pd.Series)):
         # The table already has the units of the system in its own column.
-        return {str(k): v for k, v in record.items() if k not in _AXIS_NAMES}
+        return {
+            str(name): value
+            for name, value in record.items()
+            if name not in _AXIS_NAMES and _fits_in_table(value)
+        }
     if result is not None and pd.api.types.is_scalar(result):
         return {"value": result}
     return {}
+
+
+def _fits_in_table(value: Any) -> bool:
+    """Whether a table with this value can be saved."""
+    is_scalar = pd.api.types.is_scalar
+    return is_scalar(value) or (isinstance(value, tuple) and all(map(is_scalar, value)))
 
 
 # ---- execution ----
