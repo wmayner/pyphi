@@ -146,9 +146,6 @@ def is_part_of_pyphi(entry: Any) -> bool:
         return False
     # `functools.wraps` copies the module and the name of the wrapped function,
     # so these do not show where a function comes from.
-    if any(value is entry for value in vars(module).values()):
-        return True
     if isinstance(entry, FunctionType):
-        # Some of PyPhi's functions have no name of their own in their module.
-        return entry.__globals__ is vars(module) and not entry.__closure__
+        return vars(module).get(entry.__name__) is entry
     return vars(module).get(type(entry).__name__) is type(entry) and not vars(entry)
