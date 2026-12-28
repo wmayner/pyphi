@@ -303,6 +303,13 @@ def test_landscape_shows_the_table(section):
     assert not section.plot(show_boundaries=False).layout.shapes
 
 
+def test_landscape_without_margins_has_one_panel():
+    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    with IIT_3_CONFIG:  # which has no such margins
+        section = pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.2, 1.0, 3))
+    assert section.plot(show_margins=True).to_json() == section.plot().to_json()
+
+
 def test_landscape_of_iit_3_shows_big_phi():
     axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
     with IIT_3_CONFIG:

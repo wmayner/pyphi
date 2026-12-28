@@ -117,7 +117,7 @@ def test_rare_switches_add_up_over_many_updates():
     for _ in range(9):
         unit = MacroUnit((unit,), 2, (0, 0, 1, 1))
     on = -math.expm1(512 * math.log1p(-p))
-    with config.override(**presets.iit4_2026, precision=13):
+    with config.override(**presets.iit4_2026):
         for f in _factors(substrate, (unit,), ((0,),) * 512):
             np.testing.assert_allclose(f, [[1 - on, on], [0, 1]], rtol=1e-13, atol=0)
 
@@ -152,7 +152,7 @@ def test_rare_paths_add_before_rounding_over_columns_and_inputs(background):
     tiny = 2.0**-1074
     child = MacroUnit((0, 1, 2), 1, (0, 1) * 4)
     history = ((1,) * (3 + int(background)),) * 2
-    with config.override(**presets.iit4_2026, precision=13):
+    with config.override(**presets.iit4_2026):
         for k in (1, 3, 5):
             for gate, after in (
                 ((0, 0, 1, 1), [1, 0.5, 1]),  # final A

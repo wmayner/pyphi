@@ -663,7 +663,7 @@ def test_a_tie_between_purviews_decides_big_phi(
         return found, chosen, effect.purview_margin, result.phi, result.big_phi
 
     with config.override(
-        **getattr(presets, preset),
+        getattr(presets, preset),
         **QUIET,
         precision=precision,
         relation_computation="ANALYTICAL",
@@ -703,7 +703,7 @@ def test_purviews_differ_by_less_than_a_long_sum_can_be_off(preset, extra, monke
     factors = [np.stack((on, 1 - on), axis=-1)]
     factors.extend(np.full(k, 1 / k) for k in on.shape[1:])
     substrate = Substrate.from_factors(factors, parents=[units] + [()] * (on.ndim - 1))
-    with config.override(**getattr(presets, preset), **QUIET, precision=14):
+    with config.override(getattr(presets, preset), **QUIET, precision=14):
         found = assert_finds_the_best(
             monkeypatch,
             lambda: System(substrate, first_state(substrate)),

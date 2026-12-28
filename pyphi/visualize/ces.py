@@ -8,6 +8,7 @@ from itertools import islice
 from typing import Any
 
 from pyphi._optional import go
+from pyphi.display import system_phi_label
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import StructureView
 from pyphi.relations import ConcreteRelations
@@ -254,6 +255,8 @@ def plot_ces(
     if not structure.distinctions:
         figure = go.Figure() if fig is None else fig
         empty = "No mechanism has an irreducible cause and effect"
+        if system_phi_label(structure.config, structure.sia) != "Φ":  # not IIT 3.0
+            empty += " that are congruent with those of the system"
         figure = finish(figure, theme, count(0, "distinction"), empty=empty)
         return _add_notes(figure, structure)
     projection = project_ces(

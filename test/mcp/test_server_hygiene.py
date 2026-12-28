@@ -404,6 +404,22 @@ def test_inspect_follows_repeated_indices_and_nested_attributes(full_ref):
     assert srv.inspect(full_ref, "sia.phi")["value"] == phi
 
 
+def test_inspect_shows_the_system_as_the_analysis_treated_it(fresh_server_state):
+    """For causes, the versions of IIT differ in how they treat the background."""
+    handle = fresh_server_state.load_example("iit4_2023_fig1a")["handle"]
+    ref = srv.analyze(handle, [0, 1, 1], subset=["A", "B"], formalism="IIT_3_0")[
+        "result_ref"
+    ]
+    card = srv.inspect(ref, "system")["card"]
+    system = _state.get_result(ref).system
+    assert card != str(system)
+    with pyphi.config.override(**pyphi.iit3):
+        assert card == str(system)
+    # With C held ON, as in the current state, B turns ON with this probability after
+    # both A and B were OFF.
+    assert "│ (0, 0)   0.119203   0.0054863" in card
+
+
 def test_inspect_passes_on_what_an_attribute_says_about_itself(basic_handle):
     """An attribute that exists and declines to give a value explains why;
     that explanation is not replaced by "no attribute"."""
@@ -468,6 +484,15 @@ def test_inspect_refuses_a_value_that_is_too_long(full_ref, monkeypatch):
         srv.inspect(full_ref, "ces.distinctions.phis")
 
 
+def test_a_table_that_is_too_long_is_read_by_column(monkeypatch):
+    sweep = pyphi.sweep([examples.basic_substrate()], states=[BASIC_STATE])
+    ref = srv.results.add(sweep, "a test")
+    monkeypatch.setattr(_inspect, "_LONGEST_VALUE", 100)
+    with pytest.raises(ValueError, match=r"as in 'df\.substrate'"):
+        srv.inspect(ref, "df")
+    assert srv.inspect(ref, "df.phi")["value"] == sweep.df["phi"].tolist()
+
+
 # --- Answers as JSON ------------------------------------------------------
 
 
@@ -492,6 +517,7 @@ def test_inspect_refuses_a_value_that_is_too_long(full_ref, monkeypatch):
             pd.DataFrame({"a": [1], "b": [2.5]}),
             {"columns": ["a", "b"], "data": [[1, 2.5]]},
         ),
+        (pd.DataFrame({"a": [1], "b": [math.nan]})["b"], ["nan"]),
         (examples.basic_substrate(), "Substrate(ABC, edges=5)"),
     ],
     ids=str,

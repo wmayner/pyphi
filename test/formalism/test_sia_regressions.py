@@ -253,7 +253,7 @@ def test_iit4_2023_high_system_phi_with_zero_or_one_distinction(
             tpm[idx, 2 + q] = h_bit
     state = (1,) + (0,) * (n - 1)
     subset = tuple(range(1, n))
-    with pyphi.config.override(**presets.iit4_2023, precision=13, parallel=False):
+    with pyphi.config.override(**presets.iit4_2023, parallel=False):
         system = pyphi.System(pyphi.Substrate(tpm), state, subset=subset)
         sia = system.sia()
         ces = system.ces(sia=sia)

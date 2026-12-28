@@ -111,7 +111,6 @@ def test_eligibility_survives_early_stop_and_relabeling(
         **preset,
         shortcircuit_sia=stop,
         parallel=False,
-        precision=13,
         progress_bars=False,
     ):
         for order in permutations(range(n)):
@@ -210,7 +209,7 @@ def test_decimal_copy_pair_ties_across_searches_and_presets(
     # Little-endian rows for a symmetric two-unit noisy copy (A <- B, B <- A).
     tpm = np.array([[q, q], [q, p], [p, q], [p, p]])
     with config.override(
-        **preset,
+        preset,
         precision=precision,
         parallel=False,
         progress_bars=False,
@@ -259,7 +258,6 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
     expected_phi = 0.9 * 0.54 * math.log2((9.0 / 5.0) ** 2)
     with config.override(
         **iit4_2023,
-        precision=13,
         parallel=False,
         progress_bars=False,
     ):
@@ -304,7 +302,6 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
         state = (1, 1)
     with config.override(
         **iit4_2026,
-        precision=13,
         parallel=False,
         progress_bars=False,
     ):

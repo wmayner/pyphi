@@ -25,6 +25,8 @@ from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4.bounds import number_of_possible_relations
 from pyphi.models.explanation import NullResultReason
+from pyphi.relations import AnalyticalFoldRelations
+from pyphi.relations import AnalyticalRelations
 from test.conftest import IIT_4_CONFIG
 
 
@@ -372,6 +374,39 @@ def test_cut_grid_marks_match_removed_edges():
     assert row0 == ("0", "·", "✕", "✕")
     row1 = next(r for r in grid.rows if r[0] == "1")
     assert row1 == ("1", "·", "·", "·")
+
+
+def test_cut_grid_of_a_mechanism_partition_has_a_row_for_each_mechanism_unit():
+    from pyphi.labels import UnitLabels
+    from pyphi.models.partitions import JointPartition
+    from pyphi.models.partitions import Part
+    from pyphi.models.partitions import _cut_grid
+
+    parts = (Part((0, 2), (1,)), Part((1,), (0, 2, 3)))
+    grid = _cut_grid(JointPartition(*parts, unit_labels=UnitLabels("ABCD", range(4))))
+    assert grid.headers == ("mechanism \\ purview", "A", "B", "C", "D")
+    assert grid.rows == (
+        ("A", "✕", "·", "✕", "✕"),
+        ("B", "·", "✕", "·", "·"),
+        ("C", "✕", "·", "✕", "✕"),
+    )
+
+
+def test_cards_of_a_cause_and_an_effect_name_the_axes_of_the_cut_grid():
+    # B copies A, and nothing else is connected.
+    substrate = pyphi.Substrate(
+        [[0.5, 0.1], [0.5, 0.9], [0.5, 0.1], [0.5, 0.9]],
+        cm=[[0, 1], [0, 0]],
+        unit_labels=("A", "B"),
+    )
+    system = pyphi.System(substrate, (1, 1))
+    with pyphi.config.override(repr_verbosity=3):
+        for card in (repr(system.mic(("B",))), repr(system.mic(("B",)).partition)):
+            assert "│ mechanism \\ purview   A" in card
+            assert "│ B                     ✕" in card
+        for card in (repr(system.mie(("A",))), repr(system.mie(("A",)).partition)):
+            assert "│ mechanism \\ purview   B" in card
+            assert "│ A                     ✕" in card
 
 
 def test_sia_embeds_concise_partition_one_line():
@@ -785,6 +820,20 @@ def test_concrete_relations_is_card():
     assert out.startswith("╭")
     assert "Relations" in out
     assert "Σφ_r" in out
+
+
+def test_a_number_of_relations_with_thousands_of_digits_is_rounded(monkeypatch):
+    # Python refuses to write out an integer with more than 4,300 digits.
+    monkeypatch.setattr(AnalyticalRelations, "num_relations", lambda _: 10**5000)
+    monkeypatch.setattr(AnalyticalFoldRelations, "num_relations", lambda _: 10**5000)
+    with pyphi.config.override(relation_computation="ANALYTICAL"):
+        ces = pyphi.examples.xor_system().ces()
+    assert "│ Relations   ~1.00e+5000" in repr(ces.relations)
+    with pyphi.config.override(repr_verbosity=0):
+        assert "(~1.00e+5000 relations" in repr(ces.relations)
+    assert re.search(r"│ Relations +~1\.00e\+5000 ", repr(ces))
+    fold = ces.fold([ces.distinctions[0]])
+    assert re.search(r"│ Incident relations +~1\.00e\+5000 ", repr(fold))
 
 
 def test_concrete_relations_html_is_card():
@@ -1380,6 +1429,24 @@ def test_system_card_embeds_conditioned_tpms():
     assert "Cause TPM" in out and "Effect TPM" in out
     h = sys._repr_html_()
     assert "pyphi-cause" in h and "pyphi-effect" in h  # cause/effect toned
+
+
+@pytest.mark.parametrize(
+    ("preset", "cause_treatment"),
+    [
+        (pyphi.iit3, "held fixed"),
+        (pyphi.iit4_2026, "averaged over past states, given the current state"),
+    ],
+)
+def test_system_card_says_how_the_background_is_treated(preset, cause_treatment):
+    substrate = pyphi.examples.basic_substrate()
+    with pyphi.config.override(**preset):
+        card = repr(pyphi.System(substrate, (1, 0, 0), subset=(1, 2)))
+        without_background = repr(pyphi.System(substrate, (1, 0, 0)))
+    cause, effect = card.split("├─ Cause TPM")[1].split("├─ Effect TPM")
+    assert f"│ Background units   {cause_treatment} " in cause
+    assert "│ Background units   held fixed " in effect
+    assert "Background units" not in without_background
 
 
 # ---------------------------------------------------------------------------

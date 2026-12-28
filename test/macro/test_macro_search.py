@@ -1672,7 +1672,7 @@ def test_supplied_parent_must_have_intrinsic_children(preset, prune):
     parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
     bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=2)
     options = {"bounds": bounds, "prune": prune, "parallel": False}
-    with config.override(**preset, precision=13):
+    with config.override(**preset):
         pool = intrinsic_units(substrate, history, **options).units
         rejected = is_intrinsic_unit(substrate, child, history, **options)
         verdict = is_intrinsic_unit(substrate, parent, history, **options)
@@ -1705,7 +1705,7 @@ def test_supplied_grandchild_is_checked_using_one_pool(monkeypatch):
         return units(self, within, **kwargs)
 
     monkeypatch.setattr(_Search, "units", counted)
-    with config.override(**presets.iit4_2026, precision=13):
+    with config.override(**presets.iit4_2026):
         verdict = is_intrinsic_unit(substrate, root, history, bounds=bounds)
     assert calls == [(0, 1)]
     for expected in (parent, child):

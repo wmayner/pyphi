@@ -21,7 +21,8 @@ class Theme:
     ----------
     colorscale : str, optional
         Color scale for φ and other values, by its name in Plotly. Matplotlib figures use
-        the colormap of the same name. Default ``"Viridis"``.
+        the colormap of the same name, and raise an error if there is none. Default
+        ``"Viridis"``.
     node_size_range : tuple of float, optional
         Size of the marker of a distinction, cause or effect whose value is 0, and of the
         one with the highest value. Default 10 and 36.

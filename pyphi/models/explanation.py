@@ -245,7 +245,7 @@ class Finding:
 
 
 def binding_direction_finding(
-    cause_phi: Any, effect_phi: Any, *, precision: int | None = None
+    cause_phi: float | None, effect_phi: float | None, *, precision: int | None = None
 ) -> Finding:
     """Return the finding that says which direction has the smaller φ.
 
@@ -254,10 +254,9 @@ def binding_direction_finding(
 
     Parameters
     ----------
-    cause_phi : float
-        φ in the cause direction.
-    effect_phi : float
-        φ in the effect direction.
+    cause_phi, effect_phi : float or None
+        φ in the cause direction and in the effect direction. ``None`` for a
+        direction that was not evaluated because the other one has φ = 0.
     precision : int, optional
         The number of decimal places to compare them to. By default, the
         configured precision.
@@ -268,18 +267,20 @@ def binding_direction_finding(
         Its ``value`` is ``"CAUSE"``, ``"EFFECT"``, or ``"TIED"`` if the two
         are equal.
     """
-    if numerics.eq(float(cause_phi), float(effect_phi), precision=precision):
-        value, tone = "TIED", None
-    elif float(cause_phi) < float(effect_phi):
-        value, tone = "CAUSE", "cause"
+    if cause_phi is None:
+        value = "EFFECT"
+    elif effect_phi is None:
+        value = "CAUSE"
+    elif numerics.eq(float(cause_phi), float(effect_phi), precision=precision):
+        value = "TIED"
     else:
-        value, tone = "EFFECT", "effect"
+        value = "CAUSE" if float(cause_phi) < float(effect_phi) else "EFFECT"
     return Finding(
         kind="binding_direction",
         label="Binding direction",
         value=value,
         detail=(("φ_cause", cause_phi), ("φ_effect", effect_phi)),
-        tone=tone,
+        tone=None if value == "TIED" else value.lower(),
     )
 
 

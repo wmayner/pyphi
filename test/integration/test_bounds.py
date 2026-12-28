@@ -1547,7 +1547,7 @@ class TestSystemEffectPerturbationUpperBound:
 
     def test_certifies_exact_zero_across_permutations_and_breaks_on_1ulp(self):
         tpm = self._three_unit_exact_zero_tpm()
-        with config.override(**presets.iit4_2023, precision=13, parallel=False):
+        with config.override(**presets.iit4_2023, parallel=False):
             for perm in itertools.permutations(range(3)):
                 row_map = [
                     sum(((idx >> k) & 1) << old_u for k, old_u in enumerate(perm))
@@ -1585,7 +1585,6 @@ class TestSystemEffectPerturbationUpperBound:
         rng = np.random.default_rng(20261218)
         with config.override(
             **preset,
-            precision=13,
             parallel=False,
             system_partition_include_total=include_total,
             single_micro_units_with_selfloops_have_phi=True,

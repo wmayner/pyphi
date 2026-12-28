@@ -48,7 +48,7 @@ def json_value(value: Any) -> Any:
     Infinities and NaN become text, and so do integers from 10¹⁵ on, such as
     ``"~1.07e+301"``. An object that has a card is described in one line. Another
     dataclass becomes an object with its fields, and a table one with its ``columns`` and
-    ``data``.
+    ``data``. A column of a table becomes a list.
     """
     plain: Any
     if value is None or isinstance(value, (bool, str)):
@@ -78,8 +78,10 @@ def json_value(value: Any) -> Any:
         plain = {
             field.name: json_value(getattr(value, field.name)) for field in fields(value)
         }
-    elif hasattr(value, "to_dict"):
+    elif hasattr(value, "columns"):
         plain = json_value(value.to_dict(orient="split", index=False))
+    elif hasattr(value, "tolist"):
+        plain = json_value(value.tolist())
     else:
         plain = str(value)
     return plain

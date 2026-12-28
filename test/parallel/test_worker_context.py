@@ -70,7 +70,7 @@ def _outer(backend):
 def test_worker_configuration_prevents_nested_dispatch(backend):
     formalism = "IIT_4_0_2023"
     with config.override(
-        **presets.by_name[formalism],
+        presets.by_name[formalism],
         precision=8,
         parallel=True,
         parallel_workers=2,

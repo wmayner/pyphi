@@ -80,8 +80,34 @@ def test_a_structure_without_distinctions_gives_an_empty_figure(view):
     fig = plot_ces(NullCauseEffectStructure(), view=view)
     assert not fig.data
     assert fig.layout.title.text == "0 distinctions"
-    (text,) = fig.layout.annotations
-    assert text.text == "No mechanism has an irreducible cause and effect"
+    assert len(fig.layout.annotations) == 1
+
+
+@pytest.mark.parametrize(
+    ("preset", "reason"),
+    [
+        (pyphi.iit3, "No mechanism has an irreducible cause and effect"),
+        (
+            pyphi.iit4_2026,
+            "No mechanism has an irreducible cause and effect that are congruent with "
+            "those of the system",
+        ),
+    ],
+)
+def test_an_empty_figure_says_what_the_mechanisms_lack(preset, reason):
+    with pyphi.config.override(**preset, progress_bars=False):
+        if preset is pyphi.iit3:
+            system = pyphi.System(pyphi.Substrate(np.full((4, 2), 0.5)), (0, 0))
+            assert not system.all_distinctions()
+        else:
+            # Both mechanisms are irreducible, but not congruent with the system.
+            tpm = [[0.9, 0.1], [0.5, 0.5], [0.5, 0.5], [0.1, 0.9]]
+            system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
+            assert len(system.all_distinctions()) == 2
+        ces = system.ces()
+    assert not ces.distinctions
+    (text,) = plot_ces(ces).layout.annotations
+    assert text.text == reason
 
 
 @pytest.mark.parametrize(

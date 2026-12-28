@@ -20,6 +20,14 @@ OTHER = ["/moved/python", "-m", "pyphi.mcp"]
 USER_AGENTS = "# Mine\n\nBuild with make.\n"
 
 
+#: How ``claude mcp get`` names the scopes. If several have the server, it shows the first.
+SCOPES = {
+    "local": "Local config (private to you in this project)",
+    "project": "Project config (shared via .mcp.json)",
+    "user": "User config (available in all your projects)",
+}
+
+
 class Clients:
     """The commands ``claude mcp`` and ``codex mcp``, with their servers in memory."""
 
@@ -33,15 +41,27 @@ class Clients:
             _, scope, *rest = rest
         assert rest.pop(0) == "pyphi"
         if action == "get":
-            for (owner, where), server in self.servers.items():
-                if owner == program:
-                    return f"pyphi:\n  Scope: {where}\n  Command: {' '.join(server)}\n\n"
+            if (
+                server := self.servers.get(("codex", None))
+                if program == "codex"
+                else None
+            ):
+                return (
+                    "pyphi\n  enabled: true\n  transport: stdio\n"
+                    f"  command: {server[0]}\n  args: {' '.join(server[1:])}\n  cwd: -\n"
+                )
+            for where, description in SCOPES.items():
+                if server := self.servers.get((program, where)):
+                    return (
+                        f"pyphi:\n  Scope: {description}\n  Type: stdio\n"
+                        f"  Command: {server[0]}\n  Args: {' '.join(server[1:])}\n"
+                    )
             raise RuntimeError("there is none")
         if action == "remove":
             if self.servers.pop((program, scope), None) is None:
                 raise RuntimeError(f"there is none in {scope} scope")
         elif (program, scope) in self.servers:
-            raise RuntimeError("it already exists")
+            raise RuntimeError(f"MCP server pyphi already exists in {scope} config")
         else:
             assert action == "add"
             assert rest.pop(0) == "--"
@@ -128,7 +148,7 @@ class TestRegistrationByCommand:
     ):
         clients.servers[program, scope] = OTHER
         out = pyphi_mcp("install", "--client", client, status=1)
-        assert " ".join(OTHER) in out
+        assert f"ommand: {OTHER[0]}\n" in out
         assert "--force" in out
         assert clients.servers == {(program, scope): OTHER}
         pyphi_mcp("install", "--client", client, "--force")
@@ -160,12 +180,42 @@ def test_claude_code_registers_in_the_given_scope(pyphi_mcp, clients):
         assert clients.servers == {}
 
 
+@pytest.mark.parametrize("scope", ["project", "user"])
+def test_a_server_is_added_in_another_scope_if_it_is_asked_for(
+    pyphi_mcp, clients, scope
+):
+    pyphi_mcp("install")
+    out = pyphi_mcp("install", "--scope", scope)
+    assert out.startswith("registered the server with Claude Code\n")
+    assert clients.servers == {("claude", "local"): SERVER, ("claude", scope): SERVER}
+    # Claude Code says that this scope has a server, but shows only the local one.
+    out = pyphi_mcp("install", "--scope", scope, status=1)
+    assert f"already exists in {scope} config" in out
+    assert "--force" in out
+    pyphi_mcp("install", "--scope", scope, "--force")
+    assert clients.servers == {("claude", "local"): SERVER, ("claude", scope): SERVER}
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+@pytest.mark.parametrize(
+    "server", [[f"{sys.executable}2", *SERVER[1:]], [*SERVER[:-1], "pyphi.mcp.old"]]
+)
+def test_a_command_that_contains_the_new_one_is_a_different_server(
+    pyphi_mcp, clients, client, server
+):
+    scope = "local" if client == "claude" else None
+    clients.servers[client, scope] = server
+    name = {"claude": "claude-code", "codex": "codex"}[client]
+    assert "--force" in pyphi_mcp("install", "--client", name, status=1)
+    assert clients.servers == {(client, scope): server}
+
+
 def test_a_server_in_another_scope_is_found(pyphi_mcp, clients):
     clients.servers["claude", "project"] = SERVER
     assert "already has this server" in pyphi_mcp("install")
     out = pyphi_mcp("uninstall", status=1)
     assert "there is none in local scope" in out
-    assert "Scope: project" in out
+    assert "Scope: Project config" in out
     clients.servers["claude", "project"] = OTHER
     pyphi_mcp("install", "--force")
     assert clients.servers == {

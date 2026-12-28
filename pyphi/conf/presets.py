@@ -10,19 +10,19 @@ They are also available as ``pyphi.iit3`` and so on::
     with pyphi.config.override(**pyphi.iit3):
         analysis = pyphi.analyze(substrate, state)
 
-A preset sets every option of ``pyphi.config.formalism`` except
-``relation_computation``, which does not affect results. :data:`iit3` also sets
-``precision``. ``print(pyphi.iit3["iit"])`` shows the values.
+A preset sets every option that affects results: those of
+``pyphi.config.formalism``, except ``relation_computation``, and ``precision``.
+``print(pyphi.iit3["iit"])`` shows the values.
 
 A preset cannot be changed. To compute with one option of a version changed,
 write the option after the preset::
 
     pyphi.config.override(**pyphi.iit4_2023, shortcircuit_sia=False)
 
-An option that the preset already has as a key of its own is replaced in a
-copy::
+``precision`` is a key of the preset itself. To replace it, leave out the
+asterisks::
 
-    pyphi.config.override(**{**pyphi.iit3, "precision": 8})
+    pyphi.config.override(pyphi.iit3, precision=8)
 """
 
 from __future__ import annotations
@@ -157,6 +157,7 @@ iit4_2023: Mapping[str, Any] = _ReadOnlyMapping(
             ),
         ),
         "actual_causation": ActualCausationConfig(),
+        "precision": 13,
     }
 )
 """The settings of IIT 4.0 (Albantakis et al. 2023).
@@ -184,6 +185,7 @@ iit4_2026: Mapping[str, Any] = _ReadOnlyMapping(
             ),
         ),
         "actual_causation": ActualCausationConfig(),
+        "precision": 13,
     }
 )
 """The settings of IIT 4.0 with the intrinsic-information requirement.

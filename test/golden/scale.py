@@ -90,16 +90,14 @@ def scale_case(name):
             return System(substrate, state).sia()
     elif name == "composition":
         # Time resolution of 3,234,816 distinct combinations in isolation.
-        with config.override(
-            **presets.iit4_2026, parallel=False, progress_bars=False, precision=13
-        ):
+        with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
             system = System(majority_ring_substrate(5, beta=0.3), (0,) * 5)
             specified = system.sia().system_state
             raw = system.all_distinctions()
 
         def compute():
             with config.override(
-                **presets.iit4_2026, parallel=False, progress_bars=False, precision=13
+                **presets.iit4_2026, parallel=False, progress_bars=False
             ):
                 resolved = raw.resolve_congruence(specified)
                 return resolved, AnalyticalRelations(resolved).sum_phi()

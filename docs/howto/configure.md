@@ -112,16 +112,18 @@ for name, value in pyphi.iit4_2023.items():
     setattr(pyphi.config, name, value)
 ```
 
-`pyphi.iit3` also sets `precision` to 6. The other two leave it as it is.
-
 ### Change one setting of a version
 
-Write your change after the preset. A preset replaces what comes before it:
+A preset has every setting that affects results, and replaces what comes before it. So write your
+change after it:
 
 ```{code-cell} python
 with pyphi.config.override(**pyphi.iit4_2023, mip_tie_resolution="PHI"):
     changed = pyphi.analyze(substrate, state)
 ```
+
+The presets also set `precision`: to 6 for IIT 3.0, and to 13 for the others. To change that, leave
+out the asterisks: `pyphi.config.override(pyphi.iit3, precision=8)`.
 
 The `formalism` argument also applies the complete preset, so it would undo the change. The
 result is no longer the version that was published. If you report it, say what you changed.

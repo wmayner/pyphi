@@ -4,6 +4,7 @@ import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import binding_direction_finding
 from test.conftest import IIT_4_CONFIG
@@ -102,7 +103,6 @@ def test_iit3_null_sia_carries_reason(s_empty):
 def test_ac_null_sia_carries_reason():
     from pyphi import actual
     from pyphi import examples
-    from pyphi.direction import Direction
 
     substrate = examples.actual_causation_substrate()
     # Over the OR-AND substrate this transition has an empty unpartitioned
@@ -199,7 +199,6 @@ def test_mechanism_explain(s):
 def test_ac_explain():
     from pyphi import actual
     from pyphi import examples
-    from pyphi.direction import Direction
 
     # A null AC SIA explains its short-circuit reason.
     substrate = examples.actual_causation_substrate()
@@ -225,7 +224,6 @@ def test_explain_is_total(s):
     from pyphi import actual
     from pyphi import examples
     from pyphi.conf import presets
-    from pyphi.direction import Direction
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.formalism import iit3
     from pyphi.models.explanation import Explanation
@@ -271,6 +269,35 @@ class TestBindingDirectionTies:
         finding = binding_direction_finding(0.3, 0.2)
         assert finding.value == "EFFECT"
 
+    def test_a_direction_that_was_not_evaluated_does_not_bind(self):
+        assert binding_direction_finding(None, 0.0).value == "EFFECT"
+        assert binding_direction_finding(0.0, None).value == "CAUSE"
+
+
+@pytest.mark.parametrize(
+    ("mechanism", "binding"),
+    [
+        ((1,), "EFFECT"),
+        ((2,), "CAUSE"),
+        # The effect is reducible, so the cause was not evaluated.
+        ((0,), "EFFECT"),
+        # The cause is reducible, so the effect was not evaluated.
+        ((0, 1), "CAUSE"),
+    ],
+)
+def test_a_distinction_is_explained_by_the_direction_with_the_smaller_phi(
+    mechanism, binding
+):
+    system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+    distinction = system.distinction(mechanism)
+    with pyphi.config.override(shortcircuit_distinctions=False):
+        both = system.distinction(mechanism)
+    assert (both.cause.phi < both.effect.phi) == (binding == "CAUSE")
+
+    direction, *others = distinction.explain().findings
+    assert direction.value == binding
+    assert others == list(distinction[Direction[binding]].explain().findings)
+
 
 class TestRequirementBindingFinding:
     """Under IIT 4.0 (2026), φₛ = min{φ_c, φ_e, ii(s)}; when ii(s) is the
@@ -297,7 +324,6 @@ class TestRequirementBindingFinding:
 
     def test_fires_when_ii_is_the_minimum_under_2026(self):
         from pyphi import numerics
-        from pyphi.direction import Direction
 
         sia = self._sia("IIT_4_0_2026")
         assert numerics.eq(float(sia.phi), sia.intrinsic_information)

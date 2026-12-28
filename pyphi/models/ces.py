@@ -34,6 +34,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import system_phi_label
+from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
@@ -446,11 +447,12 @@ class CauseEffectStructure(
             Row("Σφ_d", sum_phi_d),
         ]
         # IIT 3.0 defines no relations, so its card has no relation rows.
-        num_r = None
         if not isinstance(self.relations, NullRelations):
-            num_r = self.relations.num_relations()
             sum_phi_r = self.relations.sum_phi()
-            summary_rows += [Row("Relations", num_r), Row("Σφ_r", sum_phi_r)]
+            summary_rows += [
+                Row("Relations", format_count(self.relations.num_relations())),
+                Row("Σφ_r", sum_phi_r),
+            ]
             if phi_label != "Φ":
                 # Under IIT 4.0, Φ is the structure integrated information —
                 # the sum of the two rows above it — and is distinct from φₛ.
@@ -1061,7 +1063,6 @@ class PhiFold(StructureView):
         cls = type(self).__name__
         num_d = len(self.distinctions)
         sum_phi_d = self.sum_phi_distinctions
-        num_r = self.relations.num_relations()
         sum_phi_r_contrib = self.sum_phi_relations_contribution
         big_phi_contrib = self.big_phi_contribution
         sia_phi = getattr(self.sia, "phi", None)
@@ -1070,7 +1071,7 @@ class PhiFold(StructureView):
             Row(system_phi_label(self.config, self.sia), phi_for_display(sia_phi)),
             Row("Seed distinctions", num_d),
             Row("Σφ_d", sum_phi_d),
-            Row("Incident relations", num_r),
+            Row("Incident relations", format_count(self.relations.num_relations())),
             Row("Σφ_r (apportioned)", sum_phi_r_contrib),
             Row("Φ_d (contribution)", big_phi_contrib),
         ]
