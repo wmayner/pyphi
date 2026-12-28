@@ -382,7 +382,7 @@ def _state_reserve(
             config.formalism.iit.specification_measure
         ),
     )
-    if config.formalism.iit.shortcircuit_sia and _has_no_cause_or_effect(spec):
+    if _has_no_cause_or_effect(spec):
         return _StateReserve()
     pairs = len(_spec_candidates(spec.cause)) * len(_spec_candidates(spec.effect))
     if pairs <= 1 or reuse:

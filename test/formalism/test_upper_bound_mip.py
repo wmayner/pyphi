@@ -910,6 +910,22 @@ def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
     assert pyphi.load(path) == sia70
 
 
+def test_large_noisy_system_with_a_very_small_phi():
+    """Intrinsic information of 2e-15 is a cause and an effect, and φₛ is positive."""
+    n, p = 60, 0.55
+    copy = np.array([[p, 1 - p], [1 - p, p]])
+    ring = pyphi.Substrate.from_factors(
+        [copy] * n, parents=[((i - 1) % n,) for i in range(n)]
+    )
+    with config.override(
+        **presets.iit4_2023, mip_search="UPPER_BOUND", progress_bars=False
+    ):
+        sia = pyphi.System(ring, (0,) * n).sia()
+    assert not sia.reasons
+    of_one_connection = p**n * math.log2(p / 0.5)
+    assert float(sia.phi) >= of_one_connection * (1 - 1e-9)
+
+
 def test_compact_factor_tables_respect_sparse_cm():
     """Compact-factor fast path drops non-``cm`` parent axes identically to Node."""
     from pyphi.formalism.iit4 import _kernels

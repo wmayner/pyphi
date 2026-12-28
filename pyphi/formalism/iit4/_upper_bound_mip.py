@@ -61,7 +61,6 @@ from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
-from pyphi.models import NullResultReason
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models import StateSpecification
 from pyphi.models import SystemStateSpecification
@@ -1722,6 +1721,7 @@ def factored_sia(
         options are not supported.
     """
     from . import NullSystemIrreducibilityAnalysis
+    from . import _has_no_cause_or_effect  # pyright: ignore[reportPrivateUsage]
 
     if not factored_sia_applicable(
         system,
@@ -1759,26 +1759,16 @@ def factored_sia(
         effect=specs.get(Direction.EFFECT),
     )
 
-    if config.formalism.iit.shortcircuit_sia:
-        reasons: list[NullResultReason] = []
-        if Direction.CAUSE in specs and not numerics.is_positive(
-            specs[Direction.CAUSE].intrinsic_specification
-        ):
-            reasons.append(NullResultReason.NO_CAUSE)
-        if Direction.EFFECT in specs and not numerics.is_positive(
-            specs[Direction.EFFECT].intrinsic_specification
-        ):
-            reasons.append(NullResultReason.NO_EFFECT)
-        if reasons:
-            null_sia = NullSystemIrreducibilityAnalysis(
-                system_state=system_state,
-                current_state=system.proper_state,
-                unit_indices=units,
-                unit_labels=unit_labels,
-                reasons=reasons,
-                specified_state_certified=all_certified,
-            )
-            return null_sia
+    reasons = _has_no_cause_or_effect(system_state)
+    if reasons:
+        return NullSystemIrreducibilityAnalysis(
+            system_state=system_state,
+            current_state=system.proper_state,
+            unit_indices=units,
+            unit_labels=unit_labels,
+            reasons=reasons,
+            specified_state_certified=all_certified,
+        )
 
     specified_states = {d: tuple(specs[d].state) for d in directions}
     ev = _SparseSystemEvaluator(

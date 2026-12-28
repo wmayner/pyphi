@@ -117,6 +117,20 @@ NETWORKS = {
         ),
         (0, 0),
     ),
+    # Every state leads to this one with probability 1/8. So the system has no cause, and φₛ is
+    # 0, although every partition changes the probability of one of the tied causes.
+    "no cause": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("1/2", "1/4"),
+                (1, 0): ("1", "1/8"),
+                (0, 1): ("1/4", "1/2"),
+                (1, 1): ("1/2", "1/4"),
+            }[u][i],
+        ),
+        (1, 1),
+    ),
     # Here the limit would lead to another partition if it were applied to each of them.
     "limit and partition": (
         network(
@@ -374,9 +388,12 @@ def severed(partition, direction):
 
 @VERSIONS
 @EACH_NETWORK
-def test_systems(name, version):
+@pytest.mark.parametrize("stop", [True, False])
+def test_systems(name, version, stop):
+    """The result is the same whether or not the search stops at the first φ of 0."""
     for system, expected in systems(name, version):
-        compare_system(system.sia(), expected, version)
+        with pyphi.config.override(shortcircuit_sia=stop):
+            compare_system(system.sia(), expected, version)
 
 
 @VERSIONS
@@ -504,7 +521,7 @@ def test_complexes(name, version):
 def test_more_networks(name):
     test_mechanisms(name)
     for version in PRESETS:
-        test_systems(name, version)
+        test_systems(name, version, stop=False)
         test_structures(name, version)
         test_complexes(name, version)
 
