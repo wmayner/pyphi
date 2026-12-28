@@ -25,8 +25,6 @@ def campaign_dir(tmp_path):
 def test_run_task_writes_output(campaign_dir):
     rc = run_task(
         campaign_dir / "tasks" / "task-0000.json.gz",
-        substrates_dir=campaign_dir / "substrates",
-        outputs_dir=campaign_dir / "outputs",
     )
     assert rc == 0
     out = load_output(campaign_dir, 0)
@@ -37,25 +35,19 @@ def test_run_task_writes_output(campaign_dir):
     assert any(e.status == "ok" for e in out.entries)
 
 
-def test_runner_cli_via_subprocess(campaign_dir):
+def test_the_command_uses_the_folder_of_the_task(campaign_dir, tmp_path):
+    task = campaign_dir / "tasks" / "task-0001.json.gz"
+    (elsewhere := tmp_path / "elsewhere").mkdir()
     proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pyphi.campaign",
-            "run",
-            str(campaign_dir / "tasks" / "task-0001.json.gz"),
-            "--substrates",
-            str(campaign_dir / "substrates"),
-            "--outputs",
-            str(campaign_dir / "outputs"),
-        ],
+        [sys.executable, "-m", "pyphi.campaign", "run", str(task)],
+        cwd=elsewhere,
         capture_output=True,
         text=True,
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
     assert load_output(campaign_dir, 1).task_id == 1
+    assert not list(elsewhere.iterdir())
 
 
 def _exploding(system):
@@ -73,8 +65,6 @@ def test_error_cell_recorded_and_exit_nonzero(tmp_path):
     ).write(directory)
     rc = run_task(
         directory / "tasks" / "task-0000.json.gz",
-        substrates_dir=directory / "substrates",
-        outputs_dir=directory / "outputs",
     )
     assert rc == 1
     out = load_output(directory, 0)
@@ -105,7 +95,6 @@ def test_processes_divide_the_items_of_a_task(tmp_path, monkeypatch, workers):
     camp = Campaign.map(runs_in_a_worker, [1, -1, 1], jobs=1).write(tmp_path / "camp")
     run_task(
         camp.directory / "tasks" / "task-0000.json.gz",
-        outputs_dir=camp.directory / "outputs",
         workers=workers,
     )
     first, second, third = load_output(camp.directory, 0).entries

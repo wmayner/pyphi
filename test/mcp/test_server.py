@@ -600,8 +600,6 @@ class TestCampaignTools:
             assert (
                 run_task(
                     task_file,
-                    substrates_dir=directory / "substrates",
-                    outputs_dir=directory / "outputs",
                 )
                 == 0
             )
@@ -637,8 +635,6 @@ class TestCESCampaignTools:
             assert (
                 run_task(
                     task_file,
-                    substrates_dir=directory / "substrates",
-                    outputs_dir=directory / "outputs",
                 )
                 == 0
             )

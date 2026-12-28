@@ -18,8 +18,7 @@ STATE = (1, 0, 0)
 
 
 def _run(directory, task_id):
-    path = directory / "tasks" / f"task-{task_id:04d}.json.gz"
-    return run_task(path, directory / "substrates", directory / "outputs")
+    return run_task(directory / "tasks" / f"task-{task_id:04d}.json.gz")
 
 
 def _sweep(directory, states=(STATE,)):

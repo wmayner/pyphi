@@ -36,13 +36,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="execute one serialized campaign task file")
     p_run.add_argument("task_file", help="path to task-XXXX.json.gz")
-    p_run.add_argument("--substrates", default="substrates", help="substrates directory")
-    p_run.add_argument(
-        "--outputs", default=".", help="directory where task output is written"
-    )
-    p_run.add_argument(
-        "--shared", default=None, help="optional path to shared.msgpack.gz"
-    )
+    for option, meaning in (
+        ("--substrates", "directory with the substrates"),
+        ("--outputs", "directory to write the output to"),
+        ("--shared", "file with the shared arguments of a map"),
+    ):
+        p_run.add_argument(option, help=f"{meaning} (default: in the task's campaign)")
     p_run.add_argument(
         "--workers",
         type=int,

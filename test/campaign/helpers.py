@@ -39,8 +39,6 @@ def _run_all(directory, workers=1):
     for task_file in tasks:
         rc = run_task(
             task_file,
-            substrates_dir=directory / "substrates",
-            outputs_dir=directory / "outputs",
             workers=workers,
         )
         assert rc == 0, task_file

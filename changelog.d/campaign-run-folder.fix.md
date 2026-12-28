@@ -1,0 +1,1 @@
+`pyphi-campaign run my-campaign/tasks/task-0000.json.gz` now works from any folder. It used to look for the substrates in the current folder, so the task failed without a message, and it wrote the output there, where `status()` does not see it.

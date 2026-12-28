@@ -49,7 +49,7 @@ def _render_run_task_sh(*, has_code_dir: bool, python_executable: str) -> str:
     lines.extend(
         [
             f'"{python_executable}" -m pyphi.campaign run "tasks/task-$1.json.gz" '
-            "--substrates substrates --outputs outputs || failed=$?",
+            "|| failed=$?",
             'mv outputs/task-"$1".*.json.gz "task-$1.json.gz"',
             'exit "${failed:-0}"',
         ]

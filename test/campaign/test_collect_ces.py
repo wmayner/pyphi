@@ -151,8 +151,6 @@ def test_partial_collect_before_the_sia_finishes(tmp_path, formalism):
         if row["task_id"] not in sia_tasks:
             run_task(
                 directory / "tasks" / f"task-{row['task_id']:04d}.json.gz",
-                substrates_dir=directory / "substrates",
-                outputs_dir=directory / "outputs",
             )
     with pytest.warns(PyPhiWarning, match="incomplete"):
         table = Campaign.open(directory).collect(partial=True).df

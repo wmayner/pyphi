@@ -286,8 +286,8 @@ def execute_task_in_memory(
 
 def run_task(
     task_path: Any,
-    substrates_dir: Any = "substrates",
-    outputs_dir: Any = ".",
+    substrates_dir: Any | None = None,
+    outputs_dir: Any | None = None,
     *,
     shared_path: Any | None = None,
     workers: int = 1,
@@ -299,11 +299,13 @@ def run_task(
     Parameters
     ----------
     task_path : str or os.PathLike
-        The task file, from the ``tasks`` directory of a campaign.
+        The task file, in the ``tasks`` directory of a campaign.
     substrates_dir : str or os.PathLike, optional
-        The directory with the campaign's substrates.
+        The directory with the substrates. By default, ``substrates`` in the
+        campaign directory.
     outputs_dir : str or os.PathLike, optional
-        The directory to write the output to. Every run writes a new file, named
+        The directory to write the output to. By default, ``outputs`` in the
+        campaign directory. Every run writes a new file, named
         ``task-<number>.<random characters>.json.gz``.
     shared_path : str or os.PathLike, optional
         For a map, the file with the keyword arguments that every call shares.
@@ -319,12 +321,13 @@ def run_task(
     """
     task_path = Path(task_path)
     directory = task_path.parent.parent
+    outputs_dir = Path(outputs_dir or directory / "outputs")
     try:
         if staged := os.environ.get("PYPHI_STAGED_INPUTS"):
             verify_staged_inputs(directory, staged)
         task, inputs, digest = load_task(
             task_path,
-            Path(substrates_dir),
+            Path(substrates_dir or directory / "substrates"),
             Path(shared_path or directory / SHARED_FILENAME),
         )
     except Exception:
@@ -334,4 +337,4 @@ def run_task(
         write_output(error, outputs_dir)
         return 1
     output = execute_task_in_memory(task, inputs, digest, workers=workers)
-    return 0 if checkpoint_output(output, Path(outputs_dir)) else 1
+    return 0 if checkpoint_output(output, outputs_dir) else 1

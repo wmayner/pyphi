@@ -245,8 +245,6 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
     (camp.directory / "substrates" / "substrate-0.msgpack.gz").unlink()
     rc = run_task(
         camp.directory / "tasks" / "task-0000.json.gz",
-        substrates_dir=camp.directory / "substrates",
-        outputs_dir=camp.directory / "outputs",
     )
     assert rc == 1
     # status() and sync() must NOT crash; they must classify task 0 as failed.

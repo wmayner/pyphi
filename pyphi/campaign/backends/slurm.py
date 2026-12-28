@@ -200,8 +200,7 @@ class SlurmBackend:
             "TASK=${TASKS[SLURM_ARRAY_TASK_ID + ${1:-0}]}",
             *(f"export {k}={v}" for k, v in environment.items()),
             f'exec {prefix}"{self.python_executable}" -m pyphi.campaign run '
-            '"tasks/task-$TASK.json.gz" --substrates substrates --outputs outputs'
-            f" --workers {self.cpus_per_task}",
+            f'"tasks/task-$TASK.json.gz" --workers {self.cpus_per_task}',
         ]
         script_path = directory / "pyphi.sbatch"
         atomic_write_text(script_path, "\n".join(lines) + "\n")

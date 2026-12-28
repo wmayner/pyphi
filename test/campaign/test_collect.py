@@ -21,17 +21,7 @@ AXES = {
 def _run_all_tasks(directory, check=True):
     for task_file in sorted((directory / "tasks").glob("task-*.json.gz")):
         proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pyphi.campaign",
-                "run",
-                str(task_file),
-                "--substrates",
-                str(directory / "substrates"),
-                "--outputs",
-                str(directory / "outputs"),
-            ],
+            [sys.executable, "-m", "pyphi.campaign", "run", str(task_file)],
             capture_output=True,
             text=True,
             check=False,
