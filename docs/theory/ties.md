@@ -231,7 +231,8 @@ relations between them, can differ.
 
 Computed numbers have rounding errors. PyPhi therefore treats two values as equal if they
 agree to `config.numerics.precision` decimal places, 13 by default. This holds for states,
-purviews, $\Phi$ and overlapping systems. There are two exceptions:
+purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit that is in a
+{ref}`very improbable state <extreme-probabilities>`. There are two exceptions:
 
 - **Zero never ties with a positive value,** however small, because this is the boundary
   between reducible and irreducible.

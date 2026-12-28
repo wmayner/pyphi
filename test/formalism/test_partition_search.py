@@ -34,7 +34,7 @@ from pyphi.formalism.iit3 import _absolute_phi
 from test.conftest import IIT_4_CONFIG
 from test.hypothesis_utils import example_budget
 
-IIT_4_TIES = partial(ties, selectivity=1.0)
+IIT_4_TIES = partial(ties, error=5e-16)
 
 
 @dataclass(frozen=True)
@@ -252,7 +252,7 @@ def test_which_values_tie_depends_on_the_version_of_iit():
         of_pair = partial(mechanism_criterion, system, (0,), (0, 1))
         for difference, iit4, iit3 in [(5e-16, 2, 2), (1e-13, 1, 2), (1e-5, 1, 1)]:
             analyses = [_Analysis(0.15), _Analysis(0.15 + difference)]
-            assert len(Evaluated(analyses, of_pair(selectivity=0.5)).ties) == iit4
+            assert len(Evaluated(analyses, of_pair(error=5e-16)).ties) == iit4
             assert len(Evaluated(analyses, of_pair()).ties) == iit3
 
 

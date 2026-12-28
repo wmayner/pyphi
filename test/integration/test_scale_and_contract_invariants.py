@@ -411,7 +411,7 @@ def _check_bound_ordering(sub, state, preset):
             and exact.sia.partition_score is not None
         ):
             least = exact.sia.partition_score
-            assert ub.partition_score >= least - tie_width(least, 1.0)
+            assert ub.partition_score >= least - tie_width(least, 5e-16)
 
         # (b) Analytical and measured upper bounds satisfy exact <= bound with 0 slack.
         n = sub.size

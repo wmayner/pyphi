@@ -180,6 +180,15 @@ NETWORKS = {
     # and here they tie in Φ too, so neither is a complex.
     "OR of the others": (gates(3, lambda u: [sum(u) > x for x in u]), (1, 0, 0)),
     "ring of 2 and 3 states": (copy_with_errors([2, 3]), (1, 1)),
+    # Both units are OFF, although P(OFF) is at most 1/500 and 1/250. Each input that is ON
+    # multiplies it by 9/10, so that many partitions tie. PyPhi computes P(OFF) from P(ON),
+    # which leaves it fewer correct digits.
+    "rarely OFF": (
+        network(
+            [2, 2], lambda i, u: 1 - Fraction(i + 1, 500) * Fraction(9, 10) ** sum(u)
+        ),
+        (0, 0),
+    ),
     "deterministic": random_network(3, [2, 2, 2], 1),
     "tenths": random_network(1, [2, 2, 2], 10),
     "2 and 4 states": random_network(5, [2, 4], 16),
@@ -219,6 +228,8 @@ def substrate(tpm, cm=None):
     for u, row in tpm.items():
         for table, p in zip(tables, row, strict=True):
             table[u] = [float(x) for x in p]
+    if set(num_states) == {2}:  # PyPhi gets only the probability that each unit is ON
+        return pyphi.Substrate(np.stack([t[..., 1] for t in tables], axis=-1), cm=cm)
     state_space = tuple(tuple(range(k)) for k in num_states)
     return pyphi.Substrate(marginals=tables, state_space=state_space, cm=cm)
 

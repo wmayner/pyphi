@@ -753,7 +753,7 @@ class _Evaluator:
 
     def tie_width(self, value: float) -> float:
         """Return how much larger a value that ties with this one can be."""
-        return tie_width(value, self.values.selectivity)
+        return tie_width(value, self.values.storage_error)
 
     @property
     def least_row(self) -> NDArray[np.intp]:

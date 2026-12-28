@@ -34,13 +34,19 @@ therefore differ, even in an exact comparison. For this reason, a partition ties
 that has the lowest normalized $\varphi$, $m$, if its own is higher by no more than
 
 $$
-\max\bigl(10^{-14}\,|m|,\; \min(5 \times 10^{-16}\,p,\; 10^{-6}\,|m|)\bigr),
+\max\bigl(10^{-14}\,|m|,\; \min(5 \times 10^{-16}\,p/q,\; 10^{-6}\,|m|)\bigr).
 $$
 
-where $p$ is the probability of the specified state, which multiplies the logarithm in the
-{doc}`definition <system-integration>` of $\varphi$. Zero ties only with zero, and a negative
-value only with a negative one. This rule is for the partitions of IIT 4.0. All other values
-are compared to `config.numerics.precision` decimal places ({doc}`ties`).
+Here, $p$ is the probability of the specified state, which multiplies the logarithm in the
+{doc}`definition <system-integration>` of $\varphi$, and $q$ is the smallest probability of a
+unit's state that can occur in the logarithm. For a system, the larger $p/q$ of its cause and
+its effect counts. The error is large relative to a small $q$ if a unit is OFF although it is
+nearly always ON, because $q$ is then calculated as 1 − P(ON) and has the error of P(ON), about
+$10^{-16}$.
+
+Zero ties only with zero, and a negative value only with a negative one. This rule is for the
+partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
+places ({doc}`ties`).
 
 In this example, two units copy each other's state with 30% noise. Cutting one of the two
 connections has the same normalized $\varphi$ as cutting both, but the computer stores 0.3 and

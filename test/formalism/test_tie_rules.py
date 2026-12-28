@@ -90,7 +90,7 @@ class _Analysis:
 
 def _chosen(candidates, rules):
     """The partition that the rules of IIT 4.0 choose, in every order of the partitions."""
-    criterion = Criterion(rules, partial(ties, selectivity=1.0))
+    criterion = Criterion(rules, partial(ties, error=5e-16))
     chosen = {
         Evaluated(order, criterion).ties for order in itertools.permutations(candidates)
     }

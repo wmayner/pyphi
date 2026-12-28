@@ -2173,14 +2173,14 @@ def _find_mip(
             keep = partial(_disconnects, system)
     if total is not None:
         _work.charge("system partitions", total)
-    selectivity = None
+    error = None
     if _tables.compares_by_gid(system_measure):
-        selectivity = max(_system_mip.selectivities(system, states).values())
+        error = _system_mip.storage_error(system, states)
     evaluated = search_partitions(
         "system",
         evaluate,
         partitions,
-        criterion=system_criterion(system, states, selectivity),
+        criterion=system_criterion(system, states, error),
         keep=keep,
         total=total,
         shortcircuit_func=(

@@ -152,7 +152,7 @@ def _assert_agrees(
         return
     # Negative values count as zero when the next one is chosen.
     minimum = max(least, 0.0)
-    above = (values > minimum) & ~ties(values, minimum, phi.selectivity)
+    above = (values > minimum) & ~ties(values, minimum, phi.storage_error)
     tied = set(map(tuple, expected[~above].tolist()))
     if largest and not complete:
         # Several that tie, and all of them over which φ is the largest.
@@ -279,8 +279,8 @@ def test_complete_cut_can_tie_with_others_above_the_minimum(difference):
     # Normalized φ is 1 over every partition except those with a changed entry.
     cells = np.repeat(weight[None], n, axis=0)
     cells[[2, 3], 0b01111] -= difference
-    cells[[0, 1], 0b01111] += 10
-    cells[4, [0b11011, 0b10111]] += 10
+    cells[[0, 1], 0b01111] += 3
+    cells[4, [0b11011, 0b10111]] += 3
     partitions, expected = search.SystemPartitions(n), _system_rows(n, False)
     phi = PartitionPhi([_terms(2.0**-cells)], weight)
     values = phi.phi(expected) / phi.maximum(expected)
@@ -321,7 +321,7 @@ def test_largest_of_too_many_ties(case):
             phi = table[np.arange(len(table)), expected].sum(axis=1)
             values = np.minimum(values, phi / size)
         phi = PartitionPhi(directions, weight)
-        tied = ties(values, values.min(), phi.selectivity)
+        tied = ties(values, values.min(), phi.storage_error)
         if tied.sum() > 1:
             # There may be as many as have the same φ.
             limit = np.unique(size[tied], return_counts=True)[1].max()

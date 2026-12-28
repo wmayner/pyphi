@@ -334,13 +334,15 @@ def minimum_partition(
         If the search finds that φ doesn't exceed a positive ``phi_cutoff``.
     """
     pair = Pair(system, direction, mechanism, purview, state)
-    criterion = mechanism_criterion(system, mechanism, purview, state, selectivity)
     sizes = [int(size) for size in system.substrate.factored_tpm.alphabet_sizes]
     sources, targets = direction.order(mechanism, purview)
     sizes = tuple(sizes[unit] for unit in sources)
     values = PartitionPhi(
         [phi_terms(system, direction, mechanism, purview, state, selectivity)],
         severed_weight(sizes),
+    )
+    criterion = mechanism_criterion(
+        system, mechanism, purview, state, values.storage_error
     )
     if _solver(len(mechanism), len(purview), direction) == "tabulated":
         table = joint_partition_table(len(mechanism), len(purview))

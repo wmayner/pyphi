@@ -39,6 +39,7 @@ from pyphi import numerics
 from pyphi import utils
 from pyphi.cache import cache
 from pyphi.direction import Direction
+from pyphi.formalism._ranking import storage_error
 
 UNIT_ROUNDOFF = 2.0**-53
 """Largest relative error of one floating-point operation."""
@@ -133,6 +134,18 @@ class TargetFactors:
             # the least significant bit.
             row[...] = cells.reshape([2 if s in inputs else 1 for s in reversed(given)])
         return table.reshape(len(table), -1)
+
+    def storage_error(self, selectivity: float) -> float:
+        """Return how much storing the probabilities can change normalized φ.
+
+        This doesn't need the whole :meth:`table`, which is large for many sources.
+        """
+        given = dict(self._sources)
+        smallest = min(
+            float(self._tables.subsets(unit, state, given)[0].min())
+            for unit, state in self._targets
+        )
+        return storage_error(selectivity, smallest)
 
     def ratio(self, target: int, kept: int) -> tuple[int, int]:
         """Return the exact ratio of the entries for all sources and for ``kept``.
@@ -240,6 +253,8 @@ class PhiTerms:
     exact_ratio : ExactRatio
         Computes the ratio of the unpartitioned to the partitioned probability of a
         target without rounding.
+    smallest : float, optional
+        The smallest probability of a target's state in the terms.
     """
 
     def __init__(
@@ -248,10 +263,12 @@ class PhiTerms:
         selectivity: float,
         rounding: float,
         exact_ratio: ExactRatio,
+        smallest: float = 1.0,
     ) -> None:
         self.table = table
         self.selectivity = selectivity
         self.rounding = rounding
+        self.storage_error = storage_error(selectivity, smallest)
         self._exact_ratio = exact_ratio
         # Many partitions multiply the same ratios. So each ratio, in lowest terms, gets
         # a number, from one on, and φ is computed once for each product of ratios.
@@ -295,7 +312,8 @@ class PhiTerms:
         n = len(factors)
         ratios = selectivity * n * (2 * n_roundings + 2) / math.log(2)
         sums = (n + 8) * float(np.abs(table).max(axis=1).sum())
-        return cls(table, selectivity, UNIT_ROUNDOFF * (ratios + sums), exact_ratio)
+        rounding = UNIT_ROUNDOFF * (ratios + sums)
+        return cls(table, selectivity, rounding, exact_ratio, float(factors.min()))
 
     @classmethod
     def zero(cls, n_targets: int, n_sets: int) -> PhiTerms:
@@ -416,6 +434,7 @@ class PartitionPhi:
         self.weight = weight
         self.selectivity = max(terms.selectivity for terms in self.directions)
         self.rounding = max(terms.rounding for terms in self.directions)
+        self.storage_error = max(terms.storage_error for terms in self.directions)
 
     def phi(self, rows: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each partition, before negative values are set to zero.

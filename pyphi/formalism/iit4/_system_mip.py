@@ -55,6 +55,7 @@ from ._minimum import PARTITION_RULES
 from ._minimum import MinimumPartition
 from ._minimum import prefers_largest_phi
 from ._phi_terms import PartitionPhi
+from ._phi_terms import TargetFactors
 from ._phi_terms import phi_terms
 from ._phi_terms import severed_weight
 from ._search import SystemPartitions
@@ -228,6 +229,20 @@ def selectivities(
     }
 
 
+def storage_error(system: Any, states: Mapping[Direction, tuple[int, ...]]) -> float:
+    """Return how much storing the probabilities can change normalized φ.
+
+    The parameters are those of :func:`selectivities`.
+    """
+    units = tuple(system.unit_indices)
+    return max(
+        TargetFactors(system, direction, units, units, states[direction]).storage_error(
+            selectivity
+        )
+        for direction, selectivity in selectivities(system, states).items()
+    )
+
+
 def minimum_partition(
     system: Any, states: Mapping[Direction, tuple[int, ...]]
 ) -> MinimumPartition | None:
@@ -256,7 +271,7 @@ def minimum_partition(
         severed_weight(tuple(int(sizes[unit]) for unit in units)),
     )
     of = SpecifiedSystem(system, states)
-    criterion = system_criterion(system, states, values.selectivity)
+    criterion = system_criterion(system, states, values.storage_error)
     iit = config.formalism.iit
     # The only partition of a single unit is the total one.
     include_total = len(units) == 1 or iit.system_partition_include_total
@@ -301,4 +316,5 @@ __all__ = [
     "partition_table",
     "selectivities",
     "solver",
+    "storage_error",
 ]

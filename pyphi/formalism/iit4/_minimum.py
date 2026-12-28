@@ -147,7 +147,7 @@ class MinimumPartition(Ranking):
     def _contenders(self, rule: Rule, rows: NDArray[np.intp]) -> NDArray[np.intp]:
         scores = self._scores(rule)[rows]
         least = float(scores.min())
-        width = 2 * self._values.rounding + tie_width(least, self._values.selectivity)
+        width = 2 * self._values.rounding + tie_width(least, self._values.storage_error)
         rows = rows[scores <= least + width]
         if len(rows) > 1:
             uncertain = rows
