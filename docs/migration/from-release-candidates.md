@@ -624,7 +624,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `MatchingResult.subsequence`, the window `(a, b)` with the largest estimate | `window_length`. All windows of one length have the same expected value, so PyPhi averages over them |
 | `PerceptualSystem.triggered_state(stimulus, tau=..., tau_clamp=...)` | `PerceptualSystem.triggered_states(tau=..., tau_clamp=...)[stimulus]` |
 | `pyphi.matching.sample(distribution, size, seed=...)` | removed. `MatchingAnalysis.matching` draws the sequences of stimuli itself |
-| `Differentiation.analytical_differentiation` | `Differentiation.differentiation`, which gives the same value just as fast |
+| `Differentiation.analytical_differentiation` | `Differentiation.differentiation`, which is just as fast. It gives the same value unless you left out relations, for example with `max_degree`: the old property counted those, too |
 
 ### Configuration, examples and imports
 
