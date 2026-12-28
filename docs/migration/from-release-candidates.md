@@ -142,6 +142,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` |
 | `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal`. Saved results load |
 | `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. Saved results load. `best_objective` and the `objective` column of the trajectory keep their names |
+| `optimize(...)` had the default `quantity="signed_normalized_phi"`, the normalized $\varphi_s$ | the default is `quantity="signed_phi"`, so the search maximizes $\varphi_s$ |
 | `OptimizationResult.config_snapshot`; the entries `selection` and `verified_mip_search` of `OptimizationResult.settings` | `OptimizationResult.config`, which holds all settings of the analyses. Saved results load |
 | `analyze_trajectory(..., unreachable=...)` and `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` across workflows |
 | `pyphi.estimate_analysis`, `pyphi.phi_posterior` | take `formalism=`; `phi_posterior` also takes `progress=` |

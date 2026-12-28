@@ -96,6 +96,18 @@ def test_an_unreachable_candidate_has_no_values():
     assert row["partition"] is None
 
 
+def test_the_default_finds_the_largest_phi_that_was_tried():
+    """The largest normalized φₛ of this search belongs to a candidate whose φₛ is
+    less than half of the largest."""
+    kwargs = {"bounds": [(0.1, 1.3)] * 2, "seed": 0, "popsize": 5, "maxiter": 3}
+    axis = _fig1a_axis([(0, 1), (1, 0)])
+    with pyphi.config.override(**pyphi.iit4_2026):
+        by_phi = optimize(axis, STATE, **kwargs)
+        by_ratio = optimize(axis, STATE, quantity="signed_normalized_phi", **kwargs)
+    assert by_phi.best_sia.phi == by_phi.trajectory["phi"].max()
+    assert by_ratio.best_sia.phi < by_ratio.trajectory["phi"].max() / 2
+
+
 def test_optimize_concentrates_above_random_mean():
     # The optimizer returns a point better than a typical blind draw. Beating a
     # same-budget random *max* is not a reliable claim at small n (random search
@@ -112,10 +124,7 @@ def test_optimize_concentrates_above_random_mean():
     n = result.n_evaluations
     samples = [axis(rng.uniform([0.1, 0.1], [1.3, 1.3])) for _ in range(n)]
     baseline_mean = np.mean(
-        [
-            pyphi.analyze(sample, STATE, compute="sia").signed_normalized_phi
-            for sample in samples
-        ]
+        [pyphi.analyze(sample, STATE, compute="sia").signed_phi for sample in samples]
     )
     assert result.best_objective >= baseline_mean
     assert result.goal == "maximize"
@@ -293,7 +302,7 @@ def test_an_iit3_candidate_has_phi_but_no_specified_states_or_margins():
 
 def test_a_quantity_that_iit3_lacks_is_rejected_before_the_search():
     builder, calls = _counting(_fig1a_axis())
-    with pytest.raises(ValueError, match="not available under IIT_3_0"):
+    with pytest.raises(ValueError, match="'signed_phi' is not available under IIT_3_0"):
         optimize(builder, STATE, [(0, 1)], seed=1, formalism="iit3")
     assert calls == []
 

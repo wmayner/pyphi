@@ -135,7 +135,6 @@ best = pyphi.optimize(
     builder,
     state=(1, 0, 0),
     bounds=[(0, 1.5), (0, 1.5)],
-    quantity="phi",
     seed=0,
     popsize=8,
     maxiter=10,
@@ -145,25 +144,24 @@ best
 
 The search uses random numbers and can miss the best value. Run it with a few different
 seeds before you rely on the result. `best.plot()` shows all candidates that it tried,
-`best.best_substrate` is the best network, and `best.save("search.json")` stores
-everything.
+`best.trajectory` is a table of them, `best.best_substrate` is the best network, and
+`best.save("search.json")` stores everything.
 
-```{warning}
-By default, `optimize` maximizes the *normalized* $\varphi_s$, which is easier to search
-because it also ranks networks whose $\varphi_s$ is zero. The network with the highest
-normalized value can have a much lower $\varphi_s$ than others. Use `quantity="phi"` if you
-want the highest $\varphi_s$, as in this example.
-```
+To search for something else, set `quantity` to the name of another value or to a function of
+the analysis. The network with the highest *normalized* $\varphi_s$, for example, can have a
+much lower $\varphi_s$ than others.
 
 :::{dropdown} Values below zero, and IIT 3.0
 **Signed values.** Some partitions can make the specified state *more* probable.
 $\varphi_s$ is zero in that case, but `signed_phi` keeps the negative number, so that you can
-see how far below zero a network is. `landscape_section` and `perturb` always compare all
-partitions to find it. {func}`pyphi.analyze` stops at the first partition with a value of
+see how far below zero a network is. This is the value that `optimize` maximizes, so that it
+can also rank networks whose $\varphi_s$ is zero. The functions on this page always compare
+all partitions to find it. {func}`pyphi.analyze` stops at the first partition with a value of
 zero or less, so its `signed_phi` can differ unless you set `shortcircuit_sia=False`.
 
-**IIT 3.0.** `regime` then depends only on the partition of the system, and the purviews of
-the concepts can change within a regime.
+**IIT 3.0.** `optimize` and `perturb` need `quantity="phi"`, because there are no signed
+values. `regime` then depends only on the partition of the system, and Φ can also jump within
+a regime, where the purview of a concept changes.
 :::
 
 ## Where to go next

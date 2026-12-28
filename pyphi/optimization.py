@@ -403,7 +403,7 @@ def optimize(
     bounds: Sequence[tuple[float, float]],
     *,
     seed: int,
-    quantity: Any = "signed_normalized_phi",
+    quantity: Any = "signed_phi",
     goal: str = "maximize",
     x0: NDArray[Any] | None = None,
     popsize: int = 15,
@@ -416,11 +416,6 @@ def optimize(
     progress: bool | None = None,
 ) -> OptimizationResult:
     """Search for the substrate parameters that maximize φₛ or another quantity.
-
-    By default, the *normalized* φₛ is maximized. It usually changes more smoothly
-    with the parameters, but the result can have a much lower φₛ than other
-    candidates that were tried. For the largest φₛ itself, use ``quantity="phi"``
-    (see Notes).
 
     The search is :func:`scipy.optimize.differential_evolution`. It starts from
     random candidates within the bounds and combines the better ones to propose
@@ -443,9 +438,9 @@ def optimize(
         The seed of the random numbers, at least 0. The same seed gives the same
         result.
     quantity : str or callable, optional
-        What to optimize: ``"phi"``, ``"normalized_phi"``, ``"signed_phi"`` or
-        ``"signed_normalized_phi"`` (the default), or a function that takes the
-        :class:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis` of a candidate
+        What to optimize: ``"signed_phi"`` (the default), ``"phi"``,
+        ``"signed_normalized_phi"`` or ``"normalized_phi"``, or a function that takes
+        the :class:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis` of a candidate
         and returns a number, or ``NaN`` to rule the candidate out. IIT 3.0 has only
         ``"phi"``, which then has to be given.
     goal : {"maximize", "minimize"}, optional
@@ -503,13 +498,14 @@ def optimize(
 
     Notes
     -----
-    The default quantity, ``"signed_normalized_phi"``, is φₛ divided by the capacity
-    of the minimum partition, before a negative value is replaced by 0. Candidates
-    with φₛ = 0 therefore still differ from each other, which shows where to look
-    next, and the value usually does not jump where another partition becomes the
-    minimum partition. φₛ can jump there, so two candidates with nearly the same
-    normalized value can differ in φₛ by a factor of 2 or more. The notes of
-    :mod:`pyphi.landscape` describe how each quantity changes with a parameter.
+    The default quantity, ``"signed_phi"``, is φₛ before a negative value is replaced
+    by 0. Its largest value is the largest φₛ, and candidates with φₛ = 0 still
+    differ from each other, which shows where to look next. φₛ can jump where another
+    partition becomes the minimum partition. ``"signed_normalized_phi"``, which is
+    divided by the capacity of that partition, usually does not jump there, but its
+    largest value can belong to a candidate with a much lower φₛ than others. The
+    notes of :mod:`pyphi.landscape` describe how each quantity changes with a
+    parameter.
 
     With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_sia`` setting
     applies, so an analysis can stop early where φₛ = 0. With other quantities, every
