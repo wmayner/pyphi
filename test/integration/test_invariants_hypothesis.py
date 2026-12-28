@@ -278,9 +278,8 @@ class TestPartitionCounts:
     def test_directed_bipartition_count(self, n):
         """|directed bipartitions of N| = 2^N for N ≥ 1.
 
-        PyPhi's ``directed_bipartition_indices`` returns ``[]`` for N=0 by
-        convention (see ``partition.py:90``); the mathematical convention
-        ``{(∅, ∅)}`` would give count 1. The N ≥ 1 case is unambiguous.
+        For N=0, ``directed_bipartition`` returns ``[]``; the mathematical
+        convention ``{(∅, ∅)}`` would give count 1. The N ≥ 1 case is unambiguous.
         """
         seq = tuple(range(n))
         count = len(directed_bipartition(seq))

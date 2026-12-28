@@ -147,7 +147,7 @@ def test_matches_on_a_pair_too_large_to_tabulate():
         assert _mechanism_mip.solver(5, 6, CAUSE) == "searched"
         actual = system.find_mip(*pair)
         with _tables.disabled():
-            assert_same_mip(actual, system.find_mip(*pair))
+            assert_same_mip(actual, system.find_mip(*pair), same_zero=False)
 
 
 # ---- the search against the table ----

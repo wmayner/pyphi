@@ -52,12 +52,12 @@ def _system():
 def test_a_truncated_sweep_builds_only_what_it_evaluates(_iit4, monkeypatch):
     """Short-circuiting stops construction, not just evaluation.
 
-    Mechanism AB over purview ABC on the cause side is reducible, so the sweep
+    Mechanism ABC over purview ABC on the cause side is reducible, so the sweep
     meets a partition with zero φ partway through and stops there.
     """
     consumed = _counting_partitions(monkeypatch)
     system = _system()
-    mechanism = (0, 1)
+    mechanism = (0, 1, 2)
     purview = (0, 1, 2)
 
     with config.override(shortcircuit_sia=True):

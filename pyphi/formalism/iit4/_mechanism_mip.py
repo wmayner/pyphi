@@ -48,7 +48,6 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.partition import _joint_assignments
-from pyphi.partition import _k_partition_key
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
@@ -278,7 +277,10 @@ class Pair:
         """
         order, _, assigned = self._parts(kept)
         nonempty = tuple(sorted(filter(None, assigned)))
-        key = _k_partition_key(nonempty, len(self.purview))
+        part_of = {unit: i for i, part in enumerate(nonempty) for unit in part}
+        key, _ = combinatorics._set_partition_order(
+            [part_of[unit] for unit in range(len(self.purview))]
+        )
         return order, len(nonempty), key, assigned
 
     def partition(self, kept: Sequence[int]) -> JointPartition:

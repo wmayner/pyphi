@@ -16,13 +16,10 @@ from pyphi.models import JointPartition
 from pyphi.models import JointTripartition
 from pyphi.models import Part
 from pyphi.partition import _direction_chunks
-from pyphi.partition import _k_partition_key
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_bipartition
 from pyphi.partition import directed_set_partitions
-from pyphi.partition import directed_tripartition_indices
 from pyphi.partition import joint_bipartitions
-from pyphi.partition import k_partitions
 from pyphi.partition import partition_types
 from pyphi.partition import system_partition_types
 from pyphi.partition import wedge_tripartitions
@@ -74,174 +71,6 @@ def test_directed_bipartition():
     assert answer == directed_bipartition((1, 2, 3))
     # Test with empty input
     assert directed_bipartition(()) == []
-
-
-def test_directed_tripartition_indices():
-    assert directed_tripartition_indices(0) == []
-    assert directed_tripartition_indices(2) == [
-        ((0, 1), (), ()),
-        ((0,), (1,), ()),
-        ((0,), (), (1,)),
-        ((1,), (0,), ()),
-        ((), (0, 1), ()),
-        ((), (0,), (1,)),
-        ((1,), (), (0,)),
-        ((), (1,), (0,)),
-        ((), (), (0, 1)),
-    ]
-
-
-def test_k_partition():
-    # Special/edge cases
-    for n, k in list(itertools.product(range(-1, 2), repeat=2))[:-1]:
-        assert list(k_partitions(range(n), k)) == []
-    assert list(k_partitions(range(1), 1)) == [[[0]]]
-    assert list(k_partitions(range(3), 1)) == [[[0, 1, 2]]]
-    assert list(k_partitions(range(3), 3)) == [[[0], [1], [2]]]
-    assert list(k_partitions(range(4), 3)) == [
-        [[0, 1], [2], [3]],
-        [[0], [1, 2], [3]],
-        [[0, 2], [1], [3]],
-        [[0], [1], [2, 3]],
-        [[0], [1, 3], [2]],
-        [[0, 3], [1], [2]],
-    ]
-    assert list(k_partitions(range(5), 2)) == [
-        [[0, 1, 2, 3], [4]],
-        [[0, 2, 3], [1, 4]],
-        [[0, 3], [1, 2, 4]],
-        [[0, 1, 3], [2, 4]],
-        [[0, 1], [2, 3, 4]],
-        [[0], [1, 2, 3, 4]],
-        [[0, 2], [1, 3, 4]],
-        [[0, 1, 2], [3, 4]],
-        [[0, 1, 2, 4], [3]],
-        [[0, 2, 4], [1, 3]],
-        [[0, 4], [1, 2, 3]],
-        [[0, 1, 4], [2, 3]],
-        [[0, 1, 3, 4], [2]],
-        [[0, 3, 4], [1, 2]],
-        [[0, 2, 3, 4], [1]],
-    ]
-    assert list(k_partitions(range(5), 3)) == [
-        [[0, 1, 2], [3], [4]],
-        [[0, 1], [2, 3], [4]],
-        [[0], [1, 2, 3], [4]],
-        [[0, 2], [1, 3], [4]],
-        [[0, 2, 3], [1], [4]],
-        [[0, 3], [1, 2], [4]],
-        [[0, 1, 3], [2], [4]],
-        [[0, 1], [2], [3, 4]],
-        [[0], [1, 2], [3, 4]],
-        [[0, 2], [1], [3, 4]],
-        [[0], [1], [2, 3, 4]],
-        [[0], [1, 3], [2, 4]],
-        [[0, 3], [1], [2, 4]],
-        [[0, 3], [1, 4], [2]],
-        [[0], [1, 3, 4], [2]],
-        [[0], [1, 4], [2, 3]],
-        [[0, 2], [1, 4], [3]],
-        [[0], [1, 2, 4], [3]],
-        [[0, 1], [2, 4], [3]],
-        [[0, 1, 4], [2], [3]],
-        [[0, 4], [1, 2], [3]],
-        [[0, 2, 4], [1], [3]],
-        [[0, 4], [1], [2, 3]],
-        [[0, 4], [1, 3], [2]],
-        [[0, 3, 4], [1], [2]],
-    ]
-    assert list(k_partitions(range(6), 3)) == [
-        [[0, 1, 2, 3], [4], [5]],
-        [[0, 1, 2], [3, 4], [5]],
-        [[0, 2], [1, 3, 4], [5]],
-        [[0], [1, 2, 3, 4], [5]],
-        [[0, 1], [2, 3, 4], [5]],
-        [[0, 1, 3], [2, 4], [5]],
-        [[0, 3], [1, 2, 4], [5]],
-        [[0, 2, 3], [1, 4], [5]],
-        [[0, 2, 3, 4], [1], [5]],
-        [[0, 3, 4], [1, 2], [5]],
-        [[0, 1, 3, 4], [2], [5]],
-        [[0, 1, 4], [2, 3], [5]],
-        [[0, 4], [1, 2, 3], [5]],
-        [[0, 2, 4], [1, 3], [5]],
-        [[0, 1, 2, 4], [3], [5]],
-        [[0, 1, 2], [3], [4, 5]],
-        [[0, 1], [2, 3], [4, 5]],
-        [[0], [1, 2, 3], [4, 5]],
-        [[0, 2], [1, 3], [4, 5]],
-        [[0, 2, 3], [1], [4, 5]],
-        [[0, 3], [1, 2], [4, 5]],
-        [[0, 1, 3], [2], [4, 5]],
-        [[0, 1], [2], [3, 4, 5]],
-        [[0], [1, 2], [3, 4, 5]],
-        [[0, 2], [1], [3, 4, 5]],
-        [[0], [1], [2, 3, 4, 5]],
-        [[0], [1, 3], [2, 4, 5]],
-        [[0, 3], [1], [2, 4, 5]],
-        [[0, 3], [1, 4], [2, 5]],
-        [[0], [1, 3, 4], [2, 5]],
-        [[0], [1, 4], [2, 3, 5]],
-        [[0, 2], [1, 4], [3, 5]],
-        [[0], [1, 2, 4], [3, 5]],
-        [[0, 1], [2, 4], [3, 5]],
-        [[0, 1, 4], [2], [3, 5]],
-        [[0, 4], [1, 2], [3, 5]],
-        [[0, 2, 4], [1], [3, 5]],
-        [[0, 4], [1], [2, 3, 5]],
-        [[0, 4], [1, 3], [2, 5]],
-        [[0, 3, 4], [1], [2, 5]],
-        [[0, 3, 4], [1, 5], [2]],
-        [[0, 4], [1, 3, 5], [2]],
-        [[0, 4], [1, 5], [2, 3]],
-        [[0, 2, 4], [1, 5], [3]],
-        [[0, 4], [1, 2, 5], [3]],
-        [[0, 1, 4], [2, 5], [3]],
-        [[0, 1], [2, 4, 5], [3]],
-        [[0], [1, 2, 4, 5], [3]],
-        [[0, 2], [1, 4, 5], [3]],
-        [[0], [1, 4, 5], [2, 3]],
-        [[0], [1, 3, 4, 5], [2]],
-        [[0, 3], [1, 4, 5], [2]],
-        [[0, 3], [1, 5], [2, 4]],
-        [[0], [1, 3, 5], [2, 4]],
-        [[0], [1, 5], [2, 3, 4]],
-        [[0, 2], [1, 5], [3, 4]],
-        [[0], [1, 2, 5], [3, 4]],
-        [[0, 1], [2, 5], [3, 4]],
-        [[0, 1, 3], [2, 5], [4]],
-        [[0, 3], [1, 2, 5], [4]],
-        [[0, 2, 3], [1, 5], [4]],
-        [[0, 2], [1, 3, 5], [4]],
-        [[0], [1, 2, 3, 5], [4]],
-        [[0, 1], [2, 3, 5], [4]],
-        [[0, 1, 2], [3, 5], [4]],
-        [[0, 1, 2, 5], [3], [4]],
-        [[0, 1, 5], [2, 3], [4]],
-        [[0, 5], [1, 2, 3], [4]],
-        [[0, 2, 5], [1, 3], [4]],
-        [[0, 2, 3, 5], [1], [4]],
-        [[0, 3, 5], [1, 2], [4]],
-        [[0, 1, 3, 5], [2], [4]],
-        [[0, 1, 5], [2], [3, 4]],
-        [[0, 5], [1, 2], [3, 4]],
-        [[0, 2, 5], [1], [3, 4]],
-        [[0, 5], [1], [2, 3, 4]],
-        [[0, 5], [1, 3], [2, 4]],
-        [[0, 3, 5], [1], [2, 4]],
-        [[0, 3, 5], [1, 4], [2]],
-        [[0, 5], [1, 3, 4], [2]],
-        [[0, 5], [1, 4], [2, 3]],
-        [[0, 2, 5], [1, 4], [3]],
-        [[0, 5], [1, 2, 4], [3]],
-        [[0, 1, 5], [2, 4], [3]],
-        [[0, 1, 4, 5], [2], [3]],
-        [[0, 4, 5], [1, 2], [3]],
-        [[0, 2, 4, 5], [1], [3]],
-        [[0, 4, 5], [1], [2, 3]],
-        [[0, 4, 5], [1, 3], [2]],
-        [[0, 3, 4, 5], [1], [2]],
-    ]
 
 
 def test_joint_bipartitions():
@@ -340,7 +169,7 @@ def test_joint_partition_order_and_labels(mechanism, purview):
     for grouping in partitions(mechanism):
         blocks = (*map(tuple, grouping), ())
         for r in range(1, min(len(blocks), len(purview)) + 1):
-            for split in k_partitions(purview, r):
+            for split in (x for x in partitions(purview) if len(x) == r):
                 slots = tuple(map(tuple, split)) + ((),) * (len(blocks) - r)
                 for assignment in sorted(set(itertools.permutations(slots))):
                     if blocks[0] == mechanism and assignment[0]:
@@ -406,12 +235,6 @@ def test_bidirectional_cut_matrices_symmetric_and_complete():
         assert len(distinct) == expected, (n, len(distinct), expected)
 
 
-def test_k_partitions_more_blocks_than_elements_is_empty():
-    # There are no partitions of an n-set into k > n nonempty blocks.
-    assert list(k_partitions(range(3), 4)) == []
-    assert list(k_partitions(range(2), 5)) == []
-
-
 @pytest.mark.parametrize(
     ("m", "p"),
     [(1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 2), (4, 3)],
@@ -472,9 +295,9 @@ def test_directed_bipartition_of_one_single_element_yields_nothing():
     so no cut exists; the empty-part (no-op) splits must not be yielded."""
     from pyphi.partition import directed_bipartition_of_one
 
-    assert list(directed_bipartition_of_one((0,))) == []
+    assert directed_bipartition_of_one((0,)) == []
     # Multi-element sequences are unaffected.
-    assert list(directed_bipartition_of_one((0, 1))) == [((0,), (1,)), ((1,), (0,))]
+    assert directed_bipartition_of_one((0, 1)) == [((0,), (1,)), ((1,), (0,))]
 
 
 def test_directed_bipartition_cut_one_scheme_empty_for_single_node():
@@ -525,7 +348,7 @@ def test_complete_edge_cut_normalization_matches_connections_cut():
     for n in (1, 2, 3, 4):
         cut = TotalCut(tuple(range(n)))
         assert cut.num_connections_cut() == n**2
-        assert cut.normalization_factor() == 1 / n**2
+        assert 1 / cut.max_possible_phi() == 1 / n**2
 
 
 def test_part_ordering_ignores_node_labels():
@@ -651,16 +474,6 @@ def test_asymmetric_cut_matrices_complete_and_unique():
         assert len(mats) == expected
         assert len({m.tobytes() for m in mats}) == expected
         assert all((m.diagonal() == 0).all() for m in mats)
-
-
-def test_key_of_a_partition_into_k_parts_gives_its_place():
-    for n in range(1, 9):
-        for k in range(1, n + 1):
-            keys = [
-                _k_partition_key(tuple(map(tuple, parts)), n)
-                for parts in k_partitions(range(n), k)
-            ]
-            assert keys == sorted(set(keys))
 
 
 @pytest.mark.parametrize("cache_limit", [2, 11])
