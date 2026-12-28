@@ -1,0 +1,151 @@
+# Errors and warnings
+
+What each error means and what to do about it. Most messages already say which
+unit, state or setting is wrong, so read to the end of the message first.
+
+PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
+{mod}`pyphi.warnings`.
+
+## Building a network
+
+`ConditionallyDependentError`
+: In a state-by-state matrix, the next states of two units are correlated even
+  when the current state is known. That usually means a common cause is missing
+  from the model. Add the missing unit, or build the matrix from each unit's own
+  input–output function. {doc}`../theory/conditional-independence` explains the
+  requirement.
+
+`InvalidTPM`
+: An entry is not a probability, or a row of a state-by-state matrix doesn't sum
+  to 1. The message gives the row and the state it belongs to.
+
+`ValueError: cannot interpret a TPM with shape …`
+: The number of rows doesn't match the number of units. A state-by-unit matrix
+  for *n* binary units has 2ⁿ rows and *n* columns. See {doc}`../conventions`.
+
+`ValueError: Connectivity matrix is under-specified`
+: The connectivity matrix says that a connection is absent, but the transition
+  probabilities depend on it. The message lists the connections. Check first that
+  the matrix isn't transposed: `cm[i, j]` is the connection *from* unit `i` *to*
+  unit `j`. Otherwise add the missing connections, or leave out `cm=`. PyPhi then
+  treats every connection as possible. That takes longer, but gives the same results,
+  with {ref}`one exception <substrate-connections>`.
+
+(state-unreachable)=
+## Choosing a state
+
+`StateUnreachableForwardsError`
+: No state of the network leads to the one you asked about. IIT asks what a
+  system's causes were, and such a state cannot have had any. This is common in
+  networks without noise: in a network of three XOR gates, half of the states can
+  never occur. Choose a state that can, or check the
+  {ref}`order of the rows <little-endian-convention>` in your matrix. To list the
+  impossible states, use `pyphi.sweep(substrate, states="all").skipped`.
+
+`StateUnreachableBackwardsError`
+: The same problem, found while computing the causes of a system given the units
+  around it.
+
+`TransitionUnreachableError`
+: In {doc}`actual causation <../tutorials/actual-causation>`, the second state
+  cannot follow the first. Check their order.
+
+`ValueError: state … has … entries but the substrate has … units`
+: A state always covers the whole network, including units outside the system you
+  are analyzing.
+
+## Running an analysis
+
+`ValueError: direction must be Direction.CAUSE or Direction.EFFECT`
+: The direction was given as text. Use `pyphi.Direction.CAUSE` or
+  `pyphi.Direction.EFFECT`.
+
+`WrongDirectionError`
+: A cause was created from the analysis of an effect, or the reverse. This can
+  only happen if you create these objects yourself.
+
+`AttributeError: IIT 3.0 has no structure integrated information`
+: Results computed under IIT 3.0 have a single Φ, in `.phi`. See
+  {doc}`../howto/earlier-versions`.
+
+(unresolved-composition)=
+`UnresolvedCompositionError`
+: Many distinctions are tied, and PyPhi could not prove which combination gives
+  the largest Φ within its search budget. The best structure found is on the
+  exception, as `.distinctions`. To accept an unproven choice, set
+  `allow_greedy_composition=True`. See {doc}`../howto/tie-breaking`.
+
+`IntractableCauseInversionError`
+: Computing the causes would need too large an intermediate array. The network is
+  too densely connected for its size. See {doc}`../howto/large-systems`.
+
+`IntractableMacroTransitionError`
+: A unit that spans several time steps has transition probabilities too small to
+  compute exactly within the budget. Use a shorter window or fewer constituents.
+
+`NonConvergenceError`
+: {func}`pyphi.dynamics.settle` found no fixed point. Either the states enter a
+  cycle, which the message shows, or `max_steps` was too small.
+
+`WorkLimitExceeded`
+: The {doc}`MCP server <../howto/mcp-server>` stopped a request that was larger
+  than its allowance. Confirm the request, or run it from Python, where there is
+  no limit.
+
+`BoundViolationError`
+: A computed value exceeded a proven upper bound, which would be a bug in PyPhi.
+  It is only checked when `validate_phi_bounds` is on. Please
+  [report it](https://github.com/wmayner/pyphi/issues).
+
+## Settings
+
+`ConfigurationError`
+: A setting has an unknown name, or doesn't fit the others. Settings that belong to
+  a version of the theory have to be changed together, with a preset. The message
+  suggests the call to use. See {doc}`../howto/configure`.
+
+`MeasureNotCompatibleError`
+: The chosen measure doesn't belong to the active version of the theory.
+
+## Installation
+
+`MissingOptionalDependenciesError`
+: The feature needs an optional extra, which the message names: for example,
+  `pyphi[visualize]` for plots. See {ref}`install-pyphi`.
+
+`ModuleNotFoundError: No module named 'pyphi'`
+: PyPhi isn't installed in the Python environment you are using. In a notebook,
+  check which kernel is selected.
+
+`AttributeError: module 'pyphi' has no attribute 'Substrate'`
+: You have PyPhi 1.x, which is still what `pip install pyphi` gives. See
+  {ref}`install-pyphi` for PyPhi 2.0, or {doc}`../migration/index`.
+
+## Warnings
+
+`StateTieFallbackWarning`
+: The system specifies several tied states, and there are too many interchangeable
+  units to choose between them independently of the order of the units. The choice
+  can affect Φ. Check a second order of the units before relying on it.
+
+`MechanismFallbackWarning`
+: The fast search could not prove its answer for this mechanism, so PyPhi is
+  checking every partition instead. The result is still exact, but it can take
+  much longer.
+
+`… candidate systems were dropped from the search`
+: In a {doc}`grain search <../howto/grain-search>`, some candidates could not have
+  reached their state. The result covers the others.
+
+`… current states were never observed`
+: Part of an {doc}`estimated network <../howto/estimate-from-data>` comes from the
+  prior alone.
+
+`… is the PyPhi 1.x spelling of this option`
+: The uppercase name still works, but will stop working in a later version. Use the
+  lowercase name.
+
+A `RuntimeWarning` that ends with "please report this" means that two ways of
+computing the same value disagreed. PyPhi then uses the slower and simpler one.
+Please [open an issue](https://github.com/wmayner/pyphi/issues) with the network
+and state.

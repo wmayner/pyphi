@@ -10,31 +10,30 @@ kernelspec:
 ---
 
 (tpm-conventions)=
-# Transition probability matrix conventions
+# Transition probability and connectivity matrices
 
-A {class}`~pyphi.substrate.Substrate` is built from a transition probability
-matrix (TPM) in one of the forms below. Whatever the input form, PyPhi stores
-the matrix in **factored form**, one conditional distribution per unit, as a
-{class}`~pyphi.core.tpm.factored.FactoredTPM` on `substrate.tpm`; the joint
-matrix is available on demand from `substrate.joint_tpm()`. This page defines
-the forms, the row order they share, and the connectivity matrix.
+A network is described by a transition probability matrix (TPM): the probability of what
+each unit does next, for every state that the network can be in. This page defines the
+forms that {class}`pyphi.Substrate` accepts, the order of the states, and the connectivity
+matrix. To build a network step by step, see {doc}`/howto/build-substrate`.
+
+| Form | Shape for $n$ binary units | Use it for |
+| --- | --- | --- |
+| {ref}`State-by-unit <state-by-unit-form>` | $2^n \times n$ | Most networks |
+| {ref}`Multidimensional <multidimensional-state-by-unit-form>` | $2 \times \dots \times 2 \times n$ | Filling in the probabilities with a loop |
+| {ref}`State-by-state <state-by-state-form>` | $2^n \times 2^n$ | A Markov chain over states |
+| {ref}`One table for each unit <factored-form>` | | Units with more than two states, and large networks |
+
+(state-by-unit-form)=
+## State-by-unit form
+
+There is one row for each current state and one column for each unit. An entry is the
+probability that the unit is ON in the next step.
 
 ```{code-cell} python
 import numpy as np
 import pyphi
 
-pyphi.config.progress_bars = False
-```
-
-(state-by-unit-form)=
-## State-by-node form
-
-The usual input. Entry $(i, j)$ is the probability that unit $j$ is ON at
-$t+1$ given that the substrate is in state $i$ at $t$: one row per state,
-one column per unit. For binary units only; multi-valued units use the
-factored form below.
-
-```{code-cell} python
 tpm = np.array([
     [0.1, 0.2],   # current state (0, 0)
     [0.3, 0.4],   # (1, 0)
@@ -42,118 +41,23 @@ tpm = np.array([
     [0.7, 0.8],   # (1, 1)
 ])
 substrate = pyphi.Substrate(tpm, unit_labels=("A", "B"))
+```
+
+To check that you wrote the table in the right order, display it with its labels:
+
+```{code-cell} python
 substrate.tpm.to_pandas()
 ```
 
-The table view is indexed by the current state, so one row can be read
-directly:
-
-```{code-cell} python
-substrate.tpm.to_pandas().loc[(1, 0)]
-```
-
-(multidimensional-state-by-unit-form)=
-## Multidimensional state-by-unit form
-
-The same matrix reshaped to $n + 1$ dimensions: the first $n$ index the
-current state of each unit and the last holds the probabilities of each
-unit being ON next. A state then indexes the array directly. Accepted as
-input, and the expanded view returned by `substrate.tpm.factor(i)` (up to 63
-units; internally `FactoredTPM` stores each unit strictly over its parent axes,
-accessible at any size via `substrate.tpm.compact_factor(i)`):
-
-```{code-cell} python
-factor_a = substrate.tpm.factor(0)  # unit A's conditional distribution
-factor_a.shape, factor_a[(1, 0)]     # P(A = 0), P(A = 1) after state (1, 0)
-```
-
-(state-by-state-form)=
-## State-by-state form
-
-Entry $(i, j)$ is the probability that the substrate moves from state $i$
-to state $j$: one row and one column per state, both in the row order
-below. Accepted as input for binary units and converted to the factored
-form.
-
-```{warning}
-A state-by-state matrix can encode dependencies between units' next states
-that no state-by-unit or factored matrix can, so the conversion loses
-information unless the matrix is conditionally independent, which is the
-case PyPhi requires; see {ref}`conditional-independence`. A matrix that is
-not is rejected with a
-{class}`~pyphi.exceptions.ConditionallyDependentError`.
-```
-
-## Factored form and multi-valued units
-
-The stored form can also be given directly: `marginals=`, a sequence of
-one array per unit with shape `(*alphabet_sizes, k_i)`, where $k_i$ is the
-number of states of unit $i$. This is the only input form for units with
-more than two states, together with `alphabet=` (one size for every unit) or
-`state_space=` (a tuple of state labels per unit). The example below has a
-ternary unit and a binary unit:
-
-```{code-cell} python
-alphabet = (3, 2)
-rng = np.random.default_rng(0)
-marginals = []
-for k in alphabet:
-    factor = rng.random((*alphabet, k))
-    marginals.append(factor / factor.sum(axis=-1, keepdims=True))
-ternary = pyphi.Substrate(
-    marginals=marginals, state_space=((0, 1, 2), (0, 1)), unit_labels=("P", "M")
-)
-ternary.tpm.state_space
-```
-
-`state_space` lists each unit's states; `alphabet=3` would instead give
-every unit three states. Multi-valued states are written in result cards
-with the state as a subscript, `P₂`. For large sparse substrates (including
-more than 63 units, where a full `(*alphabet_sizes, k_i)` array exceeds
-NumPy's 64-axis limit), pass parent-only factor tables to
-`pyphi.Substrate.from_factors(factors, parents=...)` or
-`pyphi.FactoredTPM.from_factors(factors, parents=...)` (see
-{doc}`howto/large-systems`).
-
-```{tip}
-{mod}`pyphi.convert` converts between the joint forms
-({func}`~pyphi.convert.state_by_state2state_by_unit`,
-{func}`~pyphi.convert.state_by_unit2state_by_state`,
-{func}`~pyphi.convert.to_multidimensional`,
-{func}`~pyphi.convert.to_2dimensional`) and between states and row indices
-({func}`~pyphi.convert.state2le_index`,
-{func}`~pyphi.convert.le_index2state`).
-```
-
 (little-endian-convention)=
-## Little-endian convention
+## Order of the states
 
-Every form above orders states the same way, and a state-by-state matrix
-orders its columns the same way too. Of the two possible orders, either the
-first unit changes state fastest:
+The rows go through the states so that **the first unit changes fastest**: (0, 0), (1, 0),
+(0, 1), (1, 1). This is the opposite of how binary numbers are usually written, and
+mixing up the two orders is the easiest mistake to make. It gives no error, only wrong
+results.
 
-| State at $t$ (A, B) | Pr(A = ON) at $t+1$ | Pr(B = ON) at $t+1$ |
-| --- | --- | --- |
-| (0, 0) | 0.1 | 0.2 |
-| (1, 0) | 0.3 | 0.4 |
-| (0, 1) | 0.5 | 0.6 |
-| (1, 1) | 0.7 | 0.8 |
-
-or the last unit does:
-
-| State at $t$ (A, B) | Pr(A = ON) at $t+1$ | Pr(B = ON) at $t+1$ |
-| --- | --- | --- |
-| (0, 0) | 0.1 | 0.2 |
-| (0, 1) | 0.5 | 0.6 |
-| (1, 0) | 0.3 | 0.4 |
-| (1, 1) | 0.7 | 0.8 |
-
-A row index encodes a state in binary, one bit per unit. **PyPhi always uses
-the first order: the state of the first unit (the lowest index) varies
-fastest**, so the least significant bit gives the state of the lowest-index
-unit. This is the little-endian convention of computer memory; the other is
-big-endian. With multi-valued units the same rule holds with each unit's
-alphabet size in place of 2: the first unit's state still varies fastest.
+To convert between a state and its row number (the second argument is the number of units):
 
 ```{code-cell} python
 from pyphi.convert import le_index2state, state2le_index
@@ -161,45 +65,111 @@ from pyphi.convert import le_index2state, state2le_index
 state2le_index((1, 0)), le_index2state(2, 2)
 ```
 
-The little-endian mapping is stable under changes in the number of units: the
-same bit always corresponds to the same unit index.
+The order is called *little-endian*, after the order of bytes in some computers: the first
+unit is the least significant bit of the row number. The same rule holds for the columns
+of a state-by-state matrix, and for units with more than two states.
 
-```{note}
-This applies only where an integer index encodes a state. A state written
-as a tuple uses the only sensible convention: the $i$-th element is the
-state of the $i$-th unit.
+It applies only to row and column numbers. In a state written as a tuple, the first entry
+is always the first unit.
+
+(multidimensional-state-by-unit-form)=
+## Multidimensional form
+
+The same numbers, in an array with one axis for the current state of each unit and a last
+axis for the units. A state is then an index, so you don't need to think about the order of
+rows:
+
+```{code-cell} python
+p_on = np.zeros((2, 2, 2))
+for a in (0, 1):
+    for b in (0, 1):
+        p_on[a, b] = [0.1 + 0.2 * a + 0.4 * b, 0.2 + 0.2 * a + 0.4 * b]
+
+np.allclose(np.asarray(pyphi.Substrate(p_on).tpm), tpm)
 ```
 
-(cm-conventions)=
-## Connectivity matrix conventions
+(state-by-state-form)=
+## State-by-state form
 
-If $CM$ is a connectivity matrix, $CM_{i,j} = 1$ means there is a directed
-connection from unit $i$ to unit $j$, and $CM_{i,j} = 0$ means there is
-none. For example, this substrate of four units
+Entry $(i, j)$ is the probability that the network goes from state $i$ to state $j$, both in
+the order above. This form can express something that IIT rules out: units whose next
+states depend on each other directly, rather than through the current state. PyPhi rejects
+such a matrix with a {class}`~pyphi.exceptions.ConditionallyDependentError`.
+{ref}`conditional-independence` explains why, and what to do.
+
+(factored-form)=
+## One table for each unit
+
+`marginals` takes one array for each unit, with the probabilities of all of that unit's
+states, not only of being ON. The first axes are the current state of each unit in the
+network, and the last axis is the unit's next state.
+
+Use this for units with more than two states. Here, P has three states and M has two:
+
+```{code-cell} python
+rng = np.random.default_rng(0)
+tables = [rng.random((3, 2, 3)), rng.random((3, 2, 2))]
+tables = [table / table.sum(axis=-1, keepdims=True) for table in tables]
+
+mixed = pyphi.Substrate(
+    marginals=tables, state_space=((0, 1, 2), (0, 1)), unit_labels=("P", "M")
+)
+mixed.tpm.alphabet_sizes
+```
+
+`state_space` gives the states of each unit. In results, a state of such a unit is written
+as a subscript: `P₂` is P in state 2.
+
+In a large network, a table over all units is too big. Give each unit a table over its own
+inputs with {meth}`Substrate.from_factors <pyphi.substrate.Substrate.from_factors>`
+({doc}`/howto/large-systems`).
+
+### Probabilities very close to 0 or 1
+
+The first two forms contain only the probability of being ON, and PyPhi calculates the
+probability of being OFF by subtraction. If a unit is OFF with a probability below about
+10⁻¹⁶, the result of the subtraction is exactly 0, and the event seems impossible. If such
+rare events matter, give both probabilities, as `marginals` or as a state-by-state matrix:
+
+```{code-cell} python
+tiny = 2.0**-60
+table = np.array([[3 * tiny, 1 - 3 * tiny], [tiny, 1 - tiny]])
+system = pyphi.System(pyphi.Substrate(marginals=[table]), (0,))
+system.cause_repertoire((0,), (0,)).ravel()
+```
+
+The unit is OFF, which is three times as likely if it was OFF before.
+
+(cm-conventions)=
+## Connectivity matrix
+
+In a connectivity matrix, **rows are the sources and columns are the targets**. Entry
+$(i, j)$ is 1 if unit $i$ is an input to unit $j$. This network
 
 ```{image} _static/connectivity-matrix-example-network.png
 :width: 150px
+:alt: Units A, B, C and D, with arrows from A to C, B to A, B to C, C to B, C to D, and D to itself.
 ```
 
-has the connectivity matrix
+has this matrix:
 
 ```{code-cell} python
 cm = np.array([
-    [0, 0, 1, 0],
-    [1, 0, 1, 0],
-    [0, 1, 0, 1],
-    [0, 0, 0, 1],
+    # to: A, B, C, D
+    [0, 0, 1, 0],  # from A
+    [1, 0, 1, 0],  # from B
+    [0, 1, 0, 1],  # from C
+    [0, 0, 0, 1],  # from D
 ])
 ```
 
-Without a connectivity matrix PyPhi assumes every unit may influence every
-other, including itself, which is always correct and only slower. A matrix
-that omits a connection the TPM implies is rejected (see
-`validate_connectivity` in the {doc}`configuration reference
-</reference/configuration>`); declaring an unused connection is allowed.
+The connectivity matrix is optional. Without one, PyPhi treats every connection as
+possible. The results are the same, with {ref}`one exception <substrate-connections>`, but it
+takes longer to compute them. A connection that has no effect does no harm. If you leave out
+a connection that does have one, PyPhi raises an error.
 
-## Where to go next
+## Converting between forms
 
-- {doc}`/howto/build-substrate` builds a substrate from a matrix in any of
-  these forms.
-- {doc}`/reference/glossary` defines the terms used here.
+{mod}`pyphi.convert` has functions for all of these conversions.
+{meth}`substrate.joint_tpm() <pyphi.substrate.Substrate.joint_tpm>` gives the probabilities
+of all states of all units as one array.
