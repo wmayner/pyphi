@@ -824,7 +824,9 @@ class SystemPartitionRegistry(Registry):
     -----
     Each partition must sever at least one connection. A system without partitions
     has φₛ = 0. This includes a single unit, unless the function yields a
-    :class:`~pyphi.models.partitions.TotalCut` for it.
+    :class:`~pyphi.models.partitions.TotalCut` for it. A system that isn't strongly
+    connected has φₛ = 0 with every set, also with one that doesn't include a
+    partition with φ = 0.
 
     Under IIT 4.0, the system must not be strongly connected after a partition: some
     part of it must have no outputs to the rest (Albantakis et al. 2023, Eqs.
