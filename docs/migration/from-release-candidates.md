@@ -17,6 +17,11 @@ Compute a result again if one of these applies to it.
   bits when partitions are normalized, where *k* is the number of states of the unit it
   comes from. In rc4 every connection counted the same. The minimum partition can change,
   and with it the distinctions, the relations and Φ.
+- **Actual causes and effects.** They could be too large, because α was rounded before the
+  candidates were compared, so that some ties were missed. If two inputs of a noisy OR gate
+  are ON, for example, PyPhi could report both together as the cause of its output, although
+  each of them alone has the same α. Now it reports one of them, and `extended_purview`
+  lists both.
 - **`subset=` or `formalism=` passed to a method, in rc1 to rc3.** `Substrate.sia`,
   `complexes`, `maximal_complex`, `irreducible_sias`, `all_sias` and `System.sia` ignored
   both. They analyzed the whole substrate, with the version of IIT that was configured.
@@ -64,6 +69,8 @@ different structures have the same Φ, and the one you get is only a representat
   $\varphi_s = 0$, because it can't know the second-best partition then. For the current
   version of IIT, its values are those before the requirement for intrinsic information.
   `gap` is new and is `None` in older files.
+- **φ and Φ under IIT 3.0** aren't rounded to six decimal places any more. For the basic
+  example, Φ is 2.3125, where rc4 gave 2.312499.
 - **Labels of macro units** are the labels of their constituents, such as `AB`, instead of
   `n0` and `n1`.
 - **An empty purview** can have the reason `TPM_REDUCIBLE`, which means that the

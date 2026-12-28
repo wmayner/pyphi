@@ -138,7 +138,7 @@ lists the registered scheme names.
 | `PICK_SMALLEST_PURVIEW = False` (the 1.x default) | `purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]`, which keeps the largest tied purview |
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
 | `MEASURE = "PSQ2"`, `"MP2Q"` | the same names; the values are 1.44 times as large, because the logarithm now has base 2. With `"PSQ2"`, the Φ of IIT 3.0 also differs because two concepts are now compared over all the units of the system, not only over their purviews |
-| `MEASURE = "KLM"`, `"BLD"` | not available for IIT 3.0 |
+| `MEASURE = "KLM"`, `"BLD"` | `"AID"`, the same measure under another name; its values are 1.44 times as large for the same reason |
 | `PARALLEL_CUT_EVALUATION = False` and the like | delete the line; PyPhi uses one core unless asked for more |
 | `PARALLEL_*_EVALUATION = True` (a boolean) | `pyphi.config.parallel = True` (the five recommended levels already default to `{"parallel": True}`; set `parallel_*_evaluation = {"parallel": False}` only to opt a level out or tune its other keys) |
 
@@ -413,6 +413,12 @@ read this section before anything else.
   with zero loss among the ties of a reducible mechanism. The result now has
   only one, because one is enough to show that φ is 0. Ties with φ > 0 are
   still complete.
+- Recompute actual causes and effects. α was rounded before the purviews were
+  compared, so a tie could be missed. For a noisy OR gate, an rc could report
+  both inputs together, although each input alone has the same α. 2.0.0
+  reports one of them, and `extended_purview` lists both.
+- Under IIT 3.0, φ and Φ are no longer rounded to 6 decimal places, so they
+  change by about 10⁻⁶ (2.3125 instead of 2.312499 for the basic example).
 - For mixed alphabets, each severed link now costs the base-2 logarithm
   of the source unit's alphabet size. Recheck the winner and Φ. Recheck
   rare responses and weak dependencies in inferred connectivity too.
