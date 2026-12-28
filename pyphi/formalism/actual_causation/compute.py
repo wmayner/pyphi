@@ -524,6 +524,19 @@ def _get_partitions(transition, direction):
             yield partition
 
 
+def _is_unconnected(transition, direction):
+    """Return whether 𝒜 is 0 because the units of a transition are not all connected.
+
+    A partition of the causes or of the effects then separates them without a loss. This
+    holds only for both directions together: the partitions for one direction do not
+    separate the units that are only in the purviews (Albantakis et al. 2019,
+    Eqs. A1-A3).
+    """
+    return direction is Direction.BIDIRECTIONAL and not connectivity.is_weak(
+        transition.substrate.cm, transition.unit_indices
+    )
+
+
 def _sia(transition, direction, **options):
     """Return the irreducibility analysis of a transition, with its 𝒜.
 
@@ -553,23 +566,20 @@ def _sia(transition, direction, **options):
         log.info("Transition %s is empty; returning null SIA immediately.", transition)
         return _null_ac_sia(transition, direction, reasons=[NullResultReason.NO_SYSTEM])
 
-    # A partition of the causes or of the effects then separates the unconnected units
-    # and severs nothing. The partitions for one direction need not include it: they
-    # can't separate a unit that is only in the purviews (Albantakis et al. 2019,
-    # Eqs. A1-A3).
-    if direction is Direction.BIDIRECTIONAL and not connectivity.is_weak(
-        transition.substrate.cm, transition.unit_indices
-    ):
-        log.info("%s is not weakly connected; returning null SIA.", transition)
-        return _null_ac_sia(
-            transition, direction, reasons=[NullResultReason.NO_WEAK_CONNECTIVITY]
-        )
-
     log.debug("Finding unpartitioned account...")
     unpartitioned_account = _account(
         transition, direction, parallel=False, progress=False
     )
     log.debug("Found unpartitioned account.")
+
+    if _is_unconnected(transition, direction):
+        log.info("%s is not weakly connected; returning null SIA.", transition)
+        return _null_ac_sia(
+            transition,
+            direction,
+            unpartitioned_account,
+            reasons=[NullResultReason.NO_WEAK_CONNECTIVITY],
+        )
 
     if not unpartitioned_account:
         log.info("Empty unpartitioned account; returning null AC SIA immediately.")
@@ -602,7 +612,10 @@ def _sia(transition, direction, **options):
     if not ties:
         log.info("No partitions to evaluate; returning null AC SIA.")
         return _null_ac_sia(
-            transition, direction, reasons=[NullResultReason.NO_VALID_PARTITIONS]
+            transition,
+            direction,
+            unpartitioned_account,
+            reasons=[NullResultReason.NO_VALID_PARTITIONS],
         )
     result = _first(ties, lambda sia: sia.partition.lex_key())
     result.set_ties(ties)

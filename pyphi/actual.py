@@ -63,6 +63,7 @@ from .direction import Direction
 from .formalism.actual_causation import _probability
 from .formalism.actual_causation._ties import AlphaTies
 from .formalism.actual_causation.compute import _configured_repertoire_scheme
+from .formalism.actual_causation.compute import _is_unconnected
 from .formalism.actual_causation.compute import _partitioned_repertoire_product
 from .formalism.actual_causation.compute import probability_distance
 from .formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
@@ -1129,9 +1130,13 @@ def transitions(substrate, before_state, after_state):
 def _nexus_candidates(substrate, before_state, after_state, direction):
     """The analyses of the transitions with positive 𝒜, each computed once."""
     validate.is_substrate(substrate)
-    candidates = transitions(substrate, before_state, after_state)
     formalism = _active_ac_formalism()
-    return filter(None, (formalism.evaluate_system(t, direction) for t in candidates))
+    analyses = (
+        formalism.evaluate_system(transition, direction)
+        for transition in transitions(substrate, before_state, after_state)
+        if not _is_unconnected(transition, direction)
+    )
+    return filter(None, analyses)
 
 
 def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONAL):

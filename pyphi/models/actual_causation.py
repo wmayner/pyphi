@@ -1312,17 +1312,19 @@ class AcSystemIrreducibilityAnalysis(
         )
 
 
-def _null_ac_sia(transition, direction, alpha=0.0, reasons=None):
-    """Return an analysis with 𝒜 = 0 and empty accounts.
+def _null_ac_sia(transition, direction, account=None, reasons=None):
+    """Return an analysis with 𝒜 = 0, in which nothing is partitioned.
 
-    ``reasons`` is a list of :class:`~pyphi.models.explanation.NullResultReason`
-    that says why.
+    ``account`` has the causal links of the transition, by default none. ``reasons`` is
+    a list of :class:`~pyphi.models.explanation.NullResultReason` that says why 𝒜 is 0.
     """
+    if account is None:
+        account = Account(())
     return AcSystemIrreducibilityAnalysis(
         direction=direction,
-        alpha=alpha,
-        account=Account(()),
-        partitioned_account=Account(()),
+        alpha=0.0,
+        account=account,
+        partitioned_account=account,
         partition=transition.partition,
         before_state=transition.before_state,
         after_state=transition.after_state,
