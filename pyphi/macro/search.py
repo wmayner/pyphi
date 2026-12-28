@@ -47,6 +47,7 @@ from pyphi.conf import config
 from pyphi.conf import parallel_kwargs
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
+from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -723,6 +724,12 @@ class _Search:
         self.micro_history = _normalized_history(
             substrate, micro_history, bounds.max_micro_grain
         )
+        first = self.micro_history[0]
+        if bounds.max_micro_grain == 1 and not has_predecessor(
+            substrate.factored_tpm, first
+        ):
+            # Every candidate would be left out, as if none were irreducible.
+            raise exceptions.StateUnreachableForwardsError(first)
         self.bounds = bounds
         # The systems by their units, with None for those in an unreachable state.
         self._systems: dict[tuple[MacroUnit, ...], MacroSystem | None] = {}
@@ -1542,8 +1549,9 @@ def complexes(
     ValueError
         If the substrate is not binary, ``micro_history`` is too short or has an invalid
         state, or macro units are not defined for the configuration, as under IIT 3.0.
-    pyphi.exceptions.TransitionUnreachableError
-        If a state in ``micro_history`` cannot follow the one before it.
+    pyphi.exceptions.StateUnreachableError
+        If a state in ``micro_history`` cannot follow the one before it, or if nothing
+        leads to the current state and ``bounds`` allows no unit with several updates.
     pyphi.conf.ConfigurationError
         If ``prune`` is ``"certified"`` and there is no upper bound for the configured
         version of IIT.

@@ -206,11 +206,15 @@ def _evaluate_candidates(
     from pyphi.parallel import FilterFold
     from pyphi.parallel import map_fold
     from pyphi.parallel import map_reduce
+    from pyphi.system import System
 
     explicit: dict[UnitIndices, System] = (
         {} if candidates is None else _candidate_systems(substrate, state, candidates)
     )
     if candidates is None:
+        # If nothing leads to the state, this raises an error. Without it, every
+        # candidate would be skipped, as if none were irreducible.
+        System(substrate, state)
         sig = substrate.causally_significant_units
         iterable: Iterable[System] = reachable_systems(substrate, state, subset=sig)
         total = 2 ** len(sig) - 1

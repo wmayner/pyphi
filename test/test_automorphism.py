@@ -1,3 +1,4 @@
+import pickle
 from itertools import permutations
 
 import numpy as np
@@ -12,6 +13,7 @@ from pyphi import System
 from pyphi import automorphism as auto
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.partition import system_partitions
 from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
@@ -119,6 +121,27 @@ def test_exchanging_units_exchanges_the_partitions_of_tied_states():
     }
     assert set(cuts) == {(1, 0), (0, 1)}
     assert cuts[1, 0] == {(1 - a, 1 - b) for a, b in cuts[0, 1]}
+
+
+def test_the_order_for_tied_partitions_is_found_once_and_only_if_needed(monkeypatch):
+    """It takes long to find, and most searches never compare tied partitions."""
+    found = []
+    find = auto._canonical_frame_perms
+
+    def finding(*args, **kwargs):
+        found.append(find(*args, **kwargs))
+        return found[-1]
+
+    monkeypatch.setattr(auto, "_canonical_frame_perms", finding)
+    system = System(es.symmetric_triple_substrate(), (0, 0, 0))
+    partitions = list(system_partitions(system.unit_indices))
+    key = auto.canonical_partition_key_fn(system)
+    assert not found
+    keys = [key(partition) for partition in partitions]
+    # A worker process gets a copy like this one.
+    copy = pickle.loads(pickle.dumps(key))
+    assert [copy(partition) for partition in partitions] == keys
+    assert len(found) == 1
 
 
 def test_structure_signature_and_isomorphism():

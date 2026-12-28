@@ -30,9 +30,12 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Callable
 from collections.abc import Sequence
 from functools import cache
+from functools import cached_property
 from functools import lru_cache
+from functools import partial
 from itertools import permutations
 from itertools import product
 from operator import itemgetter
@@ -761,45 +764,38 @@ class CanonicalPartitionKey:
     canonical order of the system. If a symmetry of the system turns one partition into
     another, the two are equivalent, and the numbering of the units decides between
     them.
-    """
 
-    __slots__ = ("_flat_idx", "_n", "_perms", "_pos", "_units")
+    The canonical order is found when the key is first used. Most searches never use it,
+    because no partitions tie.
+    """
 
     def __init__(
         self,
         units: tuple[int, ...],
-        perms: tuple[tuple[int, ...], ...] | None,
+        find_perms: Callable[[], tuple[tuple[int, ...], ...] | None],
     ) -> None:
         self._units = units
-        self._n = len(units)
-        self._pos = {u: i for i, u in enumerate(units)}
-        self._perms = perms
-        if perms is not None:
-            n = self._n
-            self._flat_idx: tuple[np.ndarray, ...] | None = tuple(
-                (
-                    np.asarray(perm, dtype=np.intp)[:, None] * n
-                    + np.asarray(perm, dtype=np.intp)[None, :]
-                ).ravel()
-                for perm in perms
-            )
-        else:
-            self._flat_idx = None
+        self._find_perms = find_perms
 
-    def __getstate__(self) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...] | None]:
-        return (self._units, self._perms)
+    @cached_property
+    def _flat_idx(self) -> tuple[np.ndarray, ...] | None:
+        """For each canonical order, where the connections are in a flattened matrix."""
+        perms = self._find_perms()
+        if perms is None:
+            return None
+        orders = [np.asarray(perm, dtype=np.intp) for perm in perms]
+        n = len(self._units)
+        return tuple((order[:, None] * n + order).ravel() for order in orders)
 
-    def __setstate__(
-        self, state: tuple[tuple[int, ...], tuple[tuple[int, ...], ...] | None]
-    ) -> None:
-        units, perms = state
-        self.__init__(units, perms)
+    def __getstate__(self) -> dict[str, Any]:
+        # A worker process gets the orders and not the system.
+        return {"_units": self._units, "_flat_idx": self._flat_idx}
 
     def __call__(self, partition: Any) -> Any:
         raw = partition.lex_key()
         if self._flat_idx is None:
             return raw
-        if partition.is_null or self._n == 0:
+        if partition.is_null or not self._units:
             return (b"", raw)
         cut_mat = getattr(partition, "_cut_matrix", None)
         if (
@@ -808,9 +804,9 @@ class CanonicalPartitionKey:
         ):
             flat = np.asarray(cut_mat, dtype=np.uint8).ravel()
         else:
-            n = self._n
+            n = len(self._units)
             mat = np.zeros((n, n), dtype=np.uint8)
-            pos = self._pos
+            pos = {u: i for i, u in enumerate(self._units)}
             for src, dst in partition.removed_edges():
                 si = pos.get(src)
                 di = pos.get(dst)
@@ -853,14 +849,15 @@ def canonical_partition_key_fn(
     CanonicalPartitionKey
         A function of a partition.
     """
-    perms = _canonical_frame_perms(
+    find_perms = partial(
+        _canonical_frame_perms,
         system,
         state_pair=state_pair,
         mechanism=mechanism,
         purview=purview,
         specified_state=specified_state,
     )
-    return CanonicalPartitionKey(tuple(system.unit_indices), perms)
+    return CanonicalPartitionKey(tuple(system.unit_indices), find_perms)
 
 
 def _map_aligned(indices, aligned, mapping, state_mapping=None):

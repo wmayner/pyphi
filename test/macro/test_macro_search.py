@@ -2,6 +2,7 @@
 
 import math
 import warnings
+from functools import partial
 from types import SimpleNamespace
 
 import hypothesis.extra.numpy as hnp
@@ -13,6 +14,7 @@ from hypothesis import strategies as st
 
 from pyphi import analyze
 from pyphi import config
+from pyphi import exceptions
 from pyphi import numerics
 from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
@@ -1918,6 +1920,15 @@ def test_search_without_dropped_candidates_is_silent(search, history, bounds):
     if search is complexes and bounds is TWO_STEP:
         assert len(result.records) == 39
         assert len(_two_step_records(result)) == 12
+
+
+@pytest.mark.parametrize(
+    "search", [complexes, intrinsic_units, valid_systems, partial(analyze, grains=True)]
+)
+def test_a_state_that_cannot_occur_is_an_error(search):
+    """Every candidate would be dropped if all windows start at such a state."""
+    with IIT_4_CONFIG, pytest.raises(exceptions.StateUnreachableForwardsError):
+        search(_copy_nor_substrate(), (1, 0, 0))
 
 
 def test_dropped_candidate_warning_is_the_same_in_parallel():
