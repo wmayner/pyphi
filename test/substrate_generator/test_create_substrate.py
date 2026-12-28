@@ -573,3 +573,14 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     assert sub_big.size == n_big
     assert len(sub_big.unit_labels) == n_big
     assert sub_big.tpm.factors[0].size == 16
+
+
+def test_create_substrate_accepts_unit_labels():
+    spec = [
+        {"mechanism": "copy", "inputs": (1,), "params": {}},
+        {"mechanism": "copy", "inputs": (0,), "params": {}},
+    ]
+    s_new = create_substrate(spec, unit_labels=("X", "Y"))
+    s_pos = create_substrate(spec, ("X", "Y"))
+    assert tuple(s_new.unit_labels) == ("X", "Y")
+    assert tuple(s_pos.unit_labels) == ("X", "Y")

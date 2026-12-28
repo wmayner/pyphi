@@ -868,3 +868,12 @@ def test_estimate_analysis_grains_delegates_to_estimate_search():
         estimate_analysis(sub, scope=pyphi.CESScope.up_to_order(1), grains=True)
     with pytest.raises(ValueError, match="SearchBounds"):
         estimate_analysis(sub, grains="bad")
+
+
+def test_full_analysis_estimate_reports_none_like_its_argument():
+    substrate = examples.basic_substrate()
+    estimate = pyphi.estimate_analysis(substrate, (1, 0, 0))
+    assert estimate.compute is None
+    again = pyphi.estimate_analysis(substrate, (1, 0, 0), compute=estimate.compute)
+    assert again == estimate
+    assert pyphi.estimate_analysis(substrate, compute="sia").compute == "sia"

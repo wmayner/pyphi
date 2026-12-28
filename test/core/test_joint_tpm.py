@@ -179,3 +179,19 @@ def test_the_table_names_the_unit_of_each_index_level(labels):
     one = Substrate([[0.25], [0.75]], unit_labels=("Q",)).to_pandas()
     assert one.index.names == ["Q"]
     assert one.loc[1, "Q"] == 0.75
+
+
+def test_length_and_unit_labels_of_factored_and_joint_tpms():
+    sub = examples.basic_substrate()
+    ft = sub.factored_tpm
+    jt = sub.joint_tpm()
+    assert len(ft) == ft.n_units == 3
+    assert len(jt) == jt.n_units == 3
+    assert jt.unit_labels == ft.unit_labels == ("A", "B", "C")
+    assert ft.condition({"A": 1}) == ft.condition({0: 1})
+    assert ft.marginalize_out(["A", "C"]) == ft.marginalize_out([0, 2])
+    assert jt.condition({"A": 1}) == jt.condition({0: 1})
+    with pytest.raises(ValueError, match="unknown unit label"):
+        ft.condition({"Z": 1})
+    with pytest.raises(ValueError, match="unknown unit label"):
+        jt.condition({"Z": 1})

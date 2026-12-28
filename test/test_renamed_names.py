@@ -4,7 +4,6 @@ arguments renamed for one vocabulary keep their meaning."""
 import pkgutil
 import re
 
-import numpy as np
 import pytest
 
 import pyphi
@@ -166,56 +165,3 @@ def test_an_error_inside_a_property_keeps_its_own_message(cls, monkeypatch):
     monkeypatch.setattr(cls, "broken", property(lambda _: ().shape), raising=False)
     with pytest.raises(AttributeError, match="'tuple' object has no attribute 'shape'"):
         _ = cls.__new__(cls).broken
-
-
-def test_reachable_systems_takes_state_then_subset():
-    from pyphi.substrate import reachable_systems
-
-    substrate = examples.basic_substrate()
-    systems = list(reachable_systems(substrate, (1, 0, 0), subset=(0, 1)))
-    assert {s.unit_indices for s in systems} <= {(0, 1), (0,), (1,)}
-    assert all(s.state == (1, 0, 0) for s in systems)
-    with pytest.raises(TypeError):
-        list(reachable_systems(substrate, (0, 1), (1, 0, 0)))
-
-
-def test_matching_index_arguments_are_keyword_only():
-    from pyphi.matching import PerceptualSystem
-    from pyphi.matching import TriggeredTPM
-    from pyphi.matching import build_triggered_tpm
-
-    substrate = examples.basic_substrate()
-    with pytest.raises(TypeError):
-        PerceptualSystem(substrate, (1,), (0,))
-    with pytest.raises(TypeError):
-        build_triggered_tpm(substrate, (0,), (1,), tau=1, tau_clamp=1)
-    with pytest.raises(TypeError):
-        TriggeredTPM(np.ones((2, 2)), (0,), (1,), substrate.unit_labels)
-
-
-def test_full_analysis_estimate_reports_none_like_its_argument():
-    substrate = examples.basic_substrate()
-    estimate = pyphi.estimate_analysis(substrate, (1, 0, 0))
-    assert estimate.compute is None
-    again = pyphi.estimate_analysis(substrate, (1, 0, 0), compute=estimate.compute)
-    assert again == estimate
-    assert pyphi.estimate_analysis(substrate, compute="sia").compute == "sia"
-
-
-def test_dynamics_seed_and_rng_are_keyword_only_and_exclusive():
-    from pyphi import dynamics
-
-    tpm = np.array([[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]])
-    with pytest.raises(TypeError):
-        dynamics.simulate(tpm, (0, 0), 3, None, None, 0)  # type: ignore[misc]
-    with pytest.raises(TypeError, match="at most one"):
-        dynamics.simulate(tpm, timesteps=3, seed=0, rng=np.random.default_rng(0))
-    with pytest.raises(TypeError, match="at most one"):
-        dynamics.mean_dynamics(
-            tpm, repetitions=1, timesteps=3, seed=0, rng=np.random.default_rng(0)
-        )
-    with pytest.raises(TypeError):
-        dynamics.mean_dynamics(tpm, 1, 0)  # type: ignore[misc]
-    first = dynamics.mean_dynamics(tpm, repetitions=2, timesteps=3, seed=1)
-    second = dynamics.mean_dynamics(tpm, repetitions=2, timesteps=3, seed=1)
-    assert np.array_equal(first, second)

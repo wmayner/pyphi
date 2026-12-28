@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
@@ -16,8 +17,10 @@ from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import CG_TPM
 from test.macro.test_macro_tpm import _asymmetric_substrate
 from test.macro.test_macro_tpm import _bbx_micro_tpm
@@ -480,3 +483,22 @@ def test_identity_macro_system_equals_the_micro_system_under_2026(
     assert_nontrivial(expected)
     assert expected["ces"]["relations"]
     assert_same_analysis(expected, got)
+
+
+def test_macro_system_apply_partition_preserves_macro_fields_and_hash():
+    tpm = np.array([[0.1, 0.2], [0.3, 0.85], [0.85, 0.55], [0.65, 0.7]])
+    sub = Substrate(tpm, unit_labels=("A", "B"))
+    unit = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
+    with IIT_4_CONFIG:
+        ms = MacroSystem.from_micro(sub, (unit,), ((0, 0),))
+        h1 = hash(ms)
+        assert hash(ms) == h1
+        part = DirectedBipartition(Direction.EFFECT, (0,), (0,))
+        cut_ms = ms.apply_partition(part)
+        assert type(cut_ms) is MacroSystem
+        assert cut_ms.macro_units == ms.macro_units
+        assert cut_ms.micro_substrate == ms.micro_substrate
+        assert cut_ms.micro_history == ms.micro_history
+        assert cut_ms.cause_marginal is ms.cause_marginal
+        assert cut_ms != ms
+        assert hash(cut_ms) != h1

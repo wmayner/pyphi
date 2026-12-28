@@ -481,3 +481,17 @@ def test_transition_queries_do_not_depend_on_unit_order():
         transition.find_mip(Direction.CAUSE, (0,), None)
     with pytest.raises(TypeError, match="got None"):
         transition.find_actual_cause(None)
+
+
+def test_compute_full_alias_across_entry_points():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        full = pyphi.analyze(sub, (1, 0, 0), compute="full")
+        none = pyphi.analyze(sub, (1, 0, 0), compute=None)
+        assert full == none
+        sw_full = pyphi.sweep(sub, states=[(1, 0, 0)], compute="full")
+        sw_none = pyphi.sweep(sub, states=[(1, 0, 0)], compute=None)
+        assert sw_full == sw_none
+        tr_full = pyphi.analyze_trajectory(sub, [(1, 0, 0)], compute="full")
+        tr_none = pyphi.analyze_trajectory(sub, [(1, 0, 0)], compute=None)
+        assert tr_full.to_pandas().equals(tr_none.to_pandas())

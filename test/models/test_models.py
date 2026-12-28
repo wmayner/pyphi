@@ -3,8 +3,10 @@ from collections import namedtuple
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Direction
 from pyphi import config
+from pyphi import examples
 from pyphi import exceptions
 from pyphi import models  # used by other tests in this module
 from pyphi.labels import UnitLabels
@@ -1353,3 +1355,40 @@ def test_distinctions_sum_phi_uses_compensated_summation():
         ]
     )
     assert ds.sum_phi() == 1.0
+
+
+def test_mice_is_true_if_phi_is_positive():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        sys = pyphi.System(sub, (1, 0, 0))
+        zero_mie = sys.mie((0,))
+        pos_mic = sys.mic((1,))
+        assert zero_mie.phi == 0.0
+        assert bool(zero_mie) is False
+        assert bool(pos_mic) is True
+
+
+def test_direction_indexing_on_distinction_and_sia():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        analysis = pyphi.analyze(sub, (1, 0, 0))
+        d = analysis.ces["B"]
+        assert d[Direction.CAUSE] is d.cause
+        assert d[Direction.EFFECT] is d.effect
+        with pytest.raises(KeyError):
+            _ = d["CAUSE"]  # type: ignore[index]
+        with pytest.raises(KeyError):
+            _ = d[0]  # type: ignore[index]
+        with pytest.raises(TypeError):
+            iter(d)  # type: ignore[call-overload]
+
+        sia = analysis.sia
+        assert sia[Direction.CAUSE] is sia.cause
+        assert sia[Direction.EFFECT] is sia.effect
+        assert sia.system_state[Direction.CAUSE] is sia.system_state.cause
+        with pytest.raises(KeyError):
+            _ = sia["CAUSE"]  # type: ignore[index]
+        with pytest.raises(KeyError):
+            _ = sia[0]  # type: ignore[index]
+        with pytest.raises(TypeError):
+            iter(sia)  # type: ignore[call-overload]

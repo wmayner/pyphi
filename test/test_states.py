@@ -371,3 +371,14 @@ def test_sparse_replay_checks_all_tied_states_before_scoring(monkeypatch):
             tied = replace(cause, _ties=(cause, other))
             with pytest.raises(ValueError):
                 system.sia(system_state=replace(state, cause=tied))
+
+
+def test_transition_coerces_custom_state_labels():
+    sub = Substrate(
+        np.array([[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]),
+        state_space=("off", "on"),
+        unit_labels=("A", "B"),
+    )
+    t = Transition(sub, ("on", "off"), ("off", "on"), ("A", "B"), ("A", "B"))
+    assert t.before_state == (1, 0)
+    assert t.after_state == (0, 1)

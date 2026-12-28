@@ -9,6 +9,8 @@ import pytest
 
 import pyphi
 from pyphi.direction import Direction
+from pyphi.formalism import _distinctions
+from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.relations import AnalyticalRelations
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
@@ -644,3 +646,51 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
         assert copy.distinctions.resolution_method == "greedy"
         assert copy.distinctions.composition == part.distinctions.composition
         assert not copy.big_phi_is_lower_bound
+
+
+def test_analyze_all_distinctions_of_a_high_treewidth_grid(monkeypatch):
+    """All distinctions can be computed where the specified state cannot."""
+    # Too wide for the exact search for the state that the system specifies.
+    grid, state = noisy_copy_grid(10)
+    patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(explicit=((0,), (0, 1))))
+
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        expected = pyphi.System(grid, state).all_distinctions(scope=patch_scope)
+        got = pyphi.analyze(grid, state, compute="all_distinctions", scope=patch_scope)
+        assert isinstance(got, UnresolvedDistinctions)
+        assert got == expected
+        assert len(got) > 0
+
+        traj = pyphi.analyze_trajectory(
+            grid,
+            [state],
+            compute="all_distinctions",
+            scope=patch_scope,
+            parallel=False,
+        )
+        assert traj[0] == expected
+        assert traj.df.loc[0, "congruence"] == "unresolved"
+
+        sw = pyphi.sweep(
+            grid,
+            states=[state],
+            compute="all_distinctions",
+            scope=patch_scope,
+            parallel=False,
+        )
+        assert sw[0] == expected
+        assert sw.df.loc[0, "congruence"] == "unresolved"
+
+        # Those of the structure fail before any distinction is evaluated.
+        calls = 0
+        orig = _distinctions.compute_distinctions
+
+        def spy(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return orig(*args, **kwargs)
+
+        monkeypatch.setattr(_distinctions, "compute_distinctions", spy)
+        with pytest.raises(ValueError, match=r"infeasible.*all_distinctions"):
+            pyphi.analyze(grid, state, compute="distinctions", scope=patch_scope)
+        assert calls == 0

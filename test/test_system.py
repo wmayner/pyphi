@@ -1,22 +1,27 @@
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
+from pyphi import validate
 from pyphi.conf import presets
+from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
 from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import RepertoireIrreducibilityAnalysis
+from pyphi.models.partitions import NullCut
 from pyphi.system import System
 
 from . import example_substrates
 from .conftest import IIT_3_CONFIG
+from .conftest import IIT_4_CONFIG
 from .conftest import skip_if_no_emd_backend
 
 
@@ -1046,3 +1051,124 @@ def test_mixed_units_across_system_queries():
         assert system.find_mice(direction, mixed) == system.find_mice(direction, direct)
         assert system.distinction(mixed) == system.distinction(direct)
         assert system.indices2units(mixed) == system.indices2units((1, 0))
+
+
+def test_proper_marginals_preserve_state_space_and_cache_per_convention():
+    sub = Substrate(
+        np.array([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]]),
+        state_space=(("off", "on"), ("lo", "hi")),
+    )
+    sys = System(sub, ("off", "hi"))
+    assert sys.proper_effect_marginal.state_space == (("off", "on"), ("lo", "hi"))
+    assert sys.proper_cause_marginal.state_space == (("off", "on"), ("lo", "hi"))
+    with config.override(background_conditioning="CAUSAL_MARGINALIZATION"):
+        cm_a = sys.proper_cause_marginal
+        assert sys.proper_cause_marginal is cm_a
+    with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+        cm_b = sys.proper_cause_marginal
+        assert cm_b.state_space == (("off", "on"), ("lo", "hi"))
+        assert sys.proper_cause_marginal is cm_b
+
+
+def test_apply_partition_skips_redundant_reachability_and_isolates_caches(monkeypatch):
+    with IIT_4_CONFIG:
+        sub = examples.basic_substrate()
+        sys = System(sub, (1, 1, 0))
+        _ = hash(sys)
+        _ = sys._fingerprint
+        _ = sys.cm
+
+        calls = 0
+        orig = validate.state_reachable
+
+        def spy(s):
+            nonlocal calls
+            calls += 1
+            return orig(s)
+
+        monkeypatch.setattr(validate, "state_reachable", spy)
+        part = DirectedBipartition(Direction.CAUSE, (0,), (1, 2))
+        cut_sys = sys.apply_partition(part)
+        assert calls == 0
+        assert cut_sys.partition == part
+        assert cut_sys.is_partitioned is True
+        assert cut_sys != sys
+        assert hash(cut_sys) != hash(sys)
+        assert cut_sys._fingerprint != sys._fingerprint
+        assert not np.array_equal(cut_sys.cm, sys.cm)
+        assert cut_sys.effect_marginal is sys.effect_marginal
+        assert cut_sys.cause_marginal is sys.cause_marginal
+
+        # Applying None restores a NullCut equal to the unpartitioned system.
+        uncut = cut_sys.apply_partition(None)  # type: ignore[arg-type]
+        assert isinstance(uncut.partition, NullCut)
+        assert uncut == sys
+        assert hash(uncut) == hash(sys)
+
+        # Mismatched partition indices are still rejected.
+        bad = DirectedBipartition(Direction.CAUSE, (0,), (1,))
+        with pytest.raises(ValueError, match="not equal to"):
+            sys.apply_partition(bad)
+
+
+def test_apply_partition_rechecks_reachability_when_conditioning_changes():
+    sub = examples.basic_substrate()
+    part = DirectedBipartition(Direction.CAUSE, (0,), (1,))
+    with IIT_4_CONFIG:
+        # (1, 1, 0) on subset (0, 1) is reachable under CAUSAL_MARGINALIZATION
+        # but unreachable when holding background C=0 fixed; apply_partition
+        # must recheck reachability under the new conditioning.
+        sys_unreach = System(sub, (1, 1, 0), subset=(0, 1))
+        with (
+            config.override(background_conditioning="CONDITION_CURRENT_STATE"),
+            pytest.raises(StateUnreachableForwardsError),
+        ):
+            sys_unreach.apply_partition(part)
+
+        # (1, 0, 0) on subset (0, 1) is reachable under both conventions;
+        # switching conditioning rechecks and updates _checked_conditioning.
+        sys_reach = System(sub, (1, 0, 0), subset=(0, 1))
+        with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+            cut_sys = sys_reach.apply_partition(part)
+            assert cut_sys._checked_conditioning == "CONDITION_CURRENT_STATE"
+
+
+def test_substrate_and_system_hash_caching():
+    sub1 = examples.basic_substrate()
+    sub2 = examples.basic_substrate()
+    assert sub1 == sub2
+    assert hash(sub1) == hash(sub2)
+    assert sub1._hash == hash(sub1)
+
+    with IIT_4_CONFIG:
+        s1 = System(sub1, (1, 1, 0))
+        s2 = System(sub2, (1, 1, 0))
+        assert s1 == s2
+        assert hash(s1) == hash(s2)
+        assert s1.__dict__["_hash"] == hash(s1)
+
+
+def test_system_and_substrate_ces_distinctions_options():
+    sub = examples.basic_substrate()
+    scope = pyphi.CESScope.up_to_order(1)
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        sys = pyphi.System(sub, (1, 0, 0))
+        ces_seq = sys.ces(parallel=False, progress=False)
+        ces_sub = sub.ces((1, 0, 0), parallel=False, progress=False)
+        assert ces_seq == ces_sub
+
+        d_congruent = sys.distinctions(scope=scope, parallel=False, progress=False)
+        d_all = sys.all_distinctions(scope=scope, parallel=False, progress=False)
+        assert len(d_congruent) <= len(d_all)
+
+        # Positional new_purview on expand_repertoire
+        rep_c = sys.cause_repertoire((0,), (1,))
+        rep_e = sys.effect_repertoire((0,), (1,))
+        assert np.allclose(
+            sys.expand_repertoire(Direction.CAUSE, rep_c, (1, 2)),
+            sys.expand_repertoire(Direction.CAUSE, rep_c, new_purview=(1, 2)),
+        )
+        assert np.allclose(
+            sys.expand_repertoire(Direction.EFFECT, rep_e, (1, 2)),
+            sys.expand_repertoire(Direction.EFFECT, rep_e, new_purview=(1, 2)),
+        )
