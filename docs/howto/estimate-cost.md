@@ -153,7 +153,9 @@ different quantity.
   network together, unless overlapping systems tie for the highest $\varphi_s$. PyPhi then
   compares their Φ, which takes the Φ-structure of each. In a symmetric network, many large
   systems can tie. In a ring of 17 majority gates, for example, 17 systems of 14 units do, and
-  the search never finishes in practice.
+  the search never finishes in practice. If all units are the same and all are connected, both
+  kinds of ties are common, and finding the complexes of 9 units takes longer than for 12
+  units with random weights.
 - **Memory.** {doc}`cache` explains how to limit it, which matters most when several
   processes run at once.
 
