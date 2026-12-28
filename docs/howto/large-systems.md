@@ -174,10 +174,10 @@ $\varphi_s > 0$
 | Network | Minimum partition found |
 | --- | --- |
 | Every unit is an input to every unit | in 1,246 of 1,247 systems |
-| Three inputs per unit | in 245 of 247 systems |
+| Three inputs per unit | in 246 of 247 systems |
 
-In the three others, the normalized $\varphi$ of the partition was up to twice as high as that
-of the minimum partition, and $\varphi_s$ was 0.5 to 1.8 times as high. Larger systems have many
+In the two others, the normalized $\varphi$ of the partition was at most 3% higher than that of
+the minimum partition, but $\varphi_s$ was 0.45 and 1.8 times as high. Larger systems have many
 more partitions, so there the search may miss the minimum more often.
 
 For the state that it reports, `sia.partition_score` is an upper bound on the smallest

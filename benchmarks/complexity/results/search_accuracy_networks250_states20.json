@@ -14,10 +14,10 @@
   ],
   "n_networks": 250,
   "max_states": 20,
-  "jobs": 40,
+  "jobs": 32,
   "run_label": "",
-  "pyphi": "2.0.0rc5.dev1245+gd056291a",
-  "commit": "d056291a45a253fa86146d0d207c52c14989463a",
+  "pyphi": "2.0.0rc5.dev879+g17c8deaa.d20261228",
+  "commit": "78f6d88d2cddb8a0bb4b4efe66674a019fd1e3a3",
   "python": "3.13.18",
   "formalism": "IIT_4_0_2026"
  },
@@ -84,13 +84,9 @@
    "8": {
     "systems": 250,
     "positive_phi": 108,
-    "found_minimum": 107,
-    "score_ratio_when_missed": [
-     2.082
-    ],
-    "phi_ratio_when_missed": [
-     0.911
-    ],
+    "found_minimum": 108,
+    "score_ratio_when_missed": [],
+    "phi_ratio_when_missed": [],
     "false_positive": 0
    },
    "10": {
@@ -132,13 +128,11 @@
    "all": {
     "systems": 1250,
     "positive_phi": 203,
-    "found_minimum": 201,
+    "found_minimum": 202,
     "score_ratio_when_missed": [
-     1.007,
-     2.082
+     1.007
     ],
     "phi_ratio_when_missed": [
-     0.911,
      1.774
     ],
     "false_positive": 0
@@ -1457,7 +1451,7 @@
 {"family": "sparse", "n": 8, "seed": 36, "state": "11100011", "phi": 0.003328405260909821, "phi_faster": 0.0033284052609098315, "score": 0.0002773671050758184, "score_faster": 0.0002773671050758193},
 {"family": "sparse", "n": 8, "seed": 37, "state": "11100001", "phi": 0.006448836784415192, "phi_faster": 0.006448836784415191, "score": 0.0005374030653679326, "score_faster": 0.0005374030653679325},
 {"family": "sparse", "n": 8, "seed": 42, "state": "10010001", "phi": 0.0014878174283680882, "phi_faster": 0.0014878174283681053, "score": 9.918782855787254e-05, "score_faster": 9.918782855787369e-05},
-{"family": "sparse", "n": 8, "seed": 44, "state": "01101110", "phi": 0.007068566553366691, "phi_faster": 0.006439399445483563, "score": 0.0004417854095854182, "score_faster": 0.0009199142064976519},
+{"family": "sparse", "n": 8, "seed": 44, "state": "01101110", "phi": 0.007068566553366691, "phi_faster": 0.007068566553366732, "score": 0.0004417854095854182, "score_faster": 0.00044178540958542074},
 {"family": "sparse", "n": 8, "seed": 48, "state": "11100000", "phi": 0.019900317238430998, "phi_faster": 0.01990031723843099, "score": 0.0013266878158953999, "score_faster": 0.0013266878158953994},
 {"family": "sparse", "n": 8, "seed": 49, "state": "10001101", "phi": 0.03328795462408284, "phi_faster": 0.03328795462408292, "score": 0.004755422089154692, "score_faster": 0.004755422089154702},
 {"family": "sparse", "n": 8, "seed": 52, "state": "01100001", "phi": 0.005462161915332296, "phi_faster": 0.005462161915332287, "score": 0.0003413851197082685, "score_faster": 0.0003413851197082679},
