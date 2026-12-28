@@ -147,6 +147,18 @@ def _registered(client: str, directory: Path) -> str | None:
         return None
 
 
+def _scope_and_command(entry: str) -> tuple[str, str]:
+    """Return the scope and the command in what :func:`_registered` returns.
+
+    Both clients write one property on each line, such as ``Args: -m pyphi.mcp``. For
+    Codex, which has no scopes, the scope is empty.
+    """
+    lines = (line.partition(":") for line in entry.splitlines())
+    found = {name.strip().lower(): value.strip() for name, _, value in lines}
+    scope = found.get("scope", "").partition(" ")[0].lower()
+    return scope, f"{found.get('command')} {found.get('args')}"
+
+
 def _other_server(where: str, entry: str) -> FileExistsError:
     return FileExistsError(
         f"{where} already has a different server named pyphi:\n{entry.strip()}\n"
@@ -155,7 +167,11 @@ def _other_server(where: str, entry: str) -> FileExistsError:
 
 
 def register(
-    client: str, scope: str, directory: Path, command: list[str], force: bool = False
+    client: str,
+    scope: str | None,
+    directory: Path,
+    command: list[str],
+    force: bool = False,
 ) -> str:
     """Register the server with Claude Code or Codex, with the client's own command.
 
@@ -163,9 +179,10 @@ def register(
     ----------
     client : {"claude-code", "codex"}
         The application.
-    scope : {"local", "project", "user"}
+    scope : {"local", "project", "user"} or None
         For Claude Code, whether the server is for the user in this project, for everyone
-        who uses the project, or for the user in all projects. Codex has one list of
+        who uses the project, or for the user in all projects. ``None`` means the first,
+        unless this server is already there in another scope. Codex has one list of
         servers, for all projects.
     directory : Path
         The project.
@@ -188,19 +205,26 @@ def register(
         command, for the user to run.
     """
     name = agents.AGENTS[client][1]
-    add = _command(client, "add", scope, "--", *command)
+    target = scope or "local"
+    add = _command(client, "add", target, "--", *command)
     try:
         present = _registered(client, directory)
         if present is not None:
-            if all(part in present for part in command):
+            where, launched = _scope_and_command(present)
+            same = launched == " ".join(command)
+            if same and (not where or scope in (None, where)):
                 return f"{name} already has this server"
-            if not force:
+            if not same and not force:
                 raise _other_server(name, present)
-            # This fails if the other server has another scope, where it stays.
-            with contextlib.suppress(RuntimeError):
-                agents.execute(_command(client, "remove", scope), directory)
+            if force:
+                # This fails if the other server has another scope, where it stays.
+                with contextlib.suppress(RuntimeError):
+                    agents.execute(_command(client, "remove", target), directory)
         agents.execute(add, directory)
     except (FileNotFoundError, RuntimeError) as error:
+        if "already exists" in str(error):
+            # In this scope, while the entry that the client showed has another one.
+            raise FileExistsError(f"{error}. Pass --force to replace it.") from None
         raise RuntimeError(
             f"could not register the server with {name} ({error}). "
             f"Run this in {directory}:\n{shlex.join(add)}"
@@ -673,7 +697,6 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--scope",
         choices=("local", "project", "user"),
-        default="local",
         help=(
             "for Claude Code: local (default), for you in this project; project, for "
             "everyone who uses it, in the file .mcp.json; or user, for you in all "
@@ -766,7 +789,7 @@ def _plan(args: argparse.Namespace) -> list[str]:
     entry = {"mcpServers": {"pyphi": json_entry(command)}}
     entry = json.dumps(entry, indent=2, ensure_ascii=False)
     if args.client in PROGRAMS:
-        add = _command(args.client, "add", args.scope, "--", *command)
+        add = _command(args.client, "add", args.scope or "local", "--", *command)
         lines = [
             f"In {args.directory}:\n{shlex.join(add)}",
             f"The same for other applications:\n{entry}",
@@ -814,7 +837,7 @@ def _install_steps(args: argparse.Namespace) -> list[Callable[[], list[str]]]:
 def _uninstall_steps(args: argparse.Namespace) -> list[Callable[[], list[str]]]:
     def server() -> list[str]:
         if args.client in PROGRAMS:
-            return unregister(args.client, args.scope, args.directory)
+            return unregister(args.client, args.scope or "local", args.directory)
         return unregister_in_desktop()
 
     def instructions() -> list[str]:
