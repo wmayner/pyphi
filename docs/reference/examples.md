@@ -85,12 +85,21 @@ gallery(
 gallery("iit4_2023_fig7", "iit4_2023_fig7_inactivated")
 ```
 
-## Larger units in earlier versions of IIT
+## Larger units
 
-These networks were made for versions of the theory that did not require the units inside
-a macro unit to form an integrated whole. IIT 4.0 does, and the groups described here
-don't, so a search across grains does not find them. For networks with valid macro units,
-see {doc}`/howto/grain-search` and {doc}`/tutorials/macro`.
+The complex of this network is a single macro unit, made of both of its units. A search
+across grains finds it. {doc}`/howto/grain-search` and {doc}`/tutorials/macro` have larger
+networks with macro units.
+
+```{code-cell} python
+:tags: [remove-input]
+
+gallery("marshall_2026_fig4")
+```
+
+The next networks were made for versions of the theory that did not require the units
+inside a macro unit to form an integrated whole. IIT 4.0 does, and the groups described
+here don't, so a search across grains does not find them.
 
 ```{code-cell} python
 :tags: [remove-input]

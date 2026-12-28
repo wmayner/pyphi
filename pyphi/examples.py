@@ -121,6 +121,7 @@ __all__ = [
     "marshall_2023_fig1_substrate",
     "marshall_2023_fig2_substrate",
     "marshall_2023_fig3_substrate",
+    "marshall_2026_fig4_substrate",
     "mayner_2026_monad_substrate",
     "pqr_substrate",
     "pqr_system",
@@ -2384,6 +2385,33 @@ def marshall_2023_fig3_substrate(moderate="forward"):
         functools.partial(ising.probability, temperature=1 / 0.2)
     ] * 2
     return build_substrate(units, w, unit_labels=UnitLabels("ABCDEFGH", range(n)))
+
+
+# --------------------------------------------------------------------------- #
+# Marshall, Findlay, Albantakis & Tononi (2026), Intrinsic units, niag013
+# --------------------------------------------------------------------------- #
+
+
+@register_example
+def marshall_2026_fig4_substrate():
+    """Two noisy AND gates that form a single macro unit.
+    A minimal network in which a macro unit has a higher φₛ than every system of micro
+    units (Marshall et al. 2026, Fig 4).
+
+    A unit is ON next with probability 0.95 if both units are ON, 0.06 if only the other
+    unit is ON, and 0.05 if neither or only the unit itself is.
+
+    Notes
+    -----
+    The values are for both units OFF, the paper's state. As two micro units, A and B have
+    φₛ = 0.005. The system that a search across grains finds
+    (:func:`pyphi.macro.complexes`) is one macro unit made of A and B. Under IIT 4.0
+    (2023) that unit is ON when both A and B are, and its φₛ is 0.788, as in the paper.
+    Under IIT 4.0 (2026) it is ON when at least one of them is, and its φₛ is 0.148.
+    """
+    # The rows are the current states 00, 10, 01 and 11 of A and B.
+    tpm = np.array([[0.05, 0.05], [0.05, 0.06], [0.06, 0.05], [0.95, 0.95]])
+    return Substrate(tpm, unit_labels=("A", "B"))
 
 
 # --------------------------------------------------------------------------- #

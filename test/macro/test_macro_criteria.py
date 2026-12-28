@@ -5,6 +5,7 @@ import pytest
 
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.examples import marshall_2026_fig4_substrate as min_substrate
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import canonical_units
 from pyphi.macro.criteria import constituent_system
@@ -16,11 +17,6 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from test.conftest import IIT_4_CONFIG
-from test.macro.test_macro_tpm import MIN_TPM
-
-
-def min_substrate():
-    return Substrate(MIN_TPM, unit_labels=("A", "B"))
 
 
 def bu_substrate():

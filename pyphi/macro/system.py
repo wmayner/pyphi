@@ -167,11 +167,9 @@ class MacroSystem(System):
         Two units that are rarely 1 unless both were 1 before, and a macro unit that is
         1 when either of them is:
 
-        >>> import numpy as np
         >>> import pyphi
         >>> from pyphi.macro import MacroSystem, MacroUnit, coarse_grain
-        >>> tpm = np.array([[0.05, 0.05], [0.05, 0.06], [0.06, 0.05], [0.95, 0.95]])
-        >>> substrate = pyphi.Substrate(tpm, unit_labels=["A", "B"])
+        >>> substrate = pyphi.examples.marshall_2026_fig4_substrate()
         >>> either = MacroUnit((0, 1), update_grain=1, mapping=coarse_grain(2, [1, 2]))
         >>> system = MacroSystem.from_micro(substrate, [either], (0, 0))
 

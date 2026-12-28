@@ -11,6 +11,7 @@ from pyphi import exceptions
 from pyphi.conf import presets
 from pyphi.convert import state_by_unit2state_by_state
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.examples import marshall_2026_fig4_substrate
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.tpm import _background_weights_cause
 from pyphi.macro.tpm import _discounted_probabilities
@@ -31,15 +32,6 @@ from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import unit_subset
 from test.macro.test_macro_sequence_distributions import _peak_bytes
-
-MIN_TPM = np.array(
-    [
-        [0.05, 0.05],
-        [0.05, 0.06],
-        [0.06, 0.05],
-        [0.95, 0.95],
-    ]
-)
 
 CG_TPM = np.array(
     [
@@ -273,7 +265,7 @@ class TestHandComputedTinyCase:
     """
 
     def test_min_macro_tpm(self):
-        substrate = Substrate(MIN_TPM, unit_labels=("A", "B"))
+        substrate = marshall_2026_fig4_substrate()
         units = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
         cause, effect = macro_tpms(substrate, units, ((0, 0),))
         expected_off = 0.05 * 0.05 + 2 * 0.01 * 0.05 / 3

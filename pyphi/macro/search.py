@@ -1579,10 +1579,8 @@ def complexes(
     Two units that are rarely 1 unless both were 1 before. The complex is not the system
     of the two units, but a single macro unit that is 1 when at least one of them is:
 
-    >>> import numpy as np
-    >>> import pyphi
-    >>> tpm = np.array([[0.05, 0.05], [0.05, 0.06], [0.06, 0.05], [0.95, 0.95]])
-    >>> substrate = pyphi.Substrate(tpm, unit_labels=["A", "B"])
+    >>> from pyphi import examples
+    >>> substrate = examples.marshall_2026_fig4_substrate()
     >>> result = complexes(substrate, (0, 0))
     >>> [round(float(found.phi), 3) for found in result]
     [0.148]

@@ -1,15 +1,13 @@
 """Round-trip serialization of units-bearing Complex objects."""
 
-import numpy as np
-
 from pyphi import config
 from pyphi import serialize
 from pyphi.conf import presets
+from pyphi.examples import marshall_2026_fig4_substrate
 from pyphi.macro.search import SearchBounds
 from pyphi.macro.search import complexes
 from pyphi.macro.units import MacroUnit
 from pyphi.models.complex import ExcludedCandidate
-from pyphi.substrate import Substrate
 
 
 def test_excluded_candidate_units_roundtrip():
@@ -28,8 +26,7 @@ def test_excluded_candidate_without_units_roundtrip():
 
 
 def test_macro_complex_roundtrip():
-    tpm = np.array([[0.05, 0.05], [0.05, 0.06], [0.06, 0.05], [0.95, 0.95]])
-    substrate = Substrate(tpm, unit_labels=("A", "B"))
+    substrate = marshall_2026_fig4_substrate()
     with config.override(**presets.iit4_2023):
         result = complexes(substrate, (0, 0), bounds=SearchBounds())
     top = result.complexes[0]

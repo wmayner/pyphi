@@ -26,7 +26,6 @@ from pyphi.macro import valid_systems
 from pyphi.substrate import Substrate
 from test.hypothesis_utils import example_budget
 from test.macro.test_macro_tpm import CG_TPM
-from test.macro.test_macro_tpm import MIN_TPM
 
 BOTH_VERSIONS = pytest.mark.parametrize(
     "preset", [presets.iit4_2023, presets.iit4_2026], ids=["2023", "2026"]
@@ -46,6 +45,9 @@ def pair(on):
     return [[on[a + 2 * b], on[b + 2 * a]] for b in (0, 1) for a in (0, 1)]
 
 
+PAPER_PAIR = pair([0.05, 0.05, 0.06, 0.95])  # Example 1 of Marshall et al. (2026)
+
+
 def found(result):
     """The complexes of a search: micro units, φₛ, and the units themselves."""
     return [(c.unit_indices, float(c.phi), c.macro_units) for c in result]
@@ -57,8 +59,7 @@ def enumerate_background(**bounds):
 
 @BOTH_VERSIONS
 def test_background_over_one_update_does_not_hide_the_complex(preset):
-    """Example 1 of Marshall et al. (2026), with an unconnected unit."""
-    substrate = with_coin(MIN_TPM)
+    substrate = with_coin(PAPER_PAIR)
     with config.override(**preset):
         expected = complexes(substrate, (0, 0, 0))
         result = complexes(substrate, (0, 0, 0), bounds=enumerate_background())
@@ -206,7 +207,7 @@ def test_a_unit_that_can_be_built_in_two_ways_is_one_unit(preset, on, state, phi
 
 
 def test_systems_over_one_update_are_listed_without_background():
-    substrate = with_coin(MIN_TPM)
+    substrate = with_coin(PAPER_PAIR)
     bounds = enumerate_background()
     unit = MacroUnit((0, 1), 1, coarse_grain(2, {2}), (2,))
     with config.override(**presets.iit4_2023):
