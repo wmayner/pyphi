@@ -77,7 +77,7 @@ def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
     """Compute one part of a task. An error in it doesn't stop the others."""
     try:
         result = compute(part)
-    except Exception:
+    except (Exception, SystemExit):  # A user's function can call `sys.exit`.
         return CellOutput("error", traceback=_traceback.format_exc())
     return (
         CellOutput("skipped")

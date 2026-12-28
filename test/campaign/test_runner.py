@@ -102,6 +102,21 @@ def test_processes_divide_the_items_of_a_task(tmp_path, monkeypatch, workers):
     assert "ValueError" in second.traceback
 
 
+def exits_if_negative(item):
+    if item < 0:
+        sys.exit("this item is negative")
+    return item
+
+
+def test_a_function_that_exits_fails_only_its_own_item(tmp_path):
+    camp = Campaign.map(exits_if_negative, [1, -1, 2], jobs=1).write(tmp_path / "camp")
+    assert camp.run(mode="sequential", progress=False).failed == (0,)
+    (error,) = camp.errors()
+    assert "this item is negative" in error.traceback
+    entries = load_output(camp.directory, 0).entries
+    assert [entry.status for entry in entries] == ["ok", "error", "ok"]
+
+
 @pytest.mark.parametrize(
     "plan",
     [
