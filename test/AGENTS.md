@@ -70,10 +70,10 @@ uncertified answer for every input.
   show that the adjacent float toward the interior would fail, as in
   `test/integration/test_bounds.py`. Include a counterexample where the
   certificate must be withheld, as in `test/test_scoped_analysis.py`.
-- **Coverage with optional dependencies.** Run `uv run pytest -rs` with
-  and without the relevant extra. Check the collected test names and
-  skip reasons. Keep optional imports local to the tests or fixtures
-  that need them so independent checks still run.
+- **Coverage with optional dependencies.** Install all extras to run the
+  tests. Without an extra, the tests that need it fail with an error that
+  names the extra or the missing package. Keep optional imports local to the
+  tests or fixtures that need them so independent checks still run.
 - **Cost estimates.** Count work in the executing code independently of
   the estimator. For example, `test/test_cost.py` counts states scored,
   even when one vectorized call scores many states. Test the limit and
@@ -82,8 +82,10 @@ uncertified answer for every input.
 
 ## Performance regressions the φ goldens cannot see
 
-Tests don't measure time. The nightly benchmarks in `benchmarks/` do, and compare
-each night with the one before. For a large case, test the result against a formula
+Tests don't measure how fast something is. The nightly benchmarks in `benchmarks/`
+do, and compare each night with the one before. A few tests have a limit, many times
+the time that they need, where a mistake would make the work grow exponentially or
+never end. For a large case, test the result against a formula
 or a symmetry, as in `test_majority_ring_matches_its_closed_form`, and vary the size
 of the system independently of the size of a mechanism.
 
