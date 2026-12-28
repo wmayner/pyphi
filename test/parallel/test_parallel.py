@@ -456,13 +456,16 @@ def test_loky_worker_timeout_warning_is_not_escalated():
     """
     import warnings
 
-    warnings.warn(
-        "A worker stopped while some jobs were given to the "
-        "executor. This can be caused by a too short worker "
-        "timeout or by a memory leak.",
-        UserWarning,
-        stacklevel=1,
-    )
+    # Recording keeps the filters, and the warning out of the summary of the run.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.warn(
+            "A worker stopped while some jobs were given to the "
+            "executor. This can be caused by a too short worker "
+            "timeout or by a memory leak.",
+            UserWarning,
+            stacklevel=1,
+        )
+    assert len(caught) == 1
 
 
 def test_explicit_backend_auto_not_overwritten_by_config():
