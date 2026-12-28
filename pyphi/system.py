@@ -420,26 +420,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         ):
             self._validate_state_reachable()
 
-    def __lt__(self, other: object) -> bool:
-        if not isinstance(other, System):
-            return NotImplemented
-        return len(self.unit_indices) < len(other.unit_indices)
-
-    def __le__(self, other: object) -> bool:
-        if not isinstance(other, System):
-            return NotImplemented
-        return len(self.unit_indices) <= len(other.unit_indices)
-
-    def __gt__(self, other: object) -> bool:
-        if not isinstance(other, System):
-            return NotImplemented
-        return len(self.unit_indices) > len(other.unit_indices)
-
-    def __ge__(self, other: object) -> bool:
-        if not isinstance(other, System):
-            return NotImplemented
-        return len(self.unit_indices) >= len(other.unit_indices)
-
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, System):
             return NotImplemented
