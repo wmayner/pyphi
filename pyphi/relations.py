@@ -64,6 +64,7 @@ from .display.numbers import format_value
 from .models import cmp
 from .models import fmt
 from .models.distinctions import ResolvedDistinctions
+from .models.distinctions import UnresolvedDistinctions
 from .models.distinctions import _concept_sort_key
 from .models.pandas import ToPandasMixin
 from .models.pandas import plain_record
@@ -2401,10 +2402,10 @@ def relations(
     ----------
     distinctions : ResolvedDistinctions
         The distinctions to relate, each with a single cause and effect. Those of
-        a cause-effect structure can be used directly.
-        ``system.all_distinctions()`` keeps tied causes and effects, so call
-        :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` on its
-        result first; otherwise the relations can include some that the
+        a cause-effect structure can be used directly. For the result of
+        ``system.all_distinctions()``, call
+        :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` first,
+        because it can have tied causes and effects, and distinctions that the
         cause-effect structure does not have.
     relation_computation : str, optional
         ``"ANALYTICAL"`` for totals without a list of relations, ``"CONCRETE"``
@@ -2426,8 +2427,17 @@ def relations(
     KeyError
         If ``relation_computation`` is not registered.
     TypeError
-        If options are given for ``"ANALYTICAL"``.
+        If the distinctions are an
+        :class:`~pyphi.models.distinctions.UnresolvedDistinctions`, or if options are
+        given for ``"ANALYTICAL"``.
     """
+    if isinstance(distinctions, UnresolvedDistinctions):
+        raise TypeError(
+            "these distinctions have not been compared with the state that the system "
+            "specifies, so some of them may not belong to its cause-effect structure. "
+            "Use those of system.ces(), or call "
+            "distinctions.resolve_congruence(system.sia().system_state) first"
+        )
     return relation_computations[
         fallback(relation_computation, config.formalism.iit.relation_computation)
     ](distinctions, **kwargs)
