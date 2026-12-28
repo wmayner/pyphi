@@ -11,13 +11,14 @@ import json
 import re
 from itertools import product
 
-import anyio
 import numpy as np
 import pytest
 
 import pyphi
 
 pytest.importorskip("mcp")
+
+import anyio
 
 from pyphi.mcp import content
 from pyphi.mcp import server as srv
