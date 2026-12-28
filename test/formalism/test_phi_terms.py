@@ -115,7 +115,7 @@ def test_a_dependence_that_the_connectivity_omits():
 
 @pytest.mark.parametrize("n_background", [4, 6])
 def test_rounding_of_a_large_background(n_background):
-    """The rounding of the average over the background counts too (Eq. 4)."""
+    """φ is exact, and its rounding error within the bound, for a large background."""
     units = (0, 2)
     rows = _system_mip.partition_table(2)
     with config.override(**settings("iit4_2026", True)):

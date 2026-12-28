@@ -91,10 +91,6 @@ def test_size(s, big_subsys_0_thru_3, big_subsys_all):
     assert big_subsys_all.size == 5
 
 
-def test_hash(s):
-    print(hash(s))
-
-
 def test_indices2units(s):
     subsys = s  # 3-unit system
     assert subsys.indices2units(()) == ()
@@ -309,12 +305,13 @@ class TestIntrinsicInformationTies:
         # Effect direction should have a unique max (no tie)
         assert len(spec.ties) == 1
 
-    def test_null_sia_resolve_system_state_safe(self):
-        """resolve_system_state should be a no-op for NullSIA."""
+    def test_null_sia_has_no_system_state_to_resolve(self):
         from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 
         null_sia = NullSystemIrreducibilityAnalysis()
-        null_sia.resolve_system_state()  # Should not raise
+        before = dict(vars(null_sia))
+        null_sia.resolve_system_state()
+        assert vars(null_sia) == before
 
 
 def test_proper_cause_marginal_kary_returns_factored_view() -> None:

@@ -122,17 +122,9 @@ def test_num_states(standard):
     assert standard.num_states == 8
 
 
-def test_repr(standard):
-    print(repr(standard))
-
-
 def test_a_substrate_is_one_line_when_results_are_printed_briefly():
     with config.override(repr_verbosity=0):
         assert repr(examples.basic_substrate()) == "Substrate(ABC, edges=5)"
-
-
-def test_str(standard):
-    print(str(standard))
 
 
 def test_len(standard):
