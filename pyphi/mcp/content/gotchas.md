@@ -1,165 +1,147 @@
 # IIT and PyPhi gotchas
 
-The subtleties that most often lead to wrong results or wrong interpretations.
+The mistakes that most often lead to wrong results or wrong explanations.
 
 ## 1. States are little-endian
 
-PyPhi orders states so the **first unit is the least-significant bit** — the
-opposite of ordinary positional notation. In a 3-unit system, state `(0, 0, 1)`
-(only the third unit on) is row index 4 of a state-by-unit TPM, and `(1, 0, 0)`
-(only the first unit on) is row index 1. "The first unit varies fastest." When
-flattening a repertoire array to one dimension, use Fortran (column-major)
-order. This is the most common source of indexing mistakes. Always pass and
-read states as tuples in unit order, e.g. `(1, 1, 0)`, and let PyPhi handle the
-indexing.
+The state of the **first** unit changes fastest, which is the opposite of how numbers are
+written. In a network of three units, the state `(1, 0, 0)` is row 1 of a state-by-unit
+matrix and `(0, 0, 1)` is row 4. A matrix whose rows are in the other order gives wrong
+results without an error. Write states as tuples in the order of the units, get the rows
+from `pyphi.utils.all_states(n)`, and let PyPhi do the indexing. To flatten an array that
+has one axis for each unit, use Fortran order.
 
-## 2. A system with φₛ = 0 can still have structure
+## 2. φₛ = 0 can mean several things
 
-Check `summary.null_reason` first. A feed-forward system lacks strong
-connectivity. A system with `NONUNIQUE_SYSTEM_STATE` has intrinsically
-different maximizing structures for tied specified states. Report the
-positive `pre_specificity_phi` separately from the final zero.
+φₛ = 0 means that these units don't exist as one whole in this state. A reducible system is
+only one of the reasons. Look at the summary, or call `explain`:
 
-For a scored partition, zero can also mean that a cut caused no loss on
-one side or that intrinsic information limited φₛ. In the latter case,
-`requirement_binding` gives the term and direction. Deterministic dynamics
-give a single future even when several pasts are possible.
+- `null_reason` gives a structural reason, such as "not strongly connected". Every
+  feed-forward network is an example.
+- `cause_phi` or `effect_phi` is 0. The system is reducible: some partition makes no
+  difference to its cause or to its effect.
+- Both are positive, but `intrinsic_information` is 0. The system is integrated, but it has
+  no alternatives to its state. **This is why every deterministic network has φₛ = 0:** it
+  has only one possible next state. To get a positive value, give the units some noise.
+- `pre_specificity_phi` is positive. Two states are equally good and give different
+  structures, so the system doesn't specify one definite state. In some networks this
+  depends on which state of a unit is called ON, an open question
+  (https://github.com/wmayner/pyphi/issues/162).
+
+Such a system can still have distinctions, relations and a large Φ.
 
 ## 3. φₛ and Φ are different quantities
 
-Under IIT 4.0, `analyze(...).phi` (and `.sia.phi`) is **φₛ**, system
-integrated information. For a fixed specified state, take the smaller
-of the cause and effect losses at the minimum partition. Under the 2026
-preset the system's intrinsic information ii(s) also limits this value.
+- **φₛ**, system integrated information, says how much the units exist as one whole. It is
+  `analysis.phi` in Python and `system_phi` in a summary.
+- **Φ**, structure integrated information, is the sum of φ over all distinctions and
+  relations. It is `analysis.big_phi` and `big_phi`.
 
-`analyze(...).big_phi` (and `.ces.big_phi`) is **Φ**, structure integrated
-information: the plain sum of φ over all distinctions and relations. φₛ decides
-existence; Φ measures the quantity of structure. Do not report one as if it were
-the other. The result card prints both, labelled `φ_s` and `Φ`; the `analyze`
-tool's summary returns them as `system_phi` and `big_phi`.
+A system with a small φₛ can have a large Φ, and the reverse. Always say which one you
+report.
 
-## 4. Ties are common in small toy networks
+φₛ > 0 doesn't make a set of units a complex. The set with the highest φₛ is one, every set
+that overlaps it is excluded, and the same rule is applied to those that remain. `analyze`
+doesn't check this. `substrate.complexes(state)` does.
 
-Ties for maximal φ arise from **symmetries in the transition probability
-matrix**, and they are frequent in small, deterministic toy models — exactly
-the networks a newcomer reaches for first. IIT resolves them by appealing to
-the subsequent postulates: tied system states are compared on φₛ and then on
-the structure integrated information Φ; a distinction's tied readings are
-filtered to those congruent with the system's cause–effect state. PyPhi
-can certify the joint choice even above 4,096 distinct combinations.
-`summary.reading_selection="exact"` records that success. A certified
-maximum can have multiple readings. Check `summary.reading_status`.
-`indeterminate` indicates demonstrably distinct maximizing readings.
-Inspect `ces.distinctions.composition` for the joint choices and witness,
-and `sia.state_tie` for the separate system-state appeal. Failure to
-certify a maximum raises `UnresolvedCompositionError` by default. An
-explicitly requested greedy result is uncertified and cannot decide
-system-state or exclusion comparisons. If overlapping candidate systems tie at the top of an exclusion round in φₛ
-and then Φ, none of those tied systems qualifies as a complex. If tied
-specified cause–effect states of a single system still tie in Φ, the system
-does not qualify as a complex unless their tied cause–effect structures are
-identical from the intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution
-settings pick one reading so that the computation can proceed. If a small
-example gives a surprising or unstable result, suspect a tie. In realistic
-systems with graded connection strengths and some indeterminism, ties are less
-likely.
+## 4. Small, symmetric networks have ties
 
-## 5. Results from earlier versions of IIT are not comparable
+If two candidates are exactly equal, comparing them doesn't decide between them. This is
+common in small networks of identical units, which are what most people try first. It is
+unlikely if all connections differ. IIT resolves ties as follows (Albantakis et al. 2023,
+S1 Text):
 
-Match the formalism, state and subset when reproducing published results.
-Under IIT 3.0, `analysis.phi` and the tool's `summary.system_phi` report
-IIT 3.0's Φ. This is a different quantity from either IIT 4.0 measure.
-Read `get_iit_reference("configuration")` for the available presets.
+- **Specified states of a system:** φₛ decides, then Φ. If the states tie in both and their
+  structures differ, φₛ is 0.
+- **Systems that share units and have the same φₛ:** Φ decides. If they tie in that too,
+  none of them is a complex.
+- **Partitions with the same normalized φₛ:** the one with the largest φₛ counts.
+- **Causes or effects of a mechanism:** only those that agree with the state that the system
+  specifies are considered, and then those that make Φ largest. What follows if several
+  combinations give the same Φ but different structures is an open question. PyPhi reports
+  one of them, and `reading_status` is `tied` or `indeterminate`. Φ is reliable then, but
+  the purviews and relations are one choice among several. Say so.
 
-## 6. Multi-valued (k-ary) units
+If there are too many combinations to find the best one, PyPhi raises an
+`UnresolvedCompositionError`. If a small example gives a surprising result, look for a tie
+first.
 
-Units may have more than two states (set with `alphabet`). Then the number of
-states is the **product** of the per-unit alphabet sizes, not 2ⁿ. Two
-consequences worth stating: **more states does not mean more Φ** — adding
-causally irrelevant states can lower it — and **binarizing a multi-valued model
-generally does not preserve its causal structure**, so a Boolean approximation
-of a k-ary network can have a very different Φ. Both the earth mover's
-distance (IIT 3.0) and the intrinsic-difference measures (IIT 4.0) are defined
-for multi-valued units.
+## 5. Values from different versions of IIT are not comparable
+
+PyPhi uses IIT 4.0 as of 2026 unless you say otherwise. Most papers on IIT 4.0 use the version
+of 2023, whose φₛ is never smaller and can be much larger. Under IIT 3.0, `analysis.phi` and
+`system_phi` are Φ as that version defined it, which is neither of the two quantities above.
+To reproduce a published value, use the paper's version (`formalism="IIT_4_0_2023"` or
+`"IIT_3_0"`), its units and its state. Say which version a value comes from.
+
+## 6. Units can have more than two states
+
+The number of states of the network is then the product of the numbers of states of its
+units, not 2ⁿ. Both the earth mover's distance (IIT 3.0) and the intrinsic-difference
+measures (IIT 4.0) are defined for multi-valued units. Gomez et al. (2021) found two things
+that surprise people. Additional states that make no causal difference can lower Φ. And a
+binary version of a network doesn't, in general, have the same cause-effect structure.
 
 ## 7. The connectivity matrix must include every real connection
 
-The connectivity matrix is an optimization: absent connections let PyPhi rule
-out influence and skip work. A matrix with extra connections is harmless. A
-matrix that omits a real connection is an error: by default PyPhi checks the
-matrix against the TPM and raises a `ValueError` naming the missing
-connections. If that check is turned off (`validate_connectivity=False`), the
-omitted dependency is silently marginalized out and φ is wrong. When unsure of
-the wiring, omit the matrix; PyPhi then assumes full connectivity, which is
-always correct and only slower. One exception: when φₛ = 0, Φ can differ,
-because a purview that the matrix rules out can tie and be reported.
+The matrix tells PyPhi which connections it needn't consider, which makes an analysis
+faster. A matrix with extra connections is harmless. If it leaves out a connection that the
+probabilities depend on, PyPhi raises a `ValueError` that says which one. With
+`validate_connectivity=False`, it averages over the missing input instead, and φ is that of
+a different network. If you don't know the connections, leave the matrix out.
 
-## 8. The TPM must be interventional
+φₛ is the same with and without the matrix. Φ can be smaller with it if a unit of the system
+goes to the same state whatever the others do, because PyPhi then leaves out purviews that
+tie with the best one. φₛ of such a system is 0.
 
-IIT's analysis is defined on a transition probability matrix obtained by
-**intervention** (perturbing the units into every state and recording the
-outcome — the do-operator), and the units must be conditionally independent
-given the previous state. A TPM fit from observed time-series data (e.g. an EEG
-recording) without checking these properties is not a technically valid input,
-though users may nonetheless want to conduct analyses on such data. If the user
-appears unaware of this caveat, alert them.
+## 8. The probabilities have to come from interventions
 
-## 9. A system must be in a state it could have reached
+The transition probability matrix says what each unit does when the network is *put* into each
+state. A recording, such as an EEG, shows only what happened to occur, including the
+influence of everything outside it. A matrix counted from a recording is therefore not a
+valid input as it is. If the user seems unaware of this, tell them. `pyphi.estimate_substrate`
+estimates a matrix from trials or recordings, and gives its uncertainty.
 
-IIT evaluates a system that *is* in a state, and a state with
-no possible predecessor has no cause. PyPhi refuses such a state: `analyze` raises
-`StateUnreachableForwardsError`. The substrate's state must have a possible
-predecessor (its marginal probability must be positive). Because IIT causally
-marginalizes the background (Albantakis et al. 2023, Eq. 4), that is
-sufficient.
+The units must also be conditionally independent: given the current state, the next state of
+one unit doesn't depend on the next state of another. PyPhi rejects a matrix for which this
+doesn't hold.
 
-This is common in small deterministic toy models. In the 3-unit XOR network
-every unit is the XOR of the other two, so every state the network can produce
-has even parity. The four odd-parity states — `(1,0,0)`, `(0,1,0)`, `(0,0,1)`,
-`(1,1,1)` — have no preimage and each raises. They are states the units can be
-*put into* by an outside intervention, but not states the system can have
-arrived at on its own, so IIT assigns them no Φ-structure rather than assigning
-one that would rest on a past that could not have happened. This is a different
-error from actual causation's `TransitionUnreachableError` (§11), which is about
-a *pair* of states.
+## 9. The network must be able to reach the state
 
-## 10. Cost grows very fast
+If no state can lead to the current one, the system has no cause, and PyPhi raises a
+`StateUnreachableForwardsError`. This is common in deterministic networks. If each of three
+units is the XOR of the other two, for example, an odd number of units can never be ON after
+a step. The states `(1, 0, 0)`, `(0, 1, 0)`, `(0, 0, 1)` and `(1, 1, 1)` can be imposed from
+outside, but the network can't have got there by itself. Choose another state.
 
-The computation is exponential in the number of units: Mayner et al. (2018)
-give O(n·53ⁿ) for the IIT 3.0 algorithm. The number of *possible relations*
-grows doubly-exponentially (2^(2^N−1)−1). The exact IIT 4.0 kernels are fast at
-small sizes — on one core, φₛ reaches 16 units in ~20 seconds and 18 units
-(8.05Q cuts) in ~4.5 minutes (via exact O(4ⁿ) Dinkelbach–DP up to 20 units)
-and the full cause–effect structure of a 6–9 unit ring takes 2 to 71 seconds
-(8 units in ~20 s; 7-unit fully connected in ~14 s) —
-but each added unit still multiplies the work. The
-practical ceiling for a full IIT 4.0 cause–effect structure is ~8 units densely
-connected (higher when sparse, or ~10–12 units under IIT 3.0), depending on
-the substrate topology and the machine specs, and a full cause–effect structure
-is far more expensive than system integrated information alone. A concrete
-Φ-structure can be megabytes. For relation totals, the analytical backend (the
-default) does not enumerate relations; for individual relations, cap the
-degree. Σφ_r itself outgrows floating point once about a thousand distinctions
-share a unit in one state: `relations.sum_phi()` and `big_phi` are then `inf`,
-and `relations.log2_sum_phi()` gives log₂ Σφ_r (the `analyze` summary reports
-it as `log2_sum_phi_relations`). The `analyze` tool refuses large full/CES
-requests unless `confirm_large=True`. Past these exact ceilings, opt into
-`mip_search="UPPER_BOUND"` for a heuristic system partition search
-(18u dense / 64–200u low-treewidth sparse). Its upper bound applies to
-the minimum partition score before the cap at the reported specified state.
-For partial structures, use `scope=pyphi.CESScope.up_to_order(k)` and check
-`ces.big_phi_is_lower_bound` before claiming a bound. A structure built
-from precomputed distinctions keeps their scope for reporting only. See
-`get_iit_reference("performance")`.
+## 10. The work grows faster than exponentially
+
+On one core, these are practical within minutes: φₛ of a system of 16 units, the complete
+structure of a system of 8 units, and all complexes of a network of 12 units. IIT 3.0 takes
+minutes for 5 units; its algorithm needs O(n·53ⁿ) steps (Mayner et al. (2018)). Call
+`estimate_cost`, or `pyphi.estimate_analysis` in Python, before you analyze more than a
+handful of units. The `analyze` tool refuses a request that is too large, unless you pass
+`confirm_large=True`.
+
+`get_iit_reference("performance")` explains what to do with larger systems. It describes a
+search that gives only an approximate φₛ (`mip_search="UPPER_BOUND"`) and scopes that compute
+only part of a structure. Report such values as what they are.
+
+The number of relations grows even faster. PyPhi counts them and sums their φ without
+listing them. If about a thousand distinctions overlap, the sum is too large for a
+floating-point number, and `relations.sum_phi()` and `big_phi` are `inf`. Φ isn't infinite:
+`relations.log2_sum_phi()`, or `log2_sum_phi_relations` in a summary, gives the logarithm.
 
 ## 11. Actual causation answers a different question
 
-IIT proper asks about a system's **potential** cause–effect power over all
-possible states (φₛ, Φ, complexes). **Actual causation** asks about a single
-realized transition — *what actually caused what, this time* (token causation).
-It operates on a `Transition`, measures link strength as α (alpha) in bits
-(`alpha_measure="PMI"`), and evaluates causes and effects independently. Do not
-mix its quantities with φₛ/Φ; they answer different questions. The transition
-must be realizable: constructing a `Transition` whose effect occurrence has
-zero probability — or calling `causal_nexus()` and related entry points with a
-state pair the TPM says cannot occur — raises `TransitionUnreachableError`.
+φₛ and Φ are about what a system *can* do, over all possible states. Actual causation asks
+what caused what in one transition that happened. It has its own measure, α, in bits, and its
+own module, `pyphi.actual`. Don't compare α with φ. The transition must be possible,
+otherwise PyPhi raises a `TransitionUnreachableError`.
+
+## 12. A result is about the model, not about consciousness
+
+A high φₛ or Φ doesn't mean that the network is conscious. In IIT, only something physical can
+be conscious, and an analysis applies to it only if the model describes what its physical
+units do to each other, at the right grain. A computer that simulates a network has the
+causal structure of the computer, not that of the network.

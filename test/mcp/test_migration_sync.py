@@ -1,9 +1,10 @@
 """The condensed migration guide agrees with the full one.
 
-``docs/migration/migration-2.0.md`` is the migration guide.
-``pyphi/mcp/content/migration.md`` is the shorter copy of it that assistants
-read through the MCP server. Both list the renames in tables whose first
-column is the old name and whose second is its replacement.
+``docs/migration/migration-2.0.md`` is the guide for code written for PyPhi
+1.x, and ``docs/migration/from-release-candidates.md`` is the one for the 2.0
+release candidates. ``pyphi/mcp/content/migration.md`` is the shorter copy of
+both that assistants read through the MCP server. All list the renames in
+tables whose first column is the old name and whose second is its replacement.
 
 These tests compare the names written as code in those tables, so a rename
 that is changed in one document and not in the other fails here. They read
@@ -19,7 +20,8 @@ import pytest
 
 from pyphi.mcp import content
 
-GUIDE = Path(__file__).resolve().parents[2] / "docs" / "migration" / "migration-2.0.md"
+MIGRATION = Path(__file__).resolve().parents[2] / "docs" / "migration"
+GUIDES = (MIGRATION / "migration-2.0.md", MIGRATION / "from-release-candidates.md")
 
 # Arguments the condensed copy abbreviates: ``System.from_substrate(s, st,
 # nodes)`` where the guide writes ``substrate`` and ``state``.
@@ -90,9 +92,9 @@ def _squash(cell):
 
 @pytest.fixture(scope="module")
 def guide():
-    if not GUIDE.exists():
+    if not MIGRATION.exists():
         pytest.skip("the documentation sources are not part of this installation")
-    return _rows(GUIDE.read_text(encoding="utf-8"))
+    return [row for page in GUIDES for row in _rows(page.read_text(encoding="utf-8"))]
 
 
 @pytest.fixture(scope="module")
@@ -124,8 +126,8 @@ def test_every_old_name_in_the_condensed_copy_is_an_old_name_in_the_guide(
         )
     }
     assert not unknown, (
-        "pyphi/mcp/content/migration.md lists old names that no table of "
-        f"docs/migration/migration-2.0.md has in its first column: {unknown}"
+        "pyphi/mcp/content/migration.md lists old names that no table of the "
+        f"guides in docs/migration has in its first column: {unknown}"
     )
 
 

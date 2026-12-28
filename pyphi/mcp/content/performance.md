@@ -1,188 +1,104 @@
-# Running expensive analyses: caching and checkpointing
+# Large and long analyses
 
-Computing Φ is combinatorially expensive. Under IIT 4.0 on one core, exact
-system φₛ is practical up to **18 units** (~20 s at 16u / 54.3T cuts, ~4.5 min
-at 18u / 8.05Q cuts via O(4ⁿ) Dinkelbach–DP; fast kernel up to 20 units) and a
-full cause–effect structure up to **~8 units** densely connected (higher when
-sparse, or ~10–12 units under IIT 3.0); beyond that a full analysis can exhaust
-memory and thrash or hang the machine. The `analyze`
-tool guards a large substrate behind `confirm_large` for this reason. When you
-write PyPhi code in a shell, the responsibility is yours — plan for cost
-*before* starting a run, not after it hangs.
+PyPhi computes exact values, and the work grows faster than exponentially with the number of
+units. Find out whether an analysis is practical before you start it.
 
-Use `estimate_cost` (Python `pyphi.estimate_analysis`) to check the system
-partitions, specified-state search, purview evaluations and mechanism
-partitions for the same request you plan to give `analyze`. These counts
-also drive the server's decision to ask for `confirm_large`.
+## What is practical
 
-The exact dynamic program can fall back to enumeration when many
-partitions tie. Unless you confirm the analysis, the server limits that
-fallback to 510,313 system partitions across all tied specified states.
-It can return an exact early result within this allowance. Otherwise it
-stops without saving a partial result. Before confirming, check the full
-`system_partitions` count in `estimate_cost`, since the fallback can
-require substantially more time and memory than the dynamic program.
+One processor core finishes these within minutes, with the default settings:
 
-Under IIT 4.0, `compute="distinctions"` skips the partition search for the
-system. By default it still finds the system's specified cause and effect
-states to filter for congruence. Narrowing the mechanisms in `scope` leaves
-this work unchanged. Use `congruent=false` in both tools to count and run
-the unfiltered distinctions only.
+| Analysis | Units |
+| --- | --- |
+| φₛ of one system (`compute="sia"`) | 16 |
+| The complete structure of one system: distinctions, relations and Φ | 8 |
+| All complexes of a network (`substrate.complexes(state)`) | 12 |
+| Φ of one system under IIT 3.0 | 5 |
 
-Dense specified-state search scores each state in both directions. Sparse
-systems past the dense limit can use factored elimination for congruence.
-The estimate then uses elimination table entries. If elimination exceeds
-its budget, the dense count indicates the size of the infeasible search.
+What counts is the size of the *system*. The network around it can be much larger. Each
+additional unit makes an analysis two to four times longer, and under IIT 3.0 about 15 times.
 
-`estimated_cpu_seconds` converts only the distinction axis (mechanisms,
-purviews, mechanism partitions) to time. The system-partition axis is not
-calibrated to seconds, so a `compute="sia"` estimate reports counts but no
-time, and a full estimate (`compute="full"` in MCP, `compute=None` in Python)
-leaves that work out. Compare axes by their counts:
-the system-partition count grows fastest with the number of units.
+## Estimate first
 
-The distinction counts can also be far too high. Under IIT 4.0, the analysis
-skips purviews over which the transition probabilities make φ zero in every
-state, and the estimate does not test for them. Units that compute parity are
-the clearest case: on a 12-unit XOR ring, 99.7% of the mechanism–purview pairs
-are skipped.
+Use `estimate_cost`, or `pyphi.estimate_analysis` in Python, with the same arguments as the
+analysis. It takes a few seconds and computes no φ. Then tell the user what to expect.
 
-Besides the caching and checkpointing covered here, the other levers for
-expensive work are running on multiple cores (`pyphi.config.parallel = True`;
-see `get_iit_reference("parallelization")`) and scoping or upper-bounding large
-IIT 4.0 systems (below).
+- `total_estimated_cpu_seconds` (in Python, `estimated_seconds`) is the time on one core. For
+  φₛ it is usually right within a factor of three. For a structure it is usually too high,
+  often by a factor of ten or more, because PyPhi can skip many purviews that the estimate
+  counts. Use it to tell seconds from days.
+- If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
+  can be far too low. In Python, raise `limit`.
+- Ties are not included. If a symmetric system specifies several states equally well, even
+  φₛ can take longer than estimated.
 
-## Scaling past exact limits
+`analyze` refuses work that could take hours: a complete analysis from about 7 binary units,
+and φₛ alone from 17. Pass `confirm_large=true` only if the user agrees after seeing the
+estimate. IIT 3.0 for 5 or 6 units isn't refused, although it takes minutes or hours.
 
-Three opt-in tools scale well beyond the default exact ceilings while keeping
-explicit formal guarantees:
+## Make it faster
 
-- **`mip_search="UPPER_BOUND"` (IIT 4.0 only):** sensitivity-guided local search
-  for system φₛ plus 2-block Dinkelbach + greedy multi-block mechanism MIPs up
-  to 16 units per side. Every selected partition is re-evaluated through the
-  exact reference evaluator. For a fixed specified state, `sia.partition_score`
-  bounds the minimum normalized partition score before the cap from above.
-  The guarantee does not extend to φₛ or capped normalized φₛ. Purview
-  margins are unavailable because the difference of two upper bounds
-  cannot certify the gap.
-  Reaches **18u dense** / **24u sparse** with dense
-  exact s*, and switches automatically to log-space factored elimination past
-  2²⁴ states to reach **64u `8×8` square grids and 100–200+ sparse rings
-  and strips** (recording `sia.specified_state_certified`). Available via
-  `with pyphi.config.override(mip_search="UPPER_BOUND"):` or the MCP
-  `analyze(..., mip_search="UPPER_BOUND")` / `estimate_cost(..., mip_search="UPPER_BOUND")`
-  parameters.
-- **Scoped partial Φ-structures (`pyphi.CESScope.up_to_order(k)`):** pass
-  `scope=` to `pyphi.analyze`, `System.ces`, `System.distinctions`, or the MCP
-  `analyze` tool. Enumerates only connected candidate mechanisms and uses
-  compact purview-only local repertoires past NumPy's 64-axis cap. For
-  the same specified state, `ces.big_phi_is_lower_bound` requires exact
-  mechanism MIPs, unrestricted purviews and readings whose contributions
-  stay fixed as mechanisms are added. Scoped analysis reaches **200u rings
-  and 204u strips**. The **225–400u grids** use unfiltered distinctions
-  via `pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`
-  or MCP `analyze(..., compute="distinctions", scope=..., congruent=False)`.
-  Resolve congruence before interpreting these as a Φ-structure.
-- **Small subsets inside >63-unit sparse substrates:** passing `subset=` with
-  `<= 63` units on a `>63`-unit sparse `FactoredTPM` runs exact Eq. 4 causal
-  marginalization directly over compact factors — no manual `subtpm()` call
-  required.
+These keep the result exact:
 
-## Caching
+- **Compute less.** `compute="sia"` gives φₛ alone, and `compute="distinctions"` the
+  distinctions alone.
+- **Analyze fewer units** with `subset`.
+- **Give the connections** (`cm=`). Without them, PyPhi treats every unit as a possible input
+  to every other.
+- **Use several cores** (`get_iit_reference("parallelization")`), or a cluster
+  (`get_iit_reference("campaigns")`). Ten times as many cores allow one or two more units.
 
-PyPhi caches at two levels.
+Keep the default settings for partitions and relations. The other ones are slower, and other
+partitions define a different quantity.
 
-**In-memory (on by default).** Repertoire and potential-purview computations are
-memoized within a process, so work is reused within a single analysis. The
-combined footprint is bounded by `memory_ceiling_percentage` (default 50%
-of the memory the process may use — its cgroup allowance under a scheduler or
-container, total RAM otherwise); past that, occupancy holds steady and new
-entries displace the least recently used ones. Inspect with `pyphi.cache.info()`, which reports hits,
-misses, entry count, bytes, and evictions per cache, and clear with
-`pyphi.cache.clear_all()`. Analyzing many systems in a loop and
-watching memory climb? Set `clear_system_caches_after_computing_sia = True` to
-trade recomputation for a lower ceiling. Under a batch scheduler, a container,
-or a cgroup, the allowance is detected from the cgroup; set
-`memory_ceiling_bytes` explicitly where none is reported.
+## Larger systems
 
-Both options bound **total resident memory**, not the caches alone, so size
-them from what the process may use rather than from how big you expect the
-caches to get. In a large analysis the caches are a small part of the
-footprint; the interpreter, the substrate TPM, and numpy working space make up
-the rest, so the allowance the caches actually receive is the ceiling less
-that baseline.
+For a system beyond these sizes, something has to be given up. Say so when you report the
+result.
 
-Note also what the ceiling means for a scheduled job: because it follows the
-memory actually granted, asking the scheduler for more memory grows the caches
-to match rather than leaving the extra as free headroom. To buy headroom
-without growing them, raise the request *and* pin
-`memory_ceiling_bytes` to the ceiling you want.
+- **A part of the structure.** `scope` limits the mechanisms and purviews, for example to
+  mechanisms of at most two units: `pyphi.CESScope.up_to_order(2)`, or
+  `{"mechanisms": {"max_order": 2}}` in the tools. φₛ is unaffected. Φ is then the Φ of the
+  part that was computed. It is a lower bound on the complete Φ only if
+  `ces.big_phi_is_lower_bound` is true. If the network has a `cm`, limit purviews only with
+  `max_order` or `within`: with the other limits, PyPhi can miss distinctions.
+- **An approximate φₛ.** `mip_search="UPPER_BOUND"` looks for a good partition instead of
+  going through all of them. It works for 100 units and more if each has few inputs. **It can
+  miss the minimum partition, and it doesn't say when.** In our tests on systems with φₛ > 0,
+  that happened in 4% of fully connected systems and in 14% of systems with three inputs per
+  unit. Report such a value as an approximation. `sia.phi` is not a bound in either direction.
+- **A large network.** With `build_sparse_substrate`, or `pyphi.Substrate.from_factors` in
+  Python, each unit needs a table over its own inputs only. A small system in a network of 100
+  units takes about as long as the same system on its own.
 
-**Disk-backed result cache (opt-in, off by default).** This is the one to reach
-for on expensive work:
+## Memory
 
-```python
-pyphi.config.disk_cache_results = True
-```
+PyPhi's caches stop growing when the process uses half of the available memory. In a container
+or a cluster job, that is the memory of the job. If memory runs out anyway, use fewer worker
+processes, lower `memory_ceiling_percentage`, set `memory_ceiling_bytes`, or, for many systems
+in a row, set `clear_system_caches_after_computing_sia = True`. `pyphi.cache.info()` shows what
+the caches contain, and `pyphi.cache.clear_all()` empties them.
 
-It persists whole SIA and cause-effect-structure results to a `__pyphi_cache__/`
-directory in the working directory, keyed by the substrate, the state, the
-relevant configuration, and a code-version component. A repeated analysis of the
-same system returns the stored result instead of recomputing — and, crucially,
-**a completed result survives a crash, a kill, or a restart**. Two conditions
-must hold for a result to be cached:
+## Keep what is finished
 
-- The working tree must be clean when running from a git checkout of PyPhi
-  (the key uses the commit hash; an installed release uses the package version
-  and always caches).
-- No argument other than `formalism` is passed to `System.sia()` or
-  `System.ces()`; even `parallel` or `progress` turns the disk cache off for
-  that call.
+An analysis that is stopped can't be continued. So divide long work into parts, and save each
+one when it is finished.
 
-These files are durable results rather than reclaimable memory, so
-`pyphi.cache.clear_all()` leaves them alone. Remove them with
-`pyphi.cache.clear("disk.results")` or by deleting the `__pyphi_cache__/`
-directory.
+- **Many analyses:** `pyphi.config.disk_cache_results = True` saves the results of `analyze`,
+  `sweep`, `system.sia()` and `system.ces()` in the folder `__pyphi_cache__`. If the script is
+  started again, the finished ones are loaded from there. This has no effect on
+  `substrate.complexes` and `compute="distinctions"`. Ask the user first, because it writes
+  files.
+- **Your own loop:** save each result to a file of its own, and skip those that exist:
 
-## Surviving a crash
+  ```python
+  folder = pathlib.Path("results")
+  folder.mkdir(exist_ok=True)
 
-**PyPhi has no built-in checkpointing.** A long computation that hangs or is
-killed loses everything in progress. Whenever a run is large enough to
-plausibly thrash or hang, build recovery into the script *before* launching it.
-The right mechanism depends on the shape of the work — use judgment rather than a
-fixed recipe:
+  for state in states:
+      path = folder / f"state-{''.join(map(str, state))}.json"
+      if not path.exists():
+          pyphi.save(pyphi.analyze(substrate, state), path)
+  ```
 
-- **A sweep you control** — many systems, states, or parameter settings in a
-  loop — is the case where saving progress as you go pays off. Persist completed
-  results and, on restart, skip inputs already done, so the run resumes instead
-  of recomputing. Match the granularity to the work: one file per system is
-  natural for a moderate sweep, but if each unit of work is itself large or
-  numerous, a single appended file or a periodic flush may be better than one
-  file each. Save the inputs (state, and the `seed` if any randomization is
-  used) alongside each result so the run is reproducible.
-- **A single expensive analysis** — one `sia()` or `ces()` on a large substrate.
-  In this case, it may be necessary to store intermediate objects incrementally.
-  PyPhi's API exposes every level of the computation, so intermediate results can
-  be composed and assembled into a final structure; however, care must be taken to
-  do so properly. Make sure you understand the code before attempting this if you
-  deem it necessary for performance reasons.
-
-A sketch of the sweep case, to adapt rather than copy verbatim:
-
-```python
-import json
-import pathlib
-
-import pyphi
-
-pyphi.config.disk_cache_results = True  # completed results survive a crash
-out = pathlib.Path("phi_results")
-out.mkdir(exist_ok=True)
-
-for label, (substrate, state) in systems.items():
-    path = out / f"{label}.json"
-    if path.exists():          # done in an earlier run — skip
-        continue
-    sia = pyphi.System(substrate, state).sia()
-    path.write_text(json.dumps({"label": label, "state": list(state), "phi": sia.phi}))
-```
+- **One large structure, or a cluster:** a campaign divides the work into tasks that each
+  write a file (`get_iit_reference("campaigns")`).

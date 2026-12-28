@@ -631,7 +631,7 @@ def test_instructions_carry_the_gotchas():
 
     assert "φₛ and Φ are different quantities" in _INSTRUCTIONS
     assert "States are little-endian" in _INSTRUCTIONS
-    assert "no possible predecessor" in _INSTRUCTIONS
+    assert "StateUnreachableForwardsError" in _INSTRUCTIONS
     # The primer's own abbreviated version is gone, not duplicated.
     assert "Two things to keep straight" not in _INSTRUCTIONS
 
