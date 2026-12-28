@@ -532,6 +532,7 @@ def test_cards_of_actual_causation_say_why_nothing_was_compared():
     assert _card(pyphi.actual.sia(transition))[None]["Partition"] == "none"
     assert _card(pyphi.actual.sia(transition))[None]["Why 𝒜 = 0"] == "not connected"
     link = transition.find_causal_link(pyphi.Direction.CAUSE, (0, 1))
+    assert _card(link)[None]["Why α = 0"] == "no candidate purview is available"
     assert _card(link.ria)[None] == {
         "α": 0.0,
         "Why α = 0": "no candidate purview is available",
@@ -541,6 +542,11 @@ def test_cards_of_actual_causation_say_why_nothing_was_compared():
         "State": "(1, 0)",
         "Partition": "none",
     }
+    substrate = pyphi.examples.actual_causation_substrate()
+    transition = pyphi.Transition(substrate, (1, 0), (1, 0), (1,), (0,))
+    link = transition.find_actual_cause((0,))
+    reason = "no candidate cause or effect has α > 0"
+    assert _card(link)[None]["Why α = 0"] == reason
 
 
 def test_the_cards_of_a_network_without_causes_and_effects():

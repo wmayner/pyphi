@@ -118,7 +118,7 @@ class NullResultReason(Enum):
     @property
     def description(self) -> str:
         """The reason in plain words."""
-        return _DESCRIPTIONS.get(self, self.name.replace("_", " ").lower())
+        return _DESCRIPTIONS[self]
 
 
 _DESCRIPTIONS: dict[NullResultReason, str] = {
@@ -129,13 +129,30 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI: (
         "a single unit, and single_micro_units_with_selfloops_have_phi is off"
     ),
+    NullResultReason.NO_VALID_PARTITIONS: "there is no partition to evaluate",
+    NullResultReason.NO_CAUSE: "the system specifies no cause",
+    NullResultReason.NO_EFFECT: "the system specifies no effect",
     NullResultReason.NONUNIQUE_SYSTEM_STATE: (
         "its tied specified states give different Φ-structures"
+    ),
+    NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE: (
+        "there are no distinctions or causal links"
     ),
     NullResultReason.NOT_COMPUTED: (
         "the structure was assembled without an analysis of the system"
     ),
     NullResultReason.NO_PURVIEWS: "no candidate purview is available",
+    NullResultReason.NO_POSITIVE_ALPHA: "no candidate cause or effect has α > 0",
+    NullResultReason.NO_PARTITIONS: (
+        "there is no partition of the mechanism and the purview"
+    ),
+    NullResultReason.EMPTY_PURVIEW: "the purview has no units",
+    NullResultReason.UNREACHABLE_STATE: (
+        "no state of the purview could have led to the mechanism's state"
+    ),
+    NullResultReason.REDUCIBLE_OVER_PARTITION: (
+        "some partition does not make the purview's state less probable"
+    ),
     NullResultReason.OTHER_DIRECTION_REDUCIBLE: (
         "the other direction is reducible, so this one was not evaluated"
     ),
