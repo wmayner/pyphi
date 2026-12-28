@@ -1,1 +1,0 @@
-`pyphi.actual.directed_account(transition, direction)` is gone, because `pyphi.actual.account(transition, direction)` does the same. `Transition.find_mice` is gone too. It was another name for `Transition.find_causal_link`.

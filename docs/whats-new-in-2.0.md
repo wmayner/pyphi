@@ -50,8 +50,8 @@ To use an earlier version of the theory, add `formalism="IIT_4_0_2023"` or
   a system matches its environment (Mayner, Juel & Tononi 2024, {doc}`howto/matching`).
 - **Actual causation.** What caused what in a single event. It was in PyPhi 1.x too, and now
   works for units with more than two states ({doc}`tutorials/actual-causation`).
-- **Upper bounds.** The largest $\varphi_s$ and Φ that a system of a given size could have
-  (Zaeemzadeh & Tononi 2024, {ref}`upper-bounds`).
+- **Upper bounds.** Limits that the $\varphi_s$ and Φ of a system can't exceed, given its
+  number of units (Zaeemzadeh & Tononi 2024, {ref}`upper-bounds`).
 
 ## Larger systems
 
@@ -91,5 +91,5 @@ network or optimize it ({doc}`howto/landscape`), and distribute the work over se
 ## AI assistants
 
 PyPhi includes a server for the Model Context Protocol. With it, an assistant such as Claude
-can run analyses, look up the theory, and check its own claims about a result
+can build networks, analyze them, explain and draw the results, and look up the theory
 ({doc}`howto/ai-assistants`).

@@ -1,1 +1,0 @@
-With `allow_neg=True`, an actual-causation account no longer depends on whether you declare the connections of the substrate. If a unit of a mechanism had no connection with a purview, PyPhi took α to be 0 and left the link out. But α is the smallest value over all partitions, which can be negative even if one partition cuts no connection.

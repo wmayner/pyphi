@@ -1,0 +1,1 @@
+In `pyphi.matching`, a distinction that several stimuli trigger with the same mechanism, purviews, states and φ counts once in the differentiation D, in the perceptual differentiation D_p and in matching. rc4 counted it again for every stimulus that gave it another repertoire. D and D_p were therefore usually too high in such cases, and matching too low.

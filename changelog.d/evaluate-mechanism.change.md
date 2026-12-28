@@ -1,1 +1,0 @@
-The method `evaluate_mechanism` of the versions of IIT is removed. It was documented as a method to override in a version of your own, but no analysis called it. Override `evaluate_mechanism_partition`, which computes φ for one partition.

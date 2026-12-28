@@ -1,0 +1,1 @@
+Networks, systems and most results have a `plot()` method. New are the plots of sweeps, trajectories, landscapes, optimizations, posteriors, searches for complexes, comparisons of two results, perceptions, differentiation and matching.

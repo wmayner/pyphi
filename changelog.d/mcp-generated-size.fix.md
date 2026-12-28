@@ -1,1 +1,0 @@
-The `generate_substrate` tool of the MCP server refuses weights that need tables of more than 5 million entries, such as 19 units with all connections. Before, 24 such units blocked the server for minutes.

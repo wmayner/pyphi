@@ -1,3 +1,1 @@
-`estimate_substrate` rejects a recording with fewer than two rows. It contains no
-transition, so the result only reflected the prior. The errors for a one-dimensional
-array and for missing values now name the problem.
+`pyphi.estimate_substrate` takes several recordings of the same units as a list of arrays, which can have different lengths. rc4 read two recordings of equal length as the states before and after each transition, so the estimate was wrong. Give those states as a tuple `(current, next)`, because a list of the two now means two recordings. A recording of a single time step contains no transition and raises an error. rc4 returned a result that reflected only the prior.

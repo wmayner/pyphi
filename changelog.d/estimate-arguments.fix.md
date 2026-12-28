@@ -1,1 +1,0 @@
-`pyphi.estimate_analysis` takes the same arguments as `pyphi.analyze` and checks them in the same way. It used to refuse more states than a search over grains needs, and to accept a state that a unit does not have.

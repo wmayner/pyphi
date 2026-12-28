@@ -1,0 +1,1 @@
+If a partition makes no difference (φ = 0), it is the only minimum partition of the result, and there is no runner-up and, unless `shortcircuit_sia=False`, no margin. One such partition is enough to show that a system or mechanism is reducible, and there can be hundreds of millions of others. Ties with φ > 0 are complete.

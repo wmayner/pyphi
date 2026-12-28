@@ -1,1 +1,0 @@
-`MacroUnit` now accepts NumPy integers as `constituents`. It keeps all indices, and the entries of `mapping`, as Python integers. Before, `pyphi.load` said that a file might be damaged if a mapping had been made with a comparison, which gives booleans.

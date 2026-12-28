@@ -1,0 +1,1 @@
+The functions in `pyphi.dynamics` accept a `Substrate`, a `FactoredTPM` or an array of transition probabilities in any form, and a seed gives the same trajectory for each of them. For an array of the probabilities that each unit is ON, this is another trajectory than in rc4. A unit or a state that does not exist, such as −1, raises an error.

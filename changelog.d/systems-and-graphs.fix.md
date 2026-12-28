@@ -1,0 +1,1 @@
+`System.to_networkx` leaves out the connections that the partition of the system cuts. `System.cm` and `System.proper_cm` are read-only, so that you can't change a system by accident. A `System` created with `validate_system_states=False` is not checked later either, and has effects in a state that no state leads to. `distinction.mice(0)` is the cause, where it was `None`.

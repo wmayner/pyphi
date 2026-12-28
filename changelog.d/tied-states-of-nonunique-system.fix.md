@@ -1,1 +1,0 @@
-If the tied specified states of a system give different structures, so that φₛ is 0, `sia.ties` now has the analysis for each of these states. Pass one of them to `System.ces(sia=...)` to get its structure. The state in the result is always one of them, too; before, it could be another one that has a lower φₛ, and Φ was then that of its structure.

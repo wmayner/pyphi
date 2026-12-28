@@ -1,1 +1,0 @@
-`pyphi-mcp install` and `uninstall` no longer change your own files. They keep a skill named `pyphi` that you wrote, a link with that name, and the line endings and blank lines of `AGENTS.md` and `CLAUDE.md`. They also use the folders that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name, and refuse an unknown `--agent` before they change anything.

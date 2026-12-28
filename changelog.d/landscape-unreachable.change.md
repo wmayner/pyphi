@@ -1,1 +1,0 @@
-``pyphi.landscape_section`` raises an error if the state cannot be reached at one of the given parameter values, where it used to leave out the value. Add ``on_unreachable="skip"`` for that. The default now follows the same rule in all functions: what you give yourself has to be possible, and what PyPhi enumerates or draws is skipped if it is not.

@@ -1,3 +1,0 @@
-The tables of ``pyphi.sweep``, ``pyphi.landscape_section``, ``pyphi.optimize`` and campaigns describe a system with the same columns. A sweep now also has the minimum partition, the specified states, the signed values, φ_c, φ_e and ii(s), and ``binding``, which names the one of these three that determines φₛ. An optimization now also has φₛ and normalized φₛ. ``to_pandas()`` of a system irreducibility analysis has the new columns ``is_irreducible``, ``cause_phi``, ``effect_phi`` and ``binding``.
-
-``OptimizationResult.config_snapshot`` is gone, because ``config`` holds the same settings, and ``settings`` no longer has the entries ``selection`` and ``verified_mip_search``.

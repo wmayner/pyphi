@@ -1,1 +1,0 @@
-`System.intrinsic_specification()` uses the configured measure, `config.formalism.iit.specification_measure`, if you do not give one. `specification_measure` used to be a required argument. It still is under IIT 3.0, which has no specified states.

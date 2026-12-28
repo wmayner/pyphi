@@ -1,0 +1,1 @@
+Settings are checked when they change and not again by each computation. `validate_config=False` therefore turns off every such check. A misspelled `system_phi_measure` or `specification_measure` is also an error under IIT 3.0. The tie rule `"NONE"`, which compared nothing and could give a wrong φₛ, is gone.

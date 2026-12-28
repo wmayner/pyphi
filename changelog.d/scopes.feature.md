@@ -1,0 +1,1 @@
+`analyze`, `sweep`, `analyze_trajectory`, `System.ces` and `System.distinctions` can compute a part of a structure, for example `scope=pyphi.CESScope.up_to_order(2)` for the mechanisms and purviews of one or two units. Cards say that the structure is partial, and `ces.big_phi_is_lower_bound` says whether the full structure has at least this Φ. Before, only campaigns had scopes.

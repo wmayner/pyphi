@@ -1,1 +1,0 @@
-`Campaign.collect` now gives a warning if the tasks of a structure ran with another version of PyPhi. The version that collects the results compares the purviews and computes the relations, so without the warning a structure could come from two versions unnoticed. The version of the tasks is also saved in the structure's `provenance.note`.

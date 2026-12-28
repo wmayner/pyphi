@@ -1,1 +1,0 @@
-`pyphi.estimate_analysis` counts no partitions for a system whose φₛ is zero because of its connections alone, such as a feed-forward network. For one of 16 units, it used to count 54 trillion partitions and estimate a minute, although φₛ takes a millisecond.

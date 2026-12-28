@@ -1,1 +1,0 @@
-`purview_label` of a causal link gives every purview that ties for the actual cause or effect, such as `"A or B"`. It gave only the first of them, as if the cause were unique. The card of the link already showed them all.

@@ -1,1 +1,0 @@
-A `System` that was created with `validate_system_states=False` is not checked later either. `sia()` and `ces()` raised a `StateUnreachableForwardsError` for it if the option was on again when they were called.

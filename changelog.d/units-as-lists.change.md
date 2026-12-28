@@ -1,1 +1,0 @@
-Give units, and lists of mechanisms or purviews, as lists or tuples. An iterator, such as a generator, now raises a `TypeError`: it can be read only once, and most calculations read the units more than once.

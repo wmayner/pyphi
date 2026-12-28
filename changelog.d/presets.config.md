@@ -1,0 +1,1 @@
+The presets `pyphi.iit4_2023` and `pyphi.iit4_2026`, and `formalism=` with one of these versions, set `precision` to 13. In rc4, the `precision` in your settings stayed active, which decides what counts as a tie. To change it together with a preset, leave out the asterisks, as in `pyphi.config.override(pyphi.iit4_2023, precision=6)`.

@@ -1,1 +1,0 @@
-The table of relations, `relations.materialize().to_pandas()`, gives the units of each purview by their labels. The states that are specified for them have their own column, `specified_state`, as in the table of a cause or an effect. A unit and its state used to be one object of PyPhi's own, which a Parquet file can't store.

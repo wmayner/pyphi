@@ -1,1 +1,0 @@
-Saving an array of text or dates raises an error, for example when a function that you give to `sweep` returns one. Before, PyPhi wrote a file that could not be loaded. Text can be saved as a list, with `array.tolist()`.

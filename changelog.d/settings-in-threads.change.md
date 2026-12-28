@@ -1,0 +1,1 @@
+Settings inside `with pyphi.config.override(...)` apply only to the thread that opened the block. In rc4 they applied to all threads, so calculations in several threads could use each other's settings. Blocks that end in a different order than they started raise a `RuntimeError`, and the original settings are restored. rc4 left some of the settings active.

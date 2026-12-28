@@ -1,0 +1,1 @@
+`pyphi.timescale.run_cm` is right for any number of steps. rc4 lost connections if there were many, for example in 33 steps of four units that are all connected. `run_tpm` raises an error if units depend on each other within a time step, however weakly. rc4 ignored a dependence below about 10⁻⁸.

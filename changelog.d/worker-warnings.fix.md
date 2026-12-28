@@ -1,1 +1,0 @@
-Warnings that PyPhi gives in worker processes now reach the calling process. With `parallel=True` they were lost, such as the warning that a choice between tied states, which can change Φ, depends on the order of the units. The filters of the calling process apply to them. With the `"dask"` backend, they still appear in the log of the worker.

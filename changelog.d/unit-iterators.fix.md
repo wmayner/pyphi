@@ -1,1 +1,0 @@
-A generator as the `"inputs"` of a unit, such as `(i for i in range(4) if i != 2)`, built a network without the unit's connections, and no error was raised. `create_substrate`, `composite`, `build_substrate` and `build_tpm` now raise a `TypeError` for generators and other iterators anywhere in the description of a unit. Pass a tuple or a list.

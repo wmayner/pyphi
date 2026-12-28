@@ -1,0 +1,1 @@
+`pyphi.analyze_trajectory` analyzes a sequence of states and computes each distinct state only once. `Substrate.simulate` generates such a sequence. `Substrate.intervene` and `Substrate.lesion` return a changed copy of a network.

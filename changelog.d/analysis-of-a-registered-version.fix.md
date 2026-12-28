@@ -1,1 +1,0 @@
-`System.ces()` and `pyphi.analyze` use the method `evaluate_system` of a version of IIT that you registered. They used to compute φₛ with the built-in method, so it could differ from `System.sia().phi`.

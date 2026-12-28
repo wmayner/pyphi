@@ -1,0 +1,1 @@
+Under IIT 4.0, φ is 0 only if a partition makes no difference at all. rc4 treated values below about 10⁻¹³ as 0, so a system with a very small φₛ could not be a complex. A φ of about 10⁻¹⁷ can also come from the error with which a computer stores numbers such as 0.3. Partitions tie if their φ are the same apart from rounding errors, whatever the setting `precision` is.

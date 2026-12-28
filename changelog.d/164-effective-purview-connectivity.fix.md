@@ -1,1 +1,0 @@
-Filtered purview eligibility by effective TPM connectivity (`cm & tpm.infer_cm()`), ensuring that passing `cm=None`, the true connectivity matrix, or extra unused connections produces identical purviews, margins, and Φ even when φₛ = 0 (#164), and flagged conditional diagnostic Φ on cause–effect structure cards and `explain()` when φₛ = 0 with tied specified states.

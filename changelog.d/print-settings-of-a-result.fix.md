@@ -1,1 +1,0 @@
-`print(analysis.config)` shows the settings of a result as a list that a settings file can contain, like `print(pyphi.config)`. It used to put the last setting of a group and the name of the next group on one line. The MCP server gives assistants the default settings in this form too.

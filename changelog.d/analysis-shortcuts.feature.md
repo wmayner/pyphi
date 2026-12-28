@@ -1,0 +1,1 @@
+An `Analysis` has `distinctions`, `relations`, `explain()`, `diff()` and `plot()` of its own. You can look up a mechanism by its labels, as in `ces["A"]`, `ces.distinctions["A", "B"]` or `account[Direction.CAUSE, "A"]`, and `distinction[Direction.CAUSE]` is the cause of a distinction.
