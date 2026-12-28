@@ -800,14 +800,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return self.factored_tpm.to_pandas()
 
     def _describe(self, verbosity: int) -> Description:
-        if self.size <= _display.MAX_GRID_COLUMNS:
-            compact = f"Substrate({self.tpm._compact_repr()}, cm={self.cm})"
-        else:
-            edges = int(np.count_nonzero(self.cm))
-            compact = f"Substrate({self.tpm._compact_repr()}, edges={edges})"
+        units = _display.format_units(self.unit_labels, self.unit_indices)
+        edges = int(np.count_nonzero(self.cm))
+        compact = f"Substrate({units}, edges={edges})"
         if verbosity == LOW:
             return Description(title="Substrate", compact=compact)
-        units = _display.format_units(self.unit_labels, self.unit_indices)
         alphabet = self.tpm.alphabet_sizes
         if all(a == 2 for a in alphabet):
             state_space = "binary"
@@ -819,7 +816,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             state_space = f"alphabets ({alphabet[0]}, …, {alphabet[-1]})"
         conn_rows: tuple[Row, ...] = ()
         if self.size > _display.MAX_GRID_COLUMNS:
-            edges = int(np.count_nonzero(self.cm))
             possible = self.size * self.size
             conn_rows = (
                 Row("Edges", f"{edges} / {possible} ({100 * edges / possible:.1f}%)"),
