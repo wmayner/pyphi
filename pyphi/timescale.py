@@ -15,7 +15,6 @@ from . import convert
 from . import exceptions
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import checked_on_probabilities
-from .core.tpm.factored import probability_tolerance
 
 
 def _validate_time_scale(time_scale: int) -> int:
@@ -130,7 +129,6 @@ def run_tpm(tpm, time_scale):
     steps = _validate_time_scale(time_scale)
     if isinstance(tpm, FactoredTPM) and any(size != 2 for size in tpm.alphabet_sizes):
         raise ValueError("run_tpm requires a binary state-by-unit TPM")
-    tol = probability_tolerance()
     if isinstance(tpm, FactoredTPM) and not steps:
         return np.moveaxis(
             np.indices(tpm.alphabet_sizes, dtype=np.float64), 0, -1
@@ -153,7 +151,7 @@ def run_tpm(tpm, time_scale):
     ):
         raise FloatingPointError("Markov power lost positive transition probabilities")
     try:
-        factors = convert._binary_marginals(iterated, tolerance=tol)
+        factors = convert._binary_marginals(iterated, check_independence=True)
     except exceptions.ConditionallyDependentError as exc:
         raise exceptions.ConditionallyDependentError(
             f"the TPM iterated by {steps} steps is not conditionally "

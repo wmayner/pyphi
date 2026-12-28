@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import convert
 from pyphi import graph
 from pyphi.direction import Direction
 from pyphi.macro import MacroSystem
@@ -77,6 +78,16 @@ def test_from_networkx_round_trip():
     )
     assert np.array_equal(np.asarray(rebuilt.cm), sub.factored_tpm.infer_cm())
     assert list(rebuilt.unit_labels) == list(sub.unit_labels)
+
+
+def test_from_networkx_accepts_a_state_by_state_table():
+    """The graph has all connections of the network, whatever the form of its TPM."""
+    networkx = pytest.importorskip("networkx")
+    drawn = networkx.DiGraph([("A", "A"), ("B", "A"), ("B", "B")])
+    tpm = np.array([[0.2, 0.2], [0.4, 0.2], [0.8, 0.4], [0.7, 0.4]])
+    table = convert.state_by_unit2state_by_state(tpm)
+    rebuilt = graph.substrate_from_networkx(drawn, table)
+    np.testing.assert_array_equal(rebuilt.cm, [[1, 0], [1, 1]])
 
 
 def test_from_networkx_size_mismatch_raises():

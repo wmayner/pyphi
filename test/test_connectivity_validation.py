@@ -12,8 +12,10 @@ import pytest
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
+from pyphi import convert
 from pyphi import examples
 from pyphi import numerics
+from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.utils import all_states
 from test.conftest import IIT_4_CONFIG
@@ -210,6 +212,46 @@ def test_weakly_stochastic_edge_detected():
     sub = FactoredTPM(factors=[f0, f1], state_space=((0, 1), (0, 1)))
     inferred = sub.infer_cm()
     assert inferred[0, 1] == 1  # edge 0 -> 1 detected despite tiny magnitude
+
+
+# ============== The connections in a state-by-state table ==============
+
+
+def _sparse_network(n, seed):
+    """Return random connections, and a state-by-unit TPM that depends on all of them."""
+    rng = np.random.default_rng([n, seed])
+    cm = (rng.random((n, n)) < 0.4).astype(int)
+    on = [rng.uniform(0.1, 0.9, tuple(cm[:, unit] + 1)) for unit in range(n)]
+    return cm, np.stack([np.broadcast_to(p, (2,) * n) for p in on], axis=-1)
+
+
+@pytest.mark.parametrize("n", [2, 3, 5, 7])
+def test_a_state_by_state_table_has_only_the_real_connections(n):
+    """A unit's probabilities are sums of rounded products, which can differ in their
+    last digits where they should be equal."""
+    for seed in range(8):
+        cm, tpm = _sparse_network(n, seed)
+        table = convert.state_by_unit2state_by_state(tpm)
+        np.testing.assert_array_equal(Substrate(table).tpm.infer_cm(), cm)
+
+
+@pytest.mark.parametrize("preset", [presets.iit3, presets.iit4_2023, presets.iit4_2026])
+def test_phi_is_zero_for_a_state_by_state_table_with_a_missing_connection(preset):
+    """The second unit depends only on itself."""
+    tpm = np.array([[0.2, 0.2], [0.4, 0.2], [0.8, 0.4], [0.7, 0.4]])
+    with config.override(**preset):
+        table = convert.state_by_unit2state_by_state(tpm)
+        assert Substrate(table).sia((0, 0)).phi == 0
+
+
+def test_a_rounded_state_by_state_table_has_only_the_real_connections():
+    """The precision that accepts rounded entries covers the differences they make."""
+    for seed in range(8):
+        cm, tpm = _sparse_network(3, seed)
+        table = convert.state_by_unit2state_by_state(tpm).round(6)
+        table /= table.sum(axis=1, keepdims=True)
+        with config.override(precision=2):
+            np.testing.assert_array_equal(Substrate(table).tpm.infer_cm(), cm)
 
 
 # ============== FactoredTPM.infer_cm unit tests ==============

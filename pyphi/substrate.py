@@ -39,7 +39,6 @@ from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
 from .core.tpm.factored import checked_state_by_state
-from .core.tpm.factored import probability_tolerance
 from .core.tpm.joint import JointTPM
 from .core.unit import Unit
 from .direction import Direction
@@ -51,7 +50,6 @@ from .display import Row
 from .display import Section
 from .labels import UnitLabels
 from .models.pandas import ToPandasMixin
-from .numerics import relatively_close
 from .serializable import Serializable
 from .types import ConnectivityMatrix
 from .types import Mechanism
@@ -186,7 +184,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         elif marginals is not None:
             self._factored_tpm = FactoredTPM(factors=marginals, state_space=state_space)
         else:
-            arr = self._coerce_joint_array(tpm, cm=cm)
+            arr = self._coerce_joint_array(tpm)
             self._factored_tpm = FactoredTPM.from_joint(arr, state_space=state_space)
 
         self._cm, self._cm_hash = self._build_cm(cm)
@@ -208,10 +206,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         validate.substrate(self)
 
     @staticmethod
-    def _coerce_joint_array(
-        tpm: ArrayLike | None,
-        cm: ArrayLike | None = None,
-    ) -> NDArray[np.float64]:
+    def _coerce_joint_array(tpm: ArrayLike | None) -> NDArray[np.float64]:
         """Return the transition probabilities as an array with one axis for each unit.
 
         All forms of ``tpm`` that :class:`Substrate` accepts are converted. The values
@@ -268,26 +263,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                     "binary units, which need 2**n states for n units. "
                     f"{MULTIVALUED_FORMS}"
                 )
-            n_units = n_states.bit_length() - 1
-            check = config.infrastructure.validate_conditional_independence
-            factors = convert._binary_marginals(
+            return convert._binary_marginals(
                 checked_state_by_state(arr),
-                tolerance=probability_tolerance() if check else None,
+                check_independence=config.infrastructure.validate_conditional_independence,
             )
-            if cm is not None and np.shape(cm) == (n_units, n_units):
-                # A supplied topology declares exact constancies. Recover
-                # those blurred by summing rounded products, only within
-                # floating-point roundoff relative to *each* letter.
-                rtol = 4 * n_units * np.finfo(float).eps
-                states = tuple(range(n_units - 1))
-                for source, absent in enumerate(np.asarray(cm) == 0):
-                    if not absent.any():
-                        continue
-                    first, second = np.moveaxis(factors, source, 0)
-                    close = relatively_close(second, first, rtol)
-                    equal = absent & close.all(axis=(*states, -1))
-                    second[..., equal, :] = first[..., equal, :]
-            return factors
         try:
             return convert.to_multidimensional(arr)
         except ValueError as error:
