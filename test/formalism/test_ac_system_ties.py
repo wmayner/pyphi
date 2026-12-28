@@ -190,13 +190,21 @@ def test_nexus_ties_prefer_more_units_and_then_the_first_indices(monkeypatch):
     assert {id(tied) for tied in nexus.nexus_ties} == {id(small), id(late), id(first)}
 
 
+def _reducible_transition():
+    """A transition with causal links and four partitions that make no difference."""
+    substrate = pyphi.Substrate(
+        [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
+    )
+    return actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
+
+
 class TestAcSiaEndToEnd:
     def test_zero_minimum_keeps_every_cut_regardless_of_enumeration(self, monkeypatch):
-        substrate = pyphi.Substrate(
-            [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
-        )
-        t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
-        with IIT_4_CONFIG, pyphi.config.override(precision=13, parallel=False):
+        t = _reducible_transition()
+        with (
+            IIT_4_CONFIG,
+            pyphi.config.override(precision=13, parallel=False, shortcircuit_sia=False),
+        ):
             cuts = list(compute._get_partitions(t, Direction.BIDIRECTIONAL))
             assert len(cuts) == 11
             intact = sum(link.alpha for link in actual.account(t))
@@ -220,18 +228,41 @@ class TestAcSiaEndToEnd:
                 assert {r.partition.lex_key() for r in result.partition_ties} == minima
                 assert result.partition.lex_key() == min(minima)
 
-    def test_worker_processes_find_the_same_ties(self, forced_dispatch):
-        substrate = pyphi.Substrate(
-            [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
-        )
-        t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
-        with IIT_4_CONFIG:
+    def test_the_search_stops_at_the_first_zero(self, monkeypatch):
+        t = _reducible_transition()
+        with IIT_4_CONFIG, pyphi.config.override(precision=13, parallel=False):
+            cuts = list(compute._get_partitions(t, Direction.BIDIRECTIONAL))
+            with pyphi.config.override(shortcircuit_sia=False):
+                minima = [tied.partition for tied in actual.sia(t).partition_ties]
+            evaluate, evaluated = compute._evaluate_partition, []
+
+            def recorded(partition, **kwargs):
+                evaluated.append(partition)
+                return evaluate(partition, **kwargs)
+
+            monkeypatch.setattr(compute, "_evaluate_partition", recorded)
+            for ordered in (cuts, cuts[::-1]):
+                monkeypatch.setattr(
+                    compute, "_get_partitions", lambda *_args, order=ordered: iter(order)
+                )
+                evaluated.clear()
+                result = actual.sia(t)
+                first = next(i for i, cut in enumerate(ordered) if cut in minima)
+                assert evaluated == ordered[: first + 1]
+                assert result.alpha == 0
+                assert result.partition == ordered[first]
+                assert result.partition_ties == (result,)
+
+    @pytest.mark.parametrize("stops", [True, False])
+    def test_worker_processes_find_the_same_ties(self, forced_dispatch, stops):
+        t = _reducible_transition()
+        with IIT_4_CONFIG, pyphi.config.override(shortcircuit_sia=stops):
             with pyphi.config.override(parallel=False):
                 expected = actual.sia(t)
             with forced_dispatch():
                 result = actual.sia(t)
         assert result == expected
-        assert len(expected.partition_ties) == 4
+        assert len(expected.partition_ties) == (1 if stops else 4)
         assert [r.partition for r in result.partition_ties] == [
             r.partition for r in expected.partition_ties
         ]

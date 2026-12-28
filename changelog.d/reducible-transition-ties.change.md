@@ -1,0 +1,1 @@
+With `shortcircuit_sia=False`, `pyphi.actual.sia` compares all the partitions of a transition also if 𝒜 = 0, and lists those that tie. By default it stops at the first partition with 𝒜 = 0, as before.

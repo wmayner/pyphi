@@ -22,6 +22,7 @@ import numpy as np
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
+from pyphi import utils
 from pyphi._units import NonemptySubsets
 from pyphi.conf import config
 from pyphi.direction import Direction
@@ -529,7 +530,8 @@ def _sia(transition, direction, **options):
     𝒜 is the smallest value of :func:`account_distance` over the partitions, between
     the accounts before and after the partition. It is 0, and no partition is
     evaluated, if the transition is empty, is not weakly connected or has no causal
-    links.
+    links. With ``shortcircuit_sia``, the search stops at the first partition with a
+    value of 0 or less.
 
     Parameters
     ----------
@@ -580,7 +582,6 @@ def _sia(transition, direction, **options):
         dict(config.infrastructure.parallel_partition_evaluation),
         **options,
     )
-    # Zero is a possible minimum, not a certificate of a unique MIP.
     ties = map_fold(
         _evaluate_partition,
         _get_partitions(transition, direction),
@@ -590,6 +591,10 @@ def _sia(transition, direction, **options):
             "direction": direction,
             "unpartitioned_account": unpartitioned_account,
         },
+        # One partition without a loss of α is enough to show that 𝒜 isn't positive.
+        shortcircuit_func=(
+            utils.is_falsy if config.formalism.iit.shortcircuit_sia else None
+        ),
         desc="Evaluating transition partitions",
         **options,
     )

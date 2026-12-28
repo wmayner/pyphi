@@ -1058,6 +1058,11 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
         and ``account`` and ``partitioned_account`` the two causal accounts
         compared. 𝒜 is 0 when the transition has no causal links or its units are
         not all connected.
+
+    Notes
+    -----
+    The search stops at the first partition with 𝒜 = 0. To compare all the
+    partitions and list those that tie, set ``shortcircuit_sia=False``.
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
     return _active_ac_formalism().evaluate_system(

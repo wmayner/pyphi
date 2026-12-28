@@ -183,7 +183,8 @@ class IITConfig:
     state φ is the same either way. When it is 0, a search that stopped early
     can report another partition and another ``signed_phi``, and has no
     ``partition_margin``. With ``False``, the search always goes on until it has
-    found the partition with the lowest value. The search for a system's Φ under
+    found the partition with the lowest value. In actual causation, this is about
+    the partitions of a transition, and about 𝒜. The search for a system's Φ under
     IIT 3.0 has its own rules for stopping early, which this option does not
     change. See :doc:`the guide to ties </howto/tie-breaking>`."""
     shortcircuit_distinctions: bool = True
