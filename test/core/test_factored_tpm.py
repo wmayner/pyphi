@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import pickle
 
 import numpy as np
@@ -236,47 +235,6 @@ def test_from_joint_to_joint_bit_exact_for_legacy_binary() -> None:
     np.testing.assert_array_equal(reconstructed, expected)  # not allclose — exact
 
 
-# --- xarray backend (optional) ---
-
-# Skip only the xarray-backed tests when xarray is absent (a module-level
-# ``importorskip`` would skip the whole file, including the ndarray tests above,
-# leaving the no-xarray CI job with zero collected tests).
-requires_xarray = pytest.mark.skipif(
-    importlib.util.find_spec("xarray") is None,
-    reason="xarray backend not installed",
-)
-
-
-def _two_node_factored_xarray() -> FactoredTPM:
-    f0 = np.array(
-        [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]],
-        dtype=np.float64,
-    )
-    f1 = f0.copy()
-    return FactoredTPM(factors=[f0, f1], backend="xarray")
-
-
-@requires_xarray
-def test_factored_tpm_xarray_backend_selectable() -> None:
-    f = _two_node_factored_xarray()
-    assert f.n_units == 2
-    assert f.alphabet_sizes == (2, 2)
-
-
-@requires_xarray
-def test_factored_tpm_xarray_factor_equals_ndarray_factor() -> None:
-    """Cross-backend equality on identical factor data."""
-    nd = FactoredTPM(
-        factors=[np.full((2, 2, 2), 0.5), np.full((2, 2, 2), 0.5)],
-        backend="ndarray",
-    )
-    xr = FactoredTPM(
-        factors=[np.full((2, 2, 2), 0.5), np.full((2, 2, 2), 0.5)],
-        backend="xarray",
-    )
-    assert nd == xr
-
-
 def test_factored_per_node_matches_joint_marginalize() -> None:
     """Per-node factor reads from FactoredTPM match the legacy
     joint-then-marginalize computation."""
@@ -401,22 +359,6 @@ def test_subtpm_size1_axis_nonzero_state() -> None:
     assert tpm.subtpm((2,), (1,)) == tpm.subtpm((2,), (0,))
 
 
-@requires_xarray
-def test_condition_size1_axis_nonzero_state_xarray() -> None:
-    tpm = FactoredTPM(factors=_sparse_three_node_factors(), backend="xarray")
-    c1 = tpm.condition({2: 1})
-    c0 = tpm.condition({2: 0})
-    np.testing.assert_array_equal(c1.factor(0), c0.factor(0))
-    np.testing.assert_array_equal(c1.factor(1), c0.factor(1))
-    np.testing.assert_array_equal(np.squeeze(c1.factor(2)), [0.0, 1.0])
-
-
-@requires_xarray
-def test_subtpm_size1_axis_nonzero_state_xarray() -> None:
-    tpm = FactoredTPM(factors=_sparse_three_node_factors(), backend="xarray")
-    assert tpm.subtpm((2,), (1,)) == tpm.subtpm((2,), (0,))
-
-
 def test_display_and_export_on_sparse_factors() -> None:
     sparse = FactoredTPM(factors=_sparse_three_node_factors())
     dense = FactoredTPM(
@@ -431,8 +373,8 @@ def test_display_and_export_on_sparse_factors() -> None:
     assert sparse.to_pandas().equals(dense.to_pandas())
 
 
-@requires_xarray
 def test_to_xarray_on_sparse_factors() -> None:
+    pytest.importorskip("xarray")
     sparse = FactoredTPM(factors=_sparse_three_node_factors())
     dense = FactoredTPM(
         factors=[

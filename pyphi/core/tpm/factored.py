@@ -22,13 +22,11 @@ dimensions.
 
 from __future__ import annotations
 
-import importlib.util
 import math
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
-from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -45,9 +43,6 @@ from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
 
 from . import _display
-
-# The name a ``FactoredTPM`` records when no ``backend`` is requested.
-_FACTORED_TPM_DEFAULT_BACKEND: Literal["ndarray", "xarray"] = "ndarray"
 
 # Type alias for the state_space argument.
 StateSpace = Sequence[Any] | Sequence[Sequence[Any]] | None
@@ -445,21 +440,6 @@ def _normalize_state_space(
     return (states(raw_tuple),) * n_factors
 
 
-def _resolve_backend(requested: str | None) -> Literal["ndarray", "xarray"]:
-    """Return the name of the backend to use, or raise an error if it is missing."""
-    name = requested or _FACTORED_TPM_DEFAULT_BACKEND
-    if name == "ndarray":
-        return "ndarray"
-    if name == "xarray":
-        if importlib.util.find_spec("xarray") is None:
-            raise ModuleNotFoundError(
-                "backend='xarray' requires the optional 'xarray' dependency; "
-                "install with `pip install pyphi[xarray]`."
-            )
-        return "xarray"
-    raise ValueError(f"Unknown backend {name!r}; expected 'ndarray' or 'xarray'.")
-
-
 def _validate_structure(
     n: int,
     state_space: tuple[tuple[Any, ...], ...],
@@ -568,9 +548,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
         The names of the units' states, as strings: a flat sequence to give the states
         of every unit the same names, or one sequence per unit. By default, the states
         are the integers from 0.
-    backend : {"ndarray", "xarray"}, optional
-        A name recorded on the instance. It has no effect: factors are stored as
-        NumPy arrays whichever name is given.
     unit_labels : sequence of str, optional
         One display label per unit.
 
@@ -598,7 +575,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     __slots__ = (
         "_alphabet_sizes",
-        "_backend_name",
         "_canonical_hash",
         "_compact",
         "_flat",
@@ -612,7 +588,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
     )
 
     _alphabet_sizes: tuple[int, ...]
-    _backend_name: Literal["ndarray", "xarray"]
     _canonical_hash: int | None
     _compact: tuple[NDArray[np.float64], ...]
     _flat: NDArray[np.float64]
@@ -628,13 +603,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self,
         factors: Sequence[ArrayLike],
         state_space: StateSpace = None,
-        backend: Literal["ndarray", "xarray"] | None = None,
         unit_labels: Sequence[str] | None = None,
     ) -> None:
         arrays = tuple(np.asarray(f, dtype=np.float64) for f in factors)
         spaces = _normalize_state_space(state_space, arrays)
         labels = tuple(unit_labels) if unit_labels is not None else None
-        backend_name = _resolve_backend(backend)
         n = len(arrays)
         _validate_structure(n, spaces, labels)
         sizes = tuple(len(space) for space in spaces)
@@ -664,14 +637,13 @@ class FactoredTPM(Displayable, ToPandasMixin):
             table = f.reshape((*(sizes[p] for p in unit_parents), sizes[i]))
             tables.append(_checked_table(i, table, unit_parents, n, tol))
             parents.append(unit_parents)
-        self._assign(tables, tuple(parents), spaces, backend_name, labels)
+        self._assign(tables, tuple(parents), spaces, labels)
 
     def _assign(
         self,
         tables: Sequence[NDArray[np.float64]],
         parents: tuple[tuple[int, ...], ...],
         state_space: tuple[tuple[Any, ...], ...],
-        backend_name: Literal["ndarray", "xarray"],
         unit_labels: tuple[str, ...] | None,
     ) -> None:
         """Store tables that have been checked, with their parents in ascending order."""
@@ -679,7 +651,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._parents = parents
         self._state_space = state_space
         self._alphabet_sizes = tuple(len(space) for space in state_space)
-        self._backend_name = backend_name
         # Optional per-unit display labels (node names); do not affect equality
         # or hashing — purely for rendering. None falls back to integer indices.
         self._unit_labels = unit_labels
@@ -708,7 +679,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
             tables,
             tuple(parents),
             self._state_space if state_space is None else state_space,
-            self._backend_name,
             self._unit_labels if keep_labels else unit_labels,
         )
         return out
@@ -817,7 +787,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             tables.append(_checked_table(i, table, ascending, n, tol))
             ordered.append(ascending)
         out = object.__new__(cls)
-        out._assign(tables, tuple(ordered), spaces, _resolve_backend(None), labels)
+        out._assign(tables, tuple(ordered), spaces, labels)
         return out
 
     @classmethod
@@ -1842,7 +1812,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 self._compact,
                 self._parents,
                 self._state_space,
-                self._backend_name,
                 self._unit_labels,
             ),
         )
@@ -1852,10 +1821,9 @@ def _factored_tpm_from_compact(
     tables: tuple,
     parents: tuple,
     state_space: tuple,
-    backend: str,
     unit_labels: tuple | None = None,
 ) -> FactoredTPM:
     """Rebuild a pickled :class:`FactoredTPM`, whose tables have been checked."""
     out = object.__new__(FactoredTPM)
-    out._assign(tables, parents, state_space, _resolve_backend(backend), unit_labels)
+    out._assign(tables, parents, state_space, unit_labels)
     return out
