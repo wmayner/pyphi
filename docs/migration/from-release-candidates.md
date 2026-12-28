@@ -84,10 +84,9 @@ different structures have the same Φ, and the one you get is only a representat
   has no letters is a subscript, as in `7₀`.
 - **`a.diff(b)`** lists a relation whose φ changed as `relation_changed`, where rc3 listed it
   as lost and as gained.
-- **`sia.runner_up`** is `None` if the search stopped early at a partition with
-  $\varphi_s = 0$, because it can't know the second-best partition then. For the current
-  version of IIT, its values are those before the requirement for intrinsic information.
-  `gap` is new and is `None` in older files.
+- **`sia.runner_up`** is `None` if $\varphi_s = 0$, because one partition that makes no
+  difference is enough to show that. For the current version of IIT, its values are those
+  before the requirement for intrinsic information. `gap` is new.
 - **φ and Φ under IIT 3.0** aren't rounded to six decimal places any more. For the basic
   example, Φ is 2.3125, where rc4 gave 2.312499.
 - **Labels of macro units** are the labels of their constituents, such as `AB`, instead of
@@ -120,6 +119,8 @@ different structures have the same Φ, and the one you get is only a representat
 - **A string as a subset.** Write `subset=("A", "B")`, because `subset="AB"` is an error.
 - **An iterator, such as a generator, as a set of units or as a state.** Give a list or a
   tuple.
+- **`System.sia()` of a system with a partition.** The release candidates dropped the
+  partition without saying so. To do the same, call `system.apply_partition(None).sia()`.
 - **A mechanism or purview with a unit outside the system.** The release candidates raised a
   `KeyError` for some of these, and gave φ = 0 or a repertoire for others.
 - **Integers as names of states**, such as `state_space=((1, 2), (1, 2))`. An integer in a
@@ -156,6 +157,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates, evaluate)`, which follows the configured version of IIT; a `Candidate` whose φₛ isn't known has `phi=None` and can have an upper bound, `ceiling` |
 | `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
 | `pyphi.resolve_ties.resolve_iit3_complex_tie(...)` | removed; it only reported that IIT 3.0 has no rule for ties between systems |
+| `pyphi.resolve_ties.partitions(...)`, `sias(...)` | removed. The searches apply the rules in `mip_tie_resolution` and `sia_tie_resolution` themselves |
+| `pyphi.resolve_ties.resolve`, `states` and `purviews` with `operation=` or `default=` | leave both out. They return a tuple of the objects with the largest value |
 
 ### Transition probabilities, repertoires and measures
 

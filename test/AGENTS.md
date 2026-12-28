@@ -114,20 +114,12 @@ goldens, absent from `ALL_FIXTURES`).
 When adding a guard here, verify it fails against the reverted defect. A pin
 that cannot move is not a gate.
 
-The temporal midpoint tests in `test/macro/test_macro_histories.py`
-check both directions of forward reachability. Keep the guard against
-expanding a multi-frame truth table in place even in an integer retry.
-A six-bit one-frame child has only 64 entries, but at five frames
-the parent's expanded table would contain over a billion.
-
-`test/macro/test_binary_replay.py` checks the common binary convention
-at the public identity unit and both Eq. 4 layouts. The smaller entry
-is the input to exact subtraction. Keep both the ordinary and the
-underflow paths covered. A normal result can still land on the wrong
-side of the last bit. Check normalized rows for agreement and preserve
-direct micro readings on repeated rows accepted only within tolerance.
-The posterior budget regression lowers the limits on a real elimination
-and checks recovery when one more cell is available.
+The TPMs of macro units have to be the exact result, rounded once.
+`test_macro_tpms_match_their_definition` in `test/macro/test_macro_tpm.py` compares
+them with a sum over all sequences of micro states, in fractions. The networks in
+`test/macro/test_macro_histories.py`, `test_macro_background.py` and
+`test_binary_replay.py` are those where floats would give another last digit, or a
+probability of 0 instead of a tiny one. Others have too many sequences to list.
 
 ## Cross-cutting scale and contract invariants
 

@@ -41,7 +41,7 @@ read-only, so `pyphi.config.numerics.precision = 6` is an error.
 | `memory_ceiling_percentage`, `memory_ceiling_bytes` | Limits the memory at which the caches stop growing. |
 | `repr_verbosity` | Prints shorter or longer results, from 0 to 4. |
 | `mip_search` | `"UPPER_BOUND"` searches large systems faster, but can miss the minimum partition. |
-| `shortcircuit_sia` | If `False`, PyPhi compares all partitions, also when φ is already known to be 0. Use it to get margins in that case too. |
+| `shortcircuit_sia` | If `False`, PyPhi looks for the partition with the lowest value also when φ is already known to be 0. Use it to get margins in that case too. |
 
 The list at the end of this topic has every setting with its default. To see what one does,
 read <https://pyphi.readthedocs.io/en/latest/reference/configuration.html>.

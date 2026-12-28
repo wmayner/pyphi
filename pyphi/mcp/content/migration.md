@@ -411,10 +411,10 @@ written against an rc, read this section before anything else.
   specified state, a cut with zero clamped loss wins over every positive
   loss in an exact search. A small positive minimum can qualify a complex.
   `precision` still affects state and purview selection and sensitivity
-  flags. Set `shortcircuit_sia=False` for the full partition sweep.
+  flags. Set `shortcircuit_sia=False` to get the lowest value and the margin
+  when φ is 0.
 - Check for `TPM_REDUCIBLE` when a mechanism has an empty purview. The
-  transition probabilities can rule out every candidate. With
-  `mip_search="UPPER_BOUND"`, `purview_margin` is `None`.
+  transition probabilities can rule out every candidate.
 - Inspect `ces.reading_status` before interpreting a particular Φ-structure.
   Equal Φ can hide intrinsically distinct readings. The reported structure
   is a representative when the status is `"indeterminate"`. If the search

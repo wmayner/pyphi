@@ -35,8 +35,8 @@ From one regime to the next:
 **Signed values.** ``phi`` and ``normalized_phi`` are 0 wherever the integration
 is negative. ``signed_phi`` and ``signed_normalized_phi`` are the values before
 negative numbers are replaced by 0, so they still vary there. To make them
-comparable, the functions in this module evaluate every partition
-(``shortcircuit_sia=False``), even where φₛ = 0. If partitions that sever
+comparable, the functions in this module look for the partition with the lowest
+value even where φₛ = 0 (``shortcircuit_sia=False``). If partitions that sever
 different numbers of connections tie exactly on a negative value, the order of
 the units decides which ``signed_phi`` is reported.
 
@@ -375,7 +375,7 @@ def landscape_section(
 
     Notes
     -----
-    Each value takes one full analysis with every partition evaluated
+    Each value takes one full analysis, which doesn't stop early where φₛ = 0
     (``shortcircuit_sia=False``). To compare a row with a result of
     :func:`pyphi.analyze`, use that setting there too.
 
@@ -648,8 +648,8 @@ def perturb(
 
     Notes
     -----
-    This takes three full analyses, with every partition evaluated
-    (``shortcircuit_sia=False``) as in :func:`landscape_section`.
+    This takes three full analyses, which don't stop early where φₛ = 0
+    (``shortcircuit_sia=False``), as in :func:`landscape_section`.
 
     Under IIT 3.0, Φ can jump between the three values without a change of the
     partition. Only a difference between the one-sided derivatives shows that.

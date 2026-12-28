@@ -67,7 +67,7 @@ _UNREACHABLE_SCORE = math.inf
 _CLAMPED_QUANTITIES = frozenset({"phi", "normalized_phi"})
 
 
-def _evaluates_every_partition(quantity: Any) -> bool:
+def _never_stops_early(quantity: Any) -> bool:
     """Whether candidates are analyzed with ``shortcircuit_sia=False``.
 
     True for the signed quantities, whose values where φₛ = 0 depend on
@@ -505,8 +505,8 @@ def optimize(
     parameter.
 
     With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_sia`` setting
-    applies, so an analysis can stop early where φₛ = 0. With other quantities, every
-    partition is evaluated (``shortcircuit_sia=False``).
+    applies, so an analysis can stop early where φₛ = 0. With other quantities, it
+    doesn't (``shortcircuit_sia=False``).
 
     Examples
     --------
@@ -556,9 +556,7 @@ def optimize(
 
     _check_inputs(builder, box, state, subset, formalism)
     sign = -1.0 if goal == "maximize" else 1.0  # scipy minimizes
-    overrides = (
-        {"shortcircuit_sia": False} if _evaluates_every_partition(quantity) else {}
-    )
+    overrides = {"shortcircuit_sia": False} if _never_stops_early(quantity) else {}
     with config.override(**formalism_preset(formalism), **overrides):
         resolved_config = config.snapshot()
     evaluate = functools.partial(

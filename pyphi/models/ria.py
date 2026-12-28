@@ -183,9 +183,9 @@ class RepertoireIrreducibilityAnalysis(
         difference between its normalized φ and that of ``partition``. It is 0 if
         they are equal, even if a further rule then decided between them;
         :attr:`partition_ties` lists only the partitions that remain tied.
-        ``None`` when there was no other partition, or when they were not all
-        compared. The search stops at the first partition that leaves φ at 0
-        unless ``config.formalism.iit.shortcircuit_sia`` is off.
+        ``None`` when there was no other partition, or when the search stopped at
+        a partition that leaves φ at 0, which it does unless
+        ``config.formalism.iit.shortcircuit_sia`` is off.
     precision : int
         The number of decimal places to which φ and the margins are compared.
     unit_labels : UnitLabels or None

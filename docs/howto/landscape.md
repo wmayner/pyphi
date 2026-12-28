@@ -159,9 +159,9 @@ much lower $\varphi_s$ than others.
 **Signed values.** Some partitions can make the specified state *more* probable.
 $\varphi_s$ is zero in that case, but `signed_phi` keeps the negative number, so that you can
 see how far below zero a network is. This is the value that `optimize` maximizes, so that it
-can also rank networks whose $\varphi_s$ is zero. The functions on this page always compare
-all partitions to find it. {func}`pyphi.analyze` stops at the first partition with a value of
-zero or less, so its `signed_phi` can differ unless you set `shortcircuit_sia=False`.
+can also rank networks whose $\varphi_s$ is zero. The functions on this page always look for
+the partition with the lowest value. {func}`pyphi.analyze` stops at the first partition with a
+value of zero or less, so its `signed_phi` can differ unless you set `shortcircuit_sia=False`.
 
 **IIT 3.0.** `optimize` and `perturb` need `quantity="phi"`, because there are no signed
 values. `regime` then depends only on the partition of the system, and Φ can also jump within

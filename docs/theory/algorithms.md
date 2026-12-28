@@ -173,8 +173,8 @@ account ({ref}`missing-margins`). It finds the connections in the probabilities,
 If one partition makes no difference to the system, $\varphi_s$ is zero, whatever the others
 do. By default, PyPhi therefore stops at the first partition with a value of zero or less.
 $\varphi_s$ is the same, but there is no margin, and the partition that is reported need not be
-the minimum partition. With `shortcircuit_sia=False`, PyPhi looks at all partitions. The
-option applies to mechanisms as well.
+the one with the lowest value. With `shortcircuit_sia=False`, PyPhi finds that partition as
+well. The option applies to mechanisms, too.
 
 When PyPhi looks for the minimum, a positive value never counts as zero, however small. In
 this example one partition makes no difference at all, and the next best one costs about

@@ -53,8 +53,7 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
 
         It is 0 when another candidate has the same φ, even if a further rule then
         decided between them, as under IIT 3.0, which prefers the larger purview.
-        ``None`` when there was no other candidate, or when
-        ``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``.
+        ``None`` when there was no other candidate.
 
         By default, a purview with a unit that has no connection with the mechanism
         is not a candidate, because φ is at least as large without this unit. Its φ

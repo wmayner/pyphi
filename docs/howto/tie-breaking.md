@@ -166,10 +166,10 @@ network isn't integrated with respect to that state, so $\varphi_s$ drops to zer
 ## A margin is missing
 
 `partition_margin` is `None` if there was only one partition, or if PyPhi stopped before it
-had looked at all of them. By default it stops at the first partition that makes no
+knew the second-best one. By default it stops at the first partition that makes no
 difference, because $\varphi$ is then zero whatever the others do ({ref}`tie-early-stop`). To
-get the margin anyway, set `shortcircuit_sia=False`. PyPhi then looks at every partition, and
-may report another one of those that make no difference:
+get the margin anyway, set `shortcircuit_sia=False`. PyPhi then finds the partition with the
+lowest value, and may report another one of those that make no difference:
 
 ```{code-cell} python
 stopped = pyphi.analyze(fig1a, (1, 1, 0), compute="sia")
@@ -190,8 +190,7 @@ when the system isn't {ref}`connected as a whole, or has no cause or no effect
 
 The option applies to mechanisms as well. If a mechanism has no cause or no effect, PyPhi
 also doesn't look for the other one, unless you set `shortcircuit_distinctions=False`. The
-faster search, `mip_search="UPPER_BOUND"`, gives no margin for the partitions of the system
-or for purviews.
+faster search, `mip_search="UPPER_BOUND"`, gives no margin for the partitions of the system.
 
 `purview_margin` compares only purviews whose units are all connected with the mechanism, and
 is `None` if there is only one. A purview with an unconnected unit is never better than the
