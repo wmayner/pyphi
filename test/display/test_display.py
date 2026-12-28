@@ -1486,9 +1486,42 @@ def test_large_sparse_substrate_and_system_cards_are_capped():
     sys_obj = pyphi.System(sub, (0,) * n, subset=(0, 1, 2))
     sys_text = repr(sys_obj)
     assert sys_text.startswith("╭─ System")
-    assert "unavailable for substrates with > 63 units" in sys_text
+    # The background input of u0 was ON with a probability of 0.188 (Eq. 4).
+    assert "├─ Cause TPM" in sys_text
+    assert "(0, 0, 0)   0.175061   0.1   0.175061" in sys_text
     assert "├─ Effect TPM" in sys_text
     assert max(len(line) for line in sys_text.splitlines()) < 120
+
+
+@pytest.mark.parametrize(
+    ("state", "limit", "reason"),
+    [
+        ((0, 1, 0), 2**27, "undefined, since no state leads to the current one"),
+        ((1, 0, 0), 1, "too large to compute"),
+    ],
+)
+def test_system_card_without_a_cause_tpm(monkeypatch, state, limit, reason):
+    """A system is displayed even if its cause probabilities cannot be computed."""
+    from pyphi.core.tpm import marginalization
+
+    monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 1)
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", limit)
+    # No state leads to (0, 1, 0), and the second unit reads all three.
+    tpm = [
+        [0, 0, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [1, 0, 0],
+        [1, 1, 0],
+        [1, 1, 1],
+        [1, 1, 1],
+        [1, 1, 0],
+    ]
+    substrate = pyphi.Substrate(np.array(tpm))
+    with pyphi.config.override(validate_system_states=False):
+        text = repr(pyphi.System(substrate, state, subset=(0, 1)))
+    assert f"│ {reason}" in text
+    assert "├─ Effect TPM" in text
 
     # Large non-binary TPM columns are capped as well.
     k_table = np.full((3, 3), 1 / 3)

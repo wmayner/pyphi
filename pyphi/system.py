@@ -26,6 +26,7 @@ from typing import overload
 import numpy as np
 
 from pyphi import connectivity
+from pyphi import exceptions
 from pyphi import graph
 from pyphi import utils
 from pyphi import validate
@@ -41,7 +42,6 @@ from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.core import repertoire_algebra as ra
 from pyphi.core._unit_factors import unit_factors
 from pyphi.core._unit_tables import UnitTables
-from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
 from pyphi.core.tpm import _display
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.factored import mean_axes_pairwise
@@ -501,18 +501,15 @@ class System(Displayable, ToPandasMixin, Serializable):
         # The conditioned cause/effect marginals are the heavy part — compute
         # them only at HIGH verbosity.
         if verbosity >= HIGH:
-            if self.substrate.size <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
-                cause_body = self.proper_cause_marginal.grid_section().body
-            else:
-                cause_body = (
-                    Inline(
-                        f"unavailable for substrates with > "
-                        f"{_MAX_REPERTOIRE_SUBSTRATE_SIZE} units"
-                    ),
-                )
-            effect = self.proper_effect_marginal.grid_section()
-            sections.append(Section(label="Cause TPM", body=cause_body, tone="cause"))
-            sections.append(Section(label="Effect TPM", body=effect.body, tone="effect"))
+            try:
+                cause = self.proper_cause_marginal.grid_section().body
+            except exceptions.StateUnreachableBackwardsError:
+                cause = (Inline("undefined, since no state leads to the current one"),)
+            except exceptions.IntractableCauseInversionError:
+                cause = (Inline("too large to compute"),)
+            effect = self.proper_effect_marginal.grid_section().body
+            sections.append(Section(label="Cause TPM", body=cause, tone="cause"))
+            sections.append(Section(label="Effect TPM", body=effect, tone="effect"))
         return Description(
             title="System",
             subtitle=f"{len(self.unit_indices)} units · {units}",
