@@ -114,6 +114,8 @@ def named_positions(labels: Sequence[str], most: int = 30) -> dict[str, Any]:
 def name_rows(figure: Any, labels: Sequence[str]) -> None:
     """Name the rows of a figure, the first at the top, and fit its height to them."""
     axis = named_positions(labels, most=len(labels) or 1)
+    # Ticks that cannot be seen keep the names away from the bars.
+    axis |= {"ticks": "outside", "ticklen": 5, "tickcolor": "rgba(0, 0, 0, 0)"}
     figure.update_yaxes(autorange="reversed", **axis)
     figure.update_layout(height=max(300, 130 + 20 * len(labels)))
 
