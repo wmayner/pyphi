@@ -69,7 +69,6 @@ from pyphi.formalism._ranking import WEAK_TOLERANCE
 from pyphi.formalism._ranking import Ranking
 from pyphi.formalism._ranking import storage_error
 from pyphi.formalism._ranking import system_criterion
-from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
 from pyphi.formalism._reuse import record_search
 from pyphi.formalism._zero_phi import reason_for_zero_phi
@@ -117,7 +116,6 @@ from pyphi.provenance import _recorded_precision
 from pyphi.provenance import stamp_wall_time
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
-from pyphi.relations import Relations
 from pyphi.relations import relations as compute_relations
 from pyphi.scope import _normalize_scope
 from pyphi.serializable import Serializable
@@ -2323,11 +2321,7 @@ def ces(
     specification_measure: DistributionMeasure | CompositeMeasure,
     sia: SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
-    relations: Relations | None = None,
     scope: Any | None = None,
-    sia_kwargs: dict | None = None,
-    ces_kwargs: dict | None = None,
-    relations_kwargs: dict | None = None,
 ) -> CauseEffectStructure:
     """Compute the cause-effect structure of a system: its distinctions and relations.
 
@@ -2347,19 +2341,9 @@ def ces(
         directions.
     distinctions : Distinctions, optional
         The distinctions of the system, if already computed.
-    relations : Relations, optional
-        The relations, if already computed. Analytical relations must be those of
-        the congruent distinctions. Concrete relations can be only some of the
-        relations among them.
     scope : CESScope, optional
         Which mechanisms and purviews to evaluate. Defaults to all. Cannot be
         combined with ``distinctions``.
-    sia_kwargs : dict, optional
-        Options for :func:`sia`, if it is called.
-    ces_kwargs : dict, optional
-        Options for computing the distinctions, if they are not given.
-    relations_kwargs : dict, optional
-        Options for :func:`pyphi.relations.relations`, if it is called.
 
     Returns
     -------
@@ -2371,9 +2355,8 @@ def ces(
     TypeError
         If a precomputed input has the wrong type.
     ValueError
-        If ``distinctions`` and ``scope`` are both given, if ``sia_kwargs`` asks for
-        one direction only, or if a precomputed input does not belong to this system
-        or to the active settings.
+        If ``distinctions`` and ``scope`` are both given, or if a precomputed input does
+        not belong to this system or to the active settings.
     ~pyphi.exceptions.ConfigurationError
         If the active formalism is IIT 3.0.
     ~pyphi.exceptions.UnresolvedCompositionError
@@ -2388,12 +2371,7 @@ def ces(
     :func:`diagnostic_system_state`.
     """
     with _evaluation_context(
-        system,
-        specification_measure,
-        system_measure=system_measure,
-        partition_scheme=(sia_kwargs or {}).get("partition_scheme")
-        if sia is None
-        else None,
+        system, specification_measure, system_measure=system_measure
     ):
         return _ces(
             system,
@@ -2401,11 +2379,7 @@ def ces(
             specification_measure=specification_measure,
             precomputed_sia=sia,
             distinctions=distinctions,
-            relations=relations,
             scope=scope,
-            sia_kwargs=sia_kwargs or {},
-            ces_kwargs=dict(ces_kwargs or {}),
-            relations_kwargs=relations_kwargs or {},
         )
 
 
@@ -2416,11 +2390,7 @@ def _ces(
     specification_measure: _SpecificationMeasure,
     precomputed_sia: SystemIrreducibilityAnalysis | None,
     distinctions: Distinctions | None,
-    relations: Relations | None,
     scope: Any,
-    sia_kwargs: dict,
-    ces_kwargs: dict,
-    relations_kwargs: dict,
 ) -> CauseEffectStructure:
     import time
 
@@ -2435,14 +2405,6 @@ def _ces(
     system._check_precomputed(sia=precomputed_sia, distinctions=distinctions)
     analysis = precomputed_sia
     if analysis is None:
-        if sia_kwargs.get("directions") is not None:
-            directions = _resolve_directions(sia_kwargs["directions"])
-            if len(directions) != 2:
-                raise ValueError(
-                    "a cause-effect structure requires both cause and effect"
-                )
-            sia_kwargs = {**sia_kwargs, "directions": directions}
-
         # A registered version of IIT can define this analysis in its own way.
         formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
         with _escalation.capture(system) as captured:
@@ -2450,21 +2412,13 @@ def _ces(
                 system,
                 system_measure=system_measure,
                 specification_measure=specification_measure,
-                **sia_kwargs,
             )
-        if (
-            captured
-            and distinctions is None
-            and resolved_scope is None
-            and not ces_kwargs
-        ):
+        if captured and distinctions is None and resolved_scope is None:
             distinctions = captured[0]
 
     # Compute distinctions if not provided
     if distinctions is None:
-        if resolved_scope is not None:
-            ces_kwargs["scope"] = resolved_scope
-        distinctions = _distinctions.compute_distinctions(system, **ces_kwargs)
+        distinctions = _distinctions.compute_distinctions(system, scope=resolved_scope)
     resolution_state = analysis.system_state
     if resolution_state is None:
         # The analysis found that φₛ is 0, for example because the system is not
@@ -2477,16 +2431,10 @@ def _ces(
         _set(analysis, "state_tie", _state_tie_at_zero(resolution_state))
     resolved_distinctions = distinctions.resolve_congruence(resolution_state)
 
-    # Compute relations if not provided
-    if relations is None:
-        relations = compute_relations(resolved_distinctions, **relations_kwargs)
-    else:
-        check_relations(resolved_distinctions, relations)
-
     result = CauseEffectStructure(
         sia=analysis,
         distinctions=resolved_distinctions,
-        relations=relations,
+        relations=compute_relations(resolved_distinctions),
         scope=resolved_scope,
     )
 

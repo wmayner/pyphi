@@ -59,7 +59,6 @@ import inspect
 import math
 import warnings
 from collections.abc import Callable
-from collections.abc import Iterable
 from contextlib import ContextDecorator
 from math import frexp
 from math import inf
@@ -212,38 +211,6 @@ class DistanceResult(float):
             k: copy.deepcopy(v, memo) for k, v in self._public_aux_data().items()
         }
         return DistanceResult(float(self), **aux_data)
-
-    @classmethod
-    def values_array(
-        cls, results: Iterable[DistanceResult], dtype: Any = None
-    ) -> np.ndarray:
-        """Return the numbers of several results, as a one-dimensional array.
-
-        The results' attributes are not kept.
-
-        Parameters
-        ----------
-        results : iterable of DistanceResult
-            The results.
-        dtype : numpy.typing.DTypeLike, optional
-            The type of the array's elements. ``None`` gives ``float64``.
-
-        Returns
-        -------
-        numpy.ndarray
-            One number per result, in order.
-
-        Examples
-        --------
-        >>> results = [DistanceResult(0.5, method="EMD"), DistanceResult(0.3)]
-        >>> DistanceResult.values_array(results)
-        array([0.5, 0.3])
-        """
-        import numpy as np
-
-        if dtype is None:
-            dtype = np.float64
-        return np.fromiter((float(r) for r in results), dtype=dtype)
 
 
 class OptionalEMD:

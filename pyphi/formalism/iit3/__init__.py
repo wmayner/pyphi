@@ -155,8 +155,6 @@ def ces(
     sia: IIT3SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
     scope: Any | None = None,
-    sia_kwargs: dict[str, Any] | None = None,
-    distinctions_kwargs: dict[str, Any] | None = None,
 ) -> CauseEffectStructure:
     """Return the cause-effect structure of a system.
 
@@ -173,10 +171,6 @@ def ces(
     scope : CESScope, optional
         The mechanisms and purviews to consider. All of them by default. This
         limits the concepts in the result; Φ is still that of the system.
-    sia_kwargs : dict, optional
-        Arguments for :func:`sia`.
-    distinctions_kwargs : dict, optional
-        Options for computing the concepts, such as ``parallel``.
 
     Returns
     -------
@@ -195,8 +189,6 @@ def ces(
 
     _check_active_version(system)
     start = time.perf_counter()
-    sia_kwargs_dict: dict[str, Any] = dict(sia_kwargs or {})
-    distinctions_kwargs_dict: dict[str, Any] = dict(distinctions_kwargs or {})
 
     resolved_scope: Any = None
     if scope is not None:
@@ -208,19 +200,11 @@ def ces(
         sia=sia, distinctions=distinctions
     )
     if sia is None:
-        sia = _sia(system, **sia_kwargs_dict)
+        sia = _sia(system)
+    if distinctions is None and resolved_scope is None:
+        distinctions = sia.distinctions
     if distinctions is None:
-        cached = sia.distinctions
-        if (
-            cached is not None
-            and not distinctions_kwargs_dict
-            and resolved_scope is None
-        ):
-            distinctions = cached
-        else:
-            if resolved_scope is not None:
-                distinctions_kwargs_dict["scope"] = resolved_scope
-            distinctions = _compute_distinctions(system, **distinctions_kwargs_dict)
+        distinctions = _compute_distinctions(system, scope=resolved_scope)
 
     if not isinstance(distinctions, ResolvedDistinctions):
         distinctions = ResolvedDistinctions(distinctions)
@@ -592,16 +576,3 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
 
 
 sia = _sia
-
-
-def phi(system: System) -> float:
-    """Return the Φ of a system.
-
-    Use :func:`sia` for the partition and the concepts that it is computed from.
-
-    Parameters
-    ----------
-    system : System
-        The system.
-    """
-    return sia(system).phi
