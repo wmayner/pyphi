@@ -179,7 +179,7 @@ def test_structures_that_share_nothing_sum_their_richness():
     substrate, sensory, system = hierarchy_substrate(1)
     perceptions = triggered_perceptions(substrate, sensory, system)
     d = Differentiation(tuple(perceptions.values()))
-    assert not d._pooled
+    assert not d._pooled._shared
     total = math.fsum(p.richness for p in perceptions.values())
     assert d.perceptual_differentiation == total
     assert d.perceptual_differentiation_bounds == (total, total)
@@ -472,7 +472,7 @@ def test_shared_components_on_synthetic_structures(layout):
 
         structures = _synthetic_structures(rng, n_structures, 8, atoms_of)
         shared = _overlap.PooledStructures(structures, lambda serial: serial)  # pyright: ignore[reportArgumentType]
-        assert shared
+        assert shared._shared
         multiplicities = [m for _c, _v, m in shared.relation_blocks()]
         if layout == "two units carried by all":
             assert set(multiplicities) == {2}
