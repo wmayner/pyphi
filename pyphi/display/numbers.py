@@ -1,11 +1,11 @@
 """How numbers are written in summaries of results."""
 
 import math
+from decimal import Decimal
 from numbers import Integral
 from numbers import Real
 
 SIG_FIGS = 6
-_EXACT_COUNT_LIMIT = 10**12
 
 
 def format_count(n: int) -> str:
@@ -19,15 +19,10 @@ def format_count(n: int) -> str:
     Returns
     -------
     str
-        All the digits if ``n`` is less than 10¹², otherwise a rounded form such
-        as ``"~1.07e+301"``.
+        All the digits, as in ``"1,061"``, if ``n`` is less than 10¹². Otherwise a
+        rounded form, such as ``"~1.07e+301"``.
     """
-    if n < _EXACT_COUNT_LIMIT:
-        return str(int(n))
-    log10 = math.log10(n)
-    exp = int(log10)
-    mant = 10.0 ** (log10 - exp)
-    return f"~{mant:.2f}e+{exp}"
+    return f"{n:,}" if n < 10**12 else f"~{Decimal(int(n)):.2e}"
 
 
 def format_value(value, sig_figs: int = SIG_FIGS) -> str:
@@ -52,7 +47,8 @@ def format_value(value, sig_figs: int = SIG_FIGS) -> str:
     if isinstance(value, Integral):
         return str(int(value))
     if isinstance(value, Real):
-        fval = float(value)
+        # Adding 0 turns -0.0 into 0.0.
+        fval = float(value) + 0.0
         formatted = f"{fval:.{sig_figs}g}"
         # Keep a decimal point on whole-valued finite floats (3.0 -> "3.0");
         # leave scientific notation, inf, and nan untouched.

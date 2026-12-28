@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from unicodedata import combining
+from unicodedata import east_asian_width
 
 
 def system_phi_label(config: Any, sia: Any = None) -> str:
@@ -171,16 +173,26 @@ class Description:
     tone: str | None = None
 
 
+def text_width(text: str) -> int:
+    """Return how many columns a line of text takes in a terminal."""
+    if text.isascii():
+        return len(text)
+    return sum(
+        0 if combining(char) else 2 if east_asian_width(char) in "WF" else 1
+        for char in text
+    )
+
+
 def card_label_width(description: Description) -> int:
-    """Return the length of the longest row label in a description.
+    """Return the width of the longest row label in a description.
 
     The values in all sections are aligned to it.
     """
     width = 0
     for section in description.sections:
         for row in section.rows:
-            width = max(width, len(row.label))
+            width = max(width, text_width(row.label))
         for comp in section.body:
             if isinstance(comp, Row):
-                width = max(width, len(comp.label))
+                width = max(width, text_width(comp.label))
     return width

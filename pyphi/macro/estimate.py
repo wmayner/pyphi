@@ -14,11 +14,11 @@ from typing import Any
 
 from pyphi.conf import presets
 from pyphi.cost import _partition_counts
-from pyphi.cost import format_count
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_count
 from pyphi.macro.search import SearchBounds
 from pyphi.macro.search import _num_sequences
 from pyphi.macro.search import _require_macro_formalism

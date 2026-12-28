@@ -14,7 +14,9 @@ from pyphi.display.description import Nested
 from pyphi.display.description import Row
 from pyphi.display.description import Section
 from pyphi.display.description import Table
+from pyphi.display.description import text_width
 from pyphi.display.numbers import format_column
+from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 from pyphi.display.render import ascii as ascii_backend
 from pyphi.display.render import html as html_backend
@@ -45,6 +47,28 @@ def test_format_value_whole_floats_keep_decimal():
     assert format_value(0.0) == "0.0"
     assert format_value(3.0) == "3.0"
     assert format_value(0.41503749927884376) == "0.415037"
+
+
+def test_zero_has_no_sign():
+    assert format_value(-0.0) == "0.0"
+    assert format_value(np.float64(-0.0)) == "0.0"
+
+
+@pytest.mark.parametrize(
+    ("count", "text"),
+    [
+        (0, "0"),
+        (1061, "1,061"),
+        (np.int64(10**6), "1,000,000"),
+        (10**12 - 1, "999,999,999,999"),
+        (10**12, "~1.00e+12"),
+        (9_999_999_999_999, "~1.00e+13"),
+        # Larger than any float.
+        (2**2000, "~1.15e+602"),
+    ],
+)
+def test_counts_have_all_digits_up_to_a_limit(count, text):
+    assert format_count(count) == text
 
 
 def test_format_value_passes_through_non_numbers():
@@ -101,9 +125,21 @@ def test_nested_and_inline_are_components():
     assert s.body[1].text == "x ─── y"
 
 
-def test_ascii_visual_len_counts_codepoints():
-    assert ascii_backend._vis_len("φ_s") == 3
-    assert ascii_backend._vis_len("A,B,C") == 5
+def test_the_frame_is_straight_with_wide_and_combining_characters():
+    def card(label, value):
+        table = Table(headers=("unit", label), rows=((value, 1), ("longer", 2)))
+        rows = (Row(label, 0.5), Row("Units", value))
+        section = Section(label=value, rows=rows, body=(table,))
+        return repr_of(Description(title=label, sections=(section,)))
+
+    def repr_of(description):
+        return ascii_backend.render(description, verbosity=2)
+
+    # A Japanese character is as wide as two letters. An accent that is a character
+    # of its own takes no space.
+    wide, accented = "視", "e\u0301"
+    shown = card(wide, accented)
+    assert shown.replace(wide, "ab").replace(accented, "e") == card("ab", "e")
 
 
 def test_ascii_pad_right():
@@ -114,7 +150,7 @@ def test_ascii_pad_right():
 def test_ascii_framed_line_has_borders_and_width():
     line = ascii_backend._framed("hi", 6)
     assert line.startswith("│ ") and line.endswith(" │")
-    assert ascii_backend._vis_len(line) == 6 + 4  # content width + "│ " + " │"
+    assert text_width(line) == 6 + 4  # content width + "│ " + " │"
 
 
 def test_ascii_format_rows_aligns_labels():
@@ -156,7 +192,7 @@ def test_ascii_render_full_card():
     lines = out.splitlines()
     assert lines[0].startswith("╭─ Demo ") and lines[0].endswith("╮")
     assert lines[-1].startswith("╰") and lines[-1].endswith("╯")
-    widths = {ascii_backend._vis_len(line) for line in lines}
+    widths = {text_width(line) for line in lines}
     assert len(widths) == 1  # all lines equal width
     assert "├─ Cause " in out
     assert "II_c 3" in out

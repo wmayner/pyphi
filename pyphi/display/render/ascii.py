@@ -9,6 +9,7 @@ from pyphi.display.description import Row
 from pyphi.display.description import Section
 from pyphi.display.description import Table
 from pyphi.display.description import card_label_width
+from pyphi.display.description import text_width
 from pyphi.display.numbers import format_column
 from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
@@ -19,14 +20,9 @@ TL, TR, BL, BR = "╭", "╮", "╰", "╯"
 ML, MR = "├", "┤"
 
 
-def _vis_len(text: str) -> int:
-    """Return how many characters wide a line of text is."""
-    return len(text)
-
-
 def _pad(text: str, width: int) -> str:
-    """Add spaces to the end of ``text`` until it is ``width`` characters wide."""
-    pad = width - _vis_len(text)
+    """Add spaces to the end of ``text`` until it takes ``width`` columns."""
+    pad = width - text_width(text)
     return text + " " * pad if pad > 0 else text
 
 
@@ -44,7 +40,7 @@ def _format_rows(rows: tuple[Row, ...], label_w: int | None = None) -> list[str]
     if not rows:
         return []
     if label_w is None:
-        label_w = max(_vis_len(row.label) for row in rows)
+        label_w = max(text_width(row.label) for row in rows)
     lines = []
     for row in rows:
         parts = [f"{_pad(row.label, label_w)}   {format_value(row.value)}"]
@@ -59,7 +55,7 @@ def _format_table(table: Table) -> list[str]:
     ncols = len(table.headers)
     columns = [format_column([row[c] for row in table.rows]) for c in range(ncols)]
     cells = [list(table.headers)] + [list(r) for r in zip(*columns, strict=True)]
-    widths = [max(_vis_len(row[c]) for row in cells) for c in range(ncols)]
+    widths = [max(text_width(row[c]) for row in cells) for c in range(ncols)]
     lines = [
         "   ".join(_pad(row[c], widths[c]) for c in range(ncols)).rstrip()
         for row in cells
@@ -95,7 +91,7 @@ def _section_lines(section: Section, label_w: int | None = None) -> list[str]:
 
 def _top_border(title: str, inner_width: int) -> str:
     prefix = f"{TL}{H} {title} "
-    fill = inner_width + 4 - _vis_len(prefix) - 1
+    fill = inner_width + 4 - text_width(prefix) - 1
     return f"{prefix}{H * max(fill, 0)}{TR}"
 
 
@@ -103,7 +99,7 @@ def _divider(label: str | None, inner_width: int) -> str:
     if label is None:
         return f"{ML}{H * (inner_width + 2)}{MR}"
     prefix = f"{ML}{H} {label} "
-    fill = inner_width + 4 - _vis_len(prefix) - 1
+    fill = inner_width + 4 - text_width(prefix) - 1
     return f"{prefix}{H * max(fill, 0)}{MR}"
 
 
@@ -140,10 +136,10 @@ def render(description: Description, verbosity: int) -> str:  # noqa: ARG001
     # Card must be wide enough for the longest content line, the title, and every
     # section-divider label (a label longer than the body would otherwise overflow
     # the right border).
-    label_widths = [_vis_len(label) + 2 for label, _ in blocks if label]
+    label_widths = [text_width(label) + 2 for label, _ in blocks if label]
     inner = max(
-        [_vis_len(line) for line in content_lines]
-        + [_vis_len(description.title) + 2]
+        [text_width(line) for line in content_lines]
+        + [text_width(description.title) + 2]
         + label_widths,
         default=0,
     )

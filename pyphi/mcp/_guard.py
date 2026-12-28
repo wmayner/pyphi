@@ -7,7 +7,7 @@ from fractions import Fraction
 from typing import Any
 
 from pyphi import _work
-from pyphi.cost import format_count
+from pyphi.display.numbers import format_count
 
 # Soft guards against accidentally starting an hours-long run, not hard limits
 # on what PyPhi can compute. The guard counts the requested analysis's workload

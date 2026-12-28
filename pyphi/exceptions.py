@@ -305,7 +305,7 @@ class WorkLimitExceeded(ValueError):
         super().__init__(axis, required, limit, advice)
 
     def __str__(self) -> str:
-        from pyphi.cost import format_count
+        from pyphi.display.numbers import format_count
 
         return (
             f"This calculation requires at least {format_count(self.required)} "
