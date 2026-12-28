@@ -32,6 +32,7 @@ from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
+from pyphi.utils import all_states
 from pyphi.warnings import PyPhiWarning
 from test.conftest import IIT_4_CONFIG
 from test.hypothesis_utils import example_budget
@@ -546,6 +547,77 @@ class TestValidSystems:
         assert len(systems) == 27
         for system in systems:
             assert_eq18(system)
+
+
+@pytest.mark.parametrize(
+    ("history", "same", "different"),
+    [
+        ([(1, 1, 1, 1), (1, 1, 0, 1)], "effect_marginal", "cause_marginal"),
+        ([(1, 1, 1, 0), (1, 1, 1, 1)], "cause_marginal", "effect_marginal"),
+    ],
+)
+def test_systems_with_one_different_tpm_are_both_found(history, same, different):
+    """W copies A while it is ON, and is random while it is OFF. Z copies W.
+
+    Apportioning W to A can change only the cause TPM, or only the effect TPM. Then φₛ
+    differs too, so both systems are candidates.
+    """
+    substrate = Substrate(
+        np.array(
+            [
+                [
+                    0.05 + 0.3 * a + 0.3 * b + 0.3 * w,
+                    0.05 + 0.6 * a + 0.3 * b,
+                    0.1 + 0.8 * a if w else 0.5,
+                    w,
+                ]
+                for a, b, w, _ in all_states(4)
+            ]
+        )
+    )
+    alone, with_background = (
+        MacroSystem.from_micro(
+            substrate, (MacroUnit((0,), 2, (0, 0, 1, 1), background),), history
+        )
+        for background in ((), (2,))
+    )
+
+    def factors(which):
+        return [getattr(s, which).factor(0) for s in (alone, with_background)]
+
+    np.testing.assert_allclose(*factors(same), atol=1e-12)
+    assert not np.allclose(*factors(different), atol=1e-3)
+    bounds = SearchBounds(
+        max_micro_units=2,
+        max_update_grain=2,
+        apportionment="ENUMERATE",
+        max_background=1,
+    )
+    with config.override(**presets.iit4_2026):
+        found = valid_systems(substrate, history, bounds=bounds)
+    units = {system.macro_units for system in found}
+    assert {alone.macro_units, with_background.macro_units} <= units
+
+
+def test_max_background_is_a_limit_for_the_whole_system():
+    """Each unit can have a background unit of its own, but not two units at once."""
+    states = np.array(list(all_states(4)))
+    weights = np.random.default_rng(1).normal(size=(4, 4)) * 1.2
+    substrate = Substrate(1 / (1 + np.exp(-(2 * states - 1) @ weights)))
+    bounds = SearchBounds(
+        max_micro_units=1,
+        max_update_grain=2,
+        apportionment="ENUMERATE",
+        max_background=1,
+    )
+    with config.override(**presets.iit4_2026):
+        found = valid_systems(substrate, [(0, 0, 0, 0), (0, 1, 0, 0)], bounds=bounds)
+    apportioned = [
+        [u.micro_constituents for u in system.macro_units if u.background_apportionment]
+        for system in found
+    ]
+    assert len({units[0] for units in apportioned if units}) > 1
+    assert max(map(len, apportioned)) == 1
 
 
 class TestMinDriver:
