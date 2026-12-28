@@ -23,7 +23,6 @@ import itertools
 import math
 from collections.abc import Callable
 from collections.abc import Hashable
-from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -41,7 +40,6 @@ from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
-from pyphi.formalism._queries import best_purviews
 from pyphi.formalism._queries import find_mip
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
@@ -598,9 +596,8 @@ def find_mice(
     mechanism: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
     *,
-    left_out: Iterable[float] = (),
     show_progress: bool = False,
-) -> tuple[tuple[Any, ...], float | None]:
+) -> tuple[tuple[Any, ...], tuple[float, ...]]:
     """Find the candidate purviews with the largest φ, if :func:`applies` allows it.
 
     Parameters
@@ -613,16 +610,17 @@ def find_mice(
         The mechanism.
     purviews : Sequence[tuple[int, ...]]
         The candidate purviews, in the order of the general search.
-    left_out : Iterable[float], optional
-        φ over purviews that are not in ``purviews``. They count in the purview margin.
     show_progress : bool, optional
         Whether to show a progress bar.
 
     Returns
     -------
-    tuple
-        The analyses of the purviews that tie, beginning with the one to use, and the
-        purview margin.
+    analyses : tuple
+        The analyses of the purviews that tie by the first rule, in the order of
+        ``purviews``. The other rules are for the caller, who may have more purviews. If
+        φ is 0 over all of these, only one is analyzed.
+    left_out : tuple of float
+        The largest φ over the others, if there are any.
     """
     iit = config.formalism.iit
     measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
@@ -635,7 +633,8 @@ def find_mice(
         resolve_mechanism_measure(iit.specification_measure),
     )
     # φ over the complete cut is a bound only if these compare φ or normalized φ.
-    bounded = resolve_ties.rules(iit.purview_tie_resolution)[0] == "PHI" and (
+    first_rule = resolve_ties.rules(iit.purview_tie_resolution)[0]
+    bounded = first_rule == "PHI" and (
         _mechanism_mip.partition_rules()[0] in resolve_ties.POSITIVE_BEATS_ZERO
     )
     if bounded:
@@ -655,10 +654,16 @@ def find_mice(
             scored.append((candidate.index, entry))
             # numerics: exact — the cutoff allows for rounding.
             largest = sorted((*largest, float(entry.phi)), reverse=True)[:2]
-    # Ties are resolved in the order of the purviews.
     entries = [entry for _, entry in sorted(scored, key=itemgetter(0))]
-    ties, margin = best_purviews(entries, left_out)
-    return tuple(
+    best = resolve_ties.resolve(entries, first_rule)
+    if not best[0]:
+        # φ is 0 over all of them, so at most one is reported.
+        best = resolve_ties.purviews(entries)
+    kept = {id(entry) for entry in best}
+    others = [float(entry.phi) for entry in entries if id(entry) not in kept]
+    analyses = tuple(
         search.evaluate(entry) if isinstance(entry, _ScoredPurview) else entry
-        for entry in ties
-    ), margin
+        for entry in best
+    )
+    # numerics: exact — the margin is a distance from it.
+    return analyses, (max(others),) if others else ()

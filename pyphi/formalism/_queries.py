@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import partial
+from itertools import chain
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
@@ -53,6 +54,8 @@ if TYPE_CHECKING:
     from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
     from pyphi.system import System
+
+type PurviewAnalyses = tuple[Sequence[Any], Sequence[float]]
 
 _RESULT_TYPES: dict[Direction, type[MaximallyIrreducibleCauseOrEffect]] = {
     Direction.CAUSE: MaximallyIrreducibleCause,
@@ -312,35 +315,6 @@ def _purview_cost(purview: Purview) -> int:
     return 1 << len(purview)
 
 
-def best_purviews(
-    candidates: Iterable[Any], left_out: Iterable[float] = ()
-) -> tuple[tuple[Any, ...], float | None]:
-    """Choose the purview of the cause or effect of a mechanism.
-
-    Parameters
-    ----------
-    candidates : Iterable
-        The analysis over each purview, in the order of the purviews.
-    left_out : Iterable[float], optional
-        φ over other purviews, for which there is no analysis.
-
-    Returns
-    -------
-    ties : tuple
-        The best analyses, beginning with the one to use. There are several if they tie.
-    margin : float or None
-        How much larger its φ is than that over the closest other purview. ``None`` if
-        there is no other.
-    """
-    candidates = tuple(candidates)
-    ties = resolve_ties.purviews(candidates)
-    others = [*left_out]
-    others += [float(other.phi) for other in candidates if other is not ties[0]]
-    # numerics: exact — a distance. The rules for ties can choose a smaller φ.
-    margin = max(0.0, float(ties[0].phi) - max(others)) if others else None
-    return ties, margin
-
-
 def _part_count(total: int, options: Mapping[str, Any]) -> int:
     """Return into how many parts to divide a search over ``total`` purviews.
 
@@ -359,16 +333,64 @@ def _part_count(total: int, options: Mapping[str, Any]) -> int:
     return min(max(workers.count, math.ceil(total / options["chunksize"])), total)
 
 
+def search_purviews(
+    system: System,
+    direction: Direction,
+    mechanism: Mechanism,
+    purviews: Iterable[Purview] | _Candidates,
+    **parallel_kwargs: Any,
+) -> PurviewAnalyses:
+    """Evaluate purviews for the cause or effect of a mechanism, without choosing one.
+
+    Returns
+    -------
+    analyses : Sequence
+        The analyses over the purviews that could be chosen, also if there are more
+        purviews to choose from than these.
+    left_out : Sequence[float]
+        The largest φ over the others, if the purview margin can depend on it.
+    """
+    from pyphi.formalism.iit4 import _purview_search
+
+    if not isinstance(purviews, _Candidates):
+        purviews = _candidate_purviews(system, direction, mechanism, purviews)
+    candidates = purviews.purviews
+    if not candidates:
+        return (), ()
+    options = conf.parallel_kwargs(
+        config.infrastructure.parallel_purview_evaluation, **parallel_kwargs
+    )
+    if _purview_search.applies():
+        search = partial(_purview_search.find_mice, system, direction, mechanism)
+        count = _part_count(len(candidates), options)
+        if count == 1:
+            return search(candidates, show_progress=options["progress"])
+        found = map_reduce(
+            search,
+            [candidates[i::count] for i in range(count)],
+            progress=options["progress"],
+            desc="Searching parts of the purviews",
+        )
+        analyses, left_out = zip(*found, strict=True)
+        return tuple(chain(*analyses)), tuple(chain(*left_out))
+    analyses = map_reduce(
+        partial(find_mip, system, direction, mechanism),
+        candidates,
+        desc="Evaluating purviews",
+        size_func=_purview_cost,
+        **options,
+    )
+    return tuple(analyses), ()
+
+
 def find_mice(
     system: System,
     direction: Direction,
     mechanism: Any,
     purviews: Any = None,
     *,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-    chunksize: int | None = None,
-    sequential_threshold: int | None = None,
+    parts: Iterable[PurviewAnalyses] | None = None,
+    **parallel_kwargs: Any,
 ) -> MaximallyIrreducibleCauseOrEffect:
     """Return the maximally irreducible cause or effect of a mechanism.
 
@@ -376,87 +398,39 @@ def find_mice(
     effect over the purview with the largest φ. If purviews tie,
     ``purview_tie_resolution`` determines which one is selected. If φ is 0 over every
     purview, only one is reported.
-    """
-    from pyphi.formalism.iit4 import _purview_search
 
+    If the search was divided, ``parts`` has what :func:`search_purviews` returned for
+    each part of the purviews. They are then not evaluated again.
+    """
     mechanism = system._coerce_units(mechanism)
     if not isinstance(purviews, _Candidates):
         purviews = unit_groups(system._coerce_units, purviews)
         purviews = _candidate_purviews(system, direction, mechanism, purviews)
-    candidates, skipped_zeros, reason = purviews
     result_type = _RESULT_TYPES[direction]
-    if not candidates:
+    if not purviews.purviews:
         return result_type.from_analysis(
-            null_analysis(system, direction, mechanism, reason=reason)
+            null_analysis(system, direction, mechanism, reason=purviews.reason)
         )
-
-    options = conf.parallel_kwargs(
-        config.infrastructure.parallel_purview_evaluation,
-        parallel=parallel,
-        progress=progress,
-        chunksize=chunksize,
-        sequential_threshold=sequential_threshold,
-    )
-    left_out = (0.0,) if skipped_zeros else ()
-    if _purview_search.applies():
-        count = _part_count(len(candidates), options)
-        if count > 1:
-            parts = [
-                purviews._replace(purviews=candidates[i::count]) for i in range(count)
-            ]
-            found = map_reduce(
-                partial(find_mice, system, direction, mechanism, progress=False),
-                parts,
-                progress=options["progress"],
-                desc="Searching parts of the purviews",
-            )
-            return combine_mice(found, candidates)
-        ties, margin = _purview_search.find_mice(
-            system,
-            direction,
-            mechanism,
-            candidates,
-            left_out=left_out,
-            show_progress=options["progress"],
+    if parts is None:
+        found = search_purviews(
+            system, direction, mechanism, purviews, **parallel_kwargs
         )
-    else:
-        analyses = map_reduce(
-            partial(find_mip, system, direction, mechanism),
-            candidates,
-            desc="Evaluating purviews",
-            size_func=_purview_cost,
-            **options,
-        )
-        ties, margin = best_purviews(analyses, left_out)
+        parts = [found]
+    analyses = []
+    others = [0.0] if purviews.skipped_zeros else []
+    for some, left_out in parts:
+        analyses.extend(some)
+        others.extend(left_out)
+    # The candidate purviews have this order, too. The first of several that tie is used.
+    analyses.sort(key=lambda analysis: (len(analysis.purview), analysis.purview))
+    ties = resolve_ties.purviews(analyses)
+    others.extend(float(other.phi) for other in analyses if other is not ties[0])
+    # numerics: exact — a distance. The rules for ties can choose a smaller φ.
+    margin = max(0.0, float(ties[0].phi) - max(others)) if others else None
     best = result_type.from_analysis(ties[0], ties, margin)
     if config.infrastructure.validate_phi_bounds and best.purview:
         _check_bounds(best, system)
     return best
-
-
-def combine_mice(
-    found: Sequence[MaximallyIrreducibleCauseOrEffect], purviews: Sequence[Purview]
-) -> MaximallyIrreducibleCauseOrEffect:
-    """Return the best cause or effect from searches over parts of the purviews.
-
-    ``found`` has the result of :func:`find_mice` for each part of ``purviews``. The
-    result is that of one search over all of them, except that the margin can differ by
-    rounding. If purviews still tie, the first one in ``purviews`` is selected.
-    """
-    order = {purview: index for index, purview in enumerate(purviews)}
-    candidates = sorted(
-        (tie for best in found for tie in best.purview_ties),
-        # If φ is certain to be 0 over a whole part, its result has no purview.
-        key=lambda tie: order.get(tie.purview, len(order)),
-    )
-    # φ over the closest other purview of each part.
-    left_out = [
-        float(best.phi) - best.purview_margin
-        for best in found
-        if best.purview_margin is not None
-    ]
-    ties, margin = best_purviews(candidates, left_out)
-    return type(ties[0]).from_analysis(ties[0], ties, margin)
 
 
 def _check_bounds(result: MaximallyIrreducibleCauseOrEffect, system: System) -> None:

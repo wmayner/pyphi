@@ -21,6 +21,7 @@ from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.formalism import iit3
+from pyphi.formalism.iit4 import _purview_search
 from pyphi.utils import powerset
 from test.conftest import skip_if_no_emd_backend
 from test.formalism.search_results import assert_same_mice
@@ -76,26 +77,26 @@ def test_iit4_sia_parallel_equals_sequential(name, backend, request, forced_disp
 @pytest.mark.parametrize("name", _SUBSTRATES)
 def test_purviews_parallel_equals_sequential(name, version, monkeypatch):
     """Each worker searches a part of the purviews, if the version has a search."""
+    parts = []
+    search = _purview_search.find_mice
+
+    def recording(system, direction, mechanism, purviews, **kwargs):
+        parts.append(purviews)
+        return search(system, direction, mechanism, purviews, **kwargs)
+
+    monkeypatch.setattr(_purview_search, "find_mice", recording)
     factory, state = _SUBSTRATES[name]
-    counts = set()
-    combine = _queries.combine_mice
-
-    def recording(parts, purviews):
-        counts.add(len(parts))
-        return combine(parts, purviews)
-
-    monkeypatch.setattr(_queries, "combine_mice", recording)
     with config.override(
         **getattr(presets, version), parallel_backend="thread", parallel_workers=2
     ):
         system = System(factory(), state)
-        for direction, mechanism in product(Direction.both(), powerset(range(3))):
+        for side in product(Direction.both(), powerset(range(3), nonempty=True)):
+            expected = _queries.find_mice(system, *side, parallel=False)
+            parts.clear()
             options = {"parallel": True, "sequential_threshold": 1}
-            assert_same_mice(
-                _queries.find_mice(system, direction, mechanism, **options),
-                _queries.find_mice(system, direction, mechanism, parallel=False),
-            )
-    assert counts == ({2} if version == "iit4_2026" else set())
+            assert_same_mice(_queries.find_mice(system, *side, **options), expected)
+            purviews = _queries._candidate_purviews(system, *side).purviews
+            assert len(parts) == (0 if version == "iit3" else min(2, len(purviews)))
 
 
 def _record_threads(monkeypatch, owner, name):

@@ -21,6 +21,7 @@ from pyphi import System
 from pyphi import analyze
 from pyphi import config
 from pyphi import examples
+from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _dependence
@@ -871,18 +872,36 @@ def test_impossible_state_with_a_partition_that_rounds_to_zero(monkeypatch):
 # ---- purviews in several parts ----
 
 
-@pytest.mark.parametrize("version", ["iit3", "iit4_2026"])
-@pytest.mark.parametrize("example", ["basic", "rule110"])
-def test_best_of_several_parts_of_the_purviews(example, version):
-    """It has the ties and the margin of one search over all the purviews."""
+@pytest.mark.parametrize("example", ["basic_noisy_selfloop", "grid3", "rule110", "xor"])
+@pytest.mark.parametrize(
+    ("version", "options"),
+    [
+        ("iit4_2026", {}),
+        # The purview that would be chosen in one part can be too far below the largest φ
+        # of all, while another purview of the same part ties with it.
+        (
+            "iit4_2026",
+            {"purview_tie_resolution": ["PHI", "PURVIEW_SIZE"], "precision": 1},
+        ),
+        # φ over the chosen purview needn't be the largest.
+        ("iit4_2023", {"purview_tie_resolution": "NORMALIZED_PHI"}),
+        ("iit4_2026", {"purview_tie_resolution": "PURVIEW_SIZE"}),
+        ("iit3", {"precision": 2}),
+    ],
+)
+def test_choice_among_several_parts_of_the_purviews(example, version, options):
+    """It is the same as in one search, with the ties and the margin."""
     system = getattr(examples, f"{example}_system")()
-    with config.override(**getattr(presets, version), **QUIET):
-        for direction, mechanism in sides(system):
-            purviews = system.potential_purviews(direction, mechanism)
-            expected = system.find_mice(direction, mechanism)
+    with config.override(**{**getattr(presets, version), **options, **QUIET}):
+        for side in sides(system):
+            purviews = system.potential_purviews(*side)
+            expected = system.find_mice(*side, purviews=purviews)
             for count in range(1, len(purviews) + 1):
                 parts = [
-                    system.find_mice(direction, mechanism, purviews=purviews[i::count])
-                    for i in reversed(range(count))
+                    _queries.search_purviews(system, *side, purviews[i::count])
+                    for i in range(count)
                 ]
-                assert_same_mice(_queries.combine_mice(parts, purviews), expected)
+                # As the tasks of a campaign do.
+                parts = serialize.loads(serialize.dumps(parts))
+                found = _queries.find_mice(system, *side, purviews, parts=parts)
+                assert_same_mice(found, expected)
