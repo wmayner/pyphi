@@ -20,8 +20,8 @@ from typing import Protocol
 class Accumulator[T, S, R](Protocol):
     """What a fold has combined so far.
 
-    :meth:`Fold.create` returns one. The main process has one, and so has each
-    chunk that is combined in a worker.
+    :meth:`Fold.create` returns one. The main process has one, and a worker makes a
+    new one for each chunk of items.
     """
 
     def add(self, item: T, index: int) -> None:
@@ -57,31 +57,19 @@ class Fold[T, S, R](ABC):
     """A way to combine results one at a time, for :func:`pyphi.parallel.map_fold`.
 
     To define one, write a subclass with a :meth:`create` method that returns an
-    :class:`Accumulator`.
+    :class:`Accumulator`. The subclass must be picklable if the workers are processes.
 
-    Attributes
-    ----------
-    combine_in_worker : bool
-        Whether each worker combines the results of its chunk and sends back
-        only their :meth:`~Accumulator.summary`. The default is ``False``:
-        workers send back every result. With ``True``, the outcome must not
-        depend on how the items are divided into chunks. The chunks are merged in
-        the order of the items, unless ``map_fold`` is given a ``size_func``.
+    Notes
+    -----
+    Each worker combines the results of a chunk of items and sends back only their
+    :meth:`~Accumulator.summary`. The final result must therefore not depend on how the
+    items are divided into chunks. The chunks are merged in the order of the items,
+    unless ``map_fold`` is given a ``size_func``.
     """
-
-    combine_in_worker: bool = False
 
     @abstractmethod
     def create(self) -> Accumulator[T, S, R]:
         """Return a new accumulator without any results."""
-
-    def worker_fold(self) -> Fold[T, S, R] | None:
-        """Return the fold for the workers, or ``None`` if they do not combine results.
-
-        The default is this object if ``combine_in_worker`` is true. A subclass
-        can return another one, for example if this one cannot be pickled.
-        """
-        return self if self.combine_in_worker else None
 
     def __call__(self, items: Iterable[T]) -> R:
         """Combine results that are all available, as an ordinary reducer does."""
@@ -127,8 +115,6 @@ class FilterFold[T](Fold[T, list[tuple[int, T]], list[T]]):
         The function, which must be picklable if the workers are processes. By
         default, :class:`bool`, which keeps every result that counts as true.
     """
-
-    combine_in_worker: bool = True
 
     def __init__(self, predicate: Callable[[T], Any] = bool) -> None:
         self._predicate = predicate

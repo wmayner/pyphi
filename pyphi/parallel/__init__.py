@@ -92,7 +92,6 @@ def _fold_chunks(
     chunks: Iterator[Sequence[Item]],
     window: int,
     acc: Accumulator[Any, Any, Any],
-    merge: bool,
     update: Callable[[int], Any] | None,
 ) -> tuple[int, bool]:
     """Let the workers evaluate the chunks, and combine the results in the same order.
@@ -121,11 +120,7 @@ def _fold_chunks(
                 return evaluated, True
             future, size = pending.popleft()
             part, count, stopped = workers.result(future)
-            if merge:
-                acc.merge(part)
-            else:
-                for index, value in part:
-                    acc.add(value, index)
+            acc.merge(part)
             evaluated += count
             if update is not None:
                 update(count)
@@ -263,9 +258,8 @@ def map_fold[T, R](
         complete = following is None
         if workers is not None and following is not None and not stopped:
             # Only the first items have been evaluated here, if any.
-            worker_fold = folder.worker_fold()
             settings = config.snapshot().without_parallelism()
-            workers.start(_workers.Job(task, worker_fold or _EVERY_RESULT, settings))
+            workers.start(_workers.Job(task, folder, settings))
             count, complete = _fold_chunks(
                 workers,
                 _divide(
@@ -278,7 +272,6 @@ def map_fold[T, R](
                 ),
                 workers.count + 1 if shortcircuit_func else 2 * workers.count,
                 acc,
-                worker_fold is not None,
                 update,
             )
             evaluated += count

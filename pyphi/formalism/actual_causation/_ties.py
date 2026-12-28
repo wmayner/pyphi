@@ -73,8 +73,6 @@ class AlphaTies[V: _HasAlpha](Fold[V, tuple[V, ...], tuple[V, ...]]):
         Whether to find the largest α. By default, it finds the smallest.
     """
 
-    combine_in_worker: bool = True
-
     def __init__(self, *, maximize: bool = False) -> None:
         self._sign = -1 if maximize else 1
 
