@@ -131,7 +131,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         mechanism for an effect, and over all states of the purview for a cause.
     runner_up_state : tuple[int, ...] or None
         The state with the next greatest intrinsic specification, or ``None`` if
-        there is no other state. If states tie, this is one of them.
+        there is no other state. If other states tie with this one, it is one of them.
     runner_up_intrinsic_specification : float or None
         The intrinsic specification of ``runner_up_state``.
 
