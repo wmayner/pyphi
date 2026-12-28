@@ -2,7 +2,7 @@
 
 :func:`plan_sweep`, :func:`plan_ces` and :func:`plan_map` return a
 :class:`CampaignPlan`, whose :meth:`~CampaignPlan.write` method creates the
-campaign directory. They are the same as :meth:`.Campaign.sweep`,
+campaign directory. They are available as :meth:`.Campaign.sweep`,
 :meth:`.Campaign.ces` and :meth:`.Campaign.map`.
 """
 
@@ -44,10 +44,10 @@ from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskRecord
-from pyphi.campaign.shards import _base_sia_shards
 from pyphi.campaign.shards import _reserve_shards
 from pyphi.campaign.shards import _state_reserve
 from pyphi.campaign.shards import plan_ces_shards
+from pyphi.campaign.shards import plan_sia_shards
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import save_manifest
 from pyphi.campaign.store import substrate_filename
@@ -87,8 +87,6 @@ __all__ = [
     "plan_map",
     "plan_sweep",
 ]
-
-_ORDERINGS = (None, "bottleneck_first")
 
 _COUNT_LIMIT = 10_000_000
 """Steps to spend counting the work of one cell, which can take about a minute."""
@@ -343,7 +341,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
     # CES fields
     _ces_compute: str = "ces"
     _sia_mode: str | None = None
-    _ordering: str | None = None
     _groups: tuple[CESGroupRecord, ...] = ()
     _sia: Any = None
     _resolution_states: dict[tuple[Any, ...], Any] | None = None
@@ -407,9 +404,9 @@ class CampaignPlan(Displayable, ToPandasMixin):
             The number of tasks of each kind. A sweep has ``"sweep_cells"`` and
             a map has ``"map_items"``. A ``ces`` campaign has ``"mechanisms"``
             (whole mechanisms), ``"purview_range"`` (some purviews of one
-            mechanism), ``"partition_stride"`` (some partitions of one mechanism
+            mechanism), ``"partition_range"`` (some partitions of one mechanism
             and purview), ``"whole_sia"`` (the search for φₛ) and
-            ``"sia_stride"`` (some partitions of the system).
+            ``"sia_range"`` (some partitions of the system).
         """
         counts: dict[str, int] = {}
         for pt in self._planned_tasks:
@@ -417,7 +414,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             if isinstance(t, CESShardTask):
                 k = t.spec.payload_kind
             elif isinstance(t, SIAShardTask):
-                k = "whole_sia" if t.mode == "whole" else "sia_stride"
+                k = t.payload_kind
             else:
                 k = t.kind
             counts[k] = counts.get(k, 0) + 1
@@ -593,7 +590,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
             capped=self._capped,
             ces_compute=self._ces_compute,
             sia_mode=self._sia_mode,
-            ordering=self._ordering,
             groups=self._groups,
             fn_ref=self._fn_ref,
             n_items=self._n_items,
@@ -630,7 +626,67 @@ def plan_sweep(
 ) -> CampaignPlan:
     """Plan a campaign that computes one result for each cell of a sweep.
 
-    The same as :meth:`.Campaign.sweep`, which describes the parameters.
+    A cell is a combination of a substrate, a version of IIT, a candidate system and
+    a state. Each task computes one or more cells, and :meth:`.Campaign.collect`
+    returns the same table and results as :func:`pyphi.sweep`. To divide the
+    analysis of a single large system into several tasks, use :meth:`.Campaign.ces`.
+
+    Parameters
+    ----------
+    substrates : Substrate, sequence, or mapping
+        One substrate, a sequence of them (labeled by position), or a mapping from
+        label to substrate. The labels are all strings or all numbers, such as the
+        values of a parameter.
+    states : tuple, iterable of tuples, or "all"
+        One state, several states, or every state of each substrate. States given
+        explicitly apply to every substrate.
+    subsets : "full", "all", tuple, or iterable of tuples, optional
+        The candidate systems, as unit indices or labels. ``"full"`` (the default)
+        is the whole substrate and ``"all"`` is every nonempty subset of its units.
+    formalisms : iterable of str, optional
+        Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its complete
+        preset. By default, the active configuration is used as it is.
+    compute : {"sia", "ces", "distinctions"}, None, or callable, optional
+        What to compute in each cell, as in :func:`pyphi.sweep`. The default,
+        ``"sia"``, finds φₛ. None gives the full :class:`~pyphi.analysis.Analysis`.
+        A callable takes a :class:`~pyphi.system.System` and must be defined at the
+        top level of a module that the workers can import.
+    scope : CESScope, optional
+        Limits on the mechanisms and purviews to evaluate. Not available with
+        ``compute="sia"`` or a callable.
+    congruent : bool, optional
+        With ``compute="distinctions"``, False keeps the distinctions that are not
+        congruent with the system's specified state. Default True.
+    on_unreachable : {"skip", "raise"}, optional
+        What to do with a cell whose state the substrate cannot reach. By default,
+        skip it if ``states`` or ``subsets`` is ``"all"``, and otherwise treat it as
+        an error. The check happens when the task runs, so the error is reported by
+        :meth:`.Campaign.errors`.
+    jobs : int, optional
+        Group the cells into at most this many tasks of similar estimated cost.
+    units_per_job : float, optional
+        Group the cells into tasks of about this many work units.
+        :func:`pyphi.cost.units_for_runtime` gives the number for a running time.
+        Pass this or ``jobs``, not both. By default, each cell is one task.
+    infeasible_threshold : float, optional
+        Warn about each cell whose estimated cost is above this many work units, or
+        could not be counted completely. Default ``1e9``.
+    strict : bool, optional
+        If True, such a cell is an error instead of a warning. Default False.
+    request_memory : str, optional
+        The memory to request for each cluster job, in MB or GB. Default ``"4GB"``.
+
+    Returns
+    -------
+    CampaignPlan
+        The tasks and their estimated costs. Nothing is written to disk until you
+        call its ``write`` method.
+
+    Raises
+    ------
+    ValueError
+        If an argument is invalid, no cells result from the axes, or ``strict`` is
+        True and a cell is above ``infeasible_threshold`` or could not be counted.
     """
     jobs, units_per_job = check_packing(jobs, units_per_job)
     compute_name, compute_ref = compute_spec(compute)
@@ -803,7 +859,7 @@ def _cell_sia_specs(
     if reserve.pairs <= 1:
         return specs
     specs = _reserve_shards(specs, reserve)
-    if specs[0].mode == "stride" and reserve.composition:
+    if specs[0].partitions is not None and reserve.composition:
         notices.append(
             f"Cell {index} merge may require {reserve.composition} "
             "additional Composition units"
@@ -836,20 +892,105 @@ def plan_ces(
     workloads: dict[tuple[int, ...], Any] | None = None,
     sia: Any = None,
     resolution_state: Any = None,
-    ordering: str | None = None,
     infeasible_threshold: float = 1e9,
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that divides cause-effect analyses into several tasks.
 
-    The same as :meth:`.Campaign.ces`, which describes the parameters.
+    Use this when the cause-effect structure of one system in one state is too much
+    work for one job. Each task evaluates some of the mechanisms, purviews or
+    partitions, and :meth:`.Campaign.collect` combines them into the structure, with
+    the same ties as an undivided analysis. For many small analyses, use
+    :meth:`.Campaign.sweep`.
+
+    Parameters
+    ----------
+    substrates : Substrate, sequence, or mapping
+        One substrate, a sequence of them (labeled by position), or a mapping from
+        label to substrate. The labels are all strings or all numbers, such as the
+        values of a parameter.
+    states : tuple, iterable of tuples, or "all"
+        One state, several states, or every state of each substrate.
+    subsets : "full", "all", tuple, or iterable of tuples, optional
+        The candidate systems, as unit indices or labels. ``"full"`` (the default)
+        is the whole substrate and ``"all"`` is every nonempty subset of its units.
+    formalisms : iterable of str, optional
+        Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its complete
+        preset. By default, the active configuration is used as it is.
+    scope : CESScope, optional
+        Limits on the mechanisms and purviews to evaluate. By default, all of them
+        are.
+    compute : {"ces", "distinctions"}, optional
+        ``"ces"`` (the default) gives the cause-effect structure. ``"distinctions"``
+        gives the distinctions alone, without the partition search for φₛ and
+        without relations.
+    congruent : bool, optional
+        With ``compute="distinctions"``, False keeps the distinctions that are not
+        congruent with the system's specified state, which then doesn't have to be
+        found. Default True.
+    on_unreachable : {"skip", "raise"}, optional
+        What to do with a state that the substrate cannot reach. By default, skip it
+        if ``states`` or ``subsets`` is ``"all"``, and otherwise raise
+        :class:`~pyphi.exceptions.StateUnreachableError`.
+    units_per_job : float, optional
+        The most work, in work units, that one task should do.
+        :func:`pyphi.cost.units_for_runtime` gives the number for a running time. By
+        default nothing is divided: the distinctions of a cell are one task (or one
+        for each memory size) and its search for φₛ is another. A warning says if
+        something that can't be divided needs more than this.
+    limit : int, optional
+        The most steps to spend on counting the work of each system. Raise it if
+        planning fails because the limit was exceeded. Default 10⁸.
+    workloads : dict, optional
+        The mechanisms to evaluate and their costs, as returned by
+        :func:`pyphi.cost.mechanism_workloads`, to avoid counting them again.
+        Leaving out mechanisms narrows the scope of the result. Only for a single
+        substrate, version and candidate system.
+    sia : optional
+        The system irreducibility analysis, if you have it already. The search for
+        φₛ is then left out. Only for a single cell.
+    resolution_state : optional
+        The specified state with which distinctions must be congruent, as returned
+        by :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is then
+        not computed, so it is NaN. For several cells, pass a mapping from state to
+        specification, a mapping from ``(label, formalism, subset, state)`` to
+        specification, or a callable that takes that tuple. Pass this or ``sia``,
+        not both.
+    infeasible_threshold : float, optional
+        Warn about each task whose estimated cost is above this many work units.
+        Default ``1e9``.
+    strict : bool, optional
+        If True, such a task is an error instead of a warning. Default False.
+    request_memory : str, optional
+        The least memory to request for a cluster job, in MB or GB. Tasks with
+        larger purviews request more. Default ``"4GB"``.
+
+    Returns
+    -------
+    CampaignPlan
+        The tasks and their estimated costs. Nothing is written to disk until you
+        call its ``write`` method.
+
+    Raises
+    ------
+    ValueError
+        If an argument is invalid, the scope admits no mechanisms, no state is
+        reachable, or a task is above ``infeasible_threshold`` and ``strict`` is
+        True.
+
+    Notes
+    -----
+    With ``compute="distinctions"`` and ``congruent=True``,
+    :meth:`.Campaign.collect` finds the specified state itself, which takes time of
+    the order of 4ⁿ for *n* units. If that state is tied, the distinctions are
+    returned without selecting the congruent ones.
     """
     from pyphi.system import System
 
     if compute not in ("ces", "distinctions"):
         raise ValueError(
-            f"plan_ces compute must be 'ces' or 'distinctions'; got {compute!r}"
+            f"compute must be 'ces' or 'distinctions' to divide it; got {compute!r}"
         )
     congruent = _validate_congruent(congruent, compute)
     on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
@@ -861,10 +1002,6 @@ def plan_ces(
         )
     check_packing(None, units_per_job)
     budget = math.inf if units_per_job is None else float(units_per_job)
-    if ordering not in _ORDERINGS:
-        raise ValueError(
-            f"unknown ordering {ordering!r}; expected 'bottleneck_first' or None"
-        )
 
     formalisms_ = _normalize_formalisms(formalisms)
     states_ = _axis_values(states, "states")
@@ -952,7 +1089,7 @@ def plan_ces(
                 else None
             )
             sia_specs = (
-                _base_sia_shards(system, sia_est, budget, memory_floor)
+                plan_sia_shards(system, sia_est, budget, memory_floor)
                 if sia_est is not None
                 else []
             )
@@ -974,10 +1111,6 @@ def plan_ces(
                 "sia_specs": sia_specs,
                 "sia_est": sia_est,
                 "subset": tuple(system.unit_indices),
-                "partition_scheme": config.formalism.iit.system_partition_scheme,
-                "mechanism_partition_scheme": (
-                    config.formalism.iit.mechanism_partition_scheme
-                ),
                 "system_solver": sia_est.system_solver if sia_est is not None else None,
             }
 
@@ -985,7 +1118,7 @@ def plan_ces(
     cfg_digests = config_digests(overrides, (cell[1] for cell in cells))
     planned_tasks: list[_PlannedTask] = []
     task_id = 0
-    has_strided_sia = False
+    has_divided_sia = False
     has_whole_sia = False
 
     for cell_index, (label, formalism_, subset, state) in enumerate(cells):
@@ -1002,7 +1135,6 @@ def plan_ces(
                 config_overrides=overrides,
                 formalism=formalism_,
                 spec=spec,
-                ordering=ordering,
             )
             planned_tasks.append(
                 _PlannedTask(
@@ -1025,8 +1157,8 @@ def plan_ces(
             strict,
         )
         for sia_spec in sia_specs:
-            if sia_spec.mode == "stride":
-                has_strided_sia = True
+            if sia_spec.partitions is not None:
+                has_divided_sia = True
             else:
                 has_whole_sia = True
             sia_task = SIAShardTask(
@@ -1037,8 +1169,7 @@ def plan_ces(
                 subset=data["subset"],
                 config_overrides=overrides,
                 formalism=formalism_,
-                mode=sia_spec.mode,
-                stride=sia_spec.stride,
+                partitions=sia_spec.partitions,
             )
             planned_tasks.append(
                 _PlannedTask(
@@ -1056,7 +1187,7 @@ def plan_ces(
         sia_mode = "precomputed"
     elif not congruent or resolution_states is not None:
         sia_mode = "none"
-    elif has_strided_sia:
+    elif has_divided_sia:
         sia_mode = "shards"
     elif has_whole_sia:
         sia_mode = "whole"
@@ -1068,8 +1199,6 @@ def plan_ces(
             label=label,
             formalism=formalism_,
             subset=group_data[key]["subset"],
-            partition_scheme=group_data[key]["partition_scheme"],
-            mechanism_partition_scheme=group_data[key]["mechanism_partition_scheme"],
             mechanisms_admitted=group_data[key]["admitted"],
             mechanisms_connected=group_data[key]["connected"],
             system_solver=group_data[key]["system_solver"],
@@ -1115,7 +1244,6 @@ def plan_ces(
         _skip_uncomputable=skip_uncomputable,
         _ces_compute=compute,
         _sia_mode=sia_mode,
-        _ordering=ordering,
         _groups=group_records,
         _sia=sia,
         _resolution_states=resolution_states,
@@ -1137,7 +1265,49 @@ def plan_map(
 ) -> CampaignPlan:
     """Plan a campaign that calls a function on each of a list of items.
 
-    The same as :meth:`.Campaign.map`, which describes the parameters.
+    Use this for computations that are not a sweep, such as a function of your own
+    that analyzes one perturbed substrate. :meth:`.Campaign.collect` returns the
+    values in the order of the items.
+
+    Parameters
+    ----------
+    fn : callable
+        The function to call with each item. It must be defined at the top level of
+        a module that the workers can import, not in a notebook or ``__main__``.
+    items : iterable
+        The items. An item can be a PyPhi object, number, string, NumPy array,
+        pandas DataFrame, or a nested list, tuple or dict of these. So can the value
+        that ``fn`` returns.
+    shared : mapping, optional
+        Keyword arguments that are the same in every call, as in ``fn(item,
+        **shared)``. They are saved once.
+    weights : iterable of float, optional
+        The relative cost of each item, used to balance the tasks. By default, each
+        item counts 1.
+    jobs : int, optional
+        Group the items into at most this many tasks of similar cost.
+    units_per_job : float, optional
+        Group the items into tasks whose weights add up to about this much. Pass
+        this or ``jobs``, not both. By default, each item is one task.
+    infeasible_threshold : float, optional
+        Warn about each item whose weight is above this. Default ``1e9``.
+    strict : bool, optional
+        If True, such an item is an error instead of a warning. Default False.
+    request_memory : str, optional
+        The memory to request for each cluster job, in MB or GB. Default ``"4GB"``.
+
+    Returns
+    -------
+    CampaignPlan
+        The tasks. Nothing is written to disk until you call its ``write`` method.
+
+    Raises
+    ------
+    ValueError
+        If an argument is invalid, ``items`` is empty, or ``fn`` cannot be imported
+        by name.
+    TypeError
+        If ``fn`` is not callable, or an item cannot be saved.
     """
     fn_ref = validate_callable_ref(fn, role="map function")
     jobs, units_per_job = check_packing(jobs, units_per_job)

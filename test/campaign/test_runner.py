@@ -6,7 +6,6 @@ import pytest
 from pyphi import examples
 from pyphi import parallel
 from pyphi.campaign import Campaign
-from pyphi.campaign import prepare
 from pyphi.campaign.runner import run_task
 from pyphi.serialize import load
 from test.campaign.helpers import _run_all
@@ -18,7 +17,7 @@ AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
 @pytest.fixture()
 def campaign_dir(tmp_path):
     directory = tmp_path / "camp"
-    prepare(examples.basic_substrate(), **AXES, directory=directory, jobs=2)
+    Campaign.sweep(examples.basic_substrate(), **AXES, jobs=2).write(directory)
     return directory
 
 
@@ -63,18 +62,14 @@ def _exploding(system):
 
 
 def test_error_cell_recorded_and_exit_nonzero(tmp_path):
-    from pyphi.warnings import PyPhiWarning
-
     directory = tmp_path / "camp"
-    with pytest.warns(PyPhiWarning, match="not in code_files"):
-        prepare(
-            examples.basic_substrate(),
-            states=[(1, 0, 0), (0, 0, 0)],
-            formalisms=["IIT_4_0_2026"],
-            compute=_exploding,
-            directory=directory,
-            jobs=1,
-        )
+    Campaign.sweep(
+        examples.basic_substrate(),
+        states=[(1, 0, 0), (0, 0, 0)],
+        formalisms=["IIT_4_0_2026"],
+        compute=_exploding,
+        jobs=1,
+    ).write(directory)
     rc = run_task(
         directory / "tasks" / "task-0000.json.gz",
         substrates_dir=directory / "substrates",
@@ -92,7 +87,7 @@ def test_config_overrides_recorded_in_task(tmp_path):
 
     directory = tmp_path / "camp2"
     with pyphi.config.override(precision=7):
-        prepare(examples.basic_substrate(), **AXES, directory=directory, jobs=1)
+        Campaign.sweep(examples.basic_substrate(), **AXES, jobs=1).write(directory)
     task = load(directory / "tasks" / "task-0000.json.gz")
     assert task.config_overrides["precision"] == 7
 

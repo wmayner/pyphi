@@ -10,14 +10,11 @@ import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
-from pyphi.campaign import prepare_ces
-from pyphi.campaign import prepare_map
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import mechanism_workloads
 from pyphi.direction import Direction
-from pyphi.formalism.queries import evaluate_mechanism_partition_stride
 from pyphi.formalism.queries import find_mip
 from pyphi.scope import CESScope
 from pyphi.substrate_generator import build_substrate
@@ -81,14 +78,13 @@ def test_campaign_map_rich_types_shared_and_weights(tmp_path):
         {"x": 2, "vec": np.array([3.0, 4.0]), "blob": b"de", "special": float("inf")},
         {"x": 3, "vec": np.array([5.0, 6.0]), "blob": b"", "special": float("-inf")},
     ]
-    camp = prepare_map(
+    camp = Campaign.map(
         _map_worker,
         items,
         shared={"bias": 0.5, "ref_substrate": examples.basic_substrate()},
         weights=[10.0, 2.0, 1.0],
         jobs=2,
-        directory=tmp_path / "map-camp",
-    )
+    ).write(tmp_path / "map-camp")
     assert camp.kind == "map"
     assert camp.n_tasks == 2
     assert camp.n_cells == 3
@@ -203,7 +199,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         assert len(wl) == 140
 
         # Campaign.ces under UPPER_BOUND for n > 64 must not crash with AssertionError
-        # and must emit 1 whole-SIA task rather than striding over >2^64 partitions.
+        # and must emit 1 whole-SIA task rather than divide >2^64 partitions.
         ces_plan = Campaign.ces(
             ring,
             states=(0,) * 70,
@@ -212,7 +208,6 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert ces_plan._sia_mode == "whole"
         assert ces_plan.task_kinds().get("whole_sia") == 1
-        assert ces_plan.task_kinds().get("sia_stride", 0) == 0
         assert ces_plan._groups[0].mechanisms_admitted == 70 + 70 * 69 // 2
         assert ces_plan._groups[0].mechanisms_connected == 140
 
@@ -224,7 +219,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert sweep_plan.total_units > 0.0
 
-    # 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of strides.
+    # 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of ranges.
     ring10 = _ring_substrate(10, radius=1)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         dp_plan = Campaign.ces(
@@ -235,56 +230,6 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert dp_plan._sia_mode == "whole"
         assert dp_plan.task_kinds().get("whole_sia") == 1
-
-
-# ---- bottleneck_first prunes evaluations & stays bit-identical ----
-
-
-def test_bottleneck_first_reduces_evaluations_and_matches_sequential():
-    from pyphi.campaign.shards import bottleneck_order
-    from pyphi.campaign.shards import enumerate_partition_stride
-    from pyphi.formalism.iit4 import mechanism_state_pins
-
-    # Sparse 4-unit chain: (0, 3) -> (1, 2) has zero-cut partitions far into
-    # canonical enumeration order, so bottleneck_first finds φ = 0 immediately.
-    cm = np.array([[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [0, 0, 0, 1]])
-    weights = cm.astype(float)
-    sub = build_substrate([ising.probability] * 4, weights, temperature=0.5)
-    state = (0, 0, 0, 0)
-
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"],
-        parallel=False,
-        progress_bars=False,
-        shortcircuit_sia=True,
-    ):
-        system = System(sub, state)
-        mechanism, purview, direction = (0, 3), (1, 2), Direction.EFFECT
-        full = find_mip(system, direction, mechanism, purview)
-        parts, indices = enumerate_partition_stride(
-            mechanism, purview, system.unit_labels, 0, 1
-        )
-        ord_parts, ord_indices = bottleneck_order(parts, indices, system.cm, direction)
-        assert ord_indices != indices
-        pins = list(mechanism_state_pins(system, direction, mechanism, purview))
-
-        # Count evaluations for canonical vs bottleneck_first on the first pin.
-        pin = pins[0]
-        ria_plain, _eval_plain, cands_plain = evaluate_mechanism_partition_stride(
-            system, direction, mechanism, purview, parts, indices, state=pin
-        )
-        ria_bn, _eval_bn, cands_bn = evaluate_mechanism_partition_stride(
-            system, direction, mechanism, purview, ord_parts, ord_indices, state=pin
-        )
-
-        # Bottleneck-first prunes partitions with global index > stop_bound.
-        assert len(cands_bn) < len(parts)
-        assert len(cands_bn) <= len(cands_plain)
-        assert float(ria_bn.phi) == float(ria_plain.phi) == float(full.phi)
-        assert ria_bn.partition == ria_plain.partition
-        assert [t.partition for t in ria_bn.partition_ties] == [
-            t.partition for t in ria_plain.partition_ties
-        ]
 
 
 # ---- Errors before a task's computation starts ----
@@ -329,13 +274,9 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
 ):
     sub = examples.basic_substrate()
     state = (1, 0, 0)
-    camp = prepare_ces(
-        sub,
-        states=state,
-        formalisms="IIT_4_0_2026",
-        directory=tmp_path / "camp",
-        units_per_job=1e9,
-    )
+    camp = Campaign.ces(
+        sub, states=state, formalisms="IIT_4_0_2026", units_per_job=1e9
+    ).write(tmp_path / "camp")
     # Run ONLY the CES shards, leaving SIA shard(s) pending!
     ces_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "ces_shard"]
     sia_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "sia_shard"]
@@ -363,8 +304,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
 
 
 def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
-    from pyphi.campaign.merge import merge_purview_rias
-    from pyphi.formalism import iit4
+    from pyphi.formalism import queries
     from pyphi.formalism.iit4 import bounds
 
     called_mech = []
@@ -383,27 +323,10 @@ def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
         purviews = list(system.potential_purviews(Direction.EFFECT, (0, 1)))
         rias = [find_mip(system, Direction.EFFECT, (0, 1), p) for p in purviews]
         called_mech.clear()
-        merge_purview_rias(
+        queries.finalize_mice(
             Direction.EFFECT, rias, purviews, system=system, mechanism=(0, 1)
         )
     assert called_mech
-
-    called_sys = []
-    orig_sys = iit4._check_system_phi_bounds
-
-    def spy_sys(value, *args, **kwargs):
-        called_sys.append(value)
-        return orig_sys(value, *args, **kwargs)
-
-    monkeypatch.setattr(iit4, "_check_system_phi_bounds", spy_sys)
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"], validate_phi_bounds=True, **PIN
-    ):
-        system = System(examples.basic_substrate(), (1, 0, 0))
-        sia = system.sia()
-        called_sys.clear()
-        iit4.merge_pair_minima(system, {(None, None): sia})
-    assert called_sys
 
 
 # ---- Sweep full parity & CES unfiltered distinctions ----

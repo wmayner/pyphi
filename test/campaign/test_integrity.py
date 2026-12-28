@@ -6,12 +6,6 @@ import pytest
 from pyphi import examples
 from pyphi import serialize
 from pyphi.campaign import Campaign
-from pyphi.campaign import collect
-from pyphi.campaign import collect_one
-from pyphi.campaign import prepare
-from pyphi.campaign import prepare_ces
-from pyphi.campaign import status
-from pyphi.campaign import sync
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -29,14 +23,13 @@ def _run(directory, task_id):
 
 
 def _sweep(directory, states=(STATE,)):
-    return prepare(
+    return Campaign.sweep(
         examples.basic_substrate(),
         states=list(states),
         formalisms="IIT_4_0_2023",
         compute="sia",
-        directory=directory,
         jobs=len(states),
-    )
+    ).write(directory)
 
 
 @pytest.mark.parametrize(
@@ -122,18 +115,14 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
         progress_bars=False,
         shortcircuit_sia=False,
     ):
-        camp = prepare_ces(
-            substrate,
-            states=STATE,
-            formalisms=None,
-            directory=directory,
-            units_per_job=5.0,
-        )
+        camp = Campaign.ces(
+            substrate, states=STATE, formalisms=None, units_per_job=5.0
+        ).write(directory)
         direct = System(substrate, STATE).ces()
     with config.override(**presets.by_name["IIT_4_0_2026"], precision=11):
         for task_id in range(camp.n_tasks):
             assert _run(directory, task_id) == 0
-        result = collect_one(directory)
+        result = Campaign.open(directory).collect_one()
     assert result.config.numerics.precision == result.sia.config.numerics.precision == 6
     assert float(result.sia.phi) == float(direct.sia.phi)
     assert result.sia.partition_margin == direct.sia.partition_margin
@@ -142,7 +131,7 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
     manifest = json.loads(manifest_path.read_text())
     manifest["config_digests"]["ambient"] = "bad"
     manifest_path.write_text(json.dumps(manifest))
-    assert len(status(directory).failed) == camp.n_tasks
+    assert len(Campaign.open(directory).status().failed) == camp.n_tasks
     assert all("settings" in error.traceback for error in camp.errors())
 
 
@@ -158,12 +147,12 @@ def test_status_is_readonly_and_sync_preserves_edited_remaining_request(tmp_path
     remaining.write_text(edited)
 
     # status() is strictly read-only: it never rewrites remaining.txt.
-    st_ro = status(directory)
+    st_ro = Campaign.open(directory).status()
     assert st_ro.pending == (1,)
     assert remaining.read_text() == edited
 
     # sync() refreshes remaining.txt atomically while preserving the edited memory.
-    st_sync = sync(directory)
+    st_sync = Campaign.open(directory).sync()
     assert st_sync.pending == (1,)
     expected_remaining = (
         "1, 16384MB, tasks/task-0001.json.gz, substrates/substrate-0.msgpack.gz\n"
@@ -171,7 +160,7 @@ def test_status_is_readonly_and_sync_preserves_edited_remaining_request(tmp_path
     assert remaining.read_text() == expected_remaining
 
     with pytest.warns(PyPhiWarning, match="incomplete"):
-        collect(directory, partial=True)
+        Campaign.open(directory).collect(partial=True)
     assert remaining.read_text() == expected_remaining
 
 
@@ -179,13 +168,12 @@ def test_system_construction_errors_record_each_shard_failure(tmp_path, monkeypa
     from pyphi.exceptions import StateUnreachableError
 
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=STATE,
-        directory=directory,
         formalisms="IIT_4_0_2023",
         units_per_job=5.0,
-    )
+    ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
 
     def unreachable(*args, **kwargs):
@@ -201,4 +189,4 @@ def test_system_construction_errors_record_each_shard_failure(tmp_path, monkeypa
         output = load_output(directory, task_id)
         assert output.entries[0].status == "error"
         assert "StateUnreachableError" in output.entries[0].traceback
-    assert status(directory).failed == tuple(sorted(ids))
+    assert Campaign.open(directory).status().failed == tuple(sorted(ids))

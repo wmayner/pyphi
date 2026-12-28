@@ -1,9 +1,7 @@
 """Collect the results, errors and running times of a campaign.
 
-:func:`collect` returns the results of all the tasks together and
-:func:`collect_one` returns the result of a campaign that has only one.
-:func:`collect_errors` and :func:`collect_metrics` report on the tasks that have
-run, and :func:`scope_reports` says what a cause-effect campaign covered.
+These functions do the work of the methods of :class:`~pyphi.campaign.Campaign`,
+which describe the results.
 """
 
 from __future__ import annotations
@@ -15,6 +13,7 @@ import statistics
 import warnings
 from collections.abc import Iterable
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +24,6 @@ from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import execution_overrides
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.merge import build_distinction
-from pyphi.campaign.merge import merge_purview_rias
-from pyphi.campaign.merge import merge_sia_strides
-from pyphi.campaign.merge import merge_stride_rias
 from pyphi.campaign.models import MISSING
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
@@ -43,7 +38,6 @@ from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
 from pyphi.campaign.store import atomic_write_text
-from pyphi.campaign.store import load_manifest
 from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
@@ -61,12 +55,10 @@ from pyphi.warnings import PyPhiWarning
 
 __all__ = [
     "calibrate_metrics",
-    "collect",
     "collect_errors",
     "collect_metrics",
-    "collect_one",
-    "scope_report",
-    "scope_reports",
+    "collect_results",
+    "load_scope_reports",
 ]
 
 _RESOLUTION_STATE_WARN_UNITS = 12
@@ -108,23 +100,6 @@ def _load_verified_task(
     if combine_digests(task_hash, input_digests) != record.digest:
         raise RuntimeError(f"task file digest mismatch for task {record.task_id}")
     return task
-
-
-def _check_entry_schemes(
-    output: CampaignTaskOutput,
-    record: TaskRecord,
-    expected_schemes: dict[str, str],
-) -> None:
-    """Raise if a task used a partition scheme other than the planned one."""
-    for entry in output.entries:
-        if entry.summary is not None and entry.summary.scheme:
-            expected = expected_schemes[record.kind]
-            if entry.summary.scheme != expected:
-                raise RuntimeError(
-                    f"task {record.task_id} ran under partition scheme "
-                    f"{entry.summary.scheme!r} but the manifest "
-                    f"records {expected!r}; re-run the task"
-                )
 
 
 def _warn_missing_resolution_state(system: Any) -> None:
@@ -297,10 +272,13 @@ def _merge_distinctions(
         the mechanisms that were not completely evaluated.
     """
     from pyphi.direction import Direction
+    from pyphi.formalism import queries
+    from pyphi.formalism._partition_ranges import combine_ranges
+    from pyphi.models import Distinction
 
     computed: dict[tuple[int, ...], Any] = {}
     rias: dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]] = {}
-    strides: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
+    ranges: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
     missing: set[tuple[int, ...]] = set()
     for spec, output in tasks:
         if isinstance(spec, MechanismsShardSpec):
@@ -317,14 +295,15 @@ def _merge_distinctions(
             )
         else:
             key = spec.mechanism, spec.direction, spec.purview
-            strides.setdefault(key, []).extend(
-                (entry.result, entry.summary) for entry in output.entries
-            )
+            ranges.setdefault(key, []).append(output.entries[0].result)
 
-    for (mechanism, direction, purview), entries in strides.items():
+    for (mechanism, direction, purview), outcomes in ranges.items():
         if mechanism not in missing:
-            merged = merge_stride_rias(entries, system=system)
-            rias.setdefault((mechanism, direction), {})[purview] = merged
+            query = partial(
+                queries.find_mip, system, Direction[direction], mechanism, purview
+            )
+            mip = combine_ranges(query, "mechanism", outcomes)
+            rias.setdefault((mechanism, direction), {})[purview] = mip
 
     for mechanism in dict.fromkeys(mechanism for mechanism, _ in rias):
         if mechanism in missing:
@@ -336,7 +315,7 @@ def _merge_distinctions(
             if purviews:
                 evaluated = rias[mechanism, direction.name]
                 maxima.append(
-                    merge_purview_rias(
+                    queries.finalize_mice(
                         direction,
                         [evaluated[purview] for purview in purviews],
                         purviews,
@@ -345,7 +324,7 @@ def _merge_distinctions(
                     )
                 )
         computed[mechanism] = (
-            build_distinction(mechanism, *maxima) if len(maxima) == 2 else None
+            Distinction(mechanism, *maxima) if len(maxima) == 2 else None
         )
     return computed, missing
 
@@ -371,18 +350,13 @@ def _merge_cell(
     resolution_state_override: Any,
 ) -> tuple[Any, ScopeReport, float]:
     """Combine one cell's outputs into its structure or distinctions, with a report."""
+    from pyphi.formalism import queries
+    from pyphi.formalism._partition_ranges import combine_ranges
     from pyphi.models.distinctions import UnresolvedDistinctions
 
     if sia_override is not None or resolution_state_override is not None:
         records = [record for record in records if record.kind != "sia_shard"]
     outputs = [outputs_by_id.get(record.task_id) for record in records]
-    schemes = {
-        "sia_shard": group.partition_scheme,
-        "ces_shard": group.mechanism_partition_scheme,
-    }
-    for record, output in zip(records, outputs, strict=True):
-        if output is not None:
-            _check_entry_schemes(output, record, schemes)
     computed, missing = _merge_distinctions(
         [
             (_load_verified_task(directory, manifest, record).spec, output)
@@ -414,16 +388,17 @@ def _merge_cell(
         if record.kind == "sia_shard"
     ]
     if sia_outputs:
-        done = [output for output in sia_outputs if output and output.succeeded]
-        if len(done) == len(sia_outputs):
-            strides: list[Any] = [
-                (entry.result, entry.summary)
-                for output in done
-                for entry in output.entries
-            ]
-            sia = merge_sia_strides(strides, system=system)
-        else:
+        found: list[Any] = [
+            output.entries[0].result
+            for output in sia_outputs
+            if output is not None and output.succeeded
+        ]
+        if len(found) < len(sia_outputs):
             missing_groups.add("sia")
+        elif len(found) == 1:
+            sia = found[0]
+        else:
+            sia = combine_ranges(partial(queries.sia, system), "system", found)
 
     effective_scope = scope
     if missing_groups:
@@ -678,71 +653,19 @@ def _collect_ces(
     return SweepResult(df=df, results=results, skipped=skipped)
 
 
-def collect(
-    directory: Path | str,
-    *,
-    partial: bool = False,
-    sia: Any = None,
-    resolution_state: Any = None,
-) -> SweepResult | list[Any]:
-    """Put the results of a campaign's tasks together.
-
-    The same as :meth:`.Campaign.collect`, for a directory.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-    partial : bool, optional
-        If True, collect what has been completed and warn about the rest. If
-        False (the default), all tasks must be done.
-    sia : optional
-        For a ``ces`` campaign with a single cell, the system irreducibility
-        analysis to use instead of the one the tasks computed.
-    resolution_state : optional
-        For a ``ces`` campaign, the specified state to use instead of the one
-        from the system irreducibility analysis, as in :meth:`.Campaign.ces`. φₛ
-        is then NaN, even if the tasks computed it.
-
-    Returns
-    -------
-    SweepResult or list
-        For a sweep or ``ces`` campaign, a :class:`~pyphi.sweeps.SweepResult`,
-        even if there is one cell. Its ``provenance.wall_time`` is the time that
-        the tasks took together. For a map, a list in the order of the items. Use
-        :func:`collect_one` to get a single result by itself.
-
-    Raises
-    ------
-    RuntimeError
-        If some tasks have failed or are pending and ``partial`` is False.
-    ValueError
-        If ``sia`` or ``resolution_state`` doesn't apply to this campaign.
-
-    Notes
-    -----
-    A partial result has everything that was computed, also by tasks in which
-    something else failed. A sweep leaves out the other cells, and a map has
-    ``pyphi.campaign.MISSING`` in the place of each missing value. A cause-effect
-    structure has only the mechanisms that were completed, and its
-    :func:`scope_report` lists what is missing. If that includes the analysis of
-    the system, φₛ is NaN.
-    """
-    directory = Path(directory)
-    return _collect(directory, load_manifest(directory), partial, sia, resolution_state)
-
-
-def _collect(
+def collect_results(
     directory: Path,
     manifest: CampaignManifest,
+    *,
     partial: bool,
     sia: Any,
     resolution_state: Any,
 ) -> SweepResult | list[Any]:
+    """Put the results of the tasks together. See :meth:`.Campaign.collect`."""
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
     outputs = list(read_outputs(directory, manifest))
-    st = sync_directory(directory, manifest=manifest, outputs=outputs)
+    st = sync_directory(directory, manifest, outputs)
     outputs_by_id = {
         record.task_id: output for record, output in outputs if output is not None
     }
@@ -764,78 +687,15 @@ def _collect(
     return result
 
 
-def collect_one(
-    directory: Path | str,
-    *,
-    partial: bool = False,
-    sia: Any = None,
-    resolution_state: Any = None,
-) -> Any:
-    """Return the result of a campaign that has one cell or one item.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-    partial : bool, optional
-        If True, return a cause-effect structure even if some of its tasks are
-        missing. Default False.
-    sia, resolution_state : optional
-        As in :func:`collect`.
-
-    Returns
-    -------
-    object
-        The result itself, such as a
-        :class:`~pyphi.models.ces.CauseEffectStructure`.
-
-    Raises
-    ------
-    ValueError
-        If the campaign has more than one cell or item, or its only cell was
-        skipped.
-    RuntimeError
-        As in :func:`collect`.
-    """
-    manifest = load_manifest(Path(directory))
-    size = manifest.n_items if manifest.kind == "map" else len(manifest.cells)
-    if size != 1:
-        raise ValueError(f"collect_one requires exactly 1 planned result; got {size}")
-    collected = _collect(Path(directory), manifest, partial, sia, resolution_state)
-    items = collected.results if isinstance(collected, SweepResult) else collected
-    if len(items) != 1:
-        raise ValueError(
-            f"collect_one requires exactly 1 collected result; got {len(items)}"
-        )
-    return items[0]
-
-
 def _decode_scope_report(data: dict[str, Any]) -> ScopeReport:
     fields = dict(data)
     fields["missing_groups"] = tuple(fields["missing_groups"])
     return ScopeReport(**fields)
 
 
-def scope_reports(directory: Path | str) -> dict[tuple[Any, ...], ScopeReport]:
-    """Return what each cell of a collected cause-effect campaign covered.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-
-    Returns
-    -------
-    dict
-        A :class:`~pyphi.campaign.ScopeReport` for each
-        ``(label, formalism, subset, state)``.
-
-    Raises
-    ------
-    FileNotFoundError
-        If the campaign has not been collected.
-    """
-    path = Path(directory) / "scope_report.json"
+def load_scope_reports(directory: Path) -> dict[tuple[Any, ...], ScopeReport]:
+    """Return what each cell covered. See :meth:`.Campaign.scope_reports`."""
+    path = directory / "scope_report.json"
     if not path.is_file():
         raise FileNotFoundError(f"{path} does not exist; collect the campaign first")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -845,50 +705,8 @@ def scope_reports(directory: Path | str) -> dict[tuple[Any, ...], ScopeReport]:
     }
 
 
-def scope_report(directory: Path | str) -> ScopeReport:
-    """Return what a collected cause-effect campaign with a single cell covered.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-
-    Returns
-    -------
-    ScopeReport
-        The mechanisms that were computed and the bounds that follow.
-
-    Raises
-    ------
-    FileNotFoundError
-        If the campaign has not been collected.
-    ValueError
-        If the campaign has several cells. Use :func:`scope_reports`.
-    """
-    reports = scope_reports(directory)
-    if len(reports) != 1:
-        raise ValueError(
-            f"scope_report requires a single-cell campaign (got {len(reports)} cells); "
-            "use scope_reports() for multi-cell campaigns"
-        )
-    return next(iter(reports.values()))
-
-
-def collect_errors(directory: Path | str) -> list[TaskError]:
-    """Return the traceback of each cell or item that failed.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-
-    Returns
-    -------
-    list of TaskError
-        One entry for each failure, in the order of the tasks. Empty if nothing
-        has failed so far.
-    """
-    directory = Path(directory)
+def collect_errors(directory: Path, manifest: CampaignManifest) -> list[TaskError]:
+    """Return why tasks failed. See :meth:`.Campaign.errors`."""
     return [
         TaskError(
             task_id=record.task_id,
@@ -896,34 +714,17 @@ def collect_errors(directory: Path | str) -> list[TaskError]:
             kind=record.kind,
             traceback=entry.traceback or "(no traceback recorded)",
         )
-        for record, output in read_outputs(directory, load_manifest(directory))
+        for record, output in read_outputs(directory, manifest)
         if output is not None
         for index, entry in enumerate(output.entries)
         if entry.status == "error"
     ]
 
 
-def collect_metrics(directory: Path | str) -> pd.DataFrame:
-    """Return the running time, estimated cost and cache use of each task.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row for each task that has run, including failed ones, whose
-        ``status`` is ``"error"``. ``wall_s`` and ``cpu_s`` are seconds,
-        ``units`` is the estimated cost in work units, and ``seconds_per_unit``
-        is ``cpu_s / units``. Cache counts are missing for tasks that ran in
-        threads, which share their caches. They and the CPU time are missing for
-        tasks that used several processes.
-    """
-    directory = Path(directory)
+def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame:
+    """Return the time and cost of each task. See :meth:`.Campaign.metrics`."""
     rows: list[dict[str, Any]] = []
-    for record, output in read_outputs(directory, load_manifest(directory)):
+    for record, output in read_outputs(directory, manifest):
         if output is None:
             continue
         metrics = output.metrics or {}
@@ -967,27 +768,8 @@ def collect_metrics(directory: Path | str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
-def calibrate_metrics(directory: Path | str) -> CalibrationResult:
-    """Measure how much CPU time a work unit takes on the machine that ran the tasks.
-
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-
-    Returns
-    -------
-    CalibrationResult
-        The CPU seconds for each work unit, over all the completed tasks. Its
-        ``units_for_runtime`` method gives ``units_per_job`` for the next
-        campaign.
-
-    Raises
-    ------
-    ValueError
-        If no task has been completed.
-    """
-    df = collect_metrics(directory)
+def calibrate_metrics(df: pd.DataFrame) -> CalibrationResult:
+    """Measure the time of a work unit from the table of :func:`collect_metrics`."""
     valid = df[(df["status"] == "ok") & (df["units"] > 0) & df["cpu_s"].notna()]
     if valid.empty:
         raise ValueError(

@@ -5,10 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from pyphi import examples
-from pyphi.campaign import collect_one
-from pyphi.campaign import prepare_ces
+from pyphi.campaign import Campaign
 from pyphi.campaign import runner
-from pyphi.campaign import shards
 from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
@@ -17,22 +15,21 @@ from test.campaign.helpers import load_output
 
 
 @pytest.mark.parametrize(
-    "budget, expected",
+    "formalism, budget, expected",
     [
-        (SPLIT_BUDGET, {"purview_range", "partition_stride"}),
-        (500.0, {"mechanisms", "purview_range"}),
+        ("IIT_3_0", SPLIT_BUDGET, {"purview_range", "partition_range"}),
+        ("IIT_4_0_2026", SPLIT_BUDGET, {"purview_range"}),
+        ("IIT_4_0_2026", 500.0, {"mechanisms", "purview_range"}),
     ],
-    ids=["split", "packed"],
 )
-def test_shard_outputs_align_with_items(tmp_path, budget, expected):
+def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
-        formalisms="IIT_4_0_2026",
-        directory=directory,
+        formalisms=formalism,
         units_per_job=budget,
-    )
+    ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     seen = set()
@@ -41,28 +38,13 @@ def test_shard_outputs_align_with_items(tmp_path, budget, expected):
         out = load_output(directory, row["task_id"])
         seen.add("sia" if row["kind"] == "sia_shard" else task.spec.payload_kind)
         if row["kind"] == "sia_shard":
-            assert len(out.entries) >= 1
-            for entry in out.entries:
-                assert entry.summary is not None
-                assert (
-                    entry.summary.tie_indices
-                    or entry.summary.short_circuit
-                    or entry.summary.whole_sia
-                )
-            if len(out.entries) > 1:
-                assert all(entry.summary.pair_key is not None for entry in out.entries)
+            assert len(out.entries) == 1
         elif task.spec.payload_kind == "mechanisms":
             assert len(out.entries) == len(task.spec.mechanisms)
         elif task.spec.payload_kind == "purview_range":
             assert len(out.entries) == len(task.spec.purviews)
-        elif task.spec.payload_kind == "partition_stride":
-            # One entry per specified-state pin.
-            assert len(out.entries) >= 1
-            for entry in out.entries:
-                summary = entry.summary
-                assert summary is not None
-                assert summary.pin_key is not None
-                assert len(summary.min_scores) <= 2
+        else:
+            assert len(out.entries) == 1
     assert seen == expected | {"sia"}
 
 
@@ -72,25 +54,23 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
     from pyphi.core import repertoire_algebra
 
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        directory=directory,
         units_per_job=SPLIT_BUDGET,
-    )
+    ).write(directory)
     _run_all(directory)
     n_tasks = len(list((directory / "tasks").glob("task-*.json.gz")))
     unbounded = {task_id: load_output(directory, task_id) for task_id in range(n_tasks)}
 
     bounded_dir = tmp_path / "camp_bounded"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        directory=bounded_dir,
         units_per_job=SPLIT_BUDGET,
-    )
+    ).write(bounded_dir)
     repertoire_algebra.clear_caches()
     real_memory_full = cache_utils.memory_full
     cache_utils.memory_full = lambda: True
@@ -108,55 +88,20 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         ]
 
 
-def test_bottleneck_ordering_gives_same_results(tmp_path, monkeypatch):
-    original = shards.bottleneck_order
-    changed = False
-
-    def track_order(parts, indices, cm, direction):
-        nonlocal changed
-        result = original(parts, indices, cm, direction)
-        changed |= result[1] != indices
-        return result
-
-    monkeypatch.setattr(shards, "bottleneck_order", track_order)
-    a = tmp_path / "plain"
-    b = tmp_path / "ordered"
-    for directory, ordering in ((a, None), (b, "bottleneck_first")):
-        prepare_ces(
-            examples.basic_substrate(),
-            states=BASIC_STATE,
-            formalisms="IIT_4_0_2026",
-            directory=directory,
-            units_per_job=SPLIT_BUDGET,
-            ordering=ordering,
-        )
-        _run_all(directory)
-        assert changed is (ordering is not None)
-    assert collect_one(a) == collect_one(b)
-    manifest = json.loads((a / "manifest.json").read_text())
-    for row in manifest["tasks"]:
-        oa = load_output(a, row["task_id"])
-        ob = load_output(b, row["task_id"])
-        for ea, eb in zip(oa.entries, ob.entries, strict=True):
-            assert ea.status == eb.status == "ok"
-            assert float(ea.result.phi) == float(eb.result.phi)
-
-
 def test_order_cap_agrees_between_planning_and_execution(tmp_path):
     """Every collected distinction's purviews obey the per-order cap."""
     from pyphi.scope import CESScope
 
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         scope=CESScope(max_purview_order_by_mechanism_order=((1, 1), (2, 2))),
-        directory=directory,
         units_per_job=1e9,
-    )
+    ).write(directory)
     _run_all(directory)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     caps = {1: 1, 2: 2}
     for d in result.distinctions:
         cap = caps.get(len(d.mechanism))
@@ -178,13 +123,12 @@ def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
         ),
     )
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        directory=directory,
         units_per_job=1e9,
-    )
+    ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     seen_kinds = set()
@@ -228,7 +172,7 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
 
     directory = tmp_path / "camp"
     units = 6
-    prepare_ces(
+    Campaign.ces(
         _ring_substrate(units),
         states=(0,) * units,
         formalisms="IIT_4_0_2026",
@@ -237,9 +181,8 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
             cause_purviews=AxisScope(max_order=3),
             effect_purviews=AxisScope(max_order=3),
         ),
-        directory=directory,
         units_per_job=4000.0,
-    )
+    ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     observed = {}

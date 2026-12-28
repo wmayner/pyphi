@@ -6,6 +6,8 @@ import gc
 import tracemalloc
 import weakref
 from dataclasses import dataclass
+from fractions import Fraction
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -23,23 +25,22 @@ from pyphi._selection import ExactSelectionFold
 from pyphi._selection import ReplaySpec
 from pyphi._selection import TolerantSelectionFold
 from pyphi._selection import iit3_system_partition_fold
+from pyphi._selection import kept_partitions
 from pyphi._selection import purview_selection_fold
 from pyphi._selection import state_selection_fold
-from pyphi.campaign.merge import _pin_key
-from pyphi.campaign.runner import _build_stride_summary
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.formalism import iit4
 from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _partition_scores as scores
+from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models import IIT3SystemIrreducibilityAnalysis
 from pyphi.models import NullCut
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.models.explanation import sia_runner_up_key
 from pyphi.parallel import Fold
-from pyphi.partition import mechanism_partitions
 from test.hypothesis_utils import example_budget
 
 # ---------------------------------------------------------------------------
@@ -148,6 +149,18 @@ def _run_chunked_fold(fold: Fold[Any, Any, Any], items: list[Any], chunk_size: i
     return parent.finish(complete=True, evaluated=len(items))
 
 
+def _run_in_ranges(fold: Fold[Any, Any, Any], items: list[Any], size: int):
+    """Combine only what each range of the items keeps, as a divided search does."""
+    result = fold.create()
+    for start in range(0, len(items), size):
+        in_range = fold.create()
+        for index, item in enumerate(items[start : start + size]):
+            in_range.add(item, index)
+        for index in sorted(kept_partitions(in_range.summary())):
+            result.add(items[start + index], start + index)
+    return result.finish(complete=True, evaluated=len(items))
+
+
 _exact_cand_st = st.builds(
     _FakeCand,
     phi=st.sampled_from(
@@ -214,11 +227,77 @@ def test_exact_selection_fold_matches_reference(
         fold = ExactSelectionFold(strategy, track_margin=True, track_runner_up=True)
         seq_res = fold(items)
         chunk_res = _run_chunked_fold(fold, items, chunk_size)
+        range_res = _run_in_ranges(fold, items, chunk_size)
 
-        for res in (seq_res, chunk_res):
+        for res in (seq_res, chunk_res, range_res):
             assert res.ties == ref_ties
             assert res.margin == ref_margin
             assert res.runner_up == ref_ru
+
+
+class _FakeReplay(scores.Replay):
+    """Exact values that are given instead of being computed from a system."""
+
+    laws = (SimpleNamespace(selectivity=Fraction(1)),)
+
+    def __init__(self, losses: dict[_FakePartition, scores.Loss]) -> None:
+        self._losses = losses
+
+    def __call__(self, partition: Any) -> scores.Loss:
+        return self._losses[partition]
+
+
+@settings(max_examples=example_budget(80), deadline=None)
+@given(
+    exact=st.lists(st.integers(0, 3), min_size=2, max_size=20),
+    data=st.data(),
+    strategy=st.sampled_from(
+        [
+            ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"),
+            ("NORMALIZED_PHI",),
+            ("PHI",),
+        ]
+    ),
+    chunk_size=st.integers(min_value=1, max_value=7),
+    runner_up=st.booleans(),
+)
+def test_exact_values_decide_when_rounding_changes_the_order(
+    exact: list[int],
+    data: st.DataObject,
+    strategy: tuple[str, ...],
+    chunk_size: int,
+    runner_up: bool,
+) -> None:
+    """The margin is that of the exact values, however the partitions are divided."""
+    # Rounded values that are this close to each other are compared exactly.
+    unit = Fraction(1, 10**14)
+    errors = data.draw(
+        st.lists(st.integers(-2, 2), min_size=len(exact), max_size=len(exact))
+    )
+    losses = {}
+    items = []
+    for i, (value, error) in enumerate(zip(exact, errors, strict=True)):
+        partition = _FakePartition(bytes([i]))
+        losses[partition] = scores.Loss(1 + (100 + value) * unit, Fraction(1))
+        rounded = losses[partition].value() + error * float(unit)
+        items.append(_FakeCand(rounded, rounded, rounded, partition))
+    with config.override(**presets.iit4_2026):
+        fold = ExactSelectionFold(
+            strategy,
+            replay=_FakeReplay(losses),
+            track_margin=True,
+            track_runner_up=runner_up,
+        )
+        whole = fold(items)
+        assert exact[items.index(whole.ties[0])] == min(exact)
+        rival = sorted(exact)[1] - min(exact)
+        expected = rival * float(unit) / np.log(2)
+        assert whole.margin == pytest.approx(expected, rel=1e-3, abs=0)
+        for res in (
+            _run_chunked_fold(fold, items, chunk_size),
+            _run_in_ranges(fold, items, chunk_size),
+        ):
+            assert res == whole
 
 
 def test_exact_selection_fold_replay_decimal_ties_and_runner_up() -> None:
@@ -252,12 +331,13 @@ def test_exact_selection_fold_replay_decimal_ties_and_runner_up() -> None:
             replay = scores.Replay(system, state_pair)
             replay_spec = ReplaySpec(system=system, states=state_pair)
             cuts = list(system_partitions(system.unit_indices, system.unit_labels))
-            _, pairs = iit4.sia_stride_search(system, cuts, return_candidates=True)
-            target_pair = (
-                ref.system_state.cause.state,
-                ref.system_state.effect.state,
-            )
-            cands = next(cs for pair, _, cs in pairs if pair == target_pair)
+            measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
+            cands = [
+                iit4.evaluate_partition(
+                    cut, system, ref.system_state, system_measure=measure
+                )
+                for cut in cuts
+            ]
             strategy = tuple(config.formalism.iit.sia_tie_resolution)
             fold_live = ExactSelectionFold(
                 strategy,
@@ -357,10 +437,11 @@ def test_tolerant_selection_fold_matches_reference(
             positive_beats_zero=maximize,
             sort_by_index=True,
         )
-        seq_res = fold(items)
-        chunk_res = _run_chunked_fold(fold, items, chunk_size)
+        results = [fold(items), _run_chunked_fold(fold, items, chunk_size)]
+        if not maximize:
+            results.append(_run_in_ranges(fold, items, chunk_size))
 
-        for res in (seq_res, chunk_res):
+        for res in results:
             assert res.ties == ref_ties
             assert res.margin == ref_margin
 
@@ -388,7 +469,8 @@ def test_iit3_system_partition_fold_matches_reference(
         fold = iit3_system_partition_fold(strategy=strategy)
         seq_res = fold(items)
         chunk_res = _run_chunked_fold(fold, items, chunk_size)
-        for res in (seq_res, chunk_res):
+        range_res = _run_in_ranges(fold, items, chunk_size)
+        for res in (seq_res, chunk_res, range_res):
             assert res.ties == ref_ties
             assert res.runner_up == ref_ru
 
@@ -417,7 +499,7 @@ def test_state_fold_prunes_dominated_states_before_final_selection() -> None:
         acc = state_selection_fold(strategy=("PHI",)).create()
         for i, phi in enumerate((0.25, 0.5, 0.125, 0.5)):
             acc.add(_FakeCand(phi, phi, None, _FakePartition(bytes([i]))), i)
-        assert [i for i, _ in acc.indexed_survivors()] == [1, 3]
+        assert [i for i, *_ in acc.summary().band] == [1, 3]
 
 
 def test_state_fold_positive_beats_zero_within_tolerance() -> None:
@@ -463,68 +545,6 @@ def test_ac_alpha_ties_prunes_staircase_and_fold_matches_reference() -> None:
         assert max_contenders <= 4
 
 
-# ---------------------------------------------------------------------------
-# 4. StrideSummaryFold parity with full-list summarize_stride
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("shortcircuit_sia", [False, True])
-def test_stride_summary_fold_matches_full_list_summary(
-    shortcircuit_sia: bool,
-) -> None:
-    """Streaming stride summaries match full-list ``summarize_stride`` bit-for-bit."""
-    rng = np.random.default_rng(123)
-    tpm = rng.uniform(0.05, 0.95, size=(8, 3))
-    sys = System(Substrate(tpm), (0, 0, 0))
-    with config.override(
-        **presets.iit4_2026,
-        shortcircuit_sia=shortcircuit_sia,
-        progress_bars=False,
-    ):
-        parts = list(mechanism_partitions((0, 1, 2), (0, 1, 2)))
-        indices = list(range(len(parts)))
-        pin = queries.find_mip(
-            sys, Direction.CAUSE, (0, 1, 2), (0, 1, 2)
-        ).specified_state
-
-        win_full, eval_idx, cands = queries.evaluate_mechanism_partition_stride(
-            sys, Direction.CAUSE, (0, 1, 2), (0, 1, 2), parts, indices, state=pin
-        )
-        part_index_map = dict(zip(parts, indices, strict=True))
-        sum_full = _build_stride_summary(
-            win_full,
-            win_full.partition_ties,
-            (0, 1),
-            len(parts),
-            part_index_map,
-            eval_idx,
-            cands,
-            config.formalism.iit.mip_tie_resolution,
-            scheme=config.formalism.iit.mechanism_partition_scheme,
-            pin_key=_pin_key(win_full),
-        )
-        win_stream, sum_stream = queries.evaluate_mechanism_partition_stride_summary(
-            sys,
-            Direction.CAUSE,
-            (0, 1, 2),
-            (0, 1, 2),
-            parts,
-            indices,
-            scheme=config.formalism.iit.mechanism_partition_scheme,
-            stride=(0, 1),
-            state=pin,
-        )
-        assert win_stream == win_full
-        assert win_stream.partition_margin == win_full.partition_margin
-        assert sum_stream.tie_indices == sum_full.tie_indices
-        assert sum_stream.evaluated_count == sum_full.evaluated_count
-        assert sum_stream.min_scores == sum_full.min_scores
-        assert sum_stream.stop_index == sum_full.stop_index
-        assert [i for i, _ in sum_stream.extra_candidates] == [
-            i for i, _ in sum_full.extra_candidates
-        ]
-
-
 def test_custom_tie_strategy_disables_worker_combine_and_matches_reference() -> None:
     """User-registered custom strategies fold cleanly on parent without worker combine."""
     name = "_TEST_CUSTOM_BOUNDED_FOLD_KEY"
@@ -558,73 +578,8 @@ def test_custom_tie_strategy_disables_worker_combine_and_matches_reference() -> 
         resolve_ties.phi_object_tie_resolution_strategies.store.pop(name, None)
 
 
-@pytest.mark.parametrize("shortcircuit_sia", [False, True])
-def test_sia_stride_summary_fold_matches_full_list_summary(
-    shortcircuit_sia: bool,
-) -> None:
-    """Streaming system-level SIA stride summaries match full-list summaries."""
-    from pyphi.campaign.shards import enumerate_system_partition_stride
-
-    rng = np.random.default_rng(99)
-    sys = System(Substrate(rng.uniform(0.05, 0.95, size=(8, 3))), (0, 0, 0))
-    with config.override(
-        **presets.iit4_2026,
-        shortcircuit_sia=shortcircuit_sia,
-        progress_bars=False,
-    ):
-        scheme = config.formalism.iit.system_partition_scheme
-        parts, indices = enumerate_system_partition_stride(sys, scheme, 0, 1)
-        kind_raw, raw_entries = iit4.sia_stride_search(
-            sys, parts, return_candidates=True
-        )
-        kind_stream, stream_entries = iit4.sia_stride_search(
-            sys,
-            parts,
-            stride_summary_spec={
-                "indices": indices,
-                "stride": (0, 1),
-                "partition_count": len(parts),
-                "scheme": scheme,
-            },
-        )
-        assert kind_raw == "pairs" and kind_stream == "pairs"
-        part_index_map = dict(zip(parts, indices, strict=True))
-        assert len(raw_entries) == len(stream_entries)
-        for (pair_key, win_raw, cands), (
-            pair_key_s,
-            win_s,
-            sum_s,
-        ) in zip(raw_entries, stream_entries, strict=True):
-            assert pair_key_s == pair_key
-            assert win_s == win_raw
-            assert win_s.partition_margin == win_raw.partition_margin
-            assert win_s.runner_up == win_raw.runner_up
-            eval_idx = [part_index_map[c.partition] for c in cands]
-            sum_full = _build_stride_summary(
-                win_raw,
-                win_raw.ties,
-                (0, 1),
-                len(parts),
-                part_index_map,
-                eval_idx,
-                cands,
-                config.formalism.iit.sia_tie_resolution,
-                scheme=scheme,
-                pair_key=pair_key,
-                system_level=True,
-            )
-            assert sum_s.tie_indices == sum_full.tie_indices
-            assert sum_s.evaluated_count == sum_full.evaluated_count
-            assert sum_s.min_scores == sum_full.min_scores
-            assert sum_s.stop_index == sum_full.stop_index
-            assert sum_s.runner_candidates == sum_full.runner_candidates
-            assert [i for i, _ in sum_s.extra_candidates] == [
-                i for i, _ in sum_full.extra_candidates
-            ]
-
-
 # ---------------------------------------------------------------------------
-# 5. End-to-end bounded memory regression tests on exact fallbacks
+# 4. End-to-end bounded memory regression tests on exact fallbacks
 # ---------------------------------------------------------------------------
 
 

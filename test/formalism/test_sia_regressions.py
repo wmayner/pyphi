@@ -110,25 +110,6 @@ def test_sia_reuses_direction_iterators(search):
         assert system.sia(directions=iter(Direction.both())) == expected
 
 
-def test_stride_reuses_direction_iterator_across_tied_states():
-    from pyphi.formalism.iit4 import sia_stride_search
-    from pyphi.partition import system_partitions
-    from test.conftest import IIT_4_CONFIG
-
-    with IIT_4_CONFIG:
-        system = pyphi.System(examples.xor_substrate(), (0, 0, 0))
-
-        def search(directions):
-            return sia_stride_search(
-                system, system_partitions(system.unit_indices), directions=directions
-            )
-
-        cause = (Direction.CAUSE,)
-        expected = search(cause)
-        assert expected[0] == "pairs" and len(expected[1]) > 1
-        assert search(iter(cause)) == expected
-
-
 def test_single_direction_sia_is_deterministic():
     with pyphi.config.override(**presets.iit4_2026):
         system = pyphi.System(examples.xor_substrate(), (0, 0, 0), subset=(0, 1, 2))
@@ -217,34 +198,6 @@ def test_sia_ties_keep_genuinely_tied_readings():
     assert len(sia.ties) == 2
     phis = {round(float(t.phi), 12) for t in sia.ties}
     assert len(phis) == 1
-
-
-# ---- mechanism MIP determinism under shortcircuit_sia=False ----
-
-
-def test_never_shortcircuit_sentinel_preserves_enumeration_order():
-    """The never-short-circuit sentinel must not switch parallel collection
-    to completion order: MIP tie resolution depends on enumeration order."""
-    import time
-
-    from pyphi.formalism.queries import _never_shortcircuit
-    from pyphi.parallel import map_reduce
-
-    def slow_identity(i):
-        time.sleep((10 - i) * 0.01)
-        return i
-
-    out = map_reduce(
-        slow_identity,
-        list(range(10)),
-        parallel=True,
-        backend="thread",
-        sequential_threshold=1,
-        chunksize=1,
-        shortcircuit_func=_never_shortcircuit,
-        progress=False,
-    )
-    assert out == list(range(10))
 
 
 def test_mechanism_mip_deterministic_without_shortcircuit():

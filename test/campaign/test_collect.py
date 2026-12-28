@@ -5,10 +5,7 @@ import pandas as pd
 import pytest
 
 from pyphi import examples
-from pyphi.campaign import collect
-from pyphi.campaign import prepare
-from pyphi.campaign import status
-from pyphi.campaign import sync
+from pyphi.campaign import Campaign
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import output_path
@@ -47,7 +44,9 @@ def _run_all_tasks(directory, check=True):
 def executed_campaign(tmp_path_factory):
     directory = tmp_path_factory.mktemp("campaign") / "camp"
     substrates = {"basic": examples.basic_substrate(), "xor": examples.xor_substrate()}
-    prepare(substrates, **AXES, directory=directory, units_per_job=100.0)
+    Campaign.sweep(substrates, **AXES, units_per_job=100.0).write(
+        directory, backend="htcondor"
+    )
     _run_all_tasks(directory)
     return directory, substrates
 
@@ -55,7 +54,7 @@ def executed_campaign(tmp_path_factory):
 def test_campaign_equals_local_sweep(executed_campaign):
     directory, substrates = executed_campaign
     local = sweep(substrates, **AXES, parallel=False, progress=False)
-    result = collect(directory)
+    result = Campaign.open(directory).collect()
     pd.testing.assert_frame_equal(result.df, local.df)
     assert [float(r.phi) for r in result.results] == [
         float(r.phi) for r in local.results
@@ -65,7 +64,7 @@ def test_campaign_equals_local_sweep(executed_campaign):
 
 def test_status_and_sync_after_execution(executed_campaign):
     directory, _ = executed_campaign
-    st = sync(directory)
+    st = Campaign.open(directory).sync()
     assert st.failed == ()
     assert st.pending == ()
     assert st.complete is True
@@ -75,18 +74,20 @@ def test_status_and_sync_after_execution(executed_campaign):
 
 def test_missing_output_is_pending_and_resubmittable(tmp_path):
     directory = tmp_path / "camp"
-    prepare(examples.basic_substrate(), **AXES, directory=directory, jobs=2)
+    Campaign.sweep(examples.basic_substrate(), **AXES, jobs=2).write(
+        directory, backend="htcondor"
+    )
     _run_all_tasks(directory)
     output_path(directory, 1).unlink()
-    st = sync(directory)
+    st = Campaign.open(directory).sync()
     assert st.pending == (1,)
     assert (directory / "remaining.txt").read_text() == (
         "1, 4096MB, tasks/task-0001.json.gz, substrates/substrate-0.msgpack.gz\n"
     )
     with pytest.raises(RuntimeError, match="incomplete"):
-        collect(directory)
+        Campaign.open(directory).collect()
     with pytest.warns(PyPhiWarning):
-        partial = collect(directory, partial=True)
+        partial = Campaign.open(directory).collect(partial=True)
     assert len(partial.df) + len(partial.skipped) <= 8
     assert len(partial.df) >= 1
 
@@ -98,20 +99,19 @@ def _exploding(system):
 def test_failed_task_listed_for_resubmission(tmp_path):
     directory = tmp_path / "camp"
     with pytest.warns(PyPhiWarning, match="not in code_files"):
-        prepare(
+        Campaign.sweep(
             examples.basic_substrate(),
             states=[(1, 0, 0)],
             formalisms=["IIT_4_0_2026"],
             compute=_exploding,
-            directory=directory,
-        )
+        ).write(directory, backend="htcondor")
     _run_all_tasks(directory, check=False)
-    st = sync(directory)
+    st = Campaign.open(directory).sync()
     assert st.failed == (0,)
     assert (directory / "remaining.txt").read_text() == (
         "0, 4096MB, tasks/task-0000.json.gz, substrates/substrate-0.msgpack.gz\n"
     )
-    assert status(directory).failed == (0,)
+    assert Campaign.open(directory).status().failed == (0,)
 
 
 def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
@@ -142,17 +142,16 @@ def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
         with config.override(iit=preset["iit"]):
             preset_value = float(System(substrate, state).sia().phi)
         assert direct != preset_value  # the customization has an effect
-        prepare(
+        Campaign.sweep(
             substrate,
             states=[state],
             subsets="full",
             formalisms=None,
             compute="sia",
-            directory=directory,
             units_per_job=100.0,
-        )
+        ).write(directory)
         _run_all_tasks(directory)
-        result = collect(directory)
+        result = Campaign.open(directory).collect()
     assert float(result.df["phi"].iloc[0]) == direct
     # The table reports the version the campaign was prepared under.
     assert result.df["formalism"].iloc[0] == "IIT_3_0"

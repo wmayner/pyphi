@@ -12,6 +12,7 @@ import pyphi
 from pyphi import System
 from pyphi import examples
 from pyphi import sweep
+from pyphi.campaign import Campaign
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
@@ -431,14 +432,9 @@ def test_repeated_states_give_one_row_each():
 
 
 def test_campaign_merges_subset_spellings_and_keeps_repeated_states(tmp_path):
-    from pyphi.campaign import prepare
-
-    campaign = prepare(
-        _fig1a(),
-        states=[(1, 0, 0), (1, 0, 0)],
-        subsets=[(0, 1), ("A", "B"), (1, 0)],
-        directory=tmp_path / "campaign",
-    )
+    campaign = Campaign.sweep(
+        _fig1a(), states=[(1, 0, 0), (1, 0, 0)], subsets=[(0, 1), ("A", "B"), (1, 0)]
+    ).write(tmp_path / "campaign")
     assert campaign.n_cells == 2
 
 

@@ -24,8 +24,6 @@ from pyphi.campaign import Campaign
 from pyphi.campaign import DaskBackend
 from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main
-from pyphi.campaign.shards import enumerate_system_partition_stride
-from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import presets
 from pyphi.cost import MechanismWorkload
 from pyphi.warnings import PyPhiWarning
@@ -118,27 +116,6 @@ def test_workload_outside_scope_rejected():
             scope=CESScope.up_to_order(1),
             workloads={(0, 1): MechanismWorkload(units=7, max_repertoire_cells=2)},
         )
-
-
-def test_empty_strides_never_invoke_whole_sia(monkeypatch):
-    from pyphi.campaign.runner import sia_stride_entries
-
-    def unexpected_full_search(*_args, **_kwargs):
-        pytest.fail("An empty stride ran a full system search")
-
-    with config.override(system_partition_scheme="EDGE_CUT_ALL"):
-        system = System(examples.basic_substrate(), (1, 0, 0))
-        specs = plan_sia_shards(system, 5)
-        monkeypatch.setattr(System, "sia", unexpected_full_search)
-        for spec in reversed(specs):
-            if spec.mode == "stride":
-                parts, indices = enumerate_system_partition_stride(
-                    system, "EDGE_CUT_ALL", *spec.stride
-                )
-                if not parts:
-                    sia_stride_entries(
-                        system, parts, indices, "EDGE_CUT_ALL", stride=spec.stride
-                    )
 
 
 @requires_slurm_shell

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
+from functools import partial
 from itertools import permutations
 from itertools import product
 from types import SimpleNamespace
@@ -18,18 +19,15 @@ from pyphi import config
 from pyphi import examples
 from pyphi import iit4_2023
 from pyphi import iit4_2026
-from pyphi.campaign.merge import merge_sia_strides
-from pyphi.campaign.merge import merge_stride_rias
-from pyphi.campaign.runner import partition_stride_entries
-from pyphi.campaign.runner import sia_stride_entries
+from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.formalism.iit4 import _system_mip
-from pyphi.formalism.iit4 import sia_stride_search
 from pyphi.formalism.iit4._partition_scores import Loss
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from test.conftest import IIT_4_CONFIG
+from test.formalism.search_results import divided
 
 
 def _weak_cycle():
@@ -116,7 +114,7 @@ def test_eligibility_survives_early_stop_and_relabeling(
 
 
 @pytest.mark.parametrize("precision", [6, 13, 17])
-def test_cycle_minimum_agrees_across_searches_and_strides(monkeypatch, precision):
+def test_cycle_minimum_agrees_across_searches(monkeypatch, precision):
     with (
         IIT_4_CONFIG,
         config.override(precision=precision, parallel=False, progress_bars=False),
@@ -127,27 +125,12 @@ def test_cycle_minimum_agrees_across_searches_and_strides(monkeypatch, precision
         cuts = list(system_partitions(system.unit_indices, system.unit_labels))
         assert len(cuts) == 22
         table = system.sia()
-        # The full-candidate route reports a margin too. Subtracting the
-        # rounded scores here loses a bit relative to the replayed gap.
-        _, pairs = sia_stride_search(system, cuts, return_candidates=True)
-        # Coarser precision also admits other specified states.
-        raw = next(result for pair, result, _ in pairs if pair == (now, now))
         with _kernels.disabled():
             scalar = System(sub, now).sia()
+            in_ranges = divided(partial(queries.sia, system), "system", 0, 7, 14)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 2)
         dp = System(sub, now).sia()
-        entries = []
-        for j in reversed(range(3)):
-            cells = sia_stride_entries(
-                system,
-                cuts[j::3],
-                list(range(j, len(cuts), 3)),
-                "DIRECTED_SET_PARTITION",
-                (j, 3),
-            )
-            entries.extend((cell.result, cell.summary) for cell in cells)
-        merged = merge_sia_strides(entries, system)
-        for result in (table, raw, scalar, dp, merged):
+        for result in (table, scalar, dp, in_ranges):
             assert result.partition == cuts[2]
             # Posterior P(000 | 000) times log2 of the intact/noised ratio.
             posterior = Fraction(3710851743744, 18691697672171)
@@ -185,22 +168,11 @@ def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
         assert any(0 < x.phi < 1e-17 for x in losses[:witness])
         assert r.partition == cuts[witness]
         assert r.signed_phi < 0
-        entries = []
-        for j in range(2):
-            cells = partition_stride_entries(
-                system,
-                direction,
-                m,
-                z,
-                cuts[j::2],
-                list(range(j, len(cuts), 2)),
-                "JOINT_PARTITION_ALL",
-                (j, 2),
-            )
-            entries.extend((cell.result, cell.summary) for cell in cells)
-        merged = merge_stride_rias(entries, system=system)
-        assert merged.partition == r.partition
-        assert merged.signed_phi == r.signed_phi
+        with _kernels.disabled():
+            query = partial(queries.find_mip, system, direction, m, z)
+            in_ranges = divided(query, "mechanism", 0, len(cuts) // 2)
+        assert in_ranges.partition == r.partition
+        assert in_ranges.signed_phi == r.signed_phi
 
 
 @pytest.mark.parametrize("limit", [3, 512])
@@ -448,7 +420,7 @@ def test_mixed_bases_and_extreme_ratios():
 @pytest.mark.parametrize("q", [0.3, 0.1, 0.2, 1.0 / 3.0])
 @pytest.mark.parametrize("preset", [iit4_2023, iit4_2026])
 @pytest.mark.parametrize("precision", [6, 13, 17])
-def test_decimal_copy_pair_ties_across_searches_presets_and_strides(
+def test_decimal_copy_pair_ties_across_searches_and_presets(
     monkeypatch, q, preset, precision
 ):
     """Decimal 2-unit copy ties all cuts equally at (1, 0) and (0, 0)."""
@@ -474,27 +446,16 @@ def test_decimal_copy_pair_ties_across_searches_presets_and_strides(
             sub = Substrate(tpm[rows][:, order])
             state = tuple((1, 0)[i] for i in order)
             system = System(sub, state)
-            cuts = list(system_partitions(system.unit_indices, system.unit_labels))
 
             tabulated = system.sia()
             with _kernels.disabled():
                 scalar = System(sub, state).sia()
+                in_ranges = divided(partial(queries.sia, system), "system", 0, 3)
             monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
             dp = System(sub, state).sia()
             monkeypatch.undo()
-            entries = []
-            for j in range(2):
-                cells = sia_stride_entries(
-                    system,
-                    cuts[j::2],
-                    list(range(j, len(cuts), 2)),
-                    "DIRECTED_SET_PARTITION",
-                    (j, 2),
-                )
-                entries.extend((cell.result, cell.summary) for cell in cells)
-            merged = merge_sia_strides(entries, system)
 
-            for result in (tabulated, scalar, dp, merged):
+            for result in (tabulated, scalar, dp, in_ranges):
                 assert result.partition.num_connections_cut() == 2
                 assert result.phi == pytest.approx(ref_00.phi, rel=1e-14, abs=0)
                 assert result.partition_margin == 0.0
@@ -527,27 +488,16 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
             ]
             sub = Substrate(tpm[rows][:, order])
             system = System(sub, (1, 1))
-            cuts = list(system_partitions(system.unit_indices, system.unit_labels))
 
             tabulated = system.sia()
             with _kernels.disabled():
                 scalar = System(sub, (1, 1)).sia()
+                in_ranges = divided(partial(queries.sia, system), "system", 0, 3)
             monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
             dp = System(sub, (1, 1)).sia()
             monkeypatch.undo()
-            entries = []
-            for j in range(2):
-                cells = sia_stride_entries(
-                    system,
-                    cuts[j::2],
-                    list(range(j, len(cuts), 2)),
-                    "DIRECTED_SET_PARTITION",
-                    (j, 2),
-                )
-                entries.extend((cell.result, cell.summary) for cell in cells)
-            merged = merge_sia_strides(entries, system)
 
-            for result in (tabulated, scalar, dp, merged):
+            for result in (tabulated, scalar, dp, in_ranges):
                 assert result.partition.num_connections_cut() == 2
                 assert result.phi == pytest.approx(expected_phi, rel=1e-14, abs=0)
                 assert result.partition_margin == 0.0
@@ -556,7 +506,7 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 def test_decimal_mechanism_partition_tie_across_paths(direction):
-    """Decimal 0.3/0.7 mechanism ties complete cut across fast, scalar, and strides."""
+    """Decimal 0.3/0.7 mechanism ties complete cut in every search."""
     if direction == Direction.CAUSE:
         # At (1, 0), u0=1 uses 0.7 directly and u1=0 uses 1 - 0.3; the two
         # 2-link cuts differ from the 4-link complete cut by ~2.4e-17.
@@ -581,23 +531,10 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
         tabulated = system.find_mip(direction, m, z)
         with _kernels.disabled():
             scalar = System(Substrate(tpm), state).find_mip(direction, m, z)
-        cuts = list(mechanism_partitions(m, z, system.unit_labels))
-        entries = []
-        for j in range(2):
-            cells = partition_stride_entries(
-                system,
-                direction,
-                m,
-                z,
-                cuts[j::2],
-                list(range(j, len(cuts), 2)),
-                "JOINT_PARTITION_ALL",
-                (j, 2),
-            )
-            entries.extend((cell.result, cell.summary) for cell in cells)
-        merged = merge_stride_rias(entries, system=system)
+            query = partial(queries.find_mip, system, direction, m, z)
+            in_ranges = divided(query, "mechanism", 0, 5)
 
-        for result in (tabulated, scalar, merged):
+        for result in (tabulated, scalar, in_ranges):
             assert result.partition.num_connections_cut() == 4
             assert result.partition == tabulated.partition
             assert result.phi == pytest.approx(tabulated.phi, rel=1e-14, abs=0)

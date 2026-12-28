@@ -497,9 +497,9 @@ def test_plot_sweep_is_html_only(basic_handle, tmp_path):
         compute="sia",
         directory=str(directory),
     )
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
 
-    campaign.open(directory).run(mode="sequential", progress=False)
+    Campaign.open(directory).run(mode="sequential", progress=False)
     ref = srv.collect_campaign(str(directory))["result_ref"]
     out = srv.plot(ref, kind="sweep")
     assert isinstance(out, str)

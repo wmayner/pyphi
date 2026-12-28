@@ -97,6 +97,11 @@ camp.stage(SlurmBackend(partition="shared", time="04:00:00"))
 ```
 
 Then run `sbatch pyphi.sbatch` in the folder. The compute nodes need access to this folder.
+If there are more than 1,000 tasks, `camp.stage` prints the commands to run instead, because
+Slurm limits the size of a job array.
+
+If your cluster only gives out whole nodes, add for example `cpus_per_task=32`. Each task then
+uses that many processes.
 
 ### Dask
 
@@ -116,7 +121,7 @@ camp.run(DaskBackend(client))
 | `camp.status()` | Counts the tasks that are done, failed and pending. |
 | `camp.errors()` | Returns the error message of each failure. |
 | `camp.metrics()` | Returns a table with the time and memory of each task. |
-| `camp.collect(partial=True)` | Collects what is finished. |
+| `camp.collect(partial=True)` | Collects what is finished. In a divided structure, $\varphi_s$ is NaN until the search for it has finished. |
 
 To run the tasks that failed or are missing, submit again. On HTCondor, call `camp.sync()`
 first, which updates the list of tasks. On Slurm, call `camp.stage(...)` again.
@@ -184,7 +189,6 @@ instead, which is simpler.
 | `logs/` | What the cluster's scheduler and the tasks printed |
 | `remaining.txt` | The tasks that the next submission runs, with the memory they request. You can change the memory here. |
 | `pyphi.sub`, `pyphi.sbatch` | The job files for HTCondor and Slurm |
-| `slurm-….txt` | The tasks of one Slurm job array. Keep it until the array has finished. |
 
 An existing folder is never overwritten.
 :::
@@ -193,4 +197,4 @@ An existing folder is never overwritten.
 
 - {doc}`chtc`: a complete example with HTCondor.
 - {doc}`estimate-cost`: find out how long an analysis takes before you plan it.
-- {mod}`pyphi.campaign`: all functions and options.
+- {mod}`pyphi.campaign`: all methods and options.

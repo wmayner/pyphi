@@ -8,7 +8,6 @@ these two.
 
 from __future__ import annotations
 
-import math
 import os
 import threading
 import time
@@ -17,12 +16,9 @@ from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import partial
-from numbers import Real
 from pathlib import Path
 from typing import Any
 
-from pyphi import numerics
-from pyphi import resolve_ties
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import config_digests
@@ -36,9 +32,7 @@ from pyphi.campaign.models import CESShardTask
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
-from pyphi.campaign.models import RunnerCandidate
 from pyphi.campaign.models import SIAShardTask
-from pyphi.campaign.models import StrideSummary
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import TASK_FILE_RE
@@ -46,8 +40,6 @@ from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import write_output
 from pyphi.conf import config
-from pyphi.formalism.iit4 import _partition_scores as scores
-from pyphi.models.explanation import sia_runner_up_key
 from pyphi.parallel import map_reduce
 from pyphi.provenance import _pyphi_version
 from pyphi.sweeps import _run_cell
@@ -56,9 +48,7 @@ from pyphi.sweeps import _Skipped
 __all__ = [
     "execute_task_in_memory",
     "load_task",
-    "partition_stride_entries",
     "run_task",
-    "sia_stride_entries",
 ]
 
 
@@ -94,365 +84,8 @@ def _spec_metrics(task: Any) -> dict[str, Any]:
             "n_mechanisms": n_mechs,
         }
     if isinstance(task, SIAShardTask):
-        return {
-            "payload_kind": "whole_sia" if task.mode == "whole" else "sia_stride",
-            **({"stride": list(task.stride)} if task.stride is not None else {}),
-        }
+        return {"payload_kind": task.payload_kind}
     return {"payload_kind": task.kind}
-
-
-def _prefix_contenders(
-    indexed_candidates: list[tuple[int, Any]], primary: str
-) -> list[tuple[int, Any]]:
-    """Return the candidates that could be minimal wherever the search stops."""
-    if not indexed_candidates or primary == "NONE":
-        return list(indexed_candidates)
-    key = resolve_ties.phi_object_tie_resolution_strategies[primary]
-    best = key(indexed_candidates[0][1])
-    kept: list[tuple[int, Any]] = []
-    for idx, candidate in indexed_candidates:
-        value = key(candidate)
-        best = min(best, value)
-        if value == best or (
-            isinstance(value, Real)
-            and isinstance(best, Real)
-            and (
-                numerics.eq(float(value), float(best))
-                or math.isclose(
-                    float(value), float(best), rel_tol=scores.GUARD, abs_tol=scores.GUARD
-                )
-            )
-        ):
-            kept.append((idx, candidate))
-    return kept
-
-
-def _top_two_min_scores(
-    indexed_candidates: list[tuple[int, Any]],
-) -> tuple[tuple[tuple[int, float], ...], bool]:
-    """Return up to two ``(index, normalized_phi)`` pairs with the smallest values."""
-    if not indexed_candidates:
-        return (), True
-    scored: list[tuple[float, int]] = []
-    for idx, cand in indexed_candidates:
-        if cand.normalized_phi is None:
-            return (), False
-        scored.append((float(cand.normalized_phi), idx))
-    # O(P) single pass keeping the two smallest scores.
-    first: tuple[float, int] | None = None
-    second: tuple[float, int] | None = None
-    for pair in scored:
-        if first is None or pair < first:
-            second = first
-            first = pair
-        elif second is None or pair < second:
-            second = pair
-    result = [(first[1], first[0])] if first is not None else []
-    if second is not None:
-        result.append((second[1], second[0]))
-    return tuple(result), True
-
-
-def _bounded_runner_candidates(
-    indexed_candidates: list[tuple[int, Any]], strategy: Any
-) -> tuple[RunnerCandidate, ...]:
-    """Keep every candidate that could be the runner-up of the whole search."""
-    if not indexed_candidates:
-        return ()
-    from pyphi.formalism.iit4 import _system_dp
-
-    key, _ = sia_runner_up_key(strategy)
-    tolerance = scores.GUARD
-    valued = [(float(key(cand)), idx, cand) for idx, cand in indexed_candidates]
-    least = min(v for v, _, _ in valued)
-    clear = least + 4.0 * tolerance * (1.0 + abs(least))
-    above = [v for v, _, _ in valued if v > clear]
-    bound = _system_dp.runner_up_ceiling(min(above), tolerance) if above else math.inf
-
-    # Equal positive binary64 scores can conceal unequal losses. The
-    # collector can compare them using the original system and state.
-
-    return tuple(
-        RunnerCandidate(
-            index=idx,
-            phi=float(cand.phi),
-            normalized_phi=float(cand.normalized_phi),
-            partition=cand.partition,
-        )
-        for val, idx, cand in valued
-        if val <= bound
-    )
-
-
-def _build_stride_summary(
-    winner: Any,
-    peers: Any,
-    stride: tuple[int, int],
-    partition_count: int,
-    partition_indices: Mapping[Any, int],
-    eval_indices: list[int],
-    candidates: list[Any],
-    strategy: Any,
-    *,
-    scheme: str,
-    pin_key: str | None = None,
-    pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None,
-    system_level: bool = False,
-) -> StrideSummary:
-    """Summarize one task's share of a search, keeping every possible winner."""
-    ties = (winner, *(peer for peer in peers if peer is not winner))
-    tie_indices = tuple(partition_indices[tie.partition] for tie in ties)
-    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    components = (strategy,) if isinstance(strategy, str) else strategy
-    primary = next((k for k in components if k != "NONE"), "NONE")
-
-    indexed = list(zip(eval_indices, candidates, strict=True))
-    if shortcircuit:
-        selectable = _prefix_contenders(indexed, primary)
-    else:
-        kept_objs = set(map(id, resolve_ties.resolve(candidates, primary, min)))
-        selectable = [(idx, c) for idx, c in indexed if id(c) in kept_objs]
-
-    if indexed and config.formalism.iit.version != "IIT_3_0":
-        # Retain all competitors whose normalized or primary scores may overlap
-        # the minimum, including an apparent tie lost to rounding.
-        # numerics: exact — screen for replay, preserving all possible winners.
-        floor = min(float(c.normalized_phi) for _, c in indexed)
-        # numerics: exact — pad the lower bound for roundoff.
-        ceiling = floor + scores.GUARD * max(1, abs(floor))
-        seen = {idx for idx, _ in selectable}
-        selectable.extend(
-            (i, c)
-            for i, c in indexed
-            # numerics: exact — retain all candidates in the padded interval.
-            if i not in seen and c.normalized_phi <= ceiling
-        )
-        if primary != "NONE":
-            pkey = resolve_ties.phi_object_tie_resolution_strategies[primary]
-            pvals = [pkey(c) for _, c in indexed]
-            pmin = min(pvals)
-            if isinstance(pmin, Real):
-                pfloor = float(pmin)
-                pceil = pfloor + scores.GUARD * max(1.0, abs(pfloor))
-                seen = {idx for idx, _ in selectable}
-                selectable.extend(
-                    (i, c)
-                    for (i, c), pv in zip(indexed, pvals, strict=True)
-                    if i not in seen and isinstance(pv, Real) and float(pv) <= pceil
-                )
-
-    tie_ids = {id(tie) for tie in ties}
-    extra_candidates = tuple(
-        (idx, cand) for idx, cand in selectable if id(cand) not in tie_ids
-    )
-    min_scores, all_scores_present = _top_two_min_scores(indexed)
-
-    stop_index: int | None = None
-    if shortcircuit:
-        for idx, cand in indexed:
-            if not cand:
-                stop_index = idx
-                break
-
-    runner_candidates: tuple[RunnerCandidate, ...] = ()
-    if system_level and len(candidates) == partition_count:
-        runner_candidates = _bounded_runner_candidates(indexed, strategy)
-
-    return StrideSummary(
-        stride=stride,
-        partition_count=partition_count,
-        evaluated_count=len(candidates),
-        tie_indices=tie_indices,
-        extra_candidates=extra_candidates,
-        min_scores=min_scores,
-        all_scores_present=all_scores_present,
-        stop_index=stop_index,
-        runner_candidates=runner_candidates,
-        scheme=scheme,
-        pin_key=pin_key,
-        pair_key=pair_key,
-    )
-
-
-def _mechanism_state_pins(
-    system: Any, direction: Any, mechanism: Any, purview: Any
-) -> tuple[Any, ...]:
-    """Return the purview states for which the active formalism searches partitions."""
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    if not getattr(formalism, "has_state_pins", False):
-        return ()
-    from pyphi.formalism.iit4 import mechanism_state_pins
-
-    return tuple(mechanism_state_pins(system, direction, mechanism, purview))
-
-
-def partition_stride_entries(
-    system: Any,
-    direction: Any,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
-    parts: list[Any],
-    indices: list[int],
-    scheme: str,
-    stride: tuple[int, int] = (0, 1),
-) -> list[CellOutput]:
-    """Evaluate some of the partitions of one mechanism and purview.
-
-    Parameters
-    ----------
-    system : System
-        The system.
-    direction : Direction
-        Cause or effect.
-    mechanism, purview : tuple of int
-        The unit indices.
-    parts : list
-        The partitions to evaluate.
-    indices : list of int
-        Their positions among all the partitions.
-    scheme : str
-        The name of the mechanism partition scheme.
-    stride : tuple of (int, int), optional
-        ``(i, k)`` if these are every *k*-th partition starting from *i*. The
-        default, ``(0, 1)``, stands for all of them.
-
-    Returns
-    -------
-    list of CellOutput
-        One outcome for each specified state that is searched.
-    """
-    from pyphi.formalism.queries import evaluate_mechanism_partition_stride_summary
-
-    pins = _mechanism_state_pins(system, direction, mechanism, purview)
-    entries: list[CellOutput] = []
-    for pin in pins or (None,):
-        pin_ria, summary = evaluate_mechanism_partition_stride_summary(
-            system,
-            direction,
-            mechanism,
-            purview,
-            parts,
-            indices,
-            scheme=scheme,
-            stride=stride,
-            state=pin,
-        )
-        entries.append(
-            CellOutput(status="ok", result=pin_ria, traceback=None, summary=summary)
-        )
-    return entries
-
-
-def sia_stride_entries(
-    system: Any,
-    parts: list[Any],
-    indices: list[int],
-    scheme: str,
-    stride: tuple[int, int] = (0, 1),
-    *,
-    whole: bool = False,
-) -> list[CellOutput]:
-    """Evaluate all or some of the partitions of a system.
-
-    Parameters
-    ----------
-    system : System
-        The system.
-    parts : list
-        The partitions to evaluate. Ignored if ``whole`` is True.
-    indices : list of int
-        Their positions among all the partitions.
-    scheme : str
-        The name of the system partition scheme.
-    stride : tuple of (int, int), optional
-        ``(i, k)`` if these are every *k*-th partition starting from *i*. The
-        default, ``(0, 1)``, stands for all of them.
-    whole : bool, optional
-        If True, compute the system irreducibility analysis as usual, with
-        whatever method the configuration selects. Default False.
-
-    Returns
-    -------
-    list of CellOutput
-        One outcome for each pair of specified states that is searched, or a
-        single one for the whole analysis.
-    """
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    if not whole and not parts:
-        return [
-            CellOutput(
-                status="skipped",
-                summary=StrideSummary(
-                    stride=stride,
-                    partition_count=0,
-                    evaluated_count=0,
-                    scheme=scheme,
-                ),
-            )
-        ]
-    if whole or not getattr(formalism, "has_state_pins", False):
-        sia = system.sia()
-        if getattr(sia, "reasons", None):
-            summary = StrideSummary(
-                stride=(0, 1),
-                partition_count=0,
-                evaluated_count=0,
-                scheme=scheme,
-                short_circuit=True,
-                whole_sia=True,
-            )
-        else:
-            ties = getattr(sia, "ties", None) or (sia,)
-            winner_idx = next((i for i, t in enumerate(ties) if t is sia), 0)
-            summary = StrideSummary(
-                stride=(0, 1),
-                partition_count=len(ties),
-                evaluated_count=len(ties),
-                tie_indices=tuple(range(len(ties))),
-                scheme=scheme,
-                whole_sia=True,
-                winner_tie_index=winner_idx,
-            )
-        return [CellOutput(status="ok", result=sia, traceback=None, summary=summary)]
-
-    from pyphi.formalism.iit4 import sia_stride_search
-
-    kind, payload = sia_stride_search(
-        system,
-        parts,
-        stride_summary_spec={
-            "indices": indices,
-            "stride": stride,
-            "partition_count": len(parts),
-            "scheme": scheme,
-        },
-    )
-    if kind == "short_circuit":
-        return [
-            CellOutput(
-                status="ok",
-                result=payload,
-                traceback=None,
-                summary=StrideSummary(
-                    stride=stride,
-                    partition_count=len(parts),
-                    evaluated_count=0,
-                    scheme=scheme,
-                    short_circuit=True,
-                ),
-            )
-        ]
-
-    entries: list[CellOutput] = []
-    for _key, pair_sia, summary in payload:
-        entries.append(
-            CellOutput(status="ok", result=pair_sia, traceback=None, summary=summary)
-        )
-    return entries
 
 
 def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
@@ -518,9 +151,9 @@ def _run_map_task(task: MapTask, inputs: Mapping[Any, Any]) -> list[CellOutput]:
 def _run_ces_shard(
     task: CESShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
-    from pyphi.campaign import shards as _shards
     from pyphi.direction import Direction
     from pyphi.formalism import queries
+    from pyphi.formalism._partition_ranges import evaluate_range
     from pyphi.system import System
 
     spec = task.spec
@@ -543,46 +176,32 @@ def _run_ces_shard(
                 )
 
             return _outcomes(run_mechanism, spec.mechanisms)
-        direction = Direction[spec.direction]
+        find_mip = partial(
+            queries.find_mip, system, Direction[spec.direction], spec.mechanism
+        )
         if isinstance(spec, PurviewRangeShardSpec):
-            return _outcomes(
-                partial(queries.find_mip, system, direction, spec.mechanism),
-                spec.purviews,
-            )
-        i, k = spec.stride
-        parts, indices = _shards.enumerate_partition_stride(
-            spec.mechanism, spec.purview, system.unit_labels, i, k
-        )
-        if task.ordering == "bottleneck_first":
-            parts, indices = _shards.bottleneck_order(
-                parts, indices, system.cm, direction
-            )
-        return partition_stride_entries(
-            system,
-            direction,
-            spec.mechanism,
-            spec.purview,
-            parts,
-            indices,
-            config.formalism.iit.mechanism_partition_scheme,
-            stride=(i, k),
-        )
+            return _outcomes(find_mip, spec.purviews)
+        query = partial(find_mip, spec.purview)
+        return _outcomes(partial(evaluate_range, query, "mechanism"), [spec.partitions])
 
 
 def _run_sia_shard(
     task: SIAShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
-    from pyphi.campaign import shards as _shards
+    from pyphi.formalism import queries
+    from pyphi.formalism._partition_ranges import evaluate_range
     from pyphi.system import System
 
     with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System(substrates[task.substrate_label], task.state, subset=task.subset)
-        scheme = config.formalism.iit.system_partition_scheme
-        if task.mode == "whole" or task.stride is None:
-            return sia_stride_entries(system, [], [], scheme, stride=(0, 1), whole=True)
-        i, k = task.stride
-        parts, indices = _shards.enumerate_system_partition_stride(system, scheme, i, k)
-        return sia_stride_entries(system, parts, indices, scheme, stride=(i, k))
+
+        def search(partitions: tuple[int, int | None] | None) -> Any:
+            if partitions is None:
+                return system.sia()
+            # `System.sia` could save the incomplete result in the disk cache.
+            return evaluate_range(partial(queries.sia, system), "system", partitions)
+
+        return _outcomes(search, [task.partitions])
 
 
 def load_task(

@@ -500,26 +500,15 @@ def test_large_networks_are_counted_exactly():
     assert no_loops.purview_evaluations == 2 * (single + larger)
 
 
-def test_system_stride_weight_uses_the_number_of_evaluated_partitions():
+def test_enumerated_system_partitions_cost_the_same_each():
     from pyphi.cost import SYSTEM_PARTITION_UNITS
-    from pyphi.cost import system_partition_stride_units
 
-    # Enumerated schemes (e.g. non-tabulated DIRECTED_BIPARTITION) bill
-    # SYSTEM_PARTITION_UNITS per evaluated partition and sum across strides.
     with pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION"):
         estimate = estimate_analysis(_dense3(), compute="sia")
         assert estimate.system_solver == "enumerated"
         assert estimate.system_partitions == 6
         assert estimate.system_partition_units == 6 * SYSTEM_PARTITION_UNITS
     assert SYSTEM_PARTITION_UNITS > 1
-    units = [system_partition_stride_units(22, (i, 3)) for i in range(3)]
-    assert units == [
-        8 * SYSTEM_PARTITION_UNITS,
-        7 * SYSTEM_PARTITION_UNITS,
-        7 * SYSTEM_PARTITION_UNITS,
-    ]
-    assert sum(units) == 22 * SYSTEM_PARTITION_UNITS
-    assert system_partition_stride_units(2, (2, 3)) == 0
 
 
 class TestSpecifiedStateAxis:

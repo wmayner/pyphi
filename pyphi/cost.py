@@ -64,7 +64,6 @@ __all__ = [
     "runtime_seconds",
     "scoped_mechanism_count",
     "shard_memory_bytes",
-    "system_partition_stride_units",
     "units_for_runtime",
 ]
 
@@ -205,37 +204,6 @@ def round_memory_bytes(n: int) -> int:
     return max(1, math.ceil(n / _MEMORY_STEP_BYTES)) * _MEMORY_STEP_BYTES
 
 
-def system_partition_stride_units(total: int, stride: tuple[int, int] = (0, 1)) -> int:
-    """Estimate the work of evaluating system partitions singly.
-
-    The partitions can be divided among several tasks by giving each task every
-    ``step``-th partition, from a different ``offset``.
-
-    Parameters
-    ----------
-    total : int
-        The number of system partitions.
-    stride : tuple of int, optional
-        ``(offset, step)`` for the partitions ``offset``, ``offset + step`` and so
-        on. By default, all of them.
-
-    Returns
-    -------
-    int
-        Work units: :data:`SYSTEM_PARTITION_UNITS` for each partition.
-
-    Raises
-    ------
-    ValueError
-        If ``total`` is negative, or ``offset`` is not between 0 and ``step - 1``.
-    """
-    offset, step = stride
-    if total < 0 or not 0 <= offset < step:
-        raise ValueError("expected total >= 0 and 0 <= offset < step")
-    count = (total + step - 1 - offset) // step
-    return count * SYSTEM_PARTITION_UNITS
-
-
 def runtime_seconds(units: float) -> float:
     """Convert work units to CPU seconds on the reference processor.
 
@@ -260,10 +228,12 @@ def runtime_seconds(units: float) -> float:
 def units_for_runtime(seconds: float) -> float:
     """Convert CPU seconds on the reference processor to work units.
 
-    Use the result as ``units_per_job`` in :func:`pyphi.campaign.prepare_ces` to
-    get tasks of about this length. When some tasks have run, the method of the
-    same name on the result of :meth:`Campaign.calibrate
-    <pyphi.campaign.Campaign.calibrate>` converts for the machine that ran them.
+    Use the result as ``units_per_job`` in :meth:`Campaign.sweep
+    <pyphi.campaign.Campaign.sweep>` or :meth:`Campaign.ces
+    <pyphi.campaign.Campaign.ces>` to get tasks of about this length. When some
+    tasks have run, the method of the same name on the result of
+    :meth:`Campaign.calibrate <pyphi.campaign.Campaign.calibrate>` converts for the
+    machine that ran them.
 
     Parameters
     ----------
@@ -660,7 +630,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
                 if self.system_partitions == 0
                 else max(1, self.system_partitions * max(1, per_cut))
             )
-        return system_partition_stride_units(self.system_partitions)
+        return self.system_partitions * SYSTEM_PARTITION_UNITS
 
     @property
     def specified_state_units(self) -> int | None:

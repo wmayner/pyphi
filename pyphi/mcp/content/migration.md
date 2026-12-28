@@ -500,7 +500,7 @@ read this section before anything else.
   `config.override`) cannot analyze (rc3 returned Φ = 0); the complex
   functions check a `System` given in `candidates=` the same way. A system
   built with `validate_system_states` off is not checked. `System.ces(sia=, distinctions=)` and
-  `prepare_ces(sia=)` raise `ValueError` for results of another system.
+  `Campaign.ces(sia=)` raise `ValueError` for results of another system.
 - `MacroSystem.from_micro` without `unit_labels` (and every grain-search
   complex) labels units by their micro constituents (`"C"`, `"AB"`), not
   `n0`, `n1`.
@@ -559,7 +559,9 @@ read this section before anything else.
 | `system.all_distinctions()`; `system.forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `system.distinctions()`; `forward_repertoire`, `unconstrained_forward_repertoire`, `forward_probability` with a `Direction` first. The `AttributeError` gives the replacement |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed: an integer in a state is always a position |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
-| `seed=` on `sweep`, `campaign.prepare`, `campaign.prepare_ces` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
+| `seed=` on `sweep` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
+| `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`; `container_image=` and `request_disk=` belong to `HTCondorBackend`; no `seed=` or `ordering=` |
+| `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods of `Campaign.open(d)` |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
 | `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; saved results load; `best_objective` and the trajectory `objective` column keep their names |
 | `optimize(...)` with the default `quantity="signed_normalized_phi"` (normalized φₛ) | default `quantity="signed_phi"` (φₛ) |

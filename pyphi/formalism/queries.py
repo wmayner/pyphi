@@ -23,7 +23,6 @@ from pyphi import resolve_ties
 from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi._selection import ReplaySpec
-from pyphi._selection import StrideSummaryFold
 from pyphi._selection import mechanism_partition_fold
 from pyphi._selection import purview_selection_fold
 from pyphi._units import unit_groups
@@ -42,6 +41,7 @@ from pyphi.parallel import false as _false
 from pyphi.parallel import map_fold
 from pyphi.partition import mechanism_partitions
 
+from ._partition_ranges import search_partitions
 from .base import FORMALISM_REGISTRY
 from .base import MeasureNotCompatibleError
 
@@ -49,16 +49,6 @@ if TYPE_CHECKING:
     from pyphi.system import System
     from pyphi.types import Purview
     from pyphi.types import UnitIndices
-
-
-def _never_shortcircuit(_result: Any) -> bool:
-    """Return False, so that a search evaluates every partition.
-
-    With this function, parallel results arrive in the order of the partitions, which
-    resolving ties requires. With :func:`pyphi.parallel.false`, which returns the same,
-    they can arrive in the order in which they are completed.
-    """
-    return False
 
 
 # ---- mechanism partition evaluation ----
@@ -141,31 +131,6 @@ def evaluate_partition(
     )
 
 
-def _partition_replay(cs: System, candidates: list[Any], measure: Any = None) -> Any:
-    """Return the probabilities for comparing nearly tied partitions, or None.
-
-    These are defined for one specified state under IIT 4.0 with the generalized
-    intrinsic difference.
-    """
-    if not candidates or config.formalism.iit.version == "IIT_3_0":
-        return None
-    from pyphi.formalism.iit4._partition_scores import Replay
-    from pyphi.measures.distribution import generalized_intrinsic_difference
-
-    if measure is not None and measure is not generalized_intrinsic_difference:
-        return None
-
-    first = candidates[0]
-    if first.specified_state is None:
-        return None
-    return Replay(
-        cs,
-        {first.direction: tuple(first.specified_state.state)},
-        pair=(first.mechanism, first.purview),
-        selectivity=first.selectivity,
-    )
-
-
 def _partition_total(
     known: int | None, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> int:
@@ -217,7 +182,8 @@ def _mechanism_replay_spec(
 ) -> ReplaySpec | None:
     """Return what a worker needs to compare nearly tied partitions, or None.
 
-    See :func:`_partition_replay` for when this is defined.
+    It is defined for one specified state under IIT 4.0 with the generalized
+    intrinsic difference.
     """
     if config.formalism.iit.version == "IIT_3_0" or specified_state is None:
         return None
@@ -306,7 +272,8 @@ def _find_mip_single_state(
     )
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
-    selection = map_fold(
+    selection = search_partitions(
+        "mechanism",
         _eval_mechanism_partition,
         partitions,
         folder=fold,
@@ -1113,399 +1080,6 @@ def _validate_mice_bounds(
             label=f"MICE MIP phi ({direction.name}, mechanism={mech}, "
             f"purview={winner.purview})",
         )
-
-
-def evaluate_mechanism_partition_stride(
-    cs: System,
-    direction: Direction,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
-    partitions: Iterable[Any],
-    indices: Iterable[int],
-    *,
-    state: Any | None = None,
-) -> tuple[Any, list[int], list[Any]]:
-    """Evaluate a share of the partitions of a mechanism and its purview.
-
-    Campaigns divide a search among tasks in this way.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    mechanism : Iterable[int or str]
-        The units of the mechanism, as indices or labels in any order.
-    purview : Iterable[int or str]
-        The units of the purview, as indices or labels in any order.
-    partitions : Iterable[JointPartition]
-        The partitions in this share.
-    indices : Iterable[int]
-        The position of each of them in the complete list of partitions.
-    state : StateSpecification, optional
-        The specified state of the purview. Required under IIT 4.0 and not
-        available under IIT 3.0.
-
-    Returns
-    -------
-    winner : RepertoireIrreducibilityAnalysis
-        The analysis for the minimum partition in this share.
-    evaluated_indices : list[int]
-        The positions of the partitions that were evaluated, in ascending order.
-    evaluated_candidates : list[RepertoireIrreducibilityAnalysis]
-        Their analyses, in the same order.
-
-    Raises
-    ------
-    TypeError
-        If ``state`` is not a specified state.
-    ValueError
-        If ``partitions`` and ``indices`` differ in length, ``direction`` is neither
-        cause nor effect, a unit does not exist or is repeated, or ``state`` is given
-        under IIT 3.0.
-
-    Notes
-    -----
-    If ``config.formalism.iit.shortcircuit_sia`` is on, the partitions after the
-    first one with φ = 0 are left out, as in :func:`find_mip`. The order is that of
-    their positions, even if the partitions are given in another order.
-    """
-    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
-    if state is not None:
-        if config.formalism.iit.version == "IIT_3_0":
-            raise ValueError("passing `state` is not supported with IIT 3.0")
-        _check_state(cs, purview, state)
-
-    def _null(**kw: Any) -> Any:
-        return _null_ria(
-            direction,
-            mechanism,
-            purview,
-            specified_state=state,
-            unit_labels=cs.unit_labels,
-            mechanism_state=_utils.state_of(mechanism, cs.state),
-            **kw,
-        )
-
-    if not purview:
-        return _null(reasons=(NullResultReason.EMPTY_PURVIEW,)), [], []
-
-    if (
-        len(cs.substrate.factored_tpm.alphabet_sizes)
-        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-        and config.formalism.iit.version != "IIT_3_0"
-    ):
-        if direction == Direction.CAUSE:
-            _, rep, _ = _ra.compact_cause_repertoire_bundle(cs, mechanism, purview)
-        elif direction == Direction.EFFECT:
-            rep = _ra.compact_effect_repertoire(cs, mechanism, purview)
-        else:
-            _validate.direction(direction)
-            raise AssertionError("unreachable")
-    else:
-        rep = _ra.repertoire(cs, direction, mechanism, purview)
-
-    if direction == Direction.CAUSE and np.all(rep == 0):
-        return _null(reasons=(NullResultReason.UNREACHABLE_STATE,)), [], []
-
-    parts_list = list(partitions)
-    idx_list = list(indices)
-    if len(parts_list) != len(idx_list):
-        raise ValueError("partitions and indices must have the same length")
-    if not parts_list:
-        return _null(phi=0), [], []
-
-    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    reordered = idx_list != sorted(idx_list)
-    evaluated: list[tuple[int, Any]] = []
-    stop_bound: int | None = None
-
-    if reordered and shortcircuit:
-        for part, global_idx in zip(parts_list, idx_list, strict=True):
-            if stop_bound is not None and global_idx > stop_bound:
-                continue
-            ria = evaluate_partition(
-                cs,
-                direction,
-                mechanism,
-                purview,
-                part,
-                repertoire=rep,
-                state=state,
-            )
-            evaluated.append((global_idx, ria))
-            if not ria and (stop_bound is None or global_idx < stop_bound):
-                stop_bound = global_idx
-        evaluated.sort(key=lambda pair: pair[0])
-        if stop_bound is not None:
-            evaluated = [pair for pair in evaluated if pair[0] <= stop_bound]
-    else:
-        for part, global_idx in zip(parts_list, idx_list, strict=True):
-            ria = evaluate_partition(
-                cs,
-                direction,
-                mechanism,
-                purview,
-                part,
-                repertoire=rep,
-                state=state,
-            )
-            evaluated.append((global_idx, ria))
-            if shortcircuit and not ria:
-                break
-        if reordered:
-            evaluated.sort(key=lambda pair: pair[0])
-
-    eval_indices = [idx for idx, _ in evaluated]
-    candidates = [ria for _, ria in evaluated]
-    replay = _partition_replay(cs, candidates)
-    mip_strategy = config.formalism.iit.mip_tie_resolution
-    mip_names = (mip_strategy,) if isinstance(mip_strategy, str) else tuple(mip_strategy)
-    lex_key = None
-    if "PARTITION_LEX" in mip_names:
-        from pyphi.automorphism import canonical_partition_key_fn
-
-        lex_key = canonical_partition_key_fn(
-            cs,
-            mechanism=mechanism,
-            purview=purview,
-            specified_state=state,
-        )
-    ties = tuple(
-        resolve_ties.partitions(
-            candidates, default=_null(phi=0), partition_replay=replay, lex_key=lex_key
-        )
-    )
-    winner = ties[0]
-    others = [c for c in candidates if c is not winner]
-    margin = None
-    if (
-        others
-        and winner.normalized_phi is not None
-        and all(c.normalized_phi is not None for c in others)
-        and len(candidates) == len(parts_list)
-    ):
-        w = float(winner.normalized_phi)
-        # numerics: exact — reported margin, not a selection.
-        min_other = min(float(c.normalized_phi) for c in others)
-        gap = min_other - w
-        if replay is None and config.formalism.iit.version != "IIT_3_0":
-            from pyphi.formalism.iit4._partition_scores import float_ties_minimum
-
-            if float_ties_minimum(min_other, w):
-                gap = 0.0
-        margin = replay.margin(winner, others) if replay else max(0.0, gap)
-    for tie in ties:
-        tie.set_partition_ties(ties, margin)
-    return winner, eval_indices, candidates
-
-
-def evaluate_mechanism_partition_stride_summary(
-    cs: System,
-    direction: Direction,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
-    partitions: Iterable[Any],
-    indices: Iterable[int],
-    *,
-    scheme: str,
-    stride: tuple[int, int],
-    state: Any | None = None,
-) -> tuple[Any, Any]:
-    """Evaluate a share of the partitions of a mechanism and summarize the result.
-
-    This is :func:`evaluate_mechanism_partition_stride` without keeping the analysis
-    of every partition, which can need much less memory.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    mechanism : Iterable[int or str]
-        The units of the mechanism, as indices or labels in any order.
-    purview : Iterable[int or str]
-        The units of the purview, as indices or labels in any order.
-    partitions : Iterable[JointPartition]
-        The partitions in this share.
-    indices : Iterable[int]
-        The position of each of them in the complete list of partitions.
-    scheme : str
-        The name of the partition scheme, for the summary.
-    stride : tuple[int, int]
-        Which share this is, for the summary.
-    state : StateSpecification, optional
-        The specified state of the purview. Required under IIT 4.0 and not
-        available under IIT 3.0.
-
-    Returns
-    -------
-    winner : RepertoireIrreducibilityAnalysis
-        The analysis for the minimum partition in this share.
-    summary : StrideSummary
-        What is needed to combine this share with the others.
-
-    Raises
-    ------
-    TypeError
-        If ``state`` is not a specified state.
-    ValueError
-        If ``partitions`` and ``indices`` differ in length, ``direction`` is neither
-        cause nor effect, a unit does not exist or is repeated, or ``state`` is given
-        under IIT 3.0.
-    """
-    from pyphi.campaign.merge import _pin_key
-    from pyphi.campaign.models import StrideSummary
-
-    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
-    if state is not None:
-        if config.formalism.iit.version == "IIT_3_0":
-            raise ValueError("passing `state` is not supported with IIT 3.0")
-        _check_state(cs, purview, state)
-
-    def _null(**kw: Any) -> Any:
-        return _null_ria(
-            direction,
-            mechanism,
-            purview,
-            specified_state=state,
-            unit_labels=cs.unit_labels,
-            mechanism_state=_utils.state_of(mechanism, cs.state),
-            **kw,
-        )
-
-    def _empty_summary(ria: Any) -> StrideSummary:
-        return StrideSummary(
-            stride=stride,
-            partition_count=0,
-            evaluated_count=0,
-            scheme=scheme,
-            pin_key=_pin_key(ria),
-        )
-
-    if not purview:
-        ria = _null(reasons=(NullResultReason.EMPTY_PURVIEW,))
-        return ria, _empty_summary(ria)
-
-    if (
-        len(cs.substrate.factored_tpm.alphabet_sizes)
-        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-        and config.formalism.iit.version != "IIT_3_0"
-    ):
-        if direction == Direction.CAUSE:
-            _, rep, _ = _ra.compact_cause_repertoire_bundle(cs, mechanism, purview)
-        elif direction == Direction.EFFECT:
-            rep = _ra.compact_effect_repertoire(cs, mechanism, purview)
-        else:
-            _validate.direction(direction)
-            raise AssertionError("unreachable")
-    else:
-        rep = _ra.repertoire(cs, direction, mechanism, purview)
-
-    if direction == Direction.CAUSE and np.all(rep == 0):
-        ria = _null(reasons=(NullResultReason.UNREACHABLE_STATE,))
-        return ria, _empty_summary(ria)
-
-    parts_seq = partitions if isinstance(partitions, Sequence) else list(partitions)
-    idx_seq = indices if isinstance(indices, Sequence) else list(indices)
-    if len(parts_seq) != len(idx_seq):
-        raise ValueError("partitions and indices must have the same length")
-    if not parts_seq:
-        ria = _null(phi=0)
-        return ria, _empty_summary(ria)
-
-    reordered = any(idx_seq[i] > idx_seq[i + 1] for i in range(len(idx_seq) - 1))
-    if reordered:
-        from pyphi.campaign.runner import _build_stride_summary
-
-        pin_ria, eval_indices, candidates = evaluate_mechanism_partition_stride(
-            cs,
-            direction,
-            mechanism,
-            purview,
-            parts_seq,
-            idx_seq,
-            state=state,
-        )
-        partition_indices = dict(zip(parts_seq, idx_seq, strict=True))
-        if candidates and pin_ria.partition in partition_indices:
-            summary = _build_stride_summary(
-                pin_ria,
-                pin_ria.partition_ties,
-                stride,
-                len(parts_seq),
-                partition_indices,
-                eval_indices,
-                candidates,
-                config.formalism.iit.mip_tie_resolution,
-                scheme=scheme,
-                pin_key=_pin_key(pin_ria),
-            )
-            return pin_ria, summary
-        return pin_ria, _empty_summary(pin_ria)
-
-    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    iit4 = config.formalism.iit.version != "IIT_3_0"
-    replay_spec = _mechanism_replay_spec(cs, direction, mechanism, purview, state, rep)
-    replay = replay_spec.build() if replay_spec is not None else None
-    default_ria = _null(phi=0)
-    mip_strategy = config.formalism.iit.mip_tie_resolution
-    mip_names = (mip_strategy,) if isinstance(mip_strategy, str) else tuple(mip_strategy)
-    lex_key = None
-    if "PARTITION_LEX" in mip_names:
-        from pyphi.automorphism import canonical_partition_key_fn
-
-        lex_key = canonical_partition_key_fn(
-            cs,
-            mechanism=mechanism,
-            purview=purview,
-            specified_state=state,
-        )
-    inner_fold = mechanism_partition_fold(
-        strategy=mip_strategy,
-        exact_partition=iit4,
-        replay=replay,
-        replay_spec=replay_spec,
-        default=default_ria,
-        lex_key=lex_key,
-    )
-    stride_fold = StrideSummaryFold(
-        inner_fold,
-        global_indices=idx_seq,
-        stride=stride,
-        partition_count=len(parts_seq),
-        strategy=config.formalism.iit.mip_tie_resolution,
-        scheme=scheme,
-        shortcircuit=shortcircuit,
-        iit4=iit4,
-        system_level=False,
-        pin_key=_pin_key(default_ria),
-    )
-    acc = stride_fold.create()
-    evaluated = 0
-    complete = True
-    for pos, part in enumerate(parts_seq):
-        ria = evaluate_partition(
-            cs,
-            direction,
-            mechanism,
-            purview,
-            part,
-            repertoire=rep,
-            state=state,
-        )
-        acc.add(ria, pos)
-        evaluated += 1
-        if shortcircuit and not ria:
-            complete = evaluated == len(parts_seq)
-            break
-    selection, summary = acc.finish(complete=complete, evaluated=evaluated)
-    ties = selection.ties
-    for tie in ties:
-        tie.set_partition_ties(ties, selection.margin)
-    return ties[0], summary
 
 
 def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:

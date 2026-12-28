@@ -1,5 +1,9 @@
 """Comparable scientific outputs of independent search implementations."""
 
+from pyphi import serialize
+from pyphi.formalism._partition_ranges import combine_ranges
+from pyphi.formalism._partition_ranges import evaluate_range
+
 VALUES = (
     "phi",
     "normalized_phi",
@@ -47,3 +51,16 @@ def mip_summary(mip):
             for tie in mip.state_ties
         ),
     }
+
+
+def divided(query, level, *starts):
+    """Make a query as a campaign does if it divides the partitions among tasks.
+
+    One range of partitions begins at each of ``starts`` and ends at the next one. What
+    a range returns is saved and loaded before the results are combined.
+    """
+    outcomes = [
+        evaluate_range(query, level, bounds)
+        for bounds in zip(starts, (*starts[1:], None), strict=True)
+    ]
+    return combine_ranges(query, level, serialize.loads(serialize.dumps(outcomes)))

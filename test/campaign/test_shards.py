@@ -2,23 +2,24 @@ import math
 from collections import defaultdict
 
 import numpy as np
+import pytest
 
 from pyphi import examples
+from pyphi.campaign import Campaign
 from pyphi.campaign.models import MechanismsShardSpec
-from pyphi.campaign.models import SIAShardSpec
 from pyphi.campaign.shards import _pack_mechanism_specs
-from pyphi.campaign.shards import bottleneck_order
-from pyphi.campaign.shards import cut_present_edges
-from pyphi.campaign.shards import enumerate_partition_stride
 from pyphi.campaign.shards import plan_ces_shards
 from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.cost import estimate_analysis
+from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
-from pyphi.partition import mechanism_partitions
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.system import System
+from pyphi.utils import powerset
+from pyphi.warnings import PyPhiWarning
 
 PIN = {"parallel": False, "progress_bars": False}
 
@@ -35,15 +36,64 @@ def test_generous_budget_yields_mechanism_shards():
     assert covered == sorted([(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)])
 
 
-def test_tiny_budget_descends_the_ladder():
+def _plan_sia(system, units_per_job, **kwargs):
+    estimate = estimate_analysis(
+        system.substrate, subset=system.unit_indices, compute="sia"
+    )
+    return plan_sia_shards(system, estimate, units_per_job, **kwargs)
+
+
+def _assert_covered(ranges, count):
+    """The ranges follow each other without gaps, and the last has no end."""
+    starts = [start for start, _ in ranges]
+    assert [end for _, end in ranges] == [*starts[1:], None]
+    assert starts == sorted(set(starts))
+    assert starts[0] == 0
+    assert starts[-1] < count
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        presets.iit3,
+        {**presets.iit4_2026, "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION"},
+    ],
+    ids=["IIT 3.0", "another partition scheme"],
+)
+def test_tiny_budget_divides_the_partitions_of_a_purview(settings):
+    with config.override({**settings, **PIN}):
+        system = _system()
+        specs = plan_ces_shards(system, CESScope(), units_per_job=70.0)
+        ranges = {}
+        for spec in specs:
+            if spec.payload_kind == "partition_range":
+                key = spec.mechanism, spec.direction, spec.purview
+                ranges.setdefault(key, []).append(spec.partitions)
+        assert len(ranges[(0, 1, 2), "EFFECT", (0, 1, 2)]) > 1
+        for (mechanism, _, purview), found in ranges.items():
+            _assert_covered(found, partition_sweep_count(len(mechanism), len(purview)))
+        whole = [
+            (spec.mechanism, spec.direction, purview)
+            for spec in specs
+            if spec.payload_kind == "purview_range"
+            for purview in spec.purviews
+        ]
+        assert sorted([*whole, *ranges]) == sorted(
+            (mechanism, direction.name, purview)
+            for mechanism in powerset(system.unit_indices, nonempty=True)
+            for direction in Direction.both()
+            for purview in system.potential_purviews(direction, mechanism)
+        )
+
+
+def test_faster_searches_are_not_divided():
+    """Every task would do the whole search. A warning says that one is too long."""
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_ces_shards(_system(), CESScope(), units_per_job=2.0)
-    kinds = {s.payload_kind for s in specs}
-    assert "partition_stride" in kinds
-    strides = [s for s in specs if s.payload_kind == "partition_stride"]
-    assert strides, "expected stride shards under a tiny budget"
-    i, k = strides[0].stride
-    assert 0 <= i < k
+        with pytest.warns(PyPhiWarning, match=r"units_per_job=2 is too small") as seen:
+            specs = plan_ces_shards(_system(), CESScope(), units_per_job=2.0)
+        assert len(seen) == 1
+        assert {spec.payload_kind for spec in specs} == {"purview_range"}
+        assert [spec.partitions for spec in _plan_sia(_system(), 2.0)] == [None]
 
 
 def test_plan_is_deterministic():
@@ -61,62 +111,18 @@ def test_scope_restricts_the_plan():
     assert covered == [(0,)]
 
 
-def test_stride_enumeration_partitions_the_enumeration():
-    system = _system()
-    mechanism, purview = (0, 1), (0, 2)
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        full = list(mechanism_partitions(mechanism, purview, system.unit_labels))
-        k = 3
-        seen_indices = []
-        seen_parts = []
-        for i in range(k):
-            parts, indices = enumerate_partition_stride(
-                mechanism, purview, system.unit_labels, i, k
-            )
-            assert indices == list(range(i, len(full), k))
-            seen_indices.extend(indices)
-            seen_parts.extend(str(p) for p in parts)
-    assert sorted(seen_indices) == list(range(len(full)))
-    assert sorted(seen_parts) == sorted(str(p) for p in full)
-
-
-def test_bottleneck_order_finds_zero_cut_first():
-    # Sparse chain 0 -> 1 -> 2 -> 3 (with self-loops): far-apart mechanism
-    # and purview admit partitions that cut no present connection.
-    cm = np.array([[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [0, 0, 0, 1]])
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        parts = list(mechanism_partitions((0, 3), (1, 2)))
-        ordered, indices = bottleneck_order(
-            parts, list(range(len(parts))), cm, Direction.EFFECT
-        )
-    counts = [cut_present_edges(p, cm, Direction.EFFECT) for p in ordered]
-    assert counts == sorted(counts)
-    assert counts[0] == 0
-    assert len(indices) == len(parts)
-
-
-def test_sia_shards_solver_aware_dp_vs_enumerated():
-    # Enumerated schemes (e.g. DIRECTED_BIPARTITION) stride cleanly under a tiny budget.
+def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
     with config.override(
         **presets.by_name["IIT_4_0_2026"],
         system_partition_scheme="DIRECTED_BIPARTITION",
         **PIN,
     ):
-        enum_specs = plan_sia_shards(_system(), units_per_job=5.0)
-    assert len(enum_specs) > 1
-    assert all(s.mode == "stride" and s.payload_kind == "sia_stride" for s in enum_specs)
-    ks = {s.stride[1] for s in enum_specs}
-    assert len(ks) == 1
-    assert sorted(s.stride[0] for s in enum_specs) == list(range(ks.pop()))
+        specs = _plan_sia(_system(), units_per_job=40.0)
+        assert len(specs) == 3
+        _assert_covered([spec.partitions for spec in specs], 6)
+        assert all(spec.units <= 40 for spec in specs)
 
-    # Tabulated IIT 4.0 systems (n <= 8) stay a single vectorized whole-SIA task.
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        tab_specs = plan_sia_shards(_system(), units_per_job=5.0)
-    assert len(tab_specs) == 1
-    assert tab_specs[0].mode == "whole"
-    assert tab_specs[0].payload_kind == "whole_sia"
-
-    # DP-eligible 10-unit ring uses a single whole-SIA DP task instead of hundreds of strides.
+    # A 10-unit ring is searched by dynamic programming.
     from pyphi.substrate_generator import build_substrate
     from pyphi.substrate_generator import ising
 
@@ -127,11 +133,8 @@ def test_sia_shards_solver_aware_dp_vs_enumerated():
         w[i, (i + 1) % n] = 1.0
     ring10 = build_substrate([ising.probability] * n, w, temperature=0.5)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        dp_specs = plan_sia_shards(System(ring10, (0,) * n), units_per_job=100.0)
-    assert len(dp_specs) == 1
-    assert isinstance(dp_specs[0], SIAShardSpec)
-    assert dp_specs[0].mode == "whole"
-    assert dp_specs[0].payload_kind == "whole_sia"
+        specs = _plan_sia(System(ring10, (0,) * n), units_per_job=100.0)
+    assert [spec.partitions for spec in specs] == [None]
 
 
 def test_precomputed_workloads_match_internal_walk():
@@ -165,7 +168,7 @@ def test_shards_carry_memory_and_respect_floor():
         specs = plan_ces_shards(
             _system(), CESScope(), units_per_job=1e9, memory_floor_bytes=floor
         )
-        sia = plan_sia_shards(_system(), 1e9, memory_floor_bytes=floor)
+        sia = _plan_sia(_system(), 1e9, memory_floor_bytes=floor)
     # tiny 3-unit system: every estimate is below the floor
     assert all(s.memory_bytes == floor for s in [*specs, *sia])
 
@@ -245,15 +248,14 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
 
 
 def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
-    """Fast tabulated 8u SIA and separable (6, 6) pairs are not shattered into scalar strides."""
+    """The table of 8 units and the search over (6, 6) pairs are not divided."""
     from pyphi import Substrate
     from test.golden.perf_fixtures import noisy_ring
 
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         r8 = noisy_ring(8, seed=0)
-        sia_specs = plan_sia_shards(System(r8, (0,) * 8), units_per_job=1_000.0)
-        assert len(sia_specs) == 1
-        assert sia_specs[0].mode == "whole"
+        sia_specs = _plan_sia(System(r8, (0,) * 8), units_per_job=1_000.0)
+        assert [spec.partitions for spec in sia_specs] == [None]
 
         d6 = Substrate(np.full((64, 6), 0.5), cm=np.ones((6, 6), dtype=int))
         scope6 = CESScope(mechanisms=AxisScope(explicit=((0, 1, 2, 3, 4, 5),)))
@@ -261,7 +263,7 @@ def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
             System(d6, (0,) * 6), scope6, units_per_job=100_000.0
         )
         assert ces_specs
-        assert all(s.payload_kind != "partition_stride" for s in ces_specs)
+        assert all(s.payload_kind != "partition_range" for s in ces_specs)
 
 
 def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep():
@@ -273,11 +275,10 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
     state = (0, 0, 0)
     cells = [("xor", "IIT_4_0_2026", sub.unit_indices, state)]
     with config.override(**presets.iit4_2026, **PIN):
-        system = System(sub, state)
         base = estimate_analysis(sub, compute="sia")
         full = estimate_analysis(sub, compute="ces")
-        (spec,) = plan_sia_shards(system, units_per_job=1e12)
-        assert spec.units == 2 * base.system_partition_units + full.distinction_units
+        (task,) = Campaign.ces(sub, states=state, units_per_job=1e12)._planned_tasks[1:]
+        assert task.units == 2 * base.system_partition_units + full.distinction_units
         for compute, scope in (
             ("sia", None),
             ("ces", None),

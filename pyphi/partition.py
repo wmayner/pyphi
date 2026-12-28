@@ -1313,7 +1313,7 @@ def directed_set_partitions(
                 )
 
 
-def system_partitions(nodes, unit_labels=None, partition_scheme=None, filter_func=None):
+def system_partitions(nodes, unit_labels=None, partition_scheme=None):
     """Return the partitions of a system.
 
     Parameters
@@ -1326,9 +1326,6 @@ def system_partitions(nodes, unit_labels=None, partition_scheme=None, filter_fun
     partition_scheme : str, optional
         Which partitions to return; :class:`SystemPartitionRegistry` lists the
         names. Defaults to ``config.formalism.iit.system_partition_scheme``.
-    filter_func : Callable, optional
-        A function of a partition that returns whether to keep it. By default, all
-        are kept.
 
     Returns
     -------
@@ -1338,7 +1335,4 @@ def system_partitions(nodes, unit_labels=None, partition_scheme=None, filter_fun
     partition_scheme = fallback(
         partition_scheme, config.formalism.iit.system_partition_scheme
     )
-    partitions = system_partition_types[partition_scheme](nodes, unit_labels=unit_labels)
-    if filter_func is not None:
-        return filter(filter_func, partitions)
-    return partitions
+    return system_partition_types[partition_scheme](nodes, unit_labels=unit_labels)

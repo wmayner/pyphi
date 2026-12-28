@@ -27,6 +27,7 @@ from pyphi._selection import state_selection_fold
 from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import config
 from pyphi.direction import Direction
+from pyphi.formalism._partition_ranges import is_divided
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
@@ -349,6 +350,8 @@ def _find_mip_iit4(
     # Specified-state ties are resolved positionally downstream, so
     # results must arrive in input order, not completion order.
     state_parallel_kwargs: dict[str, Any] = {**parallel_kwargs, "ordered": True}
+    if is_divided("mechanism"):
+        state_parallel_kwargs["parallel"] = False
     strategy = config.formalism.iit.state_tie_resolution
     assert strategy is not None, "STATE_TIE_RESOLUTION config must be set"
     selection = map_fold(
@@ -395,9 +398,6 @@ class _IIT4Formalism:
     compatible_system_measures: ClassVar[frozenset[str]] = _SYSTEM_MEASURES
     # IIT 4.0's Φ is the sum of φ over distinctions and relations.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset({"SUM_SMALL_PHI"})
-    # The mechanism and system MIP searches maximize over specified-state
-    # candidates (pins / pairs); campaign shards enumerate them per stride.
-    has_state_pins: ClassVar[bool] = True
     partition_scheme: ClassVar[str | None] = "JOINT_PARTITION_ALL"
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None] = None
     compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None] = None

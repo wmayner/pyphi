@@ -34,10 +34,10 @@ from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import Transition
-from pyphi import campaign
 from pyphi import config
 from pyphi import dynamics
 from pyphi import examples
+from pyphi.campaign import Campaign
 from pyphi.conf import presets
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
@@ -345,17 +345,16 @@ def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
 
         # Campaign prepare_ces -> run -> collect preserves labeled AxisScope.
         camp_dir = tmp_path / "camp"
-        status = campaign.prepare_ces(
+        status = Campaign.ces(
             sub,
             states=np_state,
             formalisms="IIT_4_0_2026",
             scope=dup_scope,
-            directory=camp_dir,
             units_per_job=1e9,
-        )
+        ).write(camp_dir)
         assert status.n_tasks >= 1
         _run_all(camp_dir)
-        collected = campaign.collect_one(camp_dir)
+        collected = Campaign.open(camp_dir).collect_one()
         assert collected.big_phi == pytest.approx(a.big_phi, rel=0, abs=1e-14)
 
 
