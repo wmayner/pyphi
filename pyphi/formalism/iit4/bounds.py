@@ -80,7 +80,7 @@ from pyphi import numerics
 from pyphi import utils
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.exceptions import _reduce_exception
+from pyphi.exceptions import BoundViolationError
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.partition import directed_set_partitions
@@ -1875,40 +1875,6 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
 ##############################################################################
 # Runtime bound-certificate assertions
 ##############################################################################
-
-
-class BoundViolationError(AssertionError):
-    """A computed φ exceeded an upper bound that is proved for it.
-
-    This means that PyPhi computed φ incorrectly. It is raised only when
-    ``config.infrastructure.validate_phi_bounds`` is set and the bound's
-    assumptions hold: an IIT 4.0 formalism with its own measures, binary units
-    and, for the size-based bound on φₛ, a partition that severs no
-    self-connection.
-
-    Attributes
-    ----------
-    label : str
-        What was being checked.
-    value : float
-        The computed value.
-    bound : UpperBound
-        The bound it exceeded.
-    """
-
-    def __init__(self, label: str, value: float, bound: UpperBound) -> None:
-        super().__init__(
-            f"{label}: phi={value!r} exceeds the certified upper bound "
-            f"{bound.value!r} ({bound.citation}); this is a proof of a "
-            f"formalism bug under assumptions {bound.assumptions}."
-        )
-        self.label = label
-        self.value = value
-        self.bound = bound
-
-    def __reduce__(self) -> tuple[object, ...]:
-        """Return a reducer that keeps the stored message and attributes."""
-        return _reduce_exception(self)
 
 
 def _bounds_apply_to(system: Any) -> bool:

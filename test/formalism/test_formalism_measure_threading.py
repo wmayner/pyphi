@@ -16,8 +16,8 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import config
 from pyphi import examples
-from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import iit3
 from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2026Formalism

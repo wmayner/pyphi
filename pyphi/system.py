@@ -1654,7 +1654,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             If ``direction`` is neither cause nor effect, if a measure is unknown, or if
             ``state`` or ``specification_measure`` is given under IIT 3.0, which has no
             specified states.
-        ~pyphi.formalism.base.MeasureNotCompatibleError
+        ~pyphi.exceptions.MeasureNotCompatibleError
             If the version of IIT that is used does not define a measure.
         """
         from pyphi.formalism._queries import find_mip
@@ -1934,7 +1934,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             for IIT 3.0.
         ValueError
             If ``direction`` is neither cause nor effect, or a measure is unknown.
-        ~pyphi.formalism.base.MeasureNotCompatibleError
+        ~pyphi.exceptions.MeasureNotCompatibleError
             If the version of IIT 4.0 that is used does not define the measure.
         """
         from pyphi.formalism import _queries

@@ -16,9 +16,9 @@ from pyphi import analyze
 from pyphi import config
 from pyphi import exceptions
 from pyphi import numerics
-from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
 from pyphi.connectivity import is_strong
+from pyphi.exceptions import ConfigurationError
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.criteria import unit_integration

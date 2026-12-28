@@ -42,7 +42,6 @@ from pyphi import exceptions
 from pyphi import numerics
 from pyphi.condensation import Candidate
 from pyphi.condensation import find_complexes
-from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.conf import parallel_kwargs
 from pyphi.conf._helpers import check_parallel_flag
@@ -55,6 +54,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import bounds as iit4_bounds
@@ -389,8 +389,8 @@ def _requires_intrinsic_information() -> bool:
 def _resolve_prune(prune: str | None) -> str:
     """Return the value of ``prune`` to use, ``"certified"`` or ``"off"``.
 
-    Raises a :class:`~pyphi.conf.ConfigurationError` if ``"certified"`` is asked for and
-    there is no upper bound on φₛ for the active configuration.
+    Raises a :class:`~pyphi.exceptions.ConfigurationError` if ``"certified"`` is
+    asked for and there is no upper bound on φₛ for the active configuration.
     """
     if prune not in (None, "certified", "off"):
         raise ValueError(f"prune must be 'certified', 'off', or None; got {prune!r}")
@@ -1549,7 +1549,7 @@ def complexes(
     pyphi.exceptions.StateUnreachableError
         If a state in ``micro_history`` cannot follow the one before it, or if nothing
         leads to the current state and ``bounds`` allows no unit with several updates.
-    pyphi.conf.ConfigurationError
+    pyphi.exceptions.ConfigurationError
         If ``prune`` is ``"certified"`` and there is no upper bound for the configured
         version of IIT.
 

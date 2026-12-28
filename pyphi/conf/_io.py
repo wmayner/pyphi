@@ -14,9 +14,9 @@ from typing import Any
 import yaml
 
 from pyphi.conf._field_routing import IGNORED_OPTIONS
-from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import former_option_location
 from pyphi.constants import MIGRATION_GUIDE_URL
+from pyphi.exceptions import ConfigurationError
 
 KNOWN_LAYERS = frozenset({"formalism", "infrastructure", "numerics"})
 

@@ -159,7 +159,6 @@ These are part of {mod}`pyphi.conf` too:
 .. autosummary::
    :toctree: _autosummary
 
-   pyphi.conf.ConfigurationError
    pyphi.conf.fallback
    pyphi.conf.parallel_kwargs
    pyphi.conf.reject_unknown_kwargs

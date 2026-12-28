@@ -11,8 +11,8 @@ from hypothesis import strategies as st
 
 from pyphi import config
 from pyphi import resolve_ties
-from pyphi.conf import ConfigurationError
 from pyphi.direction import Direction
+from pyphi.exceptions import ConfigurationError
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import NullCut
@@ -271,8 +271,8 @@ def test_unregistered_mip_tie_resolution_rejected_eagerly():
     """An unregistered strategy name fails at configuration time."""
     from dataclasses import replace
 
-    from pyphi.conf import ConfigurationError
     from pyphi.conf import presets
+    from pyphi.exceptions import ConfigurationError
 
     bad = {**presets.iit3}
     bad["iit"] = replace(bad["iit"], mip_tie_resolution=["DEFINITELY_NOT_A_STRATEGY"])

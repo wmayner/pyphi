@@ -5,8 +5,8 @@ from scipy.optimize import linprog
 from pyphi import Direction
 from pyphi import config
 from pyphi import models
-from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import iit3
 from pyphi.measures.ces import ces_distance
 from pyphi.measures.distribution import distribution_measures

@@ -16,10 +16,10 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import config
 from pyphi import examples
-from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.dynamics import simulate
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.measures.distribution import resolve_system_measure

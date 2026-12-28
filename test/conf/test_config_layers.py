@@ -10,7 +10,6 @@ import pytest
 
 from pyphi.conf import config
 from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import colliding_formalism_fields
 from pyphi.conf._global import _GlobalConfig
 from pyphi.conf.formalism import ActualCausationConfig
@@ -19,6 +18,7 @@ from pyphi.conf.formalism import IITConfig
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.conf.numerics import NumericsConfig
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.exceptions import ConfigurationError
 
 
 class TestNumericsConfig:

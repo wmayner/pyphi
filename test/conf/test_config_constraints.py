@@ -15,15 +15,15 @@ import pytest
 import pyphi
 from pyphi import System
 from pyphi import examples
-from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.conf._field_routing import UnregisteredValueError
 from pyphi.conf.registered import REGISTRIES
 from pyphi.conf.registered import load_registry
 from pyphi.direction import Direction
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import MeasureNotCompatibleError
+from pyphi.exceptions import UnregisteredValueError
 from pyphi.formalism import iit3
-from pyphi.formalism.base import MeasureNotCompatibleError
 
 _GID = "GENERALIZED_INTRINSIC_DIFFERENCE"
 

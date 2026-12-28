@@ -23,29 +23,7 @@ from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.conf.numerics import NumericsConfig
 from pyphi.conf.presets import _ALIASES  # pyright: ignore[reportPrivateUsage]
 from pyphi.constants import MIGRATION_GUIDE_URL
-
-
-class ConfigurationError(ValueError):
-    """An option of ``pyphi.config`` does not exist, or its value cannot be used.
-
-    It is raised when an option is set, whether by assignment, in
-    ``pyphi.config.override`` or from a file, and the configuration stays as it
-    was. The message names the option and says what to change. One common cause
-    is to set ``version`` alone: a version of IIT needs its own measures and
-    partitions, so apply its preset, such as ``pyphi.iit3``.
-
-    It is a ``ValueError``. A value of the wrong type, or a number out of range,
-    usually raises ``ValueError`` itself.
-    """
-
-
-class UnregisteredValueError(ConfigurationError):
-    """An option was set to a measure, scheme or rule that does not exist.
-
-    The message lists the names that can be used, and suggests one if the name
-    is misspelt.
-    """
-
+from pyphi.exceptions import ConfigurationError
 
 _MEASURES = ("formalism.iit.mechanism_phi_measure", "formalism.iit.system_phi_measure")
 

@@ -16,6 +16,7 @@ from pyphi.conf._helpers import PARALLEL_KWARGS
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
 from pyphi.data_structures import FrozenMap
+from pyphi.exceptions import ConfigurationError
 
 _VALID_REPR_VERBOSITY = frozenset({0, 1, 2, 3, 4})
 
@@ -339,7 +340,7 @@ class InfrastructureConfig:
     validate_phi_bounds: bool = False
     """Whether to check each φ against proven upper bounds, such as those of
     Zaeemzadeh and Tononi (2024) (default ``False``). A value above its bound
-    raises :class:`~pyphi.formalism.iit4.bounds.BoundViolationError` and means
+    raises :class:`~pyphi.exceptions.BoundViolationError` and means
     that PyPhi has a bug. The check is meant for testing PyPhi. It takes extra
     time, and is skipped where the bounds do not apply, for example with units
     that are not binary."""
@@ -348,7 +349,7 @@ class InfrastructureConfig:
     """Whether to check, each time options change, that they agree with one another
     (default ``True``). A measure, scheme or rule that does not exist, or a
     combination that matches no version of IIT, raises
-    :class:`~pyphi.conf.ConfigurationError`, which says what to change, and the
+    :class:`~pyphi.exceptions.ConfigurationError`, which says what to change, and the
     configuration stays as it was. Measures given to a call, and the
     ``background_conditioning`` given to a system, are checked when they are used.
     Set this to ``False`` to try combinations that PyPhi does not support. The
@@ -375,8 +376,6 @@ class InfrastructureConfig:
             default = _PARALLEL_LEVEL_DEFAULTS[name]
             unknown = sorted(set(value) - _PARALLEL_LEVEL_KEYS)
             if unknown:
-                from pyphi.conf._field_routing import ConfigurationError
-
                 raise ConfigurationError(
                     f"{name} has unknown key(s) {unknown}; valid keys: {sorted(default)}"
                 )
@@ -405,8 +404,6 @@ class InfrastructureConfig:
             type(self.parallel_backend) is not str
             or self.parallel_backend not in _PARALLEL_BACKENDS
         ):
-            from pyphi.conf._field_routing import ConfigurationError
-
             raise ConfigurationError(
                 f"infrastructure.parallel_backend={self.parallel_backend!r} is "
                 f"not one of {sorted(_PARALLEL_BACKENDS)}."

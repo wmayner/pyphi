@@ -51,6 +51,9 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   cannot follow the first. The message lists the units whose second state is
   impossible. Check the order of the two states.
 
+To handle these three errors together, for example in a script that goes through many
+states, catch `StateUnreachableError`. All of them are of that kind.
+
 `ValueError: state … has … entries but the substrate has … units`
 : A state always covers the whole network, including units outside the system you
   are analyzing.
@@ -106,6 +109,10 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   a version of the theory have to be changed together, with a preset. The message
   suggests the call to use. See {doc}`../howto/configure`.
 
+`UnregisteredValueError`
+: A setting names a measure, a set of partitions or a rule that doesn't exist. The
+  message lists the names to choose from. This is a kind of `ConfigurationError`.
+
 `MeasureNotCompatibleError`
 : The chosen measure doesn't belong to the active version of the theory. With
   `validate_config=False`, PyPhi doesn't check this, but some combinations can't be
@@ -126,6 +133,9 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   {ref}`install-pyphi` for PyPhi 2.0, or {doc}`../migration/index`.
 
 ## Warnings
+
+Most of PyPhi's warnings are of the kind `PyPhiWarning`. One filter hides them all:
+`warnings.filterwarnings("ignore", category=pyphi.warnings.PyPhiWarning)`.
 
 `StateTieFallbackWarning`
 : The system specifies several tied states, and there are too many interchangeable

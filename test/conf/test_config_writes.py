@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 
 import pyphi
-from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.conf._field_routing import UnregisteredValueError
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import UnregisteredValueError
 
 
 @pytest.fixture(autouse=True)
