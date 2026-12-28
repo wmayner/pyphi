@@ -117,7 +117,7 @@ class TestDocumentedVersionSwitches:
     @pytest.mark.parametrize("name", ["iit4_2023", "iit4_2026"])
     def test_replacing_the_formalism_layer(self, name):
         preset = getattr(pyphi, name)
-        config.formalism = dataclasses.replace(config.formalism, **preset)
+        config.formalism = dataclasses.replace(config.formalism, iit=preset["iit"])
         assert config.formalism.iit == preset["iit"]
 
     def test_assigning_each_preset_entry(self):

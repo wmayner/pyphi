@@ -110,7 +110,7 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
     directory = tmp_path / "camp"
     substrate = examples.basic_substrate()
     with config.override(
-        **presets.by_name["IIT_4_0_2023"],
+        presets.by_name["IIT_4_0_2023"],
         precision=6,
         parallel=False,
         progress_bars=False,
@@ -120,7 +120,7 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
             substrate, states=STATE, formalisms=None, units_per_job=5.0
         ).write(directory)
         direct = System(substrate, STATE).ces()
-    with config.override(**presets.by_name["IIT_4_0_2026"], precision=11):
+    with config.override(presets.by_name["IIT_4_0_2026"], precision=11):
         for task_id in range(camp.n_tasks):
             assert _run(directory, task_id) == 0
         result = Campaign.open(directory).collect_one()

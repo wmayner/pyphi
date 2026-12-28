@@ -148,7 +148,6 @@ class TestNearUnityLog2Ratio:
         exact_stored = float(p_eff) * math.log1p(float(p_eff / q_eff - 1)) / math.log(2)
         with config.override(
             **presets.iit4_2023,
-            precision=13,
             shortcircuit_sia=False,
             single_micro_units_with_selfloops_have_phi=True,
         ):
@@ -166,7 +165,6 @@ class TestNearUnityLog2Ratio:
         exact_copy_phi = p * _exact_log2_ratio(2.0 * p, 1.0)
         with config.override(
             **presets.iit4_2023,
-            precision=13,
             shortcircuit_sia=False,
             single_micro_units_with_selfloops_have_phi=True,
         ):

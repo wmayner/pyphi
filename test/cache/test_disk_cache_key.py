@@ -119,7 +119,7 @@ def test_config_separates_result_affecting_fields(field, alternate):
     with config.override(**presets.iit4_2023):
         s = examples.basic_system()
         base = disk.result_cache_key(s, "ces", config.snapshot())
-    with config.override(**presets.iit4_2023, **{field: alternate}):
+    with config.override(presets.iit4_2023, **{field: alternate}):
         changed = disk.result_cache_key(s, "ces", config.snapshot())
     assert base != changed, f"key ignores result-affecting field {field!r}"
 

@@ -224,7 +224,7 @@ def test_workflow_results_round_trip_provenance_and_config(workflow_results, key
 
 def test_perturbation_switch_distances_use_recorded_precision():
     """switch_distances uses the recorded computation precision, not the ambient one."""
-    with config.override(**presets.iit4_2026, precision=13, progress_bars=False):
+    with config.override(**presets.iit4_2026, progress_bars=False):
         pert = perturb(_axis_1d(), STATE, 0.7)
     ref_distances = pert.switch_distances
     # Under ambient precision=2, the margin 0.003492 would look "zero" (<= 1e-2)

@@ -208,7 +208,6 @@ def test_ring_of_seven_units():
     # Choosing for one distinction after another gives relations with a sum of 7.17e13.
     with config.override(
         **presets.iit4_2026,
-        precision=13,
         parallel=False,
         progress_bars=False,
         relation_computation="ANALYTICAL",
@@ -228,7 +227,6 @@ def test_ring_of_seven_units_with_inputs_from_one_side():
     # after another gives a Φ of 3.69e23.
     with config.override(
         **presets.iit4_2026,
-        precision=13,
         parallel=False,
         progress_bars=False,
         relation_computation="ANALYTICAL",
@@ -302,9 +300,7 @@ def test_equal_relation_strengths_can_have_different_faces():
 
 
 def test_same_choice_below_and_above_the_enumeration_limit(monkeypatch):
-    with config.override(
-        **presets.iit4_2026, precision=13, progress_bars=False, parallel=False
-    ):
+    with config.override(**presets.iit4_2026, progress_bars=False, parallel=False):
         system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
         state = system.sia().system_state
         raw = system.all_distinctions()

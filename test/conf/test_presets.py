@@ -124,9 +124,6 @@ class TestIIT3Settings:
     def test_actual_causation_alpha_measure_is_pmi(self):
         assert iit3["actual_causation"].alpha_measure == "PMI"
 
-    def test_precision_is_6(self):
-        assert iit3["precision"] == 6
-
 
 class TestIIT4_2023Settings:
     def test_iit_subnamespace_is_iitconfig(self):
@@ -134,9 +131,6 @@ class TestIIT4_2023Settings:
 
     def test_version(self):
         assert iit4_2023["iit"].version == "IIT_4_0_2023"
-
-    def test_no_precision_override(self):
-        assert "precision" not in iit4_2023
 
     def test_pins_uncapped_2023_measures_absolutely(self):
         # The preset is an absolute IIT 4.0 (2023) formalism: GID at every
@@ -170,9 +164,6 @@ class TestIIT4_2026Settings:
         assert (
             iit4_2026["iit"].mechanism_phi_measure == "GENERALIZED_INTRINSIC_DIFFERENCE"
         )
-
-    def test_no_precision_override(self):
-        assert "precision" not in iit4_2026
 
 
 class TestOverrideApplication:
@@ -230,6 +221,19 @@ class TestOverrideApplication:
                     config.formalism.iit.mechanism_phi_measure
                     == "GENERALIZED_INTRINSIC_DIFFERENCE"
                 )
+
+    @pytest.mark.parametrize(
+        ("preset", "precision"), [(iit3, 6), (iit4_2023, 13), (iit4_2026, 13)]
+    )
+    def test_a_preset_replaces_the_precision(self, preset, precision):
+        with config.override(precision=3), config.override(**preset):
+            assert config.numerics.precision == precision
+
+    @pytest.mark.parametrize("preset", [iit3, iit4_2023, iit4_2026])
+    def test_a_precision_after_a_preset_replaces_that_of_the_preset(self, preset):
+        with config.override(preset, precision=9):
+            assert config.numerics.precision == 9
+            assert config.formalism.iit == preset["iit"]
 
     @pytest.mark.parametrize(
         "preset",

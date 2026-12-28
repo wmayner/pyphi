@@ -138,7 +138,7 @@ def test_runner_up_uses_the_configured_precision(method):
     order that decides between ties.
     """
     substrate = random_substrate(3, (2, 2, 2))
-    with config.override(**settings("iit4_2023", False), precision=4):
+    with config.override(settings("iit4_2023", False), precision=4):
         _assert_matches(method, lambda: System(substrate, (0, 0, 0)))
 
 
