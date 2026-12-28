@@ -38,6 +38,7 @@ from numpy.typing import NDArray
 from pyphi import exceptions
 from pyphi import numerics
 from pyphi._units import as_integer
+from pyphi._units import in_order
 from pyphi.display import LOW
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -429,7 +430,8 @@ def _normalize_state_space(
         return tuple(tuple(range(int(f.shape[-1]))) for f in factors)
 
     def states(sequence: Any) -> tuple[Any, ...]:
-        given = tuple(x.item() if isinstance(x, np.generic) else x for x in sequence)
+        values = in_order("states of a unit", sequence)
+        given = tuple(x.item() if isinstance(x, np.generic) else x for x in values)
         positions = tuple(range(len(given)))
         if all(isinstance(x, str) for x in given):
             return given
@@ -441,7 +443,7 @@ def _normalize_state_space(
             f"strings, such as {tuple(map(str, given))}."
         )
 
-    raw_tuple = tuple(raw)
+    raw_tuple = tuple(in_order("state space", raw))
     if len(raw_tuple) == 0:
         raise ValueError("state_space cannot be empty")
 
@@ -455,6 +457,11 @@ def _normalize_state_space(
         return tuple(states(elem) for elem in raw_tuple)
     # Uniform form: same states for all units.
     return (states(raw_tuple),) * n_factors
+
+
+def _ordered_labels(unit_labels: Sequence[str] | None) -> tuple[str, ...] | None:
+    """Return the labels of the units as a tuple, if there are any."""
+    return None if unit_labels is None else tuple(in_order("unit labels", unit_labels))
 
 
 def _validate_structure(
@@ -624,7 +631,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     ) -> None:
         arrays = tuple(np.asarray(f, dtype=np.float64) for f in factors)
         spaces = _normalize_state_space(state_space, arrays)
-        labels = tuple(unit_labels) if unit_labels is not None else None
+        labels = _ordered_labels(unit_labels)
         n = len(arrays)
         _validate_structure(n, spaces, labels)
         sizes = tuple(len(space) for space in spaces)
@@ -759,7 +766,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
         """
         arrays = [np.asarray(f, dtype=np.float64) for f in factors]
         parent_lists = [
-            tuple(as_integer("parent index", p) for p in unit_parents)
+            tuple(
+                as_integer("parent index", p) for p in in_order("parents", unit_parents)
+            )
             for unit_parents in parents
         ]
         n = len(arrays)
@@ -775,7 +784,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                     f"{parent_lists[i]}, then the unit's own next state"
                 )
         spaces = _normalize_state_space(state_space, arrays)
-        labels = tuple(unit_labels) if unit_labels is not None else None
+        labels = _ordered_labels(unit_labels)
         _validate_structure(n, spaces, labels)
         sizes = tuple(len(space) for space in spaces)
         tol = probability_tolerance()
@@ -875,9 +884,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
             )
         if parents is None:
             out = cls.from_joint(array)
-            if unit_labels is not None:
-                _validate_structure(n, out._state_space, tuple(unit_labels))
-                out._unit_labels = tuple(unit_labels)
+            out._unit_labels = _ordered_labels(unit_labels)
+            _validate_structure(n, out._state_space, out._unit_labels)
             return out
         parent_lists = [
             tuple(as_integer("parent index", p) for p in unit_parents)
@@ -1217,106 +1225,30 @@ class FactoredTPM(Displayable, ToPandasMixin):
             If an entry is not a probability, or the probabilities of a unit's next
             states do not sum to 1.
         """
-        joint_arr = np.asarray(joint, dtype=np.float64)
-        ndim = joint_arr.ndim
-
-        # Determine alphabet_sizes from state_space or infer from shape.
-        if state_space is None:
-            # Try explicit-alphabet shape first: (a_1, ..., a_N, N, max_alpha).
-            # Identified by ndim >= 3, second-to-last axis equals N, leading
-            # axes give the per-unit alphabet sizes, and the last axis equals
-            # max(alphabet_sizes).
-            if ndim >= 3:
-                n_cand = int(joint_arr.shape[-2])
-                if ndim == n_cand + 2:
-                    leading = joint_arr.shape[:n_cand]
-                    if all(s >= 2 for s in leading) and joint_arr.shape[-1] == max(
-                        leading
-                    ):
-                        n = n_cand
-                        alphabet_sizes: tuple[int, ...] = leading
-                        factors = tuple(
-                            joint_arr[..., i, : alphabet_sizes[i]] for i in range(n)
-                        )
-                        return cls(factors=factors, state_space=None)
-            if ndim < 2 or joint_arr.shape[-1] != ndim - 1:
-                raise ValueError(
-                    f"Cannot infer state_space from joint shape "
-                    f"{joint_arr.shape}; expected legacy form "
-                    f"(2,)*n + (n,) or pass state_space explicitly."
-                )
-            n = ndim - 1
-            alphabet_sizes = (2,) * n
-        else:
-            # The per-unit form gives n directly; the flat form needs the
-            # joint's shape.
-            raw_tuple = tuple(state_space)
-
-            if all(_is_sequence_not_string(elem) for elem in raw_tuple):
-                # Per-unit form.
-                n = len(raw_tuple)
-                alphabet_sizes = tuple(len(elem) for elem in raw_tuple)
-            else:
-                # Uniform form: need n from joint shape.
-                if (
-                    ndim >= 3
-                    and joint_arr.shape[-2] == ndim - 2
-                    and joint_arr.shape[:-2] == (len(raw_tuple),) * (ndim - 2)
-                    and joint_arr.shape[-1] == len(raw_tuple)
-                ):
-                    return cls(
-                        factors=tuple(joint_arr[..., i, :] for i in range(ndim - 2)),
-                        state_space=raw_tuple,
-                    )
-                if ndim < 2 or joint_arr.shape[-1] != ndim - 1:
-                    raise ValueError(
-                        f"Cannot infer n_units from joint shape "
-                        f"{joint_arr.shape} with flat state_space; expected legacy form "
-                        f"(2,)*n + (n,) or use per-unit state_space."
-                    )
-                n = ndim - 1
-                alphabet_sizes = (len(raw_tuple),) * n
-
-        if joint_arr.shape[:-1] != alphabet_sizes:
-            # Explicit-alphabet form: (a_1, ..., a_N, N, a_max)
-            if (
-                ndim == n + 2
-                and joint_arr.shape[:n] == alphabet_sizes
-                and joint_arr.shape[n] == n
-            ):
-                factors = tuple(joint_arr[..., i, : alphabet_sizes[i]] for i in range(n))
-                return cls(factors=factors, state_space=state_space)
+        array = np.asarray(joint, dtype=np.float64)
+        sizes, rest = array.shape[:-2], array.shape[-2:]
+        if sizes and min(sizes) >= 2 and rest == (len(sizes), max(sizes)):
+            factors = [array[..., i, :size] for i, size in enumerate(sizes)]
+            return cls(factors=factors, state_space=state_space)
+        n = array.ndim - 1
+        if n < 1 or array.shape != (2,) * n + (n,):
             raise ValueError(
-                f"with one axis per unit, the TPM has shape {joint_arr.shape}, which "
-                f"doesn't fit units with {alphabet_sizes} states. {MULTIVALUED_FORMS}"
+                f"cannot interpret a TPM with shape {array.shape}: the accepted forms "
+                "are state-by-unit (2**n, n), the same with one axis per unit "
+                "(2, ..., 2, n), and state-by-state (2**n, 2**n), for n binary units. "
+                f"{MULTIVALUED_FORMS}"
             )
-
-        if joint_arr.shape[-1] != n:
-            raise ValueError(
-                f"Legacy joint shape requires last dim == n_units={n}; "
-                f"got shape {joint_arr.shape}."
-            )
-        if alphabet_sizes != (2,) * n:
-            raise ValueError(
-                f"Legacy joint form is binary-only; "
-                f"alphabet_sizes={alphabet_sizes} requires explicit-form joint."
-            )
-
-        bad = first_improbable_entry(joint_arr, probability_tolerance())
+        bad = first_improbable_entry(array, probability_tolerance())
         if bad is not None:
             *state, unit = bad
             row = sum(s << k for k, s in enumerate(state))
             raise exceptions.InvalidTPM(
                 f"unit {unit} at input state {tuple(state)} (row {row} in "
                 f"state-by-unit form): P(unit {unit} = 1) = "
-                f"{float(joint_arr[bad])}, which is not a probability in [0, 1]"
+                f"{float(array[bad])}, which is not a probability in [0, 1]"
             )
-        factors_list: list[NDArray[np.float64]] = []
-        for i in range(n):
-            p_on = joint_arr[..., i]
-            factor_i = np.stack([1.0 - p_on, p_on], axis=-1)
-            factors_list.append(factor_i)
-        return cls(factors=tuple(factors_list), state_space=state_space)
+        factors = [np.stack([1.0 - on, on], axis=-1) for on in np.moveaxis(array, -1, 0)]
+        return cls(factors=factors, state_space=state_space)
 
     def _checked_unit(self, unit: Any) -> int:
         """Return the index of a unit that is given by its index or its label."""
@@ -1600,10 +1532,13 @@ class FactoredTPM(Displayable, ToPandasMixin):
         IndexError
             If a unit or state index is out of range.
         ValueError
-            If every unit is fixed, ``state`` has a different length from
-            ``fixed_units``, or a unit label is unknown.
+            If every unit is fixed, or one of them twice, if ``state`` has a different
+            length from ``fixed_units``, or if a unit label is unknown.
         """
-        fixed = self._checked_fixed(dict(zip(fixed_units, state, strict=True)))
+        units = [self._checked_unit(unit) for unit in in_order("units", fixed_units)]
+        if len(set(units)) != len(units):
+            raise ValueError(f"subtpm fixes a unit more than once: {fixed_units!r}")
+        fixed = self._checked_fixed(dict(zip(units, state, strict=True)))
         free = [i for i in range(self.n_units) if i not in fixed]
         if not free:
             raise ValueError("subtpm needs at least one free unit; every unit is fixed")

@@ -34,6 +34,7 @@ from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
 from pyphi._units import as_integer
+from pyphi._units import in_order
 from pyphi.labels import UnitLabels
 from pyphi.substrate import Substrate
 
@@ -169,7 +170,7 @@ def _resolve_unit_functions(
     if isinstance(unit_functions, str) or callable(unit_functions):
         choices: list[str | Callable] = [unit_functions] * n
     else:
-        choices = list(unit_functions)
+        choices = list(in_order("unit functions", unit_functions))
         if len(choices) != n:
             raise ValueError(
                 f"got {len(choices)} unit functions for {n} units; give one for each "
@@ -536,7 +537,8 @@ def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) ->
     _reject_unknown(params, options, f"{where}'s params")
     input_weights = params.get("input_weights")
     if mechanism in WEIGHTED and input_weights is not None and inputs is not None:
-        expected, paired_with = input_weight_count(mechanism, tuple(inputs), params)
+        inputs = tuple(in_order(f"'inputs' in {where}", inputs))
+        expected, paired_with = input_weight_count(mechanism, inputs, params)
         if len(input_weights) != expected:
             raise ValueError(
                 f"{where}: {mechanism} has {expected} {paired_with} but "

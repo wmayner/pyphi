@@ -58,6 +58,29 @@ def as_integer(name: str, value: Any, *, minimum: int | None = None) -> int:
     return number
 
 
+def in_order[T](name: str, values: Iterable[T]) -> Iterable[T]:
+    """Return ``values``, after checking that they are not a set, which has no order.
+
+    Parameters
+    ----------
+    name : str
+        What the values are, for the error message.
+    values : Iterable
+        The values, for an argument in which their order matters.
+
+    Raises
+    ------
+    TypeError
+        If ``values`` is a set.
+    """
+    if isinstance(values, (set, frozenset)):
+        raise TypeError(
+            f"the order of the {name} matters, so give a list or tuple; got the set "
+            f"{values!r}"
+        )
+    return values
+
+
 def is_sequence(value: object) -> bool:
     """Return whether ``value`` holds several values, unlike one index or label."""
     return isinstance(value, Iterable) and not isinstance(value, str)

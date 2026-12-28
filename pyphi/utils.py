@@ -106,10 +106,10 @@ def all_states(
     >>> list(all_states(()))
     [()]
     """
-    if isinstance(spec, int):
+    if isinstance(spec, (int, np.integer)):
         if spec < 0:
             raise ValueError(f"number of units must be non-negative; got {spec}")
-        alphabet_sizes: tuple[int, ...] = (2,) * spec
+        alphabet_sizes: tuple[int, ...] = (2,) * int(spec)
     else:
         alphabet_sizes = tuple(spec)
         if any(k < 0 for k in alphabet_sizes):

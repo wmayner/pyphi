@@ -29,7 +29,6 @@ import numpy as np
 
 from pyphi import connectivity as _connectivity
 from pyphi._optional import nx
-from pyphi.core.tpm.factored import FactoredTPM
 
 if TYPE_CHECKING:
     import networkx
@@ -100,33 +99,18 @@ def substrate_from_networkx(
     Raises
     ------
     ValueError
-        If the graph and the TPM have different numbers of units, or if the graph lacks a
+        If the graph has more or fewer nodes than the TPM has units, or if it lacks a
         connection that the TPM implies.
     """
     from pyphi.substrate import Substrate
 
     nodes = list(unit_labels) if unit_labels is not None else list(graph.nodes())
-    n = len(nodes)
-    # Build the FactoredTPM once to determine the TPM's true unit count
-    # across all accepted forms (state-by-unit, multidimensional, explicit-
-    # alphabet joint, or FactoredTPM) without constructing a throwaway Substrate.
-    ftpm = (
-        tpm
-        if isinstance(tpm, FactoredTPM)
-        else FactoredTPM.from_joint(Substrate._coerce_joint_array(tpm))
-    )
-    n_units = ftpm.n_units
-    if n != n_units:
-        raise ValueError(
-            f"graph has {n} node(s) but the TPM implies {n_units} unit(s); "
-            "node count and TPM unit count must match"
-        )
     # ``weight=None`` reads the adjacency: every edge contributes 1 whatever its
     # ``weight`` attribute (parallel edges of a multigraph add up, hence ``!= 0``).
     # NetworkX accepts ``None`` here, although its type stubs don't say so.
     entries = nx.to_numpy_array(graph, nodelist=nodes, weight=None)  # pyright: ignore[reportArgumentType]
     cm = (entries != 0).astype(int)
-    return Substrate(ftpm, cm=cm, unit_labels=[str(node) for node in nodes])
+    return Substrate(tpm, cm=cm, unit_labels=[str(node) for node in nodes])
 
 
 def system_to_networkx(system: System) -> networkx.DiGraph:

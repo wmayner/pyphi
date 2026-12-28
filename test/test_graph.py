@@ -65,7 +65,7 @@ def test_from_networkx_size_mismatch_raises():
     sub = pyphi.examples.grid3_substrate()  # 3 nodes
     g = sub.to_networkx()
     two_node_tpm = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
-    with pytest.raises(ValueError, match="node"):
+    with pytest.raises(ValueError, match="3 labels for 2 units"):
         Substrate.from_networkx(g, two_node_tpm)
 
 

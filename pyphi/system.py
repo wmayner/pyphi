@@ -183,7 +183,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         is every unit outside the system in its current state, so causes and φ are
         undefined for another one, unless ``background_conditioning`` is
         ``"CONDITION_CURRENT_STATE"``. Units that are neither in the system nor in the
-        background are then averaged over.
+        background are then averaged over. A unit of the system that is given here is
+        held in one state too, so it has no influence on the others.
     background_conditioning : str, optional
         How the previous states of the background units are treated when computing
         causes. By default, the option ``config.formalism.iit.background_conditioning``

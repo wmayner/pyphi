@@ -11,6 +11,7 @@ from typing import overload
 import numpy as np
 
 from . import validate
+from ._units import in_order
 from ._units import is_sequence
 from ._units import not_units
 from .conf import config
@@ -87,6 +88,8 @@ class UnitLabels(Sequence[str]):
 
     Raises
     ------
+    TypeError
+        If the labels are a set, which has no order.
     ValueError
         If a label is not a string, if labels or indices repeat, if two labels
         differ only in case, or if there are more labels than indices or fewer.
@@ -112,7 +115,7 @@ class UnitLabels(Sequence[str]):
         if labels is None:
             labels = default_labels(unit_indices)
 
-        labels = tuple(labels)
+        labels = tuple(in_order("unit labels", labels))
         self._unit_indices = tuple(unit_indices)
 
         validate.unit_labels(labels, self._unit_indices)
