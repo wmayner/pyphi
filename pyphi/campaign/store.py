@@ -67,6 +67,11 @@ def substrate_filename(label: str | float) -> str:
     return f"substrate-{quote(str(label), safe='')}.msgpack.gz"
 
 
+def resolution_state_filename(cell_index: int) -> str:
+    """Return the name of the file with the specified state given for a cell."""
+    return f"resolution_state-{cell_index:04d}.json.gz"
+
+
 def atomic_write_text(path: Path, content: str) -> None:
     """Write a text file in one step, so that a reader never sees part of it."""
     write_atomic(path, lambda stream: stream.write(content.encode()))
@@ -194,9 +199,10 @@ def write_remaining(
             str(task_id),
             edited.get(task_id, format_memory(record.memory_bytes)),
             f"tasks/{task_filename(task_id)}",
-            *(f"substrates/{name}" for name in record.substrates),
         ]
-        if manifest.shared_digest is not None:
+        labels = dict.fromkeys(cell[0] for cell in manifest.task_cells(record))
+        fields += [f"substrates/{substrate_filename(label)}" for label in labels]
+        if SHARED_FILENAME in manifest.file_digests:
             fields.append(SHARED_FILENAME)
         lines.append(", ".join(fields) + "\n")
     atomic_write_text(path, "".join(lines))
@@ -210,7 +216,7 @@ def _read_attempt(
     size = path.stat().st_size
     try:
         output = serialize.load(path)
-        validate_output(output, record, manifest.config_digests)
+        validate_output(output, record, manifest)
     except Exception as exc:
         # HTCondor may still be writing the file. With less than two bytes, it
         # can't be recognized as compressed yet.
@@ -288,11 +294,11 @@ def inspect_status(
     return CampaignStatus(
         directory=str(directory),
         n_tasks=len(manifest.tasks),
-        n_cells=manifest.n_items if manifest.kind == "map" else len(manifest.cells),
+        n_cells=manifest.n_cells,
         done=tuple(done),
         failed=tuple(failed),
         pending=tuple(pending),
-        total_units=float(sum(record.units for record in manifest.tasks)),
+        total_units=manifest.total_units,
     )
 
 

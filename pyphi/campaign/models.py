@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from typing import ClassVar
 from typing import Literal
 
 import msgspec
@@ -39,7 +40,7 @@ __all__ = [
     "MechanismsShardSpec",
     "PartitionRangeShardSpec",
     "PurviewRangeShardSpec",
-    "SIAShardTask",
+    "SIAShardSpec",
     "ScopeReport",
     "SweepTask",
     "TaskError",
@@ -50,37 +51,31 @@ Cell = tuple[str | int | float, str | None, tuple[int, ...], tuple[int, ...]]
 """One row of a table: the label of the substrate, the version of IIT or None for the
 active configuration, the candidate system and the state, as indices."""
 
-# ---- discriminated shard specifications ----
+# ---- the parts of a cause-effect structure that one task can compute ----
 
 
 @dataclass(frozen=True)
 class MechanismsShardSpec:
     """A task that evaluates a group of whole mechanisms."""
 
+    kind: ClassVar = "mechanisms"
+
     mechanisms: tuple[tuple[int, ...], ...]
     units: float = 0.0
     memory_bytes: int = 0
-
-    @property
-    def payload_kind(self) -> Literal["mechanisms"]:
-        """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
-        return "mechanisms"
 
 
 @dataclass(frozen=True)
 class PurviewRangeShardSpec:
     """A task that evaluates some of the purviews of one mechanism."""
 
+    kind: ClassVar = "purview_range"
+
     mechanism: tuple[int, ...]
     direction: str
     purviews: tuple[tuple[int, ...], ...]
     units: float = 0.0
     memory_bytes: int = 0
-
-    @property
-    def payload_kind(self) -> Literal["purview_range"]:
-        """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
-        return "purview_range"
 
 
 @dataclass(frozen=True)
@@ -91,6 +86,8 @@ class PartitionRangeShardSpec:
     first one after them. The latter is None in the task that goes to the end.
     """
 
+    kind: ClassVar = "partition_range"
+
     mechanism: tuple[int, ...]
     direction: str
     purview: tuple[int, ...]
@@ -98,13 +95,28 @@ class PartitionRangeShardSpec:
     units: float = 0.0
     memory_bytes: int = 0
 
+
+@dataclass(frozen=True)
+class SIAShardSpec:
+    """A task that finds φₛ, or evaluates some of the partitions of the system.
+
+    ``partitions`` is None if the task finds φₛ by itself. Otherwise it is given as
+    for :class:`PartitionRangeShardSpec`.
+    """
+
+    partitions: tuple[int, int | None] | None = None
+    units: float = 0.0
+    memory_bytes: int = 0
+
     @property
-    def payload_kind(self) -> Literal["partition_range"]:
+    def kind(self) -> Literal["whole_sia", "sia_range"]:
         """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
-        return "partition_range"
+        return "whole_sia" if self.partitions is None else "sia_range"
 
 
-type CESShardSpec = MechanismsShardSpec | PurviewRangeShardSpec | PartitionRangeShardSpec
+type CESShardSpec = (
+    MechanismsShardSpec | PurviewRangeShardSpec | PartitionRangeShardSpec | SIAShardSpec
+)
 
 
 # ---- task payloads ----
@@ -120,6 +132,8 @@ class SweepTask:
     analysis), and ``compute_ref`` is ``"module:name"`` for a callable.
     """
 
+    kind: ClassVar = "sweep_cells"
+
     task_id: int
     pyphi_version: str
     compute: str | None
@@ -128,7 +142,6 @@ class SweepTask:
     cells: tuple[Cell, ...]
     skip_uncomputable: bool
     scope: CESScope | None = None
-    kind: Literal["sweep_cells"] = "sweep_cells"
 
 
 @dataclass(frozen=True)
@@ -142,6 +155,8 @@ class MapSharedPayload:
 class MapTask:
     """A task that calls the function of a map campaign on some of the items."""
 
+    kind: ClassVar = "map_items"
+
     task_id: int
     pyphi_version: str
     fn_ref: str
@@ -149,12 +164,14 @@ class MapTask:
     item_indices: tuple[int, ...]
     items: tuple[Any, ...]
     has_shared: bool = False
-    kind: Literal["map_items"] = "map_items"
 
 
 @dataclass(frozen=True)
 class CESShardTask:
-    """A task that does part of the distinction search for one cell."""
+    """A task that computes a part of one cause-effect structure.
+
+    ``spec`` says which part.
+    """
 
     task_id: int
     pyphi_version: str
@@ -165,35 +182,9 @@ class CESShardTask:
     config_overrides: dict[str, Any]
     formalism: str | None
     spec: CESShardSpec
-    kind: Literal["ces_shard"] = "ces_shard"
 
 
-@dataclass(frozen=True)
-class SIAShardTask:
-    """A task that does all or part of the search for φₛ of one cell.
-
-    ``partitions`` is None if the task finds φₛ by itself. Otherwise the task
-    evaluates some of the partitions of the system, given as for
-    :class:`PartitionRangeShardSpec`.
-    """
-
-    task_id: int
-    pyphi_version: str
-    substrate_label: str | int | float
-    state: tuple[int, ...]
-    subset: tuple[int, ...] | None
-    config_overrides: dict[str, Any]
-    formalism: str | None
-    partitions: tuple[int, int | None] | None = None
-    kind: Literal["sia_shard"] = "sia_shard"
-
-    @property
-    def payload_kind(self) -> Literal["whole_sia", "sia_range"]:
-        """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
-        return "whole_sia" if self.partitions is None else "sia_range"
-
-
-type AnyCampaignTask = SweepTask | MapTask | CESShardTask | SIAShardTask
+type AnyCampaignTask = SweepTask | MapTask | CESShardTask
 
 
 # ---- task outputs ----
@@ -259,21 +250,23 @@ None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 3
+MANIFEST_VERSION = 4
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
-    """The entry of one task in ``manifest.json``."""
+    """The entry of one task in ``manifest.json``.
+
+    ``kind`` is one of those that :meth:`.CampaignPlan.task_kinds` lists, and
+    ``digest`` the checksum of the task's input files.
+    """
 
     task_id: int
     kind: str
     units: float
     memory_bytes: int
-    digest: str
-    substrates: tuple[str, ...] = ()
+    digest: str = ""
     cell_indices: tuple[int, ...] = ()
     item_indices: tuple[int, ...] = ()
-    formalisms: tuple[str | None, ...] = ()
 
 
 class CESGroupRecord(msgspec.Struct, frozen=True):
@@ -320,38 +313,48 @@ class CampaignManifest(msgspec.Struct, frozen=True):
 
     kind: Literal["sweep", "ces", "map"]
     pyphi_version: str
-    created: str
     active_version: str
     config_overrides: dict[str, Any]
     config_digests: dict[str, str]
     tasks: tuple[TaskRecord, ...]
     manifest_version: int = MANIFEST_VERSION
-    substrate_labels: tuple[str | int | float, ...] = ()
-    substrate_digests: dict[str, str] = msgspec.field(default_factory=dict)
-    has_resolution_states: bool = False
-    collection_digests: dict[str, str] = msgspec.field(default_factory=dict)
+    # Set when the directory is written
+    created: str = ""
+    substrate_digests: dict[str, str] = {}
+    file_digests: dict[str, str] = {}
     # Sweep / CES cell metadata
     cells: tuple[Cell, ...] = ()
     skipped_cells: tuple[Cell, ...] = ()
     compute: str | None = None
     compute_ref: str | None = None
-    has_scope: bool = False
     skip_uncomputable: bool = False
     weights: tuple[float, ...] = ()
     capped: tuple[bool, ...] = ()
     # CES sharding metadata
-    ces_compute: str = "ces"
-    sia_mode: str | None = None
+    sia_mode: str = "none"
     groups: tuple[CESGroupRecord, ...] = ()
     # Map metadata
     fn_ref: str | None = None
     n_items: int = 0
-    shared_digest: str | None = None
     # Packing & resource defaults
     jobs: int | None = None
     units_per_job: float | None = None
     infeasible_threshold: float = 1e9
     request_memory: str = "4GB"
+
+    @property
+    def n_cells(self) -> int:
+        """The number of cells, or of items if the campaign is a map."""
+        return self.n_items if self.kind == "map" else len(self.cells)
+
+    @property
+    def total_units(self) -> float:
+        """The estimated cost of all the tasks together, in work units."""
+        return float(sum(record.units for record in self.tasks))
+
+    def task_cells(self, record: TaskRecord) -> list[Cell]:
+        """Return the cells that a task computes, or helps to compute."""
+        return [self.cells[index] for index in record.cell_indices]
 
 
 # ---- inspection & report models ----
@@ -623,8 +626,8 @@ class CalibrationResult(Displayable, ToPandasMixin):
         Their CPU time, in seconds.
     total_units : float
         Their estimated cost, in work units.
-    by_payload_kind : dict
-        The median CPU seconds for each work unit, by the kind of work.
+    by_kind : dict
+        The median CPU seconds for each work unit, by the kind of task.
     """
 
     seconds_per_unit: float
@@ -633,7 +636,7 @@ class CalibrationResult(Displayable, ToPandasMixin):
     n_tasks: int
     total_cpu_s: float
     total_units: float
-    by_payload_kind: dict[str, float]
+    by_kind: dict[str, float]
 
     def units_for_runtime(self, seconds: float) -> float:
         """Return the number of work units that take about a given CPU time.
@@ -669,7 +672,7 @@ class CalibrationResult(Displayable, ToPandasMixin):
             Row("Total CPU time", f"{self.total_cpu_s:.3g} s"),
             Row("Total work units", f"{self.total_units:.3g}"),
         ]
-        for kind, rate in sorted(self.by_payload_kind.items()):
+        for kind, rate in sorted(self.by_kind.items()):
             rows.append(Row(f"  {kind} s / unit", f"{rate:.4g}"))
         return Description(
             title="CalibrationResult",

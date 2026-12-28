@@ -28,10 +28,10 @@ def test_prepare_ces_writes_shard_campaign(tmp_path):
     assert manifest["groups"][0]["formalism"] == "IIT_4_0_2026"
     assert (directory / "scope.json.gz").exists()
     assert camp.n_tasks == len(manifest["tasks"])
-    kinds = {t["kind"] for t in manifest["tasks"]}
-    assert kinds == {"ces_shard", "sia_shard"}
+    kinds = [t["kind"] for t in manifest["tasks"]]
+    assert set(kinds) == {"purview_range", "whole_sia"}
     task0 = load(directory / "tasks" / "task-0000.json.gz")
-    assert task0.kind in ("ces_shard", "sia_shard")
+    assert task0.spec.kind == kinds[0]
     assert (directory / "pyphi.sub").exists()
 
 
@@ -54,7 +54,7 @@ def test_precomputed_sia_skips_sia_shards(tmp_path):
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["sia_mode"] == "precomputed"
-    assert {t["kind"] for t in manifest["tasks"]} == {"ces_shard"}
+    assert all("sia" not in t["kind"] for t in manifest["tasks"])
     assert (directory / "sia.json.gz").exists()
 
 
@@ -73,7 +73,7 @@ def test_scope_lands_in_manifest_and_tasks(tmp_path):
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["groups"][0]["mechanisms_admitted"] == 4
     assert manifest["groups"][0]["mechanisms_connected"] == 4
-    ces_tasks = [t for t in manifest["tasks"] if t["kind"] == "ces_shard"]
+    ces_tasks = [t for t in manifest["tasks"] if t["kind"] != "whole_sia"]
     mechs = [
         m
         for t in ces_tasks
@@ -257,7 +257,7 @@ def test_multi_state_resolution_state_mapping_suppresses_sia_shards(tmp_path):
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["sia_mode"] == "none"
-    assert {t["kind"] for t in manifest["tasks"]} == {"ces_shard"}
+    assert all("sia" not in t["kind"] for t in manifest["tasks"])
     assert (directory / "resolution_state-0000.json.gz").exists()
     assert (directory / "resolution_state-0001.json.gz").exists()
 
@@ -276,7 +276,7 @@ def test_resolution_state_callable_form(tmp_path):
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["sia_mode"] == "none"
-    assert {t["kind"] for t in manifest["tasks"]} == {"ces_shard"}
+    assert all("sia" not in t["kind"] for t in manifest["tasks"])
 
 
 def test_resolution_state_type_validated_at_prepare(tmp_path):
@@ -490,10 +490,9 @@ def test_workloads_override_replaces_the_counting_walk(tmp_path):
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["groups"][0]["mechanisms_admitted"] == 1
     assert manifest["groups"][0]["mechanisms_connected"] == 1
-    ces_tasks = [t for t in manifest["tasks"] if t["kind"] == "ces_shard"]
+    ces_tasks = [t for t in manifest["tasks"] if t["kind"] != "whole_sia"]
     assert [t["units"] for t in ces_tasks] == [7.0]
     spec = load(directory / f"tasks/task-{ces_tasks[0]['task_id']:04d}.json.gz").spec
-    assert spec.payload_kind == "mechanisms"
     assert spec.mechanisms == ((0,),)
 
 
@@ -511,12 +510,8 @@ def test_workloads_override_splits_a_mechanism_the_model_would_not(tmp_path):
         workloads=override,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
-    kinds = {
-        load(directory / f"tasks/task-{t['task_id']:04d}.json.gz").spec.payload_kind
-        for t in manifest["tasks"]
-        if t["kind"] == "ces_shard"
-    }
-    assert kinds == {"purview_range"}
+    kinds = {t["kind"] for t in manifest["tasks"]}
+    assert kinds == {"purview_range", "whole_sia"}
 
 
 def test_workloads_override_rejects_multiple_planning_groups(tmp_path):

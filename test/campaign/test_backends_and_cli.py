@@ -349,7 +349,7 @@ def test_cli_full_lifecycle(tmp_path, capsys):
 
     assert cli_main(["metrics", d, "--csv"]) == 0
     csv_out = capsys.readouterr().out
-    assert "task_id,kind,payload_kind" in csv_out
+    assert "task_id,kind,status" in csv_out
 
     assert cli_main(["calibrate", d, "--json"]) == 0
     cal_json = json.loads(capsys.readouterr().out)

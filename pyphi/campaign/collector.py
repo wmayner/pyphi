@@ -39,6 +39,7 @@ from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
 from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import read_outputs
+from pyphi.campaign.store import resolution_state_filename
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
@@ -62,6 +63,7 @@ __all__ = [
 ]
 
 _RESOLUTION_STATE_WARN_UNITS = 12
+_SIA_KINDS = ("whole_sia", "sia_range")  # the tasks that search for φₛ
 
 
 def _label_formalism(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]]:
@@ -71,10 +73,6 @@ def _label_formalism(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, 
         (label, version if formalism is None else formalism, subset, state)
         for label, formalism, subset, state in cells
     ]
-
-
-def _manifest_cells(manifest: CampaignManifest) -> list[tuple[Any, ...]]:
-    return [_cell_key(cell) for cell in manifest.cells]
 
 
 def _results(
@@ -91,13 +89,10 @@ def _load_verified_task(
     directory: Path, manifest: CampaignManifest, record: TaskRecord
 ) -> Any:
     """Load a task file and check that it is the one the manifest records."""
-    task_path = directory / "tasks" / task_filename(record.task_id)
-    input_digests: dict[str, str] = {}
-    if record.kind in ("ces_shard", "sia_shard"):
-        label = str(manifest.cells[record.cell_indices[0]][0])
-        input_digests[label] = manifest.substrate_digests[label]
-    task, task_hash = load_artifact(task_path)
-    if combine_digests(task_hash, input_digests) != record.digest:
+    task, digest = load_artifact(directory / "tasks" / task_filename(record.task_id))
+    labels = {str(cell[0]) for cell in manifest.task_cells(record)}
+    inputs = {label: manifest.substrate_digests[label] for label in labels}
+    if combine_digests(digest, inputs) != record.digest:
         raise RuntimeError(f"task file digest mismatch for task {record.task_id}")
     return task
 
@@ -244,7 +239,7 @@ def _load_collection_input(
     directory: Path, manifest: CampaignManifest, name: str
 ) -> Any:
     path = directory / name
-    expected = manifest.collection_digests.get(name)
+    expected = manifest.file_digests.get(name)
     if expected is None:
         raise RuntimeError(f"missing collection input digest for {name}")
     value, _ = load_artifact(path, expected=expected)
@@ -355,13 +350,13 @@ def _merge_cell(
     from pyphi.models.distinctions import UnresolvedDistinctions
 
     if sia_override is not None or resolution_state_override is not None:
-        records = [record for record in records if record.kind != "sia_shard"]
+        records = [record for record in records if record.kind not in _SIA_KINDS]
     outputs = [outputs_by_id.get(record.task_id) for record in records]
     computed, missing = _merge_distinctions(
         [
             (_load_verified_task(directory, manifest, record).spec, output)
             for record, output in zip(records, outputs, strict=True)
-            if record.kind == "ces_shard"
+            if record.kind not in _SIA_KINDS
         ],
         system,
         scope,
@@ -374,7 +369,7 @@ def _merge_cell(
     elif resolution_state_override is not None:
         effective_sia_mode = "none"
     else:
-        effective_sia_mode = manifest.sia_mode or "none"
+        effective_sia_mode = manifest.sia_mode
 
     sia = sia_override
     if sia is None and effective_sia_mode == "precomputed":
@@ -385,7 +380,7 @@ def _merge_cell(
     sia_outputs = [
         output
         for record, output in zip(records, outputs, strict=True)
-        if record.kind == "sia_shard"
+        if record.kind in _SIA_KINDS
     ]
     if sia_outputs:
         found: list[Any] = [
@@ -414,9 +409,9 @@ def _merge_cell(
         config=config.snapshot(),
     )
 
-    if manifest.ces_compute == "all_distinctions":
+    if manifest.compute == "all_distinctions":
         result: Any = distinctions
-    elif manifest.ces_compute == "distinctions":
+    elif manifest.compute == "distinctions":
         from pyphi.formalism.iit4 import resolve_intrinsic_congruence
         from pyphi.models.distinctions import ResolvedDistinctions
 
@@ -479,7 +474,6 @@ def _collect_sweep(
 ) -> SweepResult:
     _warn_or_raise_incomplete(st, sorted({*st.failed, *st.pending}), partial)
 
-    cells = _manifest_cells(manifest)
     compute = (
         compute_arg(manifest.compute) if manifest.compute is not None else "callable"
     )
@@ -495,9 +489,9 @@ def _collect_sweep(
     skipped: list[tuple[Any, ...]] = []
     for cell_index, outcome in sorted(outcomes.items()):
         if outcome.status == "skipped":
-            skipped.append(cells[cell_index])
+            skipped.append(manifest.cells[cell_index])
         else:
-            keys.append(cells[cell_index])
+            keys.append(manifest.cells[cell_index])
             raw.append(outcome.result)
 
     rows = []
@@ -536,12 +530,12 @@ def _collect_ces(
 ) -> SweepResult:
     from pyphi.system import System
 
-    cells = _manifest_cells(manifest)
+    cells = manifest.cells
     if len(cells) > 1 and sia_override is not None:
         raise ValueError("sia applies only to single-cell campaigns")
     if resolution_state_override is not None and sia_override is not None:
         raise ValueError("pass either sia or resolution_state, not both")
-    if manifest.ces_compute == "all_distinctions" and (
+    if manifest.compute == "all_distinctions" and (
         resolution_state_override is not None or sia_override is not None
     ):
         raise ValueError(
@@ -549,30 +543,29 @@ def _collect_ces(
         )
     with config.override(**execution_overrides(manifest.config_overrides, None)):
         resolution_states = normalize_resolution_states(resolution_state_override, cells)
+    given = {resolution_state_filename(i): cell for i, cell in enumerate(cells)}
     if (
         resolution_states is None
         and sia_override is None
-        and manifest.has_resolution_states
+        and given.keys() <= manifest.file_digests.keys()
     ):
         resolution_states = {
-            _cell_key(cell): _load_collection_input(
-                directory, manifest, f"resolution_state-{cell_index:04d}.json.gz"
-            )
-            for cell_index, cell in enumerate(cells)
+            cell: _load_collection_input(directory, manifest, name)
+            for name, cell in given.items()
         }
 
     # Ignore superseded SIA shards when caller provides an explicit SIA or
     # resolution_state override.
     sia_superseded = sia_override is not None or resolution_state_override is not None
     superseded_ids = (
-        {r.task_id for r in manifest.tasks if r.kind == "sia_shard"}
+        {r.task_id for r in manifest.tasks if r.kind in _SIA_KINDS}
         if sia_superseded
         else set()
     )
     incomplete = sorted((set(st.failed) | set(st.pending)) - superseded_ids)
     _warn_or_raise_incomplete(st, incomplete, partial)
 
-    groups = {(g.label, g.formalism, tuple(g.subset)): g for g in manifest.groups}
+    groups = {(g.label, g.formalism, g.subset): g for g in manifest.groups}
     records_by_cell: dict[int, list[TaskRecord]] = {}
     for record in manifest.tasks:
         for cell_idx in record.cell_indices:
@@ -590,7 +583,7 @@ def _collect_ces(
     for cell_index, cell in enumerate(cells):
         label, formalism_, subset, state = cell
         substrate = substrates[str(label)]
-        group = groups[(label, formalism_, tuple(subset))]
+        group = groups[label, formalism_, subset]
         cell_records = records_by_cell.get(cell_index, [])
         with config.override(
             **execution_overrides(manifest.config_overrides, formalism_)
@@ -600,7 +593,7 @@ def _collect_ces(
                 raise RuntimeError(
                     f"manifest config digest mismatch for cell {cell_index}"
                 )
-            system = System(substrate, tuple(state), subset=tuple(subset))
+            system = System(substrate, state, subset=subset)
             scope = resolve_scope(user_scope, system.unit_labels)
             structure, report, cell_wall_s = _merge_cell(
                 directory,
@@ -611,13 +604,9 @@ def _collect_ces(
                 system,
                 scope,
                 sia_override,
-                (
-                    resolution_states.get(_cell_key(cell))
-                    if resolution_states is not None
-                    else None
-                ),
+                (resolution_states.get(cell) if resolution_states is not None else None),
             )
-            rows.append(_extract_row(structure, manifest.ces_compute))
+            rows.append(_extract_row(structure, manifest.compute))
         results.append(structure)
         reports.append((cell, report))
         with_provenance = getattr(structure, "with_provenance", None)
@@ -646,10 +635,8 @@ def _collect_ces(
     )
 
     labeled_cells = _label_formalism(cells, manifest)
-    df = _build_df(labeled_cells, rows, manifest.ces_compute)
-    skipped = _label_formalism(
-        [_cell_key(cell) for cell in manifest.skipped_cells], manifest
-    )
+    df = _build_df(labeled_cells, rows, manifest.compute)
+    skipped = _label_formalism(manifest.skipped_cells, manifest)
     return SweepResult(df=df, results=results, skipped=skipped)
 
 
@@ -730,19 +717,19 @@ def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame
         metrics = output.metrics or {}
         cpu_s = metrics.get("cpu_s")
         wall_s = metrics.get("wall_s")
-        units = float(metrics.get("units", record.units))
         rows.append(
             {
                 "task_id": record.task_id,
                 "kind": record.kind,
-                "payload_kind": metrics.get("payload_kind", record.kind),
                 "status": "ok" if output.succeeded else "error",
-                "units": units,
-                "memory_bytes": int(metrics.get("memory_bytes", record.memory_bytes)),
+                "units": record.units,
+                "memory_bytes": record.memory_bytes,
                 "wall_s": None if wall_s is None else float(wall_s),
                 "cpu_s": None if cpu_s is None else float(cpu_s),
                 "seconds_per_unit": (
-                    float(cpu_s) / units if cpu_s is not None and units > 0 else None
+                    float(cpu_s) / record.units
+                    if cpu_s is not None and record.units > 0
+                    else None
                 ),
                 "cache_hits": metrics.get("cache_hits"),
                 "cache_misses": metrics.get("cache_misses"),
@@ -753,7 +740,6 @@ def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame
         [
             "task_id",
             "kind",
-            "payload_kind",
             "status",
             "units",
             "memory_bytes",
@@ -779,10 +765,10 @@ def calibrate_metrics(df: pd.DataFrame) -> CalibrationResult:
     total_units = float(valid["units"].sum())
     rate = total_cpu / total_units
     by_kind: dict[str, float] = {}
-    for payload_kind, group in valid.groupby("payload_kind"):
+    for kind, group in valid.groupby("kind"):
         rates = [float(v) for v in group["seconds_per_unit"] if pd.notna(v)]
         if rates:
-            by_kind[str(payload_kind)] = statistics.median(rates)
+            by_kind[str(kind)] = statistics.median(rates)
     return CalibrationResult(
         seconds_per_unit=rate,
         reference_seconds_per_unit=SECONDS_PER_UNIT,
@@ -790,5 +776,5 @@ def calibrate_metrics(df: pd.DataFrame) -> CalibrationResult:
         n_tasks=len(valid),
         total_cpu_s=total_cpu,
         total_units=total_units,
-        by_payload_kind=by_kind,
+        by_kind=by_kind,
     )

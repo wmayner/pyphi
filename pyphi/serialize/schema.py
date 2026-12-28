@@ -919,7 +919,6 @@ class CESScopeSchema(msgspec.Struct, frozen=True, tag="ces_scope"):
 class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
     task_id: int
     pyphi_version: str
-    kind: str
     compute: "str | None"
     compute_ref: "str | None"
     config_overrides: dict[str, Any]
@@ -933,7 +932,6 @@ class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
 class MapTaskSchema(msgspec.Struct, frozen=True, tag="campaign_map_task"):
     task_id: int
     pyphi_version: str
-    kind: str
     fn_ref: str
     config_overrides: dict[str, Any]
     item_indices: tuple[int, ...]
@@ -982,17 +980,23 @@ class PartitionRangeShardSpecSchema(
     memory_bytes: int = 0
 
 
+class SIAShardSpecSchema(msgspec.Struct, frozen=True, tag="shard_spec_sia"):
+    partitions: tuple[int, int | None] | None = None
+    units: NumberSchema = 0.0
+    memory_bytes: int = 0
+
+
 CESShardSpecSchema = (
     MechanismsShardSpecSchema
     | PurviewRangeShardSpecSchema
     | PartitionRangeShardSpecSchema
+    | SIAShardSpecSchema
 )
 
 
 class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
     task_id: int
     pyphi_version: str
-    kind: str
     substrate_label: "str | int | float"
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
@@ -1000,18 +1004,6 @@ class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
     config_overrides: dict[str, Any]
     formalism: str | None
     spec: CESShardSpecSchema
-
-
-class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
-    task_id: int
-    pyphi_version: str
-    kind: str
-    substrate_label: "str | int | float"
-    state: tuple[int, ...]
-    subset: tuple[int, ...] | None
-    config_overrides: dict[str, Any]
-    formalism: str | None
-    partitions: tuple[int, int | None] | None = None
 
 
 class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_result"):
@@ -1194,8 +1186,8 @@ Schema = (
     | MechanismsShardSpecSchema
     | PurviewRangeShardSpecSchema
     | PartitionRangeShardSpecSchema
+    | SIAShardSpecSchema
     | CESShardTaskSchema
-    | SIAShardTaskSchema
     | SequenceSchema
 )
 

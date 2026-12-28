@@ -182,7 +182,7 @@ def test_system_construction_errors_record_each_shard_failure(tmp_path, monkeypa
     monkeypatch.setattr(System, "__init__", unreachable)
     ids = [
         next(row["task_id"] for row in manifest["tasks"] if row["kind"] == kind)
-        for kind in ("ces_shard", "sia_shard")
+        for kind in ("purview_range", "whole_sia")
     ]
     for task_id in ids:
         assert _run(directory, task_id) == 1

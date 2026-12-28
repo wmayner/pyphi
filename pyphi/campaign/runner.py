@@ -32,7 +32,7 @@ from pyphi.campaign.models import CESShardTask
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
-from pyphi.campaign.models import SIAShardTask
+from pyphi.campaign.models import SIAShardSpec
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import TASK_FILE_RE
@@ -56,7 +56,7 @@ __all__ = [
 def _task_labels(task: Any) -> set[Any]:
     if isinstance(task, SweepTask):
         return {cell[0] for cell in task.cells}
-    if isinstance(task, (CESShardTask, SIAShardTask)):
+    if isinstance(task, CESShardTask):
         return {task.substrate_label}
     return set()
 
@@ -71,22 +71,6 @@ def _cache_totals() -> tuple[int, int, int]:
         sum(i.misses for i in infos),
         sum(i.evictions for i in infos),
     )
-
-
-def _spec_metrics(task: Any) -> dict[str, Any]:
-    """Return the planned cost of a task, to be saved with its output."""
-    if isinstance(task, CESShardTask):
-        spec = task.spec
-        n_mechs = len(spec.mechanisms) if isinstance(spec, MechanismsShardSpec) else 1
-        return {
-            "payload_kind": spec.payload_kind,
-            "units": spec.units,
-            "memory_bytes": spec.memory_bytes,
-            "n_mechanisms": n_mechs,
-        }
-    if isinstance(task, SIAShardTask):
-        return {"payload_kind": task.payload_kind}
-    return {"payload_kind": task.kind}
 
 
 def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
@@ -151,6 +135,15 @@ def _run_ces_shard(
     spec = task.spec
     with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System(substrates[task.substrate_label], task.state, subset=task.subset)
+        if isinstance(spec, SIAShardSpec):
+
+            def search(partitions: tuple[int, int | None] | None) -> Any:
+                if partitions is None:
+                    return system.sia()
+                # `System.sia` could save the incomplete result in the disk cache.
+                return evaluate_range(partial(queries.sia, system), "system", partitions)
+
+            return _outcomes(search, [spec.partitions])
         if isinstance(spec, MechanismsShardSpec):
 
             def run_mechanism(mechanism: tuple[int, ...]) -> Any:
@@ -175,25 +168,6 @@ def _run_ces_shard(
             return _outcomes(find_mip, spec.purviews)
         query = partial(find_mip, spec.purview)
         return _outcomes(partial(evaluate_range, query, "mechanism"), [spec.partitions])
-
-
-def _run_sia_shard(
-    task: SIAShardTask, substrates: Mapping[Any, Any]
-) -> list[CellOutput]:
-    from pyphi.formalism import queries
-    from pyphi.formalism._partition_ranges import evaluate_range
-    from pyphi.system import System
-
-    with config.override(**execution_overrides(task.config_overrides, task.formalism)):
-        system = System(substrates[task.substrate_label], task.state, subset=task.subset)
-
-        def search(partitions: tuple[int, int | None] | None) -> Any:
-            if partitions is None:
-                return system.sia()
-            # `System.sia` could save the incomplete result in the disk cache.
-            return evaluate_range(partial(queries.sia, system), "system", partitions)
-
-        return _outcomes(search, [task.partitions])
 
 
 def load_task(
@@ -262,7 +236,7 @@ def execute_task_in_memory(
         formalisms: tuple[str | None, ...] = tuple(
             dict.fromkeys(cell[1] for cell in task.cells)
         )
-    elif isinstance(task, (CESShardTask, SIAShardTask)):
+    elif isinstance(task, CESShardTask):
         formalisms = (task.formalism,)
     else:
         formalisms = (None,)
@@ -283,8 +257,6 @@ def execute_task_in_memory(
         ):
             if isinstance(task, CESShardTask):
                 entries = _run_ces_shard(task, inputs)
-            elif isinstance(task, SIAShardTask):
-                entries = _run_sia_shard(task, inputs)
             elif isinstance(task, MapTask):
                 entries = _run_map_task(task, inputs)
             elif isinstance(task, SweepTask):
@@ -308,7 +280,6 @@ def execute_task_in_memory(
             "cache_hits": cache_delta[0],
             "cache_misses": cache_delta[1],
             "cache_evictions": cache_delta[2],
-            **_spec_metrics(task),
         },
     )
 

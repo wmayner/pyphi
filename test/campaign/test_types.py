@@ -14,7 +14,7 @@ from pyphi.campaign import MapTask
 from pyphi.campaign import MechanismsShardSpec
 from pyphi.campaign import PartitionRangeShardSpec
 from pyphi.campaign import PurviewRangeShardSpec
-from pyphi.campaign import SIAShardTask
+from pyphi.campaign import SIAShardSpec
 from pyphi.campaign import SweepTask
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -150,6 +150,8 @@ def test_ces_shard_task_roundtrip(tmp_path):
             units=4.0,
             memory_bytes=4096,
         ),
+        SIAShardSpec(partitions=(0, 2), units=2.0, memory_bytes=1024),
+        SIAShardSpec(),
     ):
         task = CESShardTask(
             task_id=1,
@@ -162,25 +164,7 @@ def test_ces_shard_task_roundtrip(tmp_path):
             formalism="IIT_4_0_2026",
             spec=spec,
         )
-        path = tmp_path / f"{spec.payload_kind}.json.gz"
-        save(task, path)
-        assert load(path) == task
-
-
-def test_sia_shard_task_roundtrip(tmp_path):
-    for partitions, kind in (((0, 2), "sia_range"), (None, "whole_sia")):
-        task = SIAShardTask(
-            task_id=2,
-            pyphi_version="test",
-            substrate_label="sys",
-            state=(1, 0, 0),
-            subset=None,
-            config_overrides={},
-            formalism="IIT_4_0_2026",
-            partitions=partitions,
-        )
-        assert task.payload_kind == kind
-        path = tmp_path / f"{kind}.json.gz"
+        path = tmp_path / f"{spec.kind}.json.gz"
         save(task, path)
         assert load(path) == task
 
@@ -191,6 +175,7 @@ def test_nonfinite_shard_costs_roundtrip(fmt):
         MechanismsShardSpec(((0,),), units=math.inf),
         PurviewRangeShardSpec((0,), "CAUSE", ((1,),), units=math.inf),
         PartitionRangeShardSpec((0,), "CAUSE", (1,), (0, 2), units=math.inf),
+        SIAShardSpec(units=math.inf),
     )
     cell = CellOutput(status="ok", result=specs)
     restored = serialize.loads(serialize.dumps(cell, format=fmt), format=fmt)

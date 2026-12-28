@@ -103,7 +103,7 @@ def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["sia_mode"] == "shards"
-    assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_shard") > 1
+    assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_range") > 1
 
     # ``System.sia`` can save its result in the disk cache, which must not have one
     # for a part of the partitions.
@@ -144,7 +144,7 @@ def test_partial_collect_before_the_sia_finishes(tmp_path, formalism):
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     sia_tasks = {
-        row["task_id"] for row in manifest["tasks"] if row["kind"] == "sia_shard"
+        row["task_id"] for row in manifest["tasks"] if row["kind"] == "whole_sia"
     }
     assert sia_tasks
     for row in manifest["tasks"]:
@@ -244,7 +244,7 @@ def test_scope_report_written_and_certified(tmp_path):
     # Delete one real output and ensure collection narrows the saved scope.
     manifest = json.loads((directory / "manifest.json").read_text())
     victim = next(
-        row["task_id"] for row in manifest["tasks"] if row["kind"] == "ces_shard"
+        row["task_id"] for row in manifest["tasks"] if row["kind"] != "whole_sia"
     )
     output_path(directory, victim).unlink()
     with pytest.warns(PyPhiWarning):
@@ -315,9 +315,8 @@ def test_partial_collect_reports_missing_groups(tmp_path):
     (victim,) = (
         task.task_id
         for path in (directory / "tasks").glob("task-*.json.gz")
-        if (task := load(path)).kind == "ces_shard"
-        and getattr(task.spec, "mechanism", None) == (1,)
-        and getattr(task.spec, "direction", None) == "CAUSE"
+        if getattr((task := load(path)).spec, "mechanism", None) == (1,)
+        and task.spec.direction == "CAUSE"
     )
     output_path(directory, victim).unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
@@ -334,8 +333,7 @@ def test_partial_collect_needs_every_range_of_partitions(tmp_path):
     task = next(
         task
         for path in sorted((directory / "tasks").glob("task-*.json.gz"))
-        if getattr(task := load(path), "spec", None)
-        and task.spec.payload_kind == "partition_range"
+        if (task := load(path)).spec.kind == "partition_range"
     )
     output_path(directory, task.task_id).unlink()
     with pytest.warns(PyPhiWarning, match="incomplete"):

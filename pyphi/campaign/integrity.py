@@ -26,6 +26,7 @@ import numpy as np
 from pyphi import serialize
 from pyphi._workflow import formalism_preset
 from pyphi.analysis import _check_options
+from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import TaskRecord
 from pyphi.conf import config
@@ -37,7 +38,6 @@ __all__ = [
     "compute_arg",
     "compute_spec",
     "config_digests",
-    "execution_digest",
     "execution_overrides",
     "file_digest",
     "format_memory",
@@ -264,11 +264,6 @@ def verify_staged_inputs(directory: Path, expected: str) -> None:
             raise RuntimeError(f"staged input digest mismatch for {name}")
 
 
-def execution_digest(task_path: Path, input_digests: Mapping[str, str]) -> str:
-    """Return a checksum of a task file and the inputs that it reads."""
-    return combine_digests(file_digest(task_path), input_digests)
-
-
 def combine_digests(task_hash: str, input_digests: Mapping[str, str]) -> str:
     """Combine the checksum of a task with those of its inputs."""
     return _digest([task_hash, dict(input_digests)])
@@ -356,9 +351,7 @@ def compute_arg(name: str | None) -> Any:
     return None if name == FULL_COMPUTE else name
 
 
-def validate_output(
-    output: Any, record: TaskRecord, config_digests: Mapping[str, str]
-) -> None:
+def validate_output(output: Any, record: TaskRecord, manifest: CampaignManifest) -> None:
     """Check that a task output belongs to a campaign.
 
     An output that has errors only is accepted if it comes from the task, since
@@ -370,8 +363,8 @@ def validate_output(
         The output.
     record : TaskRecord
         The task that it should come from.
-    config_digests : mapping
-        The checksums of the campaign's settings, by version of IIT.
+    manifest : CampaignManifest
+        The manifest of the campaign.
 
     Raises
     ------
@@ -392,8 +385,9 @@ def validate_output(
     metrics = output.metrics or {}
     if metrics.get("task_digest") != record.digest:
         raise ValueError("the inputs of the task were different")
+    formalisms = {cell[1] for cell in manifest.task_cells(record)} or {None}
     if metrics.get("config_digests") != {
-        formalism or "ambient": config_digests[formalism or "ambient"]
-        for formalism in record.formalisms or (None,)
+        formalism or "ambient": manifest.config_digests[formalism or "ambient"]
+        for formalism in formalisms
     }:
         raise ValueError("the settings were different")

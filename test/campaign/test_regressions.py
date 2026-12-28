@@ -49,7 +49,7 @@ def check_distinctions(tmp_path, substrate, state, formalism="IIT_4_0_2026"):
     options = {"states": state, "formalisms": formalism, "compute": "distinctions"}
     reference = sweep(substrate, parallel=False, progress=False, **options)
     camp = execute(Campaign.ces(substrate, **options), tmp_path)
-    assert all(record.kind == "ces_shard" for record in camp.manifest.tasks)
+    assert all("sia" not in record.kind for record in camp.manifest.tasks)
     pd.testing.assert_frame_equal(camp.collect().df, reference.df)
 
 

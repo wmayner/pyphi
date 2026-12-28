@@ -206,10 +206,10 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
             scope=scope,
             units_per_job=10_000.0,
         )
-        assert ces_plan._sia_mode == "whole"
         assert ces_plan.task_kinds().get("whole_sia") == 1
-        assert ces_plan._groups[0].mechanisms_admitted == 70 + 70 * 69 // 2
-        assert ces_plan._groups[0].mechanisms_connected == 140
+        (group,) = ces_plan._manifest.groups
+        assert group.mechanisms_admitted == 70 + 70 * 69 // 2
+        assert group.mechanisms_connected == 140
 
         # Campaign.sweep under UPPER_BOUND must assign positive solver-aware weight.
         sweep_plan = Campaign.sweep(
@@ -228,7 +228,6 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
             scope=CESScope.up_to_order(1),
             units_per_job=100.0,
         )
-        assert dp_plan._sia_mode == "whole"
         assert dp_plan.task_kinds().get("whole_sia") == 1
 
 
@@ -266,7 +265,7 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
     assert errs[0].to_pandas()["task_id"].iloc[0] == 0
 
 
-# ---- collect(dir, sia=ub_sia) certification & superseded sia_shard skipping ----
+# ---- collect(sia=...) if the campaign's own search for φₛ is pending ----
 
 
 def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_bound(
@@ -277,9 +276,9 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
     camp = Campaign.ces(
         sub, states=state, formalisms="IIT_4_0_2026", units_per_job=1e9
     ).write(tmp_path / "camp")
-    # Run ONLY the CES shards, leaving SIA shard(s) pending!
-    ces_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "ces_shard"]
-    sia_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "sia_shard"]
+    # Leave the search for φₛ pending.
+    ces_ids = [r.task_id for r in camp.manifest.tasks if r.kind != "whole_sia"]
+    sia_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "whole_sia"]
     assert ces_ids and sia_ids
     camp.run(task_ids=ces_ids, mode="sequential", progress=False)
     assert camp.status().pending == tuple(sia_ids)
@@ -290,7 +289,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
         ub_sia = System(sub, state).sia()
     assert ub_sia.config.formalism.iit.mip_search == "UPPER_BOUND"
 
-    # collect_one(sia=ub_sia) succeeds WITHOUT partial=True even though sia_shard is pending!
+    # This works without partial=True.
     ces = camp.collect_one(sia=ub_sia)
     assert ces.sia == ub_sia
     report = camp.scope_report()
@@ -383,7 +382,7 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
         units_per_job=110.0,
     ).write(tmp_path / "ces-dist")
     assert camp.manifest.sia_mode == "none"
-    assert all(r.kind == "ces_shard" for r in camp.manifest.tasks)
+    assert all("sia" not in r.kind for r in camp.manifest.tasks)
 
     camp.run(mode="sequential", progress=False)
     res = camp.collect()
@@ -400,12 +399,13 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
 
 
 def test_metrics_and_calibration(tmp_path):
-    camp = Campaign.ces(
+    plan = Campaign.ces(
         examples.basic_substrate(),
         states=(1, 0, 0),
         formalisms="IIT_4_0_2026",
         units_per_job=110.0,
-    ).write(tmp_path / "cal-camp")
+    )
+    camp = plan.write(tmp_path / "cal-camp")
     # Before execution, calibrate raises cleanly.
     with pytest.raises(ValueError, match="no completed tasks"):
         camp.calibrate()
@@ -413,13 +413,13 @@ def test_metrics_and_calibration(tmp_path):
     camp.run(mode="sequential", progress=False)
     df = camp.metrics()
     assert len(df) == camp.n_tasks
-    assert {"task_id", "kind", "payload_kind", "units", "wall_s", "cpu_s"} <= set(
-        df.columns
-    )
+    assert {"task_id", "kind", "units", "wall_s", "cpu_s"} <= set(df.columns)
+    assert dict(df.kind.value_counts()) == plan.task_kinds()
     cal = camp.calibrate()
     assert cal.n_tasks == camp.n_tasks
     assert cal.seconds_per_unit >= 0.0
     assert cal.total_units > 0.0
+    assert cal.by_kind.keys() == plan.task_kinds().keys()
     assert "CalibrationResult" in str(cal)
     assert cal.to_pandas()["n_tasks"].iloc[0] == camp.n_tasks
     if cal.seconds_per_unit > 0:

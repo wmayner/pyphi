@@ -36,16 +36,14 @@ def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):
     for row in manifest["tasks"]:
         task = load(directory / "tasks" / f"task-{row['task_id']:04d}.json.gz")
         out = load_output(directory, row["task_id"])
-        seen.add("sia" if row["kind"] == "sia_shard" else task.spec.payload_kind)
-        if row["kind"] == "sia_shard":
-            assert len(out.entries) == 1
-        elif task.spec.payload_kind == "mechanisms":
+        seen.add(row["kind"])
+        if row["kind"] == "mechanisms":
             assert len(out.entries) == len(task.spec.mechanisms)
-        elif task.spec.payload_kind == "purview_range":
+        elif row["kind"] == "purview_range":
             assert len(out.entries) == len(task.spec.purviews)
         else:
             assert len(out.entries) == 1
-    assert seen == expected | {"sia"}
+    assert seen == expected | {"whole_sia"}
 
 
 def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
@@ -131,7 +129,6 @@ def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
     ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
-    seen_kinds = set()
     for row in manifest["tasks"]:
         out = load_output(directory, row["task_id"])
         metrics = out.metrics
@@ -141,11 +138,6 @@ def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
         assert metrics["cache_hits"] >= 0
         assert metrics["cache_misses"] > 0
         assert metrics["cache_evictions"] == 0
-        if row["kind"] == "ces_shard":
-            assert metrics["units"] == row["units"]
-            assert metrics["memory_bytes"] == row["memory_bytes"]
-            seen_kinds.add(metrics["payload_kind"])
-    assert "mechanisms" in seen_kinds
 
 
 def _ring_substrate(units, radius=2):
@@ -187,12 +179,10 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
     manifest = json.loads((directory / "manifest.json").read_text())
     observed = {}
     for row in manifest["tasks"]:
-        if row["kind"] != "ces_shard":
+        if row["kind"] == "whole_sia":
             continue
         metrics = load_output(directory, row["task_id"]).metrics
-        observed.setdefault(metrics["payload_kind"], []).append(
-            metrics["cpu_s"] / metrics["units"]
-        )
+        observed.setdefault(row["kind"], []).append(metrics["cpu_s"] / row["units"])
     assert {"mechanisms", "purview_range"} <= set(observed), sorted(observed)
     per_form = {kind: sorted(rates)[len(rates) // 2] for kind, rates in observed.items()}
     slowest, fastest = max(per_form.values()), min(per_form.values())

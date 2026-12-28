@@ -31,7 +31,7 @@ def _system():
 def test_generous_budget_yields_mechanism_shards():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         specs = plan_ces_shards(_system(), CESScope(), units_per_job=1e9)
-    assert all(s.payload_kind == "mechanisms" for s in specs)
+    assert all(s.kind == "mechanisms" for s in specs)
     covered = sorted(m for s in specs for m in s.mechanisms)
     assert covered == sorted([(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)])
 
@@ -66,7 +66,7 @@ def test_tiny_budget_divides_the_partitions_of_a_purview(settings):
         specs = plan_ces_shards(system, CESScope(), units_per_job=70.0)
         ranges = {}
         for spec in specs:
-            if spec.payload_kind == "partition_range":
+            if spec.kind == "partition_range":
                 key = spec.mechanism, spec.direction, spec.purview
                 ranges.setdefault(key, []).append(spec.partitions)
         assert len(ranges[(0, 1, 2), "EFFECT", (0, 1, 2)]) > 1
@@ -75,7 +75,7 @@ def test_tiny_budget_divides_the_partitions_of_a_purview(settings):
         whole = [
             (spec.mechanism, spec.direction, purview)
             for spec in specs
-            if spec.payload_kind == "purview_range"
+            if spec.kind == "purview_range"
             for purview in spec.purviews
         ]
         assert sorted([*whole, *ranges]) == sorted(
@@ -92,7 +92,7 @@ def test_faster_searches_are_not_divided():
         with pytest.warns(PyPhiWarning, match=r"units_per_job=2 is too small") as seen:
             specs = plan_ces_shards(_system(), CESScope(), units_per_job=2.0)
         assert len(seen) == 1
-        assert {spec.payload_kind for spec in specs} == {"purview_range"}
+        assert {spec.kind for spec in specs} == {"purview_range"}
         assert [spec.partitions for spec in _plan_sia(_system(), 2.0)] == [None]
 
 
@@ -212,7 +212,7 @@ def test_memory_classes_stratify_purview_ranges():
         specs = plan_ces_shards(
             _system(), CESScope(), units_per_job=200.0, memory_floor_bytes=0
         )
-    ranges = [s for s in specs if s.payload_kind == "purview_range"]
+    ranges = [s for s in specs if s.kind == "purview_range"]
     assert ranges
     alphabet = _system().substrate.factored_tpm.alphabet_sizes
     units = defaultdict(list)
@@ -263,7 +263,7 @@ def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
             System(d6, (0,) * 6), scope6, units_per_job=100_000.0
         )
         assert ces_specs
-        assert all(s.payload_kind != "partition_range" for s in ces_specs)
+        assert all(s.kind != "partition_range" for s in ces_specs)
 
 
 def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep():
@@ -277,7 +277,8 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
     with config.override(**presets.iit4_2026, **PIN):
         base = estimate_analysis(sub, compute="sia")
         full = estimate_analysis(sub, compute="ces")
-        (task,) = Campaign.ces(sub, states=state, units_per_job=1e12)._planned_tasks[1:]
+        plan = Campaign.ces(sub, states=state, units_per_job=1e12)
+        (task,) = plan._manifest.tasks[1:]
         assert task.units == 2 * base.system_partition_units + full.distinction_units
         for compute, scope in (
             ("sia", None),

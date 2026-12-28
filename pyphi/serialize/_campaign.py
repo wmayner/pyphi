@@ -28,7 +28,7 @@ def _register_campaign() -> None:
     from pyphi.campaign.models import MissingResult
     from pyphi.campaign.models import PartitionRangeShardSpec
     from pyphi.campaign.models import PurviewRangeShardSpec
-    from pyphi.campaign.models import SIAShardTask
+    from pyphi.campaign.models import SIAShardSpec
     from pyphi.campaign.models import SweepTask
     from pyphi.scope import AxisScope
     from pyphi.scope import CESScope
@@ -61,7 +61,6 @@ def _register_campaign() -> None:
     _ENCODERS[SweepTask] = lambda t: schema.CampaignTaskSchema(
         task_id=t.task_id,
         pyphi_version=t.pyphi_version,
-        kind=t.kind,
         compute=t.compute,
         compute_ref=t.compute_ref,
         config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
@@ -77,7 +76,6 @@ def _register_campaign() -> None:
         return SweepTask(
             task_id=s.task_id,
             pyphi_version=s.pyphi_version,
-            kind="sweep_cells",
             compute=s.compute,
             compute_ref=s.compute_ref,
             config_overrides=dict(s.config_overrides),
@@ -91,7 +89,6 @@ def _register_campaign() -> None:
     _ENCODERS[MapTask] = lambda t: schema.MapTaskSchema(
         task_id=t.task_id,
         pyphi_version=t.pyphi_version,
-        kind=t.kind,
         fn_ref=t.fn_ref,
         config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
         item_indices=tuple(t.item_indices),
@@ -101,7 +98,6 @@ def _register_campaign() -> None:
     _DECODERS[schema.MapTaskSchema] = lambda s: MapTask(
         task_id=s.task_id,
         pyphi_version=s.pyphi_version,
-        kind="map_items",
         fn_ref=s.fn_ref,
         config_overrides=dict(s.config_overrides),
         item_indices=tuple(s.item_indices),
@@ -235,11 +231,21 @@ def _register_campaign() -> None:
         memory_bytes=s.memory_bytes,
     )
 
+    _ENCODERS[SIAShardSpec] = lambda s: schema.SIAShardSpecSchema(
+        partitions=s.partitions,
+        units=_number(s.units),
+        memory_bytes=int(s.memory_bytes),
+    )
+    _DECODERS[schema.SIAShardSpecSchema] = lambda s: SIAShardSpec(
+        partitions=s.partitions,
+        units=from_schema(s.units),
+        memory_bytes=s.memory_bytes,
+    )
+
     # Sharded tasks.
     _ENCODERS[CESShardTask] = lambda t: schema.CESShardTaskSchema(
         task_id=t.task_id,
         pyphi_version=t.pyphi_version,
-        kind=t.kind,
         substrate_label=t.substrate_label,
         state=tuple(t.state),
         subset=None if t.subset is None else tuple(t.subset),
@@ -253,7 +259,6 @@ def _register_campaign() -> None:
         return CESShardTask(
             task_id=s.task_id,
             pyphi_version=s.pyphi_version,
-            kind="ces_shard",
             substrate_label=s.substrate_label,
             state=s.state,
             subset=None if s.subset is None else tuple(s.subset),
@@ -264,30 +269,3 @@ def _register_campaign() -> None:
         )
 
     _DECODERS[schema.CESShardTaskSchema] = _decode_ces_shard_task
-
-    _ENCODERS[SIAShardTask] = lambda t: schema.SIAShardTaskSchema(
-        task_id=t.task_id,
-        pyphi_version=t.pyphi_version,
-        kind=t.kind,
-        substrate_label=t.substrate_label,
-        state=tuple(t.state),
-        subset=None if t.subset is None else tuple(t.subset),
-        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
-        formalism=t.formalism,
-        partitions=t.partitions,
-    )
-
-    def _decode_sia_shard_task(s: schema.SIAShardTaskSchema) -> Any:
-        return SIAShardTask(
-            task_id=s.task_id,
-            pyphi_version=s.pyphi_version,
-            kind="sia_shard",
-            substrate_label=s.substrate_label,
-            state=s.state,
-            subset=None if s.subset is None else tuple(s.subset),
-            config_overrides=dict(s.config_overrides),
-            formalism=s.formalism,
-            partitions=s.partitions,
-        )
-
-    _DECODERS[schema.SIAShardTaskSchema] = _decode_sia_shard_task

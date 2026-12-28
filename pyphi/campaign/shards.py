@@ -25,6 +25,7 @@ from pyphi.campaign.models import CESShardSpec
 from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import PartitionRangeShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
+from pyphi.campaign.models import SIAShardSpec
 from pyphi.conf import config
 from pyphi.cost import AnalysisEstimate
 from pyphi.cost import MechanismWorkload
@@ -47,15 +48,6 @@ __all__ = [
     "plan_ces_shards",
     "plan_sia_shards",
 ]
-
-
-@dataclass(frozen=True)
-class SIAShardSpec:
-    """The plan of one :class:`~pyphi.campaign.SIAShardTask`."""
-
-    units: float
-    memory_bytes: int
-    partitions: tuple[int, int | None] | None = None
 
 
 def _ranges(count: int, parts: int) -> list[tuple[int, int | None]]:

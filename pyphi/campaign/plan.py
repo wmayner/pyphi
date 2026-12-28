@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections import Counter
 from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 from datetime import UTC
 from datetime import datetime
@@ -21,14 +24,16 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
 
+import msgspec
+
 from pyphi import serialize
 from pyphi._workflow import formalism_preset
 from pyphi.analysis import _check_options
 from pyphi.campaign.integrity import check_packing
+from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import compute_spec
 from pyphi.campaign.integrity import config_digests
-from pyphi.campaign.integrity import execution_digest
 from pyphi.campaign.integrity import file_digest
 from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
@@ -41,7 +46,6 @@ from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import CESShardTask
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
-from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.shards import _reserve_shards
@@ -49,6 +53,7 @@ from pyphi.campaign.shards import _state_reserve
 from pyphi.campaign.shards import plan_ces_shards
 from pyphi.campaign.shards import plan_sia_shards
 from pyphi.campaign.store import SHARED_FILENAME
+from pyphi.campaign.store import resolution_state_filename
 from pyphi.campaign.store import save_manifest
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
@@ -211,28 +216,26 @@ def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
 
 
 def normalize_resolution_states(
-    resolution_state: Any, cells: list[Any]
-) -> dict[tuple[Any, ...], Any] | None:
+    resolution_state: Any, cells: Sequence[Cell]
+) -> dict[Cell, Any] | None:
     """Return one validated state specification for each cell, or None if none given.
 
     Parameters
     ----------
     resolution_state : optional
         The ``resolution_state`` argument of :meth:`.Campaign.ces`.
-    cells : list
+    cells : sequence
         The ``(label, formalism, subset, state)`` cells of the campaign.
     """
     if resolution_state is None:
         return None
-    for label, formalism_, subset, state in cells:
-        if (formalism_ or config.formalism.iit.version) == "IIT_3_0":
+    for cell in cells:
+        if (cell[1] or config.formalism.iit.version) == "IIT_3_0":
             raise ValueError(
                 "resolution_state has no meaning under IIT 3.0, whose "
-                "cause-effect structures have no congruence to resolve; cell "
-                f"{(label, formalism_, tuple(subset), tuple(state))!r} is under "
-                "IIT 3.0. Prepare IIT 3.0 cells in a campaign without it"
+                f"cause-effect structures have no congruence to resolve; cell {cell!r} "
+                "is under IIT 3.0. Prepare IIT 3.0 cells in a campaign without it"
             )
-    keys = [_cell_key(cell) for cell in cells]
     if isinstance(resolution_state, Mapping):
         state_keyed = all(
             isinstance(k, tuple) and all(isinstance(x, int) for x in k)
@@ -240,9 +243,9 @@ def normalize_resolution_states(
         )
         if state_keyed:
             for axis, values in (
-                ("substrate", {k[0] for k in keys}),
-                ("formalism", {k[1] for k in keys}),
-                ("subset", {k[2] for k in keys}),
+                ("substrate", {cell[0] for cell in cells}),
+                ("formalism", {cell[1] for cell in cells}),
+                ("subset", {cell[2] for cell in cells}),
             ):
                 if len(values) > 1:
                     raise ValueError(
@@ -251,7 +254,7 @@ def normalize_resolution_states(
                         "mapping by full cell tuples "
                         "(label, formalism, subset, state) instead"
                     )
-            label0, formalism0, subset0, _ = keys[0]
+            label0, formalism0, subset0, _ = cells[0]
             lookup = {
                 (label0, formalism0, subset0, tuple(state)): spec
                 for state, spec in resolution_state.items()
@@ -260,12 +263,12 @@ def normalize_resolution_states(
             lookup = {_cell_key(k): v for k, v in resolution_state.items()}
     elif callable(resolution_state):
         lookup = {}
-        for key in keys:
+        for cell in cells:
             try:
-                lookup[key] = resolution_state(key)
+                lookup[cell] = resolution_state(cell)
             except KeyError:
                 raise ValueError(
-                    f"resolution_state has no entry for cell {key!r}"
+                    f"resolution_state has no entry for cell {cell!r}"
                 ) from None
     else:
         if len(cells) > 1:
@@ -274,27 +277,15 @@ def normalize_resolution_states(
                 "campaigns; pass a mapping keyed by cell tuple or state, "
                 "or a callable cell -> specification"
             )
-        lookup = {keys[0]: resolution_state}
+        lookup = {cells[0]: resolution_state}
 
-    resolved: dict[tuple[Any, ...], Any] = {}
-    for key in keys:
-        if key not in lookup:
-            raise ValueError(f"resolution_state has no entry for cell {key!r}")
-        spec = lookup[key]
-        _validate_resolution_spec(spec, key)
-        resolved[key] = spec
+    resolved: dict[Cell, Any] = {}
+    for cell in cells:
+        if cell not in lookup:
+            raise ValueError(f"resolution_state has no entry for cell {cell!r}")
+        _validate_resolution_spec(lookup[cell], cell)
+        resolved[cell] = lookup[cell]
     return resolved
-
-
-@dataclass(frozen=True)
-class _PlannedTask:
-    task: AnyCampaignTask
-    units: float
-    memory_bytes: int
-    substrates: tuple[str, ...]
-    cell_indices: tuple[int, ...] = ()
-    item_indices: tuple[int, ...] = ()
-    formalisms: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -307,54 +298,31 @@ class CampaignPlan(Displayable, ToPandasMixin):
 
     Attributes
     ----------
-    kind : {"sweep", "ces", "map"}
-        The kind of campaign.
     warnings : tuple of str
         What was found while planning that may need attention, such as cells or
         tasks above ``infeasible_threshold``.
     """
 
-    kind: Literal["sweep", "ces", "map"]
-    _planned_tasks: tuple[_PlannedTask, ...]
-    _substrates: tuple[tuple[str | int | float, Any], ...]
-    _overrides: dict[str, Any]
-    _config_digests: dict[str, str]
-    _active_version: str
-    _request_memory: str
-    _infeasible_threshold: float
-    _jobs: int | None = None
-    _units_per_job: float | None = None
-    # Sweep / CES fields
-    _cells: tuple[Cell, ...] = ()
-    _skipped_cells: tuple[Cell, ...] = ()
-    _compute: str | None = None
-    _compute_ref: str | None = None
-    _scope: CESScope | None = None
-    _skip_uncomputable: bool = False
-    _weights: tuple[float, ...] = ()
-    _capped: tuple[bool, ...] = ()
-    # CES fields
-    _ces_compute: str = "ces"
-    _sia_mode: str | None = None
-    _groups: tuple[CESGroupRecord, ...] = ()
-    _sia: Any = None
-    _resolution_states: dict[tuple[Any, ...], Any] | None = None
-    # Map fields
-    _fn_ref: str | None = None
-    _n_items: int = 0
-    _shared: dict[str, Any] | None = None
-    # Admission notices collected at plan time
+    _manifest: CampaignManifest  # :meth:`write` adds the checksums of the files
+    _tasks: tuple[AnyCampaignTask, ...]
+    _substrates: tuple[tuple[str | int | float, Any], ...] = ()
+    _files: dict[str, Any] = field(default_factory=dict)  # other inputs, by file name
     warnings: tuple[str, ...] = ()
+
+    @property
+    def kind(self) -> Literal["sweep", "ces", "map"]:
+        """The kind of campaign: ``"sweep"``, ``"ces"`` or ``"map"``."""
+        return self._manifest.kind
 
     @property
     def n_tasks(self) -> int:
         """The number of tasks."""
-        return len(self._planned_tasks)
+        return len(self._tasks)
 
     @property
     def n_cells(self) -> int:
         """The number of cells, or of items if the campaign is a map."""
-        return self._n_items if self.kind == "map" else len(self._cells)
+        return self._manifest.n_cells
 
     @property
     def total_units(self) -> float:
@@ -363,7 +331,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
         A work unit is about the work of evaluating one mechanism partition. For
         a map, this is the sum of the item weights.
         """
-        return float(sum(t.units for t in self._planned_tasks))
+        return self._manifest.total_units
 
     @property
     def estimated_cpu_seconds(self) -> float:
@@ -384,11 +352,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
         dict
             The number of tasks for each memory size, as in ``{"4096MB": 12}``.
         """
-        counts: dict[str, int] = {}
-        for pt in self._planned_tasks:
-            label = format_memory(pt.memory_bytes)
-            counts[label] = counts.get(label, 0) + 1
-        return counts
+        return dict(Counter(format_memory(r.memory_bytes) for r in self._manifest.tasks))
 
     def task_kinds(self) -> dict[str, int]:
         """Count the tasks by the kind of work they do.
@@ -403,17 +367,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             and purview), ``"whole_sia"`` (the search for φₛ) and
             ``"sia_range"`` (some partitions of the system).
         """
-        counts: dict[str, int] = {}
-        for pt in self._planned_tasks:
-            t = pt.task
-            if isinstance(t, CESShardTask):
-                k = t.spec.payload_kind
-            elif isinstance(t, SIAShardTask):
-                k = t.payload_kind
-            else:
-                k = t.kind
-            counts[k] = counts.get(k, 0) + 1
-        return counts
+        return dict(Counter(record.kind for record in self._manifest.tasks))
 
     def _pandas_record(self) -> dict[str, Any]:
         return {
@@ -493,105 +447,37 @@ class CampaignPlan(Displayable, ToPandasMixin):
             )
 
         directory.mkdir(parents=True)
-        (directory / "outputs").mkdir()
-        (directory / "logs").mkdir()
-        substrates_dir = directory / "substrates"
-        tasks_dir = directory / "tasks"
-        tasks_dir.mkdir()
-
-        substrate_digests: dict[str, str] = {}
+        for name in ("outputs", "logs", "tasks"):
+            (directory / name).mkdir()
         if self._substrates:
-            substrates_dir.mkdir()
-            for label, substrate in self._substrates:
-                path = substrates_dir / substrate_filename(label)
-                serialize.save(substrate, path)
-                substrate_digests[str(label)] = file_digest(path)
+            (directory / "substrates").mkdir()
 
-        shared_digest: str | None = None
-        if self._shared is not None:
-            shared_path = directory / SHARED_FILENAME
-            serialize.save(MapSharedPayload(kwargs=dict(self._shared)), shared_path)
-            shared_digest = file_digest(shared_path)
+        def save(value: Any, name: str) -> str:
+            """Write an input file and return its checksum."""
+            serialize.save(value, directory / name)
+            return file_digest(directory / name)
 
-        collection_digests: dict[str, str] = {}
-
-        def save_input(name: str, value: Any) -> None:
-            path = directory / name
-            serialize.save(value, path)
-            collection_digests[name] = file_digest(path)
-
-        if self._scope is not None:
-            save_input("scope.json.gz", self._scope)
-        if self._sia is not None:
-            save_input("sia.json.gz", self._sia)
-        if self._resolution_states is not None:
-            for cell_index, cell in enumerate(self._cells):
-                save_input(
-                    f"resolution_state-{cell_index:04d}.json.gz",
-                    self._resolution_states[_cell_key(cell)],
-                )
-
-        task_records: list[TaskRecord] = []
-        for pt in self._planned_tasks:
-            task = pt.task
-            t_path = tasks_dir / task_filename(task.task_id)
-            serialize.save(task, t_path)
-            input_digests: dict[str, str] = {}
-            if isinstance(task, SweepTask):
-                for cell in task.cells:
-                    lbl = str(cell[0])
-                    input_digests[lbl] = substrate_digests[lbl]
-            elif isinstance(task, (CESShardTask, SIAShardTask)):
-                lbl = str(task.substrate_label)
-                input_digests[lbl] = substrate_digests[lbl]
-            elif isinstance(task, MapTask) and shared_digest is not None:
-                input_digests["shared"] = shared_digest
-
-            digest = execution_digest(t_path, input_digests)
-            task_records.append(
-                TaskRecord(
-                    task_id=task.task_id,
-                    kind=task.kind,
-                    units=float(pt.units),
-                    memory_bytes=int(pt.memory_bytes),
-                    digest=digest,
-                    substrates=pt.substrates,
-                    cell_indices=pt.cell_indices,
-                    item_indices=pt.item_indices,
-                    formalisms=pt.formalisms,
-                )
+        substrates = {
+            str(label): save(substrate, f"substrates/{substrate_filename(label)}")
+            for label, substrate in self._substrates
+        }
+        files = {name: save(value, name) for name, value in self._files.items()}
+        records = []
+        for task, record in zip(self._tasks, self._manifest.tasks, strict=True):
+            labels = {str(cell[0]) for cell in self._manifest.task_cells(record)}
+            inputs = {label: substrates[label] for label in labels}
+            if SHARED_FILENAME in files:
+                inputs["shared"] = files[SHARED_FILENAME]
+            digest = save(task, f"tasks/{task_filename(task.task_id)}")
+            records.append(
+                msgspec.structs.replace(record, digest=combine_digests(digest, inputs))
             )
-
-        manifest = CampaignManifest(
-            kind=self.kind,
-            pyphi_version=_pyphi_version(),
+        manifest = msgspec.structs.replace(
+            self._manifest,
             created=datetime.now(UTC).isoformat(),
-            active_version=self._active_version,
-            config_overrides=self._overrides,
-            config_digests=self._config_digests,
-            tasks=tuple(task_records),
-            substrate_labels=tuple(label for label, _ in self._substrates),
-            substrate_digests=substrate_digests,
-            collection_digests=collection_digests,
-            has_resolution_states=self._resolution_states is not None,
-            cells=self._cells,
-            skipped_cells=self._skipped_cells,
-            compute=self._compute,
-            compute_ref=self._compute_ref,
-            has_scope=self._scope is not None,
-            skip_uncomputable=self._skip_uncomputable,
-            weights=self._weights,
-            capped=self._capped,
-            ces_compute=self._ces_compute,
-            sia_mode=self._sia_mode,
-            groups=self._groups,
-            fn_ref=self._fn_ref,
-            n_items=self._n_items,
-            shared_digest=shared_digest,
-            jobs=self._jobs,
-            units_per_job=self._units_per_job,
-            infeasible_threshold=self._infeasible_threshold,
-            request_memory=self._request_memory,
+            tasks=tuple(records),
+            substrate_digests=substrates,
+            file_digests=files,
         )
         save_manifest(directory, manifest)
 
@@ -715,64 +601,49 @@ def plan_sweep(
         notices.append(message)
         warnings.warn(message, PyPhiWarning, stacklevel=2)
 
-    bins = _pack(weights, jobs, units_per_job)
     overrides = wire_overrides()
-    cfg_digests = config_digests(overrides, (cell[1] for cell in cells))
-
-    planned_tasks: list[_PlannedTask] = []
-    for task_id, cell_indices in enumerate(bins):
-        task_cells = tuple(
-            (label, formalism, tuple(subset), tuple(state))
-            for label, formalism, subset, state in (cells[i] for i in cell_indices)
-        )
-        task_substrates = tuple(
-            substrate_filename(lbl) for lbl in dict.fromkeys(c[0] for c in task_cells)
-        )
-        task_formalisms = tuple(dict.fromkeys(c[1] for c in task_cells))
+    tasks: list[SweepTask] = []
+    records: list[TaskRecord] = []
+    for task_id, indices in enumerate(_pack(weights, jobs, units_per_job)):
         task = SweepTask(
             task_id=task_id,
             pyphi_version=_pyphi_version(),
             compute=compute_name,
             compute_ref=compute_ref,
             config_overrides=overrides,
-            cells=task_cells,
+            cells=tuple(cells[i] for i in indices),
             skip_uncomputable=skip_uncomputable,
             scope=scope,
         )
-        planned_tasks.append(
-            _PlannedTask(
-                task=task,
-                units=float(sum(weights[i] for i in cell_indices)),
+        tasks.append(task)
+        records.append(
+            TaskRecord(
+                task_id=task_id,
+                kind=task.kind,
+                units=float(sum(weights[i] for i in indices)),
                 memory_bytes=memory_bytes,
-                substrates=task_substrates,
-                cell_indices=tuple(cell_indices),
-                formalisms=task_formalisms,
+                cell_indices=tuple(indices),
             )
         )
-
-    return CampaignPlan(
+    manifest = CampaignManifest(
         kind="sweep",
-        _planned_tasks=tuple(planned_tasks),
-        _substrates=tuple(labeled),
-        _overrides=overrides,
-        _config_digests=cfg_digests,
-        _active_version=config.formalism.iit.version,
-        _request_memory=request_memory,
-        _infeasible_threshold=infeasible_threshold,
-        _jobs=jobs,
-        _units_per_job=units_per_job,
-        _cells=tuple(
-            (label, formalism, tuple(subset), tuple(state))
-            for label, formalism, subset, state in cells
-        ),
-        _compute=compute_name,
-        _compute_ref=compute_ref,
-        _scope=scope,
-        _skip_uncomputable=skip_uncomputable,
-        _weights=tuple(weights),
-        _capped=tuple(capped),
-        warnings=tuple(notices),
+        pyphi_version=_pyphi_version(),
+        active_version=config.formalism.iit.version,
+        config_overrides=overrides,
+        config_digests=config_digests(overrides, (cell[1] for cell in cells)),
+        tasks=tuple(records),
+        cells=tuple(cells),
+        compute=compute_name,
+        compute_ref=compute_ref,
+        skip_uncomputable=skip_uncomputable,
+        weights=tuple(weights),
+        capped=tuple(capped),
+        jobs=jobs,
+        units_per_job=units_per_job,
+        infeasible_threshold=infeasible_threshold,
+        request_memory=request_memory,
     )
+    return CampaignPlan(manifest, tuple(tasks), tuple(labeled), warnings=tuple(notices))
 
 
 def _workload_axis(
@@ -811,7 +682,8 @@ def _workload_axis(
 
 
 def _cell_sia_specs(
-    data: dict,
+    specs: list,
+    estimate: Any,
     index: int,
     cell: tuple,
     substrates: dict,
@@ -822,13 +694,12 @@ def _cell_sia_specs(
     """Add the work caused by tied states to one cell's system-search tasks."""
     from pyphi.system import System
 
-    specs = data["sia_specs"]
-    if not specs or not data["sia_est"].conditional_composition:
+    if not specs or not estimate.conditional_composition:
         return specs
     label, formalism, subset, state = cell
     with config.override(**formalism_preset(formalism), progress_bars=False):
         system = System(substrates[label], tuple(state), subset=subset)
-        reserve = _state_reserve(system, data["sia_est"])
+        reserve = _state_reserve(system, estimate)
     if reserve.capped:
         notices.append(f"Cell {index} has a partial estimate for state ties")
     if reserve.pairs <= 1:
@@ -1006,15 +877,15 @@ def plan_ces(
         )
 
     needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
-    group_keys: list[tuple[Any, str | None, tuple[int, ...]]] = []
-    group_data: dict[tuple[Any, str | None, tuple[int, ...]], dict[str, Any]] = {}
+    groups: dict[tuple[Any, ...], CESGroupRecord] = {}
+    # The scope and the tasks of each group, and the cost of its search for φₛ.
+    group_parts: dict[tuple[Any, ...], tuple[Any, ...]] = {}
     notices: list[str] = []
 
     for label, formalism_, subset, state in cells:
         key = (label, formalism_, subset)
-        if key in group_data:
+        if key in groups:
             continue
-        group_keys.append(key)
         with config.override(**formalism_preset(formalism_), progress_bars=False):
             system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
@@ -1070,150 +941,93 @@ def plan_ces(
                         raise ValueError(msg)
                     notices.append(msg)
                     warnings.warn(msg, PyPhiWarning, stacklevel=2)
-            group_data[key] = {
-                "resolved": resolved,
-                "admitted": admitted_count,
-                "connected": len(group_workloads),
-                "ces_specs": ces_specs,
-                "sia_specs": sia_specs,
-                "sia_est": sia_est,
-                "subset": tuple(system.unit_indices),
-                "system_solver": sia_est.system_solver if sia_est is not None else None,
-            }
+            groups[key] = CESGroupRecord(
+                label=label,
+                formalism=formalism_,
+                subset=subset,
+                mechanisms_admitted=admitted_count,
+                mechanisms_connected=len(group_workloads),
+                system_solver=None if sia_est is None else sia_est.system_solver,
+                units=float(sum(spec.units for spec in [*ces_specs, *sia_specs])),
+            )
+            group_parts[key] = resolved, ces_specs, sia_specs, sia_est
 
     overrides = wire_overrides()
-    cfg_digests = config_digests(overrides, (cell[1] for cell in cells))
-    planned_tasks: list[_PlannedTask] = []
-    task_id = 0
-    has_divided_sia = False
-    has_whole_sia = False
-
-    for cell_index, (label, formalism_, subset, state) in enumerate(cells):
-        data = group_data[(label, formalism_, subset)]
-        sub_file = (substrate_filename(label),)
-        for spec in data["ces_specs"]:
-            task = CESShardTask(
-                task_id=task_id,
-                pyphi_version=_pyphi_version(),
-                substrate_label=label,
-                state=tuple(state),
-                subset=data["subset"],
-                scope=data["resolved"],
-                config_overrides=overrides,
-                formalism=formalism_,
-                spec=spec,
-            )
-            planned_tasks.append(
-                _PlannedTask(
-                    task=task,
-                    units=float(spec.units),
-                    memory_bytes=int(spec.memory_bytes),
-                    substrates=sub_file,
-                    cell_indices=(cell_index,),
-                    formalisms=(formalism_,),
-                )
-            )
-            task_id += 1
+    tasks: list[CESShardTask] = []
+    records: list[TaskRecord] = []
+    for cell_index, cell in enumerate(cells):
+        label, formalism_, subset, state = cell
+        resolved, ces_specs, sia_specs, sia_est = group_parts[label, formalism_, subset]
         sia_specs = _cell_sia_specs(
-            data,
+            sia_specs,
+            sia_est,
             cell_index,
-            cells[cell_index],
+            cell,
             substrate_map,
             notices,
             infeasible_threshold,
             strict,
         )
-        for sia_spec in sia_specs:
-            if sia_spec.partitions is not None:
-                has_divided_sia = True
-            else:
-                has_whole_sia = True
-            sia_task = SIAShardTask(
-                task_id=task_id,
-                pyphi_version=_pyphi_version(),
-                substrate_label=label,
-                state=tuple(state),
-                subset=data["subset"],
-                config_overrides=overrides,
-                formalism=formalism_,
-                partitions=sia_spec.partitions,
-            )
-            planned_tasks.append(
-                _PlannedTask(
-                    task=sia_task,
-                    units=float(sia_spec.units),
-                    memory_bytes=int(sia_spec.memory_bytes),
-                    substrates=sub_file,
-                    cell_indices=(cell_index,),
-                    formalisms=(formalism_,),
+        for spec in [*ces_specs, *sia_specs]:
+            tasks.append(
+                CESShardTask(
+                    task_id=len(tasks),
+                    pyphi_version=_pyphi_version(),
+                    substrate_label=label,
+                    state=state,
+                    subset=subset,
+                    scope=resolved,
+                    config_overrides=overrides,
+                    formalism=formalism_,
+                    spec=spec,
                 )
             )
-            task_id += 1
+            records.append(
+                TaskRecord(
+                    task_id=len(records),
+                    kind=spec.kind,
+                    units=float(spec.units),
+                    memory_bytes=int(spec.memory_bytes),
+                    cell_indices=(cell_index,),
+                )
+            )
 
+    kinds = {record.kind for record in records}
     if sia is not None:
         sia_mode = "precomputed"
-    elif compute == "all_distinctions" or resolution_states is not None:
-        sia_mode = "none"
-    elif has_divided_sia:
+    elif "sia_range" in kinds:
         sia_mode = "shards"
-    elif has_whole_sia:
+    elif "whole_sia" in kinds:
         sia_mode = "whole"
     else:
         sia_mode = "none"
 
-    group_records = tuple(
-        CESGroupRecord(
-            label=label,
-            formalism=formalism_,
-            subset=group_data[key]["subset"],
-            mechanisms_admitted=group_data[key]["admitted"],
-            mechanisms_connected=group_data[key]["connected"],
-            system_solver=group_data[key]["system_solver"],
-            units=float(
-                sum(
-                    s.units
-                    for s in group_data[key]["ces_specs"] + group_data[key]["sia_specs"]
-                )
-            ),
-        )
-        for key in group_keys
-        for label, formalism_, _subset in [key]
-    )
+    files: dict[str, Any] = {"scope.json.gz": user_scope}
+    if sia is not None:
+        files["sia.json.gz"] = sia
+    if resolution_states is not None:
+        for cell_index, cell in enumerate(cells):
+            files[resolution_state_filename(cell_index)] = resolution_states[cell]
 
-    canonical_cells = tuple(
-        (
-            label,
-            formalism_,
-            group_data[(label, formalism_, subset)]["subset"],
-            tuple(state),
-        )
-        for label, formalism_, subset, state in cells
-    )
-    canonical_skipped = tuple(
-        (label, formalism_, tuple(subset), tuple(state))
-        for label, formalism_, subset, state in skipped_cells
-    )
-
-    return CampaignPlan(
+    manifest = CampaignManifest(
         kind="ces",
-        _planned_tasks=tuple(planned_tasks),
-        _substrates=tuple(labeled),
-        _overrides=overrides,
-        _config_digests=cfg_digests,
-        _active_version=config.formalism.iit.version,
-        _request_memory=request_memory,
-        _infeasible_threshold=infeasible_threshold,
-        _units_per_job=None if units_per_job is None else budget,
-        _cells=canonical_cells,
-        _skipped_cells=canonical_skipped,
-        _scope=user_scope,
-        _skip_uncomputable=skip_uncomputable,
-        _ces_compute=compute,
-        _sia_mode=sia_mode,
-        _groups=group_records,
-        _sia=sia,
-        _resolution_states=resolution_states,
-        warnings=tuple(notices),
+        pyphi_version=_pyphi_version(),
+        active_version=config.formalism.iit.version,
+        config_overrides=overrides,
+        config_digests=config_digests(overrides, (cell[1] for cell in cells)),
+        tasks=tuple(records),
+        cells=tuple(cells),
+        skipped_cells=tuple(skipped_cells),
+        compute=compute,
+        skip_uncomputable=skip_uncomputable,
+        sia_mode=sia_mode,
+        groups=tuple(groups.values()),
+        units_per_job=None if units_per_job is None else budget,
+        infeasible_threshold=infeasible_threshold,
+        request_memory=request_memory,
+    )
+    return CampaignPlan(
+        manifest, tuple(tasks), tuple(labeled), files, warnings=tuple(notices)
     )
 
 
@@ -1310,16 +1124,15 @@ def plan_map(
             notices.append(msg)
             warnings.warn(msg, PyPhiWarning, stacklevel=2)
 
-    bins = _pack(item_weights, jobs, units_per_job)
     overrides = wire_overrides()
-    cfg_digests = config_digests(overrides, (None,))
 
     # Pre-validate serializability of items & shared payload before write().
     if shared_dict is not None:
         serialize.dumps(MapSharedPayload(kwargs=shared_dict), format="msgpack")
 
-    planned_tasks: list[_PlannedTask] = []
-    for task_id, indices in enumerate(bins):
+    tasks: list[MapTask] = []
+    records: list[TaskRecord] = []
+    for task_id, indices in enumerate(_pack(item_weights, jobs, units_per_job)):
         task = MapTask(
             task_id=task_id,
             pyphi_version=_pyphi_version(),
@@ -1331,31 +1144,32 @@ def plan_map(
         )
         # Fail fast on unserializable items at plan time.
         serialize.dumps(task, format="json")
-        planned_tasks.append(
-            _PlannedTask(
-                task=task,
+        tasks.append(task)
+        records.append(
+            TaskRecord(
+                task_id=task_id,
+                kind=task.kind,
                 units=float(sum(item_weights[i] for i in indices)),
                 memory_bytes=memory_bytes,
-                substrates=(),
                 item_indices=tuple(indices),
-                formalisms=(None,),
             )
         )
-
-    return CampaignPlan(
+    manifest = CampaignManifest(
         kind="map",
-        _planned_tasks=tuple(planned_tasks),
-        _substrates=(),
-        _overrides=overrides,
-        _config_digests=cfg_digests,
-        _active_version=config.formalism.iit.version,
-        _request_memory=request_memory,
-        _infeasible_threshold=infeasible_threshold,
-        _jobs=jobs,
-        _units_per_job=units_per_job,
-        _fn_ref=fn_ref,
-        _n_items=len(items_list),
-        _shared=shared_dict,
-        _weights=tuple(item_weights),
-        warnings=tuple(notices),
+        pyphi_version=_pyphi_version(),
+        active_version=config.formalism.iit.version,
+        config_overrides=overrides,
+        config_digests=config_digests(overrides, (None,)),
+        tasks=tuple(records),
+        fn_ref=fn_ref,
+        n_items=len(items_list),
+        weights=tuple(item_weights),
+        jobs=jobs,
+        units_per_job=units_per_job,
+        infeasible_threshold=infeasible_threshold,
+        request_memory=request_memory,
     )
+    files = {}
+    if shared_dict is not None:
+        files[SHARED_FILENAME] = MapSharedPayload(kwargs=shared_dict)
+    return CampaignPlan(manifest, tuple(tasks), (), files, warnings=tuple(notices))

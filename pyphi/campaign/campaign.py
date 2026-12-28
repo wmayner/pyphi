@@ -149,8 +149,7 @@ class Campaign(Displayable, ToPandasMixin):
     @property
     def n_cells(self) -> int:
         """The number of cells, or of items if the campaign is a map."""
-        manifest = self._manifest
-        return manifest.n_items if manifest.kind == "map" else len(manifest.cells)
+        return self._manifest.n_cells
 
     # ---- lifecycle methods ----
 

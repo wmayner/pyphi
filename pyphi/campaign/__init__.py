@@ -46,7 +46,7 @@ from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import PartitionRangeShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ScopeReport
-from pyphi.campaign.models import SIAShardTask
+from pyphi.campaign.models import SIAShardSpec
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
@@ -74,7 +74,7 @@ __all__ = [
     "MechanismsShardSpec",
     "PartitionRangeShardSpec",
     "PurviewRangeShardSpec",
-    "SIAShardTask",
+    "SIAShardSpec",
     "ScopeReport",
     "SlurmBackend",
     "SweepTask",
