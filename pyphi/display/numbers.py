@@ -29,31 +29,29 @@ def format_count(n: int) -> str:
 
 
 def format_duration(seconds: float) -> str:
-    """Return a duration in the largest unit that gives a number of at least 2.
+    """Return an approximate duration as text, with two significant figures.
 
     Parameters
     ----------
     seconds : float
-        The duration, which can be infinite.
+        The duration in seconds.
 
     Returns
     -------
     str
-        For example ``"7 minutes"``, or ``"less than 2 seconds"``.
+        The duration in the largest unit of which there are at least two, such as
+        ``"0.35 seconds"``, ``"2.5 hours"`` or ``"12,000 years"``.
     """
-    if math.isinf(seconds):
-        return "more than 1e+300 years"
-    for unit, length in (
-        ("years", 365.25 * 86_400),
-        ("days", 86_400),
-        ("hours", 3_600),
+    unit, size = "seconds", 1
+    for name, length in (
         ("minutes", 60),
-        ("seconds", 1),
+        ("hours", 3_600),
+        ("days", 86_400),
+        ("years", 31_557_600),
     ):
         if seconds >= 2 * length:
-            number = seconds / length
-            return f"{number:,.0f} {unit}" if number < 10**6 else f"{number:.1e} {unit}"
-    return "less than 2 seconds"
+            unit, size = name, length
+    return f"{float(f'{seconds / size:.1e}'):,g} {unit}"
 
 
 def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:

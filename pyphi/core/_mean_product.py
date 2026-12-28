@@ -94,14 +94,19 @@ def mean_product(
     """
     named = [_Table(array, inputs, k) for k, (array, inputs) in enumerate(tables)]
     shape = [table.states for table in named]
-    halves, held, cost = _plan(named)
-    if halves is None:
+    sizes = {
+        p: size
+        for array, inputs in tables
+        for p, size in zip(inputs, array.shape, strict=False)
+    }
+    entries = math.prod(shape) * math.prod(sizes.values())
+    if entries <= _SMALL_PRODUCT or len(tables) == 1 or not sizes:
         return _directly(named)
+    halves, held, cost = _plan(named, sizes)
     if cost > MAX_COST:
-        inputs = {p for table in named for p in table.inputs}
         raise ValueError(
             f"unconstrained forward effect repertoire over mechanism "
-            f"{tuple(sorted(inputs))} is infeasible at this size: it needs about "
+            f"{tuple(sorted(sizes))} is infeasible at this size: it needs about "
             f"{cost:,} multiplications (limit {MAX_COST:,})"
         )
     order = [table.position for half in halves for table in reversed(half)]
@@ -109,30 +114,34 @@ def mean_product(
     return np.ascontiguousarray(result.transpose(np.argsort(order)))
 
 
-def mean_product_cost(
-    tables: Sequence[tuple[NDArray[np.float64], tuple[int, ...]]],
+def multiplications(
+    inputs: Sequence[tuple[int, ...]], states: Sequence[int], sizes: Mapping[int, int]
 ) -> int:
     """Return about how many multiplications :func:`mean_product` needs.
 
-    Only the shapes of the arrays matter, not their values.
+    Parameters
+    ----------
+    inputs : sequence of tuple of int
+        For each unit, the inputs that its table has.
+    states : sequence of int
+        For each unit, its number of states.
+    sizes : mapping of int to int
+        The number of states of each input.
     """
-    return _plan([_Table(array, inputs, 0) for array, inputs in tables])[2]
+    if len(inputs) < 2:
+        return math.prod(states) * math.prod(sizes.values())
+    # The plan doesn't depend on the probabilities.
+    tables = [
+        _Table(np.empty((*(0 for _ in own), k)), own, position)
+        for position, (own, k) in enumerate(zip(inputs, states, strict=True))
+    ]
+    return _plan(tables, sizes)[2]
 
 
-def _plan(tables: Sequence[_Table]) -> tuple[_Halves | None, list[int], int]:
-    """Decide how to compute the average.
-
-    Returns the two halves, or None if it is best to form the whole product at once,
-    then the inputs to hold in each of their states, and the cost.
-    """
-    sizes = {
-        p: size
-        for array, inputs, _ in tables
-        for p, size in zip(inputs, array.shape, strict=False)
-    }
-    entries = math.prod(table.states for table in tables) * math.prod(sizes.values())
-    if entries <= _SMALL_PRODUCT or len(tables) == 1 or not sizes:
-        return None, [], _ENTRY_COST * entries
+def _plan(
+    tables: Sequence[_Table], sizes: Mapping[int, int]
+) -> tuple[_Halves, list[int], int]:
+    """Return the two halves, the inputs to hold fixed, and the multiplications."""
     halves = _divide(tables, sizes)
     held: list[int] = []
     left = dict(sizes)

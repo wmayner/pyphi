@@ -1,5 +1,7 @@
 """Tests for pyphi.cost: the single-system analysis workload pre-flight."""
 
+import math
+import time
 from math import comb
 
 import numpy as np
@@ -12,6 +14,7 @@ from pyphi.cost import _Counter
 from pyphi.cost import _system_partition_count
 from pyphi.cost import estimate_analysis
 from pyphi.cost import partition_sweep_count
+from pyphi.cost import runtime_seconds
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from pyphi.scope import CESScope
@@ -263,7 +266,7 @@ class TestBudget:
         for counted in (
             "purview_evaluations",
             "mechanism_partition_sweeps",
-            "total_units",
+            "estimated_seconds",
         ):
             values = [getattr(est, counted) for est in (*partial, exact)]
             assert values[0] > 0
@@ -344,8 +347,9 @@ class TestScopedEstimation:
         workloads = mechanism_workloads(substrate, scope=scope)
         scoped = estimate_analysis(substrate, compute="ces", scope=scope)
         assert set(workloads) == {(0,), (0, 1), (0, 2), (0, 1, 2)}
-        units = sum(w.units for w in workloads.values())
-        assert units == scoped.distinction_units > 0
+        assert runtime_seconds(
+            sum(w.units for w in workloads.values())
+        ) == pytest.approx(scoped.distinction_seconds)
 
     def test_partition_sweep_count_matches_enumeration(self):
         from pyphi.cost import partition_sweep_count
@@ -434,7 +438,7 @@ def test_mechanisms_do_not_use_up_the_limit_before_any_purview():
 def test_counts_match_the_purviews_that_the_analysis_considers(seed):
     """Counting groups of units gives the same as listing every mechanism and
     purview, for random connections and for a scope that allows everything."""
-    from pyphi.cost import pair_work_units
+    from pyphi.cost import _pair_seconds
 
     rng = np.random.default_rng(seed)
     n = 5
@@ -453,7 +457,7 @@ def test_counts_match_the_purviews_that_the_analysis_considers(seed):
     expected = (
         len(pairs),
         sum(partition_sweep_count(m, p) for m, p, _ in pairs),
-        sum(pair_work_units(*pair) for pair in pairs),
+        pytest.approx(sum(_pair_seconds(*pair) for pair in pairs)),
     )
     everything = CESScope(max_purview_order_by_mechanism_order=((1, n),))
     for scope in (None, everything):
@@ -462,7 +466,7 @@ def test_counts_match_the_purviews_that_the_analysis_considers(seed):
         assert expected == (
             estimate.purview_evaluations,
             estimate.mechanism_partition_sweeps,
-            estimate.distinction_units,
+            estimate.distinction_seconds,
         )
 
 
@@ -491,17 +495,6 @@ def test_large_networks_are_counted_exactly():
     single = n * (2 ** (n - 1) - 1) + n * (2 ** (n - 1) - n)
     larger = (2**n - 1 - n) ** 2 - comb(n, 2)
     assert no_loops.purview_evaluations == 2 * (single + larger)
-
-
-def test_enumerated_system_partitions_cost_the_same_each():
-    from pyphi.cost import SYSTEM_PARTITION_UNITS
-
-    with pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION"):
-        estimate = estimate_analysis(_dense3(), compute="sia")
-        assert estimate.system_solver == "enumerated"
-        assert estimate.system_partitions == 6
-        assert estimate.system_partition_units == 6 * SYSTEM_PARTITION_UNITS
-    assert SYSTEM_PARTITION_UNITS > 1
 
 
 class TestSpecifiedStateAxis:
@@ -673,20 +666,17 @@ def test_relation_ceiling_respects_the_representation_budget():
 
 def test_estimate_of_a_search_that_leaves_most_partitions_out():
     """Its work doesn't grow with the number of partitions."""
-    from pyphi.cost import runtime_seconds
-
     sub = majority_ring_substrate(14)
     with pyphi.config.override(**pyphi.iit4_2026):
         searched = estimate_analysis(sub, compute="sia")
         assert searched.system_solver == "searched"
         assert "exact search" in str(searched)
-        assert searched.system_partition_units is not None
-        assert 1.0 < runtime_seconds(searched.system_partition_units) < 60.0
+        assert searched.system_partition_seconds < 10
 
     with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
         est_enum = estimate_analysis(sub, compute="sia")
         assert est_enum.system_solver == "enumerated"
-        assert est_enum.system_partition_units == est_enum.system_partitions * 17
+        assert est_enum.system_partition_seconds > 1e-4 * est_enum.system_partitions
 
     # compute="full" is accepted as an alias for None.
     assert estimate_analysis(_dense3(), compute="full") == estimate_analysis(_dense3())
@@ -702,7 +692,6 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
         est14 = estimate_analysis(ring14, compute="sia")
     assert est14.system_solver == "upper_bound"
     assert "upper bound (local search)" in str(est14)
-    assert est14.system_partition_units == 4 * 14 * 14
     assert est14.specified_state_evaluations == 2 * (1 << 14)
 
     # 100u ring under UPPER_BOUND uses factored elimination and exact scoped walk.
@@ -767,7 +756,7 @@ def test_a_system_that_is_not_strongly_connected_needs_no_search(version):
         [np.array([0.5, 0.5]), *[copy] * (n - 1)], [(), *((i,) for i in range(n - 1))]
     )
     phi = estimate_analysis(chain, compute="sia", formalism=version)
-    assert phi.system_partitions == phi.total_units == 0
+    assert phi.system_partitions == phi.estimated_seconds == 0
     assert phi.system_solver is None
     assert not phi.conditional_composition
 
@@ -776,7 +765,7 @@ def test_a_system_that_is_not_strongly_connected_needs_no_search(version):
         chain, compute="all_distinctions", formalism=version
     )
     assert structure.system_partitions == 0
-    assert structure.distinction_units == distinctions.distinction_units > 0
+    assert structure.distinction_seconds == distinctions.distinction_seconds > 0
     states = None if version == "IIT_3_0" else 2 * 2**n
     assert structure.specified_state_evaluations == states
 
@@ -794,51 +783,28 @@ def test_inputs_in_common_take_most_of_the_search_for_the_specified_state():
     assert 10 < seconds(20, 10) < seconds(20, 12)
 
 
-def test_a_time_that_is_too_large_for_a_float_is_infinite():
-    copies = pyphi.Substrate.from_factors(
-        [np.array([[0.9, 0.1], [0.2, 0.8]])] * 1100,
-        [((i + 1) % 1100,) for i in range(1100)],
-    )
-    estimate = estimate_analysis(copies, compute="sia")
-    assert estimate.estimated_seconds == np.inf
-    assert "years" in str(estimate)
-
-
 def test_estimates_grow_with_the_system_whatever_the_method():
     """They don't jump or fall where another method takes over."""
     from test.golden.perf_fixtures import noisy_ring
 
-    units = []
     seconds = []
     for n in (4, 6, 8, 9, 10, 12):
         est = estimate_analysis(noisy_ring(n, seed=0), compute="sia")
-        expected_solver = "tabulated" if n < 8 else "searched"
-        assert est.system_solver == expected_solver
-        assert est.system_partition_units is not None
-        units.append(est.system_partition_units)
+        assert est.system_solver == ("tabulated" if n < 8 else "searched")
         seconds.append(est.estimated_seconds)
-    assert units == sorted(units)
-    assert seconds == sorted(seconds)
-    assert units[0] < units[2] < units[3] < units[-1]
+    assert seconds == sorted(set(seconds))
 
 
-def test_iit3_sia_prices_per_cut_ces():
-    """Under IIT 3.0, system_solver='iit3' prices one CES per cut rather than 17/cut."""
-    from pyphi.cost import SYSTEM_PARTITION_UNITS
-
+def test_iit3_computes_the_distinctions_for_every_partition():
     with IIT_3_CONFIG:
-        est_sia = estimate_analysis(_dense3(), compute="sia")
-        est_full = estimate_analysis(_dense3(), compute="full")
-    assert est_sia.system_solver == "iit3"
-    assert est_full.system_solver == "iit3"
-    assert "IIT 3.0" in str(est_sia)
-    assert (
-        est_sia.system_partition_units
-        > est_sia.system_partitions * SYSTEM_PARTITION_UNITS
-    )
-    assert est_full.system_partition_units == (
-        est_full.system_partitions * est_full.distinction_units
-    )
+        phi = estimate_analysis(_dense3(), compute="sia")
+        structure = estimate_analysis(_dense3(), compute="full")
+    assert phi.system_solver == structure.system_solver == "iit3"
+    assert "IIT 3.0" in str(phi)
+    # The 6 partitions change only a part of the distinctions.
+    assert phi.system_partitions == 6
+    assert 1 < phi.system_partition_seconds / structure.distinction_seconds < 6
+    assert phi.system_partition_seconds == structure.system_partition_seconds
 
 
 def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
@@ -849,8 +815,8 @@ def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
         scoped = estimate_analysis(
             _dense3(), compute="full", scope=CESScope.up_to_order(1)
         )
-    assert scoped.distinction_units < full.distinction_units
-    assert scoped.system_partition_units == full.system_partition_units
+    assert scoped.distinction_seconds < full.distinction_seconds
+    assert scoped.system_partition_seconds == full.system_partition_seconds
 
 
 def test_workloads_of_the_mechanisms_add_up_to_the_estimate():
@@ -862,7 +828,9 @@ def test_workloads_of_the_mechanisms_add_up_to_the_estimate():
     ):
         est = estimate_analysis(sub, compute="ces")
         wl = mechanism_workloads(sub)
-        assert sum(w.units for w in wl.values()) == est.distinction_units
+        assert runtime_seconds(sum(w.units for w in wl.values())) == pytest.approx(
+            est.distinction_seconds
+        )
 
 
 def test_mip_search_changes_only_the_estimate_for_the_system():
@@ -872,7 +840,95 @@ def test_mip_search_changes_only_the_estimate_for_the_system():
         bound = estimate_analysis(substrate, compute="full")
     assert bound.system_solver == "upper_bound" != exact.system_solver
     assert bound.mechanism_solver == exact.mechanism_solver == "fast"
-    assert bound.distinction_units == exact.distinction_units > 0
+    assert bound.distinction_seconds == exact.distinction_seconds > 0
+
+
+@pytest.mark.parametrize("n_inputs", [2, 4, 9])
+def test_the_specified_state_needs_as_many_multiplications_as_estimated(
+    n_inputs, monkeypatch
+):
+    """For the average of the effects over all states of the system."""
+    from pyphi.core import _mean_product
+    from pyphi.core.repertoire_algebra import unconstrained_forward_effect_repertoire
+
+    n = 10
+    rng = np.random.default_rng(n_inputs)
+    parents = [rng.permutation(n)[:n_inputs].tolist() for _ in range(n)]
+    on = rng.random((n, *(2,) * n_inputs))
+    substrate = pyphi.Substrate.from_factors(
+        [np.stack([1 - p, p], axis=-1) for p in on], parents
+    )
+    estimated = []
+    count = _mean_product.multiplications
+    monkeypatch.setattr(
+        _mean_product, "multiplications", lambda *a: estimated.append(count(*a)) or 0
+    )
+    single_units = CESScope.up_to_order(1)
+    estimate_analysis(substrate, compute="distinctions", scope=single_units)
+
+    monkeypatch.setattr(_mean_product, "MAX_COST", 0)
+    system = pyphi.System(substrate, (0,) * n)
+    with pytest.raises(ValueError, match=f"about {estimated[0]:,} multiplications"):
+        unconstrained_forward_effect_repertoire(system, tuple(range(n)), tuple(range(n)))
+
+
+def test_a_count_that_is_too_large_for_a_float_has_a_finite_time():
+    estimate = estimate_analysis(majority_ring_substrate(400), compute="sia")
+    assert estimate.system_partitions > 10**308
+    assert math.isfinite(estimate.estimated_seconds)
+
+
+def _random_network(n, k=2):
+    """Every unit depends on every unit, with random probabilities."""
+    rng = np.random.default_rng(n)
+    return pyphi.Substrate(
+        marginals=[rng.dirichlet(np.ones(k), size=(k,) * n) for _ in range(n)]
+    )
+
+
+@pytest.mark.slow
+def test_estimated_times_agree_with_measured_ones():
+    """For each method, and for networks of different sizes and connections.
+
+    If a computation has become faster or slower, the prices in :mod:`pyphi.cost` have to
+    be measured again.
+    """
+    from pyphi import cache
+    from test.golden.perf_fixtures import noisy_ring
+
+    one_by_one = {
+        "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION",
+        "iit.system_partition_scheme": "DIRECTED_BIPARTITION",
+    }
+    up_to_3 = CESScope.up_to_order(3)
+    cases = {
+        "4 units": (_random_network(4), None, None, {}),
+        "6 units": (_random_network(6), None, None, {}),
+        "3 ternary units": (_random_network(3, k=3), None, None, {}),
+        "ring of 6": (noisy_ring(6, seed=0), None, None, {}),
+        "ring of 10, small mechanisms": (noisy_ring(10, seed=0), None, up_to_3, {}),
+        "partitions one by one": (_random_network(4), None, None, one_by_one),
+        "IIT 3.0, 3 units": (_random_network(3), None, None, presets.iit3),
+        "IIT 3.0, 4 units": (_random_network(4), None, None, presets.iit3),
+        "φₛ of 5 units": (_random_network(5), "sia", None, {}),
+        "φₛ of 8 units": (_random_network(8), "sia", None, {}),
+        "φₛ of 11 units": (_random_network(11), "sia", None, {}),
+        "φₛ of a ring of 14": (majority_ring_substrate(14), "sia", None, {}),
+    }
+    ratios = {}
+    for name, (substrate, compute, scope, settings) in cases.items():
+        with pyphi.config.override(settings, parallel=False):
+            estimate = estimate_analysis(substrate, compute=compute, scope=scope)
+            cache.clear_all()
+            start = time.process_time()
+            pyphi.analyze(substrate, (0,) * substrate.size, compute=compute, scope=scope)
+            measured = time.process_time() - start
+        ratios[name] = estimate.estimated_seconds / measured
+    # Another computer can be several times as fast as the one that was measured, but
+    # then for all of them. Other programs on it can double the time of a computation.
+    typical = float(np.median(list(ratios.values())))
+    assert 1 / 8 < typical < 8
+    assert {k: r for k, r in ratios.items() if not 1 / 5 < r / typical < 5} == {}
 
 
 def test_modular_sparse_unscoped_is_exact():

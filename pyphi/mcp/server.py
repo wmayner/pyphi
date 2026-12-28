@@ -574,9 +574,9 @@ def analyze(
         ``"summary"``, the default, or ``"full"``, which adds the complete result as
         JSON. That can be megabytes. ``inspect`` reads a part of it.
     confirm_large : bool
-        Whether to run an analysis that is estimated to take more than two minutes on
-        one core. Otherwise it is refused. With all connections, this begins at 9 units
-        for a full analysis, at 17 for ``compute="sia"``, and at 5 under IIT 3.0.
+        Whether to run an analysis that is estimated to take more than five minutes on
+        one core. Otherwise it is refused. If all units are connected, this begins at 9
+        binary units for a full analysis, and at 6 under IIT 3.0.
     parallel : bool or list of str, optional
         Whether this call uses several cores. True divides the work at the levels
         ``"partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the levels.
@@ -710,9 +710,8 @@ def estimate_cost(
         stopped early, and the counts are lower bounds that can be far too low.
 
         ``estimated_seconds`` is the approximate time of the whole analysis on one core.
-        Use it to tell seconds from days. For a cause-effect structure it is usually
-        right within a factor of three. For φₛ alone it is the time of the slowest
-        networks, and many others take only a small part of it.
+        It is usually right within a factor of three. For φₛ alone it can be twenty times
+        too high or too low.
     """
     substrate = _get_substrate(handle)
     estimate = AnalysisRequest(
@@ -730,7 +729,6 @@ def estimate_cost(
             **asdict(estimate),
             "compute": estimate.compute or "full",
             "conditional_composition": estimate.conditional_composition,
-            "system_partition_units": estimate.system_partition_units,
         },
         "estimated_seconds": estimate.estimated_seconds,
     }

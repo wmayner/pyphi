@@ -1,1 +1,6 @@
-The time that `estimate_analysis` gives for distinctions and Φ-structures accounts for the search over purviews, which leaves most of them out early. In our measurements, nine out of ten estimates are right within a factor of three. The estimate for φₛ with `mip_search="UPPER_BOUND"` includes the search for the specified state, which takes minutes for 20 units that are all connected. It gave less than a second. The card of an estimate shows the time. For systems of more than about 700 units the time can be infinite, where it raised an `OverflowError`. The attribute `solver_distinction_units` of an `AnalysisEstimate` is gone. It was the same number as `distinction_units`.
+The time that `pyphi.estimate_analysis` gives (`estimated_seconds`) is now usually right
+within a factor of three. It used to be much too high: 30 minutes for the structure of
+eight fully connected units, for example, which takes about 75 seconds. The card of an
+estimate shows the time. `system_partition_seconds`, `specified_state_seconds` and
+`distinction_seconds` have the time of each step. The last one replaces
+`distinction_units`.

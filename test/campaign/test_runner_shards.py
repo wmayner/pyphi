@@ -10,7 +10,6 @@ from pyphi.campaign import runner
 from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
-from test.campaign.helpers import SPLIT_BUDGET_IIT_3
 from test.campaign.helpers import _run_all
 from test.campaign.helpers import load_output
 
@@ -18,7 +17,7 @@ from test.campaign.helpers import load_output
 @pytest.mark.parametrize(
     "formalism, budget, expected",
     [
-        ("IIT_3_0", SPLIT_BUDGET_IIT_3, {"purview_range", "partition_range"}),
+        ("IIT_3_0", SPLIT_BUDGET, {"purview_range", "partition_range"}),
         ("IIT_4_0_2026", SPLIT_BUDGET, {"purview_range"}),
         ("IIT_4_0_2026", 100.0, {"mechanisms", "purview_range"}),
     ],
@@ -175,7 +174,7 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
             cause_purviews=AxisScope(max_order=3),
             effect_purviews=AxisScope(max_order=3),
         ),
-        units_per_job=4000.0,
+        units_per_job=1500.0,
     ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
