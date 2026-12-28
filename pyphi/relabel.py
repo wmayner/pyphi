@@ -35,6 +35,8 @@ from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import NullRelations
 from pyphi.relations import Relation
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 
 
 def _argsorted_map(indices, mapping):
@@ -362,6 +364,18 @@ def _validate_mapping(mapping, indices):
     return {i: mapping[i] for i in indices}
 
 
+def _check_labels(mapping, unit_labels):
+    """Raise an error if one of the new indices in ``mapping`` has no label."""
+    if unit_labels is None:
+        return
+    missing = sorted(set(mapping.values()) - set(unit_labels.unit_indices))
+    if missing:
+        raise ValueError(
+            f"the new indices {missing} have no label; pass unit_labels= with a "
+            "label for each new index"
+        )
+
+
 def relabel_sia(sia, mapping, unit_labels=None):
     """Return a system irreducibility analysis with its units renumbered.
 
@@ -375,7 +389,8 @@ def relabel_sia(sia, mapping, unit_labels=None):
         system may be included, and are ignored.
     unit_labels : UnitLabels, optional
         The labels to use with the new indices. By default the current labels are
-        kept, so that a unit takes the label of its new index.
+        kept, so that a unit takes the label of its new index. They are needed if
+        some new index has no label at present.
 
     Returns
     -------
@@ -388,7 +403,7 @@ def relabel_sia(sia, mapping, unit_labels=None):
         If ``sia`` is an analysis under IIT 3.0.
     ValueError
         If ``mapping`` leaves out a unit of the system, or gives two units the
-        same new index.
+        same new index, or a new index has no label.
     """
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
@@ -401,6 +416,7 @@ def relabel_sia(sia, mapping, unit_labels=None):
     mapping = _validate_mapping(mapping, sia.unit_indices)
     if unit_labels is None:
         unit_labels = sia.unit_labels
+    _check_labels(mapping, unit_labels)
     unit_indices, order = _argsorted_map(sia.unit_indices, mapping)
     tie = sia.state_tie
     if tie is not None:
@@ -454,27 +470,31 @@ def relabel_sia(sia, mapping, unit_labels=None):
 
 
 def _relabel_axis_scope(axis, mapping):
-    from pyphi.scope import AxisScope
+    """Return the limit with its units renumbered.
 
+    Units without a new index are outside the system. No mechanism or purview
+    contains one, so a limit that leaves them out allows the same sets.
+    """
+
+    def renumber(units):
+        return tuple(sorted(mapping[u] for u in units))
+
+    known = mapping.keys()
+    if axis.containing is not None and not known >= set(axis.containing):
+        return AxisScope(explicit=())
     return AxisScope(
         explicit=(
             None
             if axis.explicit is None
-            else tuple(
-                tuple(sorted(mapping[u] for u in units)) for units in axis.explicit
-            )
+            else tuple(renumber(units) for units in axis.explicit if known >= set(units))
         ),
         min_order=axis.min_order,
         max_order=axis.max_order,
-        containing=(
-            None
-            if axis.containing is None
-            else tuple(sorted(mapping[u] for u in axis.containing))
-        ),
+        containing=None if axis.containing is None else renumber(axis.containing),
         within=(
             None
             if axis.within is None
-            else tuple(sorted(mapping[u] for u in axis.within))
+            else renumber(u for u in axis.within if u in known)
         ),
     )
 
@@ -482,8 +502,6 @@ def _relabel_axis_scope(axis, mapping):
 def _relabel_scope(scope, mapping):
     if scope is None:
         return None
-    from pyphi.scope import CESScope
-
     return CESScope(
         mechanisms=_relabel_axis_scope(scope.mechanisms, mapping),
         cause_purviews=_relabel_axis_scope(scope.cause_purviews, mapping),
@@ -579,10 +597,14 @@ def relabel_ces(
     ------
     NotImplementedError
         If ``ces`` is a structure under IIT 3.0.
+    TypeError
+        If ``ces`` is neither a structure nor the distinctions of one, such as the
+        unresolved distinctions of a system.
     ValueError
         If ``mapping`` leaves out a unit of the system or gives two units the
-        same new index, or if ``ces`` is a part of a structure, such as a Φ-fold.
-        Renumber the whole structure first, and then take the part again.
+        same new index, if a new index has no label, or if ``ces`` is a part of a
+        structure, such as a Φ-fold. Renumber the whole structure first, and then
+        take the part again.
     """
     from pyphi.condensation import _sia_unit_indices
 
@@ -591,9 +613,15 @@ def relabel_ces(
             "cannot relabel a structure view; relabel the parent structure "
             "and re-derive the view"
         )
+    if not isinstance(ces, CauseEffectStructure | ResolvedDistinctions):
+        raise TypeError(
+            "expected a cause-effect structure or its resolved distinctions, got "
+            f"{type(ces).__name__}"
+        )
+    mapping = _coerce_mapping(mapping)
+    scope = _relabel_scope(ces.scope, mapping)
     if isinstance(ces, ResolvedDistinctions):
         source = ces
-        mapping = _coerce_mapping(mapping)
         indices = _distinction_indices(source, mapping)
         if unit_labels is None:
             unit_labels = source._unit_labels()
@@ -606,8 +634,8 @@ def relabel_ces(
             unit_labels = getattr(ces.sia, "unit_labels", None)
 
     mapping = _validate_mapping(mapping, indices)
+    _check_labels(mapping, unit_labels)
     new_by_old = {d: relabel_distinction(d, mapping, unit_labels) for d in source}
-    scope = _relabel_scope(ces.scope, mapping)
     state = source.resolution_state
     if state is not None:
         state = tuple(sorted((mapping[i], cause, effect) for i, cause, effect in state))

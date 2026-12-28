@@ -4,6 +4,8 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import AxisScope
+from pyphi import CESScope
 from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
@@ -322,3 +324,66 @@ def test_relabel_distinctions_preserves_composition_evidence():
     assert moved.composition == relabel_ces(ces, (1, 0)).distinctions.composition
     assert moved.composition.options[0].mechanism == (0,)
     assert relabel_ces(moved, (1, 0)).composition == original.composition
+
+
+@pytest.mark.parametrize("field", ["mechanisms", "cause_purviews"])
+@pytest.mark.parametrize(
+    "limit",
+    [{"within": (0, 1, 3)}, {"explicit": ((0,), (0, 1), (2, 3))}, {"containing": (3,)}],
+)
+def test_relabel_a_scope_that_names_a_unit_outside_the_system(field, limit):
+    """Compare with an analysis of the renumbered network, in which unit 3 is
+    outside the system too."""
+    from test.golden.perf_fixtures import noisy_ring
+
+    new_index = {0: 2, 1: 0, 2: 1, 3: 3}
+    old_index = [1, 2, 0, 3]
+
+    def renumber(units):
+        if isinstance(units[0], tuple):
+            return tuple(map(renumber, units))
+        return tuple(sorted(new_index[u] for u in units))
+
+    def analyze(substrate, state, limit):
+        scope = CESScope(**{field: AxisScope(**limit)})
+        return pyphi.analyze(substrate, state, subset=(0, 1, 2), scope=scope).ces
+
+    ring = noisy_ring(4, seed=1)
+    table = np.transpose(ring.tpm.to_array(), (*old_index, 4, 5))[..., old_index, :]
+    renumbered = pyphi.Substrate(table, cm=ring.cm[np.ix_(old_index, old_index)])
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = analyze(ring, (0, 1, 0, 0), limit)
+        expected = analyze(
+            renumbered, (1, 0, 0, 0), {k: renumber(v) for k, v in limit.items()}
+        )
+    assert ces.scope is not None
+    complete = ces.relabel(new_index)
+    assert structure_signature(complete) == structure_signature(expected)
+    assert complete.scope == expected.scope
+
+    # Unit 3 needs no new index, since no mechanism or purview contains it.
+    system_only = ces.relabel({0: 2, 1: 0, 2: 1})
+    assert structure_signature(system_only) == structure_signature(expected)
+    axis = getattr(system_only.scope, field)
+    allowed = getattr(expected.scope, field)
+    for units in pyphi.utils.powerset(range(3), nonempty=True):
+        assert axis.admits(units) == allowed.admits(units)
+
+
+def test_relabel_requires_labels_for_the_new_indices(grid3_ces):
+    with pytest.raises(ValueError, match=r"\[5, 6, 7\] have no label"):
+        grid3_ces.relabel({0: 5, 1: 6, 2: 7})
+    with pytest.raises(ValueError, match=r"\[5\] have no label"):
+        relabel_sia(grid3_ces.sia, {0: 0, 1: 1, 2: 5})
+    labels = UnitLabels("XYZ", (5, 6, 7))
+    moved = grid3_ces.relabel({0: 5, 1: 6, 2: 7}, unit_labels=labels)
+    assert "X,Y,Z" in str(moved.sia)
+
+
+def test_relabel_rejects_unresolved_distinctions():
+    from pyphi.relabel import relabel_ces
+
+    with IIT_4_CONFIG:
+        distinctions = examples.grid3_system().distinctions()
+    with pytest.raises(TypeError, match="UnresolvedDistinctions"):
+        relabel_ces(distinctions, {0: 2, 1: 0, 2: 1})
