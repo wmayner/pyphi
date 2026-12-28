@@ -38,7 +38,7 @@ for version in ("IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"):
 
 For several calculations, use a preset, which contains all the settings of a version. It also
 applies to functions and methods that have no `formalism=`, such as `system.distinction` and
-`system.cause_mip`:
+`system.find_mip`:
 
 ```{code-cell} python
 with pyphi.config.override(**pyphi.iit3):

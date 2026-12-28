@@ -98,6 +98,10 @@ different structures have the same Φ, and the one you get is only a representat
 - **Structures that can't be determined** raise `UnresolvedCompositionError`, unless you
   accept an approximation with `allow_greedy_composition=True`.
 - **A string as a subset.** Write `subset=("A", "B")`, because `subset="AB"` is an error.
+- **An iterator of units**, such as a generator. Give a list or a tuple.
+- **Integers as names of states**, such as `state_space=((1, 2), (1, 2))`. An integer in a
+  state is always the position of the unit's state in its list, as it is in results. Names
+  are strings, such as `("OFF", "ON")`.
 - **IIT 3.0 quantities.** `cause_info`, `effect_info` and `cause_effect_info` raise a
   `TypeError` outside IIT 3.0, unless you give a `repertoire_distance=`.
 - **`background_conditioning="CONDITION_CURRENT_STATE"`** can't be used in a search over
@@ -112,10 +116,15 @@ different structures have the same Φ, and the one you get is only a representat
 | `System.from_substrate(substrate, state, nodes)` | `System(substrate, state, subset=nodes)` |
 | `System(substrate, state, node_indices)`, positional or as `node_indices=`; `Substrate.sia(state, indices)` and `ces`, positional or as `indices=` | `subset=`, keyword-only. The `TypeError` says so |
 | `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
-| `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias`, and on the same functions in `pyphi.substrate` | keyword-only; it also accepts subsets of units, and the module-level functions take `formalism=` |
+| `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias` | keyword-only; it also accepts subsets of units |
+| `pyphi.substrate.complexes(substrate, state)`, and `maximal_complex`, `all_sias` and `irreducible_sias` in the same module | the methods of the substrate, such as `substrate.complexes(state)` |
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
 | `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
+| `system.all_distinctions()`, `system.phi_max(mechanism)` | `system.distinctions()`, `system.distinction(mechanism).phi` |
+| `system.cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`, `phi`; `unconstrained_cause_repertoire`, `expand_cause_repertoire`, `forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `find_mip`, `unconstrained_repertoire`, `expand_repertoire`, `forward_repertoire`, `unconstrained_forward_repertoire` and `forward_probability`, with a `Direction` as the first argument. The `AttributeError` gives the replacement |
+| `connectivity_matrix` of a substrate or a system, `system.tpm_size` | `cm`, `substrate.size` |
+| `System.from_indices`, `Substrate.state_from_indices` | not needed, because an integer in a state is always a position |
 
 ### Results and tables
 
@@ -165,7 +174,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `major_complex=` on `true_events` and `extrinsic_events` | `maximal_complex=` |
 | `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=` and `sensory_indices=` are keyword-only |
 | `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews` and `allow_neg` positional on `actual.directed_account` | keyword-only |
-| `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, `cause_mip`, ...) with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize` and `sequential_threshold`. Anything else raises a `TypeError` |
+| `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, ...) with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize` and `sequential_threshold`. Anything else raises a `TypeError` |
 
 ### Configuration, examples and imports
 

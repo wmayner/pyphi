@@ -22,6 +22,8 @@ for the 2.0 release candidates. Their markdown sources are under
 | `pyphi.Subsystem(network, state, nodes)` | `pyphi.System(substrate, state, subset=nodes)` |
 | `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) |
 | `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` |
+| `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)` (indices in ascending order), `coerce_to_labels(indices)` |
+| `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm` |
 | `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` is the state-by-unit array for binary units) |
 | `pyphi.network_generator` (4.0 branch) | `pyphi.substrate_generator` |
 | `pyphi.compute.phi(...)` / `pyphi.compute.ces(...)` | `pyphi.analyze(...)` |
@@ -47,18 +49,17 @@ for the 2.0 release candidates. Their markdown sources are under
 | `subsystem.cut` | `system.partition` |
 
 Most removed names used as an attribute raise an `AttributeError` that gives
-the replacement: `pyphi.Network` and the other 1.x names in the table,
-`pyphi.distance` and `pyphi.utils.eq`, the 4.0 branch's `cause_tpm` /
-`effect_tpm` (and `proper_*`) and `PhiStructure`, and every renamed example,
-including the release candidates' unprefixed 2014 names (`fig4_substrate()`).
-Imported (`from pyphi import Network`), they raise a plain `ImportError`,
-because the import statement drops that message. A few give no replacement and
-raise a plain `AttributeError` (or `ImportError` when imported): the
-`pyphi.tpm` module, `node_indices` and `node_labels` on a substrate or a
-result, `subsystem` on a result, the 4.0-branch modules `new_big_phi`,
-`network_generator` and `metrics`, `purview_state` and `intrinsic_information`
-on a result or a system, and most names that existed only in a release
-candidate (section 8).
+the replacement: `pyphi.Network` and the other 1.x names in the table, the old
+modules (`pyphi.compute`, `distance`, `tpm`, `new_big_phi`, `metrics`, ...),
+`pyphi.utils.eq`, the removed attributes and methods of a substrate or a
+system, `PhiStructure`, and every renamed example, including the release
+candidates' unprefixed 2014 names (`fig4_substrate()`). `from pyphi import
+Network` raises an `ImportError` with the same text. An import from a module
+(`from pyphi.convert import b2l`, `from pyphi.compute import phi`) raises a
+plain `ImportError`, because the import statement drops the message. A few
+attributes give no replacement: `node_indices`, `node_labels`, `purview_state`
+and `intrinsic_information` on a result, `subsystem` on a result other than a
+complex, and most names that existed only in a release candidate (section 8).
 
 Two traps in that table:
 
@@ -169,9 +170,15 @@ preset's precision of 6 (for example a cause information of 0.214284 in 1.x and
 | 1.x | 2.0 |
 | --- | --- |
 | `subsystem.concept(mechanism)` | `system.distinction(mechanism)` |
+| `subsystem.phi_max(mechanism)` | `system.distinction(mechanism).phi` |
+| `subsystem.cause_mip(mechanism, purview)`, `effect_mip` | `system.find_mip(direction, mechanism, purview)`, where `direction` is `pyphi.Direction.CAUSE` or `pyphi.Direction.EFFECT` |
+| `subsystem.phi_cause_mip(mechanism, purview)`, `phi_effect_mip` | `system.find_mip(direction, mechanism, purview).phi` |
+| `subsystem.phi(mechanism, purview)` | the smaller of these two values |
+| `subsystem.unconstrained_cause_repertoire(purview)`, `unconstrained_effect_repertoire` | `system.unconstrained_repertoire(direction, purview)` |
+| `subsystem.expand_cause_repertoire(repertoire)`, `expand_effect_repertoire` | `system.expand_repertoire(direction, repertoire)` |
 | `subsystem.network` | `system.substrate` |
 | `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `partition_indices`, `partition_unit_labels`, `partitioned_mechanisms` |
-| `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_cause_repertoire(distinction.cause_repertoire)`, `system.expand_effect_repertoire(distinction.effect_repertoire)` |
+| `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_repertoire(direction, repertoire)`, with `distinction.cause_repertoire` or `distinction.effect_repertoire` |
 | `concept.subsystem`, `sia.subsystem` | removed; keep the `System`, or use `analysis.system` |
 | `sia.cut` (IIT 3.0, IIT 4.0 and actual-causation results) | `sia.partition` |
 | `sia.ces`, `sia.partitioned_ces` | `sia.distinctions`, `sia.partitioned_distinctions` |
@@ -268,9 +275,9 @@ The available formalisms are `"IIT_3_0"`, `"IIT_4_0_2023"`, and
 `"IIT_4_0_2026"`.
 
 **Many methods have no `formalism=` and follow the active settings:**
-`system.cause_mip`, `effect_mip`, `find_mip`, `find_mice`, `mic`, `mie`,
-`phi_max` and `distinction`, for example. In a ported 1.x script they compute
-IIT 4.0 without an error, even if every call of `analyze` asks for IIT 3.0.
+`system.find_mip`, `find_mice`, `mic`, `mie` and `distinction`, for example. In
+a ported 1.x script they compute IIT 4.0 without an error, even if every call of
+`analyze` asks for IIT 3.0.
 Apply the preset at the start of such a script:
 
 ```python
@@ -492,11 +499,14 @@ read this section before anything else.
   `n0`, `n1`.
 - `System.mic` / `mie` / `find_mice` / `distinction` accept labels and any
   order of units and raise `ValueError` for an out-of-range or repeated unit.
-  `find_mip`, `cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`
-  accept measure names, raise `MeasureNotCompatibleError` for a measure the
-  version does not define, and `TypeError` for a `state` that is not a
-  specified state. `System.sia(partition_scheme=<unknown>)` raises
+  `find_mip` accepts measure names, raises `MeasureNotCompatibleError` for a
+  measure the version does not define, and `TypeError` for a `state` that is
+  not a specified state. `System.sia(partition_scheme=<unknown>)` raises
   `ValueError` (was `KeyError`).
+- Units given as an iterator (a generator) raise `TypeError`; give a list or a
+  tuple. Integers as names of states (`state_space=((1, 2), (1, 2))`) raise an
+  error: an integer in a state is always the position of the unit's state in its
+  list, as in results, and names are strings (`("OFF", "ON")`).
 - `System.cause_info` / `effect_info` / `cause_effect_info` with the
   configured measure are IIT 3.0 quantities; elsewhere they raise `TypeError`
   pointing to `mic`, `mie` and `intrinsic_specification` (rc3 failed on every
@@ -534,7 +544,10 @@ read this section before anything else.
 | `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
 | `actual.events(..., nodes)`; `indices=` on `true_events` / `extrinsic_events`; `major_complex=` | `subset=` (keyword-only); `maximal_complex=` |
 | `reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
-| positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives (also the `pyphi.substrate` functions, which now take `formalism=`); positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only |
+| positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives; positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only |
+| `pyphi.substrate.complexes(substrate, state)`, `maximal_complex`, `all_sias`, `irreducible_sias` in the same module | the methods: `substrate.complexes(state)`, ... |
+| `system.all_distinctions()`; `system.forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `system.distinctions()`; `forward_repertoire`, `unconstrained_forward_repertoire`, `forward_probability` with a `Direction` first. The `AttributeError` gives the replacement |
+| `System.from_indices`, `Substrate.state_from_indices` | not needed: an integer in a state is always a position |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
 | `seed=` on `sweep`, `campaign.prepare`, `campaign.prepare_ces` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
@@ -565,10 +578,10 @@ read this section before anything else.
 
 The IIT 3.0 and actual-causation methods that dropped unknown keywords
 (`Transition.find_*`, `actual.sia`, `actual.account`, `System.find_mice`,
-`find_mip`, `mic`, `mie`, `phi`, `all_distinctions`) raise `TypeError` for
-one now, and so do `build_substrate`, `build_tpm` and `weight_axis` for a
-unit-function option no unit function takes. That check is skipped when one
-of the unit functions is the user's own and takes `**kwargs`.
+`find_mip`, `mic`, `mie`, `distinctions`) raise `TypeError` for one now, and so
+do `build_substrate`, `build_tpm` and `weight_axis` for a unit-function option
+no unit function takes. That check is skipped when one of the unit functions is
+the user's own and takes `**kwargs`.
 
 ## 9. Checklist for migrating a file
 
