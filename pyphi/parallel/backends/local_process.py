@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -20,8 +21,6 @@ from concurrent.futures import wait as wait_futures
 from functools import partial
 from typing import Any
 
-from joblib.externals.loky import get_reusable_executor
-
 from pyphi.cache import cache_utils
 from pyphi.conf import config
 from pyphi.conf import fallback
@@ -29,14 +28,14 @@ from pyphi.parallel import _in_worker
 from pyphi.parallel import _reduce
 from pyphi.parallel import false
 from pyphi.parallel import get_num_processes
-from pyphi.parallel._resources import BLAS_ENV
+from pyphi.parallel._pool import process_pool
 from pyphi.parallel.fold import Fold
 from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
 from pyphi.utils import try_len
 
 from ._common import PreparedFoldStream
-from ._common import _make_worker_fn
+from ._common import _make_process_fn
 from ._common import _process_chunk
 from ._common import _process_chunk_fold
 from ._common import _result_with_warnings
@@ -257,16 +256,34 @@ class LocalMapReduce:
     def _run_parallel(self) -> Any:
         """Run the computation in worker processes."""
         num_workers = get_num_processes()
+        executor = process_pool(num_workers)
+        try:
+            return self._run_in_pool(executor, num_workers)
+        except KeyboardInterrupt:
+            # Otherwise the workers finish the chunks that they have, however
+            # long that takes, and the next computation has to wait for them.
+            executor.shutdown(wait=False, kill_workers=True)
+            raise
 
+    @staticmethod
+    def _cancel(futures: list[Any]) -> None:
+        """Cancel the chunks that have not started, except after an interruption.
+
+        loky does not manage to stop its processes if futures were cancelled.
+        """
+        if not isinstance(sys.exception(), KeyboardInterrupt):
+            cancel_futures(futures)
+
+    def _run_in_pool(self, executor: Any, num_workers: int) -> Any:
+        """Divide the computation among the processes of a pool."""
         if self._fold_stream is not None:
             stream = self._fold_stream
             self._fold_stream = None
             snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
             share = cache_utils._local_worker_share(num_workers, snapshot.infrastructure)
-            process_chunk = _make_worker_fn(
+            process_chunk = _make_process_fn(
                 partial(_process_fold_with_budget, share), snapshot
             )
-            executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
             worker_sc = self._shortcircuit.func if self._shortcircuit.active else None
 
             def submit(chunk_items: list[Any], indices: int | list[int]) -> Any:
@@ -285,7 +302,7 @@ class LocalMapReduce:
                 stream,
                 submit_fn=submit,
                 wait_any_fn=lambda futs: wait_futures(futs, return_when=FIRST_COMPLETED),
-                cancel_fn=cancel_futures,
+                cancel_fn=self._cancel,
                 max_in_flight=(
                     max(num_workers + 1, 2)
                     if self._shortcircuit.active
@@ -310,10 +327,7 @@ class LocalMapReduce:
 
         snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
         share = cache_utils._local_worker_share(num_workers, snapshot.infrastructure)
-        process_chunk = _make_worker_fn(partial(_process_with_budget, share), snapshot)
-
-        # Use loky's reusable executor for cloudpickle support
-        executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
+        process_chunk = _make_process_fn(partial(_process_with_budget, share), snapshot)
 
         shortcircuit_active = self._shortcircuit.active
         worker_sc = self._shortcircuit.func if shortcircuit_active else None
@@ -337,7 +351,7 @@ class LocalMapReduce:
             shortcircuit_active=shortcircuit_active,
             fire_shortcircuit=self._shortcircuit.fire,
             as_completed_fn=as_completed,
-            cancel_fn=cancel_futures,
+            cancel_fn=self._cancel,
             progress_bar=self.progress_bar,
             result_fn=_result_with_warnings,
         )
@@ -352,9 +366,9 @@ class LocalProcessScheduler:
     """The parallel backend that uses processes on this computer.
 
     ``pyphi.config.parallel_backend = "local"`` selects it. The processes are
-    used again for later computations. They receive the current settings with
-    each chunk of items. Each has its own caches. Their warnings are given in
-    the calling process.
+    used again for later computations, and end after a minute without work. They
+    receive the current settings with each chunk of items. Each has its own
+    caches. Their warnings are given in the calling process.
     """
 
     @property

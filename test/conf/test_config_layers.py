@@ -69,10 +69,14 @@ class TestIITConfig:
         assert cfg.mip_tie_resolution == ("NORMALIZED_PHI", "NEGATIVE_PHI")
         assert isinstance(cfg.mip_tie_resolution, tuple)
 
-    def test_sequence_fields_coerced_from_lists(self):
-        cfg = IITConfig(mip_tie_resolution=["PHI", "PARTITION_LEX"])
-        assert cfg.mip_tie_resolution == ("PHI", "PARTITION_LEX")
-        assert isinstance(cfg.mip_tie_resolution, tuple)
+    @pytest.mark.parametrize("option", ["state", "mip", "purview", "sia"])
+    def test_a_list_is_copied(self, option):
+        option = f"{option}_tie_resolution"
+        names = ["PHI", "PARTITION_LEX"]
+        cfg = IITConfig(**{option: names})
+        names.append("PURVIEW_SIZE")
+        assert getattr(cfg, option) == ("PHI", "PARTITION_LEX")
+        hash(cfg)
 
 
 class TestActualCausationConfig:

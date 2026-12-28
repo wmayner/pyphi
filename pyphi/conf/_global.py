@@ -5,9 +5,9 @@ group when one of its options is set. An option that is set by name goes to the
 group that contains it (see :mod:`~pyphi.conf._field_routing`).
 
 Each write is checked by :mod:`pyphi.conf.constraints`, and a write that fails
-changes nothing. ``override`` and ``load_yaml`` apply all their values before
-the check, so that options that have to agree can change together.
-``install_snapshot`` does not check.
+changes nothing. ``override``, ``load_yaml`` and ``install_snapshot`` apply all
+their values before the check, so that options that have to agree can change
+together.
 
 An assignment changes the values that the whole process uses. An override
 changes them only in the current execution context (:mod:`contextvars`), so it
@@ -318,17 +318,29 @@ class _GlobalConfig:
         )
 
     def install_snapshot(self, snapshot: ConfigSnapshot) -> None:
-        """Replace all the options with those of a snapshot, without checking them.
+        """Replace all the options with those of a snapshot.
 
-        PyPhi's parallel workers use it to take over the settings of the main
-        process. Use :meth:`override` to apply a snapshot in other code.
+        Use :meth:`override` to apply a snapshot for one block of code.
 
         Parameters
         ----------
         snapshot : ConfigSnapshot
             The settings. Inside an :meth:`override` they last until it ends.
             Otherwise they apply to the whole process.
+
+        Raises
+        ------
+        ConfigurationError
+            If the options in the snapshot do not agree with one another. No option
+            is then changed.
         """
+        before = self.snapshot()
+        with self._use_snapshot(snapshot):
+            self._check(before)
+        self._install(snapshot)
+
+    def _install(self, snapshot: ConfigSnapshot) -> None:
+        """Replace all the options, without checking them."""
         if _formalism_layer.get(None) is None:
             _publish_root(snapshot)
         else:
@@ -359,7 +371,7 @@ class _GlobalConfig:
             with self._use_snapshot(before):
                 yield before
                 updated = self.snapshot()
-            self.install_snapshot(updated)
+            self._install(updated)
 
     def override(
         self, _paths: Mapping[str, Any] | ConfigSnapshot | None = None, /, **kwargs: Any
@@ -512,20 +524,7 @@ class _GlobalConfig:
                     f"{sorted(formalism_data)}; expected 'iit' and/or "
                     f"'actual_causation' sub-sections"
                 )
-            # A file that changes no option leaves a configuration that needs
-            # no further check, and checking would import every module that
-            # holds a registry (see ``constraints.py``).
-            if self.infrastructure.validate_config and self.snapshot() != saved:
-                from pyphi.conf.constraints import check_config_constraints
-
-                try:
-                    check_config_constraints(self)
-                except UnregisteredValueError:
-                    raise
-                except ConfigurationError as exc:
-                    if self.formalism.iit.version == saved.formalism.iit.version:
-                        raise
-                    raise ConfigurationError(f"{exc} {FILE_VERSION_ADVICE}") from None
+            self._check(saved, "file")
 
     def to_yaml(self, path: str | Path) -> None:
         """Write all the options to a YAML file, which :meth:`load_yaml` can read.
@@ -586,7 +585,7 @@ class _GlobalConfig:
         """
         with self._edit() as before:
             self._assign_path(path, value)
-            self._check(before)
+            self._check(before, "assignment")
 
     def _assign_path(self, path: str, value: Any) -> None:
         """Set an option by its path, without checking that the options agree."""
@@ -610,31 +609,43 @@ class _GlobalConfig:
         new_layer = _rebuild_nested(getattr(self, layer_name), parts[1:], value, path)
         self._replace_layer(layer_name, new_layer)
 
-    def _check(self, before: ConfigSnapshot) -> None:
-        """Check that the options agree after one of them is set.
+    def _check(
+        self,
+        before: ConfigSnapshot,
+        source: Literal["override", "assignment", "file"] = "override",
+    ) -> None:
+        """Check that the options agree after some of them have changed.
 
-        If they do not, the error also says how to change options that have to
-        agree.
+        If they do not, the error message also says how to change options that have to
+        agree, which depends on where the change comes from.
         """
         if not self.infrastructure.validate_config:
+            return
+        # Only the options in `formalism` have to agree. The check imports every
+        # module that has a registry, so a file that sets other options skips it.
+        if before.infrastructure.validate_config and self.formalism == before.formalism:
             return
         from pyphi.conf.constraints import check_config_constraints
 
         try:
             check_config_constraints(self)
-        except UnregisteredValueError:
-            raise
-        except ConfigurationError as exc:
-            attempted = self.formalism.iit.version
-            if attempted != before.formalism.iit.version:
-                advice = version_advice(attempted)
-            else:
+        except ConfigurationError as error:
+            version = self.formalism.iit.version
+            if version != before.formalism.iit.version:
+                # The options that the version needs were probably not set with it.
                 advice = (
-                    "Options that must agree cannot change one assignment at "
-                    "a time; pass them together to one pyphi.config.override(...) "
-                    "call."
+                    FILE_VERSION_ADVICE if source == "file" else version_advice(version)
                 )
-            raise ConfigurationError(f"{exc} {advice}") from None
+            elif source == "assignment" and not isinstance(
+                error, UnregisteredValueError
+            ):
+                advice = (
+                    "Options that must agree cannot change one assignment at a time; "
+                    "pass them together to one pyphi.config.override(...) call."
+                )
+            else:
+                raise
+            raise type(error)(f"{error} {advice}") from None
 
     def __iter__(self) -> Iterator[str]:
         """Yield the path of every option: numerics, formalism, infrastructure."""
@@ -701,7 +712,7 @@ class _GlobalConfig:
             return
         with self._edit() as before:
             self._assign(name, value)
-            self._check(before)
+            self._check(before, "assignment")
 
     def _assign(self, name: str, value: Any) -> None:
         """Set an option or a group by name, without checking that the options agree."""
@@ -925,21 +936,7 @@ class _OverrideContext(contextlib.ContextDecorator):
         try:
             if self._new_values:
                 _apply_override_values(self._config, self._new_values)
-            if self._config.infrastructure.validate_config:
-                from pyphi.conf.constraints import check_config_constraints
-
-                try:
-                    check_config_constraints(self._config)
-                except UnregisteredValueError:
-                    raise
-                except ConfigurationError as exc:
-                    # Selecting a version without its preset is the usual cause.
-                    attempted = self._config.formalism.iit.version
-                    if attempted == saved.formalism.iit.version:
-                        raise
-                    raise ConfigurationError(
-                        f"{exc} {version_advice(attempted)}"
-                    ) from None
+            self._config._check(saved)
         except BaseException:
             _restore_active(tokens)
             raise

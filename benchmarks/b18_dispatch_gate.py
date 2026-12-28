@@ -516,21 +516,19 @@ SETUPS = {
 
 
 def prewarm_pool():
-    """Spawn the loky workers so timed trials see a warm pool."""
-    from joblib.externals.loky import get_reusable_executor
-
+    """Start the worker processes, so that the timed trials find them running."""
     from pyphi.parallel import get_num_processes
+    from pyphi.parallel._pool import process_pool
 
-    executor = get_reusable_executor(max_workers=get_num_processes())
-    list(executor.map(abs, range(get_num_processes())))
+    workers = get_num_processes()
+    list(process_pool(workers).map(abs, range(workers)))
 
 
 def shutdown_pool():
-    from joblib.externals.loky import get_reusable_executor
-
     from pyphi.parallel import get_num_processes
+    from pyphi.parallel._pool import process_pool
 
-    get_reusable_executor(max_workers=get_num_processes()).shutdown(kill_workers=True)
+    process_pool(get_num_processes()).shutdown(kill_workers=True)
 
 
 def run_level(name: str, seed: int, trials: int) -> dict:

@@ -10,6 +10,7 @@ the methods reject options they do not know and accept measures by name.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import Any
@@ -30,6 +31,7 @@ from pyphi._units import read_once
 from pyphi._units import unit_pair
 from pyphi.conf import config
 from pyphi.conf import fallback
+from pyphi.conf.constraints import incompatibility
 from pyphi.core import repertoire_algebra as _ra
 from pyphi.direction import Direction
 from pyphi.models import Distinction
@@ -43,6 +45,8 @@ from pyphi.parallel import map_fold
 from pyphi.partition import mechanism_partitions
 
 from .base import FORMALISM_REGISTRY
+from .base import MeasureNotCompatibleError
+from .base import PhiFormalism
 
 if TYPE_CHECKING:
     from pyphi.system import System
@@ -124,8 +128,6 @@ def evaluate_partition(
     ------
     TypeError
         If ``state`` is not a specified state.
-    ~pyphi.formalism.base.MeasureNotCompatibleError
-        If the version of IIT does not define the configured measure.
     """
     if kwargs.get("state") is not None and config.formalism.iit.version != "IIT_3_0":
         _check_state(cs, purview, kwargs["state"])
@@ -450,6 +452,22 @@ def _directional_purviews(
 # ---- mechanism MIP search ----
 
 
+def _check_measures(formalism: PhiFormalism, given: Mapping[str, Any]) -> None:
+    """Raise an error if a version of IIT does not accept a measure given to a call.
+
+    A function without a ``name`` is not a registered measure, and is not checked.
+    """
+    for argument, option in (
+        ("mechanism_measure", "mechanism_phi_measure"),
+        ("specification_measure", "specification_measure"),
+    ):
+        name = getattr(given.get(argument), "name", None)
+        if name is not None:
+            message = incompatibility(formalism, option, name, f"{argument}={name!r}")
+            if message is not None:
+                raise MeasureNotCompatibleError(message)
+
+
 def find_mip(
     cs: System,
     direction: Direction,
@@ -481,8 +499,8 @@ def find_mip(
         The state of the purview for which to evaluate φ. By default, the state
         that the mechanism specifies. Not available under IIT 3.0.
     **kwargs
-        ``mechanism_measure`` and ``specification_measure`` replace the
-        configured measures under IIT 4.0, as objects. ``parallel``, ``progress``
+        ``mechanism_measure`` and, under IIT 4.0, ``specification_measure``
+        replace the configured measures, as objects. ``parallel``, ``progress``
         and the other keys of
         ``config.infrastructure.parallel_mechanism_partition_evaluation``
         override that option.
@@ -500,13 +518,23 @@ def find_mip(
         If ``state`` is not a specified state.
     ValueError
         If ``direction`` is neither cause nor effect, a unit does not exist or is
-        repeated, or ``state`` is given under IIT 3.0.
+        repeated, or ``state`` or ``specification_measure`` is given under IIT 3.0.
+    ~pyphi.formalism.base.MeasureNotCompatibleError
+        If the version of IIT does not define a measure that is given.
     """
     mechanism, purview = _unit_pair(cs, mechanism, purview)
-    if state is not None:
-        if config.formalism.iit.version == "IIT_3_0":
-            raise ValueError("passing `state` is not supported with IIT 3.0")
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    if config.formalism.iit.version == "IIT_3_0":
+        for option, value in (
+            ("state", state),
+            ("specification_measure", kwargs.get("specification_measure")),
+        ):
+            if value is not None:
+                raise ValueError(f"passing `{option}` is not supported with IIT 3.0")
+    elif state is not None:
         _check_state(cs, purview, state)
+    if config.infrastructure.validate_config:
+        _check_measures(formalism, kwargs)
 
     def null_mip(reason: NullResultReason) -> Any:
         return _null_ria(
@@ -544,7 +572,6 @@ def find_mip(
         dict(config.infrastructure.parallel_mechanism_partition_evaluation),
         **kwargs,
     )
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     return formalism._find_mechanism_mip(  # pyright: ignore[reportAttributeAccessIssue]
         cs,
         direction,

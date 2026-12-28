@@ -79,7 +79,7 @@ class TestMipSearchConfig:
 
     def test_rejected_under_iit3_and_restores_state(self):
         with (
-            pytest.raises(ConfigurationError, match=r"IIT 4\.0 only"),
+            pytest.raises(ConfigurationError, match=r"accepts \['EXACT'\]"),
             config.override(**presets.iit3, mip_search="UPPER_BOUND"),
         ):
             pass

@@ -342,30 +342,17 @@ def test_resolve_iit3_complex_tie_on_unresolved_warn_emits_warning():
     assert outcome.outcome == "UNRESOLVED_WITHIN_BUDGET"
 
 
-def test_iit3_sia_map_reduce_consults_sia_tie_resolution():
-    """The IIT 3.0 SIA path consults config.formalism.iit.sia_tie_resolution.
-
-    Override the strategy to a bogus name (skipping eager validation); the
-    ``sia()`` call must reject it at the dispatch boundary with a
-    ``ConfigurationError`` naming the field. The default preset value is
-    ["PHI", "PARTITION_LEX"], which selects argmin raw phi (paper-canonical
-    IIT 3.0 within-subsystem MIP) with lex-canonical partition tie-break.
-    """
-    from dataclasses import replace
-
+def test_iit3_sia_consults_sia_tie_resolution():
+    """Six partitions of this system tie, so the rule is looked up."""
     from pyphi import examples
-    from pyphi.conf import ConfigurationError
     from pyphi.conf import presets
-    from pyphi.system import System
 
-    substrate = examples.basic_substrate()
-    state = (1, 0, 0)
-    bad = {**presets.iit3}
-    bad["iit"] = replace(bad["iit"], sia_tie_resolution=["DEFINITELY_NOT_A_STRATEGY"])
-    with config.override(validate_config=False), config.override(**bad):
-        sys = System(substrate, state, subset=substrate.unit_indices)
-        with pytest.raises(ConfigurationError, match="sia_tie_resolution"):
-            sys.sia()
+    with (
+        config.override(**presets.iit3),
+        config.override(sia_tie_resolution=["NOT_A_RULE"], validate_config=False),
+        pytest.raises(KeyError, match="NOT_A_RULE"),
+    ):
+        examples.xor_system().sia()
 
 
 def test_iit3_default_sia_tie_resolution_is_phi_partition_lex():

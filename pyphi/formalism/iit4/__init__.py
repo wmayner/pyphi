@@ -2353,13 +2353,9 @@ def sia_stride_search(
         candidates or the summary if requested. Every share has the same pairs,
         since they do not depend on the partitions.
     """
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.iit4.formalism import _resolve_system_measures
-
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    system_measure, specification_measure = _resolve_system_measures(
-        formalism, None, None
-    )
+    iit = config.formalism.iit
+    system_measure = resolve_system_measure(iit.system_phi_measure)
+    specification_measure = resolve_mechanism_measure(iit.specification_measure)
 
     system_state = None
 
@@ -2465,13 +2461,9 @@ def merge_pair_minima(
     SystemIrreducibilityAnalysis
         The analysis of the system.
     """
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.iit4.formalism import _resolve_system_measures
-
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    system_measure, specification_measure = _resolve_system_measures(
-        formalism, None, None
-    )
+    iit = config.formalism.iit
+    system_measure = resolve_system_measure(iit.system_phi_measure)
+    specification_measure = resolve_mechanism_measure(iit.specification_measure)
     apply_cap = getattr(
         system_measure, "applies_intrinsic_information_requirement", False
     )

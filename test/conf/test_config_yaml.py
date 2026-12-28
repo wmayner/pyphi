@@ -429,14 +429,14 @@ class TestAFileThatSetsNothing:
                 "infrastructure: {}\nnumerics: {}\n",
                 id="empty-sections",
             ),
-            pytest.param("numerics:\n  precision: 13\n", id="default-value"),
+            pytest.param("numerics:\n  precision: 6\n", id="precision"),
+            pytest.param("formalism:\n  iit:\n    mip_search: EXACT\n", id="default"),
         ],
     )
-    def test_a_file_that_changes_no_option_is_not_checked(
+    def test_a_file_that_leaves_the_formalism_as_it_is_is_not_checked(
         self, tmp_path, text, monkeypatch
     ):
-        # Checking a configuration imports every module that holds a registry
-        # of option values, so it is skipped when the file changed nothing.
+        # The check imports every module that holds a registry of option values.
         from pyphi.conf import constraints
 
         def fail(_config):
@@ -444,11 +444,9 @@ class TestAFileThatSetsNothing:
 
         path = tmp_path / "config.yml"
         path.write_text(text)
-        before = config.snapshot()
-        assert before.numerics.precision == 13
         monkeypatch.setattr(constraints, "check_config_constraints", fail)
-        config.load_yaml(path)
-        assert config.snapshot() == before
+        with config.override():
+            config.load_yaml(path)
 
     def test_a_file_that_changes_an_option_is_checked(self, tmp_path, monkeypatch):
         from pyphi.conf import constraints
@@ -461,12 +459,12 @@ class TestAFileThatSetsNothing:
             return check(checked)
 
         path = tmp_path / "config.yml"
-        path.write_text("numerics:\n  precision: 6\n")
+        path.write_text("formalism:\n  iit:\n    shortcircuit_sia: false\n")
         monkeypatch.setattr(constraints, "check_config_constraints", record)
         with config.override():
             config.load_yaml(path)
-            assert config.numerics.precision == 6
-        assert len(calls) >= 1
+            assert config.shortcircuit_sia is False
+        assert len(calls) == 1
 
     def test_a_file_that_sets_an_unregistered_name_is_rejected(self, tmp_path):
         path = tmp_path / "config.yml"

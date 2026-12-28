@@ -10,6 +10,7 @@ import pytest
 from pyphi.conf import config
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
+from pyphi.parallel import map_reduce
 from pyphi.parallel.backends.dask import DaskScheduler
 from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ProgressPolicy
@@ -79,6 +80,33 @@ def test_every_worker_counts(dask_client, monkeypatch):
     )
     # With a single worker, the calling process would do the work itself.
     assert os.getpid() not in processes
+
+
+def _add(x, *, other):
+    """Top-level function for serialization."""
+    return x + other
+
+
+@pytest.mark.parametrize("fold", [False, True])
+def test_equal_computations_share_nothing(fold, dask_client, monkeypatch):
+    """The cluster may still be deleting the arguments of the first one."""
+    keys = []
+    scatter = distributed.Client.scatter
+
+    def recording(self, *args, **kwargs):
+        futures = scatter(self, *args, **kwargs)
+        keys.append(futures[0].key)
+        return futures
+
+    monkeypatch.setattr(distributed.Client, "scatter", recording)
+    options = {"backend": "dask", "parallel": True, "chunksize": 1}
+    for _ in range(2):
+        if fold:
+            folder = FilterFold()
+            map_fold(_add, [1, 2], folder=folder, map_kwargs={"other": 1}, **options)
+        else:
+            map_reduce(_add, [1, 2], map_kwargs={"other": 1}, progress=False, **options)
+    assert len(set(keys)) == len(keys) == 2
 
 
 def test_ordered_returns_submission_order(dask_client):

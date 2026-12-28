@@ -26,6 +26,7 @@ _VALID_BACKGROUND_CONDITIONING = frozenset(
 _VALID_MIP_SEARCH = frozenset({"EXACT", "UPPER_BOUND"})
 
 _IIT_SEQ_FIELDS = (
+    "state_tie_resolution",
     "mip_tie_resolution",
     "purview_tie_resolution",
     "sia_tie_resolution",

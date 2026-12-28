@@ -2,14 +2,18 @@
 
 Each of these options holds the name of an entry of a registry, to which users
 can add their own functions and objects. The name is enough while one process
-runs. The cache on disk also has to know whether the function behind a name has
-changed since a result was saved.
+runs. A worker process also needs the functions themselves, and the cache on
+disk has to know whether the function behind a name has changed since a result
+was saved.
 """
 
 from __future__ import annotations
 
+import functools
 import importlib
+import os
 import sys
+import uuid
 from collections.abc import Iterator
 from types import FunctionType
 from typing import Any
@@ -62,6 +66,14 @@ REGISTRIES: dict[str, dict[str, _Registries]] = {
 }
 """The registries in which each option looks up its value, as (module, attribute)."""
 
+_IMPORT_ID = uuid.uuid4().hex
+
+
+@functools.cache
+def load_registry(module: str, attribute: str) -> Any:
+    """Return a registry of :data:`REGISTRIES`, given its module and attribute."""
+    return getattr(importlib.import_module(module), attribute)
+
 
 class RegisteredEntry(NamedTuple):
     """An entry of a registry that an option names."""
@@ -85,15 +97,43 @@ def registered_entries(formalism: FormalismConfig) -> Iterator[RegisteredEntry]:
         for option, registries in options.items():
             value = getattr(getattr(formalism, section), option)
             for name in (value,) if isinstance(value, str) else value:
-                for module, attribute in registries:
-                    registry = getattr(importlib.import_module(module), attribute)
+                for path in registries:
+                    registry = load_registry(*path)
                     if name in registry:
                         yield RegisteredEntry(
-                            f"{section}.{option}",
-                            (module, attribute),
-                            name,
-                            registry[name],
+                            f"{section}.{option}", path, name, registry[name]
                         )
+
+
+def _this_process() -> tuple[str, int]:
+    """Return a value that no other process has, also on another computer."""
+    return _IMPORT_ID, os.getpid()
+
+
+def entries_to_send(formalism: FormalismConfig) -> tuple[Any, ...]:
+    """Return the entries that ``formalism`` names, for :func:`install_entries`.
+
+    PyPhi's own are included, so that they replace those of an earlier
+    computation.
+    """
+    entries: list[tuple[Any, ...]] = []
+    for _, registry, name, entry in registered_entries(formalism):
+        # Pickle sends only the name of a function that is defined in a module,
+        # without the properties that `register` stored on it.
+        properties = dict(vars(entry)) if isinstance(entry, FunctionType) else {}
+        entries.append((registry, name, entry, properties))
+    return _this_process(), entries
+
+
+def install_entries(sent: tuple[Any, ...]) -> None:
+    """Put the entries from another process into the registries of this one."""
+    process, entries = sent
+    if process == _this_process():
+        return  # The workers of a Dask cluster can be threads of the caller.
+    for registry, name, entry, properties in entries:
+        if properties:
+            vars(entry).update(properties)
+        load_registry(*registry).store[name] = entry
 
 
 def is_part_of_pyphi(entry: Any) -> bool:

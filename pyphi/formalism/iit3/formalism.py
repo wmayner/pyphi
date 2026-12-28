@@ -12,9 +12,6 @@ from typing import ClassVar
 from typing import Literal
 
 from pyphi.conf import config
-from pyphi.formalism.base import check_measure_compatible
-from pyphi.formalism.base import check_mechanism_partition_scheme_compatible
-from pyphi.formalism.base import check_sia_tie_strategy_compatible
 
 
 @dataclass(frozen=True)
@@ -67,6 +64,8 @@ class IIT3Formalism:
     compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None] = frozenset(
         {"JOINT_BIPARTITION", "WEDGE_TRIPARTITION"}
     )
+    # The upper bound is that of the relaxed search of IIT 4.0.
+    compatible_mip_searches: ClassVar[frozenset[str] | None] = frozenset({"EXACT"})
     # IIT 3.0 SIA results carry only raw phi and the MIP -- no normalized phi
     # or purview -- so SIA-level tie strategies reading those attributes have
     # nothing to read.
@@ -113,9 +112,16 @@ class IIT3Formalism:
         -------
         RepertoireIrreducibilityAnalysis
             The analysis for the minimum information partition.
+
+        Raises
+        ------
+        ConfigurationError
+            If IIT 3.0 is not the selected version.
         """
+        from pyphi.formalism import iit3
         from pyphi.formalism.queries import find_mip
 
+        iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         return find_mip(system, direction, mechanism, purview, **kwargs)
 
     def _find_mechanism_mip(
@@ -137,16 +143,12 @@ class IIT3Formalism:
         resolved by :mod:`pyphi.resolve_ties`. Raises a ``ValueError`` if ``state`` is
         given, because mechanisms do not specify states in IIT 3.0.
         """
+        from pyphi.formalism import iit3
         from pyphi.formalism.queries import (
             _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
         )
 
-        check_measure_compatible(self, config.formalism.iit.mechanism_phi_measure)
-        if partitions is None:
-            # Partitions will be enumerated from the configured scheme.
-            check_mechanism_partition_scheme_compatible(
-                self, config.formalism.iit.mechanism_partition_scheme
-            )
+        iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         if state is not None:
             raise ValueError("passing `state` is not supported with IIT 3.0")
         return _find_mip_single_state(
@@ -170,7 +172,7 @@ class IIT3Formalism:
         partition: Any,
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
-        repertoire_distance: Any = None,
+        mechanism_measure: Any = None,
         partitioned_repertoire_kwargs: Any = None,
         **kwargs: Any,
     ) -> Any:
@@ -195,7 +197,7 @@ class IIT3Formalism:
             The repertoire of the mechanism over the purview, if already computed.
         partitioned_repertoire : numpy.ndarray, optional
             The repertoire after the partition, if already computed.
-        repertoire_distance : callable, optional
+        mechanism_measure : callable, optional
             The measure, as a function. Defaults to the one that
             ``config.formalism.iit.mechanism_phi_measure`` names.
         partitioned_repertoire_kwargs : dict, optional
@@ -210,12 +212,13 @@ class IIT3Formalism:
 
         Raises
         ------
-        ~pyphi.formalism.base.MeasureNotCompatibleError
-            If IIT 3.0 does not define the configured measure.
+        ConfigurationError
+            If IIT 3.0 is not the selected version.
         """
         from pyphi import validate
+        from pyphi.formalism import iit3
         from pyphi.measures.distribution import (
-            repertoire_distance as _repertoire_distance,  # pyright: ignore[reportUnknownVariableType]
+            repertoire_distance,  # pyright: ignore[reportUnknownVariableType]
         )
         from pyphi.measures.distribution import resolve_mechanism_measure
         from pyphi.measures.protocols import satisfies_stateful_distribution_measure
@@ -223,14 +226,14 @@ class IIT3Formalism:
         from pyphi.models.state_specification import StateSpecification
         from pyphi.utils import state_of
 
-        check_measure_compatible(self, config.formalism.iit.mechanism_phi_measure)
-        if repertoire_distance is None:
-            repertoire_distance = resolve_mechanism_measure(
+        # A search checks the system once for all its partitions, and gives the
+        # repertoire.
+        if repertoire is None or config.formalism.iit.version != self.name:
+            iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
+        if mechanism_measure is None:
+            mechanism_measure = resolve_mechanism_measure(
                 config.formalism.iit.mechanism_phi_measure
             )
-        # Internal helpers below the formalism boundary require an
-        # explicit ``mechanism_measure``; resolve it here.
-        mechanism_measure = kwargs.pop("mechanism_measure", repertoire_distance)
         if repertoire is None:
             from pyphi.core import repertoire_algebra as ra
 
@@ -248,7 +251,7 @@ class IIT3Formalism:
         # Keep the caller's specification on the analysis when supplied.
         state = kwargs.get("state")
         if state is not None and satisfies_stateful_distribution_measure(
-            repertoire_distance
+            mechanism_measure
         ):
             positions = (
                 state.state
@@ -259,11 +262,11 @@ class IIT3Formalism:
                 positions, system.substrate.factored_tpm.alphabet_sizes, purview
             )
             kwargs["state"] = positions
-        phi = _repertoire_distance(
+        phi = repertoire_distance(
             repertoire,
             partitioned_repertoire,
             direction=direction,
-            repertoire_distance=repertoire_distance,
+            repertoire_distance=mechanism_measure,
             **kwargs,
         )
         return RepertoireIrreducibilityAnalysis(
@@ -285,8 +288,7 @@ class IIT3Formalism:
     def evaluate_system(self, system: Any, **kwargs: Any) -> Any:
         """Return the irreducibility analysis of a system, with its Φ.
 
-        The same as :func:`pyphi.formalism.iit3.sia`, after a check that IIT 3.0 allows
-        the configured mechanism measure, mechanism partitions and tie rule.
+        The same as :func:`pyphi.formalism.iit3.sia`.
 
         Parameters
         ----------
@@ -304,16 +306,9 @@ class IIT3Formalism:
 
         Raises
         ------
-        ~pyphi.formalism.base.MeasureNotCompatibleError
-            If IIT 3.0 does not define the configured measure.
         ConfigurationError
-            If IIT 3.0 does not allow another of these settings, or is not selected.
+            If IIT 3.0 is not the selected version.
         """
-        check_measure_compatible(self, config.formalism.iit.mechanism_phi_measure)
-        check_sia_tie_strategy_compatible(self, config.formalism.iit.sia_tie_resolution)
-        check_mechanism_partition_scheme_compatible(
-            self, config.formalism.iit.mechanism_partition_scheme
-        )
         from pyphi.formalism.iit3 import sia as _sia
 
         return _sia(system, **kwargs)

@@ -194,8 +194,7 @@ def test_grid3_tie_is_between_two_partitions_before_label_order():
     criterion that precedes ``PARTITION_LEX``."""
     from pyphi import numerics
     from pyphi.formalism import iit4
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.iit4.formalism import _resolve_system_measures
+    from pyphi.measures.distribution import resolve_system_measure
     from pyphi.partition import system_partitions
 
     system = examples.grid3_system()
@@ -207,9 +206,7 @@ def test_grid3_tie_is_between_two_partitions_before_label_order():
             "PARTITION_LEX",
         )
         minimum = system.sia()
-        measure, _ = _resolve_system_measures(
-            FORMALISM_REGISTRY[pyphi.config.formalism.iit.version], None, None
-        )
+        measure = resolve_system_measure(pyphi.config.system_phi_measure)
         evaluated = [
             iit4.evaluate_partition(
                 partition, system, minimum.system_state, system_measure=measure

@@ -96,7 +96,7 @@ import sys
 from typing import TYPE_CHECKING
 from typing import Any
 
-from .conf import _USER_CONFIG_CHANGED
+from . import conf
 from .conf import config
 from .conf import iit3
 from .conf import iit4_2023
@@ -178,19 +178,16 @@ _EXPORT_MODULES = {
     "System": ".system",
 }
 
-# A local config file can name registered measures and partition schemes.
-# Recheck after conf initialization, when their modules can import config.
-# The built-in defaults (and empty/no-op config files) require no registry
-# lookups on a bare import.
-if _USER_CONFIG_CHANGED and config.infrastructure.validate_config:
-    from .conf import ConfigurationError
-    from .conf import _config_file_error
-    from .conf.constraints import check_config_constraints
-
-    try:
-        check_config_constraints(config)
-    except ConfigurationError as error:
-        raise _config_file_error(error, combination=True) from None
+# Apply the configuration file in the working directory. `pyphi.conf` does not do it,
+# because checking the options imports modules that import `pyphi.conf`.
+try:
+    config.load_yaml(conf.PYPHI_USER_CONFIG_PATH)
+except FileNotFoundError:
+    pass
+except conf.ConfigurationError as error:
+    raise conf.ConfigurationError(
+        f"{conf.PYPHI_USER_CONFIG_PATH.resolve()} is not a valid configuration: {error}"
+    ) from None
 
 # Silent by default: a library attaches only a NullHandler to its own logger
 # and leaves real handlers to the application (or pyphi.enable_logging).

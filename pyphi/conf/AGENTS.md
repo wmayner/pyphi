@@ -22,8 +22,15 @@ examples consistent with any new options.
   the options that have a fixed set of values (`background_conditioning`,
   `parallel_backend`). `constraints.py` checks every option whose value names
   an entry of a registry, and the combinations of options that must agree; it
-  runs only while `infrastructure.validate_config` is true. A rejected write
-  leaves the configuration unchanged.
+  runs only while `infrastructure.validate_config` is true, and only if an
+  option of `formalism` changed. A rejected write leaves the configuration
+  unchanged.
+- **Computations rely on these checks** and do not repeat them. What a version
+  of IIT accepts is listed once, in the `compatible_*` attributes of its class.
+  Only values that come from elsewhere are checked where they are used, with
+  `constraints.incompatibility`: measures given to a call (`queries.find_mip`)
+  and the `background_conditioning` given to a system
+  (`iit3._check_active_version`). `validate_config=False` turns these off too.
 - **Errors.** `ConfigurationError` (a `ValueError`) naming the option's dotted
   path. A name that nothing is registered under raises its subclass
   `UnregisteredValueError`, which lists the registered names. A value of the
@@ -40,21 +47,18 @@ examples consistent with any new options.
   `actual_causation`: `version`, `alpha_measure`, `mechanism_partition_scheme`
   and `partitioned_repertoire_scheme`
   (`pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes`).
-  The registries live in modules that import `pyphi.conf`, so `constraints.py`
-  imports them inside the check, and skips a check whose registry cannot be
-  imported yet. A new registry-keyed option goes in
-  `constraints._REGISTRY_KEYED_OPTIONS`, not in a hard-coded set on the
-  dataclass, and in the table in
-  `test/conf/test_config_registry_validation.py`.
+  The registries live in modules that import `pyphi.conf`, so they are imported
+  inside the check. A new option of this kind goes in `registered.REGISTRIES`,
+  not in a hard-coded set on the dataclass, and in the table in
+  `test/conf/test_config_registry_validation.py`. The disk cache of results and
+  the parallel workers use the same table.
 
 ## Configuration files
 
-- `pyphi_config.yml` in the working directory is applied when `pyphi` is
-  imported. Options are nested under `formalism` (`iit` / `actual_causation`),
-  `infrastructure` and `numerics`.
-- An empty file, or one with only comments, sets nothing. `config.load_yaml`
-  runs the `constraints.py` checks only when the file changed an option, since
-  the checks import every module that holds a registry.
+- `pyphi_config.yml` in the working directory is applied at the end of
+  `import pyphi`, when the registries can be imported. Options are nested under
+  `formalism` (`iit` / `actual_causation`), `infrastructure` and `numerics`.
+- An empty file, or one with only comments, sets nothing.
 - Anything wrong with a file raises `ConfigurationError` naming the file: a
   YAML syntax error (with its line and column), a file that is not a mapping,
   an unknown or misfiled option, and a value an option rejects (with the

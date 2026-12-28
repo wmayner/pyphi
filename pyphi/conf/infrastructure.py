@@ -347,13 +347,15 @@ class InfrastructureConfig:
     that are not binary."""
 
     validate_config: bool = True
-    """Whether to check, each time an option is set, that the options agree with
-    one another (default ``True``). A measure, scheme or rule that does not
-    exist, or a combination that matches no version of IIT, raises
+    """Whether to check, each time options change, that they agree with one another
+    (default ``True``). A measure, scheme or rule that does not exist, or a
+    combination that matches no version of IIT, raises
     :class:`~pyphi.conf.ConfigurationError`, which says what to change, and the
-    configuration stays as it was. Set this to ``False`` to try combinations
-    that PyPhi does not support; the results may then match no published
-    definition."""
+    configuration stays as it was. Measures given to a call, and the
+    ``background_conditioning`` given to a system, are checked when they are used.
+    Set this to ``False`` to try combinations that PyPhi does not support. The
+    results may then match no published definition, and some combinations cannot be
+    computed and raise an error."""
 
     __repr__ = yaml_repr
 
@@ -368,7 +370,10 @@ class InfrastructureConfig:
             if type(value) is FrozenMap and value._dict.keys() == _PARALLEL_LEVEL_KEYS:
                 continue  # already normalized (defaults and snapshots)
             if not isinstance(value, Mapping):
-                raise ValueError(f"{name} must be a Mapping; got {type(value).__name__}")
+                raise ValueError(
+                    f"{name} takes a mapping, such as {{'parallel': False}}; "
+                    f"got {value!r}"
+                )
             default = _PARALLEL_LEVEL_DEFAULTS[name]
             unknown = sorted(set(value) - _PARALLEL_LEVEL_KEYS)
             if unknown:

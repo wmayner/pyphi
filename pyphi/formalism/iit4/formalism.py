@@ -20,16 +20,14 @@ from sys import float_info
 from typing import Any
 from typing import ClassVar
 from typing import Literal
-from typing import cast
 
 from pyphi._selection import state_selection_fold
 from pyphi.combinatorics import joint_partition_count
-from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.formalism.base import check_measure_compatible
-from pyphi.formalism.base import check_specification_measure_compatible
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
@@ -75,9 +73,8 @@ def _evaluate_partition_iit4(
     close to zero that rounding could decide its sign, it is computed again from the
     probabilities of the single units.
 
-    The callers check that ``mechanism_measure`` belongs to the formalism. Over units
-    that are not all binary, the normalized φ of the returned analysis is φ divided
-    by the partition's maximum possible φ (see
+    Over units that are not all binary, the normalized φ of the returned analysis is φ
+    divided by the partition's maximum possible φ (see
     :func:`_signed_normalized_phi_by_maximum_possible_phi`).
     """
     from pyphi.core import repertoire_algebra as ra
@@ -236,171 +233,16 @@ def _signed_normalized_phi_by_maximum_possible_phi(
     return float(signed_phi) / maximum if maximum else float(signed_phi)
 
 
-def _check_explicit_specification_measure(
-    formalism: Any, specification_measure: Any
-) -> None:
-    """Check an explicitly passed specification measure by its registered name.
-
-    Explicit measures bypass the configured fallback. Mechanism-level
-    queries also support custom callables without a registered name.
-    """
-    name = getattr(specification_measure, "name", None)
-    if name is not None:
-        check_specification_measure_compatible(formalism, name)
-
-
-def _resolve_system_measures(
-    formalism: Any,
-    system_measure: CompositeMeasure | None,
-    specification_measure: CompositeMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | DistributionMeasure
-    | None,
-) -> tuple[
-    CompositeMeasure,
-    CompositeMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | DistributionMeasure,
-]:
-    """Return the measures for a system analysis, by default the configured ones.
-
-    Raises ``MeasureNotCompatibleError`` if the formalism does not accept one of
-    them. A measure passed as an argument is checked by its registered name.
-    """
-    from pyphi.measures.distribution import resolve_mechanism_measure
-    from pyphi.measures.distribution import resolve_system_measure
-
-    if system_measure is None:
-        check_measure_compatible(formalism, config.formalism.iit.system_phi_measure)
-        system_measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-    else:
-        check_measure_compatible(formalism, system_measure.name)
-    if specification_measure is None:
-        check_specification_measure_compatible(
-            formalism, config.formalism.iit.specification_measure
-        )
-        specification_measure = resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        )
-    else:
-        _check_explicit_specification_measure(formalism, specification_measure)
-    return system_measure, specification_measure
-
-
-def _check_mechanism_measure(formalism: Any, name: str) -> None:
-    """Raise ``ConfigurationError`` if ``name`` is a measure that the
-    formalism defines for a system but not for a mechanism.
-
-    Parameters
-    ----------
-    formalism
-        The active IIT 4.0 formalism.
-    name : str
-        The registered name of the mechanism measure.
-
-    Raises
-    ------
-    ConfigurationError
-        If ``name`` is in the formalism's ``compatible_measures`` but not in
-        its ``compatible_mechanism_measures``.
-
-    Notes
-    -----
-    φ of a mechanism over a purview is the difference that a partition makes
-    to the probability of the specified state (Albantakis et al. 2023, Eqs.
-    41 and 44). ``"INTRINSIC_INFORMATION"`` also takes the minimum with the
-    intrinsic differentiation, which defines φₛ of a system (Mayner et al.
-    2026, Eq. 23) and has no counterpart for a mechanism.
-
-    A name outside ``compatible_measures`` is left to
-    :func:`~pyphi.formalism.base.check_measure_compatible`. The check
-    respects the ``validate_config=False`` opt-out, so a deliberately
-    unsupported combination can still be studied.
-    """
-    compatible = formalism.compatible_mechanism_measures
-    if name in compatible or name not in formalism.compatible_measures:
-        return
-    if not config.infrastructure.validate_config:
-        return
-    from pyphi.conf.constraints import measure_role_error
-
-    raise ConfigurationError(
-        measure_role_error("mechanism_phi_measure", name, formalism.name, compatible)
+def _given_or_configured(measure: Any, option: str) -> Any:
+    """Return the measure given to a call, or the one that an option names."""
+    if measure is not None:
+        return measure
+    resolve = (
+        resolve_system_measure
+        if option == "system_phi_measure"
+        else resolve_mechanism_measure
     )
-
-
-def _resolve_mechanism_measure(
-    formalism: Any,
-    mechanism_measure: CompositeMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | None,
-) -> CompositeMeasure | StateAwareMeasure | StatefulDistributionMeasure:
-    """Return the measure of a mechanism's φ, by default the configured one.
-
-    The configured measure must be one of the formalism's
-    ``compatible_mechanism_measures``. A measure passed as an argument is not checked
-    here, because system partitions are evaluated through the same entry point with
-    the system measure's partition measure. :func:`_resolve_mip_measures` checks the
-    measure passed for a mechanism's partition search.
-    """
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
-    if mechanism_measure is None:
-        check_measure_compatible(formalism, config.formalism.iit.mechanism_phi_measure)
-        _check_mechanism_measure(formalism, config.formalism.iit.mechanism_phi_measure)
-        mechanism_measure = cast(
-            "CompositeMeasure | StateAwareMeasure | StatefulDistributionMeasure",
-            resolve_mechanism_measure(config.formalism.iit.mechanism_phi_measure),
-        )
-    return mechanism_measure
-
-
-def _resolve_mip_measures(
-    formalism: Any,
-    mechanism_measure: CompositeMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | None,
-    specification_measure: CompositeMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | DistributionMeasure
-    | None,
-) -> tuple[
-    CompositeMeasure | StateAwareMeasure | StatefulDistributionMeasure,
-    CompositeMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | DistributionMeasure,
-]:
-    """Return the measures for a mechanism's partition search, by default the
-    configured ones.
-
-    ``mechanism_measure`` gives φ over each partition, and ``specification_measure``
-    selects the specified states. Both are checked against the formalism.
-    """
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
-    # Callers such as ``System.find_mip`` resolve the configured mechanism
-    # measure themselves and pass the object, so the configured name is not
-    # seen by ``_resolve_mechanism_measure``; check the object's name.
-    explicit_name = getattr(mechanism_measure, "name", None)
-    if explicit_name is not None:
-        _check_mechanism_measure(formalism, explicit_name)
-    mechanism_measure = _resolve_mechanism_measure(formalism, mechanism_measure)
-    if specification_measure is None:
-        check_specification_measure_compatible(
-            formalism, config.formalism.iit.specification_measure
-        )
-        specification_measure = resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        )
-    else:
-        _check_explicit_specification_measure(formalism, specification_measure)
-    return mechanism_measure, specification_measure
+    return resolve(getattr(config.formalism.iit, option))
 
 
 def _find_mip_single_state_from_tables(
@@ -636,16 +478,17 @@ class _IIT4Formalism:
         ``config.formalism.iit.mechanism_phi_measure`` and
         ``config.formalism.iit.specification_measure``.
         """
-        mechanism_measure, specification_measure = _resolve_mip_measures(
-            self, mechanism_measure, specification_measure
-        )
         return _find_mip_iit4(
             system,
             direction,
             mechanism,
             purview,
-            mechanism_measure=mechanism_measure,
-            specification_measure=specification_measure,
+            mechanism_measure=_given_or_configured(
+                mechanism_measure, "mechanism_phi_measure"
+            ),
+            specification_measure=_given_or_configured(
+                specification_measure, "specification_measure"
+            ),
             **kwargs,
         )
 
@@ -691,14 +534,15 @@ class _IIT4Formalism:
             The analysis over ``partition``, whether or not it is the minimum
             partition.
         """
-        mechanism_measure = _resolve_mechanism_measure(self, mechanism_measure)
         return _evaluate_partition_iit4(
             system,
             direction,
             mechanism,
             purview,
             partition,
-            mechanism_measure=mechanism_measure,
+            mechanism_measure=_given_or_configured(
+                mechanism_measure, "mechanism_phi_measure"
+            ),
             **kwargs,
         )
 
@@ -736,16 +580,15 @@ class _IIT4Formalism:
 
         Raises
         ------
-        MeasureNotCompatibleError
+        ConfigurationError
             If this version of IIT does not define one of the measures.
         """
-        system_measure, specification_measure = _resolve_system_measures(
-            self, system_measure, specification_measure
-        )
         return _sia(
             system,
-            system_measure=system_measure,
-            specification_measure=specification_measure,
+            system_measure=_given_or_configured(system_measure, "system_phi_measure"),
+            specification_measure=_given_or_configured(
+                specification_measure, "specification_measure"
+            ),
             **kwargs,
         )
 
@@ -783,16 +626,15 @@ class _IIT4Formalism:
 
         Raises
         ------
-        MeasureNotCompatibleError
+        ConfigurationError
             If this version of IIT does not define one of the measures.
         """
-        system_measure, specification_measure = _resolve_system_measures(
-            self, system_measure, specification_measure
-        )
         return _ces(
             system,
-            system_measure=system_measure,
-            specification_measure=specification_measure,
+            system_measure=_given_or_configured(system_measure, "system_phi_measure"),
+            specification_measure=_given_or_configured(
+                specification_measure, "specification_measure"
+            ),
             **kwargs,
         )
 
