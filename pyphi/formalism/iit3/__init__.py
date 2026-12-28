@@ -568,7 +568,8 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
 
     log.info("Calculating big-phi data for %s...", system)
 
-    reason = reason_for_zero_phi(system)
+    cm = system._effective_cm  # pyright: ignore[reportPrivateUsage]
+    reason = reason_for_zero_phi(cm, system.unit_indices)
     if reason is not None:
         return _null_sia(system, reasons=[reason])
 

@@ -26,6 +26,7 @@ from pyphi import config
 from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as ra
+from pyphi.core.tpm import _dyadic
 from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _kernels
@@ -743,6 +744,23 @@ def test_dependence_tables_are_computed_once_per_unit(monkeypatch):
     assert set(built.values()) == {1}
     # The shortcut in ``distinction`` and the effect search share one listing.
     assert set(listed.values()) == {1}
+
+
+def test_inputs_without_an_effect_are_left_out_of_the_exact_arithmetic(monkeypatch):
+    """A ring needs small tables of integers even if its connections aren't given."""
+    sizes = []
+    integers = _dyadic.integers
+
+    def recorded(cells):
+        sizes.append(cells.size)
+        return integers(cells)
+
+    monkeypatch.setattr(_dyadic, "integers", recorded)
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(xor_ring(8, dense=True), (0,) * 8)
+        for direction in Direction.both():
+            queries._candidate_purviews(system, direction, (0, 1), None)
+    assert max(sizes) == 2**3
 
 
 @pytest.mark.parametrize("direction", Direction.both())

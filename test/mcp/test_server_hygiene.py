@@ -25,6 +25,7 @@ from pyphi import examples
 from pyphi.analysis import AnalysisRequest
 from pyphi.mcp import _inspect
 from pyphi.mcp import server as srv
+from test.example_substrates import majority_ring_substrate
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -906,8 +907,7 @@ def test_a_collected_campaign_records_the_call_that_collects_it(basic_handle, tm
 
 def test_the_guard_points_to_the_campaign_tools():
     n = 17
-    t = np.full((2, 2), 0.5)
-    substrate = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
+    substrate = majority_ring_substrate(n)
     with pyphi.config.override(**pyphi.iit4_2026):
         estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
     with pytest.raises(ValueError) as excinfo:

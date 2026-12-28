@@ -1,0 +1,1 @@
+The distinctions of a large, sparsely connected network are found faster if you don't give its connections with `cm`. A ring of 16 units with all mechanisms of up to two units takes 3 seconds instead of 7.

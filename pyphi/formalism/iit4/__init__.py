@@ -1930,7 +1930,7 @@ def _search_sia(  # noqa: C901
             **kwargs,
         )
 
-    reason = reason_for_zero_phi(system)
+    reason = reason_for_zero_phi(system._effective_cm, system.unit_indices)
     if reason is not None:
         return _null_sia(reasons=[reason])
 
