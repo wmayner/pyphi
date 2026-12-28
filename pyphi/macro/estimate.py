@@ -21,8 +21,8 @@ from pyphi.display import Section
 from pyphi.display.numbers import format_count
 from pyphi.macro.search import SearchBounds
 from pyphi.macro.search import _num_sequences
-from pyphi.macro.search import _require_macro_formalism
 from pyphi.macro.search import _update_grains
+from pyphi.macro.system import _require_macro_formalism
 from pyphi.macro.tpm import _require_binary
 from pyphi.models.pandas import ToPandasMixin
 
@@ -275,8 +275,8 @@ def estimate_search(
         If ``bounds.mappings`` is ``"EXHAUSTIVE"`` and a macro unit within the bounds
         has more than ``bounds.exhaustive_cap`` sequences of constituent states. (The
         search itself raises this error only if the constituents of such a unit meet the
-        requirements.) Also if the substrate is not binary, or if macro units are not
-        defined for the configuration, as under IIT 3.0.
+        requirements.) Also if the substrate is not binary, or if the active settings are
+        those of IIT 3.0.
 
     Examples
     --------

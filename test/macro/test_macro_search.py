@@ -1088,8 +1088,9 @@ class TestRecursiveCondensation:
                 competing_systems(substrate, micro_unit(0), state)
             with pytest.raises(ValueError, match=match):
                 SearchBounds(max_depth=0).estimate(substrate)
+            system = MacroSystem.from_micro(substrate, [micro_unit(0)], state)
             with pytest.raises(ValueError, match=match):
-                MacroSystem.from_micro(substrate, [micro_unit(0)], state)
+                system.sia()
 
     def test_chain_margins_count_beaten_rivals_only(self):
         substrate = decaying_chain_substrate()

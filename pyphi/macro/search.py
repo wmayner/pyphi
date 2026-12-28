@@ -62,7 +62,7 @@ from pyphi.macro.criteria import _as_unit
 from pyphi.macro.criteria import canonical_units
 from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.system import MacroSystem
-from pyphi.macro.system import _require_marginalized_background
+from pyphi.macro.system import _require_macro_formalism
 from pyphi.macro.tpm import _normalized_history
 from pyphi.macro.tpm import _system_micro_indices
 from pyphi.macro.tpm import _validate_units
@@ -88,21 +88,6 @@ if TYPE_CHECKING:
 _MAPPING_POLICIES = ("FAMILIES", "EXHAUSTIVE")
 _APPORTIONMENT_POLICIES = ("NONE", "ENUMERATE")
 _PACKAGE_PREFIX = f"{Path(__file__).parents[1]}{os.sep}"
-
-
-def _require_macro_formalism() -> None:
-    """Raise an error unless macro units are defined for the configuration.
-
-    They are defined for IIT 4.0, with a background that is causally marginalized on the
-    cause side.
-    """
-    version = config.formalism.iit.version
-    if version == "IIT_3_0":
-        raise ValueError(
-            "the intrinsic-units macro framework is not defined for "
-            f"IIT_3_0; got config.formalism.iit.version={version!r}"
-        )
-    _require_marginalized_background()
 
 
 _INT_BOUNDS = (
@@ -1434,7 +1419,7 @@ def complexes(
     ------
     ValueError
         If the substrate is not binary, ``micro_history`` is too short or has an invalid
-        state, or macro units are not defined for the configuration, as under IIT 3.0.
+        state, or the active settings are those of IIT 3.0.
     pyphi.exceptions.StateUnreachableError
         If a state in ``micro_history`` cannot follow the one before it, or if nothing
         leads to the current state and ``bounds`` allows no unit with several updates.

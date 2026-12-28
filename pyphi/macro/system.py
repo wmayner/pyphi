@@ -8,6 +8,8 @@ same as for a system of micro units.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
 from functools import cached_property
@@ -26,30 +28,25 @@ from pyphi.substrate import Substrate
 from pyphi.system import System
 
 
-def _require_marginalized_background() -> None:
-    """Raise an error unless the configured treatment of the background is supported.
+def _require_macro_formalism() -> None:
+    """Raise an error unless φ of macro units is defined for the active settings.
 
-    The cause TPM of a system of macro units weights the states of the background before
-    the update window by their probability given the observed state (Marshall et al.
-    2026, Eq. 34). This corresponds to ``CAUSAL_MARGINALIZATION``. There is no
-    counterpart that fixes the background at its current state.
+    It is defined for IIT 4.0. The cause TPM of macro units weights the states of the
+    background before the update window by their probability given the observed state
+    (Marshall et al. 2026, Eq. 34), which corresponds to ``CAUSAL_MARGINALIZATION``.
+    There is no counterpart that fixes the background at its current state.
     """
-
-    convention = _config.formalism.iit.background_conditioning
-    if _config.formalism.iit.version == "IIT_3_0":
+    iit = _config.formalism.iit
+    if iit.version == "IIT_3_0":
         raise ValueError(
-            "the intrinsic-units macro framework is not defined for IIT_3_0: "
-            "its construction marginalizes the cause-side background (Marshall "
-            "et al. 2026, Eq. 34), and IIT 3.0 conditions the background on "
-            "its current state"
+            "φ of macro units and the search across grains are defined only for IIT 4.0 "
+            "(Marshall et al. 2026), but the active version is IIT_3_0"
         )
-    if convention != "CAUSAL_MARGINALIZATION":
+    if iit.background_conditioning != "CAUSAL_MARGINALIZATION":
         raise ValueError(
-            "the intrinsic-units macro construction marginalizes the cause-side "
-            "background (Marshall et al. 2026, Eq. 34) and has no version for "
-            f"background_conditioning={convention!r}; set "
-            "config.formalism.iit.background_conditioning to "
-            "'CAUSAL_MARGINALIZATION' to build macro systems or search grains"
+            "φ of macro units and the search across grains need "
+            "background_conditioning='CAUSAL_MARGINALIZATION' (Marshall et al. 2026, "
+            f"Eq. 34); got {iit.background_conditioning!r}"
         )
 
 
@@ -80,7 +77,7 @@ class MacroSystem(System):
 
     Create one with :meth:`from_micro`. It has the methods of
     :class:`~pyphi.system.System`, such as ``sia()`` for φₛ and ``ces()`` for the
-    cause-effect structure.
+    cause-effect structure. These need IIT 4.0, for which macro units are defined.
 
     Attributes
     ----------
@@ -153,9 +150,7 @@ class MacroSystem(System):
         ------
         ValueError
             If the substrate is not binary, the units cannot form a system in it, or
-            ``micro_history`` is too short. Also if the configuration sets IIT 3.0, or a
-            ``background_conditioning`` other than ``"CAUSAL_MARGINALIZATION"``. Macro
-            units are not defined for these.
+            ``micro_history`` is too short.
         pyphi.exceptions.TransitionUnreachableError
             If a state in ``micro_history`` cannot follow the one before it.
         pyphi.exceptions.StateUnreachableError
@@ -180,7 +175,6 @@ class MacroSystem(System):
         >>> round(float(pyphi.System(substrate, (0, 0)).sia().phi), 3)
         0.005
         """
-        _require_marginalized_background()
         macro_units = tuple(macro_units)
         _validate_units(substrate, macro_units)
         history = _normalize_history(macro_units, substrate, micro_history)
@@ -198,6 +192,15 @@ class MacroSystem(System):
             micro_history=history,
             macro_cause_marginal=cause_marginal,
         )
+
+    @contextmanager
+    def _analysis_context(
+        self, formalism: Any = None, **settings: Any
+    ) -> Iterator[None]:
+        """Apply the settings of one call, and check that they allow macro units."""
+        with super()._analysis_context(formalism, **settings):
+            _require_macro_formalism()
+            yield
 
     def _validate_state_reachable(self) -> None:
         """Raise if no prior macro state can produce the current macro state.
