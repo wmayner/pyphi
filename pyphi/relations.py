@@ -1441,7 +1441,12 @@ class RelationSample:
         -------
         tuple[float, float]
             An unbiased estimate of the sum and its standard error, which is ``nan``
-            for a single draw. Both are ``0.0`` for an empty sample.
+            for a single draw. Both are ``0.0`` if there are no such relations.
+
+        Notes
+        -----
+        The standard error is also ``0.0`` if the function is zero for all the relations
+        drawn, although the sum can then be larger than zero.
         """
         if not self.relations:
             return 0.0, 0.0
@@ -1771,7 +1776,7 @@ class AnalyticalRelations(Relations):
         Raises
         ------
         ValueError
-            If ``n`` is negative or not an integer.
+            If ``n`` is not a positive integer.
 
         Notes
         -----
@@ -1781,8 +1786,8 @@ class AnalyticalRelations(Relations):
         drawn with probability proportional to the number of units in its purview,
         which :class:`RelationSample` corrects for.
         """
-        if isinstance(n, bool) or not isinstance(n, Integral) or n < 0:
-            raise ValueError(f"n must be a nonnegative integer; got {n!r}")
+        if isinstance(n, bool) or not isinstance(n, Integral) or n < 1:
+            raise ValueError(f"n must be a positive integer; got {n!r}")
         draws = int(n)
         rng = random.Random(seed)
         index = self._atom_index

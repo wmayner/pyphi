@@ -776,11 +776,20 @@ def test_sum_phi_moment_and_sample_input_validation(structures):
             concrete.sum_phi_moment(bad_k)
         with pytest.raises(ValueError, match="positive integer"):
             analytical.sum_phi_moment(bad_k)
-    for bad_n in (-1, True, 2.5):
-        with pytest.raises(ValueError, match="nonnegative integer"):
+    # Nothing can be estimated from a sample without draws.
+    for bad_n in (0, -1, True, 2.5):
+        with pytest.raises(ValueError, match="positive integer"):
             analytical.sample(bad_n, seed=0)
-    empty_sample = analytical.sample(0, seed=0)
-    assert len(empty_sample) == 0
+
+
+def test_sample_is_exact_if_no_two_distinctions_are_related():
+    distinctions = make_distinctions(
+        [((0,), 0.5, {0: 0}, {0: 0}), ((1,), 0.25, {1: 0}, {1: 0})]
+    )
+    sample = relations.AnalyticalRelations(distinctions).sample(10, seed=0)
+    assert len(sample) == 0
+    assert sample.num_relations() == (2, 0)
+    assert sample.sum_phi() == (0.75, 0)
 
 
 def test_analytical_higher_moments_and_weak_fold_exact_parity():
