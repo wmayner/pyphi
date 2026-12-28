@@ -3,9 +3,7 @@
 
 A *formalism* is an object that computes φ, φₛ and cause-effect structures as one
 version of IIT defines them. :data:`FORMALISM_REGISTRY` holds those that
-``config.formalism.iit.version`` can select, and
-:data:`ACTUAL_CAUSATION_FORMALISM_REGISTRY` those that
-``config.formalism.actual_causation.version`` can select.
+``config.formalism.iit.version`` can select.
 
 You need this module only to add a version; see :class:`FormalismRegistry`. To
 choose one of the published versions, see :doc:`/howto/earlier-versions`.
@@ -21,10 +19,7 @@ from typing import runtime_checkable
 from pyphi.registry import InstanceRegistry
 
 __all__ = [
-    "ACTUAL_CAUSATION_FORMALISM_REGISTRY",
     "FORMALISM_REGISTRY",
-    "ActualCausationFormalism",
-    "ActualCausationFormalismRegistry",
     "FormalismRegistry",
     "PhiFormalism",
 ]
@@ -211,158 +206,3 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
 
 FORMALISM_REGISTRY: FormalismRegistry = FormalismRegistry()
 """The versions of IIT that ``config.formalism.iit.version`` can select, by name."""
-
-
-@runtime_checkable
-class ActualCausationFormalism(Protocol):
-    """What an object must provide to serve as a version of actual causation.
-
-    It is the counterpart of :class:`PhiFormalism` for transitions between two
-    states (see :mod:`pyphi.actual`). To write your own, subclass
-    :class:`~pyphi.formalism.actual_causation.AC2019Formalism`.
-
-    Attributes
-    ----------
-    name : str
-        The name that selects the version in
-        ``config.formalism.actual_causation.version``.
-    compatible_measures : frozenset[str]
-        The names that ``config.formalism.actual_causation.alpha_measure`` can
-        have.
-    """
-
-    name: ClassVar[str]
-    compatible_measures: ClassVar[frozenset[str]]
-
-    def evaluate_account(self, transition: Any, direction: Any, **kwargs: Any) -> Any:
-        """Return the causal account of a transition.
-
-        Parameters
-        ----------
-        transition : Transition
-            The transition.
-        direction : Direction
-            ``Direction.CAUSE``, ``Direction.EFFECT`` or ``Direction.BIDIRECTIONAL``.
-        **kwargs
-            Further options, such as ``mechanisms``.
-
-        Returns
-        -------
-        Account or DirectedAccount
-            The irreducible causal links, in both directions or in one.
-        """
-        ...
-
-    def evaluate_system(self, transition: Any, direction: Any, **kwargs: Any) -> Any:
-        """Return the irreducibility analysis of a transition.
-
-        Parameters
-        ----------
-        transition : Transition
-            The transition.
-        direction : Direction
-            ``Direction.CAUSE``, ``Direction.EFFECT`` or ``Direction.BIDIRECTIONAL``.
-        **kwargs
-            Further options.
-
-        Returns
-        -------
-        AcSystemIrreducibilityAnalysis
-            The analysis for the minimum information partition.
-        """
-        ...
-
-    def evaluate_mechanism(
-        self,
-        transition: Any,
-        direction: Any,
-        mechanism: Any,
-        purview: Any,
-        **kwargs: Any,
-    ) -> Any:
-        """Return the irreducibility analysis of an occurrence over a purview.
-
-        Parameters
-        ----------
-        transition : Transition
-            The transition.
-        direction : Direction
-            ``Direction.CAUSE`` or ``Direction.EFFECT``.
-        mechanism : tuple[int, ...]
-            The unit indices of the occurrence.
-        purview : tuple[int, ...]
-            The unit indices of the purview.
-        **kwargs
-            Further options, such as ``allow_neg``.
-
-        Returns
-        -------
-        AcRepertoireIrreducibilityAnalysis
-            The analysis for the minimum information partition.
-        """
-        ...
-
-    def evaluate_causal_link(
-        self, transition: Any, direction: Any, mechanism: Any, **kwargs: Any
-    ) -> Any:
-        """Return the actual cause or effect of an occurrence.
-
-        Parameters
-        ----------
-        transition : Transition
-            The transition.
-        direction : Direction
-            ``Direction.CAUSE`` or ``Direction.EFFECT``.
-        mechanism : tuple[int, ...]
-            The unit indices of the occurrence.
-        **kwargs
-            Further options, such as ``purviews``.
-
-        Returns
-        -------
-        CausalLink
-            The link between the occurrence and its cause or effect.
-        """
-        ...
-
-
-class ActualCausationFormalismRegistry(InstanceRegistry[ActualCausationFormalism]):
-    """The available versions of actual causation, by name.
-
-    :data:`ACTUAL_CAUSATION_FORMALISM_REGISTRY` holds the names that
-    ``config.formalism.actual_causation.version`` accepts. The built-in one is
-    ``"AC_2019"``. Add versions as with :class:`FormalismRegistry`.
-    """
-
-    desc = "actual-causation formalisms"
-
-    def register(self, name: str, instance: object) -> ActualCausationFormalism:
-        """Add a version of actual causation and return it.
-
-        Parameters
-        ----------
-        name : str
-            The name to use in the configuration.
-        instance : ActualCausationFormalism
-            The version, as an object and not as a class.
-
-        Raises
-        ------
-        TypeError
-            If ``instance`` lacks an attribute or method of
-            :class:`ActualCausationFormalism`.
-        """
-        if not isinstance(instance, ActualCausationFormalism):
-            raise TypeError(
-                f"Cannot register {instance!r} as AC formalism {name!r}: "
-                "object does not satisfy the ActualCausationFormalism Protocol."
-            )
-        return super().register(name, instance)
-
-
-ACTUAL_CAUSATION_FORMALISM_REGISTRY: ActualCausationFormalismRegistry = (
-    ActualCausationFormalismRegistry()
-)
-"""The versions of actual causation that can be selected, by name.
-
-The option is ``config.formalism.actual_causation.version``."""

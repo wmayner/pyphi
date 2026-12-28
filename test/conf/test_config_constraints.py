@@ -120,21 +120,6 @@ def test_a_version_needs_its_other_options(version):
         config["iit.version"] = version
 
 
-def test_a_version_of_actual_causation_accepts_only_its_own_measures():
-    from pyphi.measures.distribution import actual_causation_measures
-
-    actual_causation_measures.register("ZERO")(lambda _p, _q: 0.0)
-    try:
-        with pytest.raises(ConfigurationError) as raised:
-            config["actual_causation.alpha_measure"] = "ZERO"
-    finally:
-        del actual_causation_measures.store["ZERO"]
-    message = str(raised.value)
-    assert "formalism.actual_causation.version='AC_2019'" in message
-    assert "['PMI', 'WPMI']" in message
-    assert "iit3" not in message
-
-
 def test_an_installed_snapshot_is_checked():
     before = config.snapshot()
     iit = replace(before.formalism.iit, mechanism_phi_measure="EMD")

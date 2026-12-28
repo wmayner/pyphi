@@ -159,7 +159,6 @@ def check_config_constraints(config: Any) -> None:
     ConfigurationError
         For the first problem that is found. The message says what to change.
     """
-    from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
     for section, options in REGISTRIES.items():
@@ -175,12 +174,3 @@ def check_config_constraints(config: Any) -> None:
             raise ConfigurationError(message)
     if version.uses_system_phi_measure:
         _check_requirement(version, iit.system_phi_measure)
-
-    actual = config.formalism.actual_causation
-    accepted = ACTUAL_CAUSATION_FORMALISM_REGISTRY[actual.version].compatible_measures
-    if actual.alpha_measure not in accepted:
-        raise ConfigurationError(
-            f"formalism.actual_causation.alpha_measure={actual.alpha_measure!r} is not "
-            f"compatible with formalism.actual_causation.version={actual.version!r}, "
-            f"which accepts {sorted(accepted)}."
-        )

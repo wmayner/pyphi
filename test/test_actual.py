@@ -12,6 +12,7 @@ from pyphi import actual
 from pyphi import config
 from pyphi import examples
 from pyphi import models
+from pyphi.measures import distribution
 from pyphi.models import JointPartition
 from pyphi.models import Part
 from pyphi.models.explanation import NullResultReason
@@ -1633,6 +1634,16 @@ def test_signed_mip_probability_boundaries(monkeypatch, p, q, measure, expected)
     assert default.alpha == 0
 
 
+def test_a_registered_measure_of_causal_strength_can_be_selected(monkeypatch):
+    measures = distribution.actual_causation_measures
+    transition = examples.prevention_transition()
+    usual = actual.account(transition)
+    monkeypatch.setitem(measures.store, "TWICE", lambda p, q: 2 * measures["PMI"](p, q))
+    with config.override(alpha_measure="TWICE"):
+        doubled = actual.account(transition)
+    assert [link.alpha for link in doubled] == [2 * link.alpha for link in usual] != []
+
+
 def test_signed_partition_minimum_checks_partitions_after_zero(
     monkeypatch, or_and_substrate
 ):
@@ -1723,10 +1734,7 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
         np.stack([a, b, a | b], axis=-1).astype(float), unit_labels=(*inputs, "C")
     )
     # Hold numerical precision fixed across the two IIT presets.
-    with (
-        iit_config,
-        config.override({"actual_causation.version": "AC_2019", "precision": 13}),
-    ):
+    with iit_config, config.override(precision=13):
         transition = actual.Transition(substrate, (1, 1, 0), (1, 1, 1), (0, 1), (2,))
         account = actual.account(transition, parallel=False, progress=False)
     (cause,) = account.irreducible_causes
@@ -1791,10 +1799,7 @@ def _or_gate_indeterminate_cause():
     substrate = Substrate(
         np.stack([a, b, a | b], axis=-1).astype(float), unit_labels=("A", "B", "C")
     )
-    with (
-        IIT_4_CONFIG,
-        config.override({"actual_causation.version": "AC_2019", "precision": 13}),
-    ):
+    with IIT_4_CONFIG, config.override(precision=13):
         transition = actual.Transition(substrate, (1, 1, 0), (1, 1, 1), (0, 1), (2,))
         account = actual.account(transition, parallel=False, progress=False)
     (cause,) = account.irreducible_causes

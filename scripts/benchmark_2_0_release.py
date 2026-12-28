@@ -1039,9 +1039,6 @@ def work_inventory(params: dict[str, Any]) -> dict[str, Any]:
         "apis": {name: resolves(name) for name in params["apis"]},
         "examples": {name: hasattr(pyphi.examples, name) for name in params["examples"]},
         "formalisms": list(formalism.FORMALISM_REGISTRY),
-        "actual_causation_formalisms": list(
-            formalism.ACTUAL_CAUSATION_FORMALISM_REGISTRY
-        ),
         "default_formalism": str(pyphi.config.formalism.iit.version),
     }
 
@@ -2172,10 +2169,9 @@ PAPERS: list[dict[str, Any]] = [
         "year": 2019,
         "venue": "Entropy 21(5): 459",
         "link": "https://doi.org/10.3390/e21050459",
-        "scope": "formalism AC_2019, module pyphi.actual",
+        "scope": "module pyphi.actual",
         "role": "Defines the actual-causation formalism (what caused what in an "
-        "observed transition) that pyphi.actual computes; it is the only "
-        "registered actual-causation version, AC_2019.",
+        "observed transition) that pyphi.actual computes.",
         "implemented": [
             (
                 "Transition between two occurrences of a dynamical causal "
@@ -2883,7 +2879,7 @@ def verify_papers(trees: dict[str, dict[str, Any]], scratch: Path) -> dict[str, 
         },
         "formalisms": {
             key: found[key]
-            for key in ("formalisms", "actual_causation_formalisms", "default_formalism")
+            for key in ("formalisms", "default_formalism")
             if key in found
         },
         "entries": entries,

@@ -45,7 +45,6 @@ from dataclasses import field
 from dataclasses import replace
 from functools import cached_property
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -61,12 +60,12 @@ from .conf import config
 from .core import repertoire_algebra
 from .direction import Direction
 from .formalism.actual_causation import _probability
+from .formalism.actual_causation import compute
 from .formalism.actual_causation._ties import AlphaTies
 from .formalism.actual_causation.compute import _configured_repertoire_scheme
 from .formalism.actual_causation.compute import _is_unconnected
 from .formalism.actual_causation.compute import _partitioned_repertoire_product
 from .formalism.actual_causation.compute import probability_distance
-from .formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from .labels import UnitLabels
 from .models import Event
 from .models import NullCut
@@ -76,9 +75,6 @@ from .models.partitions import SystemPartition
 from .serializable import Serializable
 from .substrate import Substrate
 from .system import System
-
-if TYPE_CHECKING:
-    from .formalism.base import ActualCausationFormalism
 
 __all__ = [
     "Transition",
@@ -803,7 +799,7 @@ class Transition(Serializable):
         """
         direction = validate._coerce_direction(direction)
         mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
-        return _active_ac_formalism().evaluate_mechanism(
+        return compute._find_mip(
             self, direction, mechanism, purview, allow_neg=allow_neg
         )
 
@@ -896,9 +892,7 @@ class Transition(Serializable):
         """
         direction = validate._coerce_direction(direction)
         mechanism, purviews = self._link_inputs(mechanism, purviews)
-        return _active_ac_formalism().evaluate_causal_link(
-            self, direction, mechanism, purviews=purviews, allow_neg=allow_neg
-        )
+        return compute._find_causal_link(self, direction, mechanism, purviews, allow_neg)
 
     def find_actual_cause(self, mechanism, purviews=None, *, allow_neg=False):
         """The actual cause of a mechanism, in the state of the cause units at t−1.
@@ -954,11 +948,6 @@ class Transition(Serializable):
 # =============================================================================
 # Accounts
 # =============================================================================
-
-
-def _active_ac_formalism() -> "ActualCausationFormalism":
-    """The version of actual causation that the configuration selects."""
-    return ACTUAL_CAUSATION_FORMALISM_REGISTRY[config.formalism.actual_causation.version]
 
 
 def account(
@@ -1037,7 +1026,7 @@ def account(
     EFFECT (1,) (1,) 0.415
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
-    return _active_ac_formalism().evaluate_account(
+    return compute._account(
         transition,
         direction,
         mechanisms=transition._mechanisms(direction, mechanisms),
@@ -1093,9 +1082,7 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
     partitions and list those that tie, set ``shortcircuit_sia=False``.
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
-    return _active_ac_formalism().evaluate_system(
-        transition, direction, parallel=parallel, progress=progress
-    )
+    return compute._sia(transition, direction, parallel=parallel, progress=progress)
 
 
 # =============================================================================
@@ -1154,9 +1141,8 @@ def transitions(substrate, before_state, after_state):
 def _nexus_candidates(substrate, before_state, after_state, direction):
     """The analyses of the transitions with positive 𝒜, each computed once."""
     validate.is_substrate(substrate)
-    formalism = _active_ac_formalism()
     analyses = (
-        formalism.evaluate_system(transition, direction)
+        compute._sia(transition, direction)
         for transition in transitions(substrate, before_state, after_state)
         if not _is_unconnected(transition, direction)
     )
@@ -1296,12 +1282,11 @@ def events(
     next_state = validate._coerce_state(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
-    formalism = _active_ac_formalism()
     past = Transition(substrate, previous_state, current_state, nodes, nodes)
     future = Transition(substrate, current_state, next_state, nodes, nodes)
     mechanisms = past._mechanisms(Direction.CAUSE, mechanisms)
-    causes = formalism.evaluate_account(past, Direction.CAUSE, mechanisms=mechanisms)
-    effects = formalism.evaluate_account(future, Direction.EFFECT, mechanisms=mechanisms)
+    causes = compute._account(past, Direction.CAUSE, mechanisms=mechanisms)
+    effects = compute._account(future, Direction.EFFECT, mechanisms=mechanisms)
     return tuple(
         Event(link, effects[link.mechanism])
         for link in sorted(causes, key=lambda c: c.mechanism)

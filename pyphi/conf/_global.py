@@ -260,8 +260,8 @@ class _GlobalConfig:
     To compute with an earlier version of IIT, apply its preset, as in
     ``pyphi.config.override(**pyphi.iit4_2023)``.
 
-    Two names, ``version`` and ``mechanism_partition_scheme``, are options of
-    both IIT and actual causation. They are read and set by path, as in
+    ``mechanism_partition_scheme`` is an option of both IIT and actual causation.
+    It is read and set by path, as in
     ``pyphi.config["iit.mechanism_partition_scheme"]``.
 
     A value that an option does not accept raises ``ValueError``, usually as a
@@ -714,11 +714,6 @@ class _GlobalConfig:
             self._replace_layer("formalism", new_formalism)
             return
 
-        if field_name == "version":
-            raise ConfigurationError(
-                "Field 'version' is ambiguous (exists in both formalism.iit and "
-                f"formalism.actual_causation). {version_advice(value)}"
-            )
         if field_name in _COLLIDING_FORMALISM_FIELDS:
             raise ConfigurationError(
                 f"Field {field_name!r} is ambiguous (exists in both "

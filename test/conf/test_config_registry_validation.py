@@ -53,7 +53,6 @@ UNREGISTERED = [
     ("iit.sia_tie_resolution", ["BOGUS", "PARTITION_LEX"]),
     ("iit.sia_tie_resolution", ["NORMALIZED_PHI", "BOGUS", "PARTITION_LEX"]),
     ("iit.sia_tie_resolution", ["NORMALIZED_PHI", "NEGATIVE_PHI", "BOGUS"]),
-    ("actual_causation.version", "AC_9_9"),
     ("actual_causation.alpha_measure", "BOGUS"),
     ("actual_causation.mechanism_partition_scheme", "BOGUS"),
     ("actual_causation.partitioned_repertoire_scheme", "BOGUS"),
@@ -109,8 +108,8 @@ class TestAnUnregisteredNameIsRejectedAtTheWrite:
 
 
 # The options whose bare name belongs to one layer, and so can be written by
-# attribute assignment and as a keyword of ``config.override``. ``version``
-# and ``mechanism_partition_scheme`` are in both formalism sub-namespaces.
+# attribute assignment and as a keyword of ``config.override``.
+# ``mechanism_partition_scheme`` is in both formalism sub-namespaces.
 UNREGISTERED_BY_FLAT_NAME = [
     (path, value)
     for path, value in UNREGISTERED
@@ -118,14 +117,12 @@ UNREGISTERED_BY_FLAT_NAME = [
 ]
 
 
-def test_the_options_without_a_flat_name_are_the_two_shared_ones():
+def test_only_the_shared_option_has_no_flat_name():
     without = {path for path, _ in UNREGISTERED} - {
         path for path, _ in UNREGISTERED_BY_FLAT_NAME
     }
     assert without == {
-        "iit.version",
         "iit.mechanism_partition_scheme",
-        "actual_causation.version",
         "actual_causation.mechanism_partition_scheme",
     }
 
