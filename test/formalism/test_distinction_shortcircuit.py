@@ -254,3 +254,25 @@ def test_connectivity_shortcut_is_named_on_the_mice(sink_system):
 
     restored = pyphi.serialize.loads(pyphi.serialize.dumps(effect))
     assert tuple(restored.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
+
+
+@pytest.mark.parametrize("preset", [IIT_3_CONFIG, IIT_4_CONFIG])
+def test_an_empty_purview_is_named(preset):
+    with preset:
+        mip = examples.basic_system().find_mip(Direction.CAUSE, (0,), ())
+    assert mip.phi == 0
+    assert tuple(mip.reasons) == (NullResultReason.EMPTY_PURVIEW,)
+
+
+def test_an_unreachable_state_is_named():
+    # A copies C and B inverts it, so nothing can be the cause of A = B = 1.
+    tpm = [[c, 1 - c, c] for _, _, c in pyphi.utils.all_states(3)]
+    with IIT_3_CONFIG, pyphi.config.override(validate_system_states=False):
+        system = System(Substrate(tpm), (1, 1, 0))
+        for result in (
+            system.find_mip(Direction.CAUSE, (0, 1), (2,)),
+            system.mic((0, 1)),
+        ):
+            assert result.phi == 0
+            assert tuple(result.reasons) == (NullResultReason.UNREACHABLE_STATE,)
+            assert "unreachable state" in str(result.explain())

@@ -8,6 +8,7 @@ from pyphi import numerics
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.display import FULL
 from pyphi.formalism import queries
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import evaluate_partition
@@ -15,6 +16,8 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
+from pyphi.substrate import Substrate
+from pyphi.system import System
 from test.conftest import IIT_4_CONFIG
 
 
@@ -134,6 +137,10 @@ def test_partition_margin_zero_for_symmetric_substrate():
     sia = examples.grid3_system().sia()
     assert float(sia.partition_margin) == pytest.approx(0.0)
     assert sia.effectively_tied
+    # The runner-up comes after both of them, so its gap is above the margin.
+    findings = _findings_by_kind(sia.explain())
+    assert findings["gap"][0].value > 0
+    assert findings["runner_up"][0].label == "Runner-up partition (after the tie)"
 
 
 def test_effectively_tied_fires_on_state_tie(xor_sia):
@@ -209,6 +216,7 @@ def test_explain_reports_margins(basic_sia):
     assert len(state_margins) == 2
     assert {f.tone for f in state_margins} == {"cause", "effect"}
     assert by_kind["effectively_tied"][0].value is False
+    assert by_kind["runner_up"][0].label == "Runner-up partition"
 
 
 def test_explain_flags_effective_tie(xor_sia):
@@ -393,6 +401,24 @@ def test_mice_purview_margin_zero_on_purview_tie(basic_mice_effect):
     assert basic_mice_effect.purview_margin is not None
     assert float(basic_mice_effect.purview_margin) == pytest.approx(0.0)
     assert basic_mice_effect.effectively_tied
+
+
+def test_tied_purviews_are_reported_wherever_the_tie_is_shown():
+    # Every state of the purview has a different probability and one partition is
+    # clearly the minimum, so only the purview is chosen from a tie.
+    substrate = Substrate([[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]])
+    cause = System(substrate, (0, 0)).mic((0,), purviews=[(0,), (1,)])
+    assert cause.effectively_tied
+    assert not cause.ria.effectively_tied
+    tied = _findings_by_kind(cause.explain())["effectively_tied"]
+    assert [finding.value for finding in tied] == [True]
+    rows = [
+        row
+        for section in cause._describe(FULL).sections
+        for row in section.rows
+        if row.label == "Effectively tied"
+    ]
+    assert [row.value for row in rows] == [True]
 
 
 def test_mice_purview_margin_matches_brute_force(basic_mice_cause):

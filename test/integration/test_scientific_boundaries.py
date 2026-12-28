@@ -183,17 +183,42 @@ def test_restricted_search_is_identified():
         assert system.ces(sia=result, allow_unverified=True).sia is result
 
 
-def test_resolution_does_not_change_its_input():
+@pytest.mark.parametrize("preset", [IIT_3_CONFIG, IIT_4_CONFIG])
+def test_every_tied_purview_has_a_margin_of_zero(preset):
+    # The units have the same probabilities, so both purviews have the same φ.
+    sub = pyphi.Substrate(np.array([[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]))
+    with preset:
+        system = pyphi.System(sub, (0, 0))
+        for result in (
+            system.mic((0,), purviews=[(0,), (1,)]),
+            system.mie((0,), purviews=[(0,), (1,)]),
+        ):
+            assert [tie.purview for tie in result.purview_ties] == [(0,), (1,)]
+            assert [tie.purview_margin for tie in result.purview_ties] == [0, 0]
+            assert all(tie.effectively_tied for tie in result.purview_ties)
+
+
+def test_resolution_keeps_the_margin_and_its_input():
+    """The state chosen for the structure is not the one that the mechanism lists first."""
     sub = pyphi.Substrate(np.array([[0.9, 0.1], [0.1, 0.9], [0.1, 0.1], [0.5, 0.9]]))
     with IIT_4_CONFIG:
         system = pyphi.System(sub, (0, 0))
         raw = system.distinctions()
-        original = raw[(0,)]
-        margins = [r.purview_margin for r in original.cause.state_ties]
+
+        def ties():
+            return [
+                (tie.specified_state.state, tie.purview_margin)
+                for tie in raw[(0,)].cause.state_ties
+            ]
+
+        before = ties()
+        margin = raw[(0,)].cause.purview_margin
+        assert margin > 0
+        assert before == [((1, 0), margin), ((0, 1), margin)]
         for _ in range(2):
-            selected = system.ces(distinctions=raw).distinctions[(0,)]
-            assert selected.cause.purview_margin == margins[0]
-            assert margins == [r.purview_margin for r in original.cause.state_ties]
+            cause = system.ces(distinctions=raw).distinctions[(0,)].cause
+            assert (cause.specified_state.state, cause.purview_margin) == before[1]
+            assert ties() == before
 
 
 def test_mechanism_decisions_keep_precision():

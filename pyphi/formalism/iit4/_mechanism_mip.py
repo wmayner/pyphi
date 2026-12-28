@@ -2692,9 +2692,8 @@ def find_mice_from_tables(
             plausible_winners.append(materialized[idx])
 
     ties = tuple(resolve_ties.purviews(plausible_winners, default=no_purviews))
-    for tie in ties:
-        tie.set_purview_ties(ties)
     winner = ties[0]
+    purview_margin = None
 
     # Verify every unmaterialized rival that can set the exact margin.
     if _reports_purview_margin() and (len(purviews) > 1 or skipped_zeros):
@@ -2729,5 +2728,7 @@ def find_mice_from_tables(
                     if best_rival_phi >= winner.phi:
                         break
         # numerics: exact — post-selection purview margin diagnostic.
-        winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
+        purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
+    for tie in ties:
+        tie.set_purview_ties(ties, purview_margin)
     return winner

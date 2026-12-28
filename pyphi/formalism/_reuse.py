@@ -290,9 +290,11 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                     f"system's {expected}"
                 )
             # Hand-assembled collections and older files lack a snapshot.
-            # Only IIT 4.0 distinctions carry specified states.
-            if source is None and (side.specified_state is None) != (
-                version == "IIT_3_0"
+            # Only irreducible IIT 4.0 distinctions always carry specified states.
+            if (
+                source is None
+                and side
+                and (side.specified_state is None) != (version == "IIT_3_0")
             ):
                 raise ValueError(
                     f"distinctions of mechanism {mechanism} do not match {version}. "

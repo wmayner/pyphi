@@ -665,8 +665,8 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 
         A cause or effect is congruent when the state it specifies agrees with
         the system's specified cause or effect on every unit of its purview. A
-        distinction is kept when it has both a congruent cause and a congruent
-        effect.
+        distinction is kept when it has φ_d > 0 and both a congruent cause and a
+        congruent effect (Albantakis et al. 2023, Eq. 48).
 
         A kept distinction can still have several congruent readings, that is,
         tied causes or effects. One is then chosen for each distinction, such
@@ -967,14 +967,6 @@ def _resolve_congruence_jointly(
     return _choose_congruent_readings(distinctions, system_state)[0]
 
 
-def _owned_reading(reading, source):
-    from .mice import MaximallyIrreducibleCauseOrEffect
-
-    if isinstance(reading, MaximallyIrreducibleCauseOrEffect):
-        return reading._owned_copy(source.purview_margin)
-    return reading
-
-
 def _reading_groups(entries, variable, reading_stats):
     # Keep score classes separate from structural identity. Retain the
     # original pairs only for variable rows, before the optimizer merges them.
@@ -1081,9 +1073,13 @@ def _composition_record(
 
 
 def _congruent_entries(distinctions, system_state):
-    """Collect eligible pairs, excluding mechanisms lacking either direction."""
+    """Collect eligible pairs, excluding mechanisms lacking either direction.
+
+    A distinction with φ_d = 0 is not part of a structure either (Albantakis et
+    al. 2023, Eq. 48).
+    """
     entries = []
-    for distinction in distinctions:
+    for distinction in filter(None, distinctions):
         options = _congruent_reading_options(distinction, system_state)
         if options is None:
             continue  # no congruent reading: excluded from the structure
@@ -1159,8 +1155,8 @@ def _choose_congruent_readings(
         return [
             type(entries[i][0])(
                 mechanism=entries[i][0].mechanism,
-                cause=_owned_reading(choice_list[i][0], entries[i][0].cause),
-                effect=_owned_reading(choice_list[i][1], entries[i][0].effect),
+                cause=choice_list[i][0],
+                effect=choice_list[i][1],
             )
             for i in indices
         ]
