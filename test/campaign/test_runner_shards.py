@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from itertools import count
 from types import SimpleNamespace
 
@@ -46,6 +47,20 @@ def test_shard_outputs_align_with_items(tmp_path, formalism, seconds, expected):
             analyses, _ = out.entries[0].result
             assert {analysis.purview for analysis in analyses} <= {*task.spec.purviews}
     assert seen == expected | {"whole_sia"}
+
+
+def test_a_purview_without_a_task_is_an_error(tmp_path):
+    plan = Campaign.ces(
+        examples.basic_substrate(), states=BASIC_STATE, seconds_per_job=SPLIT_SECONDS
+    )
+    tasks = list(plan._tasks)
+    index = next(i for i, t in enumerate(tasks) if t.spec.kind == "purview_range")
+    spec = tasks[index].spec
+    tasks[index] = replace(tasks[index], spec=replace(spec, purviews=spec.purviews[1:]))
+    camp = replace(plan, _tasks=tuple(tasks)).write(tmp_path / "camp")
+    _run_all(camp.directory)
+    with pytest.raises(RuntimeError, match=r"purviews .* no task"):
+        camp.collect_one()
 
 
 def test_results_are_the_same_if_memory_is_too_short_for_caches(tmp_path):

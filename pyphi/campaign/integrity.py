@@ -377,10 +377,10 @@ def validate_output(output: Any, record: TaskRecord, manifest: CampaignManifest)
         raise ValueError(f"it is the output of task {output.task_id}")
     if output.entries and all(entry.status == "error" for entry in output.entries):
         return
-    expected = len(
-        record.cell_indices if record.kind == "sweep_cells" else record.item_indices
-    )
-    if not output.entries or (expected and len(output.entries) != expected):
+    expected = len(record.item_indices or record.cell_indices)
+    if not output.entries or (
+        record.kind != "mechanisms" and len(output.entries) != expected
+    ):
         raise ValueError(f"it has {len(output.entries)} results")
     metrics = output.metrics or {}
     if metrics.get("task_digest") != record.digest:

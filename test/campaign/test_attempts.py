@@ -11,11 +11,16 @@ from dataclasses import replace
 
 import pytest
 
+from pyphi import examples
 from pyphi import serialize
 from pyphi.campaign import Campaign
 from pyphi.campaign import CellOutput
 from pyphi.campaign import HTCondorBackend
+from pyphi.campaign.runner import run_task
+from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output
+from test.campaign.helpers import BASIC_STATE
+from test.campaign.helpers import SPLIT_SECONDS
 from test.campaign.helpers import load_output
 from test.campaign.helpers import output_path
 from test.campaign.helpers import requires_slurm_shell
@@ -77,6 +82,26 @@ def test_errors_are_those_of_the_newest_attempt(campaign):
         )
         os.utime(path, (1e9 - age, 1e9 - age))
     assert [error.traceback for error in campaign.errors()] == ["new", "failure"]
+
+
+def test_failed_searches_are_not_combined(tmp_path):
+    """The processes of a task divide its purviews, and their number can change."""
+    camp = Campaign.ces(
+        examples.basic_substrate(), states=BASIC_STATE, seconds_per_job=SPLIT_SECONDS
+    ).write(tmp_path / "camp")
+    task_id = next(r.task_id for r in camp.manifest.tasks if r.kind == "purview_range")
+    task_file = camp.directory / "tasks" / task_filename(task_id)
+    failed = []
+    for workers, process in ((3, -1), (2, 0)):
+        assert run_task(task_file, workers=workers) == 0
+        good = load_output(camp.directory, task_id)
+        output_path(camp.directory, task_id).unlink()
+        entries = list(good.entries)
+        entries[process] = ERROR
+        failed.append(replace(good, entries=tuple(entries)))
+    for output in failed:
+        write_output(output, camp.directory / "outputs")
+    assert camp.status().failed == (task_id,)
 
 
 def test_concurrent_attempts_are_all_kept(campaign):
