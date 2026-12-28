@@ -350,20 +350,6 @@ def test_accumulate_minimum_by_size_matches_per_size(with_marked):
         )
 
 
-def test_combinations_with_nonempty_intersection_required_prefix():
-    rng = random.Random(77)
-    sets = [frozenset(i for i in range(6) if rng.random() < 0.5) for _ in range(10)]
-    all_combos = list(combinatorics.combinations_with_nonempty_intersection(sets))
-    for prefix in (0, 1, 3, len(sets)):
-        got = list(
-            combinatorics.combinations_with_nonempty_intersection(
-                sets, required_prefix=prefix
-            )
-        )
-        expected = [c for c in all_combos if any(i < prefix for i in c)]
-        assert got == expected
-
-
 @pytest.mark.parametrize("multiplicity", [1, 2, 3, 6, 12, 24])
 @pytest.mark.parametrize("with_marked", [False, True])
 def test_accumulate_minimum_among_subsets_multiplicity(multiplicity, with_marked):

@@ -14,6 +14,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import numerics
 from pyphi import relations
+from test.relations.oracle import make_distinctions
 
 NETWORKS = ["xor", "basic", "rule110", "iit3_2014_fig4", "grid3"]
 
@@ -357,12 +358,22 @@ def test_analytical_materialize_bounds(structures):
     _, _, concrete, analytical = structures
     capped = analytical.materialize(max_degree=2)
     assert capped == relations.ConcreteRelations(r for r in concrete if len(r) <= 2)
-    threshold = concrete.max_phi()
-    top = analytical.materialize(min_phi=threshold)
-    assert all(
-        float(r.phi) > threshold or numerics.eq(float(r.phi), threshold) for r in top
+    for threshold in (concrete.max_phi(), 0.5 * concrete.max_phi()):
+        top = analytical.materialize(min_phi=threshold)
+        assert top == concrete.materialize(min_phi=threshold)
+        assert len(top) >= 1
+
+
+def test_materialize_lists_only_the_relations_at_or_above_min_phi():
+    """There are 2**60 − 1 relations, and seven of them reach the threshold."""
+    strengths = [1.0] * 3 + [0.5] * 57
+    distinctions = make_distinctions(
+        [((i,), phi, {0: 0}, {0: 0}) for i, phi in enumerate(strengths)], n_units=60
     )
-    assert len(top) >= min(1, concrete.num_relations())
+    analytical = relations.AnalyticalRelations(distinctions)
+    assert analytical.num_relations() == 2**60 - 1
+    top = analytical.materialize(min_phi=1.0)
+    assert sorted(len(relation) for relation in top) == [1, 1, 1, 2, 2, 2, 3]
 
 
 def test_degree_guard_parity(structures):

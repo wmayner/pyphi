@@ -2104,7 +2104,7 @@ class AnalyticalRelations(Relations):
         search can start from the pairs and extend each one only when it is yielded.
         For D distinctions, the first k relations take on the order of ``D² + k·D``
         steps, however many relations there are. Memory grows with the number of
-        relations yielded, so use :meth:`materialize` to go through all of them.
+        relations yielded.
         """
         ds = list(self.distinctions)
         masks, densities = _encode_distinction_bitmasks(ds)
@@ -2132,18 +2132,8 @@ class AnalyticalRelations(Relations):
         min_phi : float, optional
             Leave out relations with φ_r below this value, at the configured
             precision. This applies to self-relations too.
-
-        Notes
-        -----
-        ``max_degree`` limits the search, but ``min_phi`` does not: every relation is
-        built before its φ_r is compared. To get only the relations with a high φ_r,
-        use :meth:`strongest`, which stops at ``min_phi``.
         """
-        return ConcreteRelations(
-            relation
-            for relation in all_relations(self.distinctions, max_degree=max_degree)
-            if _passes(relation, max_degree, min_phi)
-        )
+        return ConcreteRelations(self.strongest(min_phi=min_phi, max_degree=max_degree))
 
     def binding_matrix(self) -> pd.DataFrame:
         """Return a table of how strongly relations bind each pair of units.
@@ -2558,35 +2548,6 @@ class AnalyticalFoldRelations(AnalyticalRelations):
             min_phi=min_phi,
             max_degree=max_degree,
         )
-
-    def materialize(
-        self, max_degree: int | None = None, min_phi: float | None = None
-    ) -> ConcreteRelations:
-        """Return the Φ-fold's relations as a set of :class:`Relation` objects.
-
-        Parameters
-        ----------
-        max_degree : int, optional
-            Leave out relations among more distinctions than this.
-        min_phi : float, optional
-            Leave out relations with φ_r below this value, at the configured
-            precision.
-        """
-        if max_degree is not None and max_degree < 1:
-            return ConcreteRelations()
-        ds, n_seeds = self._seed_ordered_distinctions()
-        incident: list[Relation] = [
-            rel for rel in self.self_relations if _passes(rel, max_degree, min_phi)
-        ]
-        if n_seeds > 0 and (max_degree is None or max_degree >= 2):
-            unions = [frozenset(d.purview_union) for d in ds]
-            for combo in combinatorics.combinations_with_nonempty_intersection(
-                unions, min_size=2, max_size=max_degree, required_prefix=n_seeds
-            ):
-                rel = Relation(ds[i] for i in combo)
-                if _passes(rel, max_degree, min_phi):
-                    incident.append(rel)
-        return ConcreteRelations(incident)
 
     def sample(self, n: int, *, seed: int) -> RelationSample:
         """Not available for a Φ-fold.

@@ -100,8 +100,6 @@ def combinations_with_nonempty_intersection(
     sets: Sequence[frozenset],
     min_size: int = 0,
     max_size: int | None = None,
-    *,
-    required_prefix: int | None = None,
 ) -> Generator[frozenset[int]]:
     """Yield the combinations of two or more sets that have an element in common.
 
@@ -113,9 +111,6 @@ def combinations_with_nonempty_intersection(
         The smallest number of sets in a combination. It is never less than 2.
     max_size : int, optional
         The largest number of sets in a combination. By default there is no limit.
-    required_prefix : int, optional
-        If given, yield only the combinations that include at least one of the first
-        ``required_prefix`` sets.
 
     Yields
     ------
@@ -131,9 +126,6 @@ def combinations_with_nonempty_intersection(
     effective_min = max(2, min_size)
     upper = n if max_size is None else min(n, max_size)
     if upper < effective_min:
-        return
-    start_limit = n if required_prefix is None else min(n, max(0, required_prefix))
-    if start_limit == 0:
         return
 
     masks = _encode_set_bitmasks(sets)
@@ -153,7 +145,7 @@ def combinations_with_nonempty_intersection(
                 yield from _extend(i + 1, chosen, new_running)
                 chosen.pop()
 
-    for i in range(start_limit):
+    for i in range(n):
         if masks[i]:
             yield from _extend(i + 1, [i], masks[i])
 
