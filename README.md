@@ -60,14 +60,14 @@ Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/exa
 PyPhi 2.0 needs Python 3.13 or later and Git. With pip, in a new environment:
 
 ```bash
-python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
 ```
 
 With [uv](https://docs.astral.sh/uv/), in an empty directory:
 
 ```bash
 uv init --bare --python 3.13
-uv add "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+uv add "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
 ```
 
 For plots and other optional features, replace `pyphi` before the `@` with

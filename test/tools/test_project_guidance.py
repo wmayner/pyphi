@@ -42,7 +42,7 @@ def test_notebook_installations_match_the_quick_start():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     (requirement,) = re.findall(r'^uv add "([^"]+)"', readme, re.MULTILINE)
     assert re.fullmatch(
-        r"pyphi(?: @ git\+https://github.com/wmayner/pyphi.git@[a-f0-9]{40}|==[\w.]+)",
+        r"pyphi(?: @ git\+https://github.com/wmayner/pyphi.git@main|==[\w.]+)",
         requirement,
     )
     for page in [docs / "index.md", docs / "getting-started/index.md"]:

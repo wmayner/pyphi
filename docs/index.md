@@ -47,7 +47,7 @@ These pages describe the **PyPhi 2.0 development preview**. It needs Python
 3.13 or later and Git:
 
 ```bash
-python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
 ```
 
 {ref}`Installation <install-pyphi>` covers uv, conda and the optional extras.
