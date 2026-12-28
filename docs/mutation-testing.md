@@ -71,9 +71,9 @@ just mutation-survey --base main --per-file 5
 just mutation-survey pyphi/convert.py --per-file 10
 ```
 
-The survey first runs the default tests except timing checks in a
-separate Python 3.14 environment. It uses coverage.py's C tracer to
-record which branches each test takes. For another batch on the same
+The survey first runs the default tests in a separate Python 3.14
+environment. It uses coverage.py's C tracer to record which branches
+each test takes. For another batch on the same
 unchanged checkout, add `--contexts mutants/survey/.coverage`. Recollect
 after changing tests, dependencies or source. Use `--workers` to limit
 parallelism.
