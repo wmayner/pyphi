@@ -14,9 +14,13 @@ requires a manual review. `just dist` and manual Build runs only build and test.
    Consume only the included fragments. Match the top-level `version` and
    `date-released` in `CITATION.cff` to that heading. Run
    `uv run --isolated --no-project --with cffconvert cffconvert --validate -i CITATION.cff`.
-3. Replace preview instructions with `pyphi==X.Y.Z`, preserving extras, in
-   every file that `grep -rl "git+https://github.com/wmayner/pyphi" README.md docs`
-   lists. Update the status, migration links and version guard. Use versioned
+3. Replace preview instructions with `pyphi==X.Y.Z`, preserving extras, and
+   correct the sentences that call the version a preview. They are in the
+   README, on the front page of the documentation, in the quick start, in the
+   guides for AI assistants and CHTC, and in the first cells of the notebooks.
+   This lists the files:
+   `git grep -liE "git\+https://github.com/wmayner/pyphi|preview" README.md "docs/*.md" "docs/*.ipynb"`.
+   Update the migration links and version guard. Use versioned
    documentation URLs where possible. Keep a working 1.x link. Run
    `uv run --group docs jupytext --sync` with the edited Markdown paths and
    `just notebook-outputs`.
