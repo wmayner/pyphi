@@ -15,6 +15,7 @@ from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 from pyphi.display.render.ascii import render as render_text
 from pyphi.display.render.html import render as render_html
+from pyphi.formalism.iit4 import NullCauseEffectStructure
 from test.conftest import IIT_4_CONFIG
 
 
@@ -975,6 +976,14 @@ def test_ces_distinctions_table_truncates_under_config_cap():
     with pyphi.config.override(repr_max_table_rows=1):
         out = repr(ces)
     assert "… 1 more" in out  # 2 distinctions, cap 1 -> 1 hidden
+
+
+def test_a_card_has_no_table_without_distinctions():
+    structure = NullCauseEffectStructure()
+    for result in (structure, structure.distinctions):
+        rows, *others = result._describe(2).sections
+        assert ("Distinctions", 0) in {(row.label, row.value) for row in rows.rows}
+        assert others == []
 
 
 def test_distinctions_table_colors_cause_effect_purview_headers():

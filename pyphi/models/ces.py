@@ -33,7 +33,6 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.display import capped_table
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
 from pyphi.provenance import HasProvenance
@@ -49,10 +48,7 @@ from .diff import _difference
 from .diff import _distinction_changes
 from .diff import _relation_changes
 from .diff import _system_state_changes
-from .distinctions import DISTINCTION_HEADER_TONES
-from .distinctions import DISTINCTION_HEADERS
 from .distinctions import ResolvedDistinctions
-from .distinctions import distinction_table_row
 from .explanation import phi_for_display
 from .pandas import ToPandasMixin
 
@@ -511,22 +507,11 @@ class CauseEffectStructure(
         if self.scope is not None:
             summary_rows.append(Row("Scope", self.scope.summary()))
 
-        distinctions_body = (
-            capped_table(
-                DISTINCTION_HEADERS,
-                self.distinctions,
-                distinction_table_row,
-                total=num_d,
-                header_tones=DISTINCTION_HEADER_TONES,
-            ),
-        )
-
         sections = [
             Section(rows=tuple(summary_rows)),
-            Section(label="Distinctions", body=distinctions_body),
+            *self.distinctions._listing("Distinctions"),
+            *self.relations._listing("Relations"),
         ]
-        if num_r:
-            sections.extend(self.relations._listing("Relations"))
 
         if verbosity >= FULL and self.sia is not None:
             # Embed the SIA's sections flat (the unlabeled summary becomes a
@@ -1120,11 +1105,7 @@ class PhiFold(StructureView):
         cls = type(self).__name__
         num_d = len(self.distinctions)
         sum_phi_d = self.sum_phi_distinctions
-        num_r = (
-            self.relations.num_relations()
-            if hasattr(self.relations, "num_relations")
-            else None
-        )
+        num_r = self.relations.num_relations()
         sum_phi_r_contrib = self.sum_phi_relations_contribution
         big_phi_contrib = self.big_phi_contribution
         sia_phi = getattr(self.sia, "phi", None)
@@ -1138,26 +1119,13 @@ class PhiFold(StructureView):
             Row("Φ_d (contribution)", big_phi_contrib),
         ]
 
-        distinctions_body = (
-            capped_table(
-                DISTINCTION_HEADERS,
-                self.distinctions,
-                distinction_table_row,
-                total=num_d,
-                header_tones=DISTINCTION_HEADER_TONES,
-            ),
-        )
-
-        sections = [
-            Section(rows=tuple(summary_rows)),
-            Section(label="Seed distinctions", body=distinctions_body),
-        ]
-        if num_r:
-            sections.extend(self.relations._listing("Incident relations"))
-
         return Description(
             title=cls,
-            sections=tuple(sections),
+            sections=(
+                Section(rows=tuple(summary_rows)),
+                *self.distinctions._listing("Seed distinctions"),
+                *self.relations._listing("Incident relations"),
+            ),
             compact=f"{cls}(Φ_d={format_value(big_phi_contrib)})",
         )
 

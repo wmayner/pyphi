@@ -381,8 +381,7 @@ class Distinction(
     def _pandas_record(self):
         # Structured data for analysis: node sets as plain label tuples and
         # every state as its own column. Display formatting (state casing) is
-        # the card's job, not the DataFrame's — see ``_describe`` and
-        # ``distinction_table_row``.
+        # the card's job, not the DataFrame's.
         labels = self.unit_labels
 
         def units(indices):
