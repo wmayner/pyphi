@@ -446,6 +446,15 @@ def test_each_state_is_marked_on_the_curve_of_an_ising_unit():
     assert shown == pytest.approx(expected)
 
 
+def test_the_states_of_an_ising_unit_have_the_text_color_of_a_theme():
+    weights = np.ones((2, 2))
+    _, axes = ising.plot(weights, temperature=1, field=0)
+    assert {text.get_color() for text in axes.texts} == {plt.rcParams["text.color"]}
+    theme = visualize.Theme(background="#111111", text_color="rgb(255, 255, 0)")
+    _, axes = ising.plot(weights, temperature=1, field=0, theme=theme)
+    assert {to_rgb(text.get_color()) for text in axes.texts} == {(1, 1, 0)}
+
+
 def test_the_curve_of_an_ising_unit():
     _, axes = ising.plot_sigmoid([-1, 2, 5], temperature=2, field=2)
     curve = axes.lines[-1]
