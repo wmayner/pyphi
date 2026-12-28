@@ -717,6 +717,17 @@ def noisy_copy_ring(n: int, eps: float = 0.0005) -> tuple[Substrate, tuple[int, 
     return noisy_copy_substrate(parents, eps), (1,) * n
 
 
+def counting_factor(n_inputs: int) -> np.ndarray:
+    """A unit that is the more likely to be ON, the more of its inputs are ON."""
+    on = (1 + np.indices((2,) * n_inputs).sum(axis=0)) / (n_inputs + 2)
+    return np.stack([1 - on, on], axis=-1)
+
+
+def dense_substrate(n: int) -> Substrate:
+    """``n`` units, each of which depends on every unit."""
+    return Substrate.from_factors([counting_factor(n)] * n, [tuple(range(n))] * n)
+
+
 def majority_ring_substrate(n: int, beta: float = 4.0) -> pyphi.Substrate:
     """Binary ring with logistic majority updates over three adjacent inputs."""
     parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]

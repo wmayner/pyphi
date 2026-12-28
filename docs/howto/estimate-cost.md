@@ -46,8 +46,8 @@ estimate
 ```
 
 `estimated_seconds` turns the counts into a running time on one core. `walk_capped` says
-whether PyPhi gave up counting. Always look at both, because the time is worthless if this is
-`True` ({ref}`what to do then <capped-estimate>`):
+whether PyPhi stopped before it had counted everything. Always look at both, because the time
+is too low if this is `True` ({ref}`what to do then <capped-estimate>`):
 
 ```{code-cell} python
 estimate.estimated_seconds, estimate.walk_capped
@@ -68,16 +68,17 @@ round(pyphi.estimate_analysis(substrate, compute="sia").estimated_seconds, 3)
 
 ### Plan for a network that you haven't built yet
 
-The counts depend on the connections and not on the probabilities, so any probabilities
-will do. This table is for fully connected networks:
+The counts depend only on which units influence each other, so any network with the same
+connections will do. This table is for fully connected networks:
 
 ```{code-cell} python
 import numpy as np
 import pandas as pd
+from pyphi.substrate_generator import build_substrate
 
 
 def fully_connected(n):
-    return pyphi.Substrate(np.full((2**n, n), 0.5))
+    return build_substrate("sigmoid", np.ones((n, n)))
 
 
 pd.DataFrame(
@@ -99,17 +100,18 @@ pd.DataFrame(
 (capped-estimate)=
 ## If the count is incomplete
 
-For a network with missing connections, PyPhi has to go through the mechanisms and
-purviews to count them. It stops after `limit` steps, one million by default. The card
-then says `Capped: True`, and `estimate.walk_capped` is `True`. The counts and the time are
-based on what PyPhi had seen until then, and can be far too low. Raise `limit` to get the
-full count. Take a ring of ten units, each connected to its two neighbors and to itself:
+Counting takes longest for large systems in which each unit is connected with only a few
+others. PyPhi stops after `limit` steps, one million by default, which takes about five
+seconds. The card then says `Capped: True`, and `estimate.walk_capped` is `True`. The counts
+and the time include only what PyPhi had counted until then. Raise `limit` to get the full
+count. Take a ring of ten units, each connected to its two neighbors and to itself, for which
+ten thousand steps are too few:
 
 ```{code-cell} python
 ring = np.eye(10) + np.roll(np.eye(10), 1, axis=1) + np.roll(np.eye(10), -1, axis=1)
-network = pyphi.Substrate(np.full((2**10, 10), 0.5), cm=ring)
+network = build_substrate("sigmoid", ring)
 
-for limit in (1_000_000, 10_000_000):
+for limit in (10_000, 1_000_000):
     estimate = pyphi.estimate_analysis(network, limit=limit)
     print(estimate.walk_capped, round(estimate.estimated_seconds), "s")
 ```
@@ -120,8 +122,6 @@ for limit in (1_000_000, 10_000_000):
   `compute="distinctions"` gives the distinctions alone.
 - **Analyze fewer units.** Choose a system with `subset=`. The rest of the network stays
   in its current state as background conditions.
-- **Declare the connections.** Without `cm=`, PyPhi has to treat every unit as a possible
-  input to every other.
 - **Use more cores**, on one computer ({doc}`parallel`) or on a cluster ({doc}`campaigns`).
 - **Settle for part of the answer.** A scope restricts the mechanisms and purviews, and a
   faster search finds $\varphi_s$ of a larger system without a guarantee that it is exact.

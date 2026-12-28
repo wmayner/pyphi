@@ -250,7 +250,7 @@ def test_sparse_estimate_budget():
 
 
 def test_scoped_estimate_budget():
-    ring = majority_ring_substrate(100, beta=0.0)
+    ring = majority_ring_substrate(100)
     scope = CESScope.up_to_order(3)
     with config.override(**presets.iit4_2026, mip_search="UPPER_BOUND", parallel=False):
         estimate = _timed(

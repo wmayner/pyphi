@@ -286,3 +286,24 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
                 expected += full.distinction_units
             assert weights == [expected]
             assert capped == uncounted == [False]
+
+
+def test_networks_without_declared_connections_have_their_own_weights():
+    from pyphi import Substrate
+    from pyphi.campaign.plan import _cell_weights
+    from pyphi.cost import estimate_analysis
+    from pyphi.utils import all_states
+    from test.example_substrates import dense_substrate
+
+    copies = Substrate([(0.8 * c + 0.1, 0.8 * a + 0.1, b) for a, b, c in all_states(3)])
+    networks = {"copies": copies, "dense": dense_substrate(3)}
+    cells = [(label, "IIT_4_0_2026", (0, 1, 2), (0, 0, 0)) for label in networks]
+    with config.override(**presets.iit4_2026, **PIN):
+        weights, _, _ = _cell_weights(cells, networks, "distinctions", None, False)
+        assert weights == [
+            estimate_analysis(
+                substrate, compute="distinctions", congruent=False
+            ).total_units
+            for substrate in networks.values()
+        ]
+    assert weights[0] < weights[1]
