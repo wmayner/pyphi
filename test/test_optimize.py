@@ -223,6 +223,20 @@ def test_the_search_starts_with_x0_and_stops_at_tol():
     assert early.trajectory["generation"].max() == 1
 
 
+def test_the_first_of_several_equal_candidates_is_the_best():
+    result = optimize(
+        _fig1a_axis(),
+        STATE,
+        [(0.1, 1.3)],
+        seed=0,
+        quantity=lambda _sia: 1.0,
+        popsize=5,
+        maxiter=0,
+        parallel=False,
+    )
+    assert result.best_params == result.trajectory["p0"][0]
+
+
 def test_a_search_without_a_reachable_candidate_warns():
     """It counts two generations of five candidates, each evaluated once."""
     with pytest.warns(PyPhiWarning, match="unreachable for 10 of the 10 candidates"):
