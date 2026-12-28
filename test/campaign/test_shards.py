@@ -86,8 +86,9 @@ def test_tiny_budget_divides_the_partitions_of_a_purview(settings):
 def test_faster_searches_are_not_divided():
     """Every task would do the whole search. A warning says that one is too long."""
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        with pytest.warns(PyPhiWarning, match=r"units_per_job=2 is too small"):
+        with pytest.warns(PyPhiWarning, match=r"units_per_job=2 is too small") as seen:
             specs = plan_ces_shards(_system(), CESScope(), units_per_job=2.0)
+        assert len(seen) == 1
         assert {spec.payload_kind for spec in specs} == {"purview_range"}
         assert [spec.partitions for spec in _plan_sia(_system(), 2.0)] == [None]
 

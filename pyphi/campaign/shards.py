@@ -141,6 +141,8 @@ def plan_ces_shards(
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []
+    # The cost of the largest part that can't be divided further, and what it is for.
+    largest = (0.0, "")
     for mechanism, workload in workloads.items():
         units = workload.units
         if units <= units_per_job:
@@ -204,15 +206,8 @@ def plan_ces_shards(
                     )
                 else:
                     undivided.append((purview, weight, memory))
-                if weight / parts > units_per_job:
-                    warnings.warn(
-                        f"units_per_job={units_per_job:.3g} is too small for the "
-                        f"{direction.name.lower()} of mechanism {mechanism} over "
-                        f"purview {purview}, which needs {weight / parts:.3g} units "
-                        "in one task",
-                        PyPhiWarning,
-                        stacklevel=2,
-                    )
+                name = f"{direction.name.lower()} of {mechanism} over {purview}"
+                largest = max(largest, (weight / parts, name))
             for memory in sorted({m for _, _, m in undivided}):
                 group = [(p, w) for p, w, m in undivided if m == memory]
                 jobs = max(1, math.ceil(sum(w for _, w in group) / units_per_job))
@@ -227,6 +222,14 @@ def plan_ces_shards(
                     )
                     for bin_indices in (sorted(b) for b in bins)
                 )
+    units, name = largest
+    if units > units_per_job:
+        warnings.warn(
+            f"units_per_job={units_per_job:.3g} is too small. The largest task that "
+            f"can't be divided further, for the {name}, needs {units:.3g} units",
+            PyPhiWarning,
+            stacklevel=3,
+        )
     return [*_pack_mechanism_specs(whole, units_per_job), *specs]
 
 
