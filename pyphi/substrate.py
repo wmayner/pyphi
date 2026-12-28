@@ -34,6 +34,8 @@ from .conf import config
 from .conf import presets
 from .conf import reject_unknown_kwargs
 from .core.tpm import _display
+from .core.tpm._dataframe import in_standard_order
+from .core.tpm._dataframe import is_dataframe
 from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
@@ -102,7 +104,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         holds the probability that the unit is ON next. The state of the first unit
         changes fastest from row to row (see :ref:`little-endian-convention`). An array
         with one row and one column for each state, and one with an axis for each unit,
-        are accepted too. See :doc:`/conventions`.
+        are accepted too. A pandas table is read by the names of its rows and columns,
+        in any order (see :ref:`tables-from-pandas`). See :doc:`/conventions`.
     cm : array_like, optional
         The connectivity matrix, as a check. ``cm[i][j]`` is 1 if unit ``i`` is an input
         to unit ``j``, and 0 if not. PyPhi finds the connections in the probabilities, so
@@ -125,7 +128,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     ------
     ValueError
         If the array has an invalid shape or contains values that are not
-        probabilities, or if ``cm`` lacks a connection that the probabilities imply.
+        probabilities, if the names in a pandas table don't fit, or if ``cm`` lacks a
+        connection that the probabilities imply.
     ~pyphi.exceptions.ConditionallyDependentError
         If the units' next states depend on each other, given the current state. See
         :doc:`/theory/conditional-independence`.
@@ -175,6 +179,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         if alphabet is not None:
             state_space = _alphabet_to_state_space(alphabet)
 
+        if is_dataframe(tpm):
+            tpm, unit_labels = in_standard_order(tpm, unit_labels)
         if isinstance(tpm, FactoredTPM):
             marginals = tpm
         if isinstance(marginals, FactoredTPM):

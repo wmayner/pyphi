@@ -163,7 +163,8 @@ each *next state* work too.
 
 **Check the order of the rows first.** In PyPhi, the first unit changes fastest: (0, 0, 0),
 (1, 0, 0), (0, 1, 0) and so on. Many other programs use the opposite order, and PyPhi can't
-notice the difference. If the last unit changes fastest in your matrix, sort the rows:
+notice the difference in an array. If the last unit changes fastest in your matrix, sort the
+rows:
 
 ```{code-cell} python
 other_order = list(pyphi.utils.all_states(3, big_endian=True))
@@ -175,6 +176,40 @@ np.allclose(their_matrix[rows], tpm)
 
 {doc}`/conventions` defines every form that PyPhi accepts, including the one for
 {ref}`units with more than two states <factored-form>`.
+
+(tables-from-pandas)=
+### Tables from pandas
+
+PyPhi reads a pandas table by its names, so the order of its rows and columns makes no
+difference. The index has one level for each unit, which contains the states 0 and 1. The
+levels and the columns are named after the units.
+
+You get such a table if you put a network into random states, write down what it does next,
+and take the average for each state. Here are 10,000 simulated trials:
+
+```{code-cell} python
+import pandas as pd
+
+rng = np.random.default_rng(0)
+before = rng.integers(0, 2, size=(10_000, 3))
+after = rng.random(before.shape) < [probability_on(state) for state in before]
+
+before = pd.DataFrame(before, columns=["A", "B", "C"])
+after = pd.DataFrame(after, columns=["A", "B", "C"])
+table = after.groupby([before.A, before.B, before.C]).mean()
+table
+```
+
+pandas has sorted the states, so the last unit changes fastest. In the substrate, they are in
+PyPhi's order:
+
+```{code-cell} python
+pyphi.Substrate(table).tpm.to_pandas()
+```
+
+If a state is missing from the table, or if its names don't agree with each other or with
+`unit_labels`, PyPhi raises an error. To find out how certain such estimates are, see
+{doc}`estimate-from-data`.
 
 ## Check what you built
 

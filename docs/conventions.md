@@ -55,7 +55,8 @@ substrate.tpm.to_pandas()
 The rows go through the states so that **the first unit changes fastest**: (0, 0), (1, 0),
 (0, 1), (1, 1). This is the opposite of how binary numbers are usually written, and
 mixing up the two orders is the easiest mistake to make. It gives no error, only wrong
-results.
+results. In a {ref}`table from pandas <tables-from-pandas>`, the order makes no difference,
+because PyPhi reads the states from the index.
 
 To convert between a state and its row number (the second argument is the number of units):
 
