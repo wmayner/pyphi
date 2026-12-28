@@ -62,9 +62,10 @@ result.
   `ces.big_phi_is_lower_bound` is true.
 - **An approximate φₛ.** `mip_search="UPPER_BOUND"` looks for a good partition instead of
   proving that none is better. It works for 100 units and more if each has few inputs. **It can
-  miss the minimum partition, and it doesn't say when.** In our tests on random systems of 8 to
-  16 units with φₛ > 0, that happened in 3 of 1,494. It may happen more often in larger ones.
-  Report such a value as an approximation. `sia.phi` is not a bound in either direction.
+  miss the minimum partition, and it doesn't say when.** In our tests on about 1,500 random
+  systems of 8 to 16 units with φₛ > 0, that happened in fewer than 1 of 100. It may happen more
+  often in larger ones. Report such a value as an approximation. `sia.phi` is not a bound in
+  either direction.
 - **A large network.** With `build_sparse_substrate`, or `pyphi.Substrate.from_factors` in
   Python, each unit needs a table over its own inputs only. A small system in a network of 100
   units with up to three inputs each takes about as long as the same system on its own. With

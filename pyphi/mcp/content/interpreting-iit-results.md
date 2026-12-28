@@ -72,11 +72,11 @@ number of units: with four binary units, for example, φₛ can't exceed 1.21.
   complete structure. If it is false, say only that it is the Φ of that part. φₛ isn't
   affected.
 - **`mip_search="UPPER_BOUND"`** looks for the minimum partition without proving that it found
-  it. In a test on random systems of 8 to 16 units with φₛ > 0, it missed it in 3 of 1,494. In
-  larger systems that may happen more often, and it doesn't say when. Report `system_phi` as an
-  approximation. It isn't a bound: only `summary.partition_score` is an upper bound, on the
-  smallest normalized φ of any partition. Systems of up to 12 units are searched exactly in any
-  case; `summary.mip_search` is then `"EXACT"`.
+  it. In a test on about 1,500 random systems of 8 to 16 units with φₛ > 0, it missed it in fewer
+  than 1 of 100. In larger systems that may happen more often, and it doesn't say when. Report
+  `system_phi` as an approximation. It isn't a bound: only `summary.partition_score` is an upper
+  bound, on the smallest normalized φ of any partition. Systems of up to 12 units are searched
+  exactly in any case; `summary.mip_search` is then `"EXACT"`.
 
 ## More about a result
 
