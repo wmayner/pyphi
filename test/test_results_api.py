@@ -2,7 +2,6 @@
 frozenset relation purviews, value equality, and the removed aliases."""
 
 import importlib
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,10 +11,6 @@ from pyphi import examples
 from pyphi.models import CauseEffectStructure
 from pyphi.relations import NullRelations
 from pyphi.substrate_generator import ising
-
-RC3_IIT3_FIXTURE = (
-    Path(__file__).parent / "data" / "serialize" / "rc3_xor_iit3_analysis.json"
-)
 
 
 def test_analysis_ces_has_one_type_under_every_version():
@@ -91,21 +86,6 @@ def test_iit3_analysis_round_trips(tmp_path):
     assert loaded.ces == analysis.ces
     assert loaded.phi == analysis.phi
     assert loaded.formalism == "IIT_3_0"
-
-
-def test_rc3_iit3_analysis_loads_as_a_cause_effect_structure():
-    """An IIT 3.0 analysis saved by 2.0.0rc3 stored its CES as the bare
-    distinctions; it loads as a CauseEffectStructure with empty relations."""
-    loaded = pyphi.load(RC3_IIT3_FIXTURE)
-    fresh = pyphi.analyze(examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0")
-    assert isinstance(loaded.ces, CauseEffectStructure)
-    assert isinstance(loaded.ces.relations, NullRelations)
-    assert loaded.ces.sia is loaded.sia
-    assert loaded.formalism == "IIT_3_0"
-    assert loaded.phi == pytest.approx(fresh.phi)
-    assert loaded.ces.distinctions.phis == pytest.approx(fresh.ces.distinctions.phis)
-    assert loaded.ces.distinctions.mechanisms == fresh.ces.distinctions.mechanisms
-    assert "Distinctions" in str(loaded)
 
 
 def test_distinction_collections_are_tuples():

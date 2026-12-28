@@ -54,12 +54,14 @@ The ending of the file name determines the format:
 | `.json.gz` or `.mpk.gz` | The same formats, compressed to a fraction of their size |
 
 If the file exists already, it is replaced. The old one is kept until the new one is complete.
+Each file has a checksum, so {func}`pyphi.load` raises an error if the file was damaged or
+changed.
 
 ## What you can save
 
 You can save networks, systems, and what PyPhi computes from them: analyses, cause-effect
 structures and their parts, complexes, sweeps, trajectories, matching results, actual-causation
-accounts, and more. To save several objects in one file, put them in a list.
+accounts, and more. To save several objects in one file, put them in a list or a dictionary.
 
 There are two exceptions:
 
@@ -115,9 +117,9 @@ provenance.read_metadata(path)["params"]
 
 ## Files from other versions of PyPhi
 
-PyPhi 2.0 can load files from its release candidates
-({doc}`/migration/from-release-candidates`). It can't load results that PyPhi 1.x saved with
-`jsonify`, so compute them again ({doc}`/migration/migration-2.0`).
+Later versions of PyPhi can load the files that PyPhi 2.0 saved. PyPhi 2.0 can't load results
+that PyPhi 1.x or a release candidate of 2.0 saved, so compute them again
+({doc}`/migration/migration-2.0`, {doc}`/migration/from-release-candidates`).
 
 ## Where to go next
 

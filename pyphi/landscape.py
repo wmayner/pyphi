@@ -272,9 +272,7 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
-        # A section with no rows that was saved without its columns has no
-        # ``regime`` to count.
-        n_regimes = df["regime"].nunique() if len(df) else 0
+        n_regimes = df["regime"].nunique()
         rows = [Row("Points", len(df))]
         if len(df):
             thetas = df["theta"].to_numpy(dtype=float)
@@ -312,8 +310,6 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
         Each pair is ``(theta, next_theta)``. More than one change can happen between
         two values. A finer grid between them separates the changes.
         """
-        if not len(self.df):
-            return []
         thetas = self.df["theta"].to_numpy()
         regimes = self.df["regime"].to_numpy()
         return [

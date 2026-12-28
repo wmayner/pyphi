@@ -105,7 +105,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     def config(self) -> ConfigSnapshot | None:
         """The settings that the analysis was computed with.
 
-        None for a file saved without them.
+        None if the results were put together without them.
         """
         return self.sia.config or self.ces.config
 
@@ -139,8 +139,8 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     def formalism(self) -> str:
         """The version of IIT that was used, such as ``"IIT_4_0_2026"``.
 
-        The others are ``"IIT_4_0_2023"`` and ``"IIT_3_0"``. An old file that does not
-        record its settings only gives ``"IIT_4_0"`` or ``"IIT_3_0"``.
+        The others are ``"IIT_4_0_2023"`` and ``"IIT_3_0"``. If :attr:`config` is
+        None, it is only ``"IIT_4_0"`` or ``"IIT_3_0"``.
         """
         return _recorded_formalism(self.sia, self.ces.config)
 
@@ -262,7 +262,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         # the embedded SIA at FULL verbosity.
         desc = self.ces._describe(verbosity)
         sections = list(desc.sections)
-        # Show a nondefault version or the family known from a legacy file.
+        # Show a version that is not the default.
         if self.formalism != IITConfig.version:
             first = sections[0]
             sections[0] = replace(

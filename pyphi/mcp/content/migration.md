@@ -349,12 +349,11 @@ ces = pyphi.load("ces.json")     # or CauseEffectStructure.load("ces.json")
 
 The extensions `.json`, `.mpk`, and `.msgpack` select the format. A final
 `.gz` adds compression. Use `pyphi.Analysis.load(path)` to check the stored
-type. PyPhi 2 writes `format_version` 5 and reads versions 1 through 5.
-Upgrade older readers before opening new files. Earlier files may omit ties or
-provenance. Recompute if complete alternatives matter. A missing record
-stays unknown on load.
+type. Later versions of PyPhi can load the files of 2.0.
 
-Results saved with PyPhi 1.x's separate `jsonify` format require recomputation.
+Results saved by PyPhi 1.x (`jsonify`) or by a release candidate of 2.0 can't be
+loaded and require recomputation. An rc file can still be read with the rc that
+saved it, in a separate environment.
 A saved 1.x network holds its TPM and connectivity matrix as plain lists, so it
 can be rebuilt from the parsed JSON with
 `pyphi.Substrate(data["tpm"], cm=data["cm"])`.
@@ -399,8 +398,8 @@ See the `gotchas` and `theory` references for what the requirement is.
 
 Names that existed only in a release candidate were renamed without aliases,
 and most of the old ones fail with a plain `AttributeError` or `TypeError`.
-Files saved by an rc still load. If the code to port was written against an rc,
-read this section before anything else.
+Files saved by an rc can't be loaded (see section 5). If the code to port was
+written against an rc, read this section before anything else.
 
 **Results that change without an error — recompute them.**
 
@@ -417,8 +416,6 @@ read this section before anything else.
   is a representative when the status is `"indeterminate"`. If the search
   cannot certify a maximum, it raises `UnresolvedCompositionError` by
   default. Opt in to `allow_greedy_composition=True` only for exploratory use.
-- New saves use format 5. Upgrade all readers before writing new files.
-  Versions 1 through 4 remain readable.
 - With `shortcircuit_sia=False`, release candidates listed every partition
   with zero loss among the ties of a reducible mechanism. The result now has
   only one, because one is enough to show that φ is 0. Ties with φ > 0 are
@@ -466,7 +463,7 @@ read this section before anything else.
   before the stop). Under the intrinsic-information requirement the runner-up
   keeps the values it was ranked on, from before the requirement applies
   (rc3 lowered them). `RunnerUp.gap` is new: how far the runner-up's ranking
-  value exceeds the MIP's (`None` in files saved by an rc).
+  value exceeds the MIP's.
 - Presets (`pyphi.iit3`, `iit4_2023`, `iit4_2026`, `presets.by_name`) are
   read-only mappings (copy with `dict(...)`); `formalism=<modified preset>`
   raises `ValueError`; presets and `formalism=` keep the current
@@ -543,8 +540,7 @@ read this section before anything else.
   subset's); sweep, landscape and optimization tables describe a SIA with the
   same columns, whose `partition` uses the SIA string (`2 parts: AB | C; cut C→AB`,
   `None` for no partition).
-  Tables saved by a release candidate load as they were saved. The `Complex`
-  card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
+  The `Complex` card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
   longer counts candidates excluded without computing φₛ, which a "Ruled out
   by a bound on φ_s" row counts when there are any. `PhiPosterior` compares by
   value and has a card and `to_pandas()`.
@@ -573,9 +569,9 @@ read this section before anything else.
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`; `container_image=` and `request_disk=` belong to `HTCondorBackend`; no `seed=` or `ordering=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods of `Campaign.open(d)` |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
-| `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; saved results load; `best_objective` and the trajectory `objective` column keep their names |
+| `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; `best_objective` and the trajectory `objective` column keep their names |
 | `optimize(...)` with the default `quantity="signed_normalized_phi"` (normalized φₛ) | default `quantity="signed_phi"` (φₛ) |
-| `OptimizationResult.config_snapshot`, `settings["selection"]`, `settings["verified_mip_search"]` | `OptimizationResult.config`; saved results load |
+| `OptimizationResult.config_snapshot`, `settings["selection"]`, `settings["verified_mip_search"]` | `OptimizationResult.config` |
 | `pyphi.macro.SearchBounds(max_constituents=...)` | `SearchBounds(max_micro_units=...)`, because it limits the micro units in a macro unit, whose constituents can be macro units too |
 | `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None)`; `SearchBounds.estimate(substrate)`; no `limit`, since counting takes well under a second |
 | `SearchEstimate.assemblies_upper_bound`; `SearchEstimate.truncated` | `distinct_systems_upper_bound`, which was the same number; `truncated` is removed, since the counts are always complete |

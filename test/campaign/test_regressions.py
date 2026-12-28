@@ -317,7 +317,7 @@ def describe_system(system):
 
 
 def unsupported(item):
-    return {item} if item == 2 else item
+    return object() if item == 2 else item
 
 
 def test_unsupported_output_is_a_per_item_failure(tmp_path):
@@ -325,7 +325,7 @@ def test_unsupported_output_is_a_per_item_failure(tmp_path):
     assert camp.run(mode="sequential", progress=False).failed == (0,)
     (error,) = camp.errors()
     assert error.entry_index == 1
-    assert "cannot serialize value of type set" in error.traceback
+    assert "an object of type object can't be saved" in error.traceback
     output = load_output(camp.directory, 0)
     assert [e.status for e in output.entries] == ["ok", "error", "ok"]
 

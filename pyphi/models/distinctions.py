@@ -177,8 +177,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     def config(self) -> ConfigSnapshot | None:
         """The settings used to compute these distinctions, or ``None``.
 
-        It is ``None`` for a collection assembled by hand, or loaded from a file
-        that does not record them.
+        It is ``None`` for a collection assembled by hand.
         """
         return self._config
 
@@ -851,9 +850,9 @@ class ResolvedDistinctions(Distinctions):
     scope, config, resolution_state, system_fingerprint : optional
         As for :class:`Distinctions`.
     """
+
     composition: CompositionEvidence | None
     _resolution_method: str | None
-
 
     def __init__(
         self,

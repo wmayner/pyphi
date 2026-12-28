@@ -2,8 +2,9 @@
 # Upgrade from a release candidate
 
 This page is for code and results from the release candidates of PyPhi 2.0, rc1 to rc4.
-Files that they saved still load. Some analyses give different values now, some calls raise
-an error, and many names have changed without an alias.
+Files that they saved can't be loaded ([Files](#files-of-release-candidates)). Some analyses
+give different values now, some calls raise an error, and many names have changed without an
+alias.
 
 (audit-earlier-analyses)=
 ## Results to compute again
@@ -194,10 +195,10 @@ different structures have the same Φ, and the one you get is only a representat
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `seed=` and `ordering=` are gone |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods: `Campaign.open(d).status()`, `.collect()`, `.scope_report()` |
 | `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"`, `"all_distinctions"` and `None` (the full analysis), as in `analyze` |
-| `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal`. Saved results load |
-| `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. Saved results load. `best_objective` and the `objective` column of the trajectory keep their names |
+| `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal` |
+| `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. `best_objective` and the `objective` column of the trajectory keep their names |
 | `optimize(...)` had the default `quantity="signed_normalized_phi"`, the normalized $\varphi_s$ | the default is `quantity="signed_phi"`, so the search maximizes $\varphi_s$ |
-| `OptimizationResult.config_snapshot`; the entries `selection` and `verified_mip_search` of `OptimizationResult.settings` | `OptimizationResult.config`, which holds all settings of the analyses. Saved results load |
+| `OptimizationResult.config_snapshot`; the entries `selection` and `verified_mip_search` of `OptimizationResult.settings` | `OptimizationResult.config`, which holds all settings of the analyses |
 | `landscape_section(...)` left out parameter values for which the state can't be reached | raises an error, unless you give `on_unreachable="skip"` |
 | `analyze_trajectory(..., unreachable=...)` and `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` across workflows |
 | `pyphi.estimate_analysis`, `pyphi.phi_posterior` | take `formalism=`; `phi_posterior` also takes `progress=` |
@@ -239,9 +240,10 @@ different structures have the same Φ, and the one you get is only a representat
 | `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on |
 | `from pyphi import *` bound the internal modules `cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) |
 
+(files-of-release-candidates)=
 ## Files
 
-PyPhi 2.0 writes version 5 of the file format and reads versions 1 to 5. Older installations
-can't read version 5, so upgrade them before you share new files. Older files lack some
-information about ties. It stays unknown after loading, so compute the result again if
-you need it. Tables in older files keep the index and the columns that they were saved with.
+PyPhi 2.0 has a new file format. It can't load files that a release candidate saved, and the
+release candidates can't load its files, so compute the results again. To read an old file, for
+example to compare its values with new ones, install the version that saved it in a separate
+environment. Later versions of PyPhi will load the files that 2.0 saves.

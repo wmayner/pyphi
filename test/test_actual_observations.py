@@ -17,7 +17,6 @@ from pyphi import validate
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.formalism.actual_causation import compute
 from pyphi.models.partitions import concise_partition
-from pyphi.serialize import convert
 
 from .conftest import IIT_4_CONFIG
 
@@ -195,7 +194,7 @@ def test_duplicate_filters_are_removed_before_dispatch(transition, monkeypatch):
     assert compute.account_distance(single, repeated) == 0
 
 
-def test_account_identity_on_construction_addition_and_decoding(transition):
+def test_account_identity_on_construction_and_addition(transition):
     causes = actual.account(transition, Direction.CAUSE, mechanisms=[0])
     effects = actual.account(transition, Direction.EFFECT, mechanisms=[0])
     merged = causes + effects
@@ -214,12 +213,6 @@ def test_account_identity_on_construction_addition_and_decoding(transition):
         models.Account((effects[0], alternative))
     with pytest.raises(ValueError, match="Conflicting"):
         _ = merged + models.DirectedAccount([alternative])
-    wire = convert.to_schema(merged)
-    duplicate = type(wire)(wire.causal_links * 2)
-    assert tuple(convert.from_schema(duplicate)) == tuple(merged)
-    conflict = type(wire)((*wire.causal_links, convert.to_schema(alternative)))
-    with pytest.raises(ValueError, match="Conflicting"):
-        convert.from_schema(conflict)
 
 
 def test_support_is_local_to_the_observed_effects_and_background():

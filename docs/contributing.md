@@ -67,8 +67,8 @@ Results, `analysis.py`
   `test/test_analysis.py::test_analysis_inspection_keeps_system_and_structure_phi_distinct`
 
 Saving, `serialize/`
-: A loaded result has the same settings and provenance.\
-  `test/serialize/test_serialize_relations_ces.py::test_ces_preserves_config_and_provenance`
+: A loaded result is the same as the one that was saved, with all its ties and settings.\
+  `test/serialize/test_round_trips.py::test_computed_results_are_the_same_after_loading`
 
 Before you change a mathematical rule, read the paper in `papers/` and the
 tests in `test/integration/` that reproduce its values. Cite the equation in

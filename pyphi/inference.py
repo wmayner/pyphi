@@ -888,8 +888,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         its own φₛ if there is no other. The search is skipped if this is larger than
         ``screen_margin``. ``None`` in the same cases as ``reference_complex``.
     unit_labels : tuple of str or None
-        The labels of all units of the substrate. ``None`` if the result was saved by a
-        release candidate of PyPhi 2.0.
+        The labels of all units of the substrate.
     config : ConfigSnapshot or None
         The configuration of the analyses.
     provenance : Provenance

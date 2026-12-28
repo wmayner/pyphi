@@ -11,7 +11,6 @@ import pyphi
 from pyphi import examples
 from pyphi import exceptions
 from pyphi import numerics
-from pyphi.landscape import LandscapeSection
 from pyphi.landscape import Perturbation
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
@@ -474,13 +473,6 @@ def test_an_all_skipped_section_round_trips(tmp_path, suffix):
     assert loaded == section
     assert list(loaded.df.columns) == list(section.df.columns)
     assert "LandscapeSection" in repr(loaded)
-
-
-def test_a_section_without_columns_still_displays():
-    """Sections with no rows were once saved without columns."""
-    section = LandscapeSection(df=pd.DataFrame(), sias=[], skipped=[0.0, 1.0])
-    assert "LandscapeSection" in repr(section)
-    assert section.boundaries == []
 
 
 # --- weight_axis indices -----------------------------------------------------

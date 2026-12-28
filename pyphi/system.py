@@ -1458,8 +1458,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             it. By default, they are computed.
         allow_unverified : bool, optional
             Accept a ``sia`` or ``distinctions`` for which PyPhi cannot check that they
-            belong to this system, such as those from an old file. By default, they are
-            rejected.
+            belong to this system, such as those that you put together yourself. By
+            default, they are rejected.
         scope : CESScope, optional
             The mechanisms and purviews to evaluate. By default, all of them. It cannot
             be combined with ``distinctions``.

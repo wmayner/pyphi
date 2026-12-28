@@ -93,23 +93,6 @@ def test_nested_campaign_values_preserve_types_and_missing_results(fmt):
         assert type(pair[0]) is int and pair[1] is True
 
 
-def test_campaign_configuration_rejects_lossy_json():
-    task = MapTask(
-        task_id=0,
-        pyphi_version="test",
-        fn_ref="builtins:abs",
-        config_overrides={"limit": math.inf},
-        item_indices=(0,),
-        items=(-1,),
-    )
-    with pytest.raises(ValueError, match=r"config_overrides.limit.*msgpack"):
-        serialize.dumps(task)
-    assert (
-        serialize.loads(serialize.dumps(task, format="msgpack"), format="msgpack")
-        == task
-    )
-
-
 def test_campaign_task_output_roundtrip_with_embedded_result(tmp_path):
     with config.override(
         **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False

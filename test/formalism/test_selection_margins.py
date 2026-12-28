@@ -358,30 +358,6 @@ def test_mechanism_margins_round_trip(basic_mice_cause):
     )
 
 
-def test_mechanism_margins_absent_in_old_payloads(basic_mice_cause):
-    import json
-
-    from pyphi import serialize
-
-    data = json.loads(serialize.dumps(basic_mice_cause, format="json"))
-
-    def strip(obj):
-        if isinstance(obj, dict):
-            obj.pop("partition_margin", None)
-            obj.pop("purview_margin", None)
-            for value in obj.values():
-                strip(value)
-        elif isinstance(obj, list):
-            for item in obj:
-                strip(item)
-
-    strip(data)
-    restored = serialize.loads(json.dumps(data).encode(), format="json")
-    assert restored.purview_margin is None
-    assert restored.partition_margin is None
-    assert not restored.effectively_tied
-
-
 def test_relabel_preserves_mechanism_margins(basic_mice_cause):
     from pyphi import relabel as relabel_mod
 

@@ -1,6 +1,5 @@
 """The settings used, reported, and replayed by an analysis must agree."""
 
-import json
 from copy import copy
 from dataclasses import replace
 from functools import wraps
@@ -435,26 +434,13 @@ def test_relabel_keeps_the_source_settings_and_remaps_both_states(system):
     assert flipped.relations.distinctions is flipped.distinctions
 
 
-def test_legacy_distinctions_do_not_acquire_live_settings(system):
-    original = system.ces()
-    data = json.loads(serialize.dumps(original.distinctions))
-    for name in ("resolution_state", "config", "system_fingerprint"):
-        data["payload"].pop(name)
-    with IIT_3_CONFIG:
-        legacy = serialize.loads(json.dumps(data).encode())
-        assert legacy.config is legacy.resolution_state is None
-        with pytest.raises(ValueError, match="IIT_3_0"):
-            system.ces(distinctions=legacy)
-    with pytest.raises(ValueError, match="unverified"):
-        system.ces(distinctions=legacy)
-    assert system.ces(distinctions=legacy, allow_unverified=True) == original
-
-
 def test_manual_distinctions_have_no_snapshot_and_bad_types_fail_early(system):
     raw = system.all_distinctions()
     manual = UnresolvedDistinctions(tuple(raw))
     assert manual.config is None
     with pytest.raises(ValueError, match="unverified"):
+        system.ces(distinctions=manual)
+    with IIT_3_CONFIG, pytest.raises(ValueError, match="IIT_3_0"):
         system.ces(distinctions=manual)
     assert system.ces(distinctions=manual, allow_unverified=True) == system.ces()
     with pytest.raises(TypeError, match="distinctions"):

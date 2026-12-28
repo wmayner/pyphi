@@ -32,6 +32,7 @@ import pytest
 from pyphi import Substrate
 from pyphi import actual
 from pyphi import examples
+from pyphi import serialize
 from pyphi.cache import registry as cache_registry
 from pyphi.cache.cache_utils import ByteBoundedStore
 from pyphi.cache.cache_utils import _HashedSeq
@@ -261,8 +262,6 @@ def _functools_workload():
     from pyphi.measures.distribution import intrinsic_differentiation
     from pyphi.measures.protocols import satisfies_state_aware_measure
     from pyphi.parallel._workers import _loads
-    from pyphi.serialize.arrays import array_to_bytes
-    from pyphi.serialize.arrays import bytes_to_array
 
     for run in WORKLOADS.values():
         run()
@@ -274,7 +273,7 @@ def _functools_workload():
     _cached_hamming_matrix((3, 2))
     _warn_bypass("hash-quality probe")
     _loads(pickle.dumps("hash-quality probe"))
-    bytes_to_array(array_to_bytes(np.zeros((2, 2))))
+    serialize.loads(serialize.dumps(np.zeros((2, 2))))
 
 
 def test_functools_cache_key_types():
