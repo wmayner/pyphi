@@ -651,7 +651,7 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
 def test_analyze_all_distinctions_of_a_high_treewidth_grid(monkeypatch):
     """All distinctions can be computed where the specified state cannot."""
     # Too wide for the exact search for the state that the system specifies.
-    grid, state = noisy_copy_grid(10)
+    grid, state = noisy_copy_grid(12)
     patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(explicit=((0,), (0, 1))))
 
     with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
@@ -691,6 +691,6 @@ def test_analyze_all_distinctions_of_a_high_treewidth_grid(monkeypatch):
             return orig(*args, **kwargs)
 
         monkeypatch.setattr(_distinctions, "compute_distinctions", spy)
-        with pytest.raises(ValueError, match=r"these 100 units.*all_distinctions"):
+        with pytest.raises(ValueError, match=r"these 144 units.*all_distinctions"):
             pyphi.analyze(grid, state, compute="distinctions", scope=patch_scope)
         assert calls == 0
