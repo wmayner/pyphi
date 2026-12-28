@@ -141,9 +141,7 @@ def reading_quality(distinctions: Any) -> ReadingQuality:
     scope = getattr(distinctions, "scope", None)
     method = getattr(distinctions, "resolution_method", None)
     evidence = getattr(distinctions, "composition", None)
-    if method == "greedy":
-        status = "uncertified"
-    elif evidence is not None:
+    if evidence is not None:
         status = evidence.status
     elif method == "unique":
         status = "unique"

@@ -111,6 +111,33 @@ class TestConnectedMechanismEnumeration:
                         ):
                             assert mech in got_cw
 
+    def test_only_mechanisms_with_linked_inputs_and_outputs_are_kept(self):
+        nx = pytest.importorskip("networkx")
+
+        def linked(mechanism, connections):
+            """Whether shared inputs or outputs join the units, one with the next."""
+            links = [
+                (unit, ("shared", other))
+                for unit in mechanism
+                for other in np.flatnonzero(connections[unit])
+            ]
+            graph = nx.Graph(links)
+            return set(mechanism) <= set(graph) and nx.is_connected(graph)
+
+        rng = np.random.default_rng(1)
+        one_way = 0
+        for _ in range(20):
+            cm = (rng.random((5, 5)) < 0.35).astype(int)
+            system = pyphi.System(random_substrate(5, seed=0, cm=cm), (0,) * 5)
+            by_outputs, by_inputs = (
+                [m for m in powerset(range(5), nonempty=True) if linked(m, connections)]
+                for connections in (cm, cm.T)
+            )
+            both = tuple(m for m in by_outputs if m in by_inputs)
+            assert enumerate_scoped_mechanisms(system, CESScope()) == both
+            one_way += len(by_outputs) + len(by_inputs) - 2 * len(both)
+        assert one_way > 0
+
     @pytest.mark.parametrize("formalism", ["IIT_3_0", "IIT_4_0_2026"])
     def test_all_distinctions_are_those_of_every_set_of_units(self, formalism):
         rng = np.random.default_rng(0)
@@ -650,6 +677,7 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
     assert evidence.search_nodes == evidence.search_work == 0
     assert evidence.gap_upper_bound >= part.big_phi - full.big_phi > 0
     row = full.to_pandas().iloc[0]
+    assert row.reading_status == "uncertified"
     assert row.composition_gap_upper_bound == evidence.gap_upper_bound
     assert row.composition_search_nodes == row.composition_search_work == 0
     for fmt in ("json", "msgpack"):

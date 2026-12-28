@@ -194,6 +194,35 @@ def test_the_search_goes_on_until_a_candidate_is_reachable():
     assert result.best_params[0] > 0.97
 
 
+@pytest.mark.parametrize("goal", ["maximize", "minimize"])
+def test_unreachable_candidates_rank_below_all_others(goal):
+    result = optimize(
+        _reachable_only_above(0.5),
+        STATE,
+        [(0.0, 1.0)],
+        seed=1,
+        goal=goal,
+        popsize=6,
+        maxiter=4,
+        parallel=False,
+    )
+    shares = result.trajectory.groupby("generation")["reachable"].mean()
+    assert shares.iloc[0] < 1 == shares.iloc[-1]
+
+
+def test_the_search_starts_with_x0_and_stops_at_tol():
+    options = {"seed": 0, "popsize": 5, "maxiter": 3, "parallel": False}
+    whole = optimize(_fig1a_axis(), STATE, [(0.1, 1.3)], tol=0.0, **options)
+    early = optimize(_fig1a_axis(), STATE, [(0.1, 1.3)], x0=[0.7], tol=1e6, **options)
+    first = {}
+    for name, result in (("whole", whole), ("early", early)):
+        table = result.trajectory
+        first[name] = np.isclose(table.loc[table["generation"] == 0, "p0"], 0.7).any()
+    assert first == {"whole": False, "early": True}
+    assert whole.trajectory["generation"].max() == 3
+    assert early.trajectory["generation"].max() == 1
+
+
 def test_a_search_without_a_reachable_candidate_warns():
     """It counts two generations of five candidates, each evaluated once."""
     with pytest.warns(PyPhiWarning, match="unreachable for 10 of the 10 candidates"):
