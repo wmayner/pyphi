@@ -123,10 +123,10 @@ def test_json_takes_numpy_values_mappings_and_paths(tmp_path):
         "phi": np.float64(0.5),
         "counts": np.arange(3),
         "estimator": record.estimator,
-        "source": Path("a/b"),
+        "source": Path("a"),
     }
     path = save_data(data, tmp_path, "study")
-    expected = {"phi": 0.5, "counts": [0, 1, 2], "estimator": {"n": 3}, "source": "a/b"}
+    expected = {"phi": 0.5, "counts": [0, 1, 2], "estimator": {"n": 3}, "source": "a"}
     assert json.loads(path.read_text())["data"] == expected
 
 

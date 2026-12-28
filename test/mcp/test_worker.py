@@ -219,7 +219,7 @@ def test_no_process_outlives_the_server(tmp_path):
         cwd=tmp_path,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
     )
 
     def send(**message):

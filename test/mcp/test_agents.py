@@ -14,6 +14,11 @@ import pytest
 from pyphi.mcp import agents as mod
 from pyphi.mcp.agents import execute as real_execute
 
+# The fixtures protect the settings of the person who runs the tests. pytest can lose those
+# of a ``conftest.py`` if it is given files of several folders in turn. If they are named
+# here, the tests fail then.
+pytestmark = pytest.mark.usefixtures("isolated_home", "no_agent_commands")
+
 
 def error_of(step, **options):
     """Return the lines of the error that a step of the installation raises."""
@@ -604,7 +609,7 @@ class TestShippedSkills:
     def test_the_primer_names_the_iit_expert_connector(self):
         from pyphi.mcp import content
 
-        assert "mcp.learniit.org" in content.load("primer")
+        assert "`mcp.learniit.org`" in content.load("primer")
 
     def test_referenced_topics_named_in_the_body_exist(self):
         from pyphi.mcp import content

@@ -15,6 +15,11 @@ import pytest
 from pyphi.mcp import agents
 from pyphi.mcp import install as mod
 
+# The fixtures protect the settings of the person who runs the tests. pytest can lose those
+# of a ``conftest.py`` if it is given files of several folders in turn. If they are named
+# here, the tests fail then.
+pytestmark = pytest.mark.usefixtures("isolated_home", "no_agent_commands")
+
 SERVER = [sys.executable, "-m", "pyphi.mcp"]
 OTHER = ["/moved/python", "-m", "pyphi.mcp"]
 USER_AGENTS = "# Mine\n\nBuild with make.\n"
@@ -419,11 +424,12 @@ class TestClaudeImport:
         ],
         ids=["moved", "without-the-import", "with-a-second-import"],
     )
-    def test_only_the_marked_import_is_removed(self, tmp_path, changed, left):
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"])
+    def test_only_the_marked_import_is_removed(self, tmp_path, changed, left, newline):
         claude = tmp_path / mod.CLAUDE_FILE
-        claude.write_text(changed, encoding="utf-8")
+        claude.write_text(changed, encoding="utf-8", newline=newline)
         assert mod.remove_claude_import(claude) is True
-        assert claude.read_text(encoding="utf-8") == left
+        assert claude.read_bytes() == left.replace("\n", newline).encode()
 
 
 @pytest.mark.parametrize(
