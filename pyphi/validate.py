@@ -202,13 +202,14 @@ def substrate(n: Substrate) -> bool:
     ValueError
         If the matrix has the wrong size, or lacks a connection that the TPM implies.
     """
-    if n.cm.shape != (n.size, n.size):
+    cm, size = n.cm, n.size
+    if cm.shape != (size, size):
         raise ValueError(
-            f"the connectivity matrix has shape {n.cm.shape}, but the TPM describes "
-            f"{n.size} units, so it needs shape {(n.size, n.size)}"
+            f"the connectivity matrix has shape {cm.shape}, but the TPM describes "
+            f"{size} units, so it needs shape {(size, size)}"
         )
     if config.infrastructure.validate_connectivity:
-        connectivity(n.cm, n.tpm)
+        connectivity(cm, n.tpm)
     return True
 
 

@@ -180,10 +180,10 @@ def test_few_partitions_are_evaluated_twice(monkeypatch):
             for bounds in ((0, count // 2), (count // 2, None))
         ]
         evaluated = []
-        evaluate = queries.evaluate_partition
+        evaluate = queries._eval_mechanism_partition
         monkeypatch.setattr(
             queries,
-            "evaluate_partition",
+            "_eval_mechanism_partition",
             lambda *args, **kwargs: evaluated.append(args) or evaluate(*args, **kwargs),
         )
         combine_ranges(query, "mechanism", outcomes)

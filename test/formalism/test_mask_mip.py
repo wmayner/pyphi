@@ -229,15 +229,15 @@ def _second_cut_example(direction, *, near_tie=False):
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 def test_public_overflow_restarts_at_first_partition(direction, monkeypatch):
     """A partial mask collection cannot supply a winner or margin."""
-    evaluate = queries.evaluate_partition
+    evaluate = queries._eval_mechanism_partition
     seen = []
 
-    def record(cs, d, m, z, partition, **kwargs):
+    def record(partition, **kwargs):
         seen.append(partition)
         assert len(seen) <= 2
-        return evaluate(cs, d, m, z, partition, **kwargs)
+        return evaluate(partition, **kwargs)
 
-    monkeypatch.setattr(queries, "evaluate_partition", record)
+    monkeypatch.setattr(queries, "_eval_mechanism_partition", record)
     with (
         IIT_4_CONFIG,
         config.override(precision=13, parallel=False, shortcircuit_sia=True),
