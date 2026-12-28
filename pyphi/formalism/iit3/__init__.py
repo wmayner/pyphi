@@ -176,7 +176,7 @@ def ces(
     sia_kwargs : dict, optional
         Arguments for :func:`sia`.
     distinctions_kwargs : dict, optional
-        Options for computing the concepts, such as ``mechanisms`` or ``parallel``.
+        Options for computing the concepts, such as ``parallel``.
 
     Returns
     -------
@@ -245,7 +245,7 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
     system : System
         The system.
     **kwargs
-        Options for computing the concepts, such as ``mechanisms`` or ``parallel``.
+        Options for computing the concepts, such as ``scope`` or ``parallel``.
 
     Raises
     ------
@@ -337,8 +337,9 @@ def evaluate_partition(
     unpartitioned_ces : Distinctions
         Its concepts.
     **kwargs
-        Options for computing the concepts of the partitioned system, such as
-        ``purviews`` (see :func:`concept`) or ``parallel``.
+        ``parallel``, ``progress`` and the other keys of
+        ``config.infrastructure.parallel_distinction_evaluation`` override that
+        option.
 
     Returns
     -------
@@ -350,6 +351,7 @@ def evaluate_partition(
     ConfigurationError
         If IIT 3.0 is not the selected version.
     """
+    conf.reject_unknown_kwargs("evaluate_partition", kwargs)
     _check_active_version(unpartitioned_system)
     log.debug("Evaluating %s...", partition)
 
@@ -369,25 +371,13 @@ def evaluate_partition(
             key=lambda m: (len(m), m),
         )
 
-    kwargs = {"progress": False, **kwargs}
-    can_reuse_directions = (
-        kwargs.get("only_positive_phi", True)
-        and kwargs.get("purviews") is None
-        and kwargs.get("cause_purviews") is None
-        and kwargs.get("effect_purviews") is None
-        and kwargs.get("directions") is None
+    partitioned_ces = _compute_partitioned_distinctions(
+        partitioned_system,
+        mechanisms,
+        unpartitioned_ces,
+        partition.cut_matrix(unpartitioned_system.substrate.size),
+        **{"progress": False, **kwargs},
     )
-    if can_reuse_directions:
-        cut_matrix = partition.cut_matrix(unpartitioned_system.substrate.size)
-        partitioned_ces = _compute_partitioned_distinctions(
-            partitioned_system,
-            mechanisms,
-            unpartitioned_ces,
-            cut_matrix,
-            **kwargs,
-        )
-    else:
-        partitioned_ces = _compute_distinctions(partitioned_system, mechanisms, **kwargs)
 
     log.debug("Finished evaluating %s.", partition)
 

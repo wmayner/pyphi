@@ -236,7 +236,7 @@ class IIT3Formalism:
         system : System
             The system.
         **kwargs
-            Options for computing the concepts, such as ``mechanisms`` or ``parallel``.
+            Options for computing the concepts, such as ``scope`` or ``parallel``.
 
         Returns
         -------
