@@ -40,6 +40,10 @@ installed without a compiler in December 2026.
 The last two rows are for older clusters. `ldd --version` prints the version of glibc. If a
 package you need is missing, use a container ({doc}`howto/chtc` shows how to build one).
 
+On Windows, PyPhi's output can contain characters, such as φ, that Python 3.13 and 3.14
+can't write to a file or a pipe. This raises a `UnicodeEncodeError`. Set the environment
+variable `PYTHONUTF8` to 1 to prevent it. The console and Jupyter don't need this.
+
 ## What is tested
 
 - The [test suite](https://github.com/wmayner/pyphi/actions/workflows/test.yml) runs on

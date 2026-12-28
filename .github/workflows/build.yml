@@ -136,10 +136,10 @@ jobs:
           for version in 3.13 3.14; do
             for artifact in "${artifacts[@]}"; do
               echo "Testing $artifact on Python $version"
-              uv run --isolated --no-project --python "$version" --with "$artifact" python -I scripts/check_install.py
+              uv run --isolated --no-project --python "$version" --with "$artifact" python -I -X utf8 scripts/check_install.py
             done
             if [[ "$RUNNER_OS" == Linux ]]; then
-              uv run --isolated --no-project --python "$version" --with "${artifacts[0]}[mcp]" python -I scripts/check_install.py
+              uv run --isolated --no-project --python "$version" --with "${artifacts[0]}[mcp]" python -I -X utf8 scripts/check_install.py
             fi
           done
 
