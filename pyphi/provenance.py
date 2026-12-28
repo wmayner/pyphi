@@ -1,15 +1,14 @@
-"""Records of how results were computed, and functions that save data with one.
+"""Records of how results were computed, and a function that saves data with one.
 
 The results of PyPhi's main functions have a :class:`Provenance` as
 ``result.provenance``: the version of PyPhi, the time, how long the computation
 took, and so on. Together with the settings in ``result.config`` it says how to
 compute the result again.
 
-:func:`save_json`, :func:`save_npz` and :func:`save_dataframe` are for your own
-data, such as the values that a script has collected. They store the record and
-the parameters of the script in the file, and never replace an existing file.
-:func:`read_metadata` returns what they stored. To save a result itself, use its
-``save`` method or :func:`pyphi.save`.
+:func:`save_data` is for your own data, such as the values that a script has
+collected. It stores the record and the parameters of the script in the file, and
+never replaces an existing file. :func:`read_metadata` returns what it stored. To
+save a result itself, use its ``save`` method or :func:`pyphi.save`.
 """
 
 from __future__ import annotations
@@ -35,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import BinaryIO
+from typing import Literal
 
 import numpy as np
 
@@ -308,8 +308,8 @@ def format_stem(
 def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
     """Return the path of a file that does not exist yet.
 
-    Another process can create the file in the meantime. The functions in this
-    module that save data check for this again when they write.
+    Another process can create the file in the meantime. :func:`save_data` checks
+    for this again when it writes.
 
     Parameters
     ----------
@@ -336,72 +336,111 @@ def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
     return path
 
 
-def _write_experiment(
-    directory: Path | str, stem: str, suffix: str, write: Callable[[BinaryIO], Any]
-) -> Path:
-    """Write a file under the first free name and return its path."""
+def _to_json(value: Any, **options: Any) -> str:
+    """Return data as JSON, with arrays as lists and paths as text."""
 
-    def choose() -> Path:
-        return unique_path(directory, stem, suffix)
+    def convert(obj: Any) -> Any:
+        if isinstance(obj, (np.generic, np.ndarray)):
+            return obj.tolist()
+        if isinstance(obj, Mapping):
+            return dict(obj)
+        if isinstance(obj, Path):
+            return str(obj)
+        raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
-    return write_atomic(choose(), write, next_path=choose)
-
-
-def _json_default(obj: Any) -> Any:
-    """Return a NumPy value or a path as a type that JSON has."""
-    if isinstance(obj, np.generic):
-        return obj.item()
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    if isinstance(obj, Path):
-        return str(obj)
-    if isinstance(obj, _EstimatorRecord):
-        return dict(obj)
-    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+    return json.dumps(value, default=convert, allow_nan=False, **options)
 
 
-def _capture_metadata(
-    params: Mapping[str, Any] | None,
-    seed: int | None,
-    note: str | None,
-) -> Provenance:
-    """Return a record with a note and the seed, which can also come from ``params``."""
-    if seed is None and params is not None and params.get("seed") is not None:
-        seed = int(params["seed"])
-    prov = Provenance.capture(seed=seed)
-    if note is not None:
-        prov = replace(prov, note=note)
-    return prov
+# Each of these returns a function that writes data to a file of one format. ``record``
+# holds the provenance and the parameters.
 
 
-def save_json(
+def _json_writer(data: Any, record: dict[str, Any]) -> Callable[[BinaryIO], Any]:
+    text = _to_json({**record, "data": data}, indent=2).encode()
+    return lambda stream: stream.write(text)
+
+
+def _npz_writer(
+    arrays: Mapping[str, np.ndarray], record: dict[str, Any]
+) -> Callable[[BinaryIO], Any]:
+    from zipfile import ZIP_DEFLATED
+    from zipfile import ZipFile
+
+    if any(name.startswith("_") or "\0" in name for name in arrays):
+        raise ValueError(
+            "the name of an array cannot begin with '_' or contain a null byte; "
+            f"got {list(arrays)}"
+        )
+    entries = {**arrays}
+    entries |= {f"_{key}": np.array(_to_json(value)) for key, value in record.items()}
+
+    def write(stream: BinaryIO) -> None:
+        # NumPy 2.1 treats allow_pickle as an array name in savez_compressed.
+        # np.save honors it on every supported version and streams each .npy.
+        with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+            for name, array in entries.items():
+                with archive.open(f"{name}.npy", "w", force_zip64=True) as entry:
+                    np.save(entry, array, allow_pickle=False)
+
+    return write
+
+
+def _parquet_writer(
+    df: pd.DataFrame, record: dict[str, Any]
+) -> Callable[[BinaryIO], Any]:
+    from pyphi.serialize.frames import require_pyarrow
+
+    pa = require_pyarrow()
+    import pyarrow.parquet as pq
+
+    table = pa.Table.from_pandas(df, preserve_index=True)
+    metadata = {f"pyphi_{key}": _to_json(value) for key, value in record.items()}
+    table = table.replace_schema_metadata({**(table.schema.metadata or {}), **metadata})
+    return lambda stream: pq.write_table(table, stream)
+
+
+_WRITERS = {"json": _json_writer, "npz": _npz_writer, "parquet": _parquet_writer}
+
+
+def save_data(
     data: Any,
     directory: Path | str,
     name: str,
     *,
+    format: Literal["json", "npz", "parquet"] = "json",
     params: Mapping[str, Any] | None = None,
     run_label: str | None = None,
     seed: int | None = None,
     note: str | None = None,
 ) -> Path:
-    """Save data to a JSON file, together with its parameters and provenance.
+    """Save data to a file, together with its parameters and provenance.
 
     The parameters are also part of the file name (see :func:`format_stem`). An
     existing file is never replaced: ``_v2``, ``_v3`` and so on is added to the
-    name instead.
-
-    The file contains an object with ``"provenance"``, ``"params"`` and
-    ``"data"``. :func:`read_metadata` returns the first two.
+    name instead. :func:`read_metadata` returns the parameters and the provenance.
 
     Parameters
     ----------
     data : object
-        The data: dictionaries, lists, strings, numbers, NumPy arrays and paths,
-        in any combination. Arrays are saved as lists.
+        The data, as described under ``format``.
     directory : str or Path
         The folder. It is created if it does not exist.
     name : str
         The first part of the file name.
+    format : {"json", "npz", "parquet"}, optional
+        The format of the file, and its suffix:
+
+        - ``"json"`` (default) is for dictionaries, lists, strings, numbers, NumPy
+          arrays and paths, in any combination. Arrays are saved as lists. The
+          file contains an object with ``"provenance"``, ``"params"`` and
+          ``"data"``.
+        - ``"npz"`` is for a dictionary of NumPy arrays. :func:`numpy.load` reads
+          them. Names that begin with ``_`` are reserved.
+        - ``"parquet"`` is for a :class:`pandas.DataFrame`.
+          :func:`pandas.read_parquet` reads it with its index. Parquet does not
+          have all the types that a table can contain: tuples, for example, are
+          read back as arrays, and a column with values of different types cannot
+          be saved.
     params : mapping, optional
         The parameters of the run.
     run_label : str, optional
@@ -421,174 +460,38 @@ def save_json(
     Raises
     ------
     TypeError
-        If ``data`` or ``params`` has a value that cannot be saved as JSON.
+        If ``params``, or ``data`` for JSON, has a value that cannot be saved as
+        JSON.
     ValueError
-        If ``data`` or ``params`` has a number that is infinite or not a number.
+        If ``params``, or ``data`` for JSON, has a number that is infinite or not a
+        number, or if an array contains Python objects or has a reserved name.
+    MissingOptionalDependenciesError
+        If the format is ``"parquet"`` and ``pyarrow`` is not installed. The
+        ``parquet`` extra installs it.
 
     Examples
     --------
     >>> import tempfile
     >>> from pyphi import provenance
     >>> with tempfile.TemporaryDirectory() as folder:
-    ...     path = provenance.save_json(
+    ...     path = provenance.save_data(
     ...         {"phi": [0.1, 0.2]}, folder, "noise", params={"seed": 42}
     ...     )
     ...     path.name, provenance.read_metadata(path)["params"]
     ('noise_seed42.json', {'seed': 42})
     """
-    prov = _capture_metadata(params, seed, note)
-    envelope = {
-        "provenance": asdict(prov),
-        "params": dict(params or {}),
-        "data": data,
-    }
-    payload = json.dumps(
-        envelope, indent=2, default=_json_default, allow_nan=False
-    ).encode()
-    return _write_experiment(
-        directory,
-        format_stem(name, params, run_label),
-        ".json",
-        lambda f: f.write(payload),
-    )
+    if format not in _WRITERS:
+        raise ValueError(f"format must be 'json', 'npz' or 'parquet'; got {format!r}")
+    params = dict(params or {})
+    if seed is None and params.get("seed") is not None:
+        seed = int(params["seed"])
+    provenance = replace(Provenance.capture(seed=seed), note=note)
+    write = _WRITERS[format](data, {"provenance": asdict(provenance), "params": params})
 
+    def choose() -> Path:
+        return unique_path(directory, format_stem(name, params, run_label), f".{format}")
 
-def _metadata_json(
-    prov: Provenance, params: Mapping[str, Any] | None
-) -> tuple[str, str]:
-    """Return the provenance and the parameters as JSON."""
-    return (
-        json.dumps(asdict(prov), default=_json_default, allow_nan=False),
-        json.dumps(dict(params or {}), default=_json_default, allow_nan=False),
-    )
-
-
-def save_npz(
-    arrays: Mapping[str, np.ndarray],
-    directory: Path | str,
-    name: str,
-    *,
-    params: Mapping[str, Any] | None = None,
-    run_label: str | None = None,
-    seed: int | None = None,
-    note: str | None = None,
-) -> Path:
-    """Save arrays to an ``.npz`` file, together with their parameters and provenance.
-
-    :func:`numpy.load` reads the arrays, and :func:`read_metadata` the
-    parameters and the provenance. The file is named as in :func:`save_json`,
-    and never replaces another.
-
-    Parameters
-    ----------
-    arrays : mapping of str to numpy.ndarray
-        The arrays, by name.
-    directory, name, params, run_label, seed, note
-        As for :func:`save_json`.
-
-    Returns
-    -------
-    Path
-        The path of the file.
-
-    Raises
-    ------
-    ValueError
-        If an array contains Python objects, if the name of an array begins with
-        ``_`` or has a null byte, or if ``params`` has a number that is infinite
-        or not a number.
-    TypeError
-        If ``params`` has a value that cannot be saved as JSON.
-    """
-    from zipfile import ZIP_DEFLATED
-    from zipfile import ZipFile
-
-    reserved = [key for key in arrays if key.startswith("_")]
-    if reserved:
-        raise ValueError(f"array names beginning with '_' are reserved: {reserved}")
-    if any("\0" in key for key in arrays):
-        raise ValueError("array names cannot contain a null byte")
-    prov = _capture_metadata(params, seed, note)
-    prov_json, params_json = _metadata_json(prov, params)
-    entries = {
-        **arrays,
-        "_provenance": np.array(prov_json),
-        "_params": np.array(params_json),
-    }
-
-    def write(stream: BinaryIO) -> None:
-        # NumPy 2.1 treats allow_pickle as an array name in savez_compressed.
-        # np.save honors it on every supported version and streams each .npy.
-        with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
-            for key, array in entries.items():
-                with archive.open(f"{key}.npy", "w", force_zip64=True) as entry:
-                    np.save(entry, array, allow_pickle=False)
-
-    return _write_experiment(
-        directory, format_stem(name, params, run_label), ".npz", write
-    )
-
-
-def save_dataframe(
-    df: pd.DataFrame,
-    directory: Path | str,
-    name: str,
-    *,
-    params: Mapping[str, Any] | None = None,
-    run_label: str | None = None,
-    seed: int | None = None,
-    note: str | None = None,
-) -> Path:
-    """Save a table to a parquet file, together with its parameters and provenance.
-
-    :func:`pandas.read_parquet` reads the table with its index, and
-    :func:`read_metadata` the parameters and the provenance. The file is named
-    as in :func:`save_json`, and never replaces another.
-
-    Parameters
-    ----------
-    df : pandas.DataFrame
-        The table.
-    directory, name, params, run_label, seed, note
-        As for :func:`save_json`.
-
-    Returns
-    -------
-    Path
-        The path of the file.
-
-    Raises
-    ------
-    MissingOptionalDependenciesError
-        If ``pyarrow`` is not installed. The ``parquet`` extra installs it.
-    ValueError
-        If ``params`` has a number that is infinite or not a number.
-    TypeError
-        If ``params`` has a value that cannot be saved as JSON.
-
-    Notes
-    -----
-    Parquet does not have all the types that a table can contain. Tuples, for
-    example, are read back as arrays, and a column with values of different
-    types cannot be saved.
-    """
-    from pyphi.serialize.frames import require_pyarrow
-
-    pa = require_pyarrow()
-    import pyarrow.parquet as pq
-
-    prov = _capture_metadata(params, seed, note)
-    prov_json, params_json = _metadata_json(prov, params)
-    table = pa.Table.from_pandas(df, preserve_index=True)
-    metadata = dict(table.schema.metadata or {})
-    metadata[b"pyphi_provenance"] = prov_json.encode()
-    metadata[b"pyphi_params"] = params_json.encode()
-    return _write_experiment(
-        directory,
-        format_stem(name, params, run_label),
-        ".parquet",
-        lambda f: pq.write_table(table.replace_schema_metadata(metadata), f),
-    )
+    return write_atomic(choose(), write, next_path=choose)
 
 
 def read_metadata(path: Path | str) -> dict[str, Any]:
@@ -597,8 +500,7 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
     Parameters
     ----------
     path : str or Path
-        A file from :func:`save_json`, :func:`save_npz` or
-        :func:`save_dataframe`.
+        A file from :func:`save_data`.
 
     Returns
     -------
@@ -615,39 +517,24 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
         If the file is a parquet file and ``pyarrow`` is not installed.
     """
     path = Path(path)
-    missing = ValueError(f"no pyphi provenance metadata in {path}")
-    if path.suffix == ".json":
-        document = json.loads(path.read_text())
-        try:
-            return {
-                "provenance": document["provenance"],
-                "params": document["params"],
-            }
-        except (KeyError, TypeError):
-            raise missing from None
-    if path.suffix == ".npz":
-        with np.load(path) as npz:
-            try:
-                return {
-                    "provenance": json.loads(str(npz["_provenance"][()])),
-                    "params": json.loads(str(npz["_params"][()])),
-                }
-            except KeyError:
-                raise missing from None
-    if path.suffix == ".parquet":
-        from pyphi.serialize.frames import require_pyarrow
+    keys = ("provenance", "params")
+    try:
+        if path.suffix == ".json":
+            document = json.loads(path.read_text())
+            return {key: document[key] for key in keys}
+        if path.suffix == ".npz":
+            with np.load(path) as arrays:
+                return {key: json.loads(arrays[f"_{key}"].item()) for key in keys}
+        if path.suffix == ".parquet":
+            from pyphi.serialize.frames import require_pyarrow
 
-        require_pyarrow()
-        import pyarrow.parquet as pq
+            require_pyarrow()
+            import pyarrow.parquet as pq
 
-        metadata = pq.read_schema(path).metadata or {}
-        try:
-            return {
-                "provenance": json.loads(metadata[b"pyphi_provenance"]),
-                "params": json.loads(metadata[b"pyphi_params"]),
-            }
-        except KeyError:
-            raise missing from None
+            stored = pq.read_schema(path).metadata or {}
+            return {key: json.loads(stored[f"pyphi_{key}".encode()]) for key in keys}
+    except (KeyError, TypeError):
+        raise ValueError(f"no pyphi provenance metadata in {path}") from None
     raise ValueError(f"unrecognized suffix {path.suffix!r} for {path}")
 
 
@@ -783,9 +670,7 @@ __all__ = [
     "Provenance",
     "format_stem",
     "read_metadata",
-    "save_dataframe",
-    "save_json",
-    "save_npz",
+    "save_data",
     "stamp_wall_time",
     "unique_path",
 ]

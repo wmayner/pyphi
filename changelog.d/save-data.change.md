@@ -1,0 +1,1 @@
+`pyphi.provenance.save_data` replaces `save_json`, `save_npz` and `save_dataframe`. It writes JSON unless you give it `format="npz"` for arrays or `format="parquet"` for a table. The files are the same as before, and `read_metadata` also reads those that release candidates have saved.
