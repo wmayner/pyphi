@@ -27,20 +27,20 @@ from test.golden.perf import count_package_calls
 from test.golden.perf import run_grain
 
 CALLS = {
-    "actual_causation::account": 5809,
-    "basic::analyze": 13385,
-    "basic::complexes": 9985,
-    "basic_iit3_emd::sia": 39333,
-    "basic_iit4_2023::mechanism_mips": 97934,
-    "basic_iit4_2023::phi_structure": 13627,
-    "basic_iit4_2023::repertoires": 8977,
-    "basic_iit4_2023::sia": 3275,
-    "basic_iit4_2026::sia": 3182,
-    "macro::search": 13194,
-    "multivalued_k3_tiny_iit4_2023::sia": 2660,
+    "actual_causation::account": 5837,
+    "basic::analyze": 11102,
+    "basic::complexes": 9223,
+    "basic_iit3_emd::sia": 37060,
+    "basic_iit4_2023::mechanism_mips": 85198,
+    "basic_iit4_2023::phi_structure": 11328,
+    "basic_iit4_2023::repertoires": 8851,
+    "basic_iit4_2023::sia": 2838,
+    "basic_iit4_2026::sia": 2745,
+    "macro::search": 11836,
+    "multivalued_k3_tiny_iit4_2023::sia": 2241,
     # Ten units: the cost grows with the size of the system, not of a mechanism.
-    "ring10_iit4_2026::specified_state": 3085,
-    "rule110_iit4_2023::phi_structure": 35796,
+    "ring10_iit4_2026::specified_state": 3070,
+    "rule110_iit4_2023::phi_structure": 30710,
 }
 
 
