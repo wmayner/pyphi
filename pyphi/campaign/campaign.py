@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from typing import Literal
@@ -21,7 +22,6 @@ from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import ScopeReport
 from pyphi.campaign.models import TaskError
-from pyphi.campaign.models import format_estimate
 from pyphi.campaign.plan import plan_ces
 from pyphi.campaign.plan import plan_map
 from pyphi.campaign.plan import plan_sweep
@@ -30,8 +30,6 @@ from pyphi.campaign.store import load_manifest
 from pyphi.campaign.store import sync_directory
 from pyphi.display import Description
 from pyphi.display import Displayable
-from pyphi.display import Row
-from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.sweeps import SweepResult
 
@@ -509,23 +507,15 @@ class Campaign(Displayable, ToPandasMixin):
     def _pandas_record(self) -> dict[str, Any]:
         return {"kind": self.kind, **self.status()._pandas_record()}
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        st = self.status()
-        rows = [
-            Row("Directory", str(self._directory)),
-            Row("Kind", self.kind),
-            Row("Tasks", f"{len(st.done)}/{st.n_tasks} done"),
-            Row("Items / Cells", str(self.n_cells)),
-            Row("Failed", str(len(st.failed))),
-            Row("Pending", str(len(st.pending))),
-            Row("Estimated CPU time", format_estimate(st.estimated_seconds)),
-        ]
-        return Description(
+    def _describe(self, verbosity: int) -> Description:
+        status = self.status()
+        described = status._describe(verbosity)
+        return replace(
+            described,
             title="Campaign",
-            subtitle=f"{self.kind} ({len(st.done)}/{st.n_tasks} tasks done)",
-            sections=(Section(rows=tuple(rows)),),
+            subtitle=f"{self.kind} ({described.subtitle})",
             compact=(
                 f"Campaign({self._directory}, kind={self.kind!r}, "
-                f"done={len(st.done)}/{st.n_tasks})"
+                f"done={len(status.done)}/{status.n_tasks})"
             ),
         )
