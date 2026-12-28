@@ -15,6 +15,7 @@ from pyphi.models.complex import Complex
 from pyphi.models.complex import ExcludedCandidate
 from pyphi.models.explanation import NullResultReason
 from pyphi.substrate import Substrate
+from pyphi.utils import all_states
 from test.conftest import IIT_4_CONFIG
 
 FORMATS = ["json", "msgpack"]
@@ -84,8 +85,9 @@ def test_ac_link_retains_partitions_for_each_alternative_purview(fmt):
 
 
 def _tied_nexus():
-    substrate = Substrate([[0, 0], [0, 0], [0, 0], [0, 1]])
-    return actual.causal_nexus(substrate, (0, 0), (0, 0), Direction.EFFECT)
+    """Two separate copies of ``B = A AND B``, in which A is always OFF."""
+    substrate = Substrate([(0, a & b, 0, c & d) for a, b, c, d in all_states(4)])
+    return actual.causal_nexus(substrate, (0,) * 4, (0,) * 4, Direction.EFFECT)
 
 
 @pytest.mark.usefixtures("ac_2019")
@@ -103,7 +105,7 @@ def test_ac_nexus_preserves_each_transitions_minimum_partitions(fmt):
 
     assert {k: len(v) for k, v in groups(nexus).items()} == {
         ((0, 1), (1,)): 2,
-        ((0, 1), (0, 1)): 6,
+        ((2, 3), (3,)): 2,
     }
     restored = round_trip(nexus, fmt)
     assert groups(restored) == groups(nexus)
@@ -129,7 +131,7 @@ def test_ac_alternative_partition_can_reach_the_nexus_through_its_peer(fmt):
     assert [p.effect_indices for p in winner.nexus_ties] == [
         p.effect_indices for p in nexus.nexus_ties
     ]
-    assert sum(len(p.partition_ties) for p in winner.nexus_ties) == 8
+    assert sum(len(p.partition_ties) for p in winner.nexus_ties) == 4
 
 
 @pytest.mark.usefixtures("ac_2019")
@@ -147,7 +149,7 @@ def test_ac_legacy_nexus_ties_are_recognized_by_the_transition_domains():
             row.pop("ties")
             payload["tie_peers"].append(row)
     restored = serialize.loads(json.dumps(data).encode(), format="json")
-    assert {p.effect_indices for p in restored.nexus_ties} == {(1,), (0, 1)}
+    assert {p.effect_indices for p in restored.nexus_ties} == {(1,), (3,)}
     assert restored.partition_ties == (restored,)
 
 

@@ -1182,8 +1182,8 @@ def transitions(substrate, before_state, after_state):
     def _generate():
         # Units without inputs are reducible effects; units without
         # outputs are reducible causes.
-        possible_causes = np.where(np.sum(substrate.cm, 1) > 0)[0]
-        possible_effects = np.where(np.sum(substrate.cm, 0) > 0)[0]
+        possible_causes = np.where(np.sum(substrate._effective_cm, 1) > 0)[0]
+        possible_effects = np.where(np.sum(substrate._effective_cm, 0) > 0)[0]
         for cause_subset in utils.powerset(possible_causes, nonempty=True):
             for effect_subset in utils.powerset(possible_effects, nonempty=True):
                 # Safety net: with a validated pair and frozen background,

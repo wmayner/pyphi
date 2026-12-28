@@ -104,8 +104,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         are accepted too. See :doc:`/conventions`.
     cm : array_like, optional
         The connectivity matrix. ``cm[i][j]`` is 1 if unit ``i`` is an input to unit
-        ``j``, and 0 if not. By default, every connection is considered possible, which
-        is slower but gives the same results.
+        ``j``, and 0 if not. By default, every entry is 1. The results are the same,
+        because PyPhi finds the connections that have an effect in the probabilities.
     unit_labels : Sequence of str, optional
         A name for each unit. By default, ``u0``, ``u1`` and so on.
     marginals : Sequence of array_like or FactoredTPM, optional
@@ -472,9 +472,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def causally_significant_units(self) -> UnitIndices:
         """The units that have at least one input and at least one output.
 
-        A system with any other unit has φₛ = 0.
+        A system with any other unit has φₛ = 0. Only connections that have an effect on
+        the transition probabilities count.
         """
-        return connectivity.causally_significant_units(self.cm)
+        return connectivity.causally_significant_units(self._effective_cm)
 
     @property
     def size(self) -> int:

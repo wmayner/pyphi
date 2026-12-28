@@ -585,7 +585,8 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
         log.info("System %s is empty; returning null SIA immediately.", system)
         return _null_sia(system, reasons=[NullResultReason.NO_SYSTEM])
 
-    if not connectivity.is_strong(system.cm, system.unit_indices):
+    cm = system._effective_cm  # pyright: ignore[reportPrivateUsage]
+    if not connectivity.is_strong(cm, system.unit_indices):
         log.info(
             "%s is not strongly connected; returning null SIA immediately.",
             system,
@@ -598,7 +599,7 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
     if len(system.partition_indices) == 1:
         unit = system.unit_indices[0]
         # If the unit lacks a self-loop, phi is trivially zero.
-        if not system.cm[unit, unit]:
+        if not cm[unit, unit]:
             log.info(
                 "Single micro unit %s without self-loop cannot have "
                 "phi; returning null SIA immediately.",

@@ -16,9 +16,11 @@ from pyphi import CESScope
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
+from pyphi import actual
 from pyphi import config
 from pyphi.actual import Transition
 from pyphi.conf import presets
+from pyphi.models.explanation import NullResultReason
 
 ON = [0.0, 1.0]
 COPY = [[0.9, 0.1], [0.1, 0.9]]
@@ -44,6 +46,11 @@ def random_sparse(seed):
     ]
     on = [rng.random((2,) * len(p)) for p in parents]
     return Substrate.from_factors([np.stack([1 - p, p], -1) for p in on], parents)
+
+
+def chain():
+    """Three units in a row. A has no input, and nothing depends on C."""
+    return Substrate.from_factors([[0.4, 0.6], COPY, COPY], parents=[(), (0,), (1,)])
 
 
 def with_every_connection(substrate):
@@ -80,6 +87,62 @@ def test_declared_connections_do_not_change_the_structure(substrate, state, pres
     with config.override(**getattr(presets, preset)):
         expected = structure(System(with_every_connection(substrate), state))
         assert structure(System(substrate, state)) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
+def test_the_reason_for_a_system_with_no_phi_does_not_depend_on_the_declaration(preset):
+    reasons = {
+        (0, 1, 2): NullResultReason.NO_STRONG_CONNECTIVITY,
+        (1,): NullResultReason.MONAD_WITH_NO_SELFLOOP,
+    }
+    with config.override(**getattr(presets, preset)):
+        for substrate in (chain(), with_every_connection(chain())):
+            for units, reason in reasons.items():
+                sia = System(substrate, (0, 0, 0), subset=units).sia()
+                assert sia.phi == 0
+                assert sia.reasons == [reason]
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("scheme", ["EDGE_CUT_ALL", "EDGE_CUT_BIDIRECTIONAL"])
+def test_declared_connections_do_not_change_which_cuts_divide_a_system(scheme, preset):
+    """These schemes cut single connections, so most of their cuts divide nothing."""
+    with config.override(**getattr(presets, preset)):
+        for seed in range(6):
+            phis = [
+                System(substrate, (0, 0, 0)).sia(partition_scheme=scheme).phi
+                for substrate in (
+                    random_sparse(seed),
+                    with_every_connection(random_sparse(seed)),
+                )
+            ]
+            assert phis[0] == pytest.approx(phis[1])
+
+
+def test_declared_connections_do_not_change_the_candidate_systems():
+    for substrate in (chain(), with_every_connection(chain())):
+        assert substrate.causally_significant_units == (1,)
+        with config.override(**presets.iit4_2023):
+            assert [sia.unit_indices for sia in substrate.all_sias((0, 0, 0))] == [(1,)]
+
+
+def test_declared_connections_do_not_change_the_analysis_of_a_transition():
+    """B copies A, and nothing connects them with C."""
+    substrate = Substrate.from_factors([[0.4, 0.6], COPY, COPY], [(), (0,), (2,)])
+    states = (1, 1, 1), (1, 1, 1)
+    with config.override(**presets.iit4_2023):
+        for substrate_ in (substrate, with_every_connection(substrate)):
+            transition = Transition(substrate_, *states, (0, 2), (1, 2))
+            assert actual.sia(transition).reasons == [
+                NullResultReason.NO_WEAK_CONNECTIVITY
+            ]
+            found = {
+                (t.cause_indices, t.effect_indices)
+                for t in actual.transitions(substrate_, *states)
+            }
+            assert found == set(
+                itertools.product([(0,), (2,), (0, 2)], [(1,), (2,), (1, 2)])
+            )
 
 
 @pytest.mark.parametrize("direction", Direction.both())

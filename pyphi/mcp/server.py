@@ -266,8 +266,8 @@ def build_substrate(
     cm : list, optional
         The connectivity matrix: ``cm[i][j]`` is 1 if unit i is an input to unit j, and
         otherwise 0. If the TPM implies a connection that ``cm`` lacks, the call fails,
-        and the error names the connection. If you are unsure, leave ``cm`` out. Every
-        connection is then considered possible, which is slower but gives the same φₛ.
+        and the error names the connection. If you are unsure, leave ``cm`` out. The
+        results are the same, because PyPhi finds the connections in the probabilities.
     unit_labels : list of str, optional
         A name for each unit. By default, u0, u1 and so on.
     alphabet : list of int, optional
