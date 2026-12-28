@@ -375,6 +375,9 @@ def _npz_writer(
     from zipfile import ZIP_DEFLATED
     from zipfile import ZipFile
 
+    if not isinstance(arrays, Mapping):
+        kind = type(arrays).__name__
+        raise TypeError(f"the format 'npz' is for a dictionary of arrays; got {kind}")
     if any(name.startswith("_") or "\0" in name for name in arrays):
         raise ValueError(
             "the name of an array cannot begin with '_' or contain a null byte; "
@@ -397,8 +400,13 @@ def _npz_writer(
 def _parquet_writer(
     df: pd.DataFrame, record: dict[str, Any]
 ) -> Callable[[BinaryIO], Any]:
+    import pandas as pd
+
     from pyphi.serialize import frames
 
+    if not isinstance(df, pd.DataFrame):
+        kind = type(df).__name__
+        raise TypeError(f"the format 'parquet' is for a pandas DataFrame; got {kind}")
     pa = frames.require_pyarrow()
     import pyarrow.parquet as pq
 
@@ -470,8 +478,8 @@ def save_data(
     Raises
     ------
     TypeError
-        If ``params``, or ``data`` for JSON, has a value that cannot be saved as
-        JSON.
+        If ``data`` has the wrong type for the format, or if ``params``, or ``data``
+        for JSON, has a value that cannot be saved as JSON.
     ValueError
         If ``name`` contains a folder, if ``params``, or ``data`` for JSON, has a
         number that is infinite or not a number, or if an array contains Python

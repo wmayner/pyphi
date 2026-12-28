@@ -20,6 +20,7 @@ import math
 import time
 import warnings
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -349,6 +350,8 @@ def _validate_bounds(
     bounds: Sequence[tuple[float, float]],
 ) -> list[tuple[float, float]]:
     """Validate and normalize a non-empty sequence of finite ``(low, high)`` pairs."""
+    if not isinstance(bounds, Iterable):
+        raise TypeError(f"bounds must be a list of (low, high) pairs; got {bounds!r}")
     box: list[tuple[float, float]] = []
     for entry in bounds:
         try:

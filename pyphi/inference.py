@@ -1422,8 +1422,8 @@ def phi_posterior(
     Raises
     ------
     TypeError
-        If ``n_samples`` or ``seed`` is not an integer, or ``screen_margin`` is not a
-        number.
+        If ``posterior`` is not an estimate, ``n_samples`` or ``seed`` is not an
+        integer, or ``screen_margin`` is not a number.
     ValueError
         If an argument is unknown or out of range, or ``state`` or ``subset`` does
         not fit the substrate.
@@ -1474,6 +1474,11 @@ def phi_posterior(
     >>> round(pyphi.analyze(substrate, (1, 1), compute="sia").phi, 2)
     0.39
     """
+    if not isinstance(posterior, SubstratePosterior):
+        raise TypeError(
+            "posterior must be a SubstratePosterior, from estimate_substrate; "
+            f"got {type(posterior).__name__}"
+        )
     n_samples = _as_integer("n_samples", n_samples, 1)
     seed = _as_integer("seed", seed, 0)
     state = validate._coerce_state(state, [range(k) for k in posterior.alphabet])

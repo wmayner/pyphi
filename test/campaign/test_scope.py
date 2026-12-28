@@ -105,11 +105,11 @@ def test_purview_axis_filters_explicit_lists():
 
 
 def test_order_cap_table_validation():
-    with pytest.raises(ValueError, match="unique"):
+    with pytest.raises(ValueError, match="more than one entry"):
         CESScope(max_purview_order_by_mechanism_order=((1, 1), (1, 2)))
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(ValueError, match="at least 1"):
         CESScope(max_purview_order_by_mechanism_order=((0, 1),))
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(ValueError, match="at least 1"):
         CESScope(max_purview_order_by_mechanism_order=((1, 0),))
 
 
