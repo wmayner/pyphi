@@ -1,8 +1,14 @@
+import itertools
+
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi import graph
+from pyphi.direction import Direction
+from pyphi.macro import MacroSystem
+from pyphi.macro import micro_unit
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.substrate import Substrate
 
 
@@ -153,6 +159,26 @@ def test_system_to_networkx_node_attributes():
         assert g.nodes[label]["in_system"] == (i in system.unit_indices)
     # Every node carries both attributes.
     assert all("state" in d and "in_system" in d for _, d in g.nodes(data=True))
+
+
+@pytest.mark.parametrize("connectivity", ["inferred", "declared"])
+def test_graph_of_a_partitioned_system_lacks_the_cut_connections(connectivity):
+    system = pyphi.examples.basic_system()
+    cut = system.apply_partition(DirectedBipartition(Direction.EFFECT, (0,), (1, 2)))
+    whole = set(system.to_networkx(connectivity).edges)
+    assert ("A", "C") in whole
+    assert set(cut.to_networkx(connectivity).edges) == whole - {("A", "C")}
+
+
+def test_graph_of_a_macro_system_has_the_connections_of_both_tpms():
+    # A is ON if B and C were. With C OFF now, B has no effect on A, but C could have
+    # been ON before, so B is a cause of A.
+    states = itertools.product([0, 1], repeat=3)
+    tpm = [[0.9 if b and c else 0.1, 0.9 if a else 0.1, 0.5] for c, b, a in states]
+    substrate = Substrate(np.array(tpm), unit_labels=["A", "B", "C"])
+    units = [micro_unit(0), micro_unit(1)]
+    system = MacroSystem.from_micro(substrate, units, (0, 0, 0))
+    assert set(system.to_networkx().edges) == {("A", "B"), ("B", "A")}
 
 
 def test_to_graphml_round_trip(tmp_path):

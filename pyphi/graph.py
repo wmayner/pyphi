@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 
@@ -39,31 +41,34 @@ if TYPE_CHECKING:
     from pyphi.system import System
 
 
-def _edge_matrix(substrate: Substrate, connectivity: str = "inferred") -> np.ndarray:
+def _edge_matrix(
+    network: Substrate | System, connectivity: str = "inferred"
+) -> np.ndarray:
     """Return the chosen connectivity matrix as an array of integers.
 
-    ``"inferred"`` is the matrix that the TPM implies and ``"declared"`` is the
-    substrate's own.
+    ``"inferred"`` is the matrix that the probabilities imply and ``"declared"`` is
+    ``cm``. Those of a system lack the connections that are cut.
     """
     if connectivity == "inferred":
-        return np.asarray(substrate.factored_tpm.infer_cm(), dtype=int)
+        return np.array(network._effective_cm, dtype=int)
     if connectivity == "declared":
-        return np.asarray(substrate.cm, dtype=int)
+        return np.array(network.cm, dtype=int)
     raise ValueError(
         f"connectivity must be 'inferred' or 'declared'; got {connectivity!r}"
     )
 
 
-def _index_digraph(
-    substrate: Substrate, connectivity: str = "inferred"
+def _digraph(
+    network: Substrate | System, connectivity: str, nodes: Sequence[Any]
 ) -> networkx.DiGraph:
-    """Return the connections of a substrate as a graph with unit indices as nodes."""
-    matrix = _edge_matrix(substrate, connectivity)
-    g = nx.from_numpy_array(matrix, create_using=nx.DiGraph)
-    # cm is binary, so from_numpy_array's weight=1 attributes carry no
-    # information; drop them so the graph is genuinely unweighted.
-    for _, _, data in g.edges(data=True):
-        data.pop("weight", None)
+    """Return the connections of a substrate or a system as a graph.
+
+    ``nodes`` has the node for each unit of the substrate.
+    """
+    g = nx.DiGraph()
+    g.add_nodes_from(nodes)
+    edges = np.argwhere(_edge_matrix(network, connectivity)).tolist()
+    g.add_edges_from((nodes[i], nodes[j]) for i, j in edges)
     return g
 
 
@@ -93,13 +98,7 @@ def substrate_to_networkx(
     ValueError
         If ``connectivity`` has another value.
     """
-    g = _index_digraph(substrate, connectivity)
-    nx.relabel_nodes(
-        g,
-        dict(zip(range(substrate.size), substrate.unit_labels, strict=False)),
-        copy=False,
-    )
-    return g
+    return _digraph(substrate, connectivity, tuple(substrate.unit_labels))
 
 
 def substrate_from_networkx(
@@ -163,7 +162,7 @@ def substrate_from_networkx(
 def system_to_networkx(
     system: System, connectivity: str = "inferred"
 ) -> networkx.DiGraph:
-    """Return the connections of a system's substrate as a NetworkX graph with states.
+    """Return a system's substrate as a NetworkX graph, with the states of the units.
 
     :meth:`System.to_networkx <pyphi.system.System.to_networkx>` calls this function.
 
@@ -177,15 +176,15 @@ def system_to_networkx(
     Returns
     -------
     networkx.DiGraph
-        The graph of the whole substrate. Each node has the attribute ``state``, the
-        unit's current state, and ``in_system``, which is ``False`` for a background
-        unit.
+        The graph of the whole substrate, without the connections that the system's
+        partition cuts. Each node has the attribute ``state``, the unit's current
+        state, and ``in_system``, which is ``False`` for a background unit.
     """
-    g = substrate_to_networkx(system.substrate, connectivity)
-    in_system = set(system.unit_indices)
-    for index, label in enumerate(system.substrate.unit_labels):
+    labels = tuple(system.unit_labels)
+    g = _digraph(system, connectivity, labels)
+    for index, label in enumerate(labels):
         g.nodes[label]["state"] = int(system.state[index])
-        g.nodes[label]["in_system"] = index in in_system
+        g.nodes[label]["in_system"] = index in system.unit_indices
     return g
 
 
@@ -337,10 +336,8 @@ def simple_cycles(
     list of list of int
         The unit indices of each cycle, in the order of its connections.
     """
-    return [
-        list(cycle)
-        for cycle in nx.simple_cycles(_index_digraph(substrate, connectivity))
-    ]
+    g = _digraph(substrate, connectivity, range(substrate.size))
+    return [list(cycle) for cycle in nx.simple_cycles(g)]
 
 
 def in_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:

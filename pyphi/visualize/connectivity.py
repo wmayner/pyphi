@@ -149,22 +149,18 @@ def plot_system(system: Any, **kwargs: Any) -> tuple[Any, Any]:
     TypeError
         If ``system`` is neither a system nor a substrate.
     """
-    if hasattr(system, "substrate") and hasattr(system, "unit_indices"):
-        nx = require_networkx()
-        graph = nx.from_numpy_array(system._effective_cm, create_using=nx.DiGraph)
-        graph = nx.relabel_nodes(graph, dict(enumerate(system.unit_labels)))
-        sizes = system.substrate.tpm.alphabet_sizes
-        colors = [
-            _unit_color(i in system.unit_indices, state, size)
-            for i, (state, size) in enumerate(zip(system.state, sizes, strict=True))
-        ]
-        kwargs.setdefault("node_color", colors)
-    elif hasattr(system, "to_networkx"):
-        graph = system.to_networkx()
-    else:
+    if not hasattr(system, "to_networkx"):
         raise TypeError(
             f"plot_system draws a System or a Substrate, not a {type(system).__name__}"
         )
+    graph = system.to_networkx()
+    if hasattr(system, "substrate"):
+        sizes = system.substrate.tpm.alphabet_sizes
+        colors = [
+            _unit_color(unit["in_system"], unit["state"], size)
+            for unit, size in zip(graph.nodes.values(), sizes, strict=True)
+        ]
+        kwargs.setdefault("node_color", colors)
     return plot_graph(graph, **kwargs)
 
 

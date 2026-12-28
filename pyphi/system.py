@@ -625,8 +625,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         networkx.DiGraph
-            A graph of all units of the substrate. Each node has the attributes
-            ``state`` and ``in_system``.
+            A graph of all units of the substrate, without the connections that are
+            cut. Each node has the attributes ``state`` and ``in_system``.
         """
         return graph.system_to_networkx(self, connectivity)
 
