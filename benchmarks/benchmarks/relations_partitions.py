@@ -55,7 +55,9 @@ class Combinatorics:
         self.sets60 = [
             frozenset(i for i in range(12) if rng.random() < 0.5) for _ in range(60)
         ]
-        self.values200 = [rng.uniform(0.01, 2.0) for _ in range(200)]
+        self.values200 = [
+            combinatorics.to_integer(rng.uniform(0.01, 2.0)) for _ in range(200)
+        ]
 
     def time_combinations_with_nonempty_intersection_18(self) -> None:
         sum(
@@ -72,9 +74,7 @@ class Combinatorics:
         combinatorics.num_intersecting_combinations_by_size(self.sets60)
 
     def time_sum_of_minimum_among_subsets_200(self) -> None:
-        total = combinatorics.ScaledSum()
-        combinatorics.accumulate_minimum_among_subsets(total, self.values200)
-        total.result()
+        combinatorics.sum_of_minima(self.values200)
 
 
 class Partitions:
@@ -112,9 +112,8 @@ class AnalyticalRelationsQueries:
         rd = ResolvedDistinctions(ds)
         self.ar = relations.AnalyticalRelations(rd)
         weak = [min(ds, key=lambda d: d.phi / len(d.purview_union))]
-        self.fold = relations.AnalyticalFoldRelations(rd, weak)
-        # Warm atom_index and pandas import outside timed methods.
-        _ = self.ar._atom_index
+        self.fold = relations.AnalyticalFoldRelations(self.ar, weak)
+        # Fill the cache and import pandas outside of the timed methods.
         _ = self.ar.binding_matrix()
 
     def time_max_phi(self) -> None:
@@ -125,12 +124,6 @@ class AnalyticalRelationsQueries:
 
     def time_binding_matrix(self) -> None:
         self.ar.binding_matrix()
-
-    def time_sum_phi_moment_2(self) -> None:
-        self.ar.sum_phi_moment(2)
-
-    def time_sum_phi_moment_3(self) -> None:
-        self.ar.sum_phi_moment(3)
 
     def time_phi_histogram(self) -> None:
         self.ar.phi_histogram()

@@ -155,39 +155,6 @@ def test_intersection_counts_match_enumeration(seed, num_sets, universe):
         assert by_size(sets, required_prefix=prefix) == +by_number
 
 
-@pytest.mark.parametrize("with_marked", [False, True])
-def test_accumulate_minimum_by_size_matches_per_size(with_marked):
-    rng = random.Random(101 + int(with_marked))
-    values = [rng.uniform(0.0, 3.0) for _ in range(12)]
-    values[3] = 0.0
-    marked = [rng.random() < 0.4 for _ in range(12)] if with_marked else None
-    totals = [combinatorics.ScaledSum() for _ in range(len(values) + 1)]
-    combinatorics.accumulate_minimum_by_size_among_subsets(totals, values, marked)
-    for size in range(2, len(values) + 1):
-        ref = combinatorics.ScaledSum()
-        combinatorics.accumulate_minimum_of_size_among_subsets(ref, values, size, marked)
-        assert combinatorics.scaled_to_float(*totals[size].result()) == pytest.approx(
-            combinatorics.scaled_to_float(*ref.result()), rel=1e-13, abs=1e-13
-        )
-
-
-@pytest.mark.parametrize("multiplicity", [1, 2, 3, 6, 12, 24])
-@pytest.mark.parametrize("with_marked", [False, True])
-def test_accumulate_minimum_among_subsets_multiplicity(multiplicity, with_marked):
-    values = [0.2, 0.5, 0.5, 1.1, 2.3]
-    marked = [False, True, False, True, False] if with_marked else None
-    scaled = combinatorics.ScaledSum()
-    combinatorics.accumulate_minimum_among_subsets(
-        scaled, values, marked, multiplicity=multiplicity
-    )
-    repeated = combinatorics.ScaledSum()
-    for _ in range(multiplicity):
-        combinatorics.accumulate_minimum_among_subsets(repeated, values, marked)
-    assert combinatorics.scaled_to_float(*scaled.result()) == pytest.approx(
-        combinatorics.scaled_to_float(*repeated.result()), rel=1e-13, abs=1e-13
-    )
-
-
 def test_combinatorial_count_guards():
     with pytest.raises(ValueError, match="nonnegative"):
         combinatorics.num_subsets_larger_than_one_element(-1)
@@ -201,10 +168,6 @@ def test_combinatorial_count_guards():
         combinatorics.wedge_tripartition_count(-1, 2)
     with pytest.raises(ValueError, match="nonnegative"):
         combinatorics.directed_set_partition_count(-1)
-    with pytest.raises(ValueError, match="multiplicity"):
-        combinatorics.accumulate_minimum_among_subsets(
-            combinatorics.ScaledSum(), [1.0, 2.0], multiplicity=0
-        )
 
     assert combinatorics.stirling_second(4, 2) == 7
     assert combinatorics.joint_partition_count(2, 2) == 9

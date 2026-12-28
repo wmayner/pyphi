@@ -43,6 +43,14 @@ def test_filter_empty_result(xor_ces):
     assert type(result) is type(xor_ces.distinctions)
 
 
+@pytest.mark.parametrize("cls", [UnresolvedDistinctions, ResolvedDistinctions])
+def test_a_mechanism_has_at_most_one_distinction(xor_ces, cls):
+    """Φ would count a distinction that is given twice, and its relations, twice."""
+    first, *others = xor_ces.distinctions
+    with pytest.raises(ValueError, match=r"got two for the units \(0, 1\)"):
+        cls([first, *others, first])
+
+
 def test_reducible_distinctions_are_not_part_of_a_structure():
     """φ_d > 0 is required of a distinction (Albantakis et al. 2023, Eq. 48)."""
     tpm = [[0.1, 0.1], [0.1, 0.1], [0.1, 0.1], [0.5, 0.5]]

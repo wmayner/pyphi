@@ -38,7 +38,6 @@ from typing import Any
 
 from pyphi import numerics
 from pyphi import validate
-from pyphi.combinatorics import ScaledSum
 from pyphi.combinatorics import Score
 from pyphi.combinatorics import comparable_scores
 from pyphi.conf import config
@@ -85,11 +84,8 @@ def composition_score(ces: Any) -> Score:
         raise ValueError(
             "Cannot select on a nonfinite Φ without a scaled relation total"
         )
-    total = ScaledSum()
-    m, e = scaled()
-    total.add([m], shifts=[e])
-    total.add([float(ces.sum_phi_distinctions)])
-    return total.result()
+    # Σφ_d is too small to change any digit of such a sum.
+    return scaled()
 
 
 def _structure_phi(system: Any) -> Score:

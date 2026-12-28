@@ -1,7 +1,7 @@
 """Result models are immutable.
 
-Assigning to or deleting an attribute of a partition, a distinction, a state
-specification or a cause-effect structure raises
+Assigning to or deleting an attribute of a partition, a distinction, a relation, a
+collection of these, a state specification or a cause-effect structure raises
 ``dataclasses.FrozenInstanceError`` (an ``AttributeError``), while copying,
 pickling and ``dataclasses.replace`` keep working.
 """
@@ -395,6 +395,45 @@ class _SlottedPoint(Frozen):
 
     def __init__(self, x, y):
         set_fields(self, x=x, y=y)
+
+
+# How to get each object from a structure, and one of its attributes.
+MEMBERS = {
+    "ResolvedDistinctions": (lambda ces: ces.distinctions, "composition"),
+    "AnalyticalRelations": (lambda ces: ces.relations, "distinctions"),
+    "AnalyticalFoldRelations": (
+        lambda ces: ces.fold(ces.distinctions[:1]).relations,
+        "distinctions",
+    ),
+    "ConcreteRelations": (lambda ces: ces.relations.materialize(), "self_relations"),
+    "Relation": (lambda ces: next(ces.relations.strongest(1)), "phi"),
+    "RelationFace": (
+        lambda ces: next(iter(next(ces.relations.strongest(1)).faces)),
+        "distinctions",
+    ),
+    "RelationSample": (lambda ces: ces.relations.sample(5, seed=0), "relations"),
+}
+
+
+@pytest.mark.parametrize("name", MEMBERS)
+def test_members_of_a_structure_are_frozen(analysis, name):
+    get, attribute = MEMBERS[name]
+    member = get(analysis.ces)
+    assert type(member).__name__ == name
+    value = getattr(member, attribute)
+    for x in (
+        member,
+        copy.copy(member),
+        copy.deepcopy(member),
+        pickle.loads(pickle.dumps(member)),
+    ):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(x, attribute, None)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(x, attribute)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            x.not_an_attribute = 1
+        assert getattr(x, attribute) == value
 
 
 @pytest.mark.parametrize("cls", [_Point, _SlottedPoint])

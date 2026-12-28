@@ -12,7 +12,12 @@ from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
 from pyphi.partition import system_partitions
+from pyphi.relabel import relabel_distinction
+from pyphi.relabel import relabel_joint_partition
+from pyphi.relabel import relabel_ria
 from pyphi.relabel import relabel_sia
+from pyphi.relabel import relabel_state_specification
+from pyphi.relabel import relabel_system_state
 from test import example_substrates as es
 from test.conftest import IIT_4_CONFIG
 
@@ -416,6 +421,34 @@ def test_relabel_requires_labels_for_the_new_indices(grid3_ces):
     labels = UnitLabels("XYZ", (5, 6, 7))
     moved = grid3_ces.relabel({0: 5, 1: 6, 2: 7}, unit_labels=labels)
     assert "XYZ" in str(moved.sia)
+
+
+def test_a_renumbered_part_has_the_labels_of_the_renumbered_structure(grid3_ces):
+    mapping = {0: 2, 1: 0, 2: 1}
+    structure = grid3_ces.relabel(mapping)
+    labels = structure.unit_labels
+    state = relabel_system_state(grid3_ces.sia.system_state, mapping)
+    assert state.cause.unit_labels == state.effect.unit_labels == labels
+    for distinction in grid3_ces.distinctions:
+        moved = relabel_distinction(distinction, mapping)
+        expected = structure.distinctions[moved.mechanism]
+        assert moved == expected
+        assert moved.unit_labels == labels
+        assert moved.purview_union == expected.purview_union
+        cause = relabel_ria(distinction.cause, mapping)
+        assert cause.unit_labels == cause.partition.unit_labels == labels
+        specified = relabel_state_specification(cause.specified_state, mapping)
+        assert specified.unit_labels == labels
+        assert relabel_joint_partition(cause.partition, mapping).unit_labels == labels
+
+
+def test_a_renumbered_part_needs_labels_for_the_new_indices(grid3_ces):
+    distinction = grid3_ces.distinctions[0]
+    mapping = {0: 5, 1: 6, 2: 7}
+    with pytest.raises(ValueError, match=r"\[5, 6, 7\] have no label"):
+        relabel_distinction(distinction, mapping)
+    labels = UnitLabels("XYZ", (5, 6, 7))
+    assert relabel_distinction(distinction, mapping, labels).unit_labels == labels
 
 
 def test_relabel_rejects_unresolved_distinctions():

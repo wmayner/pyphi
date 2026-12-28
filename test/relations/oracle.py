@@ -204,9 +204,6 @@ class Oracle:
     def sum_phi_moment(self, k):
         return sum((r["phi"] ** k for r in self.relations.values()), Fraction(0))
 
-    def apportioned_sum_phi(self):
-        return sum((r["phi"] / len(s) for s, r in self.relations.items()), Fraction(0))
-
     def share_weighted_sum_phi(self, seeds):
         seeds = set(seeds)
         return sum(

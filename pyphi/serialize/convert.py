@@ -156,7 +156,6 @@ CLASSES = {
 _MODULES = {name: module for module, names in CLASSES.items() for name in names.split()}
 
 _CACHES = {
-    "Distinctions": {"_by_mechanism_cache", "_sum_phi"},
     "EdgeCut": {"_hash"},
     "FactoredTPM": {"_essential_tpm", "_is_essential"},
     "JointPartition": {"_mechanism", "_purview"},

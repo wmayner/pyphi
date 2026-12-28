@@ -29,6 +29,7 @@ import os
 import warnings
 from collections.abc import Iterable
 from collections.abc import Sequence
+from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING
 from typing import Any
@@ -62,6 +63,8 @@ from . import cmp
 from ._lookup import coerce_mechanism_key
 from ._lookup import format_missing_mechanism
 from .distinction import Distinction
+from .frozen import Frozen
+from .frozen import set_fields
 from .mice import MaximallyIrreducibleCause
 from .mice import MaximallyIrreducibleCauseOrEffect
 from .mice import MaximallyIrreducibleEffect
@@ -104,7 +107,9 @@ def _resolution_state(system_state: SystemStateSpecification) -> _ResolutionStat
     return tuple(zip(cause.purview, cause.state, effect.state, strict=True))
 
 
-class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializable):
+class Distinctions(
+    Frozen, Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializable
+):
     """A collection of distinctions, ordered by mechanism.
 
     ``ces.distinctions`` and
@@ -148,8 +153,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     _resolution_state: _ResolutionState | None
     _scope: CESScope | None
     _distinctions: tuple[Distinction, ...]
-    _sum_phi: float | None
-    _by_mechanism_cache: dict[tuple[int, ...], Distinction] | None
 
     def __init__(
         self,
@@ -169,14 +172,21 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
                 config = distinctions.config
             if resolution_state is None:
                 resolution_state = distinctions.resolution_state
-        self.system_fingerprint = system_fingerprint
-        self._config = config
-        self._resolution_state = resolution_state
-        self._scope = None if scope is not None and scope.is_unconstrained else scope
-        # Normalize the order of the distinctions.
-        self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
-        self._sum_phi = None
-        self._by_mechanism_cache = None
+        ordered = tuple(sorted(distinctions, key=_concept_sort_key))
+        for one, other in itertools.pairwise(ordered):
+            if one.mechanism == other.mechanism:
+                raise ValueError(
+                    "a mechanism specifies at most one distinction; got two for "
+                    f"the units {tuple(one.mechanism)}"
+                )
+        set_fields(
+            self,
+            system_fingerprint=system_fingerprint,
+            _config=config,
+            _resolution_state=resolution_state,
+            _scope=None if scope is not None and scope.is_unconstrained else scope,
+            _distinctions=ordered,
+        )
 
     @property
     def config(self) -> ConfigSnapshot | None:
@@ -249,12 +259,9 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             has_items=bool(self._distinctions),
         )
 
-    def _by_mechanism(self) -> dict[tuple[int, ...], Any]:
-        if self._by_mechanism_cache is None:
-            self._by_mechanism_cache = {
-                tuple(d.mechanism): d for d in self._distinctions
-            }
-        return self._by_mechanism_cache
+    @cached_property
+    def _by_mechanism(self) -> dict[tuple[int, ...], Distinction]:
+        return {tuple(d.mechanism): d for d in self._distinctions}
 
     def _not_a_member(
         self,
@@ -301,7 +308,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
                 )
             ) from None
         try:
-            return self._by_mechanism()[mechanism]
+            return self._by_mechanism[mechanism]
         except KeyError:
             raise KeyError(
                 self._not_a_member(
@@ -318,7 +325,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         container_name: str = "collection of distinctions",
     ) -> Any:
         try:
-            return self._by_mechanism().get(
+            return self._by_mechanism.get(
                 self._mechanism_indices(
                     mechanism, unit_labels=unit_labels, container_name=container_name
                 ),
@@ -341,7 +348,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
                 self._mechanism_indices(
                     item, unit_labels=unit_labels, container_name=container_name
                 )
-                in self._by_mechanism()
+                in self._by_mechanism
             )
         except (TypeError, ValueError):
             return False
@@ -486,11 +493,13 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         """An iterator over the cause and then the effect of each distinction."""
         return chain.from_iterable([concept.cause, concept.effect] for concept in self)
 
-    def sum_phi(self):
+    def sum_phi(self) -> float:
         """Return Σφ_d, the sum of φ over the distinctions."""
-        if self._sum_phi is None:
-            self._sum_phi = math.fsum(d.phi for d in self._distinctions)
         return self._sum_phi
+
+    @cached_property
+    def _sum_phi(self) -> float:
+        return math.fsum(self.phis)
 
     @property
     def phis(self) -> tuple[float, ...]:
@@ -863,8 +872,7 @@ class ResolvedDistinctions(Distinctions):
             resolution_state=resolution_state,
             system_fingerprint=system_fingerprint,
         )
-        self._resolution_method = resolution_method
-        self.composition = composition
+        set_fields(self, _resolution_method=resolution_method, composition=composition)
 
     def check_composition(self, *, selection: bool = False) -> None:
         """Raise an error if tied causes and effects were resolved approximately.

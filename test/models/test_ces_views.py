@@ -217,6 +217,20 @@ def test_meet_across_substrates_same_shape_is_empty(xor_ces, grid3_ces):
     assert len(met.distinctions) == 0
 
 
+@pytest.mark.parametrize(
+    "part",
+    [
+        lambda ces: ces.fold([(0, 1)]),
+        lambda ces: ces.induce([(0, 1)]),
+        lambda ces: ces.meet(ces),
+    ],
+    ids=["fold", "induce", "meet"],
+)
+def test_a_part_keeps_the_record_of_the_analysis(xor_ces, part):
+    """This record contains the note and the time of the computation."""
+    assert part(xor_ces).provenance is xor_ces.provenance
+
+
 def test_views_do_not_compare_equal_to_parent_structure(xor_ces):
     """A view over all distinctions has the same content as its parent but is
     not interchangeable with it (views cannot be saved; folds are not

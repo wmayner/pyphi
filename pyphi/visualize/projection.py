@@ -417,10 +417,10 @@ def _pair_sums_by_atom(
         m = len(members)
         shared, total, previous = np.zeros((m, m)), 0, 0
         for k, (density, _) in enumerate(members[:-1]):
-            units = combinatorics._density_units(density)
+            units = combinatorics.to_integer(density)
             total += (units - previous) << (m - k - 2)
             previous = units
-            shared[k, k + 1 :] = combinatorics._rounded_total(total, 1)
+            shared[k, k + 1 :] = combinatorics.to_float(total)
         yield [mechanism for _, mechanism in members], shared + shared.T
 
 

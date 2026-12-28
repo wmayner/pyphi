@@ -1710,18 +1710,9 @@
     },
     {
       "confidence": "INFERRED",
-      "confidence_score": 0.75,
-      "relation": "implements",
-      "source": "pyphi_relations_analyticalrelations_apportioned_sum_phi",
-      "source_file": "pyphi/relations.py",
-      "target": "papers_2022_03_01_zaeemzadeh_counting_relations_phi_sum_approximation",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_relations_analyticalrelations_num_relations",
+      "source": "pyphi_relations_analyticalrelations_number",
       "source_file": "pyphi/relations.py",
       "target": "papers_2022_02_23_mayner_counting_relations_inclusion_exclusion",
       "weight": 1.0
@@ -1730,7 +1721,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.75,
       "relation": "implements",
-      "source": "pyphi_relations_analyticalrelations_num_relations",
+      "source": "pyphi_relations_analyticalrelations_number",
       "source_file": "pyphi/relations.py",
       "target": "papers_2022_02_23_mayner_counting_relations_relation",
       "weight": 1.0
@@ -1739,7 +1730,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_relations_analyticalrelations_sum_phi",
+      "source": "pyphi_relations_analyticalrelations_exact_sum",
       "source_file": "pyphi/relations.py",
       "target": "papers_2022_03_01_zaeemzadeh_counting_relations_phi_sum_approximation",
       "weight": 1.0
@@ -1748,7 +1739,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.75,
       "relation": "implements",
-      "source": "pyphi_relations_analyticalrelations_sum_phi",
+      "source": "pyphi_relations_analyticalrelations_exact_sum",
       "source_file": "pyphi/relations.py",
       "target": "papers_2023_iit_4_0_s3_analytical_relations",
       "weight": 1.0
@@ -4317,31 +4308,21 @@
       "_origin": "ast",
       "community": 10,
       "file_type": "code",
-      "id": "pyphi_relations_analyticalrelations_apportioned_sum_phi",
-      "label": "._apportioned_sum_phi()",
-      "norm_label": "._apportioned_sum_phi()",
+      "id": "pyphi_relations_analyticalrelations_number",
+      "label": "._number()",
+      "norm_label": "._number()",
       "source_file": "pyphi/relations.py",
-      "symbol": "AnalyticalRelations._apportioned_sum_phi"
+      "symbol": "AnalyticalRelations._number"
     },
     {
       "_origin": "ast",
       "community": 10,
       "file_type": "code",
-      "id": "pyphi_relations_analyticalrelations_num_relations",
-      "label": "._num_relations()",
-      "norm_label": "._num_relations()",
+      "id": "pyphi_relations_analyticalrelations_exact_sum",
+      "label": "._exact_sum()",
+      "norm_label": "._exact_sum()",
       "source_file": "pyphi/relations.py",
-      "symbol": "AnalyticalRelations._num_relations"
-    },
-    {
-      "_origin": "ast",
-      "community": 10,
-      "file_type": "code",
-      "id": "pyphi_relations_analyticalrelations_sum_phi",
-      "label": "._sum_phi()",
-      "norm_label": "._sum_phi()",
-      "source_file": "pyphi/relations.py",
-      "symbol": "AnalyticalRelations._sum_phi"
+      "symbol": "AnalyticalRelations._exact_sum"
     },
     {
       "_origin": "ast",
