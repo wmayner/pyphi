@@ -1,0 +1,1 @@
+Removed `PUBLIC_SYSTEM_ATTRS`, `SystemPublicInterface`, `SystemInternalInterface` and `DistanceMetric` from `pyphi.protocols`. The first three repeated the members of `System`, and any function satisfied the last. Use `pyphi.System` in type annotations, and the classes in `pyphi.measures.protocols` for measures.

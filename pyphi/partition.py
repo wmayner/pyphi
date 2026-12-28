@@ -474,6 +474,8 @@ def _check_scheme_signature(
     The scheme itself is not called. One whose signature Python cannot determine
     is accepted.
     """
+    if not callable(func):
+        raise TypeError(f"Cannot register {func!r} as {what}: it is not callable")
     try:
         sig = inspect.signature(func)
         # A bipartition wrapper consumes unit_labels before calling the
@@ -556,15 +558,8 @@ class PartitionRegistry(Registry):
             If the decorated function cannot be called as
             ``function(mechanism, purview, unit_labels)``.
         """
-        from .protocols import MechanismPartitionScheme
 
         def register_func(func):
-            if not isinstance(func, MechanismPartitionScheme):
-                raise TypeError(
-                    f"Cannot register {func!r} as partition scheme {name!r}: "
-                    f"object does not satisfy the MechanismPartitionScheme "
-                    f"Protocol (must be callable)."
-                )
             _check_scheme_signature(
                 func,
                 ((0,), (0,)),
@@ -938,15 +933,8 @@ class SystemPartitionRegistry(Registry):
             If the decorated function cannot be called as
             ``function(nodes, unit_labels=unit_labels)``.
         """
-        from .protocols import SystemPartitionScheme
 
         def register_func(func):
-            if not isinstance(func, SystemPartitionScheme):
-                raise TypeError(
-                    f"Cannot register {func!r} as system partition scheme "
-                    f"{name!r}: object does not satisfy the "
-                    f"SystemPartitionScheme Protocol (must be callable)."
-                )
             _check_scheme_signature(
                 func,
                 ((0, 1),),
@@ -1146,7 +1134,7 @@ def all_edge_cuts(
 
 # Single-edge cuts need not disconnect the system, so SIA searches must
 # filter these schemes' output to disconnecting cuts (IIT 4.0 Eqs. 14-16).
-all_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportAttributeAccessIssue]
+all_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess]
 
 
 def num_edge_cuts(n: int) -> int:
@@ -1190,7 +1178,7 @@ def bidirectional_edge_cuts(
         yield EdgeCut(unit_indices, cut_matrix, unit_labels=unit_labels)
 
 
-bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportAttributeAccessIssue]
+bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess]
 
 
 _MAX_CACHED_PART_DIRECTIONS = 11
