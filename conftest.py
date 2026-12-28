@@ -9,6 +9,10 @@ from hypothesis import settings
 
 import pyphi
 
+# Hypothesis allows each example 200 ms, and the generation of the first ten a second.
+# A busy machine needs longer, and so does the first run in a new checkout, in which
+# Hypothesis prepares its tables of characters.
+settings.register_profile("default", settings.get_profile("default"), deadline=None)
 # Registered before the Hypothesis pytest plugin loads the requested profile.
 settings.register_profile(
     "nightly", max_examples=1000, deadline=None, derandomize=False, print_blob=True
