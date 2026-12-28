@@ -24,6 +24,7 @@ from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import lru_cache
+from pathlib import PurePath
 from types import FunctionType
 from unittest import mock
 
@@ -58,6 +59,7 @@ TRUSTED = (
     enum.Enum,
     type,
     FunctionType,
+    PurePath,
     np.dtype,
 )
 
@@ -202,6 +204,7 @@ def _functools_workload():
     from pyphi.measures.distribution import _cached_hamming_matrix
     from pyphi.measures.distribution import intrinsic_differentiation
     from pyphi.measures.protocols import satisfies_state_aware_measure
+    from pyphi.parallel._resources import cpu_budget
     from pyphi.parallel._workers import _loads
 
     for run in WORKLOADS.values():
@@ -214,6 +217,7 @@ def _functools_workload():
     _cached_hamming_matrix((3, 2))
     _warn_bypass("hash-quality probe")
     _loads(pickle.dumps("hash-quality probe"))
+    cpu_budget()
     serialize.loads(serialize.dumps(np.zeros((2, 2))))
 
 

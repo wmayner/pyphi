@@ -10,13 +10,10 @@ from pathlib import Path
 
 import psutil
 
-from pyphi._cgroup import cgroup_hierarchy_dirs
 from pyphi.conf import config
 
 _DEFAULT_CGROUP_ROOT = Path("/sys/fs/cgroup")
 _DEFAULT_SELF_CGROUP = Path("/proc/self/cgroup")
-_V1_CPU_MOUNTS = ("cpu", "cpu,cpuacct", "cpuacct,cpu")
-_default_cgroup_cpu_cache: dict[int, int | None] = {}
 
 BLAS_ENV = dict.fromkeys(
     (
@@ -51,52 +48,76 @@ def _condor_machine_ad(attribute: str) -> int | None:
     return None
 
 
-def _read_cgroup_cpu_limit(root: Path, membership: Path) -> int | None:
-    """Return the lowest CPU quota in the control group files, or ``None``."""
-    v2, v1 = cgroup_hierarchy_dirs(
-        "cpu",
-        v1_mounts=_V1_CPU_MOUNTS,
-        cgroup_root=root,
-        self_cgroup=membership,
-    )
-    limits: list[int] = []
-    for group in v2:
-        try:
-            quota, period = (group / "cpu.max").read_text().split()
-        except (OSError, ValueError):
+def _control_groups(
+    resource: str, root: Path, membership: Path
+) -> tuple[list[Path], list[Path]]:
+    """Return the folders of the process's control groups and of all those above them.
+
+    A container or a cluster's scheduler limits the cores and the memory of a process by
+    means of control groups, of which there are two versions.
+
+    Parameters
+    ----------
+    resource : str
+        ``"cpu"`` or ``"memory"``.
+    root : pathlib.Path
+        Where the control groups are mounted.
+    membership : pathlib.Path
+        The file that names the groups of the process.
+
+    Returns
+    -------
+    tuple of list of pathlib.Path
+        The folders for version 2 and those for version 1. The highest ones are always
+        included, because the limit of a container can be there, even if ``membership``
+        cannot be read.
+    """
+    mounts = [root / resource]
+    if resource == "cpu":
+        mounts += [root / "cpu,cpuacct", root / "cpuacct,cpu"]
+    v2, v1 = [root], list(mounts)
+    try:
+        lines = membership.read_text().splitlines()
+    except OSError:
+        return v2, v1
+    for line in lines:
+        # Such as "0::/a/b" for version 2 and "4:cpu,cpuacct:/a/b" for version 1.
+        number, _, rest = line.partition(":")
+        resources, delimiter, name = rest.partition(":")
+        group = Path(name.strip().lstrip("/"))
+        if not delimiter or ".." in group.parts:
             continue
-        q, p = _positive_int(quota), _positive_int(period)
-        if q is not None and p is not None:
-            limits.append((q + p - 1) // p)
-    for group in v1:
-        try:
-            quota = (group / "cpu.cfs_quota_us").read_text()
-            period = (group / "cpu.cfs_period_us").read_text()
-        except (OSError, ValueError):
-            continue
-        q, p = _positive_int(quota), _positive_int(period)
-        if q is not None and p is not None:
-            limits.append((q + p - 1) // p)
-    return min(limits, default=None)
+        groups = [group, *group.parents]
+        if number == "0" and not resources:
+            v2 += [root / group for group in groups]
+        elif resource in resources.split(","):
+            v1 += [mount / group for mount in mounts for group in groups]
+    return v2, v1
 
 
+@cache
 def _cgroup_cpu_limit(
     root: Path = _DEFAULT_CGROUP_ROOT,
     membership: Path = _DEFAULT_SELF_CGROUP,
 ) -> int | None:
     """Return the CPU quota of the process's control group or of one above it.
 
-    The quota is rounded up to whole cores. It is ``None`` if there is no quota.
+    The quota is rounded up to whole cores. It is ``None`` if there is no quota. It is
+    read once.
     """
-    if root == _DEFAULT_CGROUP_ROOT and membership == _DEFAULT_SELF_CGROUP:
-        pid = os.getpid()
-        if pid in _default_cgroup_cpu_cache:
-            return _default_cgroup_cpu_cache[pid]
-        limit = _read_cgroup_cpu_limit(root, membership)
-        _default_cgroup_cpu_cache.clear()
-        _default_cgroup_cpu_cache[pid] = limit
-        return limit
-    return _read_cgroup_cpu_limit(root, membership)
+    v2, v1 = _control_groups("cpu", root, membership)
+    sources = [(group / "cpu.max",) for group in v2]
+    sources += [(g / "cpu.cfs_quota_us", g / "cpu.cfs_period_us") for g in v1]
+    limits: list[int] = []
+    for files in sources:
+        try:
+            quota, period = " ".join(file.read_text() for file in files).split()
+        except (OSError, ValueError):
+            continue
+        q, p = _positive_int(quota), _positive_int(period)
+        if q is not None and p is not None:  # There can be a period without a quota.
+            limits.append((q + p - 1) // p)
+    return min(limits, default=None)
 
 
 def cpu_budget() -> int:
@@ -151,7 +172,7 @@ def _cgroup_memory_limit(
     A cluster's scheduler or a container sets such a limit. It is ``None`` if there is
     no limit.
     """
-    v2, v1 = cgroup_hierarchy_dirs("memory", cgroup_root=root, self_cgroup=membership)
+    v2, v1 = _control_groups("memory", root, membership)
     files = [group / "memory.max" for group in v2]
     files += [group / "memory.limit_in_bytes" for group in v1]
     limits: list[int] = []
