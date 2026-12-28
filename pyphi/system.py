@@ -657,7 +657,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         ValueError
             If the partition is not of this system's units.
         """
-        from pyphi.conf import config as _config
         from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
 
         if partition is None:
@@ -713,11 +712,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             if name in src:
                 dst[name] = src[name]
 
-        if _config.infrastructure.validate_system_states:
-            if "_checked_conditioning" not in dst:
-                new._validate_state_reachable()
-            else:
-                new._recheck_state()
+        new._recheck_state()
         return new
 
     # ---- cached cheap derived properties ----
