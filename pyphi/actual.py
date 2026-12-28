@@ -947,20 +947,20 @@ class Transition(Serializable):
         """Normalize and check both domains for a distribution or a single state."""
         direction = validate._coerce_direction(direction)
         mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
-        mechanisms, purviews = direction.order(self.cause_indices, self.effect_indices)
-        if not set(purview).issubset(purviews):
+        if not set(purview).issubset(self.purview_indices(direction)):
             raise ValueError(
-                f"{fmt.fmt_mechanism(purview, self.unit_labels)} is not a "
-                f"{direction} purview in {self}"
+                f"{fmt.fmt_mechanism(purview, self.unit_labels)} is not one of the "
+                f"{direction} purviews in {self}"
             )
-
-        if not set(mechanism).issubset(mechanisms):
-            raise ValueError(
-                f"{fmt.fmt_mechanism(mechanism, self.unit_labels)} is not a "
-                f"{direction} mechanism in {self}"
-            )
-
+        self._check_mechanism(direction, mechanism)
         return direction, mechanism, purview
+
+    def _check_mechanism(self, direction, mechanism):
+        if not set(mechanism).issubset(self.mechanism_indices(direction)):
+            raise ValueError(
+                f"{fmt.fmt_mechanism(mechanism, self.unit_labels)} is not one of the "
+                f"{direction} mechanisms in {self}"
+            )
 
     def state_probability(
         self,
@@ -1349,6 +1349,12 @@ class Transition(Serializable):
         -------
         list[tuple[int, ...]]
             The candidates, ordered by size and then by unit indices.
+
+        Raises
+        ------
+        ValueError
+            If the mechanism is not on its side of the transition (see
+            :class:`Transition`).
         """
         direction = validate._coerce_direction(direction)
         mechanism, purviews = self._link_inputs(mechanism, purviews)
@@ -1357,6 +1363,7 @@ class Transition(Serializable):
     def _potential_purviews(self, direction, mechanism, purviews):
         from .core import repertoire_algebra
 
+        self._check_mechanism(direction, mechanism)
         return repertoire_algebra.potential_purviews(
             self.system[direction]._underlying_system,
             direction,
@@ -1393,6 +1400,12 @@ class Transition(Serializable):
             all, and ``purview`` is the first by unit index, which gives it no
             causal priority. When the mechanism has no actual cause or effect, the
             link is false and its ``purview`` is ``None``.
+
+        Raises
+        ------
+        ValueError
+            If the mechanism is not on its side of the transition (see
+            :class:`Transition`).
         """
         direction = validate._coerce_direction(direction)
         mechanism, purviews = self._link_inputs(mechanism, purviews)
@@ -1868,33 +1881,26 @@ def true_ces(system, previous_state, next_state):
 
     Returns
     -------
-    tuple[CausalLink, ...] or None
+    tuple[CausalLink, ...]
         The actual cause of each event, followed by the actual effect of each
-        event. ``None`` if there are no events.
+        event.
 
     Raises
     ------
     pyphi.exceptions.TransitionUnreachableError
         If one of the states is impossible given the state before it.
     """
-    substrate = system.substrate
-    nodes = system.unit_indices
-    state = system.state
-
-    _events = events(substrate, previous_state, state, next_state, subset=nodes)
-
-    if not _events:
-        log.info("Finished calculating, no echo events.")
-        return None
-
-    result = tuple(
-        [event.actual_cause for event in _events]
-        + [event.actual_effect for event in _events]
+    found = events(
+        system.substrate,
+        previous_state,
+        system.state,
+        next_state,
+        subset=system.unit_indices,
     )
-    log.info("Finished calculating true events.")
-    log.debug("RESULT: \n%s", result)
-
-    return result
+    return tuple(
+        [event.actual_cause for event in found]
+        + [event.actual_effect for event in found]
+    )
 
 
 def _complex_units(substrate, current_state, subset, maximal_complex):

@@ -194,7 +194,7 @@ class AC2019Formalism:
         purview: tuple[int, ...],
         *,
         allow_neg: bool = False,
-    ) -> AcRepertoireIrreducibilityAnalysis | None:
+    ) -> AcRepertoireIrreducibilityAnalysis:
         """Return the irreducibility analysis of an occurrence over a purview.
 
         Parameters
