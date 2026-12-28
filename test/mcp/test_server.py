@@ -1449,6 +1449,26 @@ def test_generate_substrate_ising_sparse_and_validation():
         srv.generate_substrate("ising", [[1.0, 0.0]])
 
 
+@pytest.mark.parametrize(("n_units", "allowed"), [(18, True), (19, False)])
+def test_generate_substrate_limits_the_size_of_the_tables(monkeypatch, n_units, allowed):
+    from pyphi import substrate_generator
+
+    built = []
+
+    def build(*args, **kwargs):
+        built.append(args)
+        return pyphi.examples.basic_substrate()
+
+    monkeypatch.setattr(substrate_generator, "build_substrate", build)
+    every_connection = np.ones((n_units, n_units)).tolist()
+    if allowed:
+        srv.generate_substrate("sigmoid", every_connection)
+    else:
+        with pytest.raises(ValueError, match="9,961,472 entries"):
+            srv.generate_substrate("sigmoid", every_connection)
+    assert bool(built) == allowed
+
+
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
 def test_ces_views_match_library_views():
     from pyphi import visualize

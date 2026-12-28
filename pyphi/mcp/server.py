@@ -32,6 +32,7 @@ from pyphi import serialize
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.cost import estimate_analysis
+from pyphi.cost import format_count
 from pyphi.cost import runtime_seconds
 from pyphi.formalism.iit4 import _escalation
 from pyphi.formalism.iit4 import _system_mip
@@ -83,6 +84,11 @@ _CES_UPPER_BOUND_UNIT_LIMIT = _guard.CES_UPPER_BOUND_UNIT_LIMIT
 _SPECIFIED_STATE_LIMIT = _guard.SPECIFIED_STATE_LIMIT
 _GUARD_COUNT_BUDGET = _guard.GUARD_COUNT_BUDGET
 _INSPECT_MAX_CHARS = _inspect.INSPECT_MAX_CHARS
+
+# The largest number of entries that the tables of a generated substrate may have
+# together. 18 units with all connections fit, the largest binary system whose
+# specified state `analyze` computes without a confirmation.
+_GENERATED_TABLES_LIMIT = 5_000_000
 
 # Plot folder state (kept here so test fixtures can isolate per-test dirs).
 _plot_directories: dict[int, Path] = {}
@@ -413,7 +419,9 @@ def generate_substrate(
     weights : list of list of float
         ``weights[i][j]`` is the weight of the connection from unit i to unit j, or 0 if
         there is none. Use a weight of 1 for the inputs of a logic gate. With other
-        weights, ``"and"``, ``"or"`` and ``"parity"`` compute something else.
+        weights, ``"and"``, ``"or"`` and ``"parity"`` compute something else. A unit with
+        k inputs needs a table of 2^k entries. Together, the tables can have 5 million,
+        enough for 18 units with all connections.
     unit_labels : list of str, optional
         A name for each unit. By default, A, B, C and so on, or u0, u1 and so on if there
         are more than 26 units.
@@ -456,6 +464,15 @@ def generate_substrate(
             "reused": True,
             **_substrate_summary(_get_substrate(handle)),
         }
+    entries = sum(1 << int(k) for k in np.count_nonzero(weight_array, axis=0))
+    if entries > _GENERATED_TABLES_LIMIT:
+        raise ValueError(
+            f"with these weights, the tables of the units have {format_count(entries)} "
+            f"entries, and the limit is {_GENERATED_TABLES_LIMIT:,}. A unit with k "
+            "inputs needs 2^k entries. Set the weight to 0 where there is no "
+            "connection, or build the substrate in a script with "
+            "pyphi.substrate_generator.build_substrate."
+        )
     labels_arg = (
         pyphi.UnitLabels(unit_labels, range(weight_array.shape[0]))
         if unit_labels is not None
