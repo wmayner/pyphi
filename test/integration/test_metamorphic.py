@@ -773,17 +773,12 @@ def _grain_form(result, p):
             "units": _units_key(c.macro_units, p),
             "margin": c.exclusion_margin,
             "excluded": {
-                (_back(e.unit_indices, p), _units_key(e.macro_units, p)): (
-                    None if e.phi is None else float(e.phi)
-                )
+                (_back(e.unit_indices, p), _units_key(e.macro_units, p)): float(e.phi)
                 for e in c.excluded
             },
         }
     for r in result.records:
-        out["records"][_units_key(r.system.macro_units, p)] = (
-            r.phi,
-            r.ii_ceiling,
-        )
+        out["records"][_units_key(r.system.macro_units, p)] = r.phi
     for clique in result.ties:
         out["ties"].add(frozenset(_units_key(s.macro_units, p) for s in clique))
     return out
@@ -816,28 +811,20 @@ GRAIN_CASES = [
 ]
 
 
-@pytest.mark.parametrize("prune", ["off", "certified"])
 @pytest.mark.parametrize(("kwargs", "history", "p", "bounds"), GRAIN_CASES)
-def test_grain_search_is_invariant_under_unit_permutation(
-    kwargs, history, p, bounds, prune
-):
+def test_grain_search_is_invariant_under_unit_permutation(kwargs, history, p, bounds):
     """The grain search's complexes (units, φ_s, exclusion margins, excluded
     rivals), its evaluated records and its ties map onto the permuted
     substrate's."""
     substrate = random_substrate(**kwargs)
     with _pin("IIT_4_0_2026"):
         a = grain_complexes(
-            substrate,
-            history,
-            bounds=SearchBounds(**bounds),
-            prune=prune,
-            progress=False,
+            substrate, history, bounds=SearchBounds(**bounds), progress=False
         )
         b = grain_complexes(
             permute_substrate(substrate, p),
             tuple(permute_state(state, p) for state in history),
             bounds=SearchBounds(**bounds),
-            prune=prune,
             progress=False,
         )
     if len(history) > 1:
@@ -859,9 +846,8 @@ def test_grain_search_is_invariant_under_unit_permutation(
             assert close(phi, d["excluded"][key])
     assert x["ties"] == y["ties"]
     assert set(x["records"]) == set(y["records"])
-    for key, (phi, ceiling) in x["records"].items():
-        other = y["records"][key]
-        assert close(phi, other[0]) and close(ceiling, other[1])
+    for key, phi in x["records"].items():
+        assert close(phi, y["records"][key])
 
 
 # Unit permutation of actual causation ---------------------------------------

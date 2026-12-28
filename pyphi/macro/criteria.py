@@ -72,8 +72,7 @@ class UnitVerdict:
     witness_phi : float or None
         φₛ of ``witness``.
     num_competitors : int
-        The number of competing systems, including those whose φₛ did not have to be
-        computed.
+        The number of competing systems.
     failed_constituent : tuple[MacroUnit, UnitVerdict] or None
         If the reason is ``INVALID_CONSTITUENT``, the first constituent that does not
         meet the requirements, and its own verdict.
@@ -89,10 +88,7 @@ class UnitVerdict:
 
 
 def judge_candidate(
-    phi: float,
-    competitors: Iterable[tuple[MacroSystem, float]],
-    *,
-    num_gated: int = 0,
+    phi: float, competitors: Iterable[tuple[MacroSystem, float]]
 ) -> UnitVerdict:
     """Compare the φₛ of a macro unit's constituents with that of its competitors.
 
@@ -105,10 +101,8 @@ def judge_candidate(
     phi : float
         φₛ of the system of the macro unit's constituents.
     competitors : iterable of tuple[MacroSystem, float]
-        The competing systems, each with its φₛ.
-    num_gated : int, optional
-        The number of other competing systems, whose φₛ was not computed because it
-        cannot change the verdict. They are only counted. The default is 0.
+        The competing systems, each with its φₛ. If ``phi`` is 0, their φₛ does not
+        matter and can be NaN.
 
     Returns
     -------
@@ -124,7 +118,7 @@ def judge_candidate(
             phi=phi,
             witness=None,
             witness_phi=None,
-            num_competitors=len(competitors) + num_gated,
+            num_competitors=len(competitors),
         )
     best_system: MacroSystem | None = None
     best_phi = float("-inf")
@@ -140,7 +134,7 @@ def judge_candidate(
                 phi=phi,
                 witness=best_system,
                 witness_phi=best_phi,
-                num_competitors=len(competitors) + num_gated,
+                num_competitors=len(competitors),
             )
         if numerics.lt(phi, best_phi):
             return UnitVerdict(
@@ -149,7 +143,7 @@ def judge_candidate(
                 phi=phi,
                 witness=best_system,
                 witness_phi=best_phi,
-                num_competitors=len(competitors) + num_gated,
+                num_competitors=len(competitors),
             )
     return UnitVerdict(
         valid=True,
@@ -157,7 +151,7 @@ def judge_candidate(
         phi=phi,
         witness=None,
         witness_phi=None,
-        num_competitors=len(competitors) + num_gated,
+        num_competitors=len(competitors),
     )
 
 

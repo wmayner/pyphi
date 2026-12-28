@@ -23,7 +23,6 @@ cause, so it is left out. A warning says how many were.
 from __future__ import annotations
 
 import itertools
-import math
 import operator
 import os
 import warnings
@@ -54,11 +53,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
-from pyphi.exceptions import ConfigurationError
-from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-from pyphi.formalism.iit4 import bounds as iit4_bounds
-from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import UnitVerdict
 from pyphi.macro.criteria import _as_unit
@@ -74,8 +69,6 @@ from pyphi.macro.units import _canonical_table
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
-from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models import fmt
 from pyphi.models.complex import Complex
 from pyphi.models.pandas import ToPandasMixin
@@ -371,88 +364,9 @@ def _build(units, substrate, micro_history) -> MacroSystem | None:
     return system
 
 
-def _compute_phi(system, state=None) -> float:
-    """Return φₛ of a system. If its specified states are known, they are used."""
-    return float(system.sia(system_state=state).phi)
-
-
-def _requires_intrinsic_information() -> bool:
-    """Whether intrinsic information is an upper bound on φₛ.
-
-    It is if the configured measure of φₛ includes the requirement of Mayner et al.
-    (2026), Eq. 23.
-    """
-    measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-    return bool(getattr(measure, "applies_intrinsic_information_requirement", False))
-
-
-def _resolve_prune(prune: str | None) -> str:
-    """Return the value of ``prune`` to use, ``"certified"`` or ``"off"``.
-
-    Raises a :class:`~pyphi.exceptions.ConfigurationError` if ``"certified"`` is
-    asked for and there is no upper bound on φₛ for the active configuration.
-    """
-    if prune not in (None, "certified", "off"):
-        raise ValueError(f"prune must be 'certified', 'off', or None; got {prune!r}")
-    if prune == "off":
-        return "off"
-    supported = _requires_intrinsic_information() or (
-        numerics.tolerance() < 0.5 and iit4_bounds._effect_perturbation_applicable()
-    )
-    if prune == "certified" and not supported:
-        raise ConfigurationError(
-            "prune='certified' requires either the intrinsic-information "
-            "requirement (system_phi_measure='INTRINSIC_INFORMATION') or "
-            "IIT 4.0 with DIRECTED_SET_PARTITION and a minimizing "
-            "NORMALIZED_PHI/PHI tie strategy; neither holds under "
-            f"(version={config.formalism.iit.version!r}, "
-            f"system_phi_measure={config.formalism.iit.system_phi_measure!r}, "
-            f"system_partition_scheme={config.formalism.iit.system_partition_scheme!r})"
-        )
-    return "certified" if supported else "off"
-
-
-def _ii_ceiling(system) -> tuple[float, Any]:
-    """Return the intrinsic information of a system's states, and these states.
-
-    It is the lower of the values for cause and effect. If several states tie in one
-    direction, the highest of their values counts, so that this is an upper bound on φₛ
-    whichever is chosen. In a direction without a specified state it is 0. The states can
-    be passed to ``sia``, which otherwise computes them again.
-    """
-    state = system_intrinsic_specification(
-        system,
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
-    )
-    ceilings = (
-        # numerics: exact — certified upper bound across tied states, not tie selection.
-        max(float(tie.intrinsic_specification) for tie in (spec, *spec.ties))
-        if spec is not None
-        else 0.0
-        for spec in (state.cause, state.effect)
-    )
-    return max(0.0, min(ceilings)), state
-
-
-def _certified_ceiling(system) -> tuple[float, Any]:
-    """Return an upper bound on φₛ of a system, and its specified states if computed.
-
-    There are two bounds, and the lower one is returned. One comes from the effects of
-    single units and is quick to compute. The other is the intrinsic information of the
-    specified states, which holds only for some measures. Both take longer than the
-    check that ``sia`` starts with, so a system for which that gives 0 is not analyzed.
-    """
-    if reason_for_zero_phi(system.cm, system.unit_indices) is not None:
-        return 0.0, None
-    ceiling = iit4_bounds._effect_perturbation_gating_ceiling(system)
-    if ceiling is None:
-        ceiling = math.inf
-    if ceiling == 0 or not _requires_intrinsic_information():
-        return ceiling, None
-    ii, state = _ii_ceiling(system)
-    return min(ceiling, ii), state
+def _compute_phi(system: MacroSystem) -> float:
+    """Return φₛ of a system."""
+    return float(system.sia().phi)
 
 
 def _as_constituent(unit: MacroUnit) -> MacroUnit | int:
@@ -706,10 +620,6 @@ class DecompositionVerdict:
     verdict: UnitVerdict
 
 
-# What _certified_ceiling would return if it had no upper bound.
-_NO_CEILING = (math.inf, None)
-
-
 class _Search:
     """One search, with the systems that it has built and what it knows of their φₛ.
 
@@ -720,13 +630,12 @@ class _Search:
     do not depend on how it is divided.
     """
 
-    def __init__(self, substrate, micro_history, bounds, parallel, prune, progress):
+    def __init__(self, substrate, micro_history, bounds, parallel, progress):
         self.options = {
             "parallel": check_parallel_flag(parallel),
             "progress": check_progress_flag(progress),
         }
         _require_macro_formalism()
-        self.certified = _resolve_prune(prune) == "certified"
         self.substrate = substrate
         self.micro_history = _normalized_history(
             substrate, micro_history, bounds.max_micro_grain
@@ -740,18 +649,17 @@ class _Search:
         self.bounds = bounds
         # The systems by their units, with None for those in an unreachable state.
         self._systems: dict[tuple[MacroUnit, ...], MacroSystem | None] = {}
-        # φₛ, and the results of _certified_ceiling, by the TPMs and the state.
+        # φₛ by the TPMs and the state.
         self._phis: dict[bytes, float] = {}
-        self._ceilings: dict[bytes, tuple[float, Any]] = {}
 
-    def _map(self, description: str, function, items, *more_items) -> list:
+    def _map(self, description: str, function, items) -> list:
         """Apply a function to each item, in workers if the configuration says so."""
         if not items:
             return []
         options = parallel_kwargs(
             config.infrastructure.parallel_macro_system_evaluation, **self.options
         )
-        return map_reduce(function, items, *more_items, desc=description, **options)
+        return map_reduce(function, items, desc=description, **options)
 
     def systems(self, unit_sets) -> list[MacroSystem | None]:
         """Return the system of each set of units, or None for an unreachable state."""
@@ -788,50 +696,27 @@ class _Search:
         chosen = set(itertools.chain.from_iterable(kept.values()))
         return [system for system in systems if system in chosen]
 
-    def phi(self, system: MacroSystem | None) -> float | None:
-        """Return φₛ of a system, or None if it has not been computed."""
-        return 0.0 if system is None else self._phis.get(system._fingerprint)
-
-    def ceiling(self, system: MacroSystem) -> float:
-        """Return an upper bound on φₛ of a system, infinite if none was computed."""
-        return self._ceilings.get(system._fingerprint, _NO_CEILING)[0]
-
     def evaluate(self, systems) -> list[float]:
-        """Return φₛ of each system, which is computed if it is not known."""
+        """Return φₛ of each system, which is computed if it is not known.
+
+        It is 0 for None, which stands for a system in an unreachable state.
+        """
         systems = list(systems)
         new: dict[bytes, MacroSystem] = {}
         for system in systems:
-            if self.phi(system) is None:
+            if system is not None and system._fingerprint not in self._phis:
                 new.setdefault(system._fingerprint, system)
-        states = [self._ceilings.get(key, _NO_CEILING)[1] for key in new]
-        phis = self._map(
-            "Evaluating macro systems", _compute_phi, list(new.values()), states
-        )
+        phis = self._map("Evaluating macro systems", _compute_phi, list(new.values()))
         self._phis.update(zip(new, phis, strict=True))
         return [
             0.0 if system is None else self._phis[system._fingerprint]
             for system in systems
         ]
 
-    def bound(self, systems) -> None:
-        """Compute an upper bound on φₛ of the systems of which nothing is known."""
-        new = {
-            system._fingerprint: system
-            for system in systems
-            if self.phi(system) is None and system._fingerprint not in self._ceilings
-        }
-        ceilings = self._map(
-            "Computing upper bounds on φₛ", _certified_ceiling, list(new.values())
-        )
-        self._ceilings.update(zip(new, ceilings, strict=True))
-        self._phis.update((key, 0.0) for key in new if self._ceilings[key][0] == 0)
-
     def judge(self, candidates, pool) -> list[UnitVerdict]:
         """Decide for each :class:`_Decomposition` whether it meets Eqs. 16 and 17.
 
-        ``pool`` has all the intrinsic units over fewer micro units. With certified
-        pruning, φₛ of a competing system is not computed if an upper bound shows that it
-        is lower than that of every candidate with which it competes.
+        ``pool`` has all the intrinsic units over fewer micro units.
         """
         constituents = [candidate.constituents for candidate in candidates]
         scopes = [candidate.scope for candidate in candidates]
@@ -849,37 +734,19 @@ class _Search:
             for scope, unit_sets in rivals.items()
         }
         phis = self.evaluate(own)
-        # The lowest φₛ that a competitor could reach or exceed. A candidate with φₛ = 0
-        # does not count, because it fails whatever its competitors are.
-        lowest: dict[tuple, float] = {}
-        for scope, phi in zip(scopes, phis, strict=True):
-            if numerics.strictly_positive(phi):
-                # numerics: exact — a lower value only means that more is computed.
-                lowest[scope] = min(phi, lowest.get(scope, math.inf))
-        floors: dict[MacroSystem, float] = {}
-        for scope, floor in lowest.items():
-            for system in competitors[scope]:
-                floors[system] = min(floor, floors.get(system, math.inf))
-        if self.certified:
-            self.bound(floors)
+        # A candidate with φₛ = 0 fails, so φₛ of its competitors is not needed.
         self.evaluate(
             system
-            for system, floor in floors.items()
-            if not numerics.lt(self.ceiling(system), floor)
+            for scope, phi in zip(scopes, phis, strict=True)
+            if numerics.strictly_positive(phi)
+            for system in competitors[scope]
         )
-        return [
-            self._verdict(phi, _other_systems(system, competitors[scope]))
-            for phi, system, scope in zip(phis, own, scopes, strict=True)
-        ]
-
-    def _verdict(self, phi: float, competitors: list[MacroSystem]) -> UnitVerdict:
-        """Compare φₛ of a candidate's constituents with what is known of the others."""
-        known = [
-            (system, other)
-            for system in competitors
-            if (other := self.phi(system)) is not None
-        ]
-        return judge_candidate(phi, known, num_gated=len(competitors) - len(known))
+        verdicts = []
+        for phi, system, scope in zip(phis, own, scopes, strict=True):
+            others = _other_systems(system, competitors[scope])
+            other_phis = [self._phis.get(s._fingerprint, np.nan) for s in others]
+            verdicts.append(judge_candidate(phi, zip(others, other_phis, strict=True)))
+        return verdicts
 
     def units(self, within=None, *, proper=False):
         """Find the intrinsic units within the bounds, level by level.
@@ -980,7 +847,6 @@ def competing_systems(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> tuple[MacroSystem, ...]:
     """List the systems that a macro unit must exceed in φₛ to be an intrinsic unit.
@@ -1003,8 +869,6 @@ def competing_systems(
         ``SearchBounds()``.
     parallel : bool, optional
         As for :func:`complexes`.
-    prune : {"certified", "off"}, optional
-        As for :func:`complexes`. It does not change the result.
     progress : bool, optional
         As for :func:`complexes`.
 
@@ -1029,7 +893,7 @@ def competing_systems(
     :class:`SearchBounds`). A system made of all the micro constituents of ``unit``
     competes only if it divides them among several units.
     """
-    search = _Search(substrate, micro_history, bounds, parallel, prune, progress)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
     _check_unit(substrate, unit, bounds)
     if _is_micro(unit):
         return ()
@@ -1048,7 +912,6 @@ def is_intrinsic_unit(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> UnitVerdict:
     """Check whether a macro unit meets the requirements for a unit of a complex.
@@ -1072,8 +935,6 @@ def is_intrinsic_unit(
         ``SearchBounds()``.
     parallel : bool, optional
         As for :func:`complexes`.
-    prune : {"certified", "off"}, optional
-        As for :func:`complexes`. It does not change the result.
     progress : bool, optional
         As for :func:`complexes`.
 
@@ -1100,7 +961,7 @@ def is_intrinsic_unit(
     divided into constituents in several ways, a search keeps it if one of them meets
     the requirements.
     """
-    search = _Search(substrate, micro_history, bounds, parallel, prune, progress)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
     _check_unit(substrate, unit, bounds)
     if _is_micro(unit):
         (phi,) = search.evaluate(search.systems([(unit,)]))
@@ -1228,7 +1089,6 @@ def intrinsic_units(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> IntrinsicUnitsResult:
     """Find the units of a substrate that meet the requirements for units of a complex.
@@ -1248,8 +1108,6 @@ def intrinsic_units(
         Which macro units to consider. By default, ``SearchBounds()``.
     parallel : bool, optional
         As for :func:`complexes`.
-    prune : {"certified", "off"}, optional
-        As for :func:`complexes`. It does not change the result.
     progress : bool, optional
         As for :func:`complexes`.
 
@@ -1258,7 +1116,7 @@ def intrinsic_units(
     IntrinsicUnitsResult
         The units, and the verdict on every candidate.
     """
-    search = _Search(substrate, micro_history, bounds, parallel, prune, progress)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
     units, verdicts = search.units()
     search.warn_dropped()
     return IntrinsicUnitsResult(units=units, verdicts=verdicts)
@@ -1270,7 +1128,6 @@ def valid_systems(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> tuple[MacroSystem, ...]:
     """List the systems that can be formed from the intrinsic units of a substrate.
@@ -1290,8 +1147,6 @@ def valid_systems(
         Which macro units to consider. By default, ``SearchBounds()``.
     parallel : bool, optional
         As for :func:`complexes`.
-    prune : {"certified", "off"}, optional
-        As for :func:`complexes`. It does not change the result.
     progress : bool, optional
         As for :func:`complexes`.
 
@@ -1300,7 +1155,7 @@ def valid_systems(
     tuple[MacroSystem, ...]
         The systems, without those in a state that no earlier state could have led to.
     """
-    search = _Search(substrate, micro_history, bounds, parallel, prune, progress)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
     units, _ = search.units()
     systems = search.distinct_systems(_assemble_systems(units, bounds.max_background))
     search.warn_dropped()
@@ -1309,22 +1164,18 @@ def valid_systems(
 
 @dataclass(frozen=True)
 class EvaluationRecord:
-    """A candidate system of a search, with its φₛ or an upper bound on it.
+    """A candidate system of a search, with its φₛ.
 
     Attributes
     ----------
     system : MacroSystem
         The candidate system.
-    phi : float or None
-        φₛ, or ``None`` if it was not computed, because its upper bound is below the
-        φₛ of an overlapping complex.
-    ii_ceiling : float or None
-        An upper bound on φₛ, if the search computed one.
+    phi : float
+        Its φₛ.
     """
 
     system: MacroSystem
-    phi: float | None
-    ii_ceiling: float | None = None
+    phi: float
 
 
 @dataclass(frozen=True, repr=False)
@@ -1431,14 +1282,11 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        not_computed = sum(record.phi is None for record in self.records)
         rows = [
             Row("Complexes", len(self.complexes)),
             Row("Candidate systems", len(self.records)),
+            Row("Unresolved ties", len(self.ties)),
         ]
-        if not_computed:
-            rows.append(Row("Ruled out by a bound on φ_s", not_computed))
-        rows.append(Row("Unresolved ties", len(self.ties)))
         # As on an Analysis card, the version of IIT is shown only when it is
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.
@@ -1498,7 +1346,6 @@ def complexes(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> ComplexesResult:
     """Find the complexes of a substrate across grains.
@@ -1527,12 +1374,6 @@ def complexes(
     parallel : bool, optional
         Whether to evaluate the candidate systems in parallel. By default,
         ``config.infrastructure.parallel_macro_system_evaluation`` decides.
-    prune : {"certified", "off"}, optional
-        ``"certified"`` does not compute the φₛ of a candidate if an upper bound shows
-        that it cannot change which systems are complexes. ``"off"`` computes all of
-        them. The complexes are the same either way. The default is ``"certified"`` if
-        there is such a bound for the configured version of IIT, and otherwise
-        ``"off"``.
     progress : bool, optional
         Whether to show a progress bar. By default, the configuration decides.
 
@@ -1549,9 +1390,6 @@ def complexes(
     pyphi.exceptions.StateUnreachableError
         If a state in ``micro_history`` cannot follow the one before it, or if nothing
         leads to the current state and ``bounds`` allows no unit with several updates.
-    pyphi.exceptions.ConfigurationError
-        If ``prune`` is ``"certified"`` and there is no upper bound for the configured
-        version of IIT.
 
     Warns
     -----
@@ -1563,10 +1401,6 @@ def complexes(
     -----
     If overlapping candidates have the same φₛ, the one with the higher Φ is the
     complex. If Φ is the same too, none of them is, and they are listed in ``ties``.
-
-    If ``prune`` is ``"certified"``, the candidates in ``records``, and in the
-    ``excluded`` of a complex, include some whose φₛ was not computed. Their ``phi`` is
-    ``None``, they have an upper bound, and their φₛ might be 0.
 
     The number of candidates grows extremely fast with the size of the substrate. Count
     them first with :func:`~pyphi.macro.estimate.estimate_search`.
@@ -1585,37 +1419,24 @@ def complexes(
     >>> unit.micro_constituents, unit.mapping
     ((0, 1), (0, 1, 1, 1))
     """
-    search = _Search(substrate, micro_history, bounds, parallel, prune, progress)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
     units, _ = search.units()
     systems = search.distinct_systems(_assemble_systems(units, bounds.max_background))
-    if search.certified:
-        search.bound(systems)
-
-    def candidate(system):
-        return Candidate(
+    phis = search.evaluate(systems)
+    candidates = [
+        Candidate(
             footprint=frozenset(_system_micro_indices(system.macro_units)),
-            phi=search.phi(system),
+            phi=phi,
             sia_provider=system.sia,
-            system_provider=lambda: system,
+            system_provider=lambda system=system: system,
             macro_units=system.macro_units,
-            ceiling=search.ceiling(system),
         )
-
-    def evaluate(batch):
-        return search.evaluate(candidate.system_provider() for candidate in batch)
-
-    candidates = [candidate(system) for system in systems]
-    found, ties = find_complexes(substrate, candidates, evaluate)
+        for system, phi in zip(systems, phis, strict=True)
+    ]
+    found, ties = find_complexes(substrate, candidates)
     search.warn_dropped()
     return ComplexesResult(
         complexes=found,
-        records=tuple(
-            EvaluationRecord(
-                system=system,
-                phi=candidate.phi,
-                ii_ceiling=None if candidate.ceiling == math.inf else candidate.ceiling,
-            )
-            for candidate, system in zip(candidates, systems, strict=True)
-        ),
+        records=tuple(map(EvaluationRecord, systems, phis)),
         ties=tuple(tuple(c.system_provider() for c in tied) for tied in ties),
     )

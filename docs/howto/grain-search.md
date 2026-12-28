@@ -93,8 +93,8 @@ To see how clear the outcome is, compare the complex with the systems that it ex
 ```{code-cell} python
 print("Margin:", round(best.exclusion_margin, 4))
 
-others = [system for system in best.excluded if system.phi is not None]
-for system in sorted(others, key=lambda system: system.phi, reverse=True)[:3]:
+others = sorted(best.excluded, key=lambda system: system.phi, reverse=True)
+for system in others[:3]:
     units = [(unit.constituents, unit.mapping) for unit in system.macro_units]
     print(round(float(system.phi), 4), units)
 ```
@@ -106,16 +106,9 @@ the 25 best, with the mapping of each group in parentheses:
 result.plot()
 ```
 
-Two rows on the card of the result need an explanation:
-
-Ruled out by a bound on φ_s
-: Systems that PyPhi could rule out without computing their $\varphi_s$, because it can't
-  be higher than that of the complex.
-
-Unresolved ties
-: Groups of overlapping systems that have the same $\varphi_s$ and also the same $\Phi$.
-  None of them is a complex, even if their $\varphi_s$ is the highest. They are listed in
-  `result.ties`.
+The card of the result also counts the **unresolved ties**. These are groups of overlapping
+systems that have the same $\varphi_s$ and also the same $\Phi$. None of them is a complex,
+even if their $\varphi_s$ is the highest. They are listed in `result.ties`.
 
 ## Get the structure of a complex
 

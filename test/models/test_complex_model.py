@@ -52,9 +52,6 @@ def test_candidates_are_equal_if_their_content_is():
         [
             ExcludedCandidate((0, 2), 0.5, macro_units=macro_units({2})),
             ExcludedCandidate((0, 1), 0.9, macro_units=macro_units({2})),
-            ExcludedCandidate(
-                (0, 1), None, macro_units=macro_units({2}), ii_ceiling=0.5
-            ),
             ExcludedCandidate((0, 1), 0.5, macro_units=macro_units({1, 2})),
             ExcludedCandidate((0, 1), 0.5),
         ],
@@ -108,8 +105,6 @@ def test_a_complex_with_a_negative_phi_of_iit3_is_false():
         # A third system ruled out a candidate with a higher φₛ.
         ([2.0], None),
         ([2.0, 0.4], 0.6),
-        # The φₛ of a candidate is not always computed.
-        ([None, 0.4], 0.6),
     ],
 )
 def test_exclusion_margin_is_the_distance_to_the_nearest_rival(rivals, margin):

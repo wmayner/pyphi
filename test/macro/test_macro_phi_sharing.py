@@ -91,12 +91,7 @@ def test_twins_are_distinct_systems_with_the_same_tpms():
 def _new_search():
     """A search over the pair that has not evaluated anything yet."""
     return _Search(
-        exchangeable_pair(),
-        PAIR_STATE,
-        SearchBounds(),
-        parallel=None,
-        prune=None,
-        progress=None,
+        exchangeable_pair(), PAIR_STATE, SearchBounds(), parallel=None, progress=None
     )
 
 
@@ -120,32 +115,13 @@ class TestEvaluate:
         first, second, _other = _twins()
         with config.override(**presets.iit4_2023):
             search = _new_search()
-            assert search.phi(second) is None
             assert search.evaluate([first]) == search.evaluate([second])
         assert analyzed == [first]
-        assert search.phi(second) == search.phi(first)
 
     def test_a_system_in_an_unreachable_state_has_no_phi(self, analyzed):
         with config.override(**presets.iit4_2023):
             assert _new_search().evaluate([None, None]) == [0.0, 0.0]
         assert not analyzed
-
-    def test_states_found_for_the_bound_are_used_again(self, monkeypatch):
-        first, second, _other = _twins()
-        received = []
-
-        def recording(self, *, system_state):
-            received.append((self, system_state))
-            return type("Result", (), {"phi": 1.25})()
-
-        monkeypatch.setattr(MacroSystem, "sia", recording)
-        with config.override(**presets.iit4_2026):
-            search = _new_search()
-            search.bound([first, second])
-            assert search.evaluate([second, first]) == [1.25, 1.25]
-        ((analyzed, state),) = received
-        assert analyzed == second
-        assert state.cause.state == state.effect.state == (0,)
 
     @pytest.mark.parametrize(
         ("threshold", "each_in_parallel"),
@@ -185,9 +161,9 @@ class TestEvaluate:
         dispatched = []
         map_reduce = search.map_reduce
 
-        def recording(function, items, *more_items, **kwargs):
+        def recording(function, items, **kwargs):
             dispatched.append(items)
-            return map_reduce(function, items, *more_items, **kwargs)
+            return map_reduce(function, items, **kwargs)
 
         monkeypatch.setattr(search, "map_reduce", recording)
         with config.override(**presets.iit4_2023):
@@ -206,7 +182,7 @@ class TestEvaluate:
         first, _second, other = systems
         assert dispatched == [[first, other]]
 
-    @pytest.mark.parametrize("step", ["_build", "_certified_ceiling", "_compute_phi"])
+    @pytest.mark.parametrize("step", ["_build", "_compute_phi"])
     def test_every_step_is_done_by_workers(self, step, monkeypatch):
         function = getattr(search, step)
         threads = set()
@@ -249,7 +225,7 @@ SEARCHES = {
 def test_search_analyzes_systems_with_the_same_tpms_once(name, analyzed):
     factory, history, bounds = SEARCHES[name]
     with config.override(**presets.iit4_2023):
-        result = complexes(factory(), history, bounds=bounds, prune="off")
+        result = complexes(factory(), history, bounds=bounds)
     evaluated = [record.system for record in result.records]
     different = {system._fingerprint for system in evaluated}
     if name == "exchangeable pair":
@@ -271,19 +247,11 @@ def _complexes_record(result):
                 c.macro_units,
                 _hex(c.phi),
                 c.is_maximal,
-                [
-                    (
-                        e.unit_indices,
-                        _hex(e.phi),
-                        e.macro_units,
-                        _hex(e.ii_ceiling),
-                    )
-                    for e in c.excluded
-                ],
+                [(e.unit_indices, _hex(e.phi), e.macro_units) for e in c.excluded],
             )
             for c in result.complexes
         ],
-        [(r.system, _hex(r.phi), _hex(r.ii_ceiling)) for r in result.records],
+        [(r.system, _hex(r.phi)) for r in result.records],
         result.ties,
     )
 
@@ -309,22 +277,16 @@ def _units_record(result):
     )
 
 
-# The default (None) uses certified pruning under IIT 4.0 (2026).
-@pytest.mark.parametrize("prune", ["off", None])
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 @pytest.mark.parametrize("name", sorted(SEARCHES))
-def test_results_identical_with_and_without_sharing(name, preset, prune, monkeypatch):
+def test_results_identical_with_and_without_sharing(name, preset, monkeypatch):
     factory, history, bounds = SEARCHES[name]
 
     def run():
         with config.override(**getattr(presets, preset)):
             return (
-                _complexes_record(
-                    complexes(factory(), history, bounds=bounds, prune=prune)
-                ),
-                _units_record(
-                    intrinsic_units(factory(), history, bounds=bounds, prune=prune)
-                ),
+                _complexes_record(complexes(factory(), history, bounds=bounds)),
+                _units_record(intrinsic_units(factory(), history, bounds=bounds)),
             )
 
     shared = run()

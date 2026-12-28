@@ -97,7 +97,7 @@ def _structure_phi(system: Any) -> Score:
     return composition_score(system.ces())
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class Candidate:
     """A system that may be a complex.
 
@@ -105,9 +105,8 @@ class Candidate:
     ----------
     footprint : frozenset[int]
         The indices of its micro units.
-    phi : float or None
-        Its φₛ, or None if it has not been computed. :func:`exclusion_cascade` then
-        computes it if necessary, and stores it here.
+    phi : float
+        Its φₛ.
     sia_provider : Callable
         A function without arguments that returns its irreducibility analysis.
     system_provider : Callable
@@ -118,21 +117,14 @@ class Candidate:
     compute_big_phi : Callable, optional
         A function that takes the system and returns its Φ. By default, this
         computes the cause-effect structure.
-    ceiling : float, optional
-        An upper bound on its φₛ, for a candidate whose φₛ has not been computed.
     """
 
     footprint: frozenset[int]
-    phi: float | None
+    phi: float
     sia_provider: Callable[[], Any]
     system_provider: Callable[[], Any]
     macro_units: tuple[Any, ...] | None = None
     compute_big_phi: Callable[[Any], Score] = _structure_phi
-    ceiling: float = math.inf
-
-
-# Returns the φₛ of each candidate in a list.
-_Evaluate = Callable[[list[Candidate]], Iterable[float]]
 
 
 @dataclass(frozen=True)
@@ -299,60 +291,26 @@ def _resolve_phi_tied_group(
     return [c for c in tier if c in accepted], failed
 
 
-def _store_phi(candidates: list[Candidate], evaluate: _Evaluate | None) -> None:
-    """Compute the φₛ of candidates and store it in them."""
-    if evaluate is None:
-        raise ValueError("some candidates have no φₛ, so `evaluate` is needed")
-    for candidate, phi in zip(candidates, evaluate(candidates), strict=True):
-        if not numerics.le(phi, candidate.ceiling):
-            raise RuntimeError(
-                f"φₛ = {phi} exceeds its upper bound, which is {candidate.ceiling}"
-            )
-        candidate.phi = phi
-
-
-def exclusion_cascade(
-    candidates: Sequence[Candidate], evaluate: _Evaluate | None = None
-) -> CondensationOutcome:
+def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
     """Find the complexes among candidate systems.
 
     Parameters
     ----------
     candidates : Sequence[Candidate]
         The candidate systems, in any order.
-    evaluate : Callable, optional
-        A function that takes a list of candidates and returns the φₛ of each. It is
-        needed only if some have none. It is not called for a candidate that overlaps
-        a complex whose φₛ exceeds the upper bound on that of the candidate.
 
     Returns
     -------
     CondensationOutcome
         The complexes. Those with equal φₛ are in the order of ``candidates``.
-
-    Raises
-    ------
-    ValueError
-        If a φₛ is needed and there is no ``evaluate``.
-    RuntimeError
-        If a φₛ exceeds the upper bound that was given for it.
     """
-    remaining = list(candidates)
+    remaining = [c for c in candidates if _is_irreducible(c.phi)]
     accepted: list[Candidate] = []
     ties: list[tuple[Candidate, ...]] = []
-    while True:
-        known = {
-            c: c.phi for c in remaining if c.phi is not None and _is_irreducible(c.phi)
-        }
-        waiting = [c for c in remaining if c.phi is None]
-        # If no φₛ is known, start with the candidates with the highest upper bound.
-        top = max(known.values() or [c.ceiling for c in waiting], default=None)
-        if top is None:
-            break
-        if reach_top := [c for c in waiting if numerics.le(top, c.ceiling)]:
-            _store_phi(reach_top, evaluate)
-            continue
-        tier = [c for c, phi in known.items() if numerics.eq(phi, top)]
+    while remaining:
+        # numerics: exact — the next line selects all that equal it at the precision.
+        top = max(c.phi for c in remaining)
+        tier = [c for c in remaining if numerics.eq(c.phi, top)]
         winners, failed = _resolve_phi_tied_group(tier)
         accepted.extend(winners)
         ties.extend(failed)
@@ -360,47 +318,8 @@ def exclusion_cascade(
     return CondensationOutcome(tuple(accepted), tuple(ties))
 
 
-def _excluded_by(winner: Candidate, candidates: Iterable[Candidate]) -> list[Candidate]:
-    """Return the other candidates that overlap a complex and may have φₛ > 0."""
-    return [
-        c
-        for c in candidates
-        if c is not winner
-        and not winner.footprint.isdisjoint(c.footprint)
-        and _is_irreducible(c.ceiling if c.phi is None else c.phi)
-    ]
-
-
-def _evaluate_closest_rival(
-    winner: Candidate, rivals: list[Candidate], evaluate: _Evaluate
-) -> None:
-    """Compute φₛ for the rivals that may be the closest one to a complex.
-
-    This is the one with the highest φₛ that does not exceed that of the complex. The
-    difference is the margin of the complex.
-    """
-    phi = winner.phi
-    assert phi is not None
-
-    def closest() -> float:
-        # numerics: exact — the reported margin's rival, not a selection.
-        return max(
-            (c.phi for c in rivals if c.phi is not None and numerics.le(c.phi, phi)),
-            default=0.0,
-        )
-
-    for rival in sorted(
-        (c for c in rivals if c.phi is None), key=lambda c: c.ceiling, reverse=True
-    ):
-        if numerics.le(rival.ceiling, closest()):
-            break
-        _store_phi([rival], evaluate)
-
-
 def find_complexes(
-    substrate: Substrate,
-    candidates: Sequence[Candidate],
-    evaluate: _Evaluate | None = None,
+    substrate: Substrate, candidates: Sequence[Candidate]
 ) -> tuple[tuple[Complex, ...], tuple[tuple[Candidate, ...], ...]]:
     """Find the complexes among candidate systems, and what each of them excludes.
 
@@ -410,24 +329,18 @@ def find_complexes(
         The substrate of the systems.
     candidates : Sequence[Candidate]
         The candidate systems, in any order.
-    evaluate : Callable, optional
-        As for :func:`exclusion_cascade`. It is also called for candidates that may
-        determine the ``exclusion_margin`` of a complex.
 
     Returns
     -------
     complexes : tuple[Complex, ...]
         The complexes, from the highest φₛ to the lowest. The ``excluded`` of each one
-        are the candidates that share units with it and have φₛ > 0, or may have, in
-        the order of ``candidates``.
+        are the candidates that share units with it and have φₛ > 0, in the order of
+        ``candidates``.
     ties : tuple[tuple[Candidate, ...], ...]
         As in :class:`CondensationOutcome`.
     """
-
-    outcome = exclusion_cascade(candidates, evaluate)
-    if evaluate is not None:
-        for winner in outcome.accepted:
-            _evaluate_closest_rival(winner, _excluded_by(winner, candidates), evaluate)
+    outcome = exclusion_cascade(candidates)
+    irreducible = [c for c in candidates if _is_irreducible(c.phi)]
     complexes = tuple(
         Complex(
             sia=winner.sia_provider(),
@@ -436,12 +349,10 @@ def find_complexes(
             unit_indices=tuple(sorted(winner.footprint)),
             excluded=tuple(
                 ExcludedCandidate(
-                    tuple(sorted(c.footprint)),
-                    c.phi,
-                    macro_units=c.macro_units,
-                    ii_ceiling=c.ceiling if c.phi is None else None,
+                    tuple(sorted(c.footprint)), c.phi, macro_units=c.macro_units
                 )
-                for c in _excluded_by(winner, candidates)
+                for c in irreducible
+                if c is not winner and not winner.footprint.isdisjoint(c.footprint)
             ),
             macro_units=winner.macro_units,
         )

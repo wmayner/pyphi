@@ -1,6 +1,5 @@
 """Unit tests for recursive exclusion among candidate systems."""
 
-import random
 from types import SimpleNamespace
 
 import pytest
@@ -51,9 +50,9 @@ def _footprints(outcome):
     return [_footprint(c) for c in outcome.accepted]
 
 
-def _excluded(candidates, *args):
+def _excluded(candidates):
     """The excluded candidates of each complex, and their φₛ."""
-    found, _ = find_complexes(None, candidates, *args)
+    found, _ = find_complexes(None, candidates)
     return {c.unit_indices: [(e.unit_indices, e.phi) for e in c.excluded] for c in found}
 
 
@@ -228,125 +227,24 @@ def test_tied_isolated_candidates_never_escalate_to_big_phi():
     assert outcome.ties == ()
 
 
-def _positions(candidates, outcome):
-    """Where the complexes and the tied candidates are in the list of candidates."""
-    return [candidates.index(c) for c in outcome.accepted], [
-        [candidates.index(c) for c in tied] for tied in outcome.ties
+def test_an_excluded_candidate_cannot_connect_two_others():
+    """φₛ ties within the precision with the middle candidate, but not with the last.
+
+    If {0, 1} were still there, it and {2, 3} would tie for the highest φₛ, and
+    {2, 3} would be a complex without a comparison of its Φ to that of {3, 4}.
+    """
+    epsilon = numerics.tolerance()
+    candidates = [
+        _candidate({0}, 0.5),
+        _candidate({0, 1}, 0.4 + 1.5 * epsilon),
+        _candidate({2, 3}, 0.4 + 0.75 * epsilon, big_phi=1.0),
+        _candidate({3, 4}, 0.4, big_phi=2.0),
     ]
-
-
-def _on_demand(candidates, ceilings):
-    """The same candidates without φₛ, a function that computes it, and its calls."""
-    waiting = [
-        Candidate(
-            footprint=c.footprint,
-            phi=None,
-            sia_provider=c.sia_provider,
-            system_provider=c.system_provider,
-            ceiling=ceiling,
-        )
-        for c, ceiling in zip(candidates, ceilings, strict=True)
-    ]
-    phi = dict(zip(waiting, (c.phi for c in candidates), strict=True))
-    calls = []
-
-    def evaluate(batch):
-        calls.extend(map(_footprint, batch))
-        return [phi[c] for c in batch]
-
-    return waiting, evaluate, calls
-
-
-class TestComputingPhiOnDemand:
-    @pytest.mark.parametrize("preset", ["iit4_2023", "iit3"])
-    def test_result_is_the_same_as_with_phi_in_advance(self, preset):
-        rng = random.Random(0)
-        num_skipped = num_ties = 0
-        for _ in range(500):
-            candidates = [
-                _candidate(
-                    rng.sample(range(6), rng.randint(1, 4)),
-                    rng.choice([0.0, 1e-15, 0.1, 0.1 + 1e-14, 0.2, 0.5]),
-                    big_phi=rng.choice([1.0, 2.0, 2.0 + 1e-14, 3.0]),
-                )
-                for _ in range(rng.randint(1, 10))
-            ]
-            waiting, evaluate, calls = _on_demand(
-                candidates, [c.phi + rng.choice([0.0, 0.05, 0.4]) for c in candidates]
-            )
-            with config.override(**getattr(presets, preset)):
-                expected = exclusion_cascade(candidates)
-                outcome = exclusion_cascade(waiting, evaluate)
-            assert _positions(waiting, outcome) == _positions(candidates, expected)
-            assert len(calls) == sum(c.phi is not None for c in waiting)
-            num_skipped += len(candidates) - len(calls)
-            num_ties += len(outcome.ties)
-        assert num_skipped > 50
-        assert num_ties > 50
-
-    def test_phi_is_computed_only_if_it_can_matter(self):
-        candidates = [
-            _candidate({0, 1}, 1.0),
-            _candidate({1, 2}, 0.5),  # overlaps the first, whose φₛ is above its bound
-            _candidate({3}, 0.25),  # overlaps neither
-        ]
-        waiting, evaluate, calls = _on_demand(candidates, [1.0, 0.6, 0.3])
-        outcome = exclusion_cascade(waiting, evaluate)
-        assert _footprints(outcome) == [(0, 1), (3,)]
-        assert calls == [(0, 1), (3,)]
-        assert waiting[1].phi is None
-
-    def test_an_excluded_candidate_cannot_connect_two_others(self):
-        """φₛ ties within the precision with the middle candidate, but not with the last.
-
-        If {0, 1} were still there, it and {2, 3} would tie for the highest φₛ, and
-        {2, 3} would be a complex without a comparison of its Φ to that of {3, 4}.
-        """
-        epsilon = numerics.tolerance()
-        candidates = [
-            _candidate({0}, 0.5),
-            _candidate({0, 1}, 0.4 + 1.5 * epsilon),
-            _candidate({2, 3}, 0.4 + 0.75 * epsilon, big_phi=1.0),
-            _candidate({3, 4}, 0.4, big_phi=2.0),
-        ]
-        phis = [c.phi for c in candidates]
-        assert numerics.eq(phis[1], phis[2])
-        assert numerics.eq(phis[2], phis[3])
-        assert not numerics.eq(phis[1], phis[3])
-        waiting, evaluate, calls = _on_demand(candidates, phis)
-        for outcome in (
-            exclusion_cascade(candidates),
-            exclusion_cascade(waiting, evaluate),
-        ):
-            assert _footprints(outcome) == [(0,), (3, 4)]
-        assert (0, 1) not in calls
-
-    def test_the_closest_rival_of_a_complex_is_computed(self):
-        """It sets the margin of the complex. Rivals with a higher φₛ do not count."""
-        candidates = [
-            _candidate({2, 3}, 3.0),
-            _candidate({1, 2}, 2.0),
-            _candidate({0, 1}, 1.0),
-            _candidate({0}, 0.3),
-            _candidate({1}, 0.5),
-            _candidate({0}, 0.2),
-        ]
-        waiting, evaluate, calls = _on_demand(candidates, [3.0, 3.0, 1.0, 0.7, 0.6, 0.4])
-        assert _excluded(waiting, evaluate) == {
-            (2, 3): [((1, 2), 2.0)],
-            (0, 1): [((1, 2), 2.0), ((0,), 0.3), ((1,), 0.5), ((0,), None)],
-        }
-        assert calls == [(2, 3), (1, 2), (0, 1), (0,), (1,)]
-
-    def test_phi_above_its_bound_is_an_error(self):
-        waiting, evaluate, _ = _on_demand([_candidate({0, 1}, 1.0)], [0.5])
-        with pytest.raises(RuntimeError, match="upper bound"):
-            exclusion_cascade(waiting, evaluate)
-
-    def test_a_function_that_computes_phi_is_needed(self):
-        waiting, _, _ = _on_demand([_candidate({0, 1}, 1.0)], [1.0])
-        with pytest.raises(ValueError, match="evaluate"):
-            exclusion_cascade(waiting)
+    phis = [c.phi for c in candidates]
+    assert numerics.eq(phis[1], phis[2])
+    assert numerics.eq(phis[2], phis[3])
+    assert not numerics.eq(phis[1], phis[3])
+    assert _footprints(exclusion_cascade(candidates)) == [(0,), (3, 4)]
 
 
 @pytest.mark.parametrize(("preset", "num_complexes"), [("iit4_2023", 1), ("iit3", 0)])

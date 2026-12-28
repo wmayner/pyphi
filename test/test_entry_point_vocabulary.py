@@ -43,7 +43,6 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
             "progress",
             "seed",
             "bounds",
-            "prune",
         ):
             if name in params and f is not pyphi.optimize:
                 assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (f, name)
@@ -84,7 +83,7 @@ def test_campaigns_take_no_provenance_only_seed():
 def test_macro_search_options_are_keyword_only(f):
     params = inspect.signature(f).parameters
     assert "parallel_kwargs" not in params
-    for name in ("bounds", "parallel", "prune", "progress"):
+    for name in ("bounds", "parallel", "progress"):
         assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, name
 
 
