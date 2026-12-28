@@ -28,8 +28,10 @@ from pyphi import connectivity
 from pyphi import numerics
 from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
+from pyphi.conf.constraints import incompatibility
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism.base import FORMALISM_REGISTRY
 from pyphi.formalism.queries import distinction
 from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
 from pyphi.measures.ces import ces_distance
@@ -68,21 +70,23 @@ def _check_active_version(system: System) -> None:
     another one selected the results would mix two versions of IIT. The system must
     condition on its background units as IIT 3.0 does.
     """
-    from pyphi.conf._field_routing import ConfigurationError
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.base import check_background_conditioning_compatible
-
     version = config.formalism.iit.version
     if version != "IIT_3_0":
-        raise ConfigurationError(
+        raise conf.ConfigurationError(
             f"The functions of pyphi.formalism.iit3 need the settings of IIT 3.0, but "
             f"the selected version is {version!r}. Call them inside "
             f"`with pyphi.config.override(**pyphi.iit3):`."
         )
-    check_background_conditioning_compatible(
-        FORMALISM_REGISTRY[version],
-        system._resolved_background_conditioning(),  # pyright: ignore[reportPrivateUsage]
-    )
+    pinned = system.background_conditioning
+    if pinned is not None and config.infrastructure.validate_config:
+        message = incompatibility(
+            FORMALISM_REGISTRY[version],
+            "background_conditioning",
+            pinned,
+            f"The system's background_conditioning={pinned!r}",
+        )
+        if message is not None:
+            raise conf.ConfigurationError(message)
     system._recheck_state()  # pyright: ignore[reportPrivateUsage]
 
 
@@ -424,22 +428,7 @@ def sia_partitions(
     -------
     list[DirectedBipartition]
         The partitions.
-
-    Raises
-    ------
-    ValueError
-        If the option is neither ``"DIRECTED_BIPARTITION"`` nor
-        ``"DIRECTED_BIPARTITION_CUT_ONE"``.
     """
-    scheme = config.formalism.iit.system_partition_scheme
-    from pyphi.formalism.iit3.formalism import IIT3Formalism
-
-    valid = IIT3Formalism.compatible_system_partition_schemes
-    if valid is not None and scheme not in valid:
-        raise ValueError(
-            "IIT 3.0 calculations must use one of the following system "
-            f"partition schemes: {sorted(valid)}; got {scheme}"
-        )
     scheme_fn: Any = system_partition_types[config.formalism.iit.system_partition_scheme]
     return list(scheme_fn(nodes, unit_labels=unit_labels))
 

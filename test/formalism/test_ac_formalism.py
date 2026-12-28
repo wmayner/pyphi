@@ -14,7 +14,6 @@ from pyphi.formalism.actual_causation.formalism import _resolve_ac_measures
 from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from pyphi.formalism.base import ActualCausationFormalism
 from pyphi.formalism.base import ActualCausationFormalismRegistry
-from pyphi.formalism.base import MeasureNotCompatibleError
 
 
 def test_ac_formalism_registry_exists_and_is_typed():
@@ -53,18 +52,8 @@ def test_ac2019_formalism_registered_and_satisfies_protocol():
     assert "WPMI" in formalism.compatible_measures
 
 
-def test_ac_formalism_rejects_incompatible_measure():
-    formalism = ACTUAL_CAUSATION_FORMALISM_REGISTRY["AC_2019"]
-    # An IIT measure name is not in AC's compatible_measures.
-    with pytest.raises(MeasureNotCompatibleError):
-        _resolve_ac_measures(
-            formalism, alpha_measure_name="GENERALIZED_INTRINSIC_DIFFERENCE"
-        )
-
-
 def test_ac_formalism_resolves_default_measures():
-    formalism = ACTUAL_CAUSATION_FORMALISM_REGISTRY["AC_2019"]
-    resolved = _resolve_ac_measures(formalism)
+    resolved = _resolve_ac_measures()
     assert callable(resolved["alpha_measure"])
     assert callable(resolved["partitioned_repertoire_scheme"])
 

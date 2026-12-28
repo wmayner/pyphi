@@ -36,9 +36,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._field_routing import FILE_VERSION_ADVICE
 from pyphi.conf._field_routing import ConfigurationError
-from pyphi.conf._field_routing import UnregisteredValueError
 from pyphi.conf._global import _GlobalConfig
 from pyphi.conf._helpers import fallback
 from pyphi.conf._helpers import parallel_kwargs
@@ -55,36 +53,7 @@ from pyphi.conf.snapshot import ConfigSnapshot
 
 PYPHI_USER_CONFIG_PATH = Path("pyphi_config.yml")
 
-
 config: _GlobalConfig = _GlobalConfig()
-
-
-def _config_file_error(
-    error: ConfigurationError, *, combination: bool = False
-) -> ConfigurationError:
-    """Return ``error`` with a message that says it comes from ``pyphi_config.yml``.
-
-    Used for errors raised while ``import pyphi`` applies the file.
-    ``combination`` marks an error about options that do not agree. Its message
-    also says how to select a version of IIT in the file.
-    """
-    message = f"{PYPHI_USER_CONFIG_PATH.resolve()} is not a valid configuration: {error}"
-    if combination and not isinstance(error, UnregisteredValueError):
-        message += " " + FILE_VERSION_ADVICE
-    return type(error)(message)
-
-
-_USER_CONFIG_CHANGED: bool = False
-_default_snapshot = config.snapshot()
-try:
-    config.load_yaml(PYPHI_USER_CONFIG_PATH)
-except FileNotFoundError:
-    pass
-except ConfigurationError as error:
-    raise _config_file_error(error) from None
-else:
-    _USER_CONFIG_CHANGED = config.snapshot() != _default_snapshot
-
 
 __all__ = [
     "FIELD_TO_LAYER",

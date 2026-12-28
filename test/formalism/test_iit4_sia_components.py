@@ -450,16 +450,14 @@ class TestNullSIAIntrinsicInformation:
         return System(substrate, state=(1, 1))
 
     def test_null_sia_with_real_system_state_reports_none(self):
-        from pyphi.formalism.base import FORMALISM_REGISTRY
         from pyphi.formalism.iit4 import sia as iit4_sia
         from pyphi.formalism.iit4 import system_intrinsic_specification
-        from pyphi.formalism.iit4.formalism import _resolve_system_measures
 
         with config.override(**presets.iit4_2026):
             system = self._reducible_system()
-            formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-            system_measure, specification_measure = _resolve_system_measures(
-                formalism, None, None
+            system_measure = resolve_system_measure(config.system_phi_measure)
+            specification_measure = resolve_mechanism_measure(
+                config.specification_measure
             )
             system_state = system_intrinsic_specification(
                 system, specification_measure=specification_measure

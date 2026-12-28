@@ -28,11 +28,6 @@ __all__ = [
     "FormalismRegistry",
     "MeasureNotCompatibleError",
     "PhiFormalism",
-    "check_background_conditioning_compatible",
-    "check_measure_compatible",
-    "check_mechanism_partition_scheme_compatible",
-    "check_sia_tie_strategy_compatible",
-    "check_specification_measure_compatible",
 ]
 
 
@@ -69,6 +64,7 @@ class PhiFormalism(Protocol):
       ``compatible_measures`` does;
     - ``compatible_specification_measures`` limits ``specification_measure``;
     - ``compatible_ces_measures`` limits ``ces_measure``;
+    - ``compatible_mip_searches`` limits ``mip_search``;
     - ``compatible_sia_tie_strategies`` limits ``sia_tie_resolution``;
     - ``compatible_background_conditioning`` limits ``background_conditioning``.
 
@@ -179,197 +175,12 @@ class PhiFormalism(Protocol):
 
 
 class MeasureNotCompatibleError(Exception):
-    """Raised when a measure is not one that the version of IIT in use can have.
+    """Raised when a measure given to a call is not one that the version of IIT can have.
 
     With another measure, the result would not be the φ that this version defines.
-    Each version lists the names of its measures in ``compatible_measures``.
+    Each version lists the names of its measures in ``compatible_measures``. A measure
+    in the configuration raises :class:`~pyphi.conf.ConfigurationError` when it is set.
     """
-
-
-def check_measure_compatible(
-    formalism: PhiFormalism, measure: str, *, fix: str | None = None
-) -> None:
-    """Raise an error if a version of IIT cannot use a measure.
-
-    Parameters
-    ----------
-    formalism : PhiFormalism
-        The version of IIT.
-    measure : str
-        The name of the measure.
-    fix : str, optional
-        Advice for the error message, in place of how to select another version.
-
-    Raises
-    ------
-    MeasureNotCompatibleError
-        If ``measure`` is not in ``formalism.compatible_measures``.
-    """
-    if measure not in formalism.compatible_measures:
-        if fix is None:
-            fix = (
-                "Fix: use one of those, or select a version of IIT that defines "
-                f"{measure!r} with its preset (for example "
-                "pyphi.config.override(**pyphi.iit3)) or the formalism= argument "
-                "of pyphi.analyze, which set the version and its measures together."
-            )
-        raise MeasureNotCompatibleError(
-            f"Measure {measure!r} is not compatible with "
-            f"formalism {formalism.name!r}. Compatible measures for "
-            f"this formalism: {sorted(formalism.compatible_measures)}. {fix}"
-        )
-
-
-def check_sia_tie_strategy_compatible(formalism: PhiFormalism, strategy: Any) -> None:
-    """Raise an error if a version of IIT cannot choose a minimum partition this way.
-
-    This matters for IIT 3.0, whose system analyses lack some of the values that
-    the tie-resolution options compare.
-
-    Parameters
-    ----------
-    formalism : PhiFormalism
-        The version of IIT.
-    strategy : str or list[str]
-        A value for ``config.formalism.iit.sia_tie_resolution``.
-
-    Raises
-    ------
-    ConfigurationError
-        If one of the names is not in ``formalism.compatible_sia_tie_strategies``.
-    """
-    compatible = getattr(formalism, "compatible_sia_tie_strategies", None)
-    if compatible is None:
-        return
-    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    for component in components:
-        if component not in compatible:
-            from pyphi.conf import ConfigurationError
-
-            raise ConfigurationError(
-                f"formalism.iit.sia_tie_resolution component {component!r} is "
-                f"not compatible with formalism {formalism.name!r}. Compatible "
-                f"SIA tie strategies for this formalism: {sorted(compatible)}. "
-                f"Fix: set formalism.iit.sia_tie_resolution to use only those "
-                f"(the shipped preset uses ['PHI', 'PARTITION_LEX']), or "
-                f"change formalism.iit.version."
-            )
-
-
-def _validate_config_enabled() -> bool:
-    """Whether ``config.infrastructure.validate_config`` is on."""
-    from pyphi.conf import config
-
-    return bool(config.infrastructure.validate_config)
-
-
-def check_specification_measure_compatible(
-    formalism: PhiFormalism, measure: str
-) -> None:
-    """Raise an error if a version of IIT cannot use a measure to find specified states.
-
-    Nothing is checked if ``config.infrastructure.validate_config`` is False.
-
-    Parameters
-    ----------
-    formalism : PhiFormalism
-        The version of IIT.
-    measure : str
-        A value for ``config.formalism.iit.specification_measure``.
-
-    Raises
-    ------
-    MeasureNotCompatibleError
-        If ``measure`` is not in ``formalism.compatible_specification_measures``.
-    """
-    compatible = getattr(formalism, "compatible_specification_measures", None)
-    if compatible is None:
-        return
-    if not _validate_config_enabled():
-        return
-    if measure not in compatible:
-        raise MeasureNotCompatibleError(
-            f"Specification measure {measure!r} is not compatible with "
-            f"formalism {formalism.name!r}. Compatible specification "
-            f"measures for this formalism: {sorted(compatible)}. Fix: set "
-            f"config.formalism.iit.specification_measure to one of those, "
-            f"or change config.formalism.iit.version."
-        )
-
-
-def check_background_conditioning_compatible(
-    formalism: PhiFormalism, value: str
-) -> None:
-    """Raise an error if a version of IIT cannot treat background units this way.
-
-    Nothing is checked if ``config.infrastructure.validate_config`` is False.
-
-    Parameters
-    ----------
-    formalism : PhiFormalism
-        The version of IIT.
-    value : str
-        A value for ``config.formalism.iit.background_conditioning``.
-
-    Raises
-    ------
-    ConfigurationError
-        If ``value`` is not in ``formalism.compatible_background_conditioning``.
-    """
-    compatible = getattr(formalism, "compatible_background_conditioning", None)
-    if compatible is None:
-        return
-    if not _validate_config_enabled():
-        return
-    if value not in compatible:
-        from pyphi.conf import ConfigurationError
-
-        raise ConfigurationError(
-            f"background_conditioning {value!r} is not compatible with "
-            f"formalism {formalism.name!r}. Compatible conventions for this "
-            f"formalism: {sorted(compatible)}. Fix: set "
-            f"formalism.iit.background_conditioning to one of those (the "
-            f"shipped IIT 3.0 preset uses 'CONDITION_CURRENT_STATE'), or "
-            f"change formalism.iit.version."
-        )
-
-
-def check_mechanism_partition_scheme_compatible(
-    formalism: PhiFormalism, scheme: str
-) -> None:
-    """Raise an error if a version of IIT cannot use a set of mechanism partitions.
-
-    Nothing is checked if ``config.infrastructure.validate_config`` is False.
-
-    Parameters
-    ----------
-    formalism : PhiFormalism
-        The version of IIT.
-    scheme : str
-        A value for ``config.formalism.iit.mechanism_partition_scheme``.
-
-    Raises
-    ------
-    ConfigurationError
-        If ``scheme`` is not in
-        ``formalism.compatible_mechanism_partition_schemes``.
-    """
-    compatible = getattr(formalism, "compatible_mechanism_partition_schemes", None)
-    if compatible is None:
-        return
-    if not _validate_config_enabled():
-        return
-    if scheme not in compatible:
-        from pyphi.conf import ConfigurationError
-
-        raise ConfigurationError(
-            f"formalism.iit.mechanism_partition_scheme={scheme!r} is not "
-            f"compatible with formalism {formalism.name!r}. Compatible "
-            f"mechanism partition schemes for this formalism: "
-            f"{sorted(compatible)}. Fix: set "
-            f"formalism.iit.mechanism_partition_scheme to one of those, or "
-            f"change formalism.iit.version."
-        )
 
 
 class FormalismRegistry(InstanceRegistry[PhiFormalism]):

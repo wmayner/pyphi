@@ -90,29 +90,16 @@ def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
 def _mip_options(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Check the options of a search for a mechanism's minimum partition.
 
-    The names of measures are replaced by the measures. A measure that the active
-    version of IIT does not define raises
-    :class:`~pyphi.formalism.base.MeasureNotCompatibleError`.
+    The names of measures are replaced by the measures.
     """
-    from pyphi.conf import config as _config
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.base import check_measure_compatible
-    from pyphi.formalism.base import check_specification_measure_compatible
     from pyphi.measures.distribution import resolve_mechanism_measure
     from pyphi.models.state_specification import StateSpecification
 
-    formalism = FORMALISM_REGISTRY[_config.formalism.iit.version]
-    for name, check in (
-        ("mechanism_measure", check_measure_compatible),
-        ("specification_measure", check_specification_measure_compatible),
-    ):
-        if kwargs.get(name) is None:
-            continue
-        measure = _resolve_measure(name, kwargs[name], resolve_mechanism_measure)
-        measure_name = getattr(measure, "name", None)
-        if measure_name is not None:
-            check(formalism, measure_name)
-        kwargs[name] = measure
+    for name in ("mechanism_measure", "specification_measure"):
+        if kwargs.get(name) is not None:
+            kwargs[name] = _resolve_measure(
+                name, kwargs[name], resolve_mechanism_measure
+            )
     state = kwargs.get("state")
     if state is not None and not isinstance(state, StateSpecification):
         raise TypeError(
@@ -2207,22 +2194,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         kwargs: dict[str, Any],
     ) -> Any:
         """Check the arguments of a search for the minimum partition, and run it."""
-        from pyphi.conf import config as _config
         from pyphi.formalism import find_mip as _find_mip
-        from pyphi.measures.distribution import resolve_mechanism_measure
 
         _reject_unknown(caller, kwargs, *_MIP_OPTIONS)
         direction = validate._coerce_direction(direction)
         kwargs = _mip_options(kwargs)
-        if _config.formalism.iit.version != "IIT_3_0":
-            kwargs.setdefault(
-                "mechanism_measure",
-                resolve_mechanism_measure(_config.formalism.iit.mechanism_phi_measure),
-            )
-            kwargs.setdefault(
-                "specification_measure",
-                resolve_mechanism_measure(_config.formalism.iit.specification_measure),
-            )
         return _find_mip(self, direction, mechanism, purview, **kwargs)
 
     def cause_mip(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:

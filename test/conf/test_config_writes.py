@@ -13,6 +13,7 @@ import pyphi
 from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.conf._field_routing import UnregisteredValueError
 
 
 @pytest.fixture(autouse=True)
@@ -91,16 +92,6 @@ class TestEveryWritePathIsChecked:
         config["infrastructure.progress_bars"] = False
         assert config.parallel is True
         assert config.progress_bars is False
-
-    def test_install_snapshot_is_not_checked(self):
-        """Workers install the parent's snapshot wholesale, without the check."""
-        snap = config.snapshot()
-        iit = dataclasses.replace(snap.formalism.iit, version="IIT_3_0")
-        mixed = dataclasses.replace(
-            snap, formalism=dataclasses.replace(snap.formalism, iit=iit)
-        )
-        config.install_snapshot(mixed)
-        assert config.formalism.iit.version == "IIT_3_0"
 
 
 class TestDocumentedVersionSwitches:
@@ -238,7 +229,7 @@ class TestAWriteOfTheWrongTypeIsUndone:
         before = config.snapshot()
         monkeypatch.setattr(constraints, "check_config_constraints", explode)
         with pytest.raises(RuntimeError, match="check failed"):
-            config.precision = 3
+            config.shortcircuit_sia = False
         assert config.snapshot() == before
 
 
@@ -249,9 +240,9 @@ class TestValuesThatWouldFailLaterAreRejected:
     @pytest.mark.parametrize(
         ("path", "value", "match"),
         [
-            ("actual_causation.version", "NOPE", "actual-causation formalism"),
-            ("actual_causation.alpha_measure", "NOPE", "alpha measure"),
-            ("actual_causation.alpha_measure", "KLD", "alpha measure"),
+            ("actual_causation.version", "NOPE", "not a registered name"),
+            ("actual_causation.alpha_measure", "NOPE", "not a registered name"),
+            ("actual_causation.alpha_measure", "KLD", "not a registered name"),
             ("infrastructure.parallel_workers", 0, "must not be 0"),
             ("infrastructure.parallel_backend", "nope", "parallel_backend"),
             ("infrastructure.memory_ceiling_percentage", 200, "between 0 and 100"),
@@ -266,7 +257,7 @@ class TestValuesThatWouldFailLaterAreRejected:
                 {"chunksize": 0},
                 "at least 1",
             ),
-            ("iit.mip_tie_resolution", [], "non-empty"),
+            ("iit.mip_tie_resolution", [], "not a registered name"),
             ("infrastructure.repr_max_table_rows", "x", "must be int"),
             ("infrastructure.repr_max_table_rows", -1, "at least 0"),
             ("infrastructure.memory_ceiling_bytes", -5, "number of bytes"),
@@ -278,22 +269,6 @@ class TestValuesThatWouldFailLaterAreRejected:
         with pytest.raises(ValueError, match=match):
             config[path] = value
         assert config.snapshot() == before
-
-    def test_an_alpha_measure_the_version_does_not_accept_is_not_called_unregistered(
-        self,
-    ):
-        from pyphi.measures.distribution import actual_causation_measures
-
-        @actual_causation_measures.register("ALWAYS_ZERO_TEST")
-        def always_zero(a, b):
-            return 0
-
-        try:
-            with pytest.raises(ValueError, match="accepts") as error:
-                config["actual_causation.alpha_measure"] = "ALWAYS_ZERO_TEST"
-            assert "not a registered" not in str(error.value)
-        finally:
-            actual_causation_measures.store.pop("ALWAYS_ZERO_TEST", None)
 
     def test_numpy_values_are_accepted_in_level_settings(self):
         import numpy as np
@@ -324,18 +299,6 @@ class TestValuesThatWouldFailLaterAreRejected:
         with config.override(memory_ceiling_bytes=0):
             assert config.infrastructure.memory_ceiling_bytes == 0
 
-    def test_an_actual_causation_measure_error_does_not_recommend_iit_presets(self):
-        from pyphi.formalism.actual_causation.formalism import _resolve_ac_measures
-        from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
-        from pyphi.formalism.base import MeasureNotCompatibleError
-
-        with pytest.raises(MeasureNotCompatibleError) as raised:
-            _resolve_ac_measures(
-                ACTUAL_CAUSATION_FORMALISM_REGISTRY["AC_2019"], alpha_measure_name="KLD"
-            )
-        assert "iit3" not in str(raised.value)
-        assert "actual_causation.alpha_measure" in str(raised.value)
-
 
 class TestEveryWritePathReportsATypoAlike:
     """A misspelt option raises ConfigurationError with a suggestion, whichever
@@ -364,9 +327,14 @@ class TestEveryWritePathReportsATypoAlike:
         with pytest.raises(ConfigurationError) as raised:
             config.mechanism_phi_measure = "INTRINSIC_INFO"
         message = str(raised.value)
-        assert "not a registered measure" in message
+        assert "not a registered name" in message
         assert "Did you mean 'INTRINSIC_INFORMATION'" in message
         assert "must agree" not in message
+
+    @pytest.mark.parametrize("version", [4.0, "IIT_4_0"])
+    def test_a_version_that_does_not_exist_recommends_the_presets(self, version):
+        with pytest.raises(UnregisteredValueError, match=r"override\(\*\*pyphi\.iit4"):
+            config["iit.version"] = version
 
     def test_override_of_the_version_alone_recommends_its_preset(self):
         with (

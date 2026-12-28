@@ -89,6 +89,7 @@ from pyphi.formalism.queries import _reports_purview_margin
 from pyphi.formalism.queries import evaluate_partition
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import pointwise_mutual_information
+from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models.partitions import JointPartition
@@ -2617,11 +2618,7 @@ def find_mice_from_tables(
     out before this search
     (:func:`pyphi.formalism.iit4._dependence.candidate_purviews`).
     """
-    from pyphi.formalism import FORMALISM_REGISTRY
-    from pyphi.formalism.iit4.formalism import _resolve_mip_measures
-
-    version = config.formalism.iit.version
-    if version not in ("IIT_4_0_2023", "IIT_4_0_2026"):
+    if config.formalism.iit.version not in ("IIT_4_0_2023", "IIT_4_0_2026"):
         return None
     if not (_kernels.enabled() and _kernels.supports(system)):
         return None
@@ -2634,12 +2631,14 @@ def find_mice_from_tables(
     ):
         return None
 
-    formalism = FORMALISM_REGISTRY[version]
-    mechanism_measure, specification_measure = _resolve_mip_measures(
-        formalism, None, None
+    mechanism_measure = resolve_mechanism_measure(
+        config.formalism.iit.mechanism_phi_measure
     )
     if mechanism_measure is not generalized_intrinsic_difference:
         return None
+    specification_measure = resolve_mechanism_measure(
+        config.formalism.iit.specification_measure
+    )
 
     tolerance = 10.0 ** -int(config.numerics.precision)
     # A large input alphabet can change the summation order of both the

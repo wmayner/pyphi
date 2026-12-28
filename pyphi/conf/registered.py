@@ -9,6 +9,7 @@ was saved.
 
 from __future__ import annotations
 
+import functools
 import importlib
 import os
 import sys
@@ -68,6 +69,12 @@ REGISTRIES: dict[str, dict[str, _Registries]] = {
 _IMPORT_ID = uuid.uuid4().hex
 
 
+@functools.cache
+def load_registry(module: str, attribute: str) -> Any:
+    """Return a registry of :data:`REGISTRIES`, given its module and attribute."""
+    return getattr(importlib.import_module(module), attribute)
+
+
 class RegisteredEntry(NamedTuple):
     """An entry of a registry that an option names."""
 
@@ -90,14 +97,11 @@ def registered_entries(formalism: FormalismConfig) -> Iterator[RegisteredEntry]:
         for option, registries in options.items():
             value = getattr(getattr(formalism, section), option)
             for name in (value,) if isinstance(value, str) else value:
-                for module, attribute in registries:
-                    registry = getattr(importlib.import_module(module), attribute)
+                for path in registries:
+                    registry = load_registry(*path)
                     if name in registry:
                         yield RegisteredEntry(
-                            f"{section}.{option}",
-                            (module, attribute),
-                            name,
-                            registry[name],
+                            f"{section}.{option}", path, name, registry[name]
                         )
 
 
@@ -126,10 +130,10 @@ def install_entries(sent: tuple[Any, ...]) -> None:
     process, entries = sent
     if process == _this_process():
         return  # The workers of a Dask cluster can be threads of the caller.
-    for (module, attribute), name, entry, properties in entries:
+    for registry, name, entry, properties in entries:
         if properties:
             vars(entry).update(properties)
-        getattr(importlib.import_module(module), attribute).store[name] = entry
+        load_registry(*registry).store[name] = entry
 
 
 def is_part_of_pyphi(entry: Any) -> bool:

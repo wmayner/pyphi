@@ -14,7 +14,6 @@ from typing import TypedDict
 
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.formalism.base import check_measure_compatible
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.protocols import MechanismPartitionScheme
 
@@ -37,45 +36,23 @@ class _Algorithms(TypedDict):
     partitioned_repertoire_scheme: Callable[[System, Direction, Any], Any]
 
 
-def _resolve_ac_measures(
-    formalism: Any,
-    *,
-    alpha_measure_name: str | None = None,
-    partitioned_repertoire_scheme_name: str | None = None,
-    mechanism_partition_scheme_name: str | None = None,
-) -> _Algorithms:
-    """Return the measure and partition rules for an analysis, as functions.
+def _resolve_ac_measures() -> _Algorithms:
+    """Return the configured measure and partition rules, as functions.
 
-    Each is taken from the configuration unless its name is given. They are looked up
-    once, and the functions themselves are passed to parallel workers. Raises
-    ``MeasureNotCompatibleError`` if the formalism does not accept the measure.
+    They are looked up once for an analysis, and the functions themselves are passed
+    to parallel workers.
     """
     from pyphi.measures.distribution import resolve_actual_causation_measure
 
     ac = config.formalism.actual_causation
-    alpha_name = (
-        alpha_measure_name if alpha_measure_name is not None else ac.alpha_measure
-    )
-    check_measure_compatible(
-        formalism,
-        alpha_name,
-        fix="Fix: set pyphi.config['actual_causation.alpha_measure'] to one of those.",
-    )
-
-    pr_name = (
-        partitioned_repertoire_scheme_name
-        if partitioned_repertoire_scheme_name is not None
-        else ac.partitioned_repertoire_scheme
-    )
-    mp_name = (
-        mechanism_partition_scheme_name
-        if mechanism_partition_scheme_name is not None
-        else ac.mechanism_partition_scheme
-    )
     return {
-        "mechanism_partition_scheme": compute.partition_types[mp_name],
-        "alpha_measure": resolve_actual_causation_measure(alpha_name),
-        "partitioned_repertoire_scheme": compute.partitioned_repertoire_schemes[pr_name],
+        "mechanism_partition_scheme": compute.partition_types[
+            ac.mechanism_partition_scheme
+        ],
+        "alpha_measure": resolve_actual_causation_measure(ac.alpha_measure),
+        "partitioned_repertoire_scheme": compute.partitioned_repertoire_schemes[
+            ac.partitioned_repertoire_scheme
+        ],
     }
 
 
@@ -106,9 +83,7 @@ class AC2019Formalism:
     def _algorithms(self) -> _Algorithms:
         # The registered instance stays unbound so the next request sees
         # configuration changes, even if the previous sweep was interrupted.
-        return (
-            self._resolved if self._resolved is not None else _resolve_ac_measures(self)
-        )
+        return self._resolved if self._resolved is not None else _resolve_ac_measures()
 
     def evaluate_account(
         self,
