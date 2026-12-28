@@ -81,20 +81,16 @@ of calibration. Investigate a regression before changing a reference.
 The budget is six times the reference with a 100 ms minimum. Only a
 missed budget triggers retries, and three misses fail the test.
 
-`test/integration/test_perf_counters.py` pins deterministic cProfile call
-counts for the frames in `test/golden/perf.py::FRAMES`, which cover two
-regression classes. *Redundant work* — the same operation performed more often
-than necessary — is counted at PyPhi frames. *Cost per operation* — the same
-operations, each more expensive — is counted at the frames dictionary collision
-handling passes through (`Mapping.__eq__`, `FrozenMap.__getitem__`), because a
-cache-key type whose hash stops separating distinct keys leaves every PyPhi
-count identical while making each cache operation a linear scan. A new
-cache-key type must also be declared in
-`test/data_structures/test_hash_quality.py`, whose companion test instruments
-registered caches at admission during real analyses and checks arguments on
-misses of module-level `functools` caches. A coarse performance gate also
-counts all calls into `pyphi/`, allowing 5% above each baseline, including
-macro search, complexes, and `analyze()`.
+`test/integration/test_perf_counters.py` counts the calls into `pyphi/` that some
+analyses make, and fails when one makes 5% more than the number stored there. This
+shows repeated work, and caches that no longer find their entries. It can't show that
+the same calls have become slower: that is left to the nightly benchmarks. When a
+change is meant to alter the numbers, `just call-counts` prints new ones.
+
+Declare a new cache-key type in `test/data_structures/test_hash_quality.py`. If its
+hash stops separating different keys, every lookup becomes a linear scan. A companion
+test instruments registered caches at admission during real analyses and checks
+arguments on misses of module-level `functools` caches.
 
 The suite shares pure combinatorial caches and content-keyed repertoire
 entries. Use fresh systems and explicit cache scopes for tests that

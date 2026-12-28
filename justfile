@@ -57,13 +57,9 @@ bench-dashboard:
 bench-compare:
     cd benchmarks && uv run asv continuous --python=same HEAD~1 HEAD
 
-# Run the deterministic perf-counter gate (the PR-blocking check)
-perf-gate:
-    uv run pytest test/integration/test_perf_counters.py
-
-# Regenerate the pinned perf call counts (review the diff like a golden)
-perf-pins:
-    uv run python scripts/gen_perf_counts.py
+# Print the number of calls that some analyses make, to update test_perf_counters.py
+call-counts:
+    uv run python -m test.integration.test_perf_counters
 
 # Render the unreleased changelog from changelog.d/ fragments (no files changed)
 changelog-draft:
