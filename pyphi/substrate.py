@@ -149,7 +149,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def __init__(
         self,
-        tpm: ArrayLike | dict[str, Any] | FactoredTPM | None = None,
+        tpm: ArrayLike | FactoredTPM | None = None,
         cm: ArrayLike | None = None,
         unit_labels: Sequence[str] | UnitLabels | None = None,
         *,
@@ -202,7 +202,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @staticmethod
     def _coerce_joint_array(
-        tpm: NDArray[np.float64] | dict[str, Any] | Any,
+        tpm: ArrayLike | None,
         cm: ArrayLike | None = None,
     ) -> NDArray[np.float64]:
         """Return the transition probabilities as an array with one axis for each unit.
@@ -211,16 +211,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         are checked later, when the :class:`~pyphi.core.tpm.factored.FactoredTPM` is
         created.
         """
-        if isinstance(tpm, dict):
-            key = "_tpm" if "_tpm" in tpm else "tpm"
-            data: Any = tpm[key]
-        elif hasattr(tpm, "to_array"):
-            # Guarded by the ``hasattr(tpm, 'to_array')`` check above.
-            data = tpm.to_array()  # pyright: ignore[reportAttributeAccessIssue]
-        else:
-            data = tpm
-
-        arr = np.asarray(data, dtype=np.float64)
+        try:
+            arr = np.asarray(tpm, dtype=np.float64)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"tpm is not an array of probabilities: {error}") from None
         # Explicit-alphabet shape: (*alphabet_sizes, n_units, max_alphabet).
         # Detected when ndim == n + 2 with a leading per-axis alphabet block.
         # For binary substrates that's (2, ..., 2, n, 2) where ndim == n + 2
@@ -242,18 +236,24 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         # A non-square 2-D array can only be a binary state-by-unit TPM, which
         # needs one row per input state: 2**n rows for n columns. Anything
         # else (e.g. 8 rows for 2 columns) would be silently reshaped into a
-        # TPM over the wrong number of nodes.
+        # TPM over the wrong number of units.
         if arr.ndim == 2 and arr.shape[0] != arr.shape[1]:
-            n = int(arr.shape[1])
-            if arr.shape[0] != 2**n:
+            rows, n = arr.shape
+            if n == 2**rows:
+                raise ValueError(
+                    f"cannot interpret a TPM with shape {arr.shape}: it has a row for "
+                    "each unit and a column for each state. Give its transpose, with a "
+                    "row for each state."
+                )
+            if rows != 2**n:
                 raise ValueError(
                     f"cannot interpret a TPM with shape {arr.shape} as a 2-D "
                     f"state-by-unit TPM: expected 2**{n} = {2**n} rows for "
-                    f"{n} (binary) nodes. {MULTIVALUED_FORMS}"
+                    f"{n} (binary) units. {MULTIVALUED_FORMS}"
                 )
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
             # State-by-state → state-by-unit silently drops any conditional
-            # dependence between nodes; reject dependent TPMs unless opted out.
+            # dependence between units; reject dependent TPMs unless opted out.
             from pyphi.conf import config as _config
 
             n_states = int(arr.shape[0])
@@ -290,7 +290,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 f"cannot interpret a TPM with shape {arr.shape}: accepted "
                 "forms are multidimensional state-by-unit (2, ..., 2, n), "
                 "2-D state-by-unit (2**n, n), square state-by-state "
-                "(S, S), or per-node marginals with an explicit state space"
+                f"(S, S). {MULTIVALUED_FORMS}"
             ) from error
 
     @property
@@ -460,8 +460,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             cm_array = self._factored_tpm.parents_cm()
         else:
             array = np.asarray(cm)
-            if array.dtype.kind not in "biuf" or not np.all((array == 0) | (array == 1)):
-                raise ValueError("cm must contain only binary values 0 and 1")
+            validate.connectivity_matrix(array)
             cm_array = array.astype(int)
 
         utils.np_immutable(cm_array)

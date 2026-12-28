@@ -1163,8 +1163,8 @@ def effect_repertoire(
     if len(mechanism_state) != len(mechanism):
         raise ValueError(
             f"mechanism_state has {len(mechanism_state)} entries but the "
-            f"mechanism has {len(mechanism)} nodes; provide one state entry "
-            "per mechanism node."
+            f"mechanism has {len(mechanism)} units; provide one state entry "
+            "per mechanism unit."
         )
     condition = FrozenMap(zip(mechanism, mechanism_state, strict=True))
     return _effect_repertoire_inner(cs, condition, purview, direction)

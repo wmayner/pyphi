@@ -482,48 +482,15 @@ def test_system_external_indices_explicit_override_accepted(s) -> None:
     assert overridden.external_indices == ()
 
 
-def test_system_external_indices_rejects_out_of_range(s) -> None:
-    """Indices must be in range(substrate.size)."""
-    with pytest.raises(ValueError, match="out of range"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0, 1),
-            external_indices=(99,),
-        )
-
-
-def test_system_external_indices_rejects_negative(s) -> None:
-    """Negative indices are out of range."""
-    with pytest.raises(ValueError, match="out of range"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0, 1),
-            external_indices=(-1,),
-        )
-
-
-def test_system_external_indices_rejects_unsorted(s) -> None:
-    """Override must be sorted."""
-    with pytest.raises(ValueError, match="sorted"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0,),
-            external_indices=(2, 1),
-        )
-
-
-def test_system_external_indices_rejects_duplicates(s) -> None:
-    """Override must have unique entries."""
-    with pytest.raises(ValueError, match="duplicate"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0,),
-            external_indices=(1, 1),
-        )
+def test_external_units_are_given_like_other_units(s) -> None:
+    b, c = s.unit_labels[1:]
+    for units in ((1, 2), (2, 1), [2, 1], (c, b), np.array([1, 2])):
+        system = System(s.substrate, s.state, subset=(0,), external_indices=units)
+        assert system.external_indices == (1, 2)
+        assert all(type(i) is int for i in system.external_indices)
+    for units, message in ((99,), "range"), ((-1,), "range"), ((1, 1), "more than once"):
+        with pytest.raises(ValueError, match=message):
+            System(s.substrate, s.state, subset=(0,), external_indices=units)
 
 
 def test_system_external_indices_included_in_eq(s) -> None:

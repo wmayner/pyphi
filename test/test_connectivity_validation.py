@@ -1,12 +1,7 @@
-"""Tests for the CM/TPM connectivity-consistency validator.
+"""A connectivity matrix must have every connection that the probabilities imply.
 
-A substrate's connectivity matrix (CM) is user-supplied and independent of its
-transition probabilities. If the CM *omits* an edge the TPM actually implies
-(an "under-specified" CM), that input is silently marginalized out during node
-construction and excluded from purview search, so φ is under-counted with no
-error raised. The validator infers the true functional edge set from the
-``FactoredTPM`` and rejects an under-specified CM at substrate construction.
-Over-specification (declaring an unused edge) stays legal.
+If it omits one, PyPhi would average over the states of that input, and φ would be that
+of another network. Connections that have no effect are allowed.
 """
 
 from __future__ import annotations
@@ -20,6 +15,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import numerics
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.utils import all_states
 from test.conftest import IIT_4_CONFIG
 
 
@@ -65,14 +61,27 @@ def _mutual_copy(cm=None):
     )
 
 
-# ============== Failing-first reproduction: the silent under-count ==============
+# ============== A missing connection is an error ==============
 
 
-def test_under_specified_cm_raises():
-    """An under-specified CM (omitting a real edge) is rejected by default."""
-    under_spec = np.array([[0, 0], [1, 0]])  # omits real edge 0 -> 1
-    with pytest.raises(ValueError, match=r"(?i)connectivity|edge|under"):
-        _mutual_copy(cm=under_spec)
+def test_the_error_lists_the_missing_connections_by_label():
+    network = examples.basic_substrate()
+    omitted = np.array(network.cm)
+    omitted[2, [0, 1]] = 0
+    with pytest.raises(
+        ValueError, match="under-specified: it omits C -> A, C -> B, which"
+    ):
+        Substrate(network.tpm, cm=omitted, unit_labels=("A", "B", "C"))
+
+
+def test_the_error_says_that_a_matrix_is_transposed():
+    chain = np.array([[0, 1, 0], [0, 0, 1], [0, 0, 0]])
+    tpm = [(0.5, a, b) for a, b, _ in all_states(3)]
+    assert np.array_equal(Substrate(tpm, cm=chain).cm, chain)
+    with pytest.raises(ValueError, match=r"give `cm\.T`"):
+        Substrate(tpm, cm=chain.T)
+    with pytest.raises(ValueError, match="leave out `cm=`"):
+        Substrate(tpm, cm=np.zeros((3, 3)))
 
 
 def test_under_specified_error_names_a_remedy_that_works():

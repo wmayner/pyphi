@@ -187,9 +187,10 @@ class System(Displayable, ToPandasMixin, Serializable):
     partition : DirectedBipartition, optional
         A partition that cuts connections between the system's units. By default, no
         connection is cut. :meth:`apply_partition` returns the system with a partition.
-    external_indices : Sequence of int, optional
+    external_indices : Sequence of int or str, optional
         The background units, if they are not simply the units outside the system. Only
-        needed for special cases, such as actual causation.
+        needed for special cases, such as actual causation. An analysis with IIT 4.0
+        needs all units outside the system to be background units.
     background_conditioning : str, optional
         How the previous states of the background units are treated when computing
         causes. By default, the option ``config.formalism.iit.background_conditioning``
@@ -286,31 +287,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             )
         else:
             validate.system_partition(self.partition, self.unit_indices)
-        # Resolve external_indices: None resolves to substrate-minus-system
-        # (the IIT 4.0 extended-background convention). An explicit override
-        # is validated for shape, then accepted as-is.
         if self.external_indices is None:
-            all_indices = set(range(substrate.size))
-            object.__setattr__(
-                self,
-                "external_indices",
-                tuple(sorted(all_indices - set(self.unit_indices))),
-            )
+            external = tuple(sorted(set(range(substrate.size)) - set(self.unit_indices)))
         else:
-            ext = tuple(self.external_indices)
-            for i in ext:
-                if not (0 <= i < substrate.size):
-                    raise ValueError(
-                        f"external_indices contains out of range index {i}; "
-                        f"must satisfy 0 <= i < {substrate.size}"
-                    )
-            if list(ext) != sorted(ext):
-                raise ValueError(f"external_indices must be sorted; got {ext}")
-            if len(set(ext)) != len(ext):
-                raise ValueError(
-                    f"external_indices must not contain duplicates; got {ext}"
-                )
-            object.__setattr__(self, "external_indices", ext)
+            external = substrate.unit_labels.coerce_to_indices(self.external_indices)
+        object.__setattr__(self, "external_indices", external)
         if (
             self.background_conditioning is not None
             and self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING

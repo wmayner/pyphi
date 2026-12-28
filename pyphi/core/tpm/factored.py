@@ -434,14 +434,14 @@ def _normalize_state_space(
         raise ValueError("state_space cannot be empty")
 
     if all(_is_sequence_not_string(elem) for elem in raw_tuple):
-        # Per-node form: each element is a sub-sequence of labels.
+        # Per-unit form: each element is a sub-sequence of labels.
         if len(raw_tuple) != n_factors:
             raise exceptions.InvalidTPM(
-                f"state_space has {len(raw_tuple)} per-node entries; "
-                f"factors imply {n_factors} nodes"
+                f"state_space has {len(raw_tuple)} per-unit entries; "
+                f"factors imply {n_factors} units"
             )
         return tuple(states(elem) for elem in raw_tuple)
-    # Uniform form: same states for all nodes.
+    # Uniform form: same states for all units.
     return (states(raw_tuple),) * n_factors
 
 
@@ -1261,12 +1261,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
             n = ndim - 1
             alphabet_sizes = (2,) * n
         else:
-            # The per-node form gives n directly; the flat form needs the
+            # The per-unit form gives n directly; the flat form needs the
             # joint's shape.
             raw_tuple = tuple(state_space)
 
             if all(_is_sequence_not_string(elem) for elem in raw_tuple):
-                # Per-node form.
+                # Per-unit form.
                 n = len(raw_tuple)
                 alphabet_sizes = tuple(len(elem) for elem in raw_tuple)
             else:
@@ -1285,7 +1285,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                     raise ValueError(
                         f"Cannot infer n_units from joint shape "
                         f"{joint_arr.shape} with flat state_space; expected legacy form "
-                        f"(2,)*n + (n,) or use per-node state_space."
+                        f"(2,)*n + (n,) or use per-unit state_space."
                     )
                 n = ndim - 1
                 alphabet_sizes = (len(raw_tuple),) * n

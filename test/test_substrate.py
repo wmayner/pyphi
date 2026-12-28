@@ -46,7 +46,7 @@ def test_substrate_init_validation(substrate):
 
 
 def test_substrate_rejects_2d_tpm_with_wrong_row_count():
-    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary nodes need
+    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary units need
     # 2**2 = 4 rows); the reshape heuristic previously re-associated it into
     # a scrambled 2-unit substrate.
     rng = np.random.default_rng(0)
@@ -54,6 +54,21 @@ def test_substrate_rejects_2d_tpm_with_wrong_row_count():
     bad = bad / bad.sum(axis=1, keepdims=True)
     with pytest.raises(ValueError, match=r"2\*\*2 = 4 rows"):
         Substrate(bad)
+
+
+@pytest.mark.parametrize(
+    ("tpm", "cm", "message"),
+    [
+        (np.zeros((3, 8)), None, "Give its transpose"),
+        (np.zeros((8, 3)), np.ones((2, 2)), r"\(2, 2\), .* 3 units, .* \(3, 3\)"),
+        (np.zeros((8, 3)), np.ones((3, 2)), r"square; got shape \(3, 2\)"),
+        ("tpm.csv", None, "not an array of probabilities: .*'tpm.csv'"),
+        ([[0, 1], [0], [1, 1], [1, 0]], None, "not an array of probabilities"),
+    ],
+)
+def test_an_error_says_what_is_wrong_with_the_arrays(tpm, cm, message):
+    with pytest.raises(ValueError, match=message):
+        Substrate(tpm, cm=cm)
 
 
 def test_substrate_2d_tpm_shape_controls():
@@ -482,7 +497,7 @@ def test_binary_cm_preserves_connectivity(dtype):
 
 @pytest.mark.parametrize("value", [0.5, -1, 2, float("nan"), "1"])
 def test_nonbinary_cm_fails_before_conversion(value):
-    with pytest.raises(ValueError, match="binary"):
+    with pytest.raises(ValueError, match="only 0 and 1"):
         Substrate(np.array([[0.5], [0.5]]), cm=[[value]])
 
 

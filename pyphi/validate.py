@@ -92,14 +92,10 @@ def connectivity_matrix(cm: np.ndarray) -> bool:
     # Special case for empty matrices.
     if cm.size == 0:
         return True
-    if cm.ndim != 2:
-        raise ValueError("Connectivity matrix must be 2-dimensional.")
-    if cm.shape[0] != cm.shape[1]:
-        raise ValueError("Connectivity matrix must be square.")
-    if cm.dtype == np.bool_:
-        return True
+    if cm.ndim != 2 or cm.shape[0] != cm.shape[1]:
+        raise ValueError(f"the connectivity matrix must be square; got shape {cm.shape}")
     if not np.all((cm == 1) | (cm == 0)):
-        raise ValueError("Connectivity matrix must contain only binary values.")
+        raise ValueError("the connectivity matrix must contain only 0 and 1")
     return True
 
 
@@ -108,8 +104,8 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
 
     The TPM implies a connection from unit ``i`` to unit ``j`` if the probabilities of
     unit ``j``'s next state depend on the state of unit ``i``. If the matrix lacked such
-    a connection, PyPhi would ignore it, and φ could be too small. The matrix can have
-    connections that the TPM does not use.
+    a connection, PyPhi would average over the states of unit ``i``, and φ would be that
+    of another network. The matrix can have connections that the TPM does not use.
 
     Parameters
     ----------
@@ -128,18 +124,22 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
     ValueError
         If a connection is missing. The message lists the missing ones.
     """
-    inferred = factored_tpm.infer_cm()
-    cm_arr = np.asarray(cm)
-    missing = np.argwhere((inferred == 1) & (cm_arr == 0))
+    implied = factored_tpm.infer_cm() == 1
+    cm = np.asarray(cm)
+    missing = np.argwhere(implied & (cm == 0))
     if missing.size:
-        edges = ", ".join(f"{int(a)} -> {int(b)}" for a, b in missing)
+        names = factored_tpm.unit_labels or range(factored_tpm.n_units)
+        connections = ", ".join(f"{names[i]} -> {names[j]}" for i, j in missing)
+        if np.any(implied & (cm.T == 0)):
+            remedy = "Add them, or leave out `cm=`"
+        else:
+            remedy = "The transposed matrix has them all, so give `cm.T`"
         raise ValueError(
-            "Connectivity matrix is under-specified: the TPM implies "
-            f"edge(s) {edges} that the connectivity matrix omits. These "
-            "dependencies would be silently marginalized out, under-counting "
-            "phi. Add the edge(s) to the connectivity matrix, or allow a "
-            "permissive matrix with pyphi.config.validate_connectivity = False "
-            "(or pyphi.config.override(validate_connectivity=False))."
+            f"Connectivity matrix is under-specified: it omits {connections}, which "
+            "the TPM implies. cm[i][j] = 1 means that unit i is an input to unit j. "
+            f"{remedy}. To average over the states of the omitted inputs instead, which "
+            "gives the φ of another network, set "
+            "pyphi.config.validate_connectivity = False."
         )
     return True
 
@@ -163,24 +163,27 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
     not_text = [label for label in unit_labels if not isinstance(label, str)]
     if not_text:
         raise ValueError(
-            f"node labels must be str; got {not_text!r}. An integer refers to "
+            f"unit labels must be str; got {not_text!r}. An integer refers to "
             "a unit by its index, so labels are text, such as ('A', 'B')."
         )
     if len(unit_labels) != len(unit_indices):
-        raise ValueError(f"Labels {unit_labels} must label every node {unit_indices}.")
-
+        raise ValueError(
+            f"each unit needs one label; got {len(unit_labels)} labels for "
+            f"{len(unit_indices)} units: {tuple(unit_labels)}"
+        )
     if len(unit_labels) != len(set(unit_labels)):
-        raise ValueError(f"Labels {unit_labels} must be unique.")
-
+        raise ValueError(f"unit labels must be unique; got {tuple(unit_labels)}")
     if len(unit_indices) != len(set(unit_indices)):
-        raise ValueError(f"Node indices {unit_indices} must be unique.")
+        raise ValueError(f"unit indices must be unique; got {tuple(unit_indices)}")
 
 
 def substrate(n: Substrate) -> bool:
-    """Check the TPM and the connectivity matrix of a substrate.
+    """Check that the connectivity matrix of a substrate fits its TPM.
 
-    The option ``config.infrastructure.validate_connectivity``, which is on by default,
-    decides whether they are also compared with each other (:func:`connectivity`).
+    The matrix must have the right size. The option
+    ``config.infrastructure.validate_connectivity``, which is on by default, decides
+    whether it must also have every connection that the TPM implies
+    (:func:`connectivity`).
 
     Parameters
     ----------
@@ -195,22 +198,15 @@ def substrate(n: Substrate) -> bool:
     Raises
     ------
     ValueError
-        If the matrix is not a connectivity matrix, has the wrong size, or lacks a
-        connection that the TPM implies.
+        If the matrix has the wrong size, or lacks a connection that the TPM implies.
     """
-    from pyphi.core.tpm.factored import FactoredTPM
-
-    factored = n.factored_tpm
-    if not isinstance(factored, FactoredTPM):
-        raise ValueError("substrate.factored_tpm must be a FactoredTPM")
-    connectivity_matrix(n.cm)
-    if n.cm.shape[0] != n.size:
+    if n.cm.shape != (n.size, n.size):
         raise ValueError(
-            "Connectivity matrix must be NxN, where N is the "
-            "number of nodes in the substrate."
+            f"the connectivity matrix has shape {n.cm.shape}, but the TPM describes "
+            f"{n.size} units, so it needs shape {(n.size, n.size)}"
         )
     if config.infrastructure.validate_connectivity:
-        connectivity(n.cm, factored)
+        connectivity(n.cm, n.tpm)
     return True
 
 

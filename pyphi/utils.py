@@ -108,7 +108,7 @@ def all_states(
     """
     if isinstance(spec, int):
         if spec < 0:
-            raise ValueError(f"number of nodes must be non-negative; got {spec}")
+            raise ValueError(f"number of units must be non-negative; got {spec}")
         alphabet_sizes: tuple[int, ...] = (2,) * spec
     else:
         alphabet_sizes = tuple(spec)
