@@ -97,15 +97,21 @@ def test_publication_requires_matching_release_notes_and_instructions(tmp_path):
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_text("pyphi==2.0.0")
-    release.check_metadata(tmp_path, "2.0.0")
     page = tmp_path / "docs/howto/cluster.md"
-    page.parent.mkdir()
-    page.write_text(
-        'pip install "pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git"'
-    )
-    with pytest.raises(ValueError, match=r"cluster\.md still installs the preview"):
+    built = tmp_path / "docs/_build/.jupyter_cache/base.ipynb"
+    for path in (page, built):
+        path.parent.mkdir(parents=True)
+    for text in (
+        'pip install "pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git"',
+        "This page describes the preview of **PyPhi 2.0**.",
+        "PyPhi 2.0 is a **development preview**.",
+    ):
+        built.write_text(text)
         release.check_metadata(tmp_path, "2.0.0")
-    page.unlink()
+        page.write_text(text)
+        with pytest.raises(ValueError, match=r"cluster\.md still describes the preview"):
+            release.check_metadata(tmp_path, "2.0.0")
+        page.unlink()
     with pytest.raises(ValueError, match="CITATION"):
         release.check_metadata(tmp_path, "2.0.1")
     (tmp_path / "changelog.d/pending.fix.md").touch()
