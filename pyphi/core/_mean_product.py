@@ -94,34 +94,56 @@ def mean_product(
     """
     named = [_Table(array, inputs, k) for k, (array, inputs) in enumerate(tables)]
     shape = [table.states for table in named]
-    sizes = {
-        p: size
-        for array, inputs in tables
-        for p, size in zip(inputs, array.shape, strict=False)
-    }
-    entries = math.prod(shape) * math.prod(sizes.values())
-    if entries <= _SMALL_PRODUCT or len(tables) == 1 or not sizes:
+    halves, held, cost = _plan(named)
+    if halves is None:
         return _directly(named)
-    halves = _divide(named, sizes)
-    held: list[int] = []
-    left = dict(sizes)
-    cost, largest = _cost(halves, left)
-    while largest > _MAX_TABLE and len(held) < len(sizes):
-        uses = [p for table in named for p in table.inputs if p not in held]
-        common = [p for p in _common(halves) if p not in held]
-        held.append(max(common or sorted(set(uses)), key=uses.count))
-        left[held[-1]] = 1
-        cost, largest = _cost(halves, left)
-    cost *= math.prod(sizes[p] for p in held)
     if cost > MAX_COST:
+        inputs = {p for table in named for p in table.inputs}
         raise ValueError(
             f"unconstrained forward effect repertoire over mechanism "
-            f"{tuple(sorted(sizes))} is infeasible at this size: it needs about "
+            f"{tuple(sorted(inputs))} is infeasible at this size: it needs about "
             f"{cost:,} multiplications (limit {MAX_COST:,})"
         )
     order = [table.position for half in halves for table in reversed(half)]
     result = _average(halves, held).reshape([shape[k] for k in order])
     return np.ascontiguousarray(result.transpose(np.argsort(order)))
+
+
+def mean_product_cost(
+    tables: Sequence[tuple[NDArray[np.float64], tuple[int, ...]]],
+) -> int:
+    """Return about how many multiplications :func:`mean_product` needs.
+
+    Only the shapes of the arrays matter, not their values.
+    """
+    return _plan([_Table(array, inputs, 0) for array, inputs in tables])[2]
+
+
+def _plan(tables: Sequence[_Table]) -> tuple[_Halves | None, list[int], int]:
+    """Decide how to compute the average.
+
+    Returns the two halves, or None if it is best to form the whole product at once,
+    then the inputs to hold in each of their states, and the cost.
+    """
+    sizes = {
+        p: size
+        for array, inputs, _ in tables
+        for p, size in zip(inputs, array.shape, strict=False)
+    }
+    entries = math.prod(table.states for table in tables) * math.prod(sizes.values())
+    if entries <= _SMALL_PRODUCT or len(tables) == 1 or not sizes:
+        return None, [], _ENTRY_COST * entries
+    halves = _divide(tables, sizes)
+    held: list[int] = []
+    left = dict(sizes)
+    cost, largest = _cost(halves, left)
+    while largest > _MAX_TABLE and len(held) < len(sizes):
+        uses = [p for table in tables for p in table.inputs if p not in held]
+        common = [p for p in _common(halves) if p not in held]
+        held.append(max(common or sorted(set(uses)), key=uses.count))
+        left[held[-1]] = 1
+        cost, largest = _cost(halves, left)
+    return halves, held, cost * math.prod(sizes[p] for p in held)
 
 
 def _directly(tables: Sequence[_Table]) -> NDArray[np.float64]:

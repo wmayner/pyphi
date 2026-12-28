@@ -117,8 +117,8 @@ On one core, these are practical within minutes: φₛ of a system of 16 units, 
 structure of a system of 8 units, and all complexes of a network of 12 units. IIT 3.0 takes
 minutes for 5 units; its algorithm needs O(n·53ⁿ) steps (Mayner et al. (2018)). Call
 `estimate_cost`, or `pyphi.estimate_analysis` in Python, before you analyze more than a
-handful of units. The `analyze` tool refuses a request that is too large, unless you pass
-`confirm_large=True`.
+handful of units. The `analyze` tool refuses an analysis that is estimated to take more than two
+minutes, unless you pass `confirm_large=true`.
 
 `get_iit_reference("performance")` explains what to do with larger systems. It describes a
 search that gives only an approximate φₛ (`mip_search="UPPER_BOUND"`) and scopes that compute

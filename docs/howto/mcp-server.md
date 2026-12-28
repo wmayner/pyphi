@@ -99,8 +99,9 @@ parameters, and estimating a network from data.
 
 ## Limits
 
-- **Large analyses.** The server refuses an analysis that could take hours, unless you confirm
-  it. This begins at about 7 units for a complete analysis, and at 17 if you only want φₛ.
+- **Large analyses.** The server refuses an analysis that it expects to take more than two
+  minutes on one core, unless you confirm it. If all units are connected, this begins at 9
+  units for a complete analysis, and at 17 if you only want φₛ.
   {doc}`estimate-cost` explains what such an analysis costs.
 - **Several analyses.** The server runs up to four at the same time, each in a process of its
   own. The other tools work meanwhile. If you cancel a request, its analysis ends.

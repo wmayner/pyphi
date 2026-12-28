@@ -10,6 +10,7 @@ from pyphi.campaign import runner
 from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import SPLIT_BUDGET_IIT_3
 from test.campaign.helpers import _run_all
 from test.campaign.helpers import load_output
 
@@ -17,9 +18,9 @@ from test.campaign.helpers import load_output
 @pytest.mark.parametrize(
     "formalism, budget, expected",
     [
-        ("IIT_3_0", SPLIT_BUDGET, {"purview_range", "partition_range"}),
+        ("IIT_3_0", SPLIT_BUDGET_IIT_3, {"purview_range", "partition_range"}),
         ("IIT_4_0_2026", SPLIT_BUDGET, {"purview_range"}),
-        ("IIT_4_0_2026", 500.0, {"mechanisms", "purview_range"}),
+        ("IIT_4_0_2026", 100.0, {"mechanisms", "purview_range"}),
     ],
 )
 def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):

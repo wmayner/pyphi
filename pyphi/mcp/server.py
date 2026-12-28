@@ -20,7 +20,6 @@ import difflib
 import functools
 from collections.abc import Callable
 from dataclasses import asdict
-from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -30,14 +29,12 @@ import numpy as np
 from mcp.server.fastmcp import FastMCP
 
 import pyphi
-from pyphi import _work
 from pyphi import examples
 from pyphi import serialize
 from pyphi.analysis import AnalysisRequest
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.display.numbers import format_count
-from pyphi.formalism.iit4 import _escalation
 
 from . import _campaign
 from . import _guard
@@ -76,19 +73,11 @@ from ._summaries import result_summary as _result_summary
 from ._summaries import substrate_summary as _substrate_summary
 from .registry import FORGOTTEN
 
-# Module-level guard and inspection knobs (kept here so tests can monkeypatch
-# them on ``pyphi.mcp.server`` without coupling to internal helper modules).
-_SIA_PARTITION_LIMIT = _guard.SIA_PARTITION_LIMIT
-_SIA_UNIT_LIMIT = _guard.SIA_UNIT_LIMIT
-_CES_SWEEP_LIMIT = _guard.CES_SWEEP_LIMIT
-_CES_UNIT_LIMIT = _guard.CES_UNIT_LIMIT
-_SPECIFIED_STATE_LIMIT = _guard.SPECIFIED_STATE_LIMIT
-_GUARD_COUNT_BUDGET = _guard.GUARD_COUNT_BUDGET
+# Kept here so that tests can change it.
 _INSPECT_MAX_CHARS = _inspect.INSPECT_MAX_CHARS
 
 # The largest number of entries that the tables of a generated substrate may have
-# together. 18 units with all connections fit, the largest binary system whose
-# specified state `analyze` computes without a confirmation.
+# together. 18 units with all connections fit.
 _GENERATED_TABLES_LIMIT = 5_000_000
 
 # Plot folder state (kept here so test fixtures can isolate per-test dirs).
@@ -97,23 +86,6 @@ _remove_plot_directory = _plot.remove_plot_directory
 _remove_stale_plot_directories = _plot.remove_stale_plot_directories
 _require_agg_pyplot = _plot.require_agg_pyplot
 _state_by_state = _plot.state_by_state
-
-
-def _refuse_if_large(estimate: Any, compute: str, n_units: int) -> None:
-    """Raise an error if an analysis is estimated to need too much work.
-
-    This is :func:`_guard.refuse_if_large` with the limits that are set in this module.
-    """
-    _guard.refuse_if_large(
-        estimate,
-        compute,
-        n_units,
-        sia_partition_limit=_SIA_PARTITION_LIMIT,
-        sia_unit_limit=_SIA_UNIT_LIMIT,
-        ces_sweep_limit=_CES_SWEEP_LIMIT,
-        ces_unit_limit=_CES_UNIT_LIMIT,
-        specified_state_limit=_SPECIFIED_STATE_LIMIT,
-    )
 
 
 def _plot_directory() -> Path:
@@ -544,51 +516,6 @@ def describe_substrate(handle: str) -> dict[str, Any]:
 # --- Analysis & cost estimation -------------------------------------------
 
 
-def _run_analysis(request: AnalysisRequest, confirm_large: bool) -> Any:
-    """Run an analysis, or raise an error if it needs too much work.
-
-    ``confirm_large`` lifts the limits.
-    """
-    budget = None
-    check_composition: Callable[[], None] | None = None
-    if not confirm_large:
-        estimate = request.estimate(_GUARD_COUNT_BUDGET)
-        _refuse_if_large(estimate, str(request.compute or "full"), len(request.subset))
-        budget = _guard.runtime_budget(
-            estimate,
-            partition_limit=_SIA_PARTITION_LIMIT,
-            solver_limit=_SIA_UNIT_LIMIT,
-        )
-
-        def check_full_structure() -> None:
-            # Scope governs the requested output. The preceding state
-            # selection always compares full candidate structures.
-            if request.compute in (None, "ces") and request.scope is None:
-                return  # Already priced, with the same unrestricted sweep.
-            full = replace(request, compute="ces", scope=None)
-            work = full.estimate(_GUARD_COUNT_BUDGET)
-            if request.scope is not None:
-                # The scoped sweep is independent of the full sweep.
-                work = replace(
-                    work,
-                    mechanism_partition_sweeps=(work.mechanism_partition_sweeps or 0)
-                    + (estimate.mechanism_partition_sweeps or 0),
-                    solver_distinction_units=(work.distinction_units or 0)
-                    + (estimate.distinction_units or 0),
-                )
-            try:
-                _refuse_if_large(work, "sia", work.n_units)
-            except ValueError as exc:
-                raise ValueError(
-                    f"A specified-state tie requires unrestricted Composition. {exc}"
-                ) from exc
-
-        check_composition = check_full_structure
-
-    with _work.using(budget), _escalation.guard(check_composition):
-        return request.run()
-
-
 @_tool
 def analyze(
     handle: str,
@@ -647,9 +574,9 @@ def analyze(
         ``"summary"``, the default, or ``"full"``, which adds the complete result as
         JSON. That can be megabytes. ``inspect`` reads a part of it.
     confirm_large : bool
-        Whether to run an analysis that is otherwise refused because it could take
-        hours: from about 7 binary units for a full analysis, and from 17 for
-        ``compute="sia"`` (7 under IIT 3.0), whatever the number of cores.
+        Whether to run an analysis that is estimated to take more than two minutes on
+        one core. Otherwise it is refused. With all connections, this begins at 9 units
+        for a full analysis, at 17 for ``compute="sia"``, and at 5 under IIT 3.0.
     parallel : bool or list of str, optional
         Whether this call uses several cores. True divides the work at the levels
         ``"partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the levels.
@@ -710,7 +637,7 @@ def analyze(
         ref = _results.find(key)
         reused = ref is not None
         if ref is None:
-            result = _worker.run(_run_analysis, request, confirm_large)
+            result = _worker.run(_guard.run, request, confirm_large)
             summary = _result_summary(result, pyphi.config.formalism.iit.version)
             summary["subset"] = None if subset is None else list(subset)
             if request.scope is not None:
@@ -783,8 +710,9 @@ def estimate_cost(
         stopped early, and the counts are lower bounds that can be far too low.
 
         ``estimated_seconds`` is the approximate time of the whole analysis on one core.
-        Use it to tell seconds from days. For a cause-effect structure it is usually too
-        high, often by a factor of ten or more.
+        Use it to tell seconds from days. For a cause-effect structure it is usually
+        right within a factor of three. For φₛ alone it is the time of the slowest
+        networks, and many others take only a small part of it.
     """
     substrate = _get_substrate(handle)
     estimate = AnalysisRequest(
