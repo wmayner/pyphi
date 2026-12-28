@@ -204,6 +204,12 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             self._factored_tpm._unit_labels = labels
 
         validate.substrate(self)
+        # A connection can be missing here only if this isn't validated.
+        omitted = (self._factored_tpm.infer_cm() == 1) & (self._cm == 0)
+        if omitted.any():
+            self._factored_tpm = self._factored_tpm._without_inputs(
+                [np.flatnonzero(column).tolist() for column in omitted.T]
+            )
 
     @staticmethod
     def _coerce_joint_array(tpm: ArrayLike | None) -> NDArray[np.float64]:
@@ -1052,7 +1058,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 self.unit_labels.coerce_to_indices(edges),
                 self.unit_labels.coerce_to_indices(targets),
             )
-        cuts: dict[int, set[int]] = {}
+        cuts: list[set[int]] = [set() for _ in self.unit_indices]
         cm = self.cm.copy()
         for edge in edges:
             if isinstance(edge, str):
@@ -1060,21 +1066,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             source, target = edge
             (i,) = self.unit_labels.coerce_to_indices((source,))
             (j,) = self.unit_labels.coerce_to_indices((target,))
-            cuts.setdefault(j, set()).add(i)
+            cuts[j].add(i)
             cm[i, j] = 0
-        tables = [self.tpm.compact_factor(i) for i in self.unit_indices]
-        parents = [self.tpm.parents(i) for i in self.unit_indices]
-        for target, removed in cuts.items():
-            axes = tuple(axis for axis, p in enumerate(parents[target]) if p in removed)
-            if axes:
-                # Use the parent order of FactoredTPM.marginalize_out so that
-                # severing the same inputs gives the same floating-point mean.
-                table = tables[target]
-                for axis in axes:
-                    table = table.mean(axis=axis, keepdims=True)
-                tables[target] = table.squeeze(axis=axes)
-                parents[target] = tuple(p for p in parents[target] if p not in removed)
-        return type(self)(self.tpm._derive(tables, parents), cm=cm)
+        return type(self)(self.tpm._without_inputs(cuts), cm=cm)
 
     def plot(self, **kwargs: Any) -> Any:
         """Plot the probability of each next state, given each current state.

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -45,6 +46,7 @@ from pyphi.display.numbers import format_count
 from pyphi.models.pandas import ToPandasMixin
 
 from . import _display
+from ._unit_ops import marginalize_out
 from ._unit_ops import resolve_fixed_map
 from ._unit_ops import resolve_unit_index
 
@@ -1391,21 +1393,23 @@ class FactoredTPM(Displayable, ToPandasMixin):
         ValueError
             If a unit label is unknown or the TPM has no ``unit_labels``.
         """
-        drop = {self._checked_unit(unit) for unit in units}
+        removed = {self._checked_unit(unit) for unit in units}
+        return self._without_inputs([removed] * self.n_units)
+
+    def _without_inputs(self, removed: Sequence[Collection[int]]) -> FactoredTPM:
+        """Return the TPM with some of each unit's inputs averaged over.
+
+        ``removed[i]`` contains the inputs of unit ``i`` to remove. Their states are
+        weighted equally.
+        """
         tables = []
         parents = []
-        for i, unit_parents in enumerate(self._parents):
-            table = self._compact[i]
-            for axis, parent in enumerate(unit_parents):
-                if parent in drop:
-                    table = table.mean(axis=axis, keepdims=True)
-            kept = tuple(p for p in unit_parents if p not in drop)
-            tables.append(
-                table.reshape(
-                    (*(self._alphabet_sizes[p] for p in kept), self._alphabet_sizes[i])
-                )
-            )
-            parents.append(kept)
+        for table, unit_parents, drop in zip(
+            self._compact, self._parents, removed, strict=True
+        ):
+            axes = tuple(axis for axis, p in enumerate(unit_parents) if p in drop)
+            tables.append(marginalize_out(table, axes).squeeze(axes))
+            parents.append(tuple(p for p in unit_parents if p not in drop))
         return self._derive(tables, parents)
 
     def to_array(self) -> NDArray[np.float64]:

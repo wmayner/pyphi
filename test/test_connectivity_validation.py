@@ -100,6 +100,25 @@ def test_under_specified_error_names_a_remedy_that_works():
         config.validate_connectivity = True
 
 
+def test_an_omitted_input_is_averaged_over():
+    """It is not held in its current state, although that is what happens to units
+    outside the system."""
+    on = np.empty((2, 2, 2, 3))
+    for a, b, c in np.ndindex(2, 2, 2):
+        on[a, b, c] = [0.1 + 0.2 * b + 0.6 * c, 0.2 + 0.6 * a, 0.3 + 0.4 * c]
+    without = Substrate(on).lesion([(2, 0)])
+    with config.override(validate_connectivity=False):
+        omitted = Substrate(on, cm=[[0, 1, 0], [1, 0, 0], [0, 0, 1]])
+    assert not omitted.tpm.infer_cm()[2, 0]
+    for state in [(1, 1, 0), (1, 1, 1)]:
+        system = System(omitted, state, subset=(0, 1))
+        repertoire = system.effect_repertoire((1,), (0,)).ravel()
+        assert repertoire == pytest.approx([0.4, 0.6])
+        expected = System(without, state, subset=(0, 1)).sia().phi
+        assert numerics.is_positive(expected)
+        assert system.sia().phi == expected
+
+
 def test_under_specified_cm_undercounts_phi():
     """With validation off, omitting a real edge silently under-counts φ.
 
