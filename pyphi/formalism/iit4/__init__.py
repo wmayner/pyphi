@@ -1042,11 +1042,10 @@ class SystemIrreducibilityAnalysis(
         rows = [Row("ii(s)", self.intrinsic_information)]
         binding = self._requirement_binding()
         if binding is not None:
-            direction = dict(binding.detail)["direction"]
-            rows.append(Row("Requirement binds", f"{binding.value} ({direction})"))
+            rows.append(Row("Requirement binds", binding.value))
             # The partition on the card makes a difference, so it isn't the reason.
             irreducible = self.cause and self.effect
-            if binding.value == "differentiation" and irreducible and not self:
+            if "differentiation" in dict(binding.detail) and irreducible and not self:
                 rows += reason_rows("φ_s", self.phi, ["no repertoire of alternatives"])
         return rows
 

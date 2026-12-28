@@ -741,10 +741,7 @@ def test_analyze_summary_carries_mip_and_requirement_terms(basic_handle):
     assert summary["cause_phi"] == pytest.approx(BASIC_PHI_S)
     assert summary["effect_phi"] == pytest.approx(2 * BASIC_PHI_S)
     assert summary["intrinsic_information"] == 0.0
-    assert summary["requirement_binding"] == {
-        "term": "differentiation",
-        "direction": "EFFECT",
-    }
+    assert summary["requirement_binding"] == "differentiation (EFFECT)"
     assert "MIP" in out["card"] and "ii(s)" in out["card"]
     # The 2023 version does not use ii(s) in φₛ, so its summary, like its
     # card, carries neither ii(s) nor a binding term.
