@@ -24,10 +24,8 @@ from typing import Literal
 from typing import get_args
 
 from pyphi import validate
+from pyphi._workflow import ComparedByValue
 from pyphi._workflow import run_batch
-from pyphi._workflow import same_table
-from pyphi._workflow import same_value
-from pyphi._workflow import scientific_config
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
@@ -682,7 +680,9 @@ def analyze(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class TrajectoryAnalysis(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """The analyses of a sequence of states, from :func:`pyphi.analyze_trajectory`.
 
     Each distinct state is analyzed once. Use ``len()``, an index or a loop to get the
@@ -712,20 +712,6 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
     unit_labels: UnitLabels | None = None
-
-    # The underlying DataFrame is mutable, so a trajectory analysis has no hash.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, TrajectoryAnalysis):
-            return NotImplemented
-        return (
-            self.states == other.states
-            and same_value(self.unique_results, other.unique_results)
-            and self.skipped == other.skipped
-            and same_table(self._frame, other._frame)
-            and scientific_config(self.config) == scientific_config(other.config)
-        )
 
     @property
     def df(self) -> pd.DataFrame:

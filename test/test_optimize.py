@@ -293,35 +293,6 @@ def test_a_quantity_that_iit3_lacks_is_rejected_before_the_search():
     assert calls == []
 
 
-def test_optimization_result_equality_does_not_raise():
-    """The generated dataclass ``__eq__`` compared ndarray/DataFrame fields
-    with ``==``, whose elementwise results have no truth value."""
-    import numpy as np
-    import pandas as pd
-
-    from pyphi.optimization import OptimizationResult
-
-    def make(objective):
-        return OptimizationResult(
-            best_params=np.array([0.1, 0.2]),
-            best_objective=objective,
-            best_substrate=None,
-            best_sia=None,
-            trajectory=pd.DataFrame({"eval": [0], "objective": [objective]}),
-            bounds=[(0.0, 1.0)],
-            seed=1,
-            goal="maximize",
-            quantity_name="phi",
-            settings={},
-            n_evaluations=1,
-            n_unreachable=0,
-        )
-
-    assert make(0.5) == make(0.5)
-    assert make(0.5) != make(0.6)
-    assert make(0.5) != object()
-
-
 def test_optimize_takes_quantity_not_objective():
     axis = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25

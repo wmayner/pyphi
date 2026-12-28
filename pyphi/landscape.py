@@ -61,10 +61,8 @@ from typing import Any
 import pandas as pd
 
 from pyphi import numerics
+from pyphi._workflow import ComparedByValue
 from pyphi._workflow import formalism_preset
-from pyphi._workflow import same_table
-from pyphi._workflow import same_value as _same
-from pyphi._workflow import scientific_config
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
@@ -122,7 +120,9 @@ def _compare_signed_values(df: pd.DataFrame, precision: int) -> None:
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class LandscapeSection(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """φₛ and the selections behind it at a series of parameter values.
 
     Returned by :func:`landscape_section`. Indexing, iterating and ``len()`` apply to
@@ -166,19 +166,6 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
 
-    # A DataFrame and lists are mutable, so a section has no hash.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, LandscapeSection):
-            return NotImplemented
-        return (
-            same_table(self.df, other.df)
-            and self.sias == other.sias
-            and self.skipped == other.skipped
-            and scientific_config(self.config) == scientific_config(other.config)
-        )
-
     def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
 
@@ -199,11 +186,6 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
         from pyphi.visualize import plot_landscape
 
         return plot_landscape(self, **kwargs)
-
-    @property
-    def results(self) -> list[Any]:
-        """The full analyses. The same list as ``sias``."""
-        return self.sias
 
     def __len__(self) -> int:
         return len(self.sias)
@@ -381,7 +363,9 @@ def landscape_section(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class Perturbation(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """The derivative of φₛ with respect to a parameter at one value.
 
     Returned by :func:`perturb`. It is computed from the analyses at θ − h, θ and
@@ -438,32 +422,6 @@ class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
     sias: tuple[Any, Any, Any]
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
-
-    # The margin dictionaries are mutable, so a perturbation has no hash.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        # An undefined margin derivative is NaN; equal results hold NaN in
-        # the same places.
-        if not isinstance(other, Perturbation):
-            return NotImplemented
-        scalars = (
-            "theta",
-            "h",
-            "value",
-            "derivative",
-            "left_derivative",
-            "right_derivative",
-        )
-        return (
-            self.quantity == other.quantity
-            and self.same_regime == other.same_regime
-            and all(_same(getattr(self, k), getattr(other, k)) for k in scalars)
-            and _same(self.margins, other.margins)
-            and _same(self.margin_derivatives, other.margin_derivatives)
-            and self.sias == other.sias
-            and scientific_config(self.config) == scientific_config(other.config)
-        )
 
     def _pandas_record(self) -> dict[str, Any]:
         return {
@@ -526,8 +484,6 @@ class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
         equal are judged at the precision of the analysis.
         """
         precision = _recorded_precision(self)
-        if precision is None and len(self.sias) == 3 and self.sias[1] is not None:
-            precision = _recorded_precision(self.sias[1])
         distances: dict[str, float] = {}
         for name in _MARGIN_NAMES:
             margin = self.margins[name]
