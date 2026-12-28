@@ -370,32 +370,3 @@ def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     bool
     """
     return _connected(cm, nodes, "weak")
-
-
-def is_full(cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]) -> bool:
-    """Return whether every unit in two groups takes part in a connection between them.
-
-    Parameters
-    ----------
-    cm : array_like
-        A connectivity matrix.
-    nodes1 : tuple of int
-        The units that the connections come from.
-    nodes2 : tuple of int
-        The units that the connections go to.
-
-    Returns
-    -------
-    bool
-        True if each unit in ``nodes1`` has a connection to at least one unit in
-        ``nodes2``, and each unit in ``nodes2`` has a connection from at least one
-        unit in ``nodes1``. Not every pair need be connected. Also true if either
-        group is empty.
-    """
-    if not nodes1 or not nodes2:
-        return True
-
-    cm_sub = subadjacency(cm, nodes1, nodes2)
-
-    # Do all nodes have at least one connection?
-    return bool(cm_sub.sum(0).all() and cm_sub.sum(1).all())

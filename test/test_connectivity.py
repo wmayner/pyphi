@@ -129,24 +129,6 @@ def test_is_strong():
     assert connectivity.is_strong(cm, (0, 1))
 
 
-def test_is_full():
-    # fmt: off
-    cm = np.array([
-        [0, 0, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    # fmt: on
-    assert not connectivity.is_full(cm, (0,), (0, 1, 2))
-    assert not connectivity.is_full(cm, (2,), (2,))
-    assert not connectivity.is_full(cm, (0, 1), (1, 2))
-    assert connectivity.is_full(cm, (), (0, 1, 2))
-    assert connectivity.is_full(cm, (0,), ())
-    assert connectivity.is_full(cm, (0, 1), (0, 2))
-    assert connectivity.is_full(cm, (1, 2), (1, 2))
-    assert connectivity.is_full(cm, (0, 1, 2), (0, 1, 2))
-
-
 def _bipartite_reducible_oracle(cm, source, target):
     """Independent bipartite connected-components oracle via scipy."""
     from scipy.sparse.csgraph import connected_components
