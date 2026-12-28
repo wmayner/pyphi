@@ -35,7 +35,6 @@ from .differentiation import Differentiation
 from .environment import mixture
 from .environment import noise
 from .environment import point
-from .environment import sample
 from .environment import segment
 from .environment import superpose
 from .matching import MatchingAnalysis
@@ -59,7 +58,6 @@ __all__ = [
     "mixture",
     "noise",
     "point",
-    "sample",
     "segment",
     "superpose",
     "triggering_coefficient",

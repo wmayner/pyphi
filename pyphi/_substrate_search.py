@@ -218,9 +218,8 @@ def _evaluate_candidates(
         # If nothing leads to the state, this raises an error. Without it, every
         # candidate would be skipped, as if none were irreducible.
         System(substrate, state)
-        sig = substrate.causally_significant_units
-        iterable: Iterable[System] = reachable_systems(substrate, state, subset=sig)
-        total = 2 ** len(sig) - 1
+        iterable: Iterable[System] = possible_complexes(substrate, state)
+        total = 2 ** len(substrate.causally_significant_units) - 1
     else:
         iterable = explicit.values()
         total = len(explicit)
@@ -320,7 +319,7 @@ def complexes(
                 ),
             )
 
-        irreducible = [_as_candidate(sia) for sia in analyses if sia]
+        irreducible = [_as_candidate(sia) for sia in analyses]
         # Release reducible systems and SIAs before building any structures.
         del analyses
         explicit.clear()
@@ -358,9 +357,8 @@ def maximal_complex(
             return found[0]
         # No irreducible candidate; return a null-object Complex over the empty
         # system (falsy, with empty units).
-        empty = System(substrate, state, subset=())
         if config.formalism.iit.version == "IIT_3_0":
-            null_sia: Any = _null_sia(empty)
+            null_sia: Any = _null_sia(System(substrate, state, subset=()))
         else:
             from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 

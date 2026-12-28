@@ -376,11 +376,9 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
                 rows.append(
                     {
                         "index": idx,
-                        "stimulus": getattr(p, "stimulus", None),
+                        "stimulus": p.stimulus,
                         "n_distinctions": len(p.ces.distinctions),
-                        "richness": float(p.richness)
-                        if hasattr(p, "richness")
-                        else math.nan,
+                        "richness": float(p.richness),
                     }
                 )
             return records_to_frame(rows, columns=columns)

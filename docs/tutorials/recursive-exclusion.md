@@ -213,8 +213,8 @@ for size in (0.01, 0.02, 0.05):
 ```
 
 So the result is safe if the probabilities are right to within 0.01, and doubtful if they can
-be off by 0.05. (Sixty trials give only rough percentages. With a thousand, they are 100%, 97%
-and 66%.) For a network that was estimated from data, {doc}`../howto/estimate-from-data` shows
+be off by 0.05. (Sixty trials give only rough percentages. With a thousand, they are 100%, 95%
+and 65%.) For a network that was estimated from data, {doc}`../howto/estimate-from-data` shows
 how to do this with the uncertainty of the estimate.
 If a margin is practically zero, {doc}`../howto/tie-breaking` explains what to do. If two
 overlapping sets tie in both $\varphi_s$ and $\Phi$, neither is a complex, and

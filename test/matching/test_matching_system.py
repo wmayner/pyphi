@@ -57,11 +57,6 @@ def test_triggered_states_mapping(perceptual_system):
         assert len(response) == 2
 
 
-def test_triggered_state_single(perceptual_system):
-    response = perceptual_system.triggered_state((1,), tau=2, tau_clamp=1)
-    assert response == perceptual_system.triggered_states(tau=2, tau_clamp=1)[(1,)]
-
-
 def test_invalid_tau_raises(perceptual_system):
     with pytest.raises(ValueError):
         perceptual_system.triggered_tpm(tau=1, tau_clamp=2)
@@ -91,7 +86,6 @@ def test_perceptual_system_accepts_kary_substrate():
         assert response == ttpm.argmax_state(stimulus)
         assert 0 <= response[0] < 3
         assert 0 <= response[1] < 2
-        assert system.triggered_state(stimulus, tau=2, tau_clamp=2) == response
 
 
 def test_kary_perceptions_and_exact_matching():
@@ -166,8 +160,9 @@ def test_accepts_interface_holding_every_input_to_the_system():
     system = PerceptualSystem(
         _hidden_input_substrate(), system_indices=(1,), sensory_indices=(0, 2)
     )
-    assert system.triggered_state((0, 1), tau=1, tau_clamp=1) == (1,)
-    assert system.triggered_state((0, 0), tau=1, tau_clamp=1) == (0,)
+    states = system.triggered_states(tau=1, tau_clamp=1)
+    assert states[0, 1] == (1,)
+    assert states[0, 0] == (0,)
 
 
 def test_the_interface_may_lack_a_unit_without_an_effect_on_the_system():
@@ -319,7 +314,7 @@ def test_a_response_that_the_stimulus_excludes_has_no_causes():
         system_indices=("A", "B"),
         sensory_indices=("X",),
     )
-    assert system.triggered_state((1,), tau=2, tau_clamp=1) == (0, 1)
+    assert system.triggered_states(tau=2, tau_clamp=1)[1,] == (0, 1)
     settings = {
         **presets.iit4_2026,
         "background_conditioning": "CONDITION_CURRENT_STATE",

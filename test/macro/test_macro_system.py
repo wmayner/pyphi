@@ -11,8 +11,6 @@ from pyphi.examples import EXAMPLES
 from pyphi.exceptions import TransitionUnreachableError
 from pyphi.macro import MacroSystem
 from pyphi.macro import macro_tpms
-from pyphi.macro.criteria import constituent_system
-from pyphi.macro.criteria import unit_integration
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
@@ -65,15 +63,11 @@ class TestConstruction:
         }[form]
         expected = MacroSystem.from_micro(substrate, units, states[-2:])
         assert MacroSystem.from_micro(substrate, units, history) == expected
-        assert constituent_system(substrate, units, history) == expected
         cause, effect = macro_tpms(substrate, units, history)
         np.testing.assert_array_equal(cause.factor(0), expected.cause_marginal.factor(0))
         assert Substrate(effect) == expected.substrate
 
-    @pytest.mark.parametrize(
-        "construct",
-        [MacroSystem.from_micro, macro_tpms, constituent_system, unit_integration],
-    )
+    @pytest.mark.parametrize("construct", [MacroSystem.from_micro, macro_tpms])
     def test_zero_probability_history_rejected(self, construct):
         substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]])
         units = (MacroUnit((0,), 2, (0, 0, 0, 1)),)

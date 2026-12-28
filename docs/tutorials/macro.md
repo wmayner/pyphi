@@ -266,7 +266,8 @@ the other two mappings, it makes less of a difference, and this limits their $\v
 The first two mappings count how many of the units are ON, and the paper calls this
 **coarse-graining**. The third one reads only A. It treats the pair as a **black box**, of which
 nothing but the output is visible from outside. This isn't the same as A alone: B is part of the
-unit, so both states of B count. For A alone, B is outside, and stays ON.
+unit, so both states of B count. For A alone, B is outside. For the effect of A, it stays ON, and
+for the cause, its previous states are weighted by how likely they were.
 
 ### Let PyPhi search
 
