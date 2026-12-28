@@ -163,8 +163,9 @@ with pyphi.config.override(purview_tie_resolution=["PHI", "INCLUDES_A"]):
   function does what you intend.
 - **Expect it to be slower.** The {doc}`fast methods <../theory/algorithms>` apply to the standard
   measures and partitions. Everything else goes through all partitions one by one.
-- **Use one process.** The new name exists only in the Python process that registered it, so
-  it doesn't work with `parallel=True`.
+- **Don't use it in a {doc}`campaign <campaigns>`.** The jobs start Python anew, and the new
+  name doesn't exist there. Several cores work, because PyPhi sends your function to its worker
+  processes.
 - **Keep the code with your results.** A saved result records the name that you
   registered, not the function.
 
