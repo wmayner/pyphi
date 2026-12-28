@@ -68,7 +68,7 @@ def _micro_labels(substrate: Substrate, units) -> tuple[str, ...] | None:
     """Each unit's micro constituents' labels, joined; ``None`` when two
     units would share a label."""
     labels = tuple(
-        "".join(substrate.unit_labels.indices2labels(unit.micro_constituents))
+        "".join(substrate.unit_labels.coerce_to_labels(unit.micro_constituents))
         for unit in units
     )
     return labels if len(set(labels)) == len(labels) else None

@@ -104,8 +104,6 @@ def _unfold_one_perception(
 
     Module-level and picklable so :meth:`PerceptualSystem.perceptions` can
     dispatch stimuli across worker processes via :func:`pyphi._workflow.run_batch`.
-    Uses :meth:`System.from_indices` so substrates with custom ``state_space``
-    labels receive positional state indices directly.
     """
     from pyphi.system import System
 
@@ -119,7 +117,7 @@ def _unfold_one_perception(
     )
     # The stimulus is imposed, so the usual check of the state doesn't apply.
     with config.override(validate_system_states=False):
-        system = System.from_indices(substrate, state, subset=system_indices)
+        system = System(substrate, state, subset=system_indices)
     _check_response_has_causes(system, sensory_indices)
     ces = system.ces(scope=scope)
     return Perception(ces=ces, triggered_tpm=triggered_tpm, stimulus=stimulus)

@@ -23,7 +23,7 @@ candidates on {doc}`their own page <from-release-candidates>`.
   which is now called `Distinctions`. The new `CauseEffectStructure` contains the
   distinctions, their relations and the analysis of the system. An old import still works
   and gives you the new object.
-- **Most methods of a system have no `formalism=`.** `system.cause_mip`,
+- **Most methods of a system have no `formalism=`.** `system.find_mip`,
   `system.distinction` and others follow the settings, and compute IIT 4.0 unless you change
   these. {ref}`Change the settings once <port-whole-script>` if your script uses such methods.
 - **Actual causation uses other partitions.** By default, 1.x also tried partitions that leave
@@ -66,7 +66,7 @@ different quantity from the Φ of IIT 3.0.
 
 (port-whole-script)=
 To use IIT 3.0 for a whole script, apply its settings at the start. You can then leave out
-`formalism=`, and methods such as `system.cause_mip` compute IIT 3.0 too:
+`formalism=`, and methods such as `system.find_mip` compute IIT 3.0 too:
 
 ```python
 for name, value in pyphi.iit3.items():
@@ -97,8 +97,9 @@ These tables list the names that changed. Methods and functions that aren't in t
 usually kept their names, except that *node* is now *unit*, *network* is *substrate*,
 *subsystem* is *system*, and *cut* is *partition*.
 
-If you use a removed name of a module, as in `pyphi.Network`, the error usually gives the new
-one. `from pyphi import Network` gives an `ImportError` without it, because Python drops the
+If you use a removed name, as in `pyphi.Network` or `from pyphi import Network`, the error
+usually gives the new one. An import from one of PyPhi's modules, such as
+`from pyphi.convert import b2l`, gives an `ImportError` without it, because Python drops the
 message.
 
 ### Networks, systems and functions
@@ -109,6 +110,9 @@ message.
 | `pyphi.Subsystem(network, state, nodes)` | `pyphi.System(substrate, state, subset=nodes)` |
 | `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) |
 | `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` |
+| `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)`, which gives the indices in ascending order, and `coerce_to_labels(indices)` |
+| `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm` |
+| `subsystem.tpm_size` | `system.substrate.size` |
 | `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` gives the state-by-unit array when every unit is binary) |
 | `pyphi.compute.*` | `pyphi.analyze(...)` |
 | `pyphi.jsonify` | `pyphi.serialize` / `pyphi.save` / `pyphi.load` |
@@ -125,9 +129,15 @@ message.
 | `subsystem.apply_cut(cut)`, `transition.apply_cut(cut)` | `system.apply_partition(partition)`, `transition.apply_partition(partition)` |
 | `subsystem.null_concept` | `system.null_distinction` |
 | `subsystem.concept(mechanism)` | `system.distinction(mechanism)` |
+| `subsystem.phi_max(mechanism)` | `system.distinction(mechanism).phi` |
+| `subsystem.cause_mip(mechanism, purview)`, `effect_mip` | `system.find_mip(direction, mechanism, purview)`, where `direction` is `pyphi.Direction.CAUSE` or `pyphi.Direction.EFFECT` |
+| `subsystem.phi_cause_mip(mechanism, purview)`, `phi_effect_mip` | `system.find_mip(direction, mechanism, purview).phi` |
+| `subsystem.phi(mechanism, purview)` | the smaller of these two values |
+| `subsystem.unconstrained_cause_repertoire(purview)`, `unconstrained_effect_repertoire` | `system.unconstrained_repertoire(direction, purview)` |
+| `subsystem.expand_cause_repertoire(repertoire)`, `expand_effect_repertoire` | `system.expand_repertoire(direction, repertoire)` |
 | `subsystem.network` | `system.substrate` |
 | `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `partition_indices`, `partition_unit_labels`, `partitioned_mechanisms` |
-| `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_cause_repertoire(distinction.cause_repertoire)`, `system.expand_effect_repertoire(distinction.effect_repertoire)` |
+| `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_repertoire(direction, repertoire)`, with `distinction.cause_repertoire` or `distinction.effect_repertoire` |
 | `concept.subsystem`, `sia.subsystem` | removed. Keep the `System`, or use `analysis.system` |
 | `concept.time`, `sia.time`, `sia.small_phi_time` | removed |
 | `concept.cause.damaged_by_cut(subsystem)` | removed. Ask the partition with `partition.splits_mechanism(mechanism)` and `partition.cuts_connections(from_units, to_units)` |
@@ -363,8 +373,8 @@ repository. Everything above applies to it too, and these names changed in addit
 | `state_specification.intrinsic_information` | `state_specification.intrinsic_specification`. `sia.intrinsic_information` is a different quantity, ii(s), and keeps its name |
 | `subsystem.intrinsic_information(direction, mechanism, purview, ...)` | `system.intrinsic_specification(direction, mechanism, purview, ...)` |
 
-The modules `new_big_phi`, `network_generator` and `metrics` give no hint when you use
-their old names, and neither do `purview_state` and `intrinsic_information` on a result.
+If you use `purview_state` or `intrinsic_information` on a result, the error doesn't give the
+new name.
 
 The branch computed the $\varphi_s$ of the 2023 paper. Pass `formalism="IIT_4_0_2023"` to
 get the same values.

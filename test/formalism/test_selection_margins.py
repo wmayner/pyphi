@@ -573,14 +573,12 @@ def test_runner_up_none_when_sweep_shortcircuits():
 
 
 def test_iit3_runner_up_none_when_sweep_shortcircuits():
-    """A and B copy each other and C = A AND B; the declared edges from C
-    have no effect, so cutting them gives Φ = 0 and stops the sweep."""
-    import numpy as np
-
+    """A copies B, and B and C are both A XOR C. One of the partitions gives Φ = 0,
+    which stops the sweep."""
     from test.conftest import IIT_3_CONFIG
 
-    tpm = np.array([[b, a, a & b] for a, b, _ in pyphi.utils.all_states(3)], float)
-    substrate = pyphi.Substrate(tpm, cm=np.ones((3, 3), dtype=int))
+    tpm = [(b, a ^ c, a ^ c) for a, b, c in pyphi.utils.all_states(3)]
+    substrate = pyphi.Substrate(tpm)
     with IIT_3_CONFIG:
         sia = pyphi.analyze(substrate, (0, 0, 0), compute="sia")
     assert float(sia.phi) == pytest.approx(0.0)

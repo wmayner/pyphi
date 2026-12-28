@@ -7,7 +7,6 @@ is reducible. If φ > 0, every tied partition is kept.
 import itertools
 from contextlib import nullcontext
 
-import numpy as np
 import pytest
 
 from pyphi import Direction
@@ -19,6 +18,7 @@ from pyphi import numerics
 from pyphi.conf import presets
 from pyphi.formalism.iit4 import _kernels
 from pyphi.partition import mechanism_partitions
+from pyphi.utils import all_states
 
 GROUPS = [(0, 1), (1, 2), (0, 1, 2)]
 
@@ -73,10 +73,17 @@ def test_ties_of_a_mechanism(preset, rule, search, stop):
 
 @pytest.mark.parametrize("search", ["tables", "one_by_one"])
 def test_ties_of_a_system(search):
-    # A and B copy each other and C copies itself. Severing either group from the
-    # other makes no difference in either direction.
-    units = (np.arange(8)[:, None] >> np.arange(3)) & 1
-    tpm = np.where(units[:, [1, 0, 2]], 0.75, 0.25)
+    # A and B copy each other and C copies itself. A and C also depend on each other,
+    # but only if what they copy is ON. When all are OFF, severing either group from
+    # the other makes no difference in either direction.
+    tpm = [
+        (
+            0.75 + 0.05 * c if b else 0.25,
+            0.75 if a else 0.25,
+            0.75 + 0.05 * a if c else 0.25,
+        )
+        for a, b, c in all_states(3)
+    ]
     with (
         config.override(
             **presets.iit4_2026,
@@ -86,7 +93,7 @@ def test_ties_of_a_system(search):
         ),
         _search(search),
     ):
-        sia = System(Substrate(tpm, cm=np.ones((3, 3))), (0, 0, 0)).sia()
+        sia = System(Substrate(tpm), (0, 0, 0)).sia()
     assert sia.phi == 0
     assert list(sia.ties) == [sia]
     assert sia.partition_margin == 0

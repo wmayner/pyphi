@@ -1,4 +1,4 @@
-"""User-supplied states are positional indices, including on unused axes."""
+"""A unit's state is given by its position in the list of states, or by its name."""
 
 from dataclasses import replace
 
@@ -12,6 +12,9 @@ from pyphi import config
 from pyphi import examples
 from pyphi import formalism
 from pyphi import serialize
+from pyphi.actual import Transition
+from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.exceptions import InvalidTPM
 from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.measures.distribution import absolute_information_density
 from pyphi.measures.protocols import MeasureRegistry
@@ -31,18 +34,75 @@ def _independent_units():
     t = np.array([[0.5, 0.25, 0.25], [0.25, 0.5, 0.25], [0.125, 0.25, 0.625]])
     u = np.array([[0.75, 0.25], [0.125, 0.875]])
     return Substrate.from_factors(
-        [t, u], parents=[(0,), (1,)], state_space=[(-1, 10, 1), (0, 1)]
+        [t, u], parents=[(0,), (1,)], state_space=[("low", "mid", "high"), (0, 1)]
     )
 
 
+@pytest.mark.parametrize(
+    "names", [(1, 0), (-1, 1), (1, 2), (0.5, 1.5), ("off", 1), (0, None)]
+)
+def test_names_of_states_are_strings(names):
+    """Another integer would have two meanings: the state's name and its position."""
+    table = np.array([[0.9, 0.1], [0.2, 0.8]])
+    for build in (
+        lambda: Substrate(np.array([[0.1], [0.8]]), state_space=names),
+        lambda: Substrate.from_factors([table], [(0,)], state_space=[names]),
+        lambda: FactoredTPM([table], state_space=np.array(names, dtype=object)),
+    ):
+        with pytest.raises(InvalidTPM, match="use strings, such as"):
+            build()
+
+
+@pytest.mark.parametrize("states", [(0, 1), np.arange(2), [[0.0, 1.0]], (False, True)])
+def test_the_positions_can_be_given_as_states(states):
+    substrate = Substrate(np.array([[0.1], [0.8]]), state_space=states)
+    assert substrate == Substrate(np.array([[0.1], [0.8]]))
+    assert substrate.state_space == ((0, 1),)
+    assert all(type(state) is int for state in substrate.state_space[0])
+
+
 @pytest.mark.parametrize("direction", list(Direction.both()))
-def test_query_positions_do_not_wrap_or_resolve_integer_labels(direction):
+def test_names_and_positions_give_the_same_results(direction):
+    substrate = _independent_units()
+    parts = JointPartition(Part((0,), (1,)), Part((1,), (0,)))
+    # The purview is given as (1, 0), so the state of unit 1 comes first.
+    named, positions = (1, "high"), (1, 2)
+    with IIT_4_CONFIG:
+        system = System(substrate, ("mid", 1))
+        assert system == System(substrate, (1, 1))
+        assert Transition(substrate, ("mid", 1), ("low", 0), (0,), (0,)) == (
+            Transition(substrate, (1, 1), (0, 0), (0,), (0,))
+        )
+        for query in (
+            lambda state: system.forward_probability(direction, (0, 1), (1, 0), state),
+            lambda state: system.forward_repertoire(direction, (0, 1), (1, 0), state),
+            lambda state: system.effect_repertoire((1, 0), (0,), mechanism_state=state),
+            lambda state: system.partitioned_repertoire(
+                direction,
+                parts,
+                state=state[::-1],
+                mechanism_state=state[::-1],
+                mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+            ),
+        ):
+            np.testing.assert_array_equal(query(named), query(positions))
+
+
+@pytest.mark.parametrize("direction", list(Direction.both()))
+def test_impossible_states_are_refused(direction):
     with IIT_4_CONFIG:
         substrate = _independent_units()
-        system = System(substrate, (-1, 0))
-        assert system.state == System.from_indices(substrate, (0, 0)).state == (0, 0)
+        with pytest.raises(
+            ValueError, match=r"'low', 'mid', 'high', or by position 0 to 2"
+        ):
+            System(substrate, ("off", 0))
+        with pytest.raises(
+            ValueError, match=r"unit 1 has no state '1'. Its states are 0, 1"
+        ):
+            System(substrate, ("low", "1"))
+        system = System(substrate, ("low", 0))
         for other in [(0,), (1,)]:
-            for bad in [-1, 3, 10]:
+            for bad in [-1, 3, "off", 0.5, None]:
                 with pytest.raises(ValueError, match="Invalid state"):
                     system.forward_probability(
                         direction, (0,), other, (0,), mechanism_state=(bad,)
@@ -57,11 +117,14 @@ def test_query_positions_do_not_wrap_or_resolve_integer_labels(direction):
         )
         with pytest.raises(ValueError, match="unit 1"):
             system.forward_probability(direction, (0,), (1, 0), (2, 1))
+        for bad in [(0,), 0, "low", {0: 0, 1: 0}]:
+            with pytest.raises(ValueError, match="one entry per unit"):
+                system.forward_probability(direction, (0,), (1, 0), bad)
 
 
 def test_no_false_tie_from_negative_position():
     with IIT_4_CONFIG:
-        system = System(_independent_units(), (-1, 0))
+        system = System(_independent_units(), (0, 0))
         with pytest.raises(ValueError, match="Invalid state"):
             system.intrinsic_specification(
                 Direction.EFFECT,
@@ -84,7 +147,7 @@ def test_stateful_distance_follows_supplied_order(name):
 
         expected = info((0, 2), (1, 0))
         assert expected != info((0, 2), (0, 1))
-        assert info(iter(("C", "A")), [False, np.bool_(True)]) == expected
+        assert info(("C", "A"), [False, np.bool_(True)]) == expected
         with pytest.raises(ValueError, match="Invalid state"):
             info((0, 2), (1, -2))
 
@@ -185,11 +248,9 @@ def test_partitioned_repertoire_checks_the_whole_state_before_a_zero(direction):
             )
 
         assert probability([True, np.bool_(True)]) == 0
-        for bad in [(-1, 1), (1, 2), (1,), (1, 1, 1)]:
+        for bad in [(-1, 1), (1, 2), (1, 0.5), (1,), (1, 1, 1)]:
             with pytest.raises(ValueError):
                 probability(bad)
-        with pytest.raises(TypeError):
-            probability((1, 0.5))
         assert system.partitioned_repertoire(
             direction, part, mechanism_measure="L1"
         ).shape == (2, 2)
@@ -216,13 +277,11 @@ def test_parts_receive_their_own_mechanism_state(direction):
             )
 
         assert probability(None) == 0
-        assert probability(iter([True, np.int64(1), 0])) == 1
+        assert probability([True, np.int64(1), 0]) == 1
         assert probability((1, 0, 1)) == 0
-        for bad in [(0, 0, -1), (0, 0, 2), (1,), (0, 0, 1, 1)]:
+        for bad in [(0, 0, -1), (0, 0, 2), (0, 0, 0.5), (1,), (0, 0, 1, 1)]:
             with pytest.raises(ValueError):
                 probability(bad)
-        with pytest.raises(TypeError):
-            probability((0, 0, 0.5))
 
 
 def test_partitioned_effect_distribution_accepts_empty_mechanism_part():

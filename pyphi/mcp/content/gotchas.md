@@ -85,12 +85,11 @@ binary version of a network doesn't, in general, have the same cause-effect stru
 
 ## 7. The connectivity matrix must include every real connection
 
-The matrix tells PyPhi which connections it needn't consider, which makes an analysis
-faster. A matrix with extra connections is harmless. If it leaves out a connection that the
-probabilities depend on, PyPhi raises a `ValueError` that says which one. With
-`validate_connectivity=False`, it averages over the missing input instead, and φ is that of
-a different network. If you don't know the connections, leave the matrix out. The results are
-the same.
+The matrix is optional. PyPhi finds the connections in the probabilities, so the results are
+the same without it. A matrix with extra connections is harmless. If it leaves out a
+connection that the probabilities depend on, PyPhi raises a `ValueError` that says which one.
+With `validate_connectivity=False`, it averages over the missing input instead, and φ is that
+of a different network.
 
 ## 8. The probabilities have to come from interventions
 

@@ -493,9 +493,11 @@ def test_cause_upper_bound_splits_receivers_even_on_tied_blocks(preset, n):
     sub = pyphi.Substrate(np.tile(on[:, None], (1, n)))
     purview = tuple(range(n))
     with config.override(**preset, parallel=False, precision=13):
-        exact = pyphi.System(sub, (0,) * n).cause_mip(mechanism, purview)
+        exact = pyphi.System(sub, (0,) * n).find_mip(Direction.CAUSE, mechanism, purview)
         with config.override(mip_search="UPPER_BOUND"):
-            mip = pyphi.System(sub, (0,) * n).cause_mip(mechanism, purview)
+            mip = pyphi.System(sub, (0,) * n).find_mip(
+                Direction.CAUSE, mechanism, purview
+            )
 
     assert all(p.mechanism != mechanism or not p.purview for p in mip.partition)
     assert mip.normalized_phi >= exact.normalized_phi
@@ -521,7 +523,7 @@ def test_cause_upper_bound_can_keep_every_source_with_the_other_receivers(
     sub = pyphi.Substrate.from_factors(factors, parents=[purview] * receivers)
     with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", precision=13):
         pyphi.estimate_analysis(sub, state, subset=purview, compute="sia")
-        result = pyphi.System(sub, state).cause_mip(mechanism, purview)
+        result = pyphi.System(sub, state).find_mip(Direction.CAUSE, mechanism, purview)
 
     other = 2**sources - 1
     posterior = 1 / (1 + other * math.prod(ratios))
@@ -560,7 +562,7 @@ def test_cause_upper_bound_is_invariant_to_a_common_likelihood_scale(
                 [np.stack([1 - p, p], axis=-1) for p in on], parents=parents
             )
             pyphi.estimate_analysis(sub, state, subset=z, compute="sia")
-            result = pyphi.System(sub, state).cause_mip(m, z)
+            result = pyphi.System(sub, state).find_mip(Direction.CAUSE, m, z)
             assert result.phi == pytest.approx(expected, rel=0, abs=1e-13)
 
 

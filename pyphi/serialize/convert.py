@@ -56,32 +56,6 @@ def _native_scalar(value: Any) -> Any:
     return value
 
 
-def _state_space(labels: Any) -> schema.StateSpaceSchema:
-    """Check that state labels can be saved, and return them as Python values."""
-    frame = _ENC_FRAME.get()
-    msgpack = frame is not None and frame.format == "msgpack"
-    result = []
-    for i, alphabet in enumerate(labels):
-        values = []
-        for j, label in enumerate(alphabet):
-            value = _native_scalar(label)
-            if type(value) not in (bool, int, str) and not (
-                type(value) is float and math.isfinite(value)
-            ):
-                raise ValueError(
-                    f"state_space[{i}][{j}] = {label!r} cannot be saved. "
-                    "Use a boolean, integer, finite float or string label."
-                )
-            if msgpack and type(value) is int and not -(2**63) <= value < 2**64:
-                raise ValueError(
-                    f"state_space[{i}][{j}] = {label!r} exceeds the MessagePack "
-                    "integer range. Use format='json' to preserve it."
-                )
-            values.append(value)
-        result.append(tuple(values))
-    return tuple(result)
-
-
 def to_schema(obj: Any) -> Any:
     """Convert an object to its stored form.
 
@@ -1671,7 +1645,7 @@ def _register_substrate() -> None:
                     arrays.array_to_bytes(ftpm.compact_factor(i))
                     for i in range(ftpm.n_units)
                 ),
-                state_space=_state_space(ftpm.state_space),
+                state_space=ftpm.state_space,
                 cm=arrays.array_to_bytes(np.asarray(s.cm)),
                 unit_labels=_enc_labels(s.unit_labels),
                 parents=tuple(ftpm.parents(i) for i in range(ftpm.n_units)),
@@ -1679,7 +1653,7 @@ def _register_substrate() -> None:
         encoded = [_encode_factor(f) for f in ftpm.factors]
         return schema.SubstrateSchema(
             factors=tuple(data for data, _ in encoded),
-            state_space=_state_space(ftpm.state_space),
+            state_space=ftpm.state_space,
             cm=arrays.array_to_bytes(np.asarray(s.cm)),
             unit_labels=_enc_labels(s.unit_labels),
             factors_trimmed=tuple(trimmed for _, trimmed in encoded),
@@ -1752,7 +1726,7 @@ def _register_system() -> None:
             )
             snapshot = replace(active, formalism=replace(active.formalism, iit=iit))
         with _restoring(snapshot):
-            return System.from_indices(
+            return System(
                 substrate=from_schema(s.substrate),
                 state=s.state,
                 subset=_compat.renamed(s, "unit_indices", "node_indices"),
@@ -1763,13 +1737,6 @@ def _register_system() -> None:
             )
 
     _DECODERS[schema.SystemSchema] = decode
-
-
-def _ac_state(indices: tuple[int, ...]) -> tuple[int, ...]:
-    """Mark a stored state as made of positions, not of state labels."""
-    from pyphi.substrate import _StateIndices
-
-    return _StateIndices(indices)
 
 
 def _register_transition() -> None:
@@ -1786,8 +1753,8 @@ def _register_transition() -> None:
     )
     _DECODERS[schema.TransitionSchema] = lambda t: Transition(
         substrate=from_schema(t.substrate),
-        before_state=_ac_state(t.before_state),
-        after_state=_ac_state(t.after_state),
+        before_state=t.before_state,
+        after_state=t.after_state,
         cause_indices=tuple(t.cause_indices),
         effect_indices=tuple(t.effect_indices),
         partition=from_schema(t.partition),
@@ -1841,7 +1808,7 @@ def _decode_ac_ria_row(struct: Any) -> Any:
 
     return AcRepertoireIrreducibilityAnalysis(
         alpha=_dec_optional(struct.alpha),
-        state=_ac_state(struct.state),
+        state=struct.state,
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
         purview=_opt_tuple(struct.purview),
@@ -1964,12 +1931,8 @@ def _decode_ac_sia_row(struct: Any) -> Any:
         account=_dec_optional(struct.account),
         partitioned_account=_dec_optional(struct.partitioned_account),
         partition=_dec_optional(struct.partition),
-        before_state=_ac_state(struct.before_state)
-        if struct.before_state is not None
-        else None,
-        after_state=_ac_state(struct.after_state)
-        if struct.after_state is not None
-        else None,
+        before_state=struct.before_state,
+        after_state=struct.after_state,
         size=struct.size,
         unit_indices=_opt_tuple(
             _compat.renamed(struct, "unit_indices", "node_indices", default=None)
@@ -2073,7 +2036,7 @@ def _register_macro_system() -> None:
             micro_history=tuple(tuple(s) for s in m.micro_history),
             cause_factors=tuple(data for data, _ in encoded),
             cause_factors_trimmed=tuple(trimmed for _, trimmed in encoded),
-            cause_state_space=_state_space(cause.state_space),
+            cause_state_space=cause.state_space,
             background_conditioning=m.background_conditioning,
             background_state=(
                 tuple(m.background_state) if m.background_state is not None else None
@@ -2092,7 +2055,7 @@ def _register_macro_system() -> None:
         )
         micro = from_schema(s.micro_substrate)
         macro_units = _compat.renamed(s, "macro_units", "units")
-        return MacroSystem.from_indices(
+        return MacroSystem(
             substrate=from_schema(s.substrate),
             state=tuple(s.state),
             subset=tuple(_compat.renamed(s, "unit_indices", "node_indices")),
@@ -2104,7 +2067,7 @@ def _register_macro_system() -> None:
             ),
             macro_units=tuple(from_schema(u) for u in macro_units),
             micro_substrate=micro,
-            micro_history=tuple(micro.state_from_indices(h) for h in s.micro_history),
+            micro_history=s.micro_history,
             macro_cause_marginal=cause,
         )
 
@@ -2340,15 +2303,6 @@ def _register_phi_posterior() -> None:
     )
 
 
-def _restore_state_column(frame: Any) -> Any:
-    """Mark the states in a table as made of positions, not of state labels."""
-    from pyphi.substrate import _StateIndices
-
-    if len(frame) and "state" in frame:
-        frame["state"] = frame["state"].map(_StateIndices)
-    return frame
-
-
 def _register_sweep_result() -> None:
     from pyphi.sweeps import SweepResult
     from pyphi.sweeps import _cell_key
@@ -2372,7 +2326,7 @@ def _register_sweep_result() -> None:
                 results, frame, s.results if context.version == 2 else ()
             )
         return SweepResult(
-            df=_restore_state_column(frame),
+            df=frame,
             results=results,
             skipped=[_cell_key(cell) for cell in s.skipped],
             provenance=_dec_optional(s.provenance),
@@ -2384,7 +2338,6 @@ def _register_sweep_result() -> None:
 def _register_trajectory_analysis() -> None:
     from pyphi.analysis import TrajectoryAnalysis
     from pyphi.data_structures.frozen_map import FrozenMap
-    from pyphi.substrate import _StateIndices
 
     def _encode_trajectory(r: TrajectoryAnalysis) -> schema.TrajectoryAnalysisSchema:
         items = list(r.unique_results.items())
@@ -2400,16 +2353,16 @@ def _register_trajectory_analysis() -> None:
 
     def _decode_trajectory(s: schema.TrajectoryAnalysisSchema) -> TrajectoryAnalysis:
         unique: dict[tuple[int, ...], Any] = {
-            _StateIndices(state): _dec_optional(val)
+            state: _dec_optional(val)
             for state, val in zip(s.unique_states, s.unique_results, strict=True)
         }
-        frame = _restore_state_column(frames.schema_to_dataframe(s.df))
+        frame = frames.schema_to_dataframe(s.df)
         if _DEC_FRAME.get().legacy_json:
             _compat.trajectory_scalars(unique, frame)
         return TrajectoryAnalysis(
-            states=tuple(map(_StateIndices, s.states)),
+            states=s.states,
             unique_results=FrozenMap(unique),
-            skipped=tuple(map(_StateIndices, s.skipped)),
+            skipped=s.skipped,
             _frame=frame,
             config=_compat.config_snapshot(s.config),
             provenance=_dec_optional(s.provenance),

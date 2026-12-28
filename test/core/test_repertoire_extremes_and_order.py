@@ -163,7 +163,7 @@ def test_rare_cause_specification_is_scale_invariant(k, states):
             specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
             states=states,
         )
-        raw = system.forward_cause_repertoire(pair, pair)
+        raw = system.forward_repertoire(Direction.CAUSE, pair, pair)
     assert [s.state for s in spec.ties] == [(1, 1)]
     assert spec.intrinsic_specification == pytest.approx(4 / 7 * math.log2(16 / 7))
     assert spec.runner_up_state == (0, 0)

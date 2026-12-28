@@ -526,9 +526,7 @@ def _run_ces_shard(
 
     spec = task.spec
     with config.override(**execution_overrides(task.config_overrides, task.formalism)):
-        system = System.from_indices(
-            substrates[task.substrate_label], task.state, subset=task.subset
-        )
+        system = System(substrates[task.substrate_label], task.state, subset=task.subset)
         if isinstance(spec, MechanismsShardSpec):
 
             def run_mechanism(mechanism: tuple[int, ...]) -> Any:
@@ -579,9 +577,7 @@ def _run_sia_shard(
     from pyphi.system import System
 
     with config.override(**execution_overrides(task.config_overrides, task.formalism)):
-        system = System.from_indices(
-            substrates[task.substrate_label], task.state, subset=task.subset
-        )
+        system = System(substrates[task.substrate_label], task.state, subset=task.subset)
         scheme = config.formalism.iit.system_partition_scheme
         if task.mode == "whole" or task.stride is None:
             return sia_stride_entries(system, [], [], scheme, stride=(0, 1), whole=True)

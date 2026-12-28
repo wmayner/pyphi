@@ -29,29 +29,6 @@ if TYPE_CHECKING:
 # pylint: disable=redefined-outer-name
 
 
-def directions(directions: Iterable[Direction], **kwargs: bool) -> bool:
-    """Check that every element of an iterable is a direction.
-
-    Parameters
-    ----------
-    directions : iterable of Direction
-        The values to check.
-    **kwargs
-        ``allow_bi``, as for :func:`direction`.
-
-    Returns
-    -------
-    bool
-        ``True``.
-
-    Raises
-    ------
-    ValueError
-        If an element is not an allowed direction.
-    """
-    return all(direction(d, **kwargs) for d in directions)
-
-
 def _coerce_direction(direction: Any, *, allow_bi: bool = False) -> Direction:
     """Return a direction that is given as itself or as its integer value."""
     if direction is Direction.CAUSE or direction is Direction.EFFECT:
@@ -115,14 +92,10 @@ def connectivity_matrix(cm: np.ndarray) -> bool:
     # Special case for empty matrices.
     if cm.size == 0:
         return True
-    if cm.ndim != 2:
-        raise ValueError("Connectivity matrix must be 2-dimensional.")
-    if cm.shape[0] != cm.shape[1]:
-        raise ValueError("Connectivity matrix must be square.")
-    if cm.dtype == np.bool_:
-        return True
+    if cm.ndim != 2 or cm.shape[0] != cm.shape[1]:
+        raise ValueError(f"the connectivity matrix must be square; got shape {cm.shape}")
     if not np.all((cm == 1) | (cm == 0)):
-        raise ValueError("Connectivity matrix must contain only binary values.")
+        raise ValueError("the connectivity matrix must contain only 0 and 1")
     return True
 
 
@@ -131,8 +104,8 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
 
     The TPM implies a connection from unit ``i`` to unit ``j`` if the probabilities of
     unit ``j``'s next state depend on the state of unit ``i``. If the matrix lacked such
-    a connection, PyPhi would ignore it, and φ could be too small. The matrix can have
-    connections that the TPM does not use.
+    a connection, PyPhi would average over the states of unit ``i``, and φ would be that
+    of another network. The matrix can have connections that the TPM does not use.
 
     Parameters
     ----------
@@ -151,18 +124,22 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
     ValueError
         If a connection is missing. The message lists the missing ones.
     """
-    inferred = factored_tpm.infer_cm()
-    cm_arr = np.asarray(cm)
-    missing = np.argwhere((inferred == 1) & (cm_arr == 0))
+    implied = factored_tpm.infer_cm() == 1
+    cm = np.asarray(cm)
+    missing = np.argwhere(implied & (cm == 0))
     if missing.size:
-        edges = ", ".join(f"{int(a)} -> {int(b)}" for a, b in missing)
+        names = factored_tpm.unit_labels or range(factored_tpm.n_units)
+        connections = ", ".join(f"{names[i]} -> {names[j]}" for i, j in missing)
+        if np.any(implied & (cm.T == 0)):
+            remedy = "Add them, or leave out `cm=`"
+        else:
+            remedy = "The transposed matrix has them all, so give `cm.T`"
         raise ValueError(
-            "Connectivity matrix is under-specified: the TPM implies "
-            f"edge(s) {edges} that the connectivity matrix omits. These "
-            "dependencies would be silently marginalized out, under-counting "
-            "phi. Add the edge(s) to the connectivity matrix, or allow a "
-            "permissive matrix with pyphi.config.validate_connectivity = False "
-            "(or pyphi.config.override(validate_connectivity=False))."
+            f"Connectivity matrix is under-specified: it omits {connections}, which "
+            "the TPM implies. cm[i][j] = 1 means that unit i is an input to unit j. "
+            f"{remedy}. To average over the states of the omitted inputs instead, which "
+            "gives the φ of another network, set "
+            "pyphi.config.validate_connectivity = False."
         )
     return True
 
@@ -186,24 +163,27 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
     not_text = [label for label in unit_labels if not isinstance(label, str)]
     if not_text:
         raise ValueError(
-            f"node labels must be str; got {not_text!r}. An integer refers to "
+            f"unit labels must be str; got {not_text!r}. An integer refers to "
             "a unit by its index, so labels are text, such as ('A', 'B')."
         )
     if len(unit_labels) != len(unit_indices):
-        raise ValueError(f"Labels {unit_labels} must label every node {unit_indices}.")
-
+        raise ValueError(
+            f"each unit needs one label; got {len(unit_labels)} labels for "
+            f"{len(unit_indices)} units: {tuple(unit_labels)}"
+        )
     if len(unit_labels) != len(set(unit_labels)):
-        raise ValueError(f"Labels {unit_labels} must be unique.")
-
+        raise ValueError(f"unit labels must be unique; got {tuple(unit_labels)}")
     if len(unit_indices) != len(set(unit_indices)):
-        raise ValueError(f"Node indices {unit_indices} must be unique.")
+        raise ValueError(f"unit indices must be unique; got {tuple(unit_indices)}")
 
 
 def substrate(n: Substrate) -> bool:
-    """Check the TPM and the connectivity matrix of a substrate.
+    """Check that the connectivity matrix of a substrate fits its TPM.
 
-    The option ``config.infrastructure.validate_connectivity``, which is on by default,
-    decides whether they are also compared with each other (:func:`connectivity`).
+    The matrix must have the right size. The option
+    ``config.infrastructure.validate_connectivity``, which is on by default, decides
+    whether it must also have every connection that the TPM implies
+    (:func:`connectivity`).
 
     Parameters
     ----------
@@ -218,22 +198,15 @@ def substrate(n: Substrate) -> bool:
     Raises
     ------
     ValueError
-        If the matrix is not a connectivity matrix, has the wrong size, or lacks a
-        connection that the TPM implies.
+        If the matrix has the wrong size, or lacks a connection that the TPM implies.
     """
-    from pyphi.core.tpm.factored import FactoredTPM
-
-    factored = n.factored_tpm
-    if not isinstance(factored, FactoredTPM):
-        raise ValueError("substrate.factored_tpm must be a FactoredTPM")
-    connectivity_matrix(n.cm)
-    if n.cm.shape[0] != n.size:
+    if n.cm.shape != (n.size, n.size):
         raise ValueError(
-            "Connectivity matrix must be NxN, where N is the "
-            "number of nodes in the substrate."
+            f"the connectivity matrix has shape {n.cm.shape}, but the TPM describes "
+            f"{n.size} units, so it needs shape {(n.size, n.size)}"
         )
     if config.infrastructure.validate_connectivity:
-        connectivity(n.cm, factored)
+        connectivity(n.cm, n.tpm)
     return True
 
 
@@ -295,8 +268,7 @@ def state_indices(state: Sequence[int]) -> tuple[int, ...]:
     Returns
     -------
     tuple of int
-        The same states. Whether each unit has that many states is not checked here
-        but by :func:`unit_states`.
+        The same states. Whether each unit has that many states is not checked.
 
     Raises
     ------
@@ -312,48 +284,54 @@ def state_indices(state: Sequence[int]) -> tuple[int, ...]:
     return tuple(map(state_index, state))
 
 
-def unit_states(
-    state: Sequence[int],
-    alphabet_sizes: Sequence[int],
+def _unit_state(value: Any, states: Sequence[Any], unit: int) -> int:
+    """Return the position of a unit's state, given as its position or its name."""
+    if isinstance(value, str):
+        if value in states:
+            return states.index(value)
+    elif value in range(len(states)):
+        return int(value)
+    names = ", ".join(map(repr, states))
+    if isinstance(states[0], str):
+        names += f", or by position 0 to {len(states) - 1}"
+    raise ValueError(
+        f"Invalid state: unit {unit} has no state {value!r}. Its states are {names}."
+    )
+
+
+def _coerce_state(
+    state: Sequence[Any],
+    state_space: Sequence[Sequence[Any]] | Mapping[int, Sequence[Any]],
     units: Sequence[int] | None = None,
-) -> None:
-    """Check that each unit's state is one that the unit can be in.
+) -> tuple[int, ...]:
+    """Return the position of each unit's state in the unit's list of states.
 
-    Parameters
-    ----------
-    state : sequence of int
-        The state of each unit, as an index.
-    alphabet_sizes : sequence of int
-        The number of states of each unit of the substrate.
-    units : sequence of int, optional
-        The indices of the units that ``state`` describes, in the same order. By
-        default it describes all units of the substrate.
-
-    Raises
-    ------
-    ValueError
-        If a state is negative or too large for its unit, or if ``state`` does not have
-        one entry per unit.
+    An integer is a position already, and a string is the name of a state.
+    ``state_space`` has the states of every unit of the substrate. ``units`` are the
+    units that ``state`` describes, in the same order. By default, it describes all.
     """
-    if units is not None:
-        if len(state) != len(units):
-            raise ValueError(
-                f"a state of {len(state)} entries was given with "
-                f"{len(units)} units {units}; provide one entry per unit"
-            )
-    elif len(state) != len(alphabet_sizes):
+    if units is None:
+        state_length(state, len(state_space))
+        units = range(len(state_space))
+    elif not _has_entries(state) or len(state) != len(units):
         raise ValueError(
-            f"State length {len(state)} does not match alphabet_sizes length "
-            f"{len(alphabet_sizes)}."
+            f"the state of units {tuple(units)} must have one entry per unit, "
+            f"such as {(0,) * len(units)}; got {state!r}"
         )
-    for i, s in enumerate(state):
-        k = alphabet_sizes[i if units is None else units[i]]
-        if not (0 <= s < k):
-            unit = i if units is None else units[i]
-            raise ValueError(
-                f"Invalid state: state[{i}]={s} is not in [0, {k}) for "
-                f"unit {unit} with alphabet size {k}."
-            )
+    return tuple(
+        [
+            _unit_state(value, state_space[unit], unit)
+            for value, unit in zip(state, units, strict=True)
+        ]
+    )
+
+
+def _has_entries(state: object) -> bool:
+    """Return whether a state is a sequence, and not a single string."""
+    # The check is faster for the types that come before Sequence.
+    return isinstance(state, (tuple, list, np.ndarray, Sequence)) and not isinstance(
+        state, (str, bytes)
+    )
 
 
 def state_length(state: Sequence[int], size: int) -> bool:
@@ -378,9 +356,7 @@ def state_length(state: Sequence[int], size: int) -> bool:
     ValueError
         If it has the wrong length.
     """
-    if isinstance(state, (str, bytes, Mapping)) or not isinstance(
-        state, (Sequence, np.ndarray)
-    ):
+    if not _has_entries(state):
         raise TypeError(
             "a state is a sequence with one entry per unit of the substrate, "
             f"such as {(1,) + (0,) * (size - 1)}; got {state!r}"
@@ -410,9 +386,9 @@ def transition_states(
     ----------
     substrate : Substrate
         The substrate.
-    before_state : sequence of int
+    before_state : sequence of int or str
         The state of every unit at time t−1.
-    after_state : sequence of int
+    after_state : sequence of int or str
         The state of every unit at time t.
 
     Raises
@@ -429,16 +405,13 @@ def transition_states(
        dynamical causal networks. *Entropy*, 21 (5), 459.
        https://doi.org/10.3390/e21050459
     """
-    factored = substrate.factored_tpm
-    state_length(before_state, substrate.size)
-    state_length(after_state, substrate.size)
-    unit_states(before_state, factored.alphabet_sizes)
-    unit_states(after_state, factored.alphabet_sizes)
-    _transition_support(factored, before_state, after_state, range(factored.n_units))
+    before_state = _coerce_state(before_state, substrate.state_space)
+    after_state = _coerce_state(after_state, substrate.state_space)
+    _transition_support(substrate, before_state, after_state, substrate.unit_indices)
 
 
 def _transition_support(
-    factored: FactoredTPM,
+    substrate: Any,
     before_state: Sequence[int],
     after_state: Sequence[int],
     effects: Iterable[int],
@@ -452,6 +425,8 @@ def _transition_support(
     inputs (Albantakis et al. 2019, Eq. 2). The average is positive if any of its terms
     is.
     """
+    factored = substrate.factored_tpm
+    impossible = []
     for unit in effects:
         if fixed is None:
             possible = factored._factor_at(unit, before_state)[after_state[unit]] > 0
@@ -462,9 +437,18 @@ def _transition_support(
                 factored.compact_factor(unit)[(*row, after_state[unit])] > 0
             )
         if not possible:
-            raise exceptions.TransitionUnreachableError(
-                tuple(before_state), tuple(after_state)
-            )
+            impossible.append(unit)
+    if impossible:
+        before_state, after_state = tuple(before_state), tuple(after_state)
+        states = ", ".join(
+            f"{substrate.unit_labels[unit]}={after_state[unit]}" for unit in impossible
+        )
+        raise exceptions.TransitionUnreachableError(
+            before_state,
+            after_state,
+            f"The transition {before_state} -> {after_state} is impossible. These "
+            f"states have zero probability given the first state: {states}.",
+        )
 
 
 def _state_in_image(tpm: Any, state: Sequence[int]) -> bool:
@@ -501,11 +485,7 @@ def state_reachable(system: System) -> None:
     background units' previous states, given the current state of the substrate
     (Albantakis et al. 2023, Eq. 4 and S2 Text, "Background Conditions").
     """
-    substrate = system.substrate
-    tpm = getattr(substrate, "factored_tpm", None)
-    if tpm is None:
-        tpm = substrate.joint_tpm()
-    if not _state_in_image(tpm, system.state):
+    if not _state_in_image(system.substrate.factored_tpm, system.state):
         raise exceptions.StateUnreachableForwardsError(system.state)
 
     # Subsystem-level: only when the background's past is held at its
@@ -545,58 +525,9 @@ def system_partition(partition: _PartitionBase, unit_indices: Sequence[int]) -> 
     """
     if set(partition.indices) != set(unit_indices):
         raise ValueError(
-            f"{partition} nodes are not equal to system nodes {unit_indices}"
+            f"the partition is one of units {tuple(partition.indices)}, but the "
+            f"system consists of units {tuple(unit_indices)}"
         )
-
-
-def system(s: System) -> bool:
-    """Check the state and the partition of a system.
-
-    The option ``config.infrastructure.validate_system_states``, which is on by default,
-    decides whether the state must also be one that can occur (:func:`state_reachable`).
-
-    Parameters
-    ----------
-    s : System
-        The system.
-
-    Returns
-    -------
-    bool
-        ``True``.
-
-    Raises
-    ------
-    pyphi.exceptions.StateUnreachableForwardsError
-        If the state cannot occur.
-    ValueError
-        If a unit's state is not one of its possible states, or if the partition does
-        not divide exactly the system's units.
-    """
-    unit_states(s.state, s.substrate.factored_tpm.alphabet_sizes)
-    system_partition(s.partition, s.partition_indices)
-    if config.infrastructure.validate_system_states:
-        state_reachable(s)
-    return True
-
-
-def relata(relata: Iterable[object] | None) -> None:
-    """Check that a collection of relata is not empty.
-
-    The relata of a relation are the distinctions that it binds together.
-
-    Parameters
-    ----------
-    relata : collection
-        The relata.
-
-    Raises
-    ------
-    ValueError
-        If the collection is empty or ``None``.
-    """
-    if not relata:
-        raise ValueError("relata cannot be empty")
 
 
 def non_overlapping(complexes: Iterable[Any]) -> bool:

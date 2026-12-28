@@ -3,6 +3,7 @@
 """General-purpose functions for states, subsets and arrays."""
 
 import hashlib
+import re
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -60,31 +61,6 @@ def state_of(
     return tuple(substrate_state[n] for n in nodes) if nodes else ()
 
 
-def state_of_system_units(
-    unit_indices: tuple[int, ...],
-    nodes: tuple[int, ...],
-    system_state: tuple[int, ...],
-) -> tuple[int, ...]:
-    """Return the states of some units, from the state of the system that contains them.
-
-    Parameters
-    ----------
-    unit_indices : tuple of int
-        The units of the system.
-    nodes : tuple of int
-        The units to look up, by their indices in the substrate.
-    system_state : tuple of int
-        The state of each unit in ``unit_indices``, in the same order.
-
-    Returns
-    -------
-    tuple of int
-        The state of each unit in ``nodes``, in the same order.
-    """
-    # Get indices relative to system indices
-    return state_of(tuple(unit_indices.index(n) for n in nodes), system_state)
-
-
 def all_states(
     spec: int | Sequence[int],
     big_endian: bool = False,
@@ -132,7 +108,7 @@ def all_states(
     """
     if isinstance(spec, int):
         if spec < 0:
-            raise ValueError(f"number of nodes must be non-negative; got {spec}")
+            raise ValueError(f"number of units must be non-negative; got {spec}")
         alphabet_sizes: tuple[int, ...] = (2,) * spec
     else:
         alphabet_sizes = tuple(spec)
@@ -172,49 +148,6 @@ def np_hash(a: np.ndarray | None) -> int:
     digest = hashlib.sha1(repr((a.shape, a.dtype)).encode())
     digest.update(np.ascontiguousarray(a))
     return int.from_bytes(digest.digest(), "big")
-
-
-class np_hashable:
-    """A read-only copy of a NumPy array that can be a dictionary key or set member.
-
-    Two of them are equal when their arrays have the same shape and equal values
-    (:func:`numpy.array_equal`), whatever the data types.
-
-    Parameters
-    ----------
-    array : numpy.ndarray
-        The array to copy.
-
-    Notes
-    -----
-    Boolean, integer and real floating-point arrays with the same values are equal,
-    and so are arrays that differ only in the sign of a zero. Their hash is therefore
-    computed from the values as ``float64``, with ``-0.0`` replaced by ``0.0``. Arrays
-    of other data types are hashed as stored.
-    """
-
-    # pylint: disable=protected-access
-
-    def __init__(self, array: np.ndarray) -> None:
-        self._array = np_immutable(array.copy())
-        self._hash: int | None = None
-
-    def __hash__(self) -> int:
-        if self._hash is None:
-            array = self._array
-            if array.dtype.kind in "biuf":
-                # Adding 0.0 turns ``-0.0`` into ``0.0``.
-                array = np.add(array, 0.0, dtype=np.float64)
-            self._hash = np_hash(array)
-        return self._hash
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, np_hashable):
-            return NotImplemented
-        return np.array_equal(self._array, other._array)
-
-    def __repr__(self) -> str:
-        return repr(self._array)
 
 
 def is_falsy(x: object) -> bool:
@@ -398,12 +331,12 @@ def iter_with_default(seq: Iterable[Any], default: object) -> Generator[Any]:
 
 
 def missing_attribute(
-    obj: object, name: str, renamed: Mapping[str, str] | None = None
+    obj: object, name: str, replacements: Mapping[str, str] | None = None
 ) -> Any:
     """Raise the error of an attribute that an object does not have.
 
     This is for the ``__getattr__`` method of a class with attributes that PyPhi 2.0
-    renamed. Python calls that method also when a property raises
+    renamed or removed. Python calls that method also when a property raises
     :exc:`AttributeError`. The property is then read again, so that the error says
     what the property itself was missing.
 
@@ -413,9 +346,10 @@ def missing_attribute(
         The object.
     name : str
         The attribute.
-    renamed : Mapping[str, str], optional
-        The new name of each renamed attribute. The message gives it if ``obj`` has
-        an attribute of that name.
+    replacements : Mapping[str, str], optional
+        What to use instead of an attribute: the name of another one, or an expression
+        that starts with it, such as ``"sia().phi"``. The message gives it if ``obj``
+        has that other attribute.
 
     Raises
     ------
@@ -425,9 +359,9 @@ def missing_attribute(
     if hasattr(type(obj), name):
         return object.__getattribute__(obj, name)
     message = f"{type(obj).__name__!r} object has no attribute {name!r}"
-    new = (renamed or {}).get(name)
-    if new is not None and hasattr(obj, new):
-        message += f". PyPhi 2.0 renamed it `{new}`"
+    new = (replacements or {}).get(name)
+    if new is not None and hasattr(obj, re.split(r"\W", new)[0]):
+        message += f". Use `{new}` instead"
     raise AttributeError(message)
 
 

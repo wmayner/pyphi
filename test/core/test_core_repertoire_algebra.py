@@ -6,6 +6,8 @@ import gc
 
 import pytest
 
+from pyphi import Direction
+
 
 def test_memoize_caches_results() -> None:
     """A memoized function returns the cached value on second call."""
@@ -199,7 +201,6 @@ def test_intrinsic_specification_collects_noise_tied_states() -> None:
     """States within ``config.numerics.precision`` of the maximum join the
     tie family, even when their float values differ by ulp-level noise."""
     import pyphi
-    from pyphi import Direction
     from pyphi import examples
     from pyphi.conf import presets
     from pyphi.measures.distribution import resolve_mechanism_measure
@@ -221,7 +222,6 @@ def test_intrinsic_specification_winner_is_first_enumerated_tied_state() -> None
     """The winner is the first tied state in enumeration order — not the raw
     float argmax — and the runner-up is never the winner itself."""
     import pyphi
-    from pyphi import Direction
     from pyphi import examples
     from pyphi.conf import presets
     from pyphi.measures.distribution import resolve_mechanism_measure
@@ -255,8 +255,8 @@ def test_forward_cause_repertoire_purview_order_independent() -> None:
     rng = np.random.default_rng(42)
     substrate = Substrate(rng.random((2, 2, 2, 3)))
     system = System(substrate, (1, 0, 1))
-    a = system.forward_cause_repertoire((0,), (1, 2), None)
-    b = system.forward_cause_repertoire((0,), (2, 1), None)
+    a = system.forward_repertoire(Direction.CAUSE, (0,), (1, 2), None)
+    b = system.forward_repertoire(Direction.CAUSE, (0,), (2, 1), None)
     assert np.allclose(a, b)
 
 
@@ -278,15 +278,15 @@ def test_forward_cause_repertoire_of_an_empty_purview_averages_all_inputs() -> N
         (0, 1): 3 / 8,
         (0, 1, 2): 3 / 16,
     }.items():
-        assert system.forward_cause_probability(mechanism, (), ()) == expected
+        assert system.forward_probability(Direction.CAUSE, mechanism, (), ()) == expected
         forward, cause, unconstrained = ra.compact_cause_repertoire_bundle(
             system, mechanism, ()
         )
         assert forward.item() == unconstrained.item() == expected
         assert cause.item() == 1.0
         for full in (
-            system.forward_cause_repertoire(mechanism, ()),
-            system.unconstrained_forward_cause_repertoire(mechanism, ()),
+            system.forward_repertoire(Direction.CAUSE, mechanism, ()),
+            system.unconstrained_forward_repertoire(Direction.CAUSE, mechanism, ()),
         ):
             assert full.shape == (1, 1, 1)
             assert full.item() == expected

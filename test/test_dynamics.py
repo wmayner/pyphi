@@ -588,34 +588,6 @@ def test_dynamics_accepts_substrate_and_factored_tpm():
     assert number_of_units(labeled) == 2 and number_of_units(labeled.tpm) == 2
 
 
-@pytest.mark.parametrize("index", [0, 1])
-def test_explicit_index_states_keep_their_positions_in_dynamics(index):
-    sub = pyphi.Substrate(np.array([[0.0], [1.0]]), state_space=(1, 2))
-    state = sub.state_from_indices((index,))
-    for tpm, initial in itertools.product((sub, sub.tpm), (state, (index + 1,))):
-        path = simulate(tpm, initial, timesteps=2, seed=1)
-        assert path == [(index,), (index,)]
-        step = most_probable_next_state(tpm, initial)
-        settled = settle(tpm, initial)
-        assert step == (index,)
-        assert settled == [(index,)]
-        for generated in (*path, step, *settled):
-            assert pyphi.System(sub, generated).state == (index,)
-
-
-def test_trajectory_from_integer_labels_round_trips_through_analysis():
-    from pyphi.conf import presets
-
-    sub = pyphi.Substrate(np.array([[1.0], [0.0]]), state_space=(1, 0))
-    path = sub.simulate((1,), timesteps=4, seed=1)
-    expected = [(0,), (1,), (0,), (1,)]
-    assert path == expected
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=False, parallel=False):
-        trajectory = pyphi.analyze_trajectory(sub, path, compute="sia")
-        assert list(trajectory.states) == expected
-        assert list(pyphi.sweep(sub, states=path).df.state) == expected
-
-
 def _noisy_three_unit_tpm_2d():
     eps = 0.05
     tpm = np.zeros((8, 3))

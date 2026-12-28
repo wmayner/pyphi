@@ -54,11 +54,6 @@ def test_validate_connectivity_matrix_not_binary():
         assert validate.connectivity_matrix(cm)
 
 
-def test_validate_substrate_wrong_cm_size(s):
-    with pytest.raises(ValueError):
-        Substrate(s.substrate.joint_tpm(), np.ones(16).reshape(4, 4))
-
-
 def test_validate_is_substrate(s):
     with pytest.raises(ValueError, match=r"instead\?\)"):
         validate.is_substrate(s)
@@ -174,7 +169,7 @@ def test_unreachable_substrate_state_with_reachable_subset():
         System(net, state, subset=(0, 1))
 
 
-def test_validate_node_labels():
+def test_validate_unit_labels():
     validate.unit_labels(["A", "B"], (0, 1))
 
     with pytest.raises(ValueError):
@@ -185,15 +180,6 @@ def test_validate_node_labels():
         validate.unit_labels(["A", "A"], (0, 1))
     with pytest.raises(ValueError, match="unique"):
         validate.unit_labels(["A", "B"], (0, 0))
-
-
-def test_validate_relata_empty():
-    with pytest.raises(ValueError):
-        validate.relata([])
-
-
-def test_validate_relata_nonempty():
-    validate.relata([object()])
 
 
 @pytest.mark.parametrize("alphabets", [(2, 2, 2, 2), (2, 3, 2), (3, 3, 3)])

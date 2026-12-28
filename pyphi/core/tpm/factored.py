@@ -401,38 +401,48 @@ def _normalize_state_space(
     raw: StateSpace,
     factors: Sequence[NDArray[np.float64]],
 ) -> tuple[tuple[Any, ...], ...]:
-    """Normalize the ``state_space`` argument to one tuple of labels per unit.
+    """Normalize the ``state_space`` argument to one tuple of states per unit.
 
     ``raw`` may be:
 
-    - ``None``: integer labels ``0..k-1``, inferred from the size of each
-      factor's last axis.
-    - A flat sequence: the same labels for every unit.
-    - A sequence of sequences: one sequence of labels per unit.
+    - ``None``: the states ``0..k-1``, inferred from the size of each factor's last
+      axis.
+    - A flat sequence: the same states for every unit.
+    - A sequence of sequences: one sequence of states per unit.
 
-    NumPy scalars become the corresponding Python values.
+    The states of a unit are strings, or the integers ``0..k-1``.
     """
     n_factors = len(factors)
     if raw is None:
         return tuple(tuple(range(int(f.shape[-1]))) for f in factors)
 
-    def labels(sequence: Any) -> tuple[Any, ...]:
-        return tuple(x.item() if isinstance(x, np.generic) else x for x in sequence)
+    def states(sequence: Any) -> tuple[Any, ...]:
+        given = tuple(x.item() if isinstance(x, np.generic) else x for x in sequence)
+        positions = tuple(range(len(given)))
+        if all(isinstance(x, str) for x in given):
+            return given
+        if given == positions:
+            return positions
+        raise exceptions.InvalidTPM(
+            f"the states of a unit cannot be named {given}. An integer always means "
+            "the position of a state in the list, from 0. To give the states names, use "
+            f"strings, such as {tuple(map(str, given))}."
+        )
 
     raw_tuple = tuple(raw)
     if len(raw_tuple) == 0:
         raise ValueError("state_space cannot be empty")
 
     if all(_is_sequence_not_string(elem) for elem in raw_tuple):
-        # Per-node form: each element is a sub-sequence of labels.
+        # Per-unit form: each element is a sub-sequence of labels.
         if len(raw_tuple) != n_factors:
             raise exceptions.InvalidTPM(
-                f"state_space has {len(raw_tuple)} per-node entries; "
-                f"factors imply {n_factors} nodes"
+                f"state_space has {len(raw_tuple)} per-unit entries; "
+                f"factors imply {n_factors} units"
             )
-        return tuple(labels(elem) for elem in raw_tuple)
-    # Uniform form: same labels for all nodes.
-    return (labels(raw_tuple),) * n_factors
+        return tuple(states(elem) for elem in raw_tuple)
+    # Uniform form: same states for all units.
+    return (states(raw_tuple),) * n_factors
 
 
 def _resolve_backend(requested: str | None) -> Literal["ndarray", "xarray"]:
@@ -555,9 +565,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
         exceeds NumPy's limit on array dimensions; use :meth:`from_factors`
         instead.
     state_space : sequence, optional
-        The labels of the units' states: a flat sequence to give every unit the
-        same labels, or one sequence per unit. ``None`` labels each unit's states
-        with the integers from 0.
+        The names of the units' states, as strings: a flat sequence to give the states
+        of every unit the same names, or one sequence per unit. By default, the states
+        are the integers from 0.
     backend : {"ndarray", "xarray"}, optional
         A name recorded on the instance. It has no effect: factors are stored as
         NumPy arrays whichever name is given.
@@ -567,8 +577,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
     Raises
     ------
     pyphi.exceptions.InvalidTPM
-        If the factors, state labels or unit labels are inconsistent, or a
-        factor is not a table of conditional probabilities.
+        If the factors, states or unit labels are inconsistent, or a factor is not a
+        table of conditional probabilities.
 
     Notes
     -----
@@ -728,7 +738,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             For each unit, the distinct units that its table is indexed by. A
             parent may be listed although the table does not vary along it.
         state_space : sequence, optional
-            State labels, as for the class constructor.
+            The names of the states, as for the class constructor.
         unit_labels : sequence of str, optional
             One display label per unit.
 
@@ -921,7 +931,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     @property
     def state_space(self) -> tuple[tuple[Any, ...], ...]:
-        """Each unit's state labels, such as ``((0, 1), (0, 1))`` for two units."""
+        """The states of each unit, such as ``((0, 1), (0, 1))`` for two units."""
         return self._state_space
 
     @property
@@ -1204,7 +1214,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
               next. Entries past a unit's own number of states are ignored.
               :meth:`to_joint` returns this form.
         state_space : sequence, optional
-            State labels, as for the class constructor.
+            The names of the states, as for the class constructor.
 
         Returns
         -------
@@ -1251,12 +1261,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
             n = ndim - 1
             alphabet_sizes = (2,) * n
         else:
-            # The per-node form gives n directly; the flat form needs the
+            # The per-unit form gives n directly; the flat form needs the
             # joint's shape.
             raw_tuple = tuple(state_space)
 
             if all(_is_sequence_not_string(elem) for elem in raw_tuple):
-                # Per-node form.
+                # Per-unit form.
                 n = len(raw_tuple)
                 alphabet_sizes = tuple(len(elem) for elem in raw_tuple)
             else:
@@ -1275,7 +1285,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                     raise ValueError(
                         f"Cannot infer n_units from joint shape "
                         f"{joint_arr.shape} with flat state_space; expected legacy form "
-                        f"(2,)*n + (n,) or use per-node state_space."
+                        f"(2,)*n + (n,) or use per-unit state_space."
                     )
                 n = ndim - 1
                 alphabet_sizes = (len(raw_tuple),) * n

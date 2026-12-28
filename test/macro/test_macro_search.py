@@ -1014,12 +1014,10 @@ class TestRecursiveCondensation:
         assert result.maximal_complex is top
 
     def test_matches_micro_door_on_the_chain(self):
-        from pyphi.substrate import complexes as micro_complexes
-
         substrate = decaying_chain_substrate()
         with config.override(**presets.iit4_2023):
             macro = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
-            micro = micro_complexes(substrate, (0, 0, 0, 0))
+            micro = substrate.complexes((0, 0, 0, 0))
         assert {c.unit_indices for c in macro.complexes} == {
             c.unit_indices for c in micro
         }
@@ -1069,11 +1067,9 @@ class TestRecursiveCondensation:
                 MacroSystem.from_micro(substrate, [micro_unit(0)], state)
 
     def test_chain_margins_count_beaten_rivals_only(self):
-        from pyphi.substrate import complexes as micro_complexes
-
         substrate = decaying_chain_substrate()
         with config.override(**presets.iit4_2023):
-            found = micro_complexes(substrate, (0, 0, 0, 0))
+            found = substrate.complexes((0, 0, 0, 0))
         by_idx = {c.unit_indices: c for c in found}
         ab, cd = by_idx[(0, 1)], by_idx[(2, 3)]
         # {A,B} beat the runner-up {B,C} (phi 0.1041...).
@@ -1095,15 +1091,13 @@ class TestCrossDoorEquivalence:
     @settings(max_examples=example_budget(8), deadline=None)
     @given(st.integers(min_value=0, max_value=10**6))
     def test_doors_agree_at_micro_grain(self, seed):
-        from pyphi.substrate import complexes as micro_complexes
-
         rng = np.random.default_rng(seed)
         n = 3
         tpm = rng.uniform(0.05, 0.95, size=(2**n, n))
         substrate = Substrate(tpm)
         state = tuple(int(v) for v in rng.integers(0, 2, size=n))
         with config.override(**presets.iit4_2023):
-            micro = micro_complexes(substrate, state)
+            micro = substrate.complexes(state)
             macro = complexes(substrate, state, bounds=SearchBounds(max_depth=0))
         assert {c.unit_indices for c in macro.complexes} == {
             c.unit_indices for c in micro

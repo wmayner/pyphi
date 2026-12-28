@@ -425,14 +425,15 @@ fig, axes = plt.subplots(1, 3, figsize=(7.1, 2.9), sharex=True, sharey=True)
 for i, (ax, (name, (make_system, color))) in enumerate(
     zip(axes, systems.items(), strict=True)
 ):
-    sias = [make_system(s).sia() for s in substrates]
+    # Without any coupling, two units aren't connected and have no limits.
+    sias = [make_system(s).sia() for s in substrates[1:]]
     limits = {
         "Alternatives": [min(sia.intrinsic_differentiation.values()) for sia in sias],
         "Difference": [min(sia.cause.phi, sia.effect.phi) for sia in sias],
     }
-    ax.plot(coupling, [sia.phi for sia in sias], color=color, lw=6, alpha=0.45)
+    ax.plot(coupling[1:], [sia.phi for sia in sias], color=color, lw=6, alpha=0.45)
     for limit, values in limits.items():
-        ax.plot(coupling, values, color="#80858c", lw=1.5)
+        ax.plot(coupling[1:], values, color="#80858c", lw=1.5)
         ax.text(*places[limit][i], limit, fontsize=9)
     ax.set_title(name, fontsize=10, color=color)
 axes[0].set(ylabel="ibits", xlim=(0, 0.7), ylim=(0, 1))

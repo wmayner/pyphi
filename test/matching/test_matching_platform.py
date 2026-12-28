@@ -195,12 +195,11 @@ def test_all_matching_types_roundtrip_save_load(matching_bundle, tmp_path, fmt):
 
 
 def test_perceptual_system_handles_custom_state_space_labels():
-    """Substrates with non-0/1 state labels (e.g. (-1, 1) or strings) must not
-    fail when PerceptualSystem.perceptions unfolds positional triggered states."""
+    """The states that the stimuli trigger are positions, whatever their names."""
     rng = np.random.default_rng(7)
     sbn = rng.uniform(0.1, 0.9, size=(2, 2, 2, 3))
     sbn[..., 0] = 0.5
-    sub = Substrate(sbn, state_space=((-1, 1), ("lo", "hi"), ("off", "on")))
+    sub = Substrate(sbn, state_space=(("dark", "light"), ("lo", "hi"), ("off", "on")))
     ps = PerceptualSystem(sub, system_indices=(1, 2), sensory_indices=(0,))
     with pyphi.config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
         perceptions = ps.perceptions(tau=1, tau_clamp=1)

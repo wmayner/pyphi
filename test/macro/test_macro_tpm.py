@@ -482,14 +482,21 @@ class TestSparseFactors:
             ((MacroUnit((2, 0), 1, (0, 1, 0, 0)), micro_unit(1)), (1, 1, 0)),
         ],
     )
-    def test_macro_tpms_match_dense_control(self, units, state):
+    @pytest.mark.parametrize("equal", [False, True])
+    def test_macro_tpms_match_dense_control(self, units, state, equal):
+        """The tables may have axes for units that are not inputs.
+
+        With the same connectivity matrix, the two substrates are equal.
+        """
         factors = self._sparse_factors()
         sparse_sub = Substrate.from_factored(FactoredTPM(factors=factors))
-        dense_sub = Substrate.from_factored(
+        dense_sub = Substrate(
             FactoredTPM(
                 factors=[np.broadcast_to(f, (2, 2, 2, 2)).copy() for f in factors]
-            )
+            ),
+            cm=sparse_sub.cm if equal else None,
         )
+        assert (dense_sub == sparse_sub) == equal
         cause_sparse, effect_sparse = macro_tpms(sparse_sub, units, (state,))
         cause_dense, effect_dense = macro_tpms(dense_sub, units, (state,))
         for got, expected in [

@@ -161,7 +161,7 @@ def test_direct_distinction_queries_apply_pins_and_measure_to_all_stages(system)
     assert resolved == expected
 
 
-@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions"])
 def test_iit3_rejects_incompatible_pin(system, method):
     pinned = replace(system, background_conditioning="CAUSAL_MARGINALIZATION")
     with pytest.raises(ConfigurationError, match="background_conditioning"):
@@ -263,7 +263,6 @@ def test_distinctions_honor_formalism_and_check_congruent(system):
     with IIT_4_CONFIG:
         expected = system.distinctions()
     assert system.distinctions(formalism="iit4_2023") == expected
-    assert system.all_distinctions(formalism="iit4_2023") == expected
     with pytest.raises(TypeError, match="congruent"):
         system.distinctions(congruent="False")
 
@@ -306,7 +305,7 @@ def test_comparison_of_saved_structures_uses_recorded_precision(system, precisio
 
 def test_direct_congruence_uses_the_precision_of_the_saved_mechanisms():
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
-        system = System(Substrate([[0, 0], [1, 0], [1, 1], [0, 1]]), (0, 0))
+        system = System(Substrate([[0, 0], [1, 0], [1, 1], [0, 0]]), (0, 0))
         raw = system.distinctions()
         states = [tie.system_state for tie in system.sia().ties]
         expected = [raw.resolve_congruence(state) for state in states]

@@ -54,23 +54,6 @@ def test_core_does_not_import_formalism() -> None:
         assert not offenders, f"{py}: imports {offenders}"
 
 
-def test_system_satisfies_system_public_interface() -> None:
-    """A :class:`System` instance exposes all names in PUBLIC_SYSTEM_ATTRS."""
-    from pyphi import examples
-    from pyphi.protocols import PUBLIC_SYSTEM_ATTRS
-    from pyphi.system import System
-
-    cs = System(
-        substrate=examples.basic_substrate(),
-        state=(1, 0, 0),
-        subset=(0, 1, 2),
-    )
-    declared = {a for a in PUBLIC_SYSTEM_ATTRS if not a.startswith("_")}
-    discovered = {a for a in dir(cs) if not a.startswith("_")}
-    missing = declared - discovered
-    assert not missing, f"System missing public attrs: {sorted(missing)}"
-
-
 def test_distinction_traversal_is_independent_of_iit_version():
     """Neither the common traversal nor IIT 4 needs the IIT 3 implementation."""
     formalism = PYPHI / "formalism"

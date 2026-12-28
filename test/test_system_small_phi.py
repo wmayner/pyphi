@@ -3,7 +3,6 @@ import pytest
 
 from pyphi import Direction
 from pyphi import config
-from pyphi import numerics
 from pyphi.conf import presets
 from pyphi.models import JointBipartition
 from pyphi.models import Part
@@ -294,64 +293,19 @@ def test_find_mip(direction, system, cut, mechanism, purview, expected):
 # }}}
 
 
-# Wrapper method tests {{{
-# ========================
-
-
-def test_cause_mip(s):
-    mechanism = s.unit_indices
-    purview = s.unit_indices
-    mip_cause = s.find_mip(Direction.CAUSE, mechanism, purview)
-    assert mip_cause == s.cause_mip(mechanism, purview)
-
-
-def test_effect_mip(s):
-    mechanism = s.unit_indices
-    purview = s.unit_indices
-    mip_effect = s.find_mip(Direction.EFFECT, mechanism, purview)
-    assert mip_effect == s.effect_mip(mechanism, purview)
-
-
-def test_phi_cause_mip(s):
-    mechanism = s.unit_indices
-    purview = s.unit_indices
-    assert s.phi_cause_mip(mechanism, purview) == s.cause_mip(mechanism, purview).phi
-
-
-def test_phi_cause_mip_reducible(s):
-    mechanism = (1,)
-    purview = (0,)
-    assert s.phi_cause_mip(mechanism, purview) == 0
-
-
-def test_phi_cause_mip_empty_mechanism(s):
-    mechanism = ()
-    purview = (0, 1, 2)
-    assert s.phi_cause_mip(mechanism, purview) == 0
-
-
-def test_phi_effect_mip_empty_mechanism(s):
-    mechanism = ()
-    purview = (0,)
-    assert s.phi_cause_mip(mechanism, purview) == 0
-
-
-def test_phi_effect_mip(s):
-    mechanism = s.unit_indices
-    purview = s.unit_indices
-    assert s.phi_effect_mip(mechanism, purview) == s.effect_mip(mechanism, purview).phi
-
-
-def test_phi_effect_mip_reducible(s):
-    mechanism = (0, 1)
-    purview = (1,)
-    assert s.phi_effect_mip(mechanism, purview) == 0
-
-
-def test_phi(s):
-    mechanism = s.unit_indices
-    purview = s.unit_indices
-    assert numerics.eq(0, s.phi(mechanism, purview))
+@pytest.mark.parametrize(
+    ("direction", "mechanism", "purview"),
+    [
+        (Direction.CAUSE, (), (0, 1, 2)),
+        (Direction.EFFECT, (), (0,)),
+        (Direction.CAUSE, (1,), (0,)),
+        (Direction.EFFECT, (0, 1), (1,)),
+        (Direction.CAUSE, (0, 1, 2), (0, 1, 2)),
+    ],
+)
+def test_reducible_mechanism_has_zero_phi(s, direction, mechanism, purview):
+    with config.override(**presets.iit4_2023):
+        assert s.find_mip(direction, mechanism, purview).phi == 0
 
 
 # }}}

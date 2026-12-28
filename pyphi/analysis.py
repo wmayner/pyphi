@@ -20,6 +20,7 @@ from typing import Any
 from typing import Literal
 
 from pyphi import numerics
+from pyphi import validate
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import scientific_config
@@ -46,7 +47,6 @@ from pyphi.provenance import _recorded_formalism
 from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
-from pyphi.substrate import _coerce_state_to_indices
 from pyphi.system import System
 
 if TYPE_CHECKING:
@@ -871,22 +871,9 @@ def analyze_trajectory(
     parallel = check_parallel_flag(parallel)
     formalism = presets.canonical(formalism)
     units = substrate.unit_labels.coerce_to_indices(subset)
-    # Memoize state coercion by (type, value) so _StateIndices and plain tuples
-    # never collide while long trajectories avoid re-validating repeated visits.
-    coerced_cache: dict[tuple[type, Any], tuple[int, ...]] = {}
-    path_list: list[tuple[int, ...]] = []
-    state_space = substrate.state_space
-    for raw_state in states:
-        if isinstance(raw_state, tuple):
-            cache_key = (type(raw_state), raw_state)
-            coerced = coerced_cache.get(cache_key)
-            if coerced is None:
-                coerced = _coerce_state_to_indices(raw_state, state_space)
-                coerced_cache[cache_key] = coerced
-        else:
-            coerced = _coerce_state_to_indices(raw_state, state_space)
-        path_list.append(coerced)
-    path = tuple(path_list)
+    path = tuple(
+        validate._coerce_state(state, substrate.state_space) for state in states
+    )
     distinct = dict.fromkeys(path)
     cells = [(0, units, state) for state in distinct]
     with config.override(**formalism_preset(formalism)):

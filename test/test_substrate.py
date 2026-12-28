@@ -7,7 +7,6 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
-from pyphi import substrate as substrate_mod
 from pyphi.substrate import Substrate
 
 
@@ -47,7 +46,7 @@ def test_substrate_init_validation(substrate):
 
 
 def test_substrate_rejects_2d_tpm_with_wrong_row_count():
-    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary nodes need
+    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary units need
     # 2**2 = 4 rows); the reshape heuristic previously re-associated it into
     # a scrambled 2-unit substrate.
     rng = np.random.default_rng(0)
@@ -55,6 +54,21 @@ def test_substrate_rejects_2d_tpm_with_wrong_row_count():
     bad = bad / bad.sum(axis=1, keepdims=True)
     with pytest.raises(ValueError, match=r"2\*\*2 = 4 rows"):
         Substrate(bad)
+
+
+@pytest.mark.parametrize(
+    ("tpm", "cm", "message"),
+    [
+        (np.zeros((3, 8)), None, "Give its transpose"),
+        (np.zeros((8, 3)), np.ones((2, 2)), r"\(2, 2\), .* 3 units, .* \(3, 3\)"),
+        (np.zeros((8, 3)), np.ones((3, 2)), r"square; got shape \(3, 2\)"),
+        ("tpm.csv", None, "not an array of probabilities: .*'tpm.csv'"),
+        ([[0, 1], [0], [1, 1], [1, 0]], None, "not an array of probabilities"),
+    ],
+)
+def test_an_error_says_what_is_wrong_with_the_arrays(tpm, cm, message):
+    with pytest.raises(ValueError, match=message):
+        Substrate(tpm, cm=cm)
 
 
 def test_substrate_2d_tpm_shape_controls():
@@ -103,6 +117,11 @@ def test_repr(standard):
     print(repr(standard))
 
 
+def test_a_substrate_is_one_line_when_results_are_printed_briefly():
+    with config.override(repr_verbosity=0):
+        assert repr(examples.basic_substrate()) == "Substrate(ABC, edges=5)"
+
+
 def test_str(standard):
     print(str(standard))
 
@@ -127,7 +146,7 @@ def test_overlapping_iit3_systems_with_the_same_phi_are_not_complexes():
     substrate = examples.basic_substrate()
     state = (0, 0, 1)
     with config.override(**presets.iit3):
-        result = substrate_mod.complexes(substrate, state)
+        result = substrate.complexes(state)
     assert len(result) == 1
     assert tuple(result[0].unit_indices) == (0, 1, 2)
     assert abs(float(result[0].phi) - 0.1875) < 1e-4
@@ -282,7 +301,7 @@ def test_a_string_of_candidates_is_rejected(candidates):
 
 def test_a_string_subset_is_rejected():
     substrate = examples.iit4_2023_fig1a_substrate()
-    with pytest.raises(TypeError, match="sequence of node indices or labels"):
+    with pytest.raises(TypeError, match="list or tuple of unit indices or labels"):
         pyphi.analyze(substrate, (1, 0, 0), subset="AB", compute="sia")
 
 
@@ -483,7 +502,7 @@ def test_binary_cm_preserves_connectivity(dtype):
 
 @pytest.mark.parametrize("value", [0.5, -1, 2, float("nan"), "1"])
 def test_nonbinary_cm_fails_before_conversion(value):
-    with pytest.raises(ValueError, match="binary"):
+    with pytest.raises(ValueError, match="only 0 and 1"):
         Substrate(np.array([[0.5], [0.5]]), cm=[[value]])
 
 
@@ -522,7 +541,7 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
     sub = Substrate(
         FactoredTPM(
             [np.stack([1 - a, a], axis=-1), b],
-            state_space=(("off", "on"), (-1, 0, 1)),
+            state_space=(("off", "on"), ("low", "mid", "high")),
             unit_labels=("A", "B"),
         )
     )
@@ -540,7 +559,7 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
     np.testing.assert_array_equal(
         both.tpm.compact_factor(1), sub.tpm.marginalize_out((0, 1)).compact_factor(1)
     )
-    clamped = lesion.intervene({"B": -1})
+    clamped = lesion.intervene({"B": "low"})
     assert clamped.tpm.parents(1) == ()
     assert clamped.cm.tolist() == [[1, 0], [0, 0]]
     for current in pyphi.utils.all_states((2, 3)):
@@ -552,7 +571,8 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
     np.testing.assert_array_equal(sub.tpm.compact_factor(1), b)
     assert clamped.tpm.unit_labels == sub.tpm.unit_labels
     assert clamped.state_space == sub.state_space
-    assert clamped.intervene({1: 1}).tpm.compact_factor(1).tolist() == [0, 0, 1]
+    for high in ("high", 2):
+        assert clamped.intervene({1: high}).tpm.compact_factor(1).tolist() == [0, 0, 1]
 
 
 def test_intervention_matches_dynamics_with_a_fixed_clamp():
@@ -560,18 +580,20 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
     from pyphi.dynamics import simulate
 
     sub = Substrate(
-        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), unit_labels="AB", state_space=(1, 2)
+        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]),
+        unit_labels="AB",
+        state_space=("off", "on"),
     )
-    clamp = sub.intervene({"A": 2})
+    clamp = sub.intervene({"A": "on"})
     opts = {"initial_state": (1, 0), "timesteps": 5, "seed": 13}
     assert simulate(clamp.joint_tpm(), **opts) == simulate(
         sub.joint_tpm(), clamp={0: 1}, **opts
     )
     assert clamp.cm.tolist() == [[0, 1], [0, 1]]
-    with pytest.raises(ValueError, match="state labels"):
-        sub.intervene({0: 0})
+    with pytest.raises(ValueError, match="unit 0 has no state 2"):
+        sub.intervene({0: 2})
     with pytest.raises(ValueError, match="more than once"):
-        sub.inactivate({0: 1, "A": 2})
+        sub.inactivate({0: 1, "A": "on"})
     with pytest.raises(ValueError, match="unknown unit"):
         sub.lesion([("Q", "B")])
 

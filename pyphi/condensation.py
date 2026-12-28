@@ -5,9 +5,10 @@ The candidate with the highest φₛ is a complex. Every candidate that shares u
 with it is excluded, and the rule is repeated among the rest (Albantakis et al.
 2023, Eq. 25; Marshall et al. 2023, Algorithm A1).
 
-:func:`pyphi.substrate.complexes` does this for the systems of a substrate, and
-:func:`pyphi.macro.complexes` for systems of macro units. Use this module only to
-apply the rule to candidates whose φₛ you have computed yourself.
+:meth:`Substrate.complexes() <pyphi.substrate.Substrate.complexes>` does this for
+the systems of a substrate, and :func:`pyphi.macro.complexes` for systems of macro
+units. Use this module only to apply the rule to candidates whose φₛ you have
+computed yourself.
 
 Notes
 -----

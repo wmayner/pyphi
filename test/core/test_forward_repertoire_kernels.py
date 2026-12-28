@@ -109,8 +109,8 @@ def test_forward_arrays_respect_state_overrides_and_unit_order(letter):
             Direction.CAUSE, units, units, mechanism_state=state
         )
         np.testing.assert_array_equal(full, cause)
-        single = system.forward_cause_repertoire(
-            units, units, past, mechanism_state=state
+        single = system.forward_repertoire(
+            Direction.CAUSE, units, units, past, mechanism_state=state
         )
         np.testing.assert_array_equal(single, selected)
         # The same states in canonical order must also work on a warm cache.
@@ -706,9 +706,11 @@ def test_scalar_probabilities_do_not_build_joint_repertoires(monkeypatch, n):
         pyphi.estimate_analysis(sub, current, compute="sia")
         system = System(sub, current)
         monkeypatch.setattr(ra, "_effect_repertoire_inner", reject)
-        cause = system.forward_cause_probability(order, units, before, after[::-1])
-        effect = system.forward_effect_probability(
-            order, units, after, mechanism_state=before[::-1]
+        cause = system.forward_probability(
+            Direction.CAUSE, order, units, before, mechanism_state=after[::-1]
+        )
+        effect = system.forward_probability(
+            Direction.EFFECT, order, units, after, mechanism_state=before[::-1]
         )
         generic = system.forward_probability(
             Direction.EFFECT, units, order, after[::-1], mechanism_state=before
@@ -787,7 +789,12 @@ def test_scalar_boolean_letters_are_indices(n):
         system = System(sub, state)
         for letter in (bool, np.bool_):
             off, on = (letter(0),), (letter(1),)
-            assert system.forward_cause_probability(unit, unit, on) == 0.125
-            assert system.forward_cause_probability(unit, unit, off, on) == 0.25
-            assert system.forward_effect_probability(unit, unit, on) == 0.25
-            assert system.forward_effect_probability(unit, unit, off, on) == 0.125
+            for direction, current, given in (
+                (Direction.CAUSE, 0.125, 0.25),
+                (Direction.EFFECT, 0.25, 0.125),
+            ):
+                args = (direction, unit, unit)
+                assert system.forward_probability(*args, on) == current
+                assert (
+                    system.forward_probability(*args, off, mechanism_state=on) == given
+                )

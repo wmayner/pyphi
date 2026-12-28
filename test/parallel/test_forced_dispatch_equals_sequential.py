@@ -194,7 +194,7 @@ def test_actual_zero_partition_ties_and_ordered_account_dispatch(backend):
         expected = actual.account(t, mechanisms=[1, 0], parallel=False)
         with config.override(**_forced(backend)):
             par = actual.sia(t, parallel=True, progress=False)
-            observed = actual.account(t, mechanisms=iter([1, 0, 1]), parallel=True)
+            observed = actual.account(t, mechanisms=[1, 0, 1], parallel=True)
     assert tuple(observed) == tuple(expected)
     assert par.alpha == seq.alpha == 0
     assert len(par.partition_ties) == 4

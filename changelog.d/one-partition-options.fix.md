@@ -1,0 +1,1 @@
+`System.evaluate_partition` checks its options. A misspelt option raises an error instead of being ignored, `mechanism_measure` can be the name of a measure, and the error for a missing `state` under IIT 4.0 says what to give.

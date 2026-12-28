@@ -33,6 +33,8 @@ from numpy.typing import NDArray
 from . import convert
 from . import exceptions
 from . import numerics
+from ._substrate_search import irreducible_sias
+from ._substrate_search import maximal_complex
 from ._units import as_integer
 from ._workflow import append_provenance_section
 from ._workflow import materialize_state
@@ -59,8 +61,6 @@ from .provenance import HasProvenance
 from .provenance import Provenance
 from .serializable import Serializable
 from .substrate import Substrate
-from .substrate import irreducible_sias
-from .substrate import maximal_complex
 from .substrate import reachable_systems
 from .system import System
 

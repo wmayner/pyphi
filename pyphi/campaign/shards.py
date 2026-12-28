@@ -116,9 +116,9 @@ def enumerate_system_partition_stride(
     ):
 
         def _is_disconnecting(partition: Any) -> bool:
-            return (
-                not connectivity.is_strong(system.apply_partition(partition).proper_cm)
-            ) or len(system) == 1
+            return len(system) == 1 or not connectivity.is_strong(
+                system.apply_partition(partition)._effective_cm, system.unit_indices
+            )
 
         filter_func = _is_disconnecting
 

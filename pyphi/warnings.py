@@ -14,8 +14,6 @@ an option name from PyPhi 1.x.
 :doc:`/reference/errors` says what each one means.
 """
 
-from . import exceptions
-
 
 class PyPhiWarning(UserWarning):
     """Something about a result or a request that needs attention.
@@ -45,13 +43,3 @@ class StateTieFallbackWarning(PyPhiWarning):
     choice can change Φ. Repeat the analysis with the units in another order
     before relying on the result.
     """
-
-
-class MissingOptionalDependenciesWarning(PyPhiWarning):
-    """An optional package is not installed.
-
-    PyPhi does not use this warning. It raises
-    :class:`~pyphi.exceptions.MissingOptionalDependenciesError` instead.
-    """
-
-    MSG = exceptions.MissingOptionalDependenciesError.MSG

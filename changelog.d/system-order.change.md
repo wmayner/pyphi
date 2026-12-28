@@ -1,0 +1,1 @@
+Systems are no longer ordered by `<`, `<=`, `>` and `>=`. These compared the number of units, so `a <= b` and `b <= a` both held for different systems of the same size. Use `sorted(systems, key=len)`.

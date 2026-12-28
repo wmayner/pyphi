@@ -46,11 +46,10 @@ uncertified answer for every input.
   At large sizes check invariants such as row sums. Block an unintended
   dense allocation *before* calling the code, as in `test/macro/test_macro_tpm.py`.
 - **Valid inputs.** Compare equivalent calls using indices, labels and
-  objects where supported. For iterable arguments, try a tuple, a fresh
-  generator and one iterator shared across arguments. Use asymmetric data
+  objects where supported, with the units in any order. Use asymmetric data
   and check the individual answers in both directions. Exercise real
   worker dispatch with `forced_dispatch` when execution crosses a process
-  boundary. See `test/test_system_phi_max.py`.
+  boundary. See `test/test_unit_order.py`.
 - **Bounds and certificates.** Check the flag and the promised inequality
   against the same quantity on the same system, state and formalism. A
   certified upper bound must be `>=` the reference, a certified lower
@@ -129,10 +128,9 @@ cross-cutting regression gates that small-N unit tests routinely miss:
 - **Boundary sizes (`N ∈ {33, 63, 64, 100}`)**: exercises sparse rings across
   the `uint32` mask cliff (`32 → 33`) and NumPy's 64-axis cliff (`63 → 64`),
   checking compact parity and early guard errors.
-- **Adversarial-but-valid inputs**: non-positional integer alphabets (`(1, 0)`,
-  `(-1, 1)`), one-shot iterators (including shared iterators), NumPy scalars,
-  and duplicate explicit scopes across `analyze`, `sweep`, `simulate`,
-  `macro_tpms`, `Campaign`, and `save`/`load`.
+- **Adversarial-but-valid inputs**: named states, NumPy scalars, and duplicate
+  explicit scopes across `analyze`, `sweep`, `simulate`, `macro_tpms`,
+  `Campaign`, and `save`/`load`.
 - **Zero-tolerance bound and certificate soundness**: `exact <= upper_bound`
   and certified `scoped <= exact` with zero slack, plus persistence of
   `specified_state_certified` and `partition_score`.

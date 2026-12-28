@@ -11,6 +11,7 @@ import pyphi
 from pyphi import condensation
 from pyphi import config
 from pyphi import serialize
+from pyphi.direction import Direction
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import micro_unit
@@ -100,7 +101,7 @@ def test_weak_absolute_edge_survives_all_representations(exponent):
             np.testing.assert_allclose(
                 system.cause_repertoire((0,), (1,)).ravel(), [0.75, 0.25]
             )
-            assert system.cause_mip((0,), (1,)).phi == pytest.approx(
+            assert system.find_mip(Direction.CAUSE, (0,), (1,)).phi == pytest.approx(
                 0.75 * math.log2(1.5)
             )
             assert len(system.ces().distinctions) == 1

@@ -1560,11 +1560,11 @@ def _degenerate_sia_reason(system: System) -> NullResultReason | None:
     """
     if not system:
         return NullResultReason.NO_SYSTEM
-    if not connectivity.is_strong(system.cm, system.unit_indices):
+    if not connectivity.is_strong(system._effective_cm, system.unit_indices):
         return NullResultReason.NO_STRONG_CONNECTIVITY
     # Single macro elements have nontrivial bipartitions over their micro elements.
     if len(system.partition_indices) == 1:
-        if not system.cm[system.unit_indices][system.unit_indices]:
+        if not system._effective_cm[system.unit_indices][system.unit_indices]:
             return NullResultReason.MONAD_WITH_NO_SELFLOOP
         if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
             return NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
@@ -1964,11 +1964,9 @@ def _search_sia(  # noqa: C901
 
             def is_disconnecting_partition(partition):
                 # Special case for length 1 systems so complete partition is included
-                return (
-                    not connectivity.is_strong(
-                        system.apply_partition(partition).proper_cm
-                    )
-                ) or len(system) == 1
+                return len(system) == 1 or not connectivity.is_strong(
+                    system.apply_partition(partition)._effective_cm, system.unit_indices
+                )
 
             partition_filter = is_disconnecting_partition
         elif (
@@ -2368,13 +2366,13 @@ def sia_stride_search(
     # Degenerate-case guards, mirroring :func:`sia`.
     if not system:
         return ("short_circuit", _null(reasons=[NullResultReason.NO_SYSTEM]))
-    if not connectivity.is_strong(system.cm, system.unit_indices):
+    if not connectivity.is_strong(system._effective_cm, system.unit_indices):
         return (
             "short_circuit",
             _null(reasons=[NullResultReason.NO_STRONG_CONNECTIVITY]),
         )
     if len(system.partition_indices) == 1:
-        if not system.cm[system.unit_indices][system.unit_indices]:
+        if not system._effective_cm[system.unit_indices][system.unit_indices]:
             return (
                 "short_circuit",
                 _null(reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP]),

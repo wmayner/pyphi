@@ -35,7 +35,6 @@ def _register_campaign() -> None:
     from pyphi.campaign.models import SweepTask
     from pyphi.scope import AxisScope
     from pyphi.scope import CESScope
-    from pyphi.substrate import _StateIndices
     from pyphi.sweeps import _cell_key
 
     # Arbitrary payload wrappers (scalars, arrays, containers, DataFrames).
@@ -341,7 +340,7 @@ def _register_campaign() -> None:
             pyphi_version=s.pyphi_version,
             kind="ces_shard",
             substrate_label=s.substrate_label,
-            state=_StateIndices(s.state),
+            state=s.state,
             subset=None if s.subset is None else tuple(s.subset),
             scope=from_schema(s.scope),
             config_overrides=dict(s.config_overrides),
@@ -371,7 +370,7 @@ def _register_campaign() -> None:
             pyphi_version=s.pyphi_version,
             kind="sia_shard",
             substrate_label=s.substrate_label,
-            state=_StateIndices(s.state),
+            state=s.state,
             subset=None if s.subset is None else tuple(s.subset),
             config_overrides=dict(s.config_overrides),
             formalism=s.formalism,

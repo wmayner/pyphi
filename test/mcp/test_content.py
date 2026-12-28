@@ -84,9 +84,8 @@ def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
         padded = pyphi.analyze(full, state, compute="sia")
     assert float(padded.phi) == pytest.approx(float(exact.phi), abs=1e-12)
     missing = cm.copy()
-    source, target = np.argwhere(cm == 1)[0]
-    missing[source, target] = 0
-    with pytest.raises(ValueError, match=f"{source} -> {target}") as excinfo:
+    missing[2, 0] = 0
+    with pytest.raises(ValueError, match="C -> A") as excinfo:
         pyphi.Substrate(tpm, cm=missing, unit_labels=base.unit_labels)
     assert "under-specified" in str(excinfo.value)
 

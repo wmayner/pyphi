@@ -26,9 +26,7 @@ from pyphi._selection import ReplaySpec
 from pyphi._selection import StrideSummaryFold
 from pyphi._selection import mechanism_partition_fold
 from pyphi._selection import purview_selection_fold
-from pyphi._units import Seen as _Seen
-from pyphi._units import read_once
-from pyphi._units import unit_pair
+from pyphi._units import unit_groups
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf.constraints import incompatibility
@@ -46,11 +44,9 @@ from pyphi.partition import mechanism_partitions
 
 from .base import FORMALISM_REGISTRY
 from .base import MeasureNotCompatibleError
-from .base import PhiFormalism
 
 if TYPE_CHECKING:
     from pyphi.system import System
-    from pyphi.types import Mechanism
     from pyphi.types import Purview
     from pyphi.types import UnitIndices
 
@@ -72,10 +68,10 @@ def _check_state(cs: System, purview: Purview, state: Any) -> None:
     """Raise an error if ``state`` does not give a possible state of ``purview``."""
     if not isinstance(state, StateSpecification):
         raise TypeError(
-            f"state must be a StateSpecification, got {type(state).__name__}"
+            "IIT 4.0 needs `state` to be a specified state, a StateSpecification such "
+            f"as the `specified_state` of a result; got {type(state).__name__}"
         )
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
-    _validate.unit_states(state.state, sizes, purview)
+    _validate._coerce_state(state.state, cs.substrate.state_space, purview)
 
 
 def evaluate_partition(
@@ -129,8 +125,8 @@ def evaluate_partition(
     TypeError
         If ``state`` is not a specified state.
     """
-    if kwargs.get("state") is not None and config.formalism.iit.version != "IIT_3_0":
-        _check_state(cs, purview, kwargs["state"])
+    if config.formalism.iit.version != "IIT_3_0":
+        _check_state(cs, purview, kwargs.get("state"))
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     return formalism.evaluate_mechanism_partition(
         cs,
@@ -340,33 +336,27 @@ def _sorted_units(nodes: Any) -> UnitIndices:
     return tuple(sorted(nodes))
 
 
-def _units(cs: Any, nodes: Any, seen: _Seen | None = None) -> UnitIndices:
+def _units(cs: Any, nodes: Any) -> UnitIndices:
     """Return the indices of a group of units, in ascending order.
 
     If ``cs`` is a system, the units can also be labels.
     """
-    if seen is not None:
-        nodes = read_once(nodes, seen)
     return getattr(cs, "_coerce_units", _sorted_units)(nodes)
 
 
-def _unit_pair(cs: Any, mechanism: Any, purview: Any) -> tuple[Mechanism, Purview]:
-    """Return the indices of a mechanism and a purview.
-
-    They may be the same iterator, which is then read only once.
-    """
-    return unit_pair(getattr(cs, "_coerce_units", _sorted_units), mechanism, purview)
+def _purviews(cs: Any, purviews: Any) -> Any:
+    """Return the indices of each purview that a user gave, or None if there are none."""
+    return unit_groups(getattr(cs, "_coerce_units", _sorted_units), purviews)
 
 
-def _mechanism_and_purviews(
-    cs: Any, mechanism: Any, purviews: Any
-) -> tuple[Mechanism, Any]:
-    """Return the indices of a mechanism and of each purview to consider for it."""
-    if purviews is None:
-        return _units(cs, mechanism), None
-    seen: _Seen = {}
-    units = _units(cs, mechanism, seen)
-    return units, [_units(cs, p, seen) for p in purviews]
+def _directional_purviews(
+    cs: Any, purviews: Any, cause_purviews: Any, effect_purviews: Any
+) -> tuple[Any, Any]:
+    """Return the indices of the purviews to consider for causes and for effects."""
+    return (
+        _purviews(cs, purviews if cause_purviews is None else cause_purviews),
+        _purviews(cs, purviews if effect_purviews is None else effect_purviews),
+    )
 
 
 _CUSTOM_MIP_OPTIONS = (
@@ -423,37 +413,17 @@ def _null_mice_reason(
     return NullResultReason.CONNECTIVITY_REDUCIBLE
 
 
-def _directional_purviews(
-    cs: Any,
-    purviews: Any,
-    cause_purviews: Any,
-    effect_purviews: Any,
-    *,
-    seen: _Seen | None = None,
-) -> tuple[Any, Any]:
-    """Return the purviews to consider for causes and for effects.
-
-    An iterator that is given for both is read only once.
-    """
-    cause = purviews if cause_purviews is None else cause_purviews
-    effect = purviews if effect_purviews is None else effect_purviews
-    if seen is None:
-        seen = {}
-    causes = None if cause is None else [_units(cs, p, seen) for p in cause]
-    if effect is cause:
-        return causes, causes
-    effects = None if effect is None else [_units(cs, p, seen) for p in effect]
-    return causes, effects
-
-
 # ---- mechanism MIP search ----
 
 
-def _check_measures(formalism: PhiFormalism, given: Mapping[str, Any]) -> None:
-    """Raise an error if a version of IIT does not accept a measure given to a call.
+def _check_measures(given: Mapping[str, Any]) -> None:
+    """Raise an error if the version of IIT does not accept a measure given to a call.
 
     A function without a ``name`` is not a registered measure, and is not checked.
     """
+    if not config.infrastructure.validate_config:
+        return
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     for argument, option in (
         ("mechanism_measure", "mechanism_phi_measure"),
         ("specification_measure", "specification_measure"),
@@ -519,7 +489,7 @@ def find_mip(
     ~pyphi.formalism.base.MeasureNotCompatibleError
         If the version of IIT does not define a measure that is given.
     """
-    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     if config.formalism.iit.version == "IIT_3_0":
         for option, value in (
@@ -530,8 +500,7 @@ def find_mip(
                 raise ValueError(f"passing `{option}` is not supported with IIT 3.0")
     elif state is not None:
         _check_state(cs, purview, state)
-    if config.infrastructure.validate_config:
-        _check_measures(formalism, kwargs)
+    _check_measures(kwargs)
 
     def null_mip(reason: NullResultReason) -> Any:
         return _null_ria(
@@ -704,8 +673,7 @@ def phi(
     **kwargs
         Passed to :func:`find_mip` for each direction.
     """
-    # Both directions must see the same inputs, including one-shot iterators.
-    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
     if purview and (partitions := kwargs.get("partitions")) is not None:
         kwargs["partitions"] = tuple(partitions)
     cause_phi = phi_cause_mip(cs, mechanism, purview, **kwargs)
@@ -781,7 +749,7 @@ def find_mice(
     IIT 4.0, neither are those that the transition probabilities make reducible in every
     state. If the largest φ is 0, such purviews are therefore missing from the ties.
     """
-    mechanism, purviews = _mechanism_and_purviews(cs, mechanism, purviews)
+    mechanism, purviews = _units(cs, mechanism), _purviews(cs, purviews)
     purviews_list, skipped_zeros = _candidate_purviews(
         cs, direction, mechanism, purviews, kwargs
     )
@@ -1000,17 +968,12 @@ def distinction(
     the mechanism has no effect purview to evaluate. The part left out has the
     reason ``OTHER_DIRECTION_REDUCIBLE``. φ_d is the same either way.
     """
-    explicit = (
-        purviews is not None or cause_purviews is not None or effect_purviews is not None
-    )
-    seen: _Seen | None = {} if explicit else None
-    mechanism = _units(cs, mechanism, seen)
+    mechanism = _units(cs, mechanism)
     if not mechanism:
         return _ra.null_distinction(cs)
-    if explicit:
-        cause_purviews, effect_purviews = _directional_purviews(
-            cs, purviews, cause_purviews, effect_purviews, seen=seen
-        )
+    cause_purviews, effect_purviews = _directional_purviews(
+        cs, purviews, cause_purviews, effect_purviews
+    )
     shortcircuit = config.formalism.iit.shortcircuit_distinctions
 
     if (
@@ -1208,7 +1171,7 @@ def evaluate_mechanism_partition_stride(
     first one with φ = 0 are left out, as in :func:`find_mip`. The order is that of
     their positions, even if the partitions are given in another order.
     """
-    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
     if state is not None:
         if config.formalism.iit.version == "IIT_3_0":
             raise ValueError("passing `state` is not supported with IIT 3.0")
@@ -1396,7 +1359,7 @@ def evaluate_mechanism_partition_stride_summary(
     from pyphi.campaign.merge import _pin_key
     from pyphi.campaign.models import StrideSummary
 
-    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
     if state is not None:
         if config.formalism.iit.version == "IIT_3_0":
             raise ValueError("passing `state` is not supported with IIT 3.0")

@@ -1,5 +1,6 @@
 import numpy as np
 
+from pyphi import Direction
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -15,7 +16,8 @@ def test_unconstrained_cause_repertoire_matlab_0(s):
     # Purview {m0}
     purview = (0,)
     assert np.array_equal(
-        s.unconstrained_cause_repertoire(
+        s.unconstrained_repertoire(
+            Direction.CAUSE,
             purview,
         ),
         np.array([[[0.5]], [[0.5]]]),
@@ -25,7 +27,7 @@ def test_unconstrained_cause_repertoire_matlab_0(s):
 def test_unconstrained_cause_repertoire_matlab_1(s):
     purview = (0, 1)
     assert np.array_equal(
-        s.unconstrained_cause_repertoire(purview),
+        s.unconstrained_repertoire(Direction.CAUSE, purview),
         np.array([[[0.25], [0.25]], [[0.25], [0.25]]]),
     )
 
@@ -40,7 +42,7 @@ def test_unconstrained_cause_repertoire_matlab_2(s):
          [0.125, 0.125]],
     ])
     # fmt: on
-    assert np.array_equal(s.unconstrained_cause_repertoire(purview), answer)
+    assert np.array_equal(s.unconstrained_repertoire(Direction.CAUSE, purview), answer)
 
 
 # Unconstrained effect repertoire tests
@@ -53,14 +55,15 @@ def test_unconstrained_cause_repertoire_matlab_2(s):
 def test_unconstrained_effect_repertoire_matlab_0(s):
     purview = (0,)
     assert np.array_equal(
-        s.unconstrained_effect_repertoire(purview), np.array([[[0.25]], [[0.75]]])
+        s.unconstrained_repertoire(Direction.EFFECT, purview),
+        np.array([[[0.25]], [[0.75]]]),
     )
 
 
 def test_unconstrained_effect_repertoire_matlab_1(s):
     purview = (0, 1)
     assert np.array_equal(
-        s.unconstrained_effect_repertoire(purview),
+        s.unconstrained_repertoire(Direction.EFFECT, purview),
         np.array([[[0.125], [0.125]], [[0.375], [0.375]]]),
     )
 
@@ -75,7 +78,7 @@ def test_unconstrained_effect_repertoire_matlab_2(s):
          [0.1875, 0.1875]],
     ])
     # fmt: on
-    assert np.array_equal(s.unconstrained_effect_repertoire(purview), answer)
+    assert np.array_equal(s.unconstrained_repertoire(Direction.EFFECT, purview), answer)
 
 
 # Shape contract on subsystems with external (background) nodes
@@ -91,7 +94,7 @@ def test_unconstrained_effect_repertoire_matlab_2(s):
 def test_unconstrained_cause_repertoire_full_ndim_on_subsystem(subsys_n0n2):
     # subsys_n0n2 spans nodes (0, 2) of a 3-node substrate; node 1 is external.
     assert subsys_n0n2.external_indices == (1,)
-    repertoire = subsys_n0n2.unconstrained_cause_repertoire((0,))
+    repertoire = subsys_n0n2.unconstrained_repertoire(Direction.CAUSE, (0,))
     # One axis per substrate node: (2, 1, 1), not the system-only (2, 1).
     assert repertoire.shape == (2, 1, 1)
 
@@ -100,8 +103,8 @@ def test_unconstrained_cause_and_effect_same_ndim_on_subsystem(subsys_n0n2):
     # Cause and effect unconstrained repertoires over the same purview must
     # agree in dimensionality (both span the full substrate).
     for purview in [(0,), (2,), (0, 2)]:
-        cause = subsys_n0n2.unconstrained_cause_repertoire(purview)
-        effect = subsys_n0n2.unconstrained_effect_repertoire(purview)
+        cause = subsys_n0n2.unconstrained_repertoire(Direction.CAUSE, purview)
+        effect = subsys_n0n2.unconstrained_repertoire(Direction.EFFECT, purview)
         assert cause.ndim == effect.ndim == len(subsys_n0n2.substrate.unit_indices)
         assert cause.shape == effect.shape
 

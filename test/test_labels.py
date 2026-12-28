@@ -15,16 +15,6 @@ def test_defaults():
     assert nd.labels == ("u0", "u1", "u2")
 
 
-def test_labels2indices(nl):
-    assert nl.labels2indices(("A", "B")) == (0, 1)
-    assert nl.labels2indices(("A", "C")) == (0, 2)
-
-
-def test_indices2labels(nl):
-    assert nl.indices2labels((0, 1)) == ("A", "B")
-    assert nl.indices2labels((0, 2)) == ("A", "C")
-
-
 def test_coerce_to_indices(nl):
     assert nl.coerce_to_indices(("B", "A")) == (0, 1)
     assert nl.coerce_to_indices((0, 2, 1)) == (0, 1, 2)
@@ -38,9 +28,15 @@ def test_coerce_to_labels(nl):
     assert nl.coerce_to_labels((0, 1)) == ("A", "B")
     assert nl.coerce_to_labels(("A", "B", "C")) == ("A", "B", "C")
     assert nl.coerce_to_labels(()) == ()
+    assert nl.index2label(2) == "C"
 
-    with pytest.raises(ValueError):
-        nl.coerce_to_indices((0, "A"))
+    with pytest.raises(ValueError, match="more than once"):
+        nl.coerce_to_labels((0, "A"))
+    with pytest.raises(ValueError, match="unknown unit labels"):
+        nl.coerce_to_labels(("D",))
+    for query in (nl.index2label, lambda index: nl.coerce_to_labels((index,))):
+        with pytest.raises(ValueError, match="unit index 3 out of range for units"):
+            query(3)
 
 
 def test_iterable(nl):

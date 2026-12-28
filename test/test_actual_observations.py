@@ -1,7 +1,6 @@
 """Actual-causation query boundaries, account identity and observation support."""
 
 from dataclasses import FrozenInstanceError
-from itertools import groupby
 
 import numpy as np
 import pytest
@@ -83,32 +82,28 @@ def test_manual_partition_inputs_match_repertoire_queries(transition, direction)
         )
 
 
-def test_shared_transition_and_query_inputs(transition):
-    units = iter(("AND", "OR"))
+def test_units_can_be_given_by_label_in_any_order(transition):
+    units = ("AND", "OR")
     t = actual.Transition(transition.substrate, X, X, units, units)
     assert t == transition
     for query in (t.probability, t.find_mip, t.repertoire):
-        units = iter(UNITS)
         result = query(Direction.CAUSE, units, units)
         expected = query(Direction.CAUSE, UNITS, UNITS)
         np.testing.assert_equal(result, expected)
-    units = iter(UNITS)
     assert t.effect_ratio(units, units) == t.effect_ratio(UNITS, UNITS)
 
 
-def test_event_filters_are_read_once(transition):
+def test_events_of_some_units_or_mechanisms(transition):
     def events(**kwargs):
         result = actual.events(transition.substrate, X, X, X, **kwargs)
         return [event.mechanism for event in result]
 
     expected = [(0,), (1,)]
     assert events() == expected
-    assert events(subset=iter(UNITS)) == expected
-    assert events(mechanisms=(iter(g) for g in expected)) == expected
-    shared = iter(("OR", "AND"))
-    assert events(subset=shared, mechanisms=shared) == expected
-    assert events(subset=iter(())) == []
-    assert events(mechanisms=iter(())) == []
+    units = ("AND", "OR")
+    assert events(subset=units, mechanisms=units) == expected
+    assert events(subset=(), mechanisms=None) == []
+    assert events(mechanisms=()) == []
 
 
 def test_extrinsic_events_reuse_the_scope_without_materializing_it(
@@ -130,28 +125,18 @@ def test_extrinsic_events_reuse_the_scope_without_materializing_it(
 
     monkeypatch.setattr(formalism, "_resolve_ac_measures", record)
     monkeypatch.setattr(compute, "map_reduce", inspect)
-    actual.extrinsic_events(transition.substrate, X, X, X, subset=iter(UNITS))
+    actual.extrinsic_events(transition.substrate, X, X, X, subset=UNITS)
     assert len(calls) == 1
 
 
-def test_shared_filters_and_inner_iterators(transition):
+def test_account_of_some_mechanisms_and_purviews(transition):
     choices = [(0,), (1,)]
     expected = actual.account(transition, mechanisms=choices, purviews=choices)
     assert len(expected) == 4
-    shared = (iter(g) for g in choices)
-    assert actual.account(transition, mechanisms=shared, purviews=shared) == expected
-    live_groups = (group for _, group in groupby(UNITS))
-    assert (
-        actual.account(transition, mechanisms=live_groups, purviews=live_groups)
-        == expected
-    )
-    inner = iter(("OR",))
-    assert (
-        actual.account(transition, mechanisms=[inner, (1,)], purviews=[inner, (1,)])
-        == expected
-    )
-    assert not actual.account(transition, mechanisms=iter(()))
-    assert not actual.account(transition, purviews=iter(()))
+    names = ["AND", ("OR",)]
+    assert actual.account(transition, mechanisms=names, purviews=names) == expected
+    assert not actual.account(transition, mechanisms=())
+    assert not actual.account(transition, purviews=())
 
 
 def test_unrestricted_account_supplies_total_without_materializing(monkeypatch):
@@ -173,13 +158,11 @@ def test_single_link_and_account_accept_the_same_singleton_filters(transition):
     expected = transition.find_actual_effect((0,), purviews=[(0,)])
     assert expected
     for filters in (["OR"], [0], [("OR",)], [(0,)]):
-        assert transition.find_actual_effect((0,), purviews=iter(filters)) == expected
+        assert transition.find_actual_effect((0,), purviews=filters) == expected
         account = actual.directed_account(
             transition, Direction.EFFECT, mechanisms=["OR"], purviews=filters
         )
         assert account["OR"] == expected
-    inner = iter(("OR",))
-    assert transition.find_actual_effect(inner, purviews=[inner]) == expected
 
 
 @pytest.mark.parametrize("invalid", [True, None, "cause", 3, []])

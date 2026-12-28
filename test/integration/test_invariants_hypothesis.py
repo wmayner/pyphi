@@ -120,7 +120,7 @@ class TestUnconstrainedInvariants:
         s = data.draw(small_system())
         purview = data.draw(unit_subset(s.unit_indices))
         empty = s.cause_repertoire((), purview)
-        unconstrained = s.unconstrained_cause_repertoire(purview)
+        unconstrained = s.unconstrained_repertoire(Direction.CAUSE, purview)
         np.testing.assert_allclose(
             np.asarray(empty), np.asarray(unconstrained), atol=1e-12
         )
@@ -131,7 +131,7 @@ class TestUnconstrainedInvariants:
         s = data.draw(small_system())
         purview = data.draw(unit_subset(s.unit_indices))
         empty = s.effect_repertoire((), purview)
-        unconstrained = s.unconstrained_effect_repertoire(purview)
+        unconstrained = s.unconstrained_repertoire(Direction.EFFECT, purview)
         np.testing.assert_allclose(
             np.asarray(empty), np.asarray(unconstrained), atol=1e-12
         )
@@ -411,4 +411,3 @@ class TestStateSpace:
     def test_system_state_matches_substrate_size(self, data):
         system = data.draw(small_system(fully_connected=False))
         assert len(system.state) == system.substrate.size
-        assert system.tpm_size == system.substrate.size

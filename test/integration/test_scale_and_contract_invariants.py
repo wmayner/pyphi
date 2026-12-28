@@ -7,9 +7,9 @@ Codifies the recurring bug classes caught during the 2.0 hardening pass:
    small-N unit tests.
 2. Axis-count and bit-width boundary cliffs (N in {33, 63, 64, 100}), crossing
    uint32 partition masks (32 -> 33) and NumPy's 64-axis limit (63 -> 64).
-3. Adversarial-but-valid inputs across public entry points: non-positional
-   integer state labels, one-shot iterators, NumPy scalars, duplicate/unsorted
-   explicit scopes, and serialization/campaign round-trips.
+3. Adversarial-but-valid inputs across public entry points: named states, NumPy
+   scalars, duplicate/unsorted explicit scopes, and serialization/campaign
+   round-trips.
 4. Zero-tolerance bound ordering and certificate soundness (outward rounding,
    pre-cap partition_score bounds, lower-bound qualification, certificate
    persistence, with both certified and uncertified fixtures).
@@ -38,7 +38,6 @@ from pyphi import campaign
 from pyphi import config
 from pyphi import dynamics
 from pyphi import examples
-from pyphi import formalism
 from pyphi.conf import presets
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
@@ -48,8 +47,6 @@ from pyphi.macro.units import micro_unit
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
-from test.conftest import IIT_3_CONFIG
-from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
 from test.golden.scale import one_step_tpms
@@ -248,19 +245,16 @@ def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("alphabet", [(1, 0), (-1, 1)])
-def test_nonpositional_integer_labels_survive_full_pipeline(
-    alphabet: tuple[int, int], tmp_path: Path
-) -> None:
-    """Custom integer state labels never get re-coerced as positional indices."""
+def test_named_states_match_positions_in_the_full_pipeline(tmp_path: Path) -> None:
     tpm = _asymmetric_3u_tpm()
+    names = ("quiet", "active")
     canonical = Substrate(tpm, unit_labels=("A", "B", "C"))
-    labeled = Substrate(tpm, state_space=alphabet, unit_labels=("A", "B", "C"))
+    labeled = Substrate(tpm, state_space=names, unit_labels=("A", "B", "C"))
 
     pos_state = (1, 0, 1)
-    lbl_state = tuple(alphabet[i] for i in pos_state)
+    lbl_state = tuple(names[i] for i in pos_state)
     pos_next = (0, 1, 0)
-    lbl_next = tuple(alphabet[i] for i in pos_next)
+    lbl_next = tuple(names[i] for i in pos_next)
 
     with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
         ref = pyphi.analyze(canonical, pos_state)
@@ -297,72 +291,22 @@ def test_nonpositional_integer_labels_survive_full_pipeline(
         traj_ref = dynamics.simulate(canonical, pos_state, timesteps=4, seed=11)
         traj_got = dynamics.simulate(labeled, lbl_state, timesteps=4, seed=11)
         assert list(traj_got) == list(traj_ref)
-        # Replaying simulated _StateIndices on a labeled substrate must not
-        # re-interpret positional indices as labels.
+        # The simulated states are positions, which can be given back.
         replay_ref = pyphi.sweep(canonical, states=traj_ref, compute="sia")
         replay_got = pyphi.sweep(labeled, states=traj_got, compute="sia")
         assert [r.phi for r in replay_got] == pytest.approx(
             [r.phi for r in replay_ref], rel=0, abs=1e-14
         )
 
-        # Binary macro_tpms accepts reversed integer labels without flipping states.
-        if set(alphabet) == {0, 1}:
-            u = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
-            tc_ref, te_ref = macro_tpms(canonical, u, (pos_state,))
-            tc_got, te_got = macro_tpms(labeled, u, (lbl_state,))
+        u = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
+        for got_tpm, ref_tpm in zip(
+            macro_tpms(labeled, u, (lbl_state,)),
+            macro_tpms(canonical, u, (pos_state,)),
+            strict=True,
+        ):
             np.testing.assert_allclose(
-                tc_got.factor(0), tc_ref.factor(0), rtol=0, atol=1e-14
+                got_tpm.factor(0), ref_tpm.factor(0), rtol=0, atol=1e-14
             )
-            np.testing.assert_allclose(
-                te_got.factor(0), te_ref.factor(0), rtol=0, atol=1e-14
-            )
-
-
-@pytest.mark.parametrize(
-    ("preset", "mech", "purv"),
-    [
-        (IIT_4_CONFIG, (1,), (0, 2)),
-        (IIT_3_CONFIG, (2,), (0, 1)),
-    ],
-)
-def test_one_shot_iterators_match_tuples_across_public_queries(
-    preset, mech: tuple[int, ...], purv: tuple[int, ...]
-) -> None:
-    """One-shot iterators give bit-identical results to tuples everywhere."""
-    labels = ("A", "B", "C")
-    mech_lbls = tuple(labels[i] for i in mech)
-    purv_lbls = tuple(labels[i] for i in reversed(purv))
-    with preset, config.override(parallel=False, progress_bars=False):
-        sys_basic = System(examples.basic_substrate(), (1, 1, 0))
-
-        # Paired formalism queries and System methods.
-        expected_phi = formalism.phi(sys_basic, mech, purv)
-        assert expected_phi > 0
-        assert formalism.phi(sys_basic, iter(mech), iter(purv)) == expected_phi
-        assert sys_basic.phi(iter(mech_lbls), iter(purv_lbls)) == expected_phi
-
-        expected_max = formalism.phi_max(sys_basic, mech)
-        assert expected_max > 0
-        assert formalism.phi_max(sys_basic, iter(mech)) == expected_max
-        assert sys_basic.phi_max(iter(mech_lbls)) == expected_max
-
-        # Shared iterator passed as both mechanism and purview.
-        expected_shared = sys_basic.phi((0, 1, 2), (0, 1, 2))
-        shared = iter((0, 1, 2))
-        assert sys_basic.phi(shared, shared) == expected_shared
-
-        # Direction iterator in IIT 4.0 sia() and purview iterator in distinction().
-        if preset is IIT_4_CONFIG:
-            expected_sia = sys_basic.sia(directions=(Direction.CAUSE, Direction.EFFECT))
-            iter_sia = sys_basic.sia(
-                directions=iter((Direction.CAUSE, Direction.EFFECT))
-            )
-            assert iter_sia.phi == expected_sia.phi
-
-        purviews = ((0,), (1,), purv)
-        expected_d = formalism.distinction(sys_basic, mech, purviews=purviews)
-        iter_d = formalism.distinction(sys_basic, mech, purviews=iter(purviews))
-        assert iter_d.phi == expected_d.phi
 
 
 def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(

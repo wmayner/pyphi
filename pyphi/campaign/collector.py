@@ -625,7 +625,7 @@ def _collect_ces(
                 raise RuntimeError(
                     f"manifest config digest mismatch for cell {cell_index}"
                 )
-            system = System.from_indices(substrate, tuple(state), subset=tuple(subset))
+            system = System(substrate, tuple(state), subset=tuple(subset))
             scope = resolve_scope(user_scope, system.unit_labels)
             structure, report, cell_wall_s = _merge_cell(
                 directory,

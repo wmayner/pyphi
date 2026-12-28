@@ -8,7 +8,6 @@ from pyphi import config
 from pyphi import convert
 from pyphi import examples
 from pyphi import numerics
-from pyphi import utils
 from pyphi.conf import presets
 from pyphi.formalism import iit3
 from pyphi.measures import ces
@@ -37,25 +36,17 @@ class Conversions:
 
 
 class NumericsAndUtils:
-    """Tolerant array masks and hashable NumPy wrapper throughput."""
+    """Tolerant array masks."""
 
     def setup(self) -> None:
         rng = np.random.default_rng(7)
         self.arr4096 = rng.uniform(-1.0, 1.0, 4096)
-        self.wrapped = utils.np_hashable(rng.random((32, 32)))
-        # Prime cached hash outside the timed repeated-lookup benchmark.
-        hash(self.wrapped)
 
     def time_positive_mask_4096(self) -> None:
         numerics.positive_mask(self.arr4096)
 
     def time_eq_mask_4096(self) -> None:
         numerics.eq_mask(self.arr4096, 0.5)
-
-    def time_np_hashable_repeated_1000(self) -> None:
-        h = self.wrapped
-        for _ in range(1000):
-            hash(h)
 
 
 class DistributionMeasures:
@@ -92,6 +83,7 @@ class DistributionMeasures:
 
     def time_information_density_8u(self) -> None:
         mdist.information_density(self.p8, self.q8)
+
 
 class CESMeasures:
     """The IIT 3.0 distance between two cause-effect structures."""

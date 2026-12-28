@@ -32,11 +32,11 @@ import numpy as np
 from pyphi import exceptions
 from pyphi import utils
 from pyphi import validate
+from pyphi._units import is_sequence
 from pyphi.cache.content import ContentCache
 from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm._support import require_predecessor
 from pyphi.core.tpm.factored import FactoredTPM
-from pyphi.labels import _is_sequence
 from pyphi.macro.units import MacroUnit
 
 if TYPE_CHECKING:
@@ -175,10 +175,11 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
 
         fingerprint = substrate._fingerprint
         _CONSTRUCTION_CACHE.observe(substrate, fingerprint)
+        # The result has an axis of extent two for each input in the units' tables. Equal
+        # substrates can have tables with and without an axis that has no effect.
+        inputs = tuple(factored.parents(i) for i in unit.micro_constituents)
         return _CONSTRUCTION_CACHE.get_or_compute(
-            fingerprint,
-            ("sequence", unit.micro_constituents, 1, ()),
-            compute_tau1,
+            fingerprint, ("sequence", unit.micro_constituents, 1, inputs), compute_tau1
         )
 
     def compute_transition():
@@ -1031,14 +1032,14 @@ def _normalized_history(substrate, micro_history, required: int):
 
     A bare state is accepted when ``required == 1``.
     """
-    if isinstance(micro_history, (bytes, Mapping)) or not _is_sequence(micro_history):
+    if isinstance(micro_history, (bytes, Mapping)) or not is_sequence(micro_history):
         # The message for a state that is not a sequence, as analyze gives.
         validate.state_length(micro_history, substrate.size)  # pyright: ignore[reportArgumentType]
         raise ValueError("micro_history must be a state or a sequence of states")
     history: tuple[Any, ...] = (
         micro_history if isinstance(micro_history, tuple) else tuple(micro_history)
     )
-    if history and not _is_sequence(history[0]):
+    if history and not is_sequence(history[0]):
         if required != 1:
             raise ValueError(
                 f"micro_history must be a sequence of {required} universe "
@@ -1050,25 +1051,20 @@ def _normalized_history(substrate, micro_history, required: int):
             f"micro_history must have at least {required} entries (the maximum "
             f"micro grain); got {len(history)}"
         )
-    from pyphi.substrate import _coerce_state_to_indices
-
     n = substrate.size
     states: list[tuple[int, ...]] = []
     for entry in history:
         if (
-            not _is_sequence(entry)
+            not is_sequence(entry)
             or len(entry) != n
-            or any(_is_sequence(v) for v in entry)
+            or any(is_sequence(v) for v in entry)
         ):
             raise ValueError(
                 f"each history entry must be a binary universe state of "
                 f"length {n}; got {entry}"
             )
         try:
-            # Keep ``_StateIndices`` so repeated normalization or downstream
-            # ``System`` construction never re-interprets positional indices
-            # as custom state labels.
-            indices = _coerce_state_to_indices(entry, substrate.state_space)
+            indices = validate._coerce_state(entry, substrate.state_space)
         except ValueError as err:
             raise ValueError(
                 f"each history entry must be a binary universe state of "

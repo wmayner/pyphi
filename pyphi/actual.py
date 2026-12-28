@@ -56,11 +56,8 @@ from . import resolve_ties
 from . import utils
 from . import validate
 from ._units import NonemptySubsets
-from ._units import Seen
 from ._units import coerce_units
-from ._units import read_once
 from ._units import unit_groups
-from ._units import unit_pair
 from .conf import config
 from .core import repertoire_algebra
 from .direction import Direction
@@ -71,7 +68,6 @@ from .models import fmt
 from .models.partitions import DirectedBipartition
 from .serializable import Serializable
 from .substrate import Substrate
-from .substrate import _coerce_state_to_indices
 from .system import System
 
 if TYPE_CHECKING:
@@ -117,9 +113,9 @@ class Transition(Serializable):
     ----------
     substrate : Substrate
         The substrate the transition is defined over.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1, one entry per unit.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t, one entry per unit.
     cause_indices : tuple of int or str
         The units at t−1 considered as causes, as indices or labels.
@@ -178,15 +174,12 @@ class Transition(Serializable):
 
     def __post_init__(self) -> None:
         unpartitioned = self.partition is None
-        before = _coerce_state_to_indices(self.before_state, self.substrate.state_space)
-        after = _coerce_state_to_indices(self.after_state, self.substrate.state_space)
+        before = validate._coerce_state(self.before_state, self.substrate.state_space)
+        after = validate._coerce_state(self.after_state, self.substrate.state_space)
         object.__setattr__(self, "before_state", before)
         object.__setattr__(self, "after_state", after)
-        cause, effect = unit_pair(
-            self.substrate.unit_labels.coerce_to_indices,
-            self.cause_indices,
-            self.effect_indices,
-        )
+        coerce = self.substrate.unit_labels.coerce_to_indices
+        cause, effect = coerce(self.cause_indices), coerce(self.effect_indices)
         object.__setattr__(self, "cause_indices", cause)
         object.__setattr__(self, "effect_indices", effect)
         if unpartitioned:
@@ -194,7 +187,7 @@ class Transition(Serializable):
                 self, "partition", NullCut(self.unit_indices, self.substrate.unit_labels)
             )
             validate._transition_support(
-                self.substrate.factored_tpm,
+                self.substrate,
                 before,
                 after,
                 effect,
@@ -442,7 +435,7 @@ class Transition(Serializable):
     def _repertoire_inputs(self, direction, mechanism, purview):
         """Normalize and check both domains for a distribution or a single state."""
         direction = validate._coerce_direction(direction)
-        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         if not set(purview).issubset(self.purview_indices(direction)):
             raise ValueError(
                 f"{fmt.fmt_units(purview, self.unit_labels)} is not one of the "
@@ -628,7 +621,7 @@ class Transition(Serializable):
         from pyphi.formalism.actual_causation._probability import for_ratio
         from pyphi.formalism.actual_causation.compute import probability_distance
 
-        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         return probability_distance(
             for_ratio(self.probability, direction, mechanism, purview),
             for_ratio(self.unconstrained_probability, direction, purview),
@@ -781,11 +774,9 @@ class Transition(Serializable):
         return coerce_units(self.substrate, nodes)
 
     def _link_inputs(self, mechanism, purviews):
-        if purviews is None:
-            return self._coerce_units(mechanism), None
-        seen: Seen = {}
-        return self._coerce_units(read_once(mechanism, seen)), unit_groups(
-            self._coerce_units, purviews, seen
+        return (
+            self._coerce_units(mechanism),
+            unit_groups(self._coerce_units, purviews),
         )
 
     def find_mip(self, direction, mechanism, purview, *, allow_neg=False):
@@ -816,7 +807,7 @@ class Transition(Serializable):
             probabilities compared; by default they are ``None`` when α is 0.
         """
         direction = validate._coerce_direction(direction)
-        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         return _active_ac_formalism().evaluate_mechanism(
             self, direction, mechanism, purview, allow_neg=allow_neg
         )
@@ -1106,12 +1097,11 @@ def account(
     EFFECT (1,) (1,) 0.415
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
-    seen: Seen = {}
     return _active_ac_formalism().evaluate_account(
         transition,
         direction,
-        mechanisms=unit_groups(transition._coerce_units, mechanisms, seen),
-        purviews=unit_groups(transition._coerce_units, purviews, seen),
+        mechanisms=unit_groups(transition._coerce_units, mechanisms),
+        purviews=unit_groups(transition._coerce_units, purviews),
         allow_neg=allow_neg,
         parallel=parallel,
         progress=progress,
@@ -1167,9 +1157,9 @@ def transitions(substrate, before_state, after_state):
     ----------
     substrate : Substrate
         The substrate to analyze.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t.
 
     Returns
@@ -1185,15 +1175,15 @@ def transitions(substrate, before_state, after_state):
         If ``after_state`` is impossible given ``before_state``. This is raised
         by the call itself, before the first transition is requested.
     """
-    before_state = _coerce_state_to_indices(before_state, substrate.state_space)
-    after_state = _coerce_state_to_indices(after_state, substrate.state_space)
+    before_state = validate._coerce_state(before_state, substrate.state_space)
+    after_state = validate._coerce_state(after_state, substrate.state_space)
     validate.transition_states(substrate, before_state, after_state)
 
     def _generate():
         # Units without inputs are reducible effects; units without
         # outputs are reducible causes.
-        possible_causes = np.where(np.sum(substrate.cm, 1) > 0)[0]
-        possible_effects = np.where(np.sum(substrate.cm, 0) > 0)[0]
+        possible_causes = np.where(np.sum(substrate._effective_cm, 1) > 0)[0]
+        possible_effects = np.where(np.sum(substrate._effective_cm, 0) > 0)[0]
         for cause_subset in utils.powerset(possible_causes, nonempty=True):
             for effect_subset in utils.powerset(possible_effects, nonempty=True):
                 # Safety net: with a validated pair and frozen background,
@@ -1229,9 +1219,9 @@ def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONA
     ----------
     substrate : Substrate
         The substrate to analyze.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t.
     direction : Direction, optional
         The causal links that count toward 𝒜, as in :func:`sia`. By default both
@@ -1261,9 +1251,9 @@ def causal_nexus(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t.
     direction : Direction, optional
         The causal links that count toward 𝒜, as in :func:`sia`. By default both
@@ -1324,7 +1314,7 @@ def events(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    previous_state, current_state, next_state : tuple[int, ...]
+    previous_state, current_state, next_state : Sequence of int or str
         The states of the substrate at times t−1, t and t+1.
     subset : tuple of int or str, optional
         The units considered as mechanisms, causes and effects, by index or
@@ -1345,13 +1335,12 @@ def events(
         If ``current_state`` is impossible given ``previous_state``, or
         ``next_state`` is impossible given ``current_state``.
     """
-    seen: Seen = {}
     coerce = substrate.unit_labels.coerce_to_indices
-    nodes = coerce(read_once(subset, seen))
-    mechanisms = unit_groups(coerce, mechanisms, seen)
-    previous_state = _coerce_state_to_indices(previous_state, substrate.state_space)
-    current_state = _coerce_state_to_indices(current_state, substrate.state_space)
-    next_state = _coerce_state_to_indices(next_state, substrate.state_space)
+    nodes = coerce(subset)
+    mechanisms = unit_groups(coerce, mechanisms)
+    previous_state = validate._coerce_state(previous_state, substrate.state_space)
+    current_state = validate._coerce_state(current_state, substrate.state_space)
+    next_state = validate._coerce_state(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
     formalism = _sweep_formalism()
@@ -1377,9 +1366,9 @@ def true_ces(system, previous_state, next_state):
     system : System
         The system to analyze. Only its substrate, units and state are used, not
         its partition or its background conditions.
-    previous_state : tuple[int, ...]
+    previous_state : Sequence of int or str
         The state of the substrate before the system's state.
-    next_state : tuple[int, ...]
+    next_state : Sequence of int or str
         The state of the substrate after the system's state.
 
     Returns
@@ -1436,7 +1425,7 @@ def true_events(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    previous_state, current_state, next_state : tuple[int, ...]
+    previous_state, current_state, next_state : Sequence of int or str
         The states of the substrate at times t−1, t and t+1.
     subset : tuple of int or str, optional
         The units of the maximal complex, by index or label, if they are known.
@@ -1481,7 +1470,7 @@ def extrinsic_events(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    previous_state, current_state, next_state : tuple[int, ...]
+    previous_state, current_state, next_state : Sequence of int or str
         The states of the substrate at times t−1, t and t+1.
     subset : tuple of int or str, optional
         The units of the maximal complex, by index or label, if they are known.

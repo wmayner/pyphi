@@ -65,8 +65,8 @@ This limits the caches and not the calculation itself, so PyPhi can still use mo
 out of memory:
 
 - **Use fewer worker processes** (`pyphi.config.parallel_workers`). Each has its own caches.
-- **Describe the connections.** If a unit has only a few inputs, PyPhi can work with much
-  smaller tables ({doc}`large-systems`).
+- **Give each unit its own table.** If each unit has only a few inputs, tables over these
+  inputs are much smaller than one over all units ({doc}`large-systems`).
 - **Empty the caches after each system** when you analyze many of them, with
   `pyphi.config.clear_system_caches_after_computing_sia = True`.
 - **Turn off the largest cache** with `pyphi.config.cache_repertoires = False`. This makes the
