@@ -526,6 +526,8 @@ class AnalysisRequest:
                 # "ces", "distinctions" and "all_distinctions" are methods of the system.
                 return getattr(system, self.compute)(scope=self.scope)
             ces = system.ces(scope=self.scope)
+            # The result refers to the system, and would keep its repertoires in memory.
+            system.clear_caches()
             return Analysis(system=system, sia=ces.sia, ces=ces)
 
     def estimate(self, limit: int = 1_000_000) -> Any:

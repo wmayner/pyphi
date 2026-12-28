@@ -59,14 +59,25 @@ def test_a_cached_function_is_in_the_list():
 )
 def test_an_analysis_fills_the_caches_and_clear_all_empties_them(preset, filled):
     cache.clear_all()
+    system = examples.basic_system()
     with config.override(**getattr(presets, preset)):
-        # The analysis keeps the system.
-        analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
+        system.ces()
     sizes = {name.split(".")[-1]: info.currsize for name, info in cache.info().items()}
     assert all(sizes[name] > 0 for name in filled)
     cache.clear_all()
     assert not any(_size(name) for name in cache.info() if name != "disk.results")
-    assert analysis.system.state == (1, 0, 0)
+    assert system.state == (1, 0, 0)
+
+
+@pytest.mark.parametrize("preset", ["iit4_2026", "iit3"])
+def test_a_finished_analysis_keeps_no_repertoires(preset):
+    """With them, it would take two to five times as much memory."""
+    cache.clear_all()
+    with config.override(**getattr(presets, preset)):
+        analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
+    assert cache.info()["repertoires"].misses > 0
+    assert _size("repertoires") == 0
+    assert not any(analysis.system._averages.values())
 
 
 # ---- results that belong to an object ----
