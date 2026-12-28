@@ -281,11 +281,11 @@ partition with low normalized $\varphi$ without proving that it is the minimum. 
 
 $\varphi_s$ is the smaller of $\varphi_c$ and $\varphi_e$, so PyPhi looks for a partition with low
 $\varphi_c$ and for one with low $\varphi_e$ separately. It starts from partitions that are
-likely to be good, such as divisions along weak connections, and from random ones. It
-improves each of them step by step: it merges two parts, moves a unit to another part,
-makes it a part of its own, or changes which connections of a part are cut. In each step it
-evaluates all of these changes, and makes the best one or several of the best ones together.
-It stops when no change helps.
+likely to be good and from random ones. The good ones divide the system where the connections
+are weak in both directions, or in one of them. PyPhi improves each start step by step: it
+merges two parts, moves a unit to another part, makes it a part of its own, or changes which
+connections of a part are cut. In each step it evaluates all of these changes, and makes the
+best one or several of the best ones together. It stops when no change helps.
 
 The value that is minimized, `sia.partition_score`, is never below the true minimum for the
 same specified state. {doc}`/howto/large-systems` shows how often it was above it in a test,
