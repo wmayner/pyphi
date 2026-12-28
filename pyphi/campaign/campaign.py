@@ -496,12 +496,6 @@ class Campaign(Displayable, ToPandasMixin):
         -------
         CampaignStatus
             The task numbers in each state.
-
-        Raises
-        ------
-        RuntimeError
-            If an output file doesn't belong to this campaign, for example
-            because the task ran under another version of PyPhi.
         """
         return inspect_status(self._directory, manifest=self._manifest)
 
@@ -519,12 +513,6 @@ class Campaign(Displayable, ToPandasMixin):
         -------
         CampaignStatus
             The task numbers in each state.
-
-        Raises
-        ------
-        RuntimeError
-            If an output file doesn't belong to this campaign, for example
-            because the task ran under another version of PyPhi.
         """
         return sync_directory(self._directory, manifest=self._manifest)
 
@@ -660,13 +648,14 @@ class Campaign(Displayable, ToPandasMixin):
     # ---- inspection & collection ----
 
     def errors(self) -> list[TaskError]:
-        """Return the traceback of each cell or item that failed.
+        """Return why tasks failed.
 
         Returns
         -------
         list of TaskError
-            One entry for each failure, in the order of the tasks. Empty if
-            nothing has failed so far.
+            One entry for each cell or item with an error, or for each task that
+            failed as a whole, in the order of the tasks. Empty if nothing has
+            failed so far.
         """
         return collect_errors(self._directory)
 
@@ -735,8 +724,7 @@ class Campaign(Displayable, ToPandasMixin):
         Raises
         ------
         RuntimeError
-            If some tasks have failed or are pending and ``partial`` is False,
-            or if an output file doesn't belong to this campaign.
+            If some tasks have failed or are pending and ``partial`` is False.
         ValueError
             If ``sia`` or ``resolution_state`` doesn't apply to this campaign.
 

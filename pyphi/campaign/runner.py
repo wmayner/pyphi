@@ -7,7 +7,6 @@ that is already loaded and returns its output. The Dask backend uses that one.
 
 from __future__ import annotations
 
-import importlib.metadata
 import math
 import os
 import threading
@@ -49,6 +48,7 @@ from pyphi.conf import config
 from pyphi.cost import shard_cache_budget_bytes
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models.explanation import sia_runner_up_key
+from pyphi.provenance import _pyphi_version
 from pyphi.sweeps import _run_cell
 from pyphi.sweeps import _Skipped
 
@@ -672,6 +672,11 @@ def execute_task_in_memory(
 
     cfg_digests: dict[str, str] | None = None
     try:
+        if task.pyphi_version != _pyphi_version():
+            raise RuntimeError(
+                f"the campaign was prepared with PyPhi {task.pyphi_version}, but this "
+                f"is PyPhi {_pyphi_version()}. Run it with the version that prepared it"
+            )
         computed_digests: dict[str, str] = {}
         for formalism in formalisms:
             exec_cfg = execution_overrides(task.config_overrides, formalism)
@@ -698,7 +703,6 @@ def execute_task_in_memory(
         cache_delta = tuple(a - b for a, b in zip(_cache_totals(), before, strict=True))
     output = CampaignTaskOutput(
         task_id=task.task_id,
-        pyphi_version=importlib.metadata.version("pyphi"),
         entries=tuple(entries),
         metrics={
             "task_digest": task_digest,

@@ -6,6 +6,7 @@ import pytest
 
 from pyphi import examples
 from pyphi import serialize
+from pyphi.campaign import Campaign
 from pyphi.campaign import collect
 from pyphi.campaign import collect_one
 from pyphi.campaign import prepare
@@ -41,28 +42,66 @@ def _sweep(directory, states=(STATE,)):
     )
 
 
-@pytest.mark.parametrize("field", ["task_id", "task_digest", "config_digests"])
-def test_collection_rejects_wrong_execution(tmp_path, field):
-    directory = tmp_path / "camp"
-    _sweep(directory, states=(STATE, (0, 0, 0)))
-    assert _run(directory, 0) == _run(directory, 1) == 0
-    source = load_output(directory, 0)
-    path = output_path(directory, 1)
-    expected = serialize.load(path)
-    if field == "task_id":
-        damaged = source
-        message = "task ID mismatch"
-    elif field == "task_digest":
-        damaged = replace(source, task_id=1)
-        message = "shard identity digest mismatch"
-    else:
-        damaged = replace(
-            expected, metrics={**expected.metrics, field: {"ambient": "bad"}}
-        )
-        message = "config digest mismatch"
-    serialize.save(damaged, path)
-    with pytest.raises(RuntimeError, match=message):
-        collect(directory, partial=True)
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda _own, other: other, "output of task 0"),
+        (lambda _own, other: replace(other, task_id=1), "inputs"),
+        (
+            lambda own, _other: replace(
+                own, metrics={**own.metrics, "config_digests": {"ambient": "bad"}}
+            ),
+            "settings",
+        ),
+        (lambda own, _other: replace(own, entries=own.entries * 2), "2 results"),
+        (lambda own, _other: replace(own, entries=()), "0 results"),
+    ],
+    ids=["task", "inputs", "settings", "too many", "none"],
+)
+def test_output_that_does_not_belong_is_a_failed_task(tmp_path, change, reason):
+    camp = _sweep(tmp_path / "camp", states=(STATE, (0, 0, 0)))
+    camp.run(mode="sequential", progress=False)
+    complete = camp.collect()
+    path = output_path(camp.directory, 1)
+    changed = change(serialize.load(path), load_output(camp.directory, 0))
+    serialize.save(changed, path)
+
+    assert (camp.status().done, camp.status().failed) == ((0,), (1,))
+    (error,) = camp.errors()
+    assert error.task_id == 1
+    assert path.name in error.traceback
+    assert reason in error.traceback
+    camp.stage("htcondor")
+    assert camp.sync().failed == (1,)
+    with pytest.raises(RuntimeError, match=r"failed: \[1\].*errors"):
+        camp.collect()
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        partial = camp.collect(partial=True)
+    assert partial.results == complete.results[:1]
+    assert camp.run(mode="sequential", progress=False).complete
+    assert camp.collect().results == complete.results
+
+
+CALLS = []
+
+
+def record_call(item):
+    CALLS.append(item)
+    return item
+
+
+def test_nothing_is_computed_with_another_version(tmp_path, monkeypatch):
+    camp = Campaign.map(record_call, [1, 2]).write(tmp_path / "camp")
+    CALLS.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr("pyphi.campaign.runner._pyphi_version", lambda: "1.2.3")
+        assert camp.run(mode="sequential", progress=False).failed == (0, 1)
+    assert CALLS == []
+    for error in camp.errors():
+        assert "1.2.3" in error.traceback
+        assert camp.manifest.pyphi_version in error.traceback
+    assert camp.run(mode="sequential", progress=False).complete
+    assert CALLS == [1, 2]
 
 
 def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
@@ -95,8 +134,8 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
     manifest = json.loads(manifest_path.read_text())
     manifest["config_digests"]["ambient"] = "bad"
     manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(RuntimeError, match="config digest mismatch"):
-        collect(directory)
+    assert len(status(directory).failed) == camp.n_tasks
+    assert all("settings" in error.traceback for error in camp.errors())
 
 
 def test_status_is_readonly_and_sync_preserves_edited_remaining_request(tmp_path):

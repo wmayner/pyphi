@@ -32,6 +32,7 @@ from pyphi.system import System
 def test_campaign_task_roundtrip(tmp_path):
     task = CampaignTask(
         task_id=3,
+        pyphi_version="test",
         compute="sia",
         compute_ref=None,
         config_overrides={"precision": 13},
@@ -49,6 +50,7 @@ def test_campaign_task_roundtrip(tmp_path):
 def test_map_task_and_shared_roundtrip(tmp_path):
     task = MapTask(
         task_id=1,
+        pyphi_version="test",
         fn_ref="builtins:len",
         config_overrides={"precision": 13},
         item_indices=(0, 2),
@@ -75,6 +77,7 @@ def test_nested_campaign_values_preserve_types_and_missing_results(fmt):
     item = {"results": [DistanceResult(math.inf, method="KLD"), (np.int64(3), True)]}
     task = MapTask(
         task_id=0,
+        pyphi_version="test",
         fn_ref="builtins:len",
         config_overrides={},
         item_indices=(0, 1),
@@ -97,6 +100,7 @@ def test_nested_campaign_values_preserve_types_and_missing_results(fmt):
 def test_campaign_configuration_rejects_lossy_json():
     task = MapTask(
         task_id=0,
+        pyphi_version="test",
         fn_ref="builtins:abs",
         config_overrides={"limit": math.inf},
         item_indices=(0,),
@@ -117,7 +121,6 @@ def test_campaign_task_output_roundtrip_with_embedded_result(tmp_path):
         sia = System(examples.basic_substrate(), (1, 0, 0)).sia()
     out = CampaignTaskOutput(
         task_id=3,
-        pyphi_version="test",
         entries=(
             CellOutput(status="ok", result=sia, traceback=None),
             CellOutput(status="skipped", result=None, traceback=None),
@@ -154,6 +157,7 @@ def test_ces_shard_task_roundtrip(tmp_path):
     ):
         task = CESShardTask(
             task_id=1,
+            pyphi_version="test",
             substrate_label="sys",
             state=(1, 0, 0),
             subset=(0, 1, 2),
@@ -172,6 +176,7 @@ def test_sia_shard_task_roundtrip(tmp_path):
     for mode, stride in (("stride", (0, 2)), ("whole", None)):
         task = SIAShardTask(
             task_id=2,
+            pyphi_version="test",
             substrate_label="sys",
             state=(1, 0, 0),
             subset=None,
@@ -240,7 +245,6 @@ def test_stride_summary_roundtrip(tmp_path):
     )
     out = CampaignTaskOutput(
         task_id=0,
-        pyphi_version="test",
         entries=(CellOutput(status="ok", result=sia, summary=summary),),
     )
     save(out, tmp_path / "o.json.gz")

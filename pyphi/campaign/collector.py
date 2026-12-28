@@ -510,7 +510,7 @@ def _warn_or_raise_incomplete(
     summary = (
         f"{len(incomplete)} of {st.n_tasks} tasks incomplete "
         f"(failed: {failed}, pending: {pending}); "
-        "run remaining tasks or resubmit"
+        "run or resubmit them. errors() says why tasks failed"
     )
     if not partial:
         raise RuntimeError(summary)
@@ -746,8 +746,7 @@ def collect(
     Raises
     ------
     RuntimeError
-        If some tasks have failed or are pending and ``partial`` is False, or if
-        an output file doesn't belong to this campaign.
+        If some tasks have failed or are pending and ``partial`` is False.
     ValueError
         If ``sia`` or ``resolution_state`` doesn't apply to this campaign.
 

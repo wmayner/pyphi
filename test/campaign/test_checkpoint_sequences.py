@@ -55,7 +55,7 @@ class TaskAttempts(RuleBasedStateMachine):
         self.count = 0
 
     def write(self, task, entries):
-        output = CampaignTaskOutput(task, "test", entries, METRICS)
+        output = CampaignTaskOutput(task, entries, METRICS)
         before = set(self.outputs.glob("*"))
         succeeded = checkpoint_output(output, self.outputs)
         assert succeeded == all(entry.status != "error" for entry in entries)

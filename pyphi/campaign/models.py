@@ -20,7 +20,6 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
-from pyphi.provenance import _pyphi_version
 from pyphi.scope import CESScope
 
 __all__ = [
@@ -192,6 +191,7 @@ class SweepTask:
     """
 
     task_id: int
+    pyphi_version: str
     compute: str | None
     compute_ref: str | None
     config_overrides: dict[str, Any]
@@ -218,6 +218,7 @@ class MapTask:
     """A task that calls the function of a map campaign on some of the items."""
 
     task_id: int
+    pyphi_version: str
     fn_ref: str
     config_overrides: dict[str, Any]
     item_indices: tuple[int, ...]
@@ -231,6 +232,7 @@ class CESShardTask:
     """A task that does part of the distinction search for one cell."""
 
     task_id: int
+    pyphi_version: str
     substrate_label: str | int
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
@@ -247,6 +249,7 @@ class SIAShardTask:
     """A task that does all or part of the system search for one cell."""
 
     task_id: int
+    pyphi_version: str
     substrate_label: str | int
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
@@ -287,7 +290,6 @@ class CampaignTaskOutput:
     """
 
     task_id: int
-    pyphi_version: str
     entries: tuple[CellOutput, ...]
     metrics: dict[str, Any] | None = None
 
@@ -307,7 +309,7 @@ class CampaignTaskOutput:
         reason : str
             What went wrong. It takes the place of a traceback.
         """
-        return cls(task_id, _pyphi_version(), (CellOutput("error", traceback=reason),))
+        return cls(task_id, (CellOutput("error", traceback=reason),))
 
 
 class MissingResult(Enum):
@@ -451,8 +453,9 @@ class CampaignStatus(Displayable, ToPandasMixin):
         The tasks that have been completed. A cell that was skipped because its
         state is unreachable counts as completed.
     failed : tuple of int
-        The tasks with an error in at least one cell or item, or an output file
-        that can't be read.
+        The tasks with an error in at least one cell or item. This includes
+        tasks whose output file is damaged or doesn't belong to the campaign,
+        for example because the task ran with other inputs.
     pending : tuple of int
         The tasks without a complete output.
     total_units : float
@@ -616,7 +619,7 @@ class ScopeReport(Displayable, ToPandasMixin):
 
 @dataclass(frozen=True)
 class TaskError(Displayable, ToPandasMixin):
-    """The error that stopped one cell or item of a task.
+    """The error that stopped a task, or one cell or item of it.
 
     Returned by :meth:`.Campaign.errors`.
 
@@ -625,11 +628,13 @@ class TaskError(Displayable, ToPandasMixin):
     task_id : int
         The number of the task.
     entry_index : int
-        The position of the cell or item within the task.
+        The position of the cell or item within the task. It is 0 if the whole
+        task failed.
     kind : str
         The kind of task.
     traceback : str
-        The full traceback, as text.
+        The full traceback, as text. If an output file can't be used, a
+        sentence says why.
     """
 
     task_id: int

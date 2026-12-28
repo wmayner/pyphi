@@ -574,12 +574,6 @@ def status(directory: Path | str) -> CampaignStatus:
     -------
     CampaignStatus
         The task numbers in each state.
-
-    Raises
-    ------
-    RuntimeError
-        If an output file doesn't belong to this campaign, for example because
-        the task ran under another version of PyPhi.
     """
     return inspect_status(directory)
 
@@ -603,12 +597,6 @@ def sync(directory: Path | str) -> CampaignStatus:
     -------
     CampaignStatus
         The task numbers in each state.
-
-    Raises
-    ------
-    RuntimeError
-        If an output file doesn't belong to this campaign, for example because
-        the task ran under another version of PyPhi.
     """
     return sync_directory(directory)
 

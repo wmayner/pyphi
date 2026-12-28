@@ -18,7 +18,6 @@ from typing import Any
 from pyphi.campaign.backends.base import resolve_task_ids
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.integrity import validate_output
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import MapSharedPayload
@@ -218,7 +217,6 @@ class DaskBackend:
                 except Exception as exc:
                     reason = "".join(_traceback.format_exception(exc))
                     output = CampaignTaskOutput.from_error(tid, reason)
-                validate_output(output, tid, manifest)
                 checkpoint_output(output, outputs_dir)
                 if pbar is not None:
                     pbar.update(1)

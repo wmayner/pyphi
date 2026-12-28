@@ -25,8 +25,8 @@ import numpy as np
 
 from pyphi import serialize
 from pyphi.analysis import _check_compute
-from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import TaskRecord
 from pyphi.conf import config
 from pyphi.sweeps import _formalism_preset
 
@@ -356,66 +356,44 @@ def compute_arg(name: str | None) -> Any:
     return None if name == FULL_COMPUTE else name
 
 
-def is_error_output(output: Any) -> bool:
-    """Return whether an object is a task output with at least one error."""
-    return (
-        isinstance(output, CampaignTaskOutput)
-        and bool(output.entries)
-        and any(entry.status == "error" for entry in output.entries)
-    )
-
-
-def validate_output(output: Any, task_id: int, manifest: CampaignManifest) -> None:
+def validate_output(
+    output: Any, record: TaskRecord, config_digests: Mapping[str, str]
+) -> None:
     """Check that a task output belongs to a campaign.
+
+    An output that has errors only is accepted if it comes from the task, since
+    nothing in it is used as a result.
 
     Parameters
     ----------
     output : CampaignTaskOutput
         The output.
-    task_id : int
-        The number of the task that it should come from.
-    manifest : CampaignManifest
-        The manifest of the campaign.
+    record : TaskRecord
+        The task that it should come from.
+    config_digests : mapping
+        The checksums of the campaign's settings, by version of IIT.
 
     Raises
     ------
-    RuntimeError
-        If the output comes from another task, version of PyPhi, input or
-        configuration.
-
-    Notes
-    -----
-    An output that has errors only is accepted if it comes from the task, since
-    nothing in it is used as a result.
+    ValueError
+        If the output comes from another task or from other inputs or settings.
     """
-    if not isinstance(output, CampaignTaskOutput) or output.task_id != task_id:
-        raise RuntimeError(f"task ID mismatch for output of task {task_id}")
-    if not output.entries or any(
-        entry.status not in ("ok", "skipped", "error") for entry in output.entries
-    ):
-        raise RuntimeError(f"invalid entries in output for task {task_id}")
-    if all(entry.status == "error" for entry in output.entries):
+    if not isinstance(output, CampaignTaskOutput):
+        raise ValueError(f"it has a {type(output).__name__}, not the output of a task")
+    if output.task_id != record.task_id:
+        raise ValueError(f"it is the output of task {output.task_id}")
+    if output.entries and all(entry.status == "error" for entry in output.entries):
         return
-    if output.pyphi_version != manifest.pyphi_version:
-        raise RuntimeError(
-            f"task {task_id} ran under pyphi {output.pyphi_version} but the campaign "
-            f"was prepared under {manifest.pyphi_version}; re-run the task"
-        )
-
-    record = manifest.tasks[task_id]
-    if record.kind == "sweep_cells" and len(output.entries) != len(record.cell_indices):
-        raise RuntimeError(f"wrong number of cells in output for task {task_id}")
-    if record.kind == "map_items" and len(output.entries) != len(record.item_indices):
-        raise RuntimeError(f"wrong number of items in output for task {task_id}")
-
+    expected = len(
+        record.cell_indices if record.kind == "sweep_cells" else record.item_indices
+    )
+    if not output.entries or (expected and len(output.entries) != expected):
+        raise ValueError(f"it has {len(output.entries)} results")
     metrics = output.metrics or {}
     if metrics.get("task_digest") != record.digest:
-        raise RuntimeError(f"shard identity digest mismatch for task {task_id}")
-    expected_keys = {f or "ambient" for f in (record.formalisms or (None,))}
-    expected_digests = {
-        key: manifest.config_digests[key]
-        for key in expected_keys
-        if key in manifest.config_digests
-    }
-    if metrics.get("config_digests") != expected_digests:
-        raise RuntimeError(f"config digest mismatch for task {task_id}")
+        raise ValueError("the inputs of the task were different")
+    if metrics.get("config_digests") != {
+        formalism or "ambient": config_digests[formalism or "ambient"]
+        for formalism in record.formalisms or (None,)
+    }:
+        raise ValueError("the settings were different")

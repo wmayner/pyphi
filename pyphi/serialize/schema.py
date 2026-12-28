@@ -954,6 +954,7 @@ class CESScopeSchema(msgspec.Struct, frozen=True, tag="ces_scope"):
 
 class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
     task_id: int
+    pyphi_version: str
     kind: str
     compute: "str | None"
     compute_ref: "str | None"
@@ -966,6 +967,7 @@ class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
 
 class MapTaskSchema(msgspec.Struct, frozen=True, tag="campaign_map_task"):
     task_id: int
+    pyphi_version: str
     kind: str
     fn_ref: str
     config_overrides: dict[str, Any]
@@ -975,7 +977,7 @@ class MapTaskSchema(msgspec.Struct, frozen=True, tag="campaign_map_task"):
 
 
 class CellOutputSchema(msgspec.Struct, frozen=True, tag="campaign_cell_output"):
-    status: str
+    status: Literal["ok", "skipped", "error"]
     result: "Value | None" = None
     traceback: "str | None" = None
     summary: StrideSummarySchema | None = None
@@ -983,7 +985,6 @@ class CellOutputSchema(msgspec.Struct, frozen=True, tag="campaign_cell_output"):
 
 class CampaignTaskOutputSchema(msgspec.Struct, frozen=True, tag="campaign_task_output"):
     task_id: int
-    pyphi_version: str
     entries: tuple[CellOutputSchema, ...]
     metrics: dict[str, Any] | None = None
 
@@ -1034,6 +1035,7 @@ ShardSpecSchema = CESShardSpecSchema | SIAShardSpecSchema
 
 class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
     task_id: int
+    pyphi_version: str
     kind: str
     substrate_label: "str | int"
     state: tuple[int, ...]
@@ -1047,6 +1049,7 @@ class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
 
 class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
     task_id: int
+    pyphi_version: str
     kind: str
     substrate_label: "str | int"
     state: tuple[int, ...]

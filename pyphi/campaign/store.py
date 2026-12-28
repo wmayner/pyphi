@@ -260,15 +260,15 @@ def _read_attempt(
     size = path.stat().st_size
     try:
         output = serialize.load(path)
+        validate_output(output, record, manifest.config_digests)
     except Exception as exc:
         # HTCondor may still be writing the file. With less than two bytes, it
         # can't be recognized as compressed yet.
         if isinstance(exc.__cause__, EOFError) or size < 2:
             return None
         return CampaignTaskOutput.from_error(
-            record.task_id, f"{path.name} can't be read: {type(exc).__name__}: {exc}"
+            record.task_id, f"{path.name} can't be used: {exc}"
         )
-    validate_output(output, record.task_id, manifest)
     return output
 
 

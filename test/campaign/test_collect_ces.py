@@ -289,15 +289,6 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
     assert len(result.distinctions) >= 1
 
 
-def test_version_guard_refuses_mismatched_outputs(tmp_path):
-    directory = _campaign(tmp_path, "IIT_4_0_2026")
-    manifest = json.loads((directory / "manifest.json").read_text())
-    manifest["pyphi_version"] = "0.0.0.invalid.test"
-    (directory / "manifest.json").write_text(json.dumps(manifest))
-    with pytest.raises(RuntimeError, match="prepared under"):
-        collect(directory)
-
-
 def test_partial_collect_reports_missing_groups(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
     assert {d.mechanism for d in collect_one(directory).distinctions} == {(1,), (2,)}
