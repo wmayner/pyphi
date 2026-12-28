@@ -19,7 +19,6 @@ import numpy as np
 
 from pyphi import conf as _conf
 from pyphi import numerics
-from pyphi import resolve_ties
 from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi._selection import ReplaySpec
@@ -963,68 +962,6 @@ def distinction(
         cs, Direction.EFFECT, mechanism, purviews=effect_purviews, **kwargs
     )
     return Distinction(mechanism=mechanism, cause=cause, effect=effect)
-
-
-def finalize_mice(
-    direction: Direction,
-    rias: Iterable[Any],
-    canonical_purviews: Iterable[tuple[int, ...]],
-    *,
-    system: System | None = None,
-    mechanism: tuple[int, ...] | None = None,
-    default: Any = None,
-) -> Any:
-    """Return the best cause or effect from the analyses of different purviews.
-
-    This selects as :func:`find_mice` does, for analyses that were computed
-    separately, such as by the tasks of a campaign.
-
-    Parameters
-    ----------
-    direction : Direction
-        ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    rias : Iterable[RepertoireIrreducibilityAnalysis]
-        The analysis of the mechanism over each purview.
-    canonical_purviews : Iterable[tuple[int, ...]]
-        All of the purviews, in the order in which :func:`find_mice` evaluates
-        them. If several still tie, the first of them is returned.
-    system : System, optional
-        The system. If given, and ``config.infrastructure.validate_phi_bounds`` is
-        on, φ is checked against its upper bounds.
-    mechanism : tuple[int, ...], optional
-        The mechanism, for the same check. Defaults to that of the best analysis.
-    default : optional
-        What to return if there are no analyses.
-
-    Returns
-    -------
-    MaximallyIrreducibleCause or MaximallyIrreducibleEffect
-        The cause or effect with the largest φ.
-    """
-    mice_cls = (
-        MaximallyIrreducibleCause
-        if direction == Direction.CAUSE
-        else MaximallyIrreducibleEffect
-    )
-    order = {tuple(p): i for i, p in enumerate(canonical_purviews)}
-    ordered_rias = sorted(rias, key=lambda ria: order[tuple(ria.purview)])
-    ties = (
-        tuple(resolve_ties.purviews(ordered_rias, default=default))
-        if default is not None
-        else tuple(resolve_ties.purviews(ordered_rias))
-    )
-    winner = ties[0]
-    margin = None
-    others = [ria for ria in ordered_rias if ria is not winner]
-    if others:
-        # numerics: exact — reported margin, not a selection.
-        best_rival = max(float(m.phi) for m in others)
-        # numerics: exact — reported margin, not a selection.
-        margin = max(0.0, float(winner.phi) - best_rival)
-    winner = mice_cls.from_analysis(winner, ties, margin)
-    if system is not None:
-        _validate_mice_bounds(winner, system, direction, mechanism)
-    return winner
 
 
 def _validate_mice_bounds(

@@ -118,8 +118,14 @@ def test_processes_divide_the_items_of_a_task(tmp_path, monkeypatch, workers):
             formalisms=["IIT_4_0_2026"],
             units_per_job=1e9,
         ),
+        lambda: Campaign.ces(
+            examples.basic_substrate(),
+            states=[(1, 0, 0)],
+            formalisms=["IIT_4_0_2026"],
+            units_per_job=500,  # divides the purviews of some mechanisms
+        ),
     ],
-    ids=["sweep", "structure"],
+    ids=["sweep", "structure", "purviews"],
 )
 def test_several_processes_give_the_same_results(tmp_path, monkeypatch, plan):
     monkeypatch.setattr(_resources, "cpu_budget", lambda: 2)
