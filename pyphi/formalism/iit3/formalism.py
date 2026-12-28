@@ -11,7 +11,19 @@ from typing import Any
 from typing import ClassVar
 from typing import Literal
 
+from pyphi import validate
 from pyphi.conf import config
+from pyphi.core import repertoire_algebra as ra
+from pyphi.formalism import iit3
+from pyphi.formalism._queries import find_mip_by_enumeration
+from pyphi.formalism.iit3 import sia as _sia
+from pyphi.measures.distribution import repertoire_distance
+from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.measures.protocols import satisfies_stateful_distribution_measure
+from pyphi.models import RepertoireIrreducibilityAnalysis
+from pyphi.models.state_specification import StateSpecification
+from pyphi.models.state_specification import normalization_factor
+from pyphi.utils import state_of
 
 
 @dataclass(frozen=True)
@@ -94,8 +106,6 @@ class IIT3Formalism:
         cases that need no search. ``options`` are those of
         :func:`~pyphi.formalism._queries.find_mip_by_enumeration`.
         """
-        from pyphi.formalism import iit3
-        from pyphi.formalism._queries import find_mip_by_enumeration
 
         iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         return find_mip_by_enumeration(
@@ -161,15 +171,6 @@ class IIT3Formalism:
         ConfigurationError
             If IIT 3.0 is not the selected version.
         """
-        from pyphi import validate
-        from pyphi.formalism import iit3
-        from pyphi.measures.distribution import repertoire_distance
-        from pyphi.measures.distribution import resolve_mechanism_measure
-        from pyphi.measures.protocols import satisfies_stateful_distribution_measure
-        from pyphi.models import RepertoireIrreducibilityAnalysis
-        from pyphi.models.state_specification import StateSpecification
-        from pyphi.models.state_specification import normalization_factor
-        from pyphi.utils import state_of
 
         # A search checks the system once for all its partitions, and gives the
         # repertoire.
@@ -180,8 +181,6 @@ class IIT3Formalism:
                 config.formalism.iit.mechanism_phi_measure
             )
         if repertoire is None:
-            from pyphi.core import repertoire_algebra as ra
-
             # Not the method of System: these units are already sorted indices.
             repertoire = ra.repertoire(system, direction, mechanism, purview)
         if partitioned_repertoire is None:
@@ -246,7 +245,6 @@ class IIT3Formalism:
         ConfigurationError
             If IIT 3.0 is not the selected version.
         """
-        from pyphi.formalism.iit3 import sia as _sia
 
         return _sia(system, **kwargs)
 
@@ -272,7 +270,6 @@ class IIT3Formalism:
         ConfigurationError
             If IIT 3.0 is not the selected version.
         """
-        from pyphi.formalism import iit3
 
         iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         return iit3._compute_distinctions(system, **kwargs)  # pyright: ignore[reportPrivateUsage]

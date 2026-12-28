@@ -28,6 +28,7 @@ from pyphi.display import capped_table
 from pyphi.display import tone_of
 from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
+from pyphi.models.pandas import records_to_frame
 from pyphi.provenance import _use_recorded_precision
 
 from . import cmp
@@ -239,7 +240,6 @@ class ResultDiff(Displayable):
             ``kind`` as the category, and each setting that differs, with the
             category ``config``.
         """
-        from pyphi.models.pandas import records_to_frame
 
         rows: list[dict[str, Any]] = [
             {"category": "delta_phi", "key": None, "a": None, "b": self.delta_phi},

@@ -22,12 +22,12 @@ from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.measures.protocols import MeasureRegistry
+from pyphi.models.ces import CauseEffectStructure
 
 from . import distribution
 
 if TYPE_CHECKING:
     from pyphi.measures.protocols import DistributionMeasure
-    from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinction import Distinction
     from pyphi.models.distinctions import Distinctions
     from pyphi.system import System
@@ -182,7 +182,6 @@ def _distinctions_of(
     structure: CauseEffectStructure | Distinctions | Sequence[Distinction],
 ) -> Distinctions | Sequence[Distinction]:
     """Return a structure's distinctions, or the argument itself if it is not one."""
-    from pyphi.models.ces import CauseEffectStructure
 
     if isinstance(structure, CauseEffectStructure):
         return structure.distinctions

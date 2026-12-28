@@ -13,6 +13,18 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 from typing import Any
 
+from pyphi import conf
+from pyphi import exceptions
+from pyphi.conf import config
+from pyphi.conf import presets
+from pyphi.models.complex import Complex
+from pyphi.models.complex import Complexes
+from pyphi.models.complex import ExcludedCandidate
+from pyphi.models.sia import _null_sia  # pyright: ignore[reportPrivateUsage]
+from pyphi.parallel import FilterFold
+from pyphi.parallel import map_fold
+from pyphi.parallel import map_reduce
+
 from . import utils
 from . import validate
 from ._units import is_sequence
@@ -22,8 +34,6 @@ from .condensation import find_complexes
 from .types import UnitIndices
 
 if TYPE_CHECKING:
-    from .models.complex import Complex
-    from .models.complex import Complexes
     from .substrate import Substrate
     from .system import System
 
@@ -57,7 +67,6 @@ def reachable_systems(
     System
         A system. The largest come first.
     """
-    from pyphi import exceptions
     from pyphi.system import System
 
     validate.is_substrate(substrate)
@@ -109,7 +118,6 @@ def _resolved_sia() -> tuple[Any, dict[str, Any]]:
     It is the ``evaluate_system`` method of the configured version of IIT, looked up
     once for all candidates.
     """
-    from pyphi.conf import config
     from pyphi.formalism import FORMALISM_REGISTRY
 
     formalism: Any = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -177,7 +185,6 @@ def all_sias(
     progress: bool | None = None,
 ) -> list[Any]:
     """See :meth:`~pyphi.substrate.Substrate.all_sias`."""
-    from pyphi.conf import presets
 
     with presets.use(formalism):
         results, _ = _evaluate_candidates(
@@ -202,11 +209,6 @@ def _evaluate_candidates(
     ``only_positive`` is True, analyses with φₛ = 0 are discarded as soon as they are
     computed.
     """
-    from pyphi import conf
-    from pyphi.conf import config
-    from pyphi.parallel import FilterFold
-    from pyphi.parallel import map_fold
-    from pyphi.parallel import map_reduce
     from pyphi.system import System
 
     explicit: dict[UnitIndices, System] = (
@@ -264,7 +266,6 @@ def irreducible_sias(
     progress: bool | None = None,
 ) -> list[Any]:
     """See :meth:`~pyphi.substrate.Substrate.irreducible_sias`."""
-    from pyphi.conf import presets
 
     with presets.use(formalism):
         results, _ = _evaluate_candidates(
@@ -288,9 +289,6 @@ def complexes(
     progress: bool | None = None,
 ) -> Complexes:
     """See :meth:`~pyphi.substrate.Substrate.complexes`."""
-    from pyphi.conf import presets
-    from pyphi.models.complex import Complexes
-    from pyphi.models.complex import ExcludedCandidate
     from pyphi.system import System
 
     with presets.use(formalism):
@@ -346,8 +344,6 @@ def maximal_complex(
     progress: bool | None = None,
 ) -> Complex:
     """See :meth:`~pyphi.substrate.Substrate.maximal_complex`."""
-    from pyphi.conf import presets
-    from pyphi.models.complex import Complex
     from pyphi.system import System
 
     with presets.use(formalism):
@@ -362,12 +358,8 @@ def maximal_complex(
             return found[0]
         # No irreducible candidate; return a null-object Complex over the empty
         # system (falsy, with empty units).
-        from pyphi.conf import config as _config
-
         empty = System(substrate, state, subset=())
-        if _config.formalism.iit.version == "IIT_3_0":
-            from pyphi.models.sia import _null_sia  # pyright: ignore[reportPrivateUsage]
-
+        if config.formalism.iit.version == "IIT_3_0":
             null_sia: Any = _null_sia(empty)
         else:
             from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis

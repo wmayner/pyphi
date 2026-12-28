@@ -60,6 +60,7 @@ from .serializable import Serializable
 from .substrate import Substrate
 from .substrate import reachable_systems
 from .system import System
+from .warnings import PyPhiWarning
 
 REGIMES = ("perturbational", "observational")
 
@@ -747,8 +748,6 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         seed = _as_integer("seed", seed, 0)
         threshold = _as_threshold("threshold", threshold, upper=1.0)
         if not self.coverage.is_complete:
-            from .warnings import PyPhiWarning
-
             unobserved = len(self.coverage.uncovered_states)
             warnings.warn(
                 f"{unobserved} of {self.coverage.n_states} current states were "

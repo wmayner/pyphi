@@ -29,6 +29,10 @@ from math import log2
 import numpy as np
 
 from .cache import cache
+from .core.tpm.factored import checked_on_probabilities
+from .core.tpm.factored import checked_state_by_state
+from .core.tpm.factored import first_improbable_entry
+from .core.tpm.factored import probability_tolerance
 from .exceptions import ConditionallyDependentError
 from .exceptions import InvalidTPM
 from .numerics import relatively_close
@@ -578,8 +582,6 @@ def state_by_state2state_by_unit(tpm):
         exact = _exact_binary_projection(tpm, N)
         if exact is not None:
             return exact.reshape((2,) * N + (N,), order="F")
-    from .core.tpm.factored import checked_on_probabilities
-    from .core.tpm.factored import checked_state_by_state
 
     return checked_on_probabilities(_binary_marginals(checked_state_by_state(tpm)))
 
@@ -629,8 +631,6 @@ def state_by_unit2state_by_state(sbn):
            [0.09, 0.81, 0.01, 0.09],
            [0.01, 0.09, 0.09, 0.81]])
     """
-    from .core.tpm.factored import first_improbable_entry
-    from .core.tpm.factored import probability_tolerance
 
     # First convert to multidimensional form
     sbn = to_multidimensional(sbn)

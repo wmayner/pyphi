@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import Literal
 
+from pyphi.exceptions import WorkLimitExceeded
+
 type Axis = Literal[
     "specified-state pairs",
     "system partitions",
@@ -57,8 +59,6 @@ class Budget:
         total = self.used.get(axis, 0) + amount
         limit = self.limits[axis]
         if total > limit:
-            from pyphi.exceptions import WorkLimitExceeded
-
             raise WorkLimitExceeded(axis, total, limit)
         self.used[axis] = total
 

@@ -23,6 +23,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.models.pandas import records_to_frame
 
 
 @unique
@@ -400,7 +401,6 @@ class Explanation(Displayable):
             The columns are ``level``, ``kind``, ``label`` and ``value``. A
             :class:`NullResultReason` appears by its name.
         """
-        from pyphi.models.pandas import records_to_frame
 
         return records_to_frame(
             (

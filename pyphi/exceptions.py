@@ -8,6 +8,8 @@ setting is a :class:`~pyphi.conf.ConfigurationError`.
 
 from typing import TYPE_CHECKING
 
+from pyphi.display.numbers import format_count
+
 if TYPE_CHECKING:
     from pyphi.models.distinctions import ResolvedDistinctions
 
@@ -304,8 +306,6 @@ class WorkLimitExceeded(ValueError):
         super().__init__(axis, required, limit, advice)
 
     def __str__(self) -> str:
-        from pyphi.display.numbers import format_count
-
         return (
             f"This calculation requires at least {format_count(self.required)} "
             f"{self.axis} (limit {self.limit:,}). It stopped before that work "

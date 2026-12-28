@@ -42,6 +42,7 @@ from pyphi._composition_evidence import CompositionEvidence
 from pyphi._composition_evidence import Pair
 from pyphi._composition_evidence import Reading
 from pyphi._composition_evidence import ReadingOptions
+from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -49,13 +50,18 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
+from pyphi.exceptions import UnresolvedCompositionError
 from pyphi.provenance import _PACKAGE_ROOT
 from pyphi.provenance import _use_recorded_precision
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from pyphi.serializable import Serializable
 from pyphi.warnings import PyPhiWarning
 
 from . import _composition
 from . import cmp
+from ._lookup import coerce_mechanism_key
+from ._lookup import format_missing_mechanism
 from .distinction import Distinction
 from .mice import MaximallyIrreducibleCause
 from .mice import MaximallyIrreducibleCauseOrEffect
@@ -66,7 +72,6 @@ from .state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
-    from pyphi.scope import CESScope
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -233,7 +238,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             If it names an unknown unit, or names a unit by label when no
             unit labels are available.
         """
-        from ._lookup import coerce_mechanism_key
 
         labels = self._unit_labels() if unit_labels is _UNSET else unit_labels
         return coerce_mechanism_key(
@@ -264,7 +268,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         ``mechanism`` is a sorted index tuple, or, with ``error``, the
         argument whose units could not be resolved.
         """
-        from ._lookup import format_missing_mechanism
 
         labels = self._unit_labels() if unit_labels is _UNSET else unit_labels
         return format_missing_mechanism(
@@ -330,8 +333,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         unit_labels: Any = _UNSET,
         container_name: str = "collection of distinctions",
     ) -> bool:
-        from .distinction import Distinction
-
         if isinstance(item, Distinction) or not isinstance(item, (str, Iterable)):
             return item in self._distinctions
         try:
@@ -394,9 +395,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         scope = self.scope
         if len(selected) != len(self):
             from dataclasses import replace
-
-            from pyphi.scope import AxisScope
-            from pyphi.scope import CESScope
 
             axis = AxisScope(
                 explicit=tuple(
@@ -894,8 +892,6 @@ class ResolvedDistinctions(Distinctions):
             If the choice was greedy, and either ``selection`` is True or the
             setting is off.
         """
-        from pyphi.conf import config
-        from pyphi.exceptions import UnresolvedCompositionError
 
         if self.resolution_method == "greedy" and (
             selection or not config.infrastructure.allow_greedy_composition

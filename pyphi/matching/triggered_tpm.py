@@ -25,6 +25,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.labels import UnitLabels
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import state_multiindex
 from pyphi.serializable import Serializable
 
 if TYPE_CHECKING:
@@ -268,8 +269,6 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         """Labeled view: rows = stimulus states, columns = system states,
         values = Pr(s | x)."""
         import pandas as pd
-
-        from pyphi.models.pandas import state_multiindex
 
         index = state_multiindex(
             self.unit_labels, self.sensory_indices, self.sensory_alphabet_sizes

@@ -41,9 +41,12 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_count
 from pyphi.models.pandas import ToPandasMixin
 
 from . import _display
+from ._unit_ops import resolve_fixed_map
+from ._unit_ops import resolve_unit_index
 
 # Type alias for the state_space argument.
 StateSpace = Sequence[Any] | Sequence[Sequence[Any]] | None
@@ -1304,13 +1307,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     def _checked_unit(self, unit: Any) -> int:
         """Return the index of a unit that is given by its index or its label."""
-        from ._unit_ops import resolve_unit_index
 
         return resolve_unit_index(unit, self.n_units, self._unit_labels)
 
     def _checked_fixed(self, fixed: Any) -> dict[int, int]:
         """Return a mapping from units to states, with labels converted to indices."""
-        from ._unit_ops import resolve_fixed_map
 
         return resolve_fixed_map(fixed, self._alphabet_sizes, self._unit_labels)
 
@@ -1700,8 +1701,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
         )
 
     def _describe(self, verbosity: int) -> Description:
-        from pyphi.display.numbers import format_count
-
         n = self.n_units
         a = self._alphabet_sizes
         if n <= _display.MAX_GRID_COLUMNS:

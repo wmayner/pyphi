@@ -3,6 +3,7 @@ import pytest
 
 import pyphi
 from pyphi import System
+from pyphi import _substrate_search
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
@@ -568,7 +569,6 @@ class TestS1TerminalTieBranch:
         it across serialization and pickling."""
         import pickle
 
-        import pyphi
         from pyphi import serialize
         from pyphi.models.complex import Complexes
 
@@ -627,13 +627,13 @@ def test_evaluate_candidates_total_uses_causally_significant_units(monkeypatch):
     f2 = np.array([0.5, 0.5])
     sub = Substrate.from_factors([f0, f1, f2], [(1,), (0,), ()])
     seen_total = []
-    real_mr = pyphi.parallel.map_reduce
+    real_mr = _substrate_search.map_reduce
 
     def spy_mr(*args, **kwargs):
         seen_total.append(kwargs.get("total"))
         return real_mr(*args, **kwargs)
 
-    monkeypatch.setattr(pyphi.parallel, "map_reduce", spy_mr)
+    monkeypatch.setattr(_substrate_search, "map_reduce", spy_mr)
     with IIT_4_CONFIG, config.override(progress_bars=False):
         sub.all_sias((0, 0, 0))
     assert seen_total == [3]

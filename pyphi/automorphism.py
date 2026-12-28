@@ -46,10 +46,12 @@ import numpy as np
 from pyphi import cache as caches
 from pyphi import numerics
 from pyphi.conf import config
+from pyphi.core import repertoire_algebra
+from pyphi.direction import Direction
+from pyphi.substrate import Substrate
 from pyphi.warnings import StateTieFallbackWarning
 
 if TYPE_CHECKING:
-    from pyphi.substrate import Substrate
     from pyphi.system import System
 
 # The most tied relabelings compared when choosing among tied states: every
@@ -464,7 +466,6 @@ def substrate_canonical_form(
     perm : tuple of int
         The order. Unit ``i`` of ``canonical`` is unit ``perm[i]`` of ``substrate``.
     """
-    from pyphi.substrate import Substrate
 
     _, achievers = _canonical(substrate, config.numerics.precision)
     perm = min(achievers)
@@ -574,12 +575,12 @@ def _effect_perms(system: System) -> tuple[tuple[int, ...], ...] | None:
     Returns ``None`` if there are more than ``_MAX_TIE_RELABELINGS``, or if the TPM is
     too large.
     """
-    from pyphi.core.repertoire_algebra import MAX_FORWARD_ARRAY_ENTRIES
-    from pyphi.substrate import Substrate
 
     units = system.unit_indices
     sizes = system.substrate.factored_tpm.alphabet_sizes
-    if not units or math.prod(sizes[u] for u in units) > MAX_FORWARD_ARRAY_ENTRIES:
+    if not units or math.prod(sizes[u] for u in units) > (
+        repertoire_algebra.MAX_FORWARD_ARRAY_ENTRIES
+    ):
         return None
     tpm = system.proper_effect_marginal
     substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
@@ -929,7 +930,6 @@ def _distinction_record(distinction, mapping, state_mapping=None):
     Returns its mechanism, state and purviews with their specified states, and
     separately its φ followed by the φ of its cause and its effect.
     """
-    from pyphi.direction import Direction
 
     mechanism, mechanism_state = _map_aligned(
         distinction.mechanism, distinction.mechanism_state, mapping, state_mapping
@@ -1038,7 +1038,6 @@ def _unit_structure_profiles(
     contain it. A renumbering that makes two structures equal can only map a unit to one
     with the same profile.
     """
-    from pyphi.direction import Direction
 
     mech_events: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
     purv_events: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
@@ -1089,7 +1088,6 @@ def _unit_state_roles(
     only take the place of another with the same role. The first result describes each
     unit without naming its states.
     """
-    from pyphi.direction import Direction
 
     untagged: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
     by_state_lists: dict[int, dict[Any, list[tuple[Any, ...]]]] = {

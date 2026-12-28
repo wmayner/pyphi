@@ -12,6 +12,7 @@ from typing import Any
 from typing import Self
 
 from pyphi import numerics
+from pyphi.conf.formalism import IITConfig
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -356,8 +357,6 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
         return records_to_frame(rows, columns=columns)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        from pyphi.conf.formalism import IITConfig
-
         cls = type(self).__name__
         noun = "complex" if len(self) == 1 else "complexes"
         compact = f"{cls}({len(self)} {noun}"

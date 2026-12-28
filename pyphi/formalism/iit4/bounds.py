@@ -79,9 +79,12 @@ from pyphi import combinatorics
 from pyphi import numerics
 from pyphi import utils
 from pyphi.conf import config
+from pyphi.direction import Direction
 from pyphi.exceptions import _reduce_exception
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
+from pyphi.partition import directed_set_partitions
+from pyphi.partition import system_partition_types
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -429,8 +432,6 @@ def distinction_phi_upper_bound(
     if alphabet_sizes is None:
         value: float = len(mechanism) * len(purview)
     else:
-        from pyphi.direction import Direction
-
         effect = len(purview) * _summed_log2(mechanism, alphabet_sizes)
         cause = len(mechanism) * _summed_log2(purview, alphabet_sizes)
         if direction is None:
@@ -685,8 +686,6 @@ def _effect_perturbation_applicable() -> bool:
     It does under both IIT 4.0 formalisms with directed set partitions, when
     the minimum partition is selected first on normalized φ or on raw φ.
     """
-    from pyphi.partition import directed_set_partitions
-    from pyphi.partition import system_partition_types
 
     iit = config.formalism.iit
     return (

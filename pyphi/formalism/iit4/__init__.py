@@ -35,6 +35,7 @@ from typing import Any
 import numpy as np
 
 from pyphi import _work
+from pyphi import automorphism
 from pyphi import combinatorics
 from pyphi import conf
 from pyphi import connectivity
@@ -45,6 +46,8 @@ from pyphi import validate
 from pyphi._composition_evidence import StatePair
 from pyphi._composition_evidence import StateTieEvidence
 from pyphi.automorphism import canonical_state_pair
+from pyphi.combinatorics import comparable_scores
+from pyphi.condensation import composition_score
 from pyphi.conf import config
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.core import repertoire_algebra as ra
@@ -62,8 +65,10 @@ from pyphi.formalism._ranking import Ranking
 from pyphi.formalism._ranking import system_criterion
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
+from pyphi.formalism._reuse import record_search
 from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.base import FORMALISM_REGISTRY
+from pyphi.formalism.iit4 import bounds
 from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
 from pyphi.measures.distribution import resolve_mechanism_measure
@@ -93,6 +98,7 @@ from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import SystemPartition
 from pyphi.models.partitions import _cut_grid
 from pyphi.models.partitions import concise_partition
+from pyphi.models.quality import system_quality
 from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
@@ -102,12 +108,16 @@ from pyphi.partition import system_partitions
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
+from pyphi.provenance import stamp_wall_time
+from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import Relations
 from pyphi.relations import relations as compute_relations
+from pyphi.scope import _normalize_scope
 from pyphi.serializable import Serializable
 from pyphi.system import System
 
+from . import _escalation
 from . import _system_mip
 from . import _tables
 from . import _upper_bound_mip
@@ -751,8 +761,6 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _pandas_record(self):
-        from pyphi.models.quality import system_quality
-
         partition = self.partition
         record = plain_record(
             phi=self.phi,
@@ -1646,7 +1654,6 @@ def sia(
 
 def _sia(system: System, **kwargs) -> SystemIrreducibilityAnalysis:
     """Run :func:`_search_sia` and record on the result how the search was restricted."""
-    from pyphi.formalism._reuse import record_search
 
     restrictions = []
     directions = _resolve_directions(kwargs.get("directions"))
@@ -1827,7 +1834,6 @@ def _check_system_phi_bounds(
       :func:`~pyphi.formalism.iit4.bounds.intrinsic_information_upper_bound`,
       which follows from the cause side alone.
     """
-    from pyphi.formalism.iit4 import bounds
 
     label = f"SIA phi_s (units={tuple(system.unit_indices)})"
     partition = mip_sia.partition
@@ -1987,15 +1993,9 @@ def _escalate_state_tie_to_composition(
     Returns ``(winners, violation)``: the members of ``tied_keys`` with the largest Φ,
     and whether their structures are not all isomorphic.
     """
-    from pyphi import automorphism
-    from pyphi.relations import AnalyticalRelations
-
-    from . import _escalation
 
     unresolved_distinctions = _escalation.distinctions(system)
     structures: dict = {}
-    from pyphi.combinatorics import comparable_scores
-    from pyphi.condensation import composition_score
 
     scores = []
     for key in tied_keys:
@@ -2417,14 +2417,10 @@ def _ces(
 ) -> CauseEffectStructure:
     import time
 
-    from pyphi.provenance import stamp_wall_time
-
     start = time.perf_counter()
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.scope import _normalize_scope
-
         resolved_scope = _normalize_scope(scope, system.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
@@ -2439,7 +2435,6 @@ def _ces(
                     "a cause-effect structure requires both cause and effect"
                 )
             sia_kwargs = {**sia_kwargs, "directions": directions}
-        from . import _escalation
 
         # A registered version of IIT can define this analysis in its own way.
         formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -2491,8 +2486,6 @@ def _ces(
     )
 
     if config.infrastructure.validate_phi_bounds:
-        from pyphi.formalism.iit4 import bounds
-
         n = len(system.unit_indices)
         bounds.check_phi_bound(
             result.sum_phi_distinctions,

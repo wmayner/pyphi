@@ -48,6 +48,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import connectivity as _connectivity
+from pyphi import resolve_ties
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.types import Purview
@@ -77,7 +78,6 @@ def applies(system: Any) -> bool:
     by φ or normalized φ. The purviews must be ranked by one of these too, so that a
     purview with φ = 0 never displaces one with positive φ.
     """
-    from pyphi import resolve_ties
 
     from . import _mechanism_mip
     from . import _purview_search

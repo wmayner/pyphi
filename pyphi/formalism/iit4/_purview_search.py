@@ -45,6 +45,8 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
+from pyphi.models import NullResultReason
+from pyphi.models import _null_ria
 from pyphi.models.partitions import JointPartition
 from pyphi.models.state_specification import StateSpecification
 
@@ -474,8 +476,6 @@ class _Search:
 
     def _unreachable(self, purview: tuple[int, ...]) -> Any:
         """Return the result for a purview that can't lead to the mechanism's state."""
-        from pyphi.models import NullResultReason
-        from pyphi.models import _null_ria
 
         return _null_ria(
             self.direction,

@@ -38,6 +38,10 @@ from pyphi.display.numbers import format_value
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _use_recorded_precision
+from pyphi.relations import AnalyticalFoldRelations
+from pyphi.relations import AnalyticalRelations
+from pyphi.relations import ConcreteRelations
+from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
 
 from . import cmp
@@ -48,14 +52,15 @@ from .diff import _difference
 from .diff import _distinction_changes
 from .diff import _relation_changes
 from .diff import _system_state_changes
+from .distinction import Distinction
 from .distinctions import ResolvedDistinctions
+from .explanation import Finding
 from .explanation import phi_for_display
 from .pandas import ToPandasMixin
+from .quality import reading_quality
 
 if TYPE_CHECKING:
     from pyphi.relations import Relations
-
-    from .distinction import Distinction
 
 
 def _same_relations(a: Relations, b: Relations, seeds: Iterable | None = None) -> bool:
@@ -83,8 +88,6 @@ def _same_relations(a: Relations, b: Relations, seeds: Iterable | None = None) -
     relation belong to the distinctions (and bind a seed), the counts agree,
     and so do the summed φ, which rules out a member that is not a relation.
     """
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.relations import ConcreteRelations
 
     analytical, concrete = (a, b) if isinstance(a, AnalyticalRelations) else (b, a)
     if (
@@ -208,7 +211,6 @@ class CauseEffectStructure(
         with the number of distinctions, so check ``relations.num_relations()``
         first.
         """
-        from pyphi.relations import AnalyticalRelations
 
         yield from self.distinctions
         relations: Any = self.relations
@@ -393,7 +395,6 @@ class CauseEffectStructure(
 
         See :doc:`/howto/tie-breaking`.
         """
-        from .quality import reading_quality
 
         return reading_quality(self.distinctions)["reading_status"]
 
@@ -416,8 +417,6 @@ class CauseEffectStructure(
         A scope that came with precomputed distinctions does not qualify, because
         it cannot be checked against this system.
         """
-        from pyphi.relations import AnalyticalRelations
-        from pyphi.relations import ConcreteRelations
 
         if not isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
             return False
@@ -435,8 +434,6 @@ class CauseEffectStructure(
         return self.distinctions.to_pandas()
 
     def _describe(self, verbosity: int) -> Description:
-        from pyphi.relations import NullRelations
-
         cls = type(self).__name__
         num_d = len(self.distinctions)
         sum_phi_d = self.sum_phi_distinctions
@@ -556,7 +553,6 @@ class CauseEffectStructure(
         that specifies no distinction in the structure, and for one that
         names an unknown unit.
         """
-        from .distinction import Distinction
 
         by_mechanism = self._by_mechanism()
         members = {}
@@ -601,9 +597,6 @@ class CauseEffectStructure(
             If a mechanism specifies no distinction in this structure, or if the
             structure was computed under IIT 3.0, which has no relations.
         """
-        from pyphi.relations import AnalyticalRelations
-        from pyphi.relations import ConcreteRelations
-        from pyphi.relations import NullRelations
 
         seeds = self._resolve_members(distinctions)
 
@@ -618,8 +611,6 @@ class CauseEffectStructure(
                 r for r in self.relations if not seed_set.isdisjoint(r)
             )
         elif isinstance(self.relations, AnalyticalRelations):
-            from pyphi.relations import AnalyticalFoldRelations
-
             # A fold stores only its seeds in self.distinctions. Its
             # relations still refer to the entire source structure.
             incident = AnalyticalFoldRelations(self.relations.distinctions, seeds)
@@ -659,8 +650,6 @@ class CauseEffectStructure(
         because its relations are lost entirely and not only its share of them.
         That value is ``ces.fold([distinction]).big_phi``.
         """
-        from pyphi.relations import AnalyticalRelations
-        from pyphi.relations import ConcreteRelations
 
         if isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
             shares = self.relations._shares_by_distinction(self.distinctions.mechanisms)
@@ -700,9 +689,6 @@ class CauseEffectStructure(
         ValueError
             If a mechanism specifies no distinction in this structure.
         """
-        from pyphi.relations import AnalyticalRelations
-        from pyphi.relations import ConcreteRelations
-        from pyphi.relations import NullRelations
 
         bag = self._resolve_members(distinctions)
         if isinstance(self.relations, NullRelations):
@@ -807,10 +793,6 @@ class CauseEffectStructure(
         """
         from dataclasses import replace
 
-        from pyphi.relations import NullRelations
-
-        from .explanation import Finding
-
         system = self.sia.explain()
         findings = [
             Finding("sum_phi_d", "Sum of distinction φ", self.distinctions.sum_phi())
@@ -873,8 +855,6 @@ class CauseEffectStructure(
         return replace(system, findings=(*system.findings, *findings))
 
     def _changes(self, other) -> tuple[Change, ...]:
-        from pyphi import numerics
-
         changes: list[Change] = [
             *_system_state_changes(self.sia, other.sia),
             *_distinction_changes(self.distinctions, other.distinctions),
@@ -909,7 +889,6 @@ class CauseEffectStructure(
             )
             if not same:
                 changes.append(Change("relation_degree", degree, a_value=av, b_value=bv))
-        from pyphi.relations import AnalyticalRelations
 
         if not isinstance(a_rels, AnalyticalRelations) and not isinstance(
             b_rels, AnalyticalRelations
@@ -1114,7 +1093,6 @@ class PhiFold(StructureView):
         times the number of its distinctions in the fold, divided by the number
         of its distinctions.
         """
-        from pyphi.relations import AnalyticalFoldRelations
 
         if isinstance(self.relations, AnalyticalFoldRelations):
             return self.relations.share_weighted_sum_phi()

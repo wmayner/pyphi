@@ -28,16 +28,20 @@ from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import config
+from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.formalism._partition_search import is_divided
+from pyphi.formalism._queries import find_mip_by_enumeration
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
+from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import normalization_factor
 from pyphi.parallel import map_reduce
+from pyphi.utils import state_of
 from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
@@ -84,9 +88,6 @@ def _evaluate_partition_iit4(
     divided by the partition's maximum possible φ (see
     :func:`signed_normalized_phi`).
     """
-    from pyphi.core import repertoire_algebra as ra
-    from pyphi.models import RepertoireIrreducibilityAnalysis
-    from pyphi.utils import state_of
 
     # Not the method of System: these units are already sorted indices, and
     # checking them again would only cost time in this inner loop.
@@ -248,7 +249,6 @@ def _find_mip_from_tables(
     this function takes. A ``MechanismFallbackWarning`` says so. ``known`` keeps results
     to share among tied states.
     """
-    from pyphi.formalism._queries import find_mip_by_enumeration
 
     direction = kwargs["direction"]
     mechanism, purview = kwargs["mechanism"], kwargs["purview"]
@@ -313,8 +313,6 @@ def _find_mip_iit4(
 
     if partitions is not None and len(specified_states) > 1:
         partitions = tuple(partitions)
-
-    from pyphi.formalism._queries import find_mip_by_enumeration
 
     # The choice is made here, before the map, so that it holds for states that are
     # dispatched to workers.

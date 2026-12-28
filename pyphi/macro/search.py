@@ -47,6 +47,7 @@ from pyphi.conf import config
 from pyphi.conf import parallel_kwargs
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
+from pyphi.conf.formalism import IITConfig
 from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -55,6 +56,7 @@ from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
 from pyphi.formalism._zero_phi import reason_for_zero_phi
+from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.macro.criteria import Reason
@@ -75,6 +77,7 @@ from pyphi.macro.units import micro_unit
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models import fmt
+from pyphi.models.complex import Complex
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.parallel import map_reduce
@@ -1359,8 +1362,6 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         """
         if self.complexes:
             return self.complexes[0]
-        from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-        from pyphi.models.complex import Complex
 
         substrate = self.records[0].system.micro_substrate if self.records else None
         return Complex(
@@ -1429,8 +1430,6 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         return records_to_frame(rows, columns=columns)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        from pyphi.conf.formalism import IITConfig
-
         cls = type(self).__name__
         not_computed = sum(record.phi is None for record in self.records)
         rows = [

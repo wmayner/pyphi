@@ -32,6 +32,7 @@ from pyphi.conf._analysis import analysis_context
 from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf.formalism import IITConfig
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.cost import _estimate_analysis
 from pyphi.data_structures.frozen_map import FrozenMap
 from pyphi.display import FULL
 from pyphi.display import Description
@@ -46,6 +47,9 @@ from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import reason_rows
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.partitions import concise_partition
+from pyphi.models.quality import structure_quality
+from pyphi.models.quality import system_quality
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_formalism
@@ -281,8 +285,6 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         )
 
     def _system_rows(self) -> tuple[Row, ...]:
-        from pyphi.models.partitions import concise_partition
-
         rows = [Row("Units", self.sia._system_label())]
         if self.sia.current_state is not None:
             rows.append(Row("Current state", self.sia.current_state))
@@ -335,8 +337,6 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
     Under IIT 3.0, which has no relations and no Φ in the sense of IIT 4.0,
     ``sum_phi_r`` and ``big_phi`` are NaN and not 0.
     """
-    from pyphi.models.quality import structure_quality
-    from pyphi.models.quality import system_quality
 
     relations = ces.relations
     iit3 = system_phi_label(ces.config, sia) == "Φ"
@@ -549,7 +549,6 @@ class AnalysisRequest:
                 from pyphi.macro import estimate_search
 
                 return estimate_search(self.substrate, bounds=self.grains)
-            from pyphi.cost import _estimate_analysis
 
             return _estimate_analysis(self, limit)
 

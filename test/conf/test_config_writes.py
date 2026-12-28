@@ -228,13 +228,13 @@ class TestAWriteOfTheWrongTypeIsUndone:
             assert config.formalism.iit.sia_tie_resolution == ("PHI", "PARTITION_LEX")
 
     def test_any_failure_of_the_check_rolls_back(self, monkeypatch):
-        from pyphi.conf import constraints
+        from pyphi.conf import _global
 
         def explode(_config):
             raise RuntimeError("check failed")
 
         before = config.snapshot()
-        monkeypatch.setattr(constraints, "check_config_constraints", explode)
+        monkeypatch.setattr(_global, "check_config_constraints", explode)
         with pytest.raises(RuntimeError, match="check failed"):
             config.shortcircuit_sia = False
         assert config.snapshot() == before

@@ -43,11 +43,14 @@ from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import UnregisteredValueError
 from pyphi.conf._field_routing import unknown_option_hint
 from pyphi.conf._field_routing import version_advice
+from pyphi.conf._io import load_yaml as _load
+from pyphi.conf.constraints import check_config_constraints
 from pyphi.conf.formalism import ActualCausationConfig
 from pyphi.conf.formalism import FormalismConfig
 from pyphi.conf.formalism import IITConfig
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.conf.numerics import NumericsConfig
+from pyphi.conf.presets import _keep_strategy
 from pyphi.conf.snapshot import ConfigSnapshot
 
 _LAYER_NAMES = ("formalism", "infrastructure", "numerics")
@@ -466,7 +469,6 @@ class _GlobalConfig:
         FileNotFoundError
             If there is no such file.
         """
-        from pyphi.conf._io import load_yaml as _load
 
         def assign(option_path: str, write: Callable[[], None]) -> None:
             try:
@@ -582,8 +584,6 @@ class _GlobalConfig:
             )
         layer_name = parts[0]
         if path == "formalism.iit" and isinstance(value, IITConfig):
-            from pyphi.conf.presets import _keep_strategy
-
             value = _keep_strategy(value, self.formalism.iit)
         if layer_name not in _LAYER_NAMES:
             raise ConfigurationError(
@@ -609,7 +609,6 @@ class _GlobalConfig:
         # module that has a registry, so a file that sets other options skips it.
         if before.infrastructure.validate_config and self.formalism == before.formalism:
             return
-        from pyphi.conf.constraints import check_config_constraints
 
         try:
             check_config_constraints(self)
@@ -709,8 +708,6 @@ class _GlobalConfig:
 
         # Wholesale formalism sub-namespace replacement
         if field_name == "iit" and isinstance(value, IITConfig):
-            from pyphi.conf.presets import _keep_strategy
-
             value = _keep_strategy(value, self.formalism.iit)
             new_formalism = replace(self.formalism, iit=value)
             self._replace_layer("formalism", new_formalism)
@@ -851,8 +848,6 @@ def _apply_override_values(cfg: _GlobalConfig, new_values: Mapping[str, Any]) ->
             if field_name != name and field_name in FIELD_TO_LAYER:
                 _warn_uppercase(name, stacklevel=5)
             if field_name == "iit" and isinstance(value, IITConfig):
-                from pyphi.conf.presets import _keep_strategy
-
                 current_iit = pending_subs.get("iit", cfg.formalism.iit)
                 iit_edits = pending.pop(("formalism", "iit"), None)
                 if iit_edits:

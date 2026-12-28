@@ -21,9 +21,9 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi.direction import Direction
-from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _tables
+from pyphi.formalism.iit4 import formalism as iit4_formalism
 from pyphi.formalism.iit4._mechanism_mip import BelowCutoff
 from pyphi.formalism.iit4._phi_terms import severed_weight
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -243,7 +243,7 @@ def test_general_search_warns_before_the_first_partition(monkeypatch):
         raise Reached
 
     monkeypatch.setattr(_mechanism_mip, "find_mip", lambda *_a, **_kw: None)
-    monkeypatch.setattr(_queries, "find_mip_by_enumeration", general)
+    monkeypatch.setattr(iit4_formalism, "find_mip_by_enumeration", general)
     n = 11
     large, small = tuple(range(n)), tuple(range(4))
     with IIT_4_CONFIG, config.override(**QUIET):

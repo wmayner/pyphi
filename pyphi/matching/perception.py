@@ -17,6 +17,7 @@ from pyphi.display.numbers import format_value
 from pyphi.models import fmt
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
+from pyphi.relations import AnalyticalRelations
 from pyphi.serializable import Serializable
 
 from .triggering import triggering_coefficient
@@ -99,7 +100,6 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         first use, at the same cost as computing the structure with the
         concrete backend.
         """
-        from pyphi.relations import AnalyticalRelations
 
         relations = self.ces.relations
         if isinstance(relations, AnalyticalRelations):
@@ -176,14 +176,12 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         covers only the relations incident on its seeds, so neither
         qualifies.
         """
-        from pyphi.relations import AnalyticalRelations
 
         return type(self.ces.relations) is AnalyticalRelations
 
     @cached_property
     def _instances(self) -> tuple[DistinctionInstance, ...]:
         """The quantities of each distinction that perception values use."""
-        from pyphi.relations import AnalyticalRelations
 
         relations = self.ces.relations
         distinctions = self.ces.distinctions

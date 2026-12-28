@@ -12,7 +12,9 @@ from typing import ClassVar
 
 import numpy as np
 
+from pyphi import distribution
 from pyphi.direction import Direction
+from pyphi.utils import all_states
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -173,8 +175,6 @@ def state_multiindex(unit_labels, indices, alphabet=None) -> pd.MultiIndex:
     """
     import pandas as pd
 
-    from pyphi.utils import all_states
-
     spec = alphabet if alphabet is not None else len(indices)
     states = list(all_states(spec))
     names = list(unit_labels.coerce_to_labels(indices))
@@ -207,8 +207,6 @@ def distribution_rows(
         ``probability``. The list is empty if ``repertoire`` is ``None`` or a
         single number.
     """
-    from pyphi import distribution
-    from pyphi.utils import all_states
 
     if repertoire is None:
         return []

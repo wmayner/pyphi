@@ -32,8 +32,11 @@ from pyphi.validate import state_indices
 from . import cmp
 from . import fmt
 from .frozen import set_fields
+from .pandas import _DISTRIBUTION_COLUMNS
 from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
+from .pandas import distribution_rows
+from .pandas import records_to_frame
 
 if TYPE_CHECKING:
     from pyphi.labels import UnitLabels
@@ -266,10 +269,6 @@ class StateSpecification(
         )
 
     def _to_pandas(self):
-        from .pandas import _DISTRIBUTION_COLUMNS
-        from .pandas import distribution_rows
-        from .pandas import records_to_frame
-
         rows = []
         for kind, rep in (
             ("repertoire", self.repertoire),
@@ -419,9 +418,6 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializ
         )
 
     def _to_pandas(self):
-        from .pandas import _DISTRIBUTION_COLUMNS
-        from .pandas import records_to_frame
-
         frames = [
             spec.to_pandas() for spec in (self.cause, self.effect) if spec is not None
         ]

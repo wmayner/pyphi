@@ -11,10 +11,14 @@ from pyphi import conf
 from pyphi import utils
 from pyphi.conf import config
 from pyphi.direction import Direction
+from pyphi.formalism._queries import directional_purviews
+from pyphi.formalism._queries import distinction
 from pyphi.models import UnresolvedDistinctions
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
+from pyphi.scope import enumerate_scoped_mechanisms
+from pyphi.scope import resolve_scope
 from pyphi.types import Mechanism
 from pyphi.types import Purview
 
@@ -90,9 +94,6 @@ def compute_distinctions(
     purview_scope: Any = None
     total = None
     if scope is not None:
-        from pyphi.scope import enumerate_scoped_mechanisms
-        from pyphi.scope import resolve_scope
-
         scope = resolve_scope(scope, system.unit_labels)
         if any(
             arg is not None
@@ -120,13 +121,9 @@ def compute_distinctions(
             total = len(mechanisms)  # pyright: ignore[reportArgumentType]
 
     if purviews is not None or cause_purviews is not None or effect_purviews is not None:
-        from pyphi.formalism._queries import directional_purviews
-
         cause_purviews, effect_purviews = directional_purviews(
             system, purviews, cause_purviews, effect_purviews
         )
-
-    from pyphi.formalism._queries import distinction
 
     def compute_concept(mechanism: Mechanism, **kw: Any) -> Any:
         p_scope = kw.pop("purview_scope", None)

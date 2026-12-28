@@ -37,6 +37,7 @@ from typing import Any
 from pyphi import constants
 from pyphi.cache import CacheInfo
 from pyphi.cache import _caches
+from pyphi.conf import config
 from pyphi.conf.registered import is_part_of_pyphi
 from pyphi.conf.registered import registered_entries
 from pyphi.provenance import _PACKAGE_ROOT
@@ -276,7 +277,6 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
         cannot be used, for the reasons that the module docstring lists. A
         warning then says why.
     """
-    from pyphi.conf import config
 
     if not config.infrastructure.disk_cache_results:
         return compute()

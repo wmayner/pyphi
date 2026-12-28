@@ -33,6 +33,7 @@ from pyphi.formalism._distinctions import compute_distinctions as _compute_disti
 from pyphi.formalism._partition_search import search_partitions
 from pyphi.formalism._queries import distinction
 from pyphi.formalism._ranking import system_criterion
+from pyphi.formalism._reuse import record_search
 from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.base import FORMALISM_REGISTRY
 from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
@@ -49,7 +50,9 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
 from pyphi.partition import system_partition_types
+from pyphi.provenance import stamp_wall_time
 from pyphi.relations import NullRelations
+from pyphi.scope import _normalize_scope  # pyright: ignore[reportPrivateUsage]
 from pyphi.types import Mechanism
 from pyphi.types import Purview
 
@@ -190,8 +193,6 @@ def ces(
     """
     import time
 
-    from pyphi.provenance import stamp_wall_time
-
     _check_active_version(system)
     start = time.perf_counter()
     sia_kwargs_dict: dict[str, Any] = dict(sia_kwargs or {})
@@ -199,8 +200,6 @@ def ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.scope import _normalize_scope  # pyright: ignore[reportPrivateUsage]
-
         resolved_scope = _normalize_scope(scope, system.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
@@ -560,7 +559,6 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` is True. The
     ``reasons`` of the analysis say which of these applies.
     """
-    from pyphi.formalism._reuse import record_search
 
     return record_search(system, _search_sia(system, **kwargs))
 

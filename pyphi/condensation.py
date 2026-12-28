@@ -42,9 +42,10 @@ from pyphi.combinatorics import ScaledSum
 from pyphi.combinatorics import Score
 from pyphi.combinatorics import comparable_scores
 from pyphi.conf import config
+from pyphi.models.complex import Complex
+from pyphi.models.complex import ExcludedCandidate
 
 if TYPE_CHECKING:
-    from pyphi.models.complex import Complex
     from pyphi.substrate import Substrate
 
 
@@ -422,8 +423,6 @@ def find_complexes(
     ties : tuple[tuple[Candidate, ...], ...]
         As in :class:`CondensationOutcome`.
     """
-    from pyphi.models.complex import Complex
-    from pyphi.models.complex import ExcludedCandidate
 
     outcome = exclusion_cascade(candidates, evaluate)
     if evaluate is not None:

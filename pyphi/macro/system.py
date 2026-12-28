@@ -16,6 +16,8 @@ from typing import Any
 import numpy as np
 
 from pyphi import exceptions
+from pyphi import validate
+from pyphi.conf import config as _config
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.labels import UnitLabels
 from pyphi.macro.tpm import _macro_tpms
@@ -34,7 +36,6 @@ def _require_marginalized_background() -> None:
     2026, Eq. 34). This corresponds to ``CAUSAL_MARGINALIZATION``. There is no
     counterpart that fixes the background at its current state.
     """
-    from pyphi.conf import config as _config
 
     convention = _config.formalism.iit.background_conditioning
     if _config.formalism.iit.version == "IIT_3_0":
@@ -215,7 +216,6 @@ class MacroSystem(System):
         unreachable. Uses Boolean variable elimination so small positive factor
         entries never underflow into a false reachability error.
         """
-        from pyphi import validate
 
         if not validate._state_in_image(self.cause_marginal, self.state):
             raise exceptions.StateUnreachableForwardsError(self.state)

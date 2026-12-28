@@ -109,6 +109,7 @@ from .conf import config
 from .conf import iit3
 from .conf import iit4_2023
 from .conf import iit4_2026
+from .constants import MIGRATION_GUIDE_URL
 from .core.tpm import FactoredTPM
 from .core.tpm import JointTPM
 from .core.unit import Unit
@@ -205,8 +206,6 @@ def __getattr__(name: str) -> Any:
         return version("pyphi")
     message = f"module {__name__!r} has no attribute {name!r}"
     if name in _RENAMED:
-        from .constants import MIGRATION_GUIDE_URL
-
         message += (
             f". PyPhi 2.0 replaced it with {_RENAMED[name]}; see the migration "
             f"guide: {MIGRATION_GUIDE_URL}"

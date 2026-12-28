@@ -39,6 +39,8 @@ from typing import Literal
 import numpy as np
 
 from pyphi._files import write_atomic
+from pyphi.conf import config
+from pyphi.utils import NO_DEFAULT
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -583,7 +585,6 @@ def _use_recorded_precision(
     a difference that counts as one for either result. If one of them has no
     settings, the current ``precision`` is kept.
     """
-    from pyphi.conf import config
 
     precision = _recorded_precision(result)
     if other is not None:
@@ -616,11 +617,8 @@ def _result_metadata(
     ``NO_DEFAULT`` stands for the current ones. ``None`` is kept, for a result
     about which they are not known.
     """
-    from pyphi.utils import NO_DEFAULT
 
     if snapshot is NO_DEFAULT:
-        from pyphi.conf import config
-
         snapshot = config.snapshot()
     if provenance is NO_DEFAULT:
         provenance = Provenance.capture()

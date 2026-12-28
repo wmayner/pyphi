@@ -19,6 +19,7 @@ from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
+from pyphi.system import System
 
 from .perception import Perception
 from .triggered_tpm import TriggeredTPM
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
 
     from pyphi.scope import CESScope
     from pyphi.substrate import Substrate
-    from pyphi.system import System
 
 
 def _check_response_has_causes(system: System, sensory_indices: tuple[int, ...]) -> None:
@@ -102,7 +102,6 @@ def _unfold_one_perception(
     Module-level and picklable so :meth:`PerceptualSystem.perceptions` can
     dispatch stimuli across worker processes via :func:`pyphi._workflow.run_batch`.
     """
-    from pyphi.system import System
 
     stimulus, triggered_state = item
     state = _full_state(

@@ -32,6 +32,7 @@ import numpy as np
 
 from pyphi import connectivity as _connectivity
 from pyphi._optional import nx
+from pyphi.core.tpm.factored import FactoredTPM
 
 if TYPE_CHECKING:
     import networkx
@@ -134,7 +135,6 @@ def substrate_from_networkx(
         If the graph and the TPM have different numbers of units, or if the graph lacks a
         connection that the TPM implies.
     """
-    from pyphi.core.tpm.factored import FactoredTPM
     from pyphi.substrate import Substrate
 
     nodes = list(unit_labels) if unit_labels is not None else list(graph.nodes())

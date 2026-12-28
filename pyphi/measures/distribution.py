@@ -85,6 +85,7 @@ from pyphi.measures.protocols import MeasureRegistry
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_distribution_measure
 from pyphi.measures.protocols import satisfies_stateful_distribution_measure
+from pyphi.models import fmt
 from pyphi.types import Repertoire
 from pyphi.types import State
 
@@ -186,7 +187,6 @@ class DistanceResult(float):
 
     def __str__(self):
         """Return the number, formatted as in PyPhi's displays."""
-        from pyphi.models import fmt
 
         return fmt.fmt_number(float(self))
 

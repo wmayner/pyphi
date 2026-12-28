@@ -49,6 +49,8 @@ from typing import NoReturn
 
 import numpy as np
 
+from pyphi import _work
+
 from . import combinatorics
 from . import conf
 from . import numerics
@@ -2421,7 +2423,6 @@ def concrete_relations(
     **kwargs
         Options for :func:`all_relations`, such as ``max_degree``.
     """
-    from pyphi import _work
 
     if budget := _work.current():
         # The interactive analysis uses all degrees. Count the actual

@@ -20,11 +20,15 @@ from pyphi.conf.formalism import IITConfig
 from pyphi.direction import Direction
 from pyphi.models.distinctions import Distinctions
 from pyphi.models.state_specification import SystemStateSpecification
+from pyphi.relations import AnalyticalFoldRelations
+from pyphi.relations import AnalyticalRelations
+from pyphi.relations import ConcreteRelations
+from pyphi.relations import NullRelations
+from pyphi.relations import Relations
 
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
     from pyphi.models.distinctions import ResolvedDistinctions
-    from pyphi.relations import Relations
     from pyphi.system import System
 
 
@@ -322,11 +326,6 @@ def check_relations(distinctions: ResolvedDistinctions, relations: Relations) ->
         If they relate other distinctions, or are of the class
         ``AnalyticalFoldRelations`` or ``NullRelations``.
     """
-    from pyphi.relations import AnalyticalFoldRelations
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.relations import ConcreteRelations
-    from pyphi.relations import NullRelations
-    from pyphi.relations import Relations
 
     if not isinstance(relations, Relations):
         raise TypeError(

@@ -23,6 +23,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
+from pyphi.models.quality import system_quality
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
@@ -150,8 +151,6 @@ class IIT3SystemIrreducibilityAnalysis(
         return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _pandas_record(self):
-        from pyphi.models.quality import system_quality
-
         return plain_record(
             phi=self.phi,
             is_irreducible=bool(self),

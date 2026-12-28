@@ -40,6 +40,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
+from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.pandas import NUMERIC_COLUMNS
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.quality import ReadingQuality
@@ -485,8 +486,6 @@ def _row_structure(result: Any) -> dict[str, Any]:
 
 
 def _row_distinctions(result: Any) -> dict[str, Any]:
-    from pyphi.models.distinctions import UnresolvedDistinctions
-
     # Unresolved distinctions were not filtered for congruence, so their
     # count and Σφ_d are upper bounds on the structure's.
     return {

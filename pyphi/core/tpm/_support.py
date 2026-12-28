@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from pyphi import exceptions
+from pyphi.validate import state_length
 
 # Limit the size of a Boolean union formed during variable elimination.
 # Wider steps use a search over views of the participating tables.
@@ -197,7 +198,6 @@ def require_predecessor(tpm: Any, state: Sequence[int]) -> None:
     pyphi.exceptions.StateUnreachableBackwardsError
         If no previous state leads to ``state``.
     """
-    from pyphi.validate import state_length
 
     state_length(state, tpm.n_units)
     if not has_predecessor(tpm, state):

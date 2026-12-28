@@ -429,22 +429,22 @@ class TestAFileThatSetsNothing:
         self, tmp_path, text, monkeypatch
     ):
         # The check imports every module that holds a registry of option values.
-        from pyphi.conf import constraints
+        from pyphi.conf import _global
 
         def fail(_config):
             raise AssertionError("the constraints were checked")
 
         path = tmp_path / "config.yml"
         path.write_text(text)
-        monkeypatch.setattr(constraints, "check_config_constraints", fail)
+        monkeypatch.setattr(_global, "check_config_constraints", fail)
         with config.override():
             config.load_yaml(path)
 
     def test_a_file_that_changes_an_option_is_checked(self, tmp_path, monkeypatch):
-        from pyphi.conf import constraints
+        from pyphi.conf import _global
 
         calls = []
-        check = constraints.check_config_constraints
+        check = _global.check_config_constraints
 
         def record(checked):
             calls.append(checked)
@@ -452,7 +452,7 @@ class TestAFileThatSetsNothing:
 
         path = tmp_path / "config.yml"
         path.write_text("formalism:\n  iit:\n    shortcircuit_sia: false\n")
-        monkeypatch.setattr(constraints, "check_config_constraints", record)
+        monkeypatch.setattr(_global, "check_config_constraints", record)
         with config.override():
             config.load_yaml(path)
             assert config.shortcircuit_sia is False

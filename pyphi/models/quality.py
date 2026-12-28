@@ -8,6 +8,8 @@ for a system analysis or a sweep.
 from typing import Any
 from typing import TypedDict
 
+from pyphi.relations import NullRelations
+
 
 class SystemQuality(TypedDict):
     """How a system irreducibility analysis was obtained.
@@ -187,7 +189,6 @@ def structure_quality(ces: Any) -> StructureQuality:
     StructureQuality
         A dictionary of the details. A detail that was not recorded is ``None``.
     """
-    from pyphi.relations import NullRelations
 
     quality = reading_quality(ces.distinctions)
     return {
