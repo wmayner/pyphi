@@ -16,6 +16,7 @@ from typing import Any
 from tqdm import tqdm
 
 _LOG_FORMAT = "%(asctime)s [%(name)s] %(levelname)s %(processName)s: %(message)s"
+_HANDLER_NAME = "pyphi.enable_logging"
 
 
 class TqdmHandler(logging.StreamHandler[Any]):
@@ -34,10 +35,10 @@ class TqdmHandler(logging.StreamHandler[Any]):
 def enable_logging(level: str = "INFO", file: str | Path | None = None) -> None:
     """Show PyPhi's log messages, or write them to a file.
 
-    Call the function again to change the level or the file. It replaces any
-    other handler of the logger ``"pyphi"``, and the handlers of the root logger
-    no longer receive PyPhi's messages. A program that sets up logging itself
-    does not need it.
+    Call the function again to change the level or the file. The handlers of the
+    root logger no longer receive PyPhi's messages, but other handlers of the
+    logger ``"pyphi"`` do. A program that sets up logging itself does not need
+    this function.
 
     Parameters
     ----------
@@ -53,16 +54,17 @@ def enable_logging(level: str = "INFO", file: str | Path | None = None) -> None:
     ValueError
         If there is no such level.
     """
-    logger = logging.getLogger("pyphi")
-    for installed in list(logger.handlers):
-        if not isinstance(installed, logging.NullHandler):
-            logger.removeHandler(installed)
-            installed.close()
     handler: logging.Handler = (
         TqdmHandler() if file is None else logging.FileHandler(str(file))
     )
     handler.setFormatter(logging.Formatter(_LOG_FORMAT))
     handler.setLevel(level)
+    logger = logging.getLogger("pyphi")
+    for installed in list(logger.handlers):
+        if installed.name == _HANDLER_NAME:
+            logger.removeHandler(installed)
+            installed.close()
+    handler.name = _HANDLER_NAME
     logger.addHandler(handler)
     logger.setLevel(level)
     logger.propagate = False
