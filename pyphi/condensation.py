@@ -345,7 +345,7 @@ def find_complexes(
         Complex(
             sia=winner.sia_provider(),
             substrate=substrate,
-            is_maximal=winner is outcome.accepted[0],
+            is_maximal=numerics.eq(winner.phi, outcome.accepted[0].phi),
             unit_indices=tuple(sorted(winner.footprint)),
             excluded=tuple(
                 ExcludedCandidate(

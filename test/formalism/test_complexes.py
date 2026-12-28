@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pytest
 
@@ -11,8 +13,10 @@ from pyphi.formalism import iit3
 from pyphi.formalism.iit4 import ces
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.complex import Complexes
 from pyphi.substrate import Substrate
 from pyphi.substrate import possible_complexes
+from pyphi.utils import all_states
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
@@ -405,10 +409,21 @@ class TestComplexWrapperIIT40:
         assert isinstance(cx, tuple)
         assert all(isinstance(c, Complex) for c in cx)
 
-    def test_exactly_one_is_maximal(self, s):
-        cx = s.substrate.complexes(s.state)
-        assert sum(1 for c in cx if c.is_maximal) == 1
-        assert cx[0].is_maximal is True
+    def test_every_complex_with_the_highest_phi_is_maximal(self):
+        """A copies B and B copies A, and C and D do the same. E copies itself."""
+        p_on = [
+            [0.1 + 0.8 * x for x in (b, a, d, c)] + [0.4 + 0.2 * e]
+            for a, b, c, d, e in all_states(5)
+        ]
+        cx = Substrate(np.array(p_on)).complexes((0,) * 5)
+        assert [(c.unit_indices, c.is_maximal) for c in cx] == [
+            ((2, 3), True),
+            ((0, 1), True),
+            ((4,), False),
+        ]
+        assert cx[0].phi == pytest.approx(cx[1].phi)
+        assert re.search(r"Complexes with the highest φ_s +2 ", str(cx))
+        assert "with the highest" not in str(Complexes(cx[1:]))
 
     def test_dual_and_xor_excluded_records(self):
         from test.example_substrates import dual_and_xor_substrate

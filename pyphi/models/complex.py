@@ -96,7 +96,7 @@ class Complex(
     (Albantakis et al. 2023, Eq. 25).
     :meth:`Substrate.complexes() <pyphi.substrate.Substrate.complexes>` returns
     all the complexes of a substrate, and :meth:`Substrate.maximal_complex()
-    <pyphi.substrate.Substrate.maximal_complex>` the one with the highest φₛ.
+    <pyphi.substrate.Substrate.maximal_complex>` the first with the highest φₛ.
 
     To compute the Φ-structure of a complex of micro units, pass its
     :attr:`unit_indices` as the ``subset`` argument of :func:`pyphi.analyze`. Use
@@ -116,7 +116,8 @@ class Complex(
         macro units, these are all the micro units inside them. It is empty if the
         substrate has no complex.
     is_maximal : bool
-        Whether it has the highest φₛ of the substrate's complexes.
+        Whether it has the highest φₛ of the substrate's complexes. This can be true for
+        several complexes, because those that share no units can have the same φₛ.
     excluded : tuple[ExcludedCandidate, ...]
         The other candidate systems with φₛ > 0 that share units with it.
     macro_units : tuple[MacroUnit, ...] or None
@@ -279,6 +280,12 @@ class Complex(
         )
 
 
+def _rows_about_equals(complexes: Iterable[Complex], phi_label: str) -> list[Row]:
+    """Say on a card how many complexes have the highest φₛ, if there are several."""
+    number = sum(complex_.is_maximal for complex_ in complexes)
+    return [Row(f"Complexes with the highest {phi_label}", number)] if number > 1 else []
+
+
 class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
     """The complexes of a substrate in one state, and the systems that tied.
 
@@ -360,6 +367,7 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
         phi_label = "φ_s"
         if self:
             phi_label = system_phi_label(self[0].sia.config, self[0].sia)
+            rows.extend(_rows_about_equals(self, phi_label))
             formalism = _recorded_formalism(self[0].sia)
             if formalism != IITConfig.version:
                 rows.append(Row("Formalism", formalism))

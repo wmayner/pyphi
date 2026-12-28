@@ -73,6 +73,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.models import fmt
 from pyphi.models.complex import Complex
+from pyphi.models.complex import _rows_about_equals
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.parallel import map_reduce
@@ -1252,7 +1253,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
 
     @property
     def maximal_complex(self):
-        """The complex with the highest φₛ.
+        """The complex with the highest φₛ, or the first of them if several have it.
 
         If there is no complex, this is a :class:`~pyphi.models.complex.Complex` without
         units, which is false in a boolean test.
@@ -1337,6 +1338,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.
         if self.complexes:
+            rows.extend(_rows_about_equals(self.complexes, "φ_s"))
             formalism = _recorded_formalism(self.complexes[0].sia)
             if formalism != IITConfig.version:
                 rows.append(Row("Formalism", formalism))
