@@ -100,7 +100,6 @@ test = [
     "nbformat",
     "pytest>=9.0.3",
     "pytest-cov",
-    "pytest-timeout>=2.4",
     "pytest-xdist>=3.9.0",
 ]
 graph = ["graphifyy>=0.9.70"]
