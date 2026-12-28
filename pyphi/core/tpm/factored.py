@@ -1771,10 +1771,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Returns
         -------
         xarray.Dataset
-            One variable ``unit_{i}`` per unit, holding its next-state
-            probabilities. Its dimensions are ``u0`` to ``u{N-1}`` for the current
-            states of the units and ``u{i}_next`` for its own next state. The
-            coordinates are the state labels in :attr:`state_space`.
+            One variable per unit, named after it, with the probabilities of its next
+            state. For units A and B, the dimensions of ``"A"`` are ``A_now`` and
+            ``B_now`` for the current states and ``A_next`` for the next state of A.
+            The coordinates are the state labels in :attr:`state_space`.
 
         Raises
         ------
@@ -1788,17 +1788,18 @@ class FactoredTPM(Displayable, ToPandasMixin):
         n = self.n_units
         state_space = self.state_space
         _require_dense((*self._alphabet_sizes, n, max(self._alphabet_sizes)), "dataset")
-        in_dims = tuple(f"u{j}" for j in range(n))
+        labels = self.unit_labels_for_display()
+        in_dims = tuple(f"{label}_now" for label in labels)
         in_coords = {in_dims[j]: list(state_space[j]) for j in range(n)}
         data_vars = {}
-        for i in range(n):
-            out_dim = f"u{i}_next"
+        for i, label in enumerate(labels):
+            out_dim = f"{label}_next"
             # Broadcast size-1 (non-input) axes to full extent so the dims
             # match the coordinate lengths.
             full = np.broadcast_to(
                 self.factor(i), (*self._alphabet_sizes, len(state_space[i]))
             )
-            data_vars[f"unit_{i}"] = xr.DataArray(
+            data_vars[label] = xr.DataArray(
                 full,
                 dims=(*in_dims, out_dim),
                 coords={**in_coords, out_dim: list(state_space[i])},

@@ -382,7 +382,7 @@ def test_to_xarray_on_sparse_factors() -> None:
         ]
     )
     ds = sparse.to_xarray()
-    assert dict(ds.sizes)["u0"] == 2
+    assert dict(ds.sizes)["0_now"] == 2
     assert ds.identical(dense.to_xarray())
 
 

@@ -140,7 +140,7 @@ def test_view_to_xarray_binary():
     pytest.importorskip("xarray")
     joint = _joint(examples.basic_substrate())
     da = JointTPM(joint).to_xarray()
-    assert da.dims == ("u0", "u1", "u2", "unit", "out")
+    assert da.dims == ("0_now", "1_now", "2_now", "unit", "out")
     np.testing.assert_allclose(np.asarray(da), joint)
 
 
