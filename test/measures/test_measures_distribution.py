@@ -3,6 +3,7 @@ import pytest
 
 from pyphi.measures import distribution
 from pyphi.measures.distribution import DistanceResult
+from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
 
 TEST_DATA = (
@@ -107,8 +108,14 @@ def test_hamming_matrix():
         [3, 2, 2, 1, 2, 1, 1, 0],
     ]).astype(float)
     # fmt: on
-    assert np.array_equal(distribution._hamming_matrix(3), answer)
-    assert distribution._hamming_matrix(3).dtype.isnative
+    assert np.array_equal(distribution._hamming_matrix((2, 2, 2)), answer)
+
+
+@pytest.mark.parametrize("sizes", [(), (3,), (2, 3), (3, 2, 4)])
+def test_hamming_matrix_counts_the_units_that_differ(sizes):
+    states = np.array(list(all_states(sizes)), dtype=int)
+    expected = (states[:, None] != states[None, :]).sum(axis=-1)
+    assert np.array_equal(distribution._hamming_matrix(sizes), expected)
 
 
 @pytest.mark.emd
@@ -127,9 +134,6 @@ def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
         return solve(first, second, matrix, **kwargs)
 
     monkeypatch.setattr(backend, "emd2", checked)
-    # Model a packaged matrix written on a machine of either byte order.
-    metric = distribution._hamming_matrix(3).astype(dtype, order="F")
-    monkeypatch.setattr(distribution, "_ground_metric", lambda _sizes: metric)
     p, q = np.zeros((2, 2, 2, 2), dtype=dtype)
     p[0, 0, 0] = 1
     q[0, 0, 0], q[1, 1, 1] = 0.25, 0.75
@@ -138,9 +142,14 @@ def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
     assert calls == [(8, 8)]
 
 
-def test_large_hamming_matrix():
-    n = distribution._NUM_PRECOMPUTED_HAMMING_MATRICES + 1
-    distribution._hamming_matrix(n)
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_large_hamming_emd_writes_no_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p, q = np.zeros((2, *[2] * 10))
+    p[(0,) * 10] = q[(1,) * 10] = 1
+    assert distribution.hamming_emd(p, q) == 10
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.emd
@@ -748,7 +757,7 @@ def test_hamming_emd_closed_forms_match_lp_solver():
     rng = np.random.default_rng(2026)
     for shape in ((2,), (3,), (5,), (2, 2)):
         n_states = int(np.prod(shape))
-        metric = distribution._ground_metric(shape)
+        metric = distribution._hamming_matrix(shape)
         for _ in range(50):
             p = rng.dirichlet(np.full(n_states, 0.3)).reshape(shape)
             q = rng.dirichlet(np.full(n_states, 0.3)).reshape(shape)
@@ -819,8 +828,7 @@ def test_measure_caches_registered_and_clearable():
     import pyphi
 
     expected_caches = {
-        "measures.precomputed_hamming_matrices",
-        "measures.kary_hamming_matrices",
+        "measures.hamming_matrices",
         "measures.distribution_measure_params",
         "measures.satisfies_distribution_measure",
         "measures.satisfies_state_aware_measure",
@@ -830,11 +838,10 @@ def test_measure_caches_registered_and_clearable():
     info = pyphi.cache.info()
     assert expected_caches.issubset(info)
 
-    # Populate k-ary cache and verify clear_all resets it.
-    distribution._ground_metric((3, 2))
-    assert pyphi.cache.info()["measures.kary_hamming_matrices"].currsize >= 1
+    distribution._cached_hamming_matrix((3, 2))
+    assert pyphi.cache.info()["measures.hamming_matrices"].currsize >= 1
     pyphi.cache.clear_all()
-    assert pyphi.cache.info()["measures.kary_hamming_matrices"].currsize == 0
+    assert pyphi.cache.info()["measures.hamming_matrices"].currsize == 0
 
 
 def test_actual_causation_registry_asymmetric_copy_and_dedupe():
