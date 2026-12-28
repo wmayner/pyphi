@@ -192,8 +192,6 @@ class PhiObjectTieResolutionRegistry(Registry):
     - ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"`` and
       ``"NEGATIVE_PURVIEW_SIZE"``: the same with the sign reversed, which reverses
       the preference.
-    - ``"NONE"``: keeps every candidate. On its own it does not even select the
-      best φ, so use it only after another name.
 
     To add a strategy, register a function of one candidate that returns the value
     to compare, and put its name in the option after the one that makes the main
@@ -276,15 +274,6 @@ def _(m):
     return m.normalized_phi if signed is None else signed
 
 
-@phi_object_tie_resolution_strategies.register("NONE")
-def _(m):
-    """Keep every candidate. :func:`resolve` handles this name itself."""
-    raise NotImplementedError(
-        'tie resolution strategy "NONE" should never be called; '
-        "it must be special-cased in the resolve() function"
-    )
-
-
 @phi_object_tie_resolution_strategies.register("PARTITION_LEX")
 def _(m):
     """The partition's place in a fixed order."""
@@ -314,7 +303,6 @@ def resolve[T](
         The candidates.
     strategy : str or list of str
         One or more names from :data:`phi_object_tie_resolution_strategies`.
-        ``"NONE"`` keeps every candidate.
     operation : callable
         :func:`max` to keep the largest values, or :func:`min` for the smallest.
     default : Any, optional
@@ -343,9 +331,6 @@ def resolve[T](
     Under IIT 4.0, a positive value of ``"PHI"`` or ``"NORMALIZED_PHI"`` never ties
     with zero when the largest is kept.
     """
-    if strategy == "NONE":
-        yield from iter_with_default(objects, default=default)
-        return
     if isinstance(strategy, str):
         strategy = [strategy]
     survivors = list(objects)
@@ -355,9 +340,6 @@ def resolve[T](
     for name in strategy:
         if len(survivors) == 1:
             break
-        if name == "NONE":
-            # "NONE" filters nothing, as in the bare-string form.
-            continue
         if name == "PARTITION_LEX" and lex_key is not None:
 
             def key_function(obj: Any, _lk: Callable[[Any], Any] = lex_key) -> Any:

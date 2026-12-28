@@ -209,10 +209,8 @@ class IITConfig:
     largest value. ``"PHI"`` (default) keeps those with the largest φ. If
     several remain, the result records them all. The rules are ``"PHI"``,
     ``"NORMALIZED_PHI"``, ``"SIGNED_NORMALIZED_PHI"``, ``"PURVIEW_SIZE"``,
-    ``"PARTITION_LEX"``, ``"NONE"``, and ``"NEGATIVE_PHI"``,
-    ``"NEGATIVE_NORMALIZED_PHI"`` and ``"NEGATIVE_PURVIEW_SIZE"``, which reverse
-    the order. ``"NONE"`` compares nothing. Don't use it as the only rule, because
-    the first candidate is then taken even if it isn't the best. See
+    ``"PARTITION_LEX"``, and ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"``
+    and ``"NEGATIVE_PURVIEW_SIZE"``, which reverse the order. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
     mip_tie_resolution: Sequence[str] = field(
         default_factory=lambda: ("NORMALIZED_PHI", "NEGATIVE_PHI")

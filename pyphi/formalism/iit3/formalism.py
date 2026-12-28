@@ -70,7 +70,7 @@ class IIT3Formalism:
     # or purview -- so SIA-level tie strategies reading those attributes have
     # nothing to read.
     compatible_sia_tie_strategies: ClassVar[frozenset[str] | None] = frozenset(
-        {"PHI", "NEGATIVE_PHI", "PARTITION_LEX", "NONE"}
+        {"PHI", "NEGATIVE_PHI", "PARTITION_LEX"}
     )
     # IIT 3.0 has no specified-state phase, so specification_measure is never
     # consulted.

@@ -317,9 +317,7 @@ def test_mechanism_search_matches_with_a_frozen_background(name):
     )
 
 
-@pytest.mark.parametrize(
-    "strategy", [["NORMALIZED_PHI"], ["PHI", "PARTITION_LEX"], "NONE"]
-)
+@pytest.mark.parametrize("strategy", [["NORMALIZED_PHI"], ["PHI", "PARTITION_LEX"]])
 def test_mechanism_search_matches_under_other_tie_strategies(strategy):
     _assert_mip_parity(
         "basic", _settings("iit4_2023", False, mip_tie_resolution=strategy), largest=150

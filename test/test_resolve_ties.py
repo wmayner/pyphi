@@ -3,6 +3,7 @@ import pytest
 
 from pyphi import config
 from pyphi import resolve_ties
+from pyphi.conf import ConfigurationError
 from pyphi.direction import Direction
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import EdgeCut
@@ -17,28 +18,15 @@ class DummyPhiObject:
         self.normalized_phi = phi if normalized_phi is None else normalized_phi
 
 
-def test_resolve_none_returns_objects():
-    objects = [DummyPhiObject(1.0, (0,)), DummyPhiObject(2.0, (0, 1))]
-    resolved = list(resolve_ties.resolve(objects, "NONE", operation=max))
-    assert resolved == objects
-
-
-def test_resolve_none_in_list_form_returns_objects():
-    """The sequence form ["NONE"] behaves like the bare string "NONE"."""
-    objects = [DummyPhiObject(1.0, (0,)), DummyPhiObject(2.0, (0, 1))]
-    resolved = list(resolve_ties.resolve(objects, ["NONE"], operation=max))
-    assert resolved == objects
-
-
-def test_resolve_none_component_in_mixed_list_filters_nothing():
-    """A "NONE" component in a strategy list is a no-op filter."""
-    low = DummyPhiObject(1.0, (0,))
-    high_a = DummyPhiObject(2.0, (0, 1))
-    high_b = DummyPhiObject(2.0, (1, 2))
-    resolved = list(
-        resolve_ties.resolve([low, high_a, high_b], ["PHI", "NONE"], operation=max)
-    )
-    assert resolved == [high_a, high_b]
+@pytest.mark.parametrize("kind", ["state", "mip", "purview", "sia"])
+@pytest.mark.parametrize("value", [[], "NONE", ["NONE"], ["PHI", "NONE"]])
+def test_every_rule_has_to_compare_something(kind, value):
+    """Without a rule, the first candidate would be taken instead of the best."""
+    option = f"{kind}_tie_resolution"
+    with pytest.raises(ConfigurationError, match=option) as raised:
+        config[f"iit.{option}"] = value
+    for rule in resolve_ties.phi_object_tie_resolution_strategies:
+        assert repr(rule) in str(raised.value)
 
 
 def test_resolve_max_phi_ties():

@@ -578,6 +578,7 @@ read this section before anything else.
 | `ConfigSnapshot.as_kwargs()` / `FormalismConfig.as_kwargs()` (rc1–rc4) | removed; pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
 | `analyze_trajectory(..., unreachable=...)` / `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` |
 | per-level `parallel_*_evaluation["parallel"] = False` defaults (rc1–rc4) | five recommended levels default to `True`, so `pyphi.config.parallel = True` works uniformly |
+| the tie rule `"NONE"` | removed; leave it out of a list of rules. Results for which it was the only rule can be wrong: compute them again with the default |
 
 The IIT 3.0 and actual-causation methods that dropped unknown keywords
 (`Transition.find_*`, `actual.sia`, `actual.account`, `System.find_mice`,

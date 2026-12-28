@@ -173,8 +173,6 @@ _exact_cand_st = st.builds(
             ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"),
             ("PHI",),
             ("NORMALIZED_PHI",),
-            ("NONE",),
-            ("NONE", "NORMALIZED_PHI"),
             ("PHI", "PARTITION_LEX"),
         ]
     ),
@@ -187,9 +185,10 @@ def test_exact_selection_fold_matches_reference(
 ) -> None:
     """ExactSelectionFold matches full-list resolve_ties, margin, and runner_up."""
     with config.override(**presets.iit4_2026):
-        strat_arg: Any = "NONE" if strategy == ("NONE",) else list(strategy)
         ref_ties = tuple(
-            resolve_ties.resolve(items, strat_arg, operation=min, exact_partition=True)
+            resolve_ties.resolve(
+                items, list(strategy), operation=min, exact_partition=True
+            )
         )
         ref_winner = ref_ties[0]
         others = [c for c in items if c is not ref_winner]
@@ -314,7 +313,6 @@ _tolerant_cand_st = st.builds(
             ("PHI", "PURVIEW_SIZE"),
             ("NORMALIZED_PHI", "NEGATIVE_PHI"),
             ("PURVIEW_SIZE", "PHI"),
-            ("NONE",),
         ]
     ),
     chunk_size=st.integers(min_value=1, max_value=7),
@@ -328,9 +326,10 @@ def test_tolerant_selection_fold_matches_reference(
     """TolerantSelectionFold matches full-list resolve_ties and margins."""
     with config.override(**presets.iit4_2026):
         op = max if maximize else min
-        strat_arg: Any = "NONE" if strategy == ("NONE",) else list(strategy)
         ref_ties = tuple(
-            resolve_ties.resolve(items, strat_arg, operation=op, exact_partition=False)
+            resolve_ties.resolve(
+                items, list(strategy), operation=op, exact_partition=False
+            )
         )
         ref_winner = ref_ties[0]
         others = [c for c in items if c is not ref_winner]

@@ -40,7 +40,7 @@ ACCEPTED = {
             "DIRECTED_BIPARTITION",
             "DIRECTED_BIPARTITION_CUT_ONE",
         },
-        "sia_tie_resolution": {"NEGATIVE_PHI", "NONE", "PARTITION_LEX", "PHI"},
+        "sia_tie_resolution": {"NEGATIVE_PHI", "PARTITION_LEX", "PHI"},
         "background_conditioning": {"CONDITION_CURRENT_STATE"},
         "mip_search": {"EXACT"},
     },
