@@ -59,12 +59,13 @@ class Automorphism:
             sys3 = examples.grid3_system()
             self.ces_grid3 = sys3.ces()
             perm = (2, 0, 1)
-            cm_p = np.asarray(sys3.substrate.cm, dtype=int)[np.ix_(perm, perm)]
-            tpm_p = automorphism._relabel_joint(sys3.substrate.tpm.to_joint(), perm)
             from pyphi.substrate import Substrate
             from pyphi.system import System
 
-            sub_p = Substrate(tpm_p, cm=cm_p)
+            sub_p = Substrate.from_factored(
+                sys3.substrate.factored_tpm.permute_units(perm),
+                cm=np.asarray(sys3.substrate.cm)[np.ix_(perm, perm)],
+            )
             state_p = tuple(sys3.state[i] for i in perm)
             self.ces_grid3_permuted = System(sub_p, state_p).ces()
 

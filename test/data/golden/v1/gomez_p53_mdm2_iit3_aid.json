@@ -1,7 +1,7 @@
 {
   "fixture_name": "gomez_p53_mdm2_iit3_aid",
   "schema_version": 1,
-  "generated_from_commit": "bffcf18ead745db4f426e7589983766f750c9760",
+  "generated_from_commit": "ed2a502f3c083130ff9a27a7f69c5dda0dfed918",
   "description": "Multi-valued p53-Mdm2 network (alphabet sizes (3,2,2)) from G\u00f3mez et al. 2020 Fig 3A, state (0,0,1). IIT 3.0 with mechanism_phi_measure=AID, ces_measure=SUM_SMALL_PHI, mechanism_partition_scheme=WEDGE_TRIPARTITION. First k>2 golden under IIT 3.0; reproduces the paper's Phi=0.44 over 3 mechanisms.",
   "config_overrides": {
     "actual_causation": {
@@ -3279,15 +3279,15 @@
           [
             1
           ],
-          []
+          [
+            0
+          ]
         ],
         [
           [
             2
           ],
-          [
-            0
-          ]
+          []
         ]
       ],
       "specified_states": [],
@@ -3494,16 +3494,16 @@
           [
             1
           ],
-          []
+          [
+            0,
+            1
+          ]
         ],
         [
           [
             2
           ],
-          [
-            0,
-            1
-          ]
+          []
         ]
       ],
       "specified_states": [],
@@ -3571,16 +3571,16 @@
           [
             1
           ],
-          []
+          [
+            0,
+            2
+          ]
         ],
         [
           [
             2
           ],
-          [
-            0,
-            2
-          ]
+          []
         ]
       ],
       "specified_states": [],
@@ -3726,17 +3726,17 @@
           [
             1
           ],
-          []
-        ],
-        [
-          [
-            2
-          ],
           [
             0,
             1,
             2
           ]
+        ],
+        [
+          [
+            2
+          ],
+          []
         ]
       ],
       "specified_states": [],

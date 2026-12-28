@@ -1,7 +1,7 @@
 {
   "fixture_name": "multivalued_k3k3_k4_sparse_iit4_2023",
   "schema_version": 1,
-  "generated_from_commit": "bffcf18ead745db4f426e7589983766f750c9760",
+  "generated_from_commit": "ed2a502f3c083130ff9a27a7f69c5dda0dfed918",
   "description": "3-node sparse heterogeneous substrate with alphabet sizes (3,3,4) on a directed 3-cycle (seed 2028). Exercises sparse + mixed-alphabet repertoire and partition paths under IIT 4.0 (2023).",
   "config_overrides": {
     "iit": {
@@ -5280,10 +5280,10 @@
       [
         0,
         0,
-        1
+        0
       ],
       [
-        0,
+        1,
         0,
         1
       ],

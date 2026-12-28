@@ -163,7 +163,7 @@ def _mip_values_over_relabelings(seed: int, strategy: tuple[str, ...]) -> list[t
 
 # Seeded random three-unit systems with φₛ = 0 in which several partitions
 # clamp to zero with different values before the clamp.
-REDUCIBLE_SEEDS = [13, 35, 45, 56]
+REDUCIBLE_SEEDS = [18, 35, 45, 58]
 # Seeded random three-unit systems with φₛ > 0 under both IIT 4.0 formalisms.
 IRREDUCIBLE_SEEDS = [0, 2, 4, 9, 12, 20]
 
