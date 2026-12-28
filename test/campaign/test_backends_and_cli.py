@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -279,7 +278,7 @@ def third_item_dies(item, *, record):
         position = stream.tell()
     if position == 3:
         time.sleep(1)
-        os.kill(os.getpid(), signal.SIGKILL)
+        os._exit(1)
     return item
 
 
