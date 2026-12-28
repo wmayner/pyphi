@@ -585,7 +585,6 @@ def test_complexes(name, version):
 # More networks
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("name", MORE_NETWORKS)
 def test_more_networks(name):
     test_mechanisms(name)
@@ -595,7 +594,6 @@ def test_more_networks(name):
         test_complexes(name, version)
 
 
-@pytest.mark.slow
 @settings(max_examples=example_budget(10), deadline=None)
 @given(binary_transition(levels=(0, 1, 0.5, 0.25, 0.1, 0.3, 0.9)))
 def test_random_networks(transition):
