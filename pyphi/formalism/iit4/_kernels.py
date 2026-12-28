@@ -44,7 +44,6 @@ import contextlib
 import functools
 import math
 import sys
-import weakref
 from collections.abc import Iterator
 from collections.abc import Sequence
 from contextvars import ContextVar
@@ -54,7 +53,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi.conf import config
+from pyphi.cache import ObjectCache
+from pyphi.cache import cache
 from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm import _unit_ops
 from pyphi.direction import Direction
@@ -194,7 +194,7 @@ class FactorTables:
         # Albantakis et al. 2023). Those of macro units are taken as they are.
         self.averaged_states = 1
         if type(system) is System and (
-            _resolved_background_conditioning(system) == "CAUSAL_MARGINALIZATION"
+            system._resolved_background_conditioning() == "CAUSAL_MARGINALIZATION"
         ):
             self.averaged_states = math.prod(
                 self.alphabet_sizes[i] for i in system.external_indices
@@ -889,30 +889,18 @@ def _background_weights(
     return np.asarray(weights.sum(axis=others), dtype=object)
 
 
-_TABLES: dict[tuple[int, str], FactorTables] = {}
-
-
-def _resolved_background_conditioning(system: Any) -> str:
-    pinned = system.background_conditioning
-    if pinned is not None:
-        return pinned
-    return config.formalism.iit.background_conditioning
+# Every step of a search asks for the tables, so they are kept even if memory is short.
+_TABLES = ObjectCache("factor_tables", limited=False)
 
 
 def factor_tables(system: Any) -> FactorTables:
     """Return the factor tables of a system, building them on first use.
 
-    The tables are kept for as long as the system object is alive, one set
-    per background convention, because a system that does not pin its
+    There is one set per background convention, because a system that does not pin its
     convention follows the configured one.
     """
-    key = (id(system), _resolved_background_conditioning(system))
-    tables = _TABLES.get(key)
-    if tables is None:
-        tables = FactorTables(system)
-        _TABLES[key] = tables
-        weakref.finalize(system, _TABLES.pop, key, None)
-    return tables
+    convention = system._resolved_background_conditioning()
+    return _TABLES.get(system, convention, lambda: FactorTables(system))
 
 
 def _is_supported_system_type(system: Any) -> bool:
@@ -1041,7 +1029,7 @@ def integrated_information(
     )
 
 
-@functools.lru_cache(maxsize=64)
+@cache(maxsize=64)
 def severed_weight(alphabet_sizes: tuple[int, ...]) -> NDArray[np.float64]:
     """Return what a target adds to the maximum possible φ for each set it keeps.
 

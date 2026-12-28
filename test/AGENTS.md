@@ -87,17 +87,16 @@ the same calls have become slower. When a change is meant to alter the numbers,
 `just call-counts` prints new ones.
 
 Declare a new cache-key type in `test/data_structures/test_hash_quality.py`. If its
-hash stops separating different keys, every lookup becomes a linear scan. A companion
-test instruments registered caches at admission during real analyses and checks
-arguments on misses of module-level `functools` caches.
+hash stops separating different keys, every lookup becomes a linear scan. Tests in
+that file look at the keys that the caches receive during real analyses.
 
-The suite shares pure combinatorial caches and content-keyed repertoire
-entries. Use fresh systems and explicit cache scopes for tests that
-measure misses or eviction.
+The tests in a process share the tables of partitions and other combinatorial
+objects. Repertoires belong to one `System`, so a test that counts how often they
+are computed needs a new one.
 
-Check memory separately. Cache *occupancy* is asserted directly in
-`test/cache/test_transient_repertoires.py`: a full-state sweep must admit a
-number of entries that scales with the unit count, not the state count.
+Check memory separately. `test_averages_over_all_states_keep_few_repertoires` in
+`test/cache/test_cache.py` checks that an average over all states of a system doesn't
+keep a repertoire for each state.
 
 Fixture size is its own axis. The golden zoo tops out at four units, so costs
 driven by the size of the whole system rather than of a mechanism are invisible

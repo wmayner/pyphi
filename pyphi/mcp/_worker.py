@@ -24,10 +24,11 @@ from joblib.externals.loky import (  # pyright: ignore[reportMissingTypeStubs]
     ProcessPoolExecutor,
 )
 
-from pyphi.cache import cache_utils
 from pyphi.conf import config
 from pyphi.parallel._pool import WORKER_ENV
 from pyphi.parallel._resources import cpu_budget
+from pyphi.parallel._resources import share_memory
+from pyphi.parallel._resources import worker_share
 
 #: How many computations can run at the same time. Others wait for one of them to end.
 MAX_PROCESSES = min(4, cpu_budget())
@@ -77,7 +78,7 @@ def _start() -> Any:
 
 def _call(settings: Any, share: int | None, fn: Callable[..., Any], args: Any) -> Any:
     """Call a function with these settings, and ``share`` as the limit of the caches."""
-    cache_utils._worker_share.set(share)  # pyright: ignore[reportPrivateUsage]
+    worker_share.set(share)
     with config._use_snapshot(settings):  # pyright: ignore[reportPrivateUsage]
         return fn(*args)
 
@@ -96,11 +97,8 @@ def run(fn: Callable[..., Any], *args: Any) -> Any:
     try:
         if pool is None or pool._flags.broken:
             pool = _start()
-        settings = config.snapshot()
-        share = cache_utils._local_worker_share(  # pyright: ignore[reportPrivateUsage]
-            MAX_PROCESSES, settings.infrastructure
-        )
-        answer = pool.submit(_call, settings, share, fn, args)
+        share = share_memory(MAX_PROCESSES)
+        answer = pool.submit(_call, config.snapshot(), share, fn, args)
         while not answer.done():
             anyio.from_thread.check_cancelled()
             wait([answer], timeout=0.1)

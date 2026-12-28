@@ -28,7 +28,6 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import os
-import threading
 import uuid
 import warnings
 from functools import lru_cache
@@ -36,8 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from pyphi import constants
-from pyphi.cache.cache_utils import _CacheInfo
-from pyphi.cache.registry import register as _register_policy
+from pyphi.cache import CacheInfo
+from pyphi.cache import _caches
 from pyphi.conf.registered import is_part_of_pyphi
 from pyphi.conf.registered import registered_entries
 from pyphi.provenance import _PACKAGE_ROOT
@@ -46,30 +45,16 @@ from pyphi.provenance import _pyphi_version
 from pyphi.warnings import PyPhiWarning
 
 
-def __getattr__(name: str) -> Any:
-    """Import :mod:`pyphi.serialize` when it is first needed."""
-    if name == "serialize":
-        from pyphi import serialize as _serialize
-
-        globals()["serialize"] = _serialize
-        return _serialize
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _get_serialize() -> Any:
-    """Return :mod:`pyphi.serialize`, or what a test has put in its place."""
-    mod = globals().get("serialize")
-    return mod if mod is not None else __getattr__("serialize")
-
-
 def _decode_or_none(data: bytes, unit_labels: Any = None) -> Any | None:
     """Return the result in ``data``, or ``None`` if it cannot be read.
 
     ``unit_labels`` replaces the labels that were saved, because an equal system
     with other labels can have saved the result.
     """
+    from pyphi import serialize
+
     try:
-        return _get_serialize().loads(data, format="msgpack", unit_labels=unit_labels)
+        return serialize.loads(data, format="msgpack", unit_labels=unit_labels)
     except Exception:
         _warn_bypass("a saved result cannot be read")
         return None
@@ -96,7 +81,7 @@ class DiskCache:
     """A cache that keeps each entry in a file, with a checksum to notice damage.
 
     :func:`pyphi.cache.clear_all` does not empty it. To delete the files, use
-    :meth:`clear` or ``pyphi.cache.clear(name)``.
+    ``pyphi.cache.clear(name)``.
 
     Parameters
     ----------
@@ -117,12 +102,10 @@ class DiskCache:
     persistent = True
 
     def __init__(self, name: str, subdir: str) -> None:
-        self.name = name
         self._subdir = subdir
         self.hits = 0
         self.misses = 0
-        self._lock = threading.Lock()
-        _register_policy(self)
+        _caches[name] = self
 
     @property
     def _dir(self) -> Path:
@@ -131,11 +114,10 @@ class DiskCache:
     def get(self, key: str) -> bytes | None:
         """Return an entry, or ``None`` if there is none or its file is damaged."""
         data = self._read(key)
-        with self._lock:
-            if data is None:
-                self.misses += 1
-            else:
-                self.hits += 1
+        if data is None:
+            self.misses += 1
+        else:
+            self.hits += 1
         return data
 
     def _read(self, key: str) -> bytes | None:
@@ -164,39 +146,19 @@ class DiskCache:
         finally:
             tmp.unlink(missing_ok=True)
 
-    def clear(self) -> None:
-        """Delete every file of the cache."""
-        if self._dir.exists():
-            for path in self._dir.iterdir():
-                if path.is_file():
-                    path.unlink()
+    def _files(self) -> list[Path]:
+        return (
+            [p for p in self._dir.iterdir() if p.is_file()] if self._dir.exists() else []
+        )
 
-    @property
-    def size(self) -> int:
-        """The number of files."""
-        if not self._dir.exists():
-            return 0
-        return sum(1 for path in self._dir.iterdir() if path.is_file())
-
-    @property
-    def nbytes(self) -> int:
-        """The total size of the files, in bytes."""
-        if not self._dir.exists():
-            return 0
-        total = 0
-        for path in self._dir.iterdir():
-            try:
-                if path.is_file():
-                    total += path.stat().st_size
-            except OSError:
-                continue
-        return total
-
-    def info(self) -> _CacheInfo:
+    def cache_info(self) -> CacheInfo:
         """Return the statistics that :func:`pyphi.cache.info` describes."""
-        with self._lock:
-            hits, misses = self.hits, self.misses
-        return _CacheInfo(hits, misses, self.size, self.nbytes)
+        return CacheInfo(self.hits, self.misses, None, len(self._files()))
+
+    def cache_clear(self) -> None:
+        """Delete every file of the cache."""
+        for file in self._files():
+            file.unlink(missing_ok=True)
 
 
 def _config_digest(snapshot: Any) -> bytes:
@@ -268,6 +230,8 @@ def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
     str or None
         A checksum in hexadecimal. The module docstring says when there is none.
     """
+    from pyphi import serialize
+
     sha, dirty = _git_info()
     if dirty:
         _warn_bypass("PyPhi's code was changed since the last commit")
@@ -284,7 +248,7 @@ def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
     h.update(version.encode())
     # A readable older document can lack alternatives available on a fresh
     # computation. Such entries must miss even under the same package version.
-    h.update(f":format:{_get_serialize().FORMAT_VERSION}".encode())
+    h.update(f":format:{serialize.FORMAT_VERSION}".encode())
     return h.hexdigest()
 
 
@@ -316,6 +280,9 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
 
     if not config.infrastructure.disk_cache_results:
         return compute()
+    # Loads msgspec, which an analysis doesn't need otherwise.
+    from pyphi import serialize
+
     unsupported = user_kwargs.keys() - {"progress", "parallel", "partition_scheme"}
     if unsupported:
         _warn_bypass(f"it depends on the arguments {', '.join(sorted(unsupported))}")
@@ -330,7 +297,7 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
             return result
     result = compute()
     try:
-        _RESULT_DISK_CACHE.put(key, _get_serialize().dumps(result, format="msgpack"))
+        _RESULT_DISK_CACHE.put(key, serialize.dumps(result, format="msgpack"))
     except Exception as exc:
         # The write is best-effort: never let a serialization or storage
         # failure destroy a freshly computed result.

@@ -18,6 +18,7 @@ import pytest
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.parallel import FilterFold
+from pyphi.parallel import _resources
 from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
 from pyphi.parallel._resources import BLAS_ENV
@@ -136,22 +137,19 @@ def test_settings_changed_in_a_worker_stay_there():
 
 
 def _worker_budget(_):
-    from pyphi.cache import cache_utils
-
     return (
-        cache_utils._ceiling_bytes(),
+        _resources.memory_ceiling(),
         config.infrastructure.memory_ceiling_bytes,
         os.getpid(),
     )
 
 
 def test_local_processes_share_percentage_budget_only(monkeypatch):
-    from pyphi.cache import cache_utils
     from pyphi.parallel import _workers
 
     monkeypatch.setattr(_workers, "get_num_processes", lambda: 2)
-    monkeypatch.setattr(cache_utils, "memory_limit_bytes", lambda: 1600)
-    monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 200)
+    monkeypatch.setattr(_resources, "memory_limit", lambda: 1600)
+    monkeypatch.setattr(_resources, "memory_in_use", lambda: 200)
 
     def dispatch(backend):
         return map_reduce(
@@ -167,16 +165,16 @@ def test_local_processes_share_percentage_budget_only(monkeypatch):
     with config.override(
         parallel=True, parallel_workers=2, memory_ceiling_percentage=50
     ):
-        assert cache_utils._ceiling_bytes() == 800
+        assert _resources.memory_ceiling() == 800
         assert all(row == (800, None, os.getpid()) for row in dispatch("thread"))
         for limit, setting, pid in dispatch("process"):
             assert (limit, setting) == (300, None)
             assert pid != os.getpid()
         with config.override(memory_ceiling_bytes=1234):
             assert all(row[:2] == (1234, 1234) for row in dispatch("process"))
-        monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 900)
+        monkeypatch.setattr(_resources, "memory_in_use", lambda: 900)
         assert all(row[:2] == (0, None) for row in dispatch("process"))
-        assert cache_utils._ceiling_bytes() == 800
+        assert _resources.memory_ceiling() == 800
 
 
 def _warn_twice(value):

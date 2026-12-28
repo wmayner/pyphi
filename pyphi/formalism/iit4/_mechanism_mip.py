@@ -37,8 +37,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.cache.registry import register as _register_cache
+from pyphi.cache import cache
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._queries import evaluate_partition
@@ -227,7 +226,7 @@ class JointPartitionTable:
         return self.purview_of if direction == Direction.CAUSE else self.mechanism_of
 
 
-@functools.lru_cache(maxsize=128)
+@cache(maxsize=128)
 def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTable:
     """Tabulate the partitions of a mechanism and a purview of the given sizes."""
 
@@ -261,11 +260,6 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
     for array in (mechanism_of, purview_of, n_severed):
         array.setflags(write=False)
     return JointPartitionTable(mechanism_of, purview_of, n_severed)
-
-
-_register_cache(
-    _FunctoolsCacheAdapter("kernel.joint_partition_table", joint_partition_table)
-)
 
 
 # ---- the minimum partition of a pair ----

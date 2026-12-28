@@ -676,13 +676,3 @@ def test_directions_of_the_parts_in_chunks(cache_limit):
             chunks = list(_direction_chunks(n_parts, max_rows, cache_limit=cache_limit))
             assert all(0 < len(chunk) <= max_rows for chunk in chunks)
             np.testing.assert_array_equal(np.concatenate(chunks), every[distinct])
-
-
-def test_part_directions_cache_is_registered():
-    import pyphi
-    from pyphi.partition import _part_directions
-
-    _part_directions(3)
-    assert "partition.part_directions" in pyphi.cache.info()
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["partition.part_directions"].currsize == 0

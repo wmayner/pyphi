@@ -233,10 +233,10 @@ class InfrastructureConfig:
     growing, as a percentage from ``0`` to ``100`` of the memory that is
     available to it (default ``50``). The memory available is the limit set by a
     container or a cluster's scheduler, if there is one, or else the computer's
-    memory. Above the limit, each new entry replaces those that have gone unused
-    for longest; with ``0`` the caches stay empty. Worker processes on the same
-    computer share what the main process leaves. Only the caches follow this
-    limit, so an analysis can use more."""
+    memory. The limit applies to repertoires and to the intermediate results of
+    macro units; with ``0``, none are kept. The other caches are small. Worker
+    processes on the same computer share what the main process leaves. An
+    analysis itself can use more than the limit."""
     memory_ceiling_bytes: int | None = None
     """The limit of ``memory_ceiling_percentage`` as a number of bytes for each
     process, which takes the place of the percentage if it is set (default
@@ -413,8 +413,8 @@ class InfrastructureConfig:
             ceiling_bytes = _coerce_int(self, "memory_ceiling_bytes")
             if ceiling_bytes < 0:
                 raise ValueError(
-                    "memory_ceiling_bytes must be a number of bytes (0 keeps the "
-                    f"caches empty) or None; got {ceiling_bytes}"
+                    "memory_ceiling_bytes must be a number of bytes (0 or more) "
+                    f"or None; got {ceiling_bytes}"
                 )
         verbosity = _coerce_int(self, "repr_verbosity")
         if verbosity not in _VALID_REPR_VERBOSITY:

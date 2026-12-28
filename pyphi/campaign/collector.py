@@ -759,7 +759,6 @@ def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame
                 ),
                 "cache_hits": metrics.get("cache_hits"),
                 "cache_misses": metrics.get("cache_misses"),
-                "cache_evictions": metrics.get("cache_evictions"),
             }
         )
     columns = pd.Index(
@@ -774,7 +773,6 @@ def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame
             "seconds_per_unit",
             "cache_hits",
             "cache_misses",
-            "cache_evictions",
         ]
     )
     return pd.DataFrame(rows, columns=columns)

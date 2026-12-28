@@ -55,7 +55,6 @@ select both::
 
 from __future__ import annotations
 
-import functools
 import inspect
 import math
 import warnings
@@ -73,8 +72,7 @@ from numpy.typing import ArrayLike
 
 from pyphi import numerics
 from pyphi import validate
-from pyphi.cache import registry as _cache_registry
-from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache import cache
 from pyphi.direction import Direction
 from pyphi.distribution import flatten
 from pyphi.distribution import marginal
@@ -392,14 +390,10 @@ def _hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
     return matrix
 
 
-_cached_hamming_matrix = functools.lru_cache(maxsize=64)(_hamming_matrix)
-
-_cache_registry.register(
-    _FunctoolsCacheAdapter("measures.hamming_matrices", _cached_hamming_matrix)
-)
+_cached_hamming_matrix = cache(maxsize=64)(_hamming_matrix)
 
 
-@functools.cache
+@cache()
 def _cube_potentials(n: int) -> np.ndarray:
     """Return the functions of the states of binary units that give their EMD.
 
@@ -1227,20 +1221,13 @@ def resolve_distribution_measure(name: str) -> DistributionMeasure:
     return _resolve(name, "distribution", distribution_measures)
 
 
-@functools.cache
+@cache()
 def _distribution_measure_params(
     func: Callable[..., object],
 ) -> tuple[frozenset[str], bool]:
     """Return a distribution measure's parameter names, and if one is ``direction``."""
     params = frozenset(inspect.signature(func).parameters)
     return params, "direction" in params
-
-
-_cache_registry.register(
-    _FunctoolsCacheAdapter(
-        "measures.distribution_measure_params", _distribution_measure_params
-    )
-)
 
 
 def repertoire_distance(

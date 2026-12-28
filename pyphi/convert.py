@@ -24,13 +24,11 @@ first is not necessary. See :ref:`tpm-conventions` for more on these forms and
 for units with more than two states.
 """
 
-from functools import lru_cache
 from math import log2
 
 import numpy as np
 
-from .cache.policy import _FunctoolsCacheAdapter
-from .cache.registry import register as _register_cache
+from .cache import cache
 from .exceptions import ConditionallyDependentError
 from .exceptions import InvalidTPM
 from .numerics import relatively_close
@@ -469,7 +467,7 @@ def _binary_marginals(tpm, *, tolerance=None):
     return factors.transpose(1, 0, 2).reshape((2,) * n + (n, 2), order="F")
 
 
-@lru_cache(maxsize=4)
+@cache(maxsize=4)
 def _binary_projection(n):
     """Return a matrix whose columns give a state-by-state row's total and ON sums.
 
@@ -481,9 +479,6 @@ def _binary_projection(n):
     projection[:, 1:] = (states >> np.arange(n)) & 1
     projection.setflags(write=False)
     return projection
-
-
-_register_cache(_FunctoolsCacheAdapter("convert.binary_projection", _binary_projection))
 
 
 def _exact_binary_projection(tpm, n):

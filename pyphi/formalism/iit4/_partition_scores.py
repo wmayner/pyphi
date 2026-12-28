@@ -432,11 +432,9 @@ def background_counts(
         denominator. ``None`` if the unit has no inputs from a causally
         marginalized background, or if the sums would be too large.
     """
-    from pyphi.core import repertoire_algebra as ra
-
     if (
         not system.external_indices
-        or ra._background_conditioning(system) != "CAUSAL_MARGINALIZATION"
+        or system._resolved_background_conditioning() != "CAUSAL_MARGINALIZATION"
     ):
         return None
     tpm = system.substrate.factored_tpm

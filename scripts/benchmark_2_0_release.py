@@ -21,8 +21,8 @@ Method
   worker refuses to run when the ``pyphi`` it imported is not the tree's.
 - Times are wall-clock seconds from :func:`time.perf_counter`. ``cold`` is the
   first call in the process. ``warm`` calls repeat it on a newly built object
-  after :func:`pyphi.core.repertoire_algebra.clear_caches`, so they keep the
-  process-wide tables (partition tables, imports) and recompute the rest.
+  without the repertoires of earlier calls, so they keep the process-wide
+  tables (partition tables, imports) and recompute the rest.
   Every repeat is saved, not only the summary.
 - Each run is made in ``--replicates`` fresh processes (three by default),
   one round of all the runs after another, so a workload's processes are
@@ -279,9 +279,9 @@ def _timed(function: Any) -> tuple[float, Any]:
 def _cold_then_warm(make: Any, run: Any, repeats: int) -> tuple[dict[str, Any], Any]:
     """Time ``run(make())`` once cold, then ``repeats`` times warm.
 
-    Only ``run`` is timed. Before each warm call the repertoire caches are
-    cleared and the subject rebuilt, so a warm call recomputes everything
-    about the subject and reuses only process-wide tables.
+    Only ``run`` is timed. Each warm call gets a new subject without the
+    repertoires of earlier ones, so it recomputes everything about the subject
+    and reuses only process-wide tables.
     """
     from pyphi.core import repertoire_algebra
 
@@ -289,7 +289,9 @@ def _cold_then_warm(make: Any, run: Any, repeats: int) -> tuple[dict[str, Any], 
     cold, value = _timed(lambda: run(subject))
     warm = []
     for _ in range(repeats):
-        repertoire_algebra.clear_caches()
+        # The baseline shares repertoires between equal systems.
+        if hasattr(repertoire_algebra, "clear_caches"):
+            repertoire_algebra.clear_caches()
         subject = make()
         seconds, value = _timed(lambda subject=subject: run(subject))
         warm.append(seconds)
@@ -3410,8 +3412,8 @@ def main(argv: list[str] | None = None) -> int:
             "timer": "time.perf_counter",
             "cold": "the first call in a fresh process",
             "warm": (
-                "a repeat on a newly built object after clearing the "
-                "repertoire caches; process-wide tables stay"
+                "a repeat on a newly built object without the repertoires "
+                "of earlier calls; process-wide tables stay"
             ),
             "steady": "the median of the warm repeats",
             "processes_per_run": max(len(runs) for runs in processes.values()),

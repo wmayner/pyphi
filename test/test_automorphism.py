@@ -331,7 +331,6 @@ def test_structure_signature_follows_config_precision():
 
 
 def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
-    import pyphi
     from pyphi.substrate_generator import build_substrate
 
     def ring_weights(n):
@@ -364,12 +363,6 @@ def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
     assert auto.are_substrates_isomorphic(s20, s20_perm)
     c20, _ = auto.substrate_canonical_form(s20)
     assert c20.size == 20
-
-    # Canonicalization cache is registered and cleared by pyphi.cache.clear_all().
-    assert "automorphism.canonical" in pyphi.cache.info()
-    assert pyphi.cache.info()["automorphism.canonical"].currsize >= 1
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["automorphism.canonical"].currsize == 0
 
 
 def test_substrate_automorphisms_respects_config_precision():

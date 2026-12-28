@@ -1,54 +1,177 @@
+"""The caches in memory: what they keep, for how long, and when they stop growing."""
+
+from __future__ import annotations
+
+import gc
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+import pyphi
+from pyphi import Direction
+from pyphi import System
+from pyphi import cache
 from pyphi import config
+from pyphi import examples
+from pyphi.cache import ObjectCache
+from pyphi.conf import presets
 
 
-def test_memory_full_honors_absolute_budget():
-    """An absolute budget bounds caching; unset, the percentage still rules."""
-    from pyphi.cache import cache_utils
+class Owner:
+    """An object that results can belong to."""
 
-    with config.override(memory_ceiling_bytes=1):
-        assert cache_utils.memory_full()
+
+@pytest.fixture(autouse=True)
+def _enough_memory():
     with config.override(memory_ceiling_bytes=1 << 60):
-        assert not cache_utils.memory_full()
-    with config.override(memory_ceiling_percentage=100):
-        assert not cache_utils.memory_full()
-    with config.override(memory_ceiling_percentage=0):
-        assert cache_utils.memory_full()
+        yield
 
 
-def test_kernel_cache_stops_storing_over_budget():
-    """A budget below current usage stops new entries, growth and all."""
-    from pyphi import examples
-    from pyphi.core import repertoire_algebra
+def _size(name):
+    return cache.info()[name].currsize
 
-    repertoire_algebra.clear_caches()
-    system = examples.basic_system()
+
+# ---- the list of caches ----
+
+
+def test_a_cached_function_is_in_the_list():
+    @cache.cache(maxsize=2)
+    def double(x):
+        return 2 * x
+
+    name = f"{__name__}.{double.__qualname__}"
+    assert [double(x) for x in (1, 1, 2)] == [2, 2, 4]
+    assert cache.info()[name] == (1, 2, 2, 2)
+    cache.clear(name)
+    assert cache.info()[name] == (0, 0, 2, 0)
+    with pytest.raises(KeyError):
+        cache.clear("no such cache")
+
+
+@pytest.mark.parametrize(
+    ("preset", "filled"),
+    [
+        ("iit4_2026", ("repertoires", "factor_tables", "partition_table")),
+        ("iit3", ("repertoires",)),
+    ],
+)
+def test_an_analysis_fills_the_caches_and_clear_all_empties_them(preset, filled):
+    cache.clear_all()
+    with config.override(**getattr(presets, preset)):
+        # The analysis keeps the system.
+        analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
+    sizes = {name.split(".")[-1]: info.currsize for name, info in cache.info().items()}
+    assert all(sizes[name] > 0 for name in filled)
+    cache.clear_all()
+    assert not any(_size(name) for name in cache.info() if name != "disk.results")
+    assert analysis.system.state == (1, 0, 0)
+
+
+# ---- results that belong to an object ----
+
+
+def test_each_object_has_results_of_its_own():
+    results = ObjectCache("test")
+    first, second = Owner(), Owner()
+    assert results.get(first, "key", lambda: 1) == 1
+    assert results.get(first, "key", lambda: 2) == 1
+    assert results.get(first, "other key", lambda: 3) == 3
+    assert results.get(second, "key", lambda: 4) == 4
+    assert cache.info()["test"] == (1, 3, None, 3)
+    cache.forget(first)
+    assert results.get(first, "key", lambda: 5) == 5
+    assert results.get(second, "key", lambda: 6) == 4
+
+
+def test_results_are_deleted_with_their_object():
+    """Otherwise a new object with the same ``id`` would get them."""
+    results = ObjectCache("test")
+    owner = Owner()
+    for _ in range(3):
+        results.get(owner, "key", lambda: 1)
+        results.cache_clear()
+    results.get(owner, "key", lambda: 1)
+    del owner
+    gc.collect()
+    assert not results._results
+
+
+def test_no_results_are_added_while_memory_is_short():
+    limited, unlimited = ObjectCache("a"), ObjectCache("b", limited=False)
+    owner = Owner()
+    limited.get(owner, "early", lambda: 1)
+    with config.override(memory_ceiling_bytes=1):
+        assert limited.get(owner, "early", lambda: 2) == 1
+        assert limited.get(owner, "late", lambda: 3) == 3
+        assert unlimited.get(owner, "late", lambda: 3) == 3
+    assert (_size("a"), _size("b")) == (1, 1)
+    limited.get(owner, "late", lambda: 3)
+    assert _size("a") == 2
+
+
+def test_an_error_is_not_kept():
+    results = ObjectCache("test")
+    owner = Owner()
+    with pytest.raises(ZeroDivisionError):
+        results.get(owner, "key", lambda: 1 / 0)
+    assert results.get(owner, "key", lambda: 1) == 1
+
+
+def test_threads_can_use_and_empty_a_cache_at_the_same_time():
+    results = ObjectCache("test")
+    shared = Owner()
+
+    def check(owner, key):
+        assert results.get(owner, key, lambda: (id(owner), key)) == (id(owner), key)
+
+    def use(thread):
+        for i in range(1000):
+            check(shared, i % 7)
+            check(Owner(), i % 7)
+            if i % 20 == thread:
+                results.cache_clear()
+            elif i % 20 == thread + 10:
+                results.forget(shared)
+            results.cache_info()
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
     try:
-        with config.override(memory_ceiling_bytes=1):
-            system.cause_repertoire((0,), (1,))
-            assert all(c.size == 0 for c in repertoire_algebra._kernel_caches.values())
-        with config.override(memory_ceiling_bytes=1 << 60):
-            system.cause_repertoire((0,), (1,))
-            assert any(c.size > 0 for c in repertoire_algebra._kernel_caches.values())
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(use, range(8)))
     finally:
-        repertoire_algebra.clear_caches()
+        sys.setswitchinterval(interval)
+    gc.collect()
+    assert set(results._results) == {id(shared)}
 
 
-def test_cache_repertoires_config_option():
-    """The option gates whether the kernel cache stores repertoires."""
-    from pyphi import examples
-    from pyphi.core import repertoire_algebra
+# ---- repertoires ----
 
-    repertoire_algebra.clear_caches()
-    # Hold the systems alive: kernel cache entries are evicted as soon as
-    # their last live carrier is garbage-collected.
+
+def test_repertoires_are_kept_with_their_system():
     system = examples.basic_system()
-    try:
-        with config.override(cache_repertoires=False):
-            system.cause_repertoire((0,), (1,))
-            sizes = {n: c.size for n, c in repertoire_algebra._kernel_caches.items()}
-            assert all(size == 0 for size in sizes.values()), sizes
-        with config.override(cache_repertoires=True):
-            system.cause_repertoire((0,), (1,))
-            assert any(c.size > 0 for c in repertoire_algebra._kernel_caches.values())
-    finally:
-        repertoire_algebra.clear_caches()
+    repertoire = system.cause_repertoire((0,), (1,))
+    assert system.cause_repertoire((0,), (1,)) is repertoire
+    with config.override(cache_repertoires=False):
+        assert system.cause_repertoire((0,), (1,)) is not repertoire
+    system.clear_caches()
+    assert not any(system._averages.values())
+    again = system.cause_repertoire((0,), (1,))
+    assert again is not repertoire
+    np.testing.assert_array_equal(again, repertoire)
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_averages_over_all_states_keep_few_repertoires(direction):
+    """One for each state of ``n`` units would take 4ⁿ numbers."""
+    from test.golden.perf_fixtures import noisy_ring
+
+    substrate = noisy_ring(10, seed=2026)
+    system = System(substrate, (0,) * 10)
+    units = system.unit_indices
+    before = _size("repertoires")
+    system.unconstrained_forward_repertoire(direction, units, units)
+    system.forward_repertoire(direction, units, units)
+    assert _size("repertoires") - before <= 2

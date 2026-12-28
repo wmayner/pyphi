@@ -34,7 +34,6 @@ from collections.abc import Callable
 from collections.abc import Sequence
 from functools import cache
 from functools import cached_property
-from functools import lru_cache
 from functools import partial
 from itertools import permutations
 from itertools import product
@@ -44,9 +43,8 @@ from typing import Any
 
 import numpy as np
 
+from pyphi import cache as caches
 from pyphi import numerics
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.cache.registry import register as _register_cache
 from pyphi.conf import config
 from pyphi.warnings import StateTieFallbackWarning
 
@@ -412,7 +410,7 @@ def _best_color_ordered_cm_perms(
 # Keyed on ``precision`` too: the canonical form depends on it, so a value
 # cached under one configured precision must not be served back after the
 # precision changes.
-@lru_cache(maxsize=64)
+@caches.cache(maxsize=64)
 def _canonical(
     substrate: Substrate, precision: int, limit: int | None = None
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
@@ -444,9 +442,6 @@ def _canonical(
 
     assert best_key is not None
     return best_key, tuple(achievers)
-
-
-_register_cache(_FunctoolsCacheAdapter("automorphism.canonical", _canonical))
 
 
 def substrate_canonical_form(

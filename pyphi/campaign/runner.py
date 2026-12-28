@@ -19,6 +19,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from pyphi import cache
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import config_digests
@@ -61,16 +62,10 @@ def _task_labels(task: Any) -> set[Any]:
     return set()
 
 
-def _cache_totals() -> tuple[int, int, int]:
-    """Return ``(hits, misses, evictions)`` over all the caches of this process."""
-    from pyphi.cache import registry
-
-    infos = registry.info().values()
-    return (
-        sum(i.hits for i in infos),
-        sum(i.misses for i in infos),
-        sum(i.evictions for i in infos),
-    )
+def _cache_totals() -> tuple[int, int]:
+    """Return ``(hits, misses)`` over all the caches of this process."""
+    infos = cache.info().values()
+    return sum(i.hits for i in infos), sum(i.misses for i in infos)
 
 
 def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
@@ -271,7 +266,7 @@ def execute_task_in_memory(
     except Exception:
         entries = [CellOutput(status="error", traceback=_traceback.format_exc())]
 
-    cache_delta: tuple[int | None, ...] = (None, None, None)
+    cache_delta: tuple[int | None, ...] = (None, None)
     if before is not None:
         cache_delta = tuple(a - b for a, b in zip(_cache_totals(), before, strict=True))
     return CampaignTaskOutput(
@@ -284,7 +279,6 @@ def execute_task_in_memory(
             "cpu_s": None if workers > 1 else clock() - cpu,
             "cache_hits": cache_delta[0],
             "cache_misses": cache_delta[1],
-            "cache_evictions": cache_delta[2],
         },
     )
 

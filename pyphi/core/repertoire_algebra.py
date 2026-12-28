@@ -48,9 +48,8 @@ Every repertoire is computed from tables of single units' transition probabiliti
 which the inputs that don't count have been averaged over
 (:class:`~pyphi.core._unit_tables.UnitTables`).
 
-Results are cached, and systems with equal contents share them. They are deleted when
-the last such system is, or earlier if memory runs short. Cached arrays are read-only.
-The option ``config.infrastructure.cache_repertoires`` turns caching off.
+Results are kept for as long as the system exists, unless memory is short. These arrays
+are read-only. The option ``config.infrastructure.cache_repertoires`` turns this off.
 
 Examples
 --------
@@ -69,14 +68,11 @@ array([[0.   , 0.333],
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import math
 from collections.abc import Callable
 from collections.abc import Iterable
-from collections.abc import Iterator
 from collections.abc import Sequence
-from contextvars import ContextVar
 from functools import wraps
 from typing import Any
 from typing import NamedTuple
@@ -91,7 +87,7 @@ from pyphi import distribution as _dist
 from pyphi import numerics
 from pyphi import utils as _utils
 from pyphi import validate as _validate
-from pyphi.cache.content import ContentCache
+from pyphi.cache import ObjectCache
 from pyphi.conf import config
 from pyphi.core import _elimination
 from pyphi.core import _unit_factors
@@ -116,47 +112,7 @@ from pyphi.validate import state_index as _state_index
 
 type _Probabilities = NDArray[np.float64]
 
-# One ContentCache per memoized function name.
-_kernel_caches: dict[str, ContentCache] = {}
-
-_UNSET: Any = object()
-
-
-def _background_conditioning(cs: Any) -> str:
-    """Return how a system treats the previous states of its background units.
-
-    This is the system's own setting or, if it has none, the configured one
-    (``config.formalism.iit.background_conditioning``). It is part of every cache key.
-    """
-    pinned = getattr(cs, "background_conditioning", _UNSET)
-    if pinned is _UNSET:
-        return cs._resolved_background_conditioning()
-    if pinned is not None:
-        return pinned
-    return config.formalism.iit.background_conditioning
-
-
-_transient: ContextVar[bool] = ContextVar("pyphi_transient_repertoires", default=False)
-
-
-@contextlib.contextmanager
-def transient_repertoires() -> Iterator[None]:
-    """Do not store the repertoires that are computed in a ``with`` block.
-
-    Repertoires that were stored before are still used. This applies only to the current
-    thread, or the current task under ``asyncio``.
-
-    Notes
-    -----
-    Use this for a loop over every state of a mechanism or purview, in which each
-    repertoire is needed only once. For ``n`` binary units, storing them all could take
-    4ⁿ entries that would never be read again.
-    """
-    token = _transient.set(True)
-    try:
-        yield
-    finally:
-        _transient.reset(token)
+_REPERTOIRES = ObjectCache("repertoires")
 
 
 def _freeze(result: Any) -> Any:
@@ -166,69 +122,24 @@ def _freeze(result: Any) -> Any:
     return result
 
 
-def _memoize(fn: Callable, *, cache_name: str | None = None) -> Callable:
-    """Cache a function of a system, sharing the results between equal systems.
+def _memoize(fn: Callable) -> Callable:
+    """Keep the results of a function of a system for as long as the system exists.
 
-    Systems are equal if they have the same content, whatever their unit labels. Their
-    results are deleted when the last of them is, and the least recently used ones
-    earlier if memory reaches the configured limit. Nothing is stored if
-    ``config.infrastructure.cache_repertoires`` is false or within
-    :func:`transient_repertoires`. Returned arrays are read-only.
+    Nothing is stored if ``config.infrastructure.cache_repertoires`` is false or memory
+    is short. Returned arrays are read-only.
 
     The way that background units are treated is part of the key, so results for one
     setting are never used for another.
     """
-    name = cache_name or fn.__name__
-    cache = ContentCache(f"kernel.{name}")
-    _kernel_caches[name] = cache
 
     @wraps(fn)
     def wrapper(cs: Any, *args: Any) -> Any:
         if not config.infrastructure.cache_repertoires:
             return _freeze(fn(cs, *args))
-        fp = cs._fingerprint
-        cache.observe(cs, fp)
-        key_args = (_background_conditioning(cs), *args)
-        return cache.get_or_compute(
-            fp,
-            key_args,
-            lambda: _freeze(fn(cs, *args)),
-            store=not _transient.get(),
-        )
+        key = (fn.__name__, cs._resolved_background_conditioning(), *args)
+        return _REPERTOIRES.get(cs, key, lambda: _freeze(fn(cs, *args)))
 
     return wrapper
-
-
-def cache_info() -> dict[str, dict[str, int]]:
-    """Return the number of cached results of each function.
-
-    Returns
-    -------
-    dict
-        For each function's name, a dictionary with the number of results as
-        ``"size"``.
-    """
-    return {name: {"size": c.size} for name, c in _kernel_caches.items()}
-
-
-def clear_caches(cs: Any | None = None) -> None:
-    """Delete cached results.
-
-    Parameters
-    ----------
-    cs : System, optional
-        Delete only the results of this system, which it shares with any equal
-        ones. ``None`` deletes all results.
-    """
-    if cs is None:
-        for c in _kernel_caches.values():
-            c.clear()
-        return
-    fp = cs._fingerprint
-    for c in _kernel_caches.values():
-        c.evict(fp)
-    for averages in cs._averages.values():
-        averages.clear()
 
 
 # ---- arrays ----

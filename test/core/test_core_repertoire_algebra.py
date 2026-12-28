@@ -1,86 +1,10 @@
-"""Tests for pyphi.core.repertoire_algebra — stateless repertoire functions + cache."""
+"""Tests for pyphi.core.repertoire_algebra — stateless repertoire functions."""
 
 from __future__ import annotations
-
-import gc
 
 import pytest
 
 from pyphi import Direction
-
-
-def test_memoize_caches_results() -> None:
-    """A memoized function returns the cached value on second call."""
-    from pyphi.core.repertoire_algebra import _memoize
-
-    call_count = {"n": 0}
-
-    @_memoize
-    def f(cs, x):
-        call_count["n"] += 1
-        return x * 2
-
-    class FakeCs:
-        _fingerprint = b"fake-caches-fp"
-
-        def _resolved_background_conditioning(self):
-            return "CAUSAL_MARGINALIZATION"
-
-    cs = FakeCs()
-    assert f(cs, 3) == 6
-    assert f(cs, 3) == 6
-    assert call_count["n"] == 1
-
-
-def test_memoize_evicts_on_gc() -> None:
-    """When the last carrier of a fingerprint is GC'd, its entries are evicted."""
-    from pyphi.core.repertoire_algebra import _kernel_caches
-    from pyphi.core.repertoire_algebra import _memoize
-
-    @_memoize
-    def f(cs, x):
-        return x * 2
-
-    class FakeCs:
-        _fingerprint = b"fake-evict-fp"
-
-        def _resolved_background_conditioning(self):
-            return "CAUSAL_MARGINALIZATION"
-
-    cs = FakeCs()
-    f(cs, 1)
-    f(cs, 2)
-    cache = _kernel_caches[f.__name__]
-    assert cache.size == 2
-    del cs
-    gc.collect()
-    assert cache.size == 0
-
-
-def test_memoize_does_not_poison_on_failure() -> None:
-    """A raised exception must not pollute the cache."""
-    from pyphi.core.repertoire_algebra import _memoize
-
-    call_count = {"n": 0}
-
-    @_memoize
-    def f(cs, x):
-        call_count["n"] += 1
-        if x == 1:
-            raise ValueError("boom")
-        return x * 2
-
-    class FakeCs:
-        _fingerprint = b"fake-poison-fp"
-
-        def _resolved_background_conditioning(self):
-            return "CAUSAL_MARGINALIZATION"
-
-    cs = FakeCs()
-    with pytest.raises(ValueError):
-        f(cs, 1)
-    assert f(cs, 2) == 4
-    assert call_count["n"] == 2
 
 
 @pytest.fixture
@@ -93,67 +17,6 @@ def cs():
         state=(1, 0, 0),
         subset=(0, 1, 2),
     )
-
-
-def test_kernel_caches_appear_in_registry() -> None:
-    """Each kernel-memoized function registers a policy under kernel.<name>."""
-    from pyphi import cache as cache_module
-    from pyphi.cache import registry as reg
-    from pyphi.core import repertoire_algebra as ra  # noqa: F401  # trigger decoration
-
-    keys = list(reg._registry.keys())
-    kernel_keys = [k for k in keys if k.startswith("kernel.")]
-    assert kernel_keys, f"expected kernel.* entries; got: {keys}"
-
-    info = cache_module.info()
-    assert all(k in info for k in kernel_keys)
-
-
-def test_kernel_clear_via_registry_clears_kernel_cache(cs) -> None:
-    """pyphi.cache.clear('kernel.<name>') empties that kernel cache."""
-    from pyphi import cache as cache_module
-    from pyphi.core import repertoire_algebra as ra
-
-    ra.cause_repertoire(cs, (0,), (0, 1))
-    name = "kernel._cause_repertoire"
-    assert cache_module.info()[name].currsize >= 1
-
-    cache_module.clear(name)
-    assert cache_module.info()[name].currsize == 0
-
-
-def test_clearing_one_system_deletes_its_repertoires_and_averages(cs) -> None:
-    """``clear_caches(system)`` leaves nothing of that system behind."""
-    from pyphi.core import repertoire_algebra as ra
-
-    ra.clear_caches()
-    ra.cause_repertoire(cs, (0,), (0, 1))
-    ra.effect_repertoire(cs, (0,), (1, 2))
-    assert ra.cache_info()["_cause_repertoire"]["size"] == 1
-    assert all(cs._averages.values())
-    ra.clear_caches(cs)
-    assert not any(info["size"] for info in ra.cache_info().values())
-    assert not any(cs._averages.values())
-
-
-def test_kernel_cache_respects_memory_full(monkeypatch, cs) -> None:
-    """When memory_full() returns True, kernel cache stops adding entries."""
-    from pyphi import cache as cache_module
-    from pyphi.cache import cache_utils
-    from pyphi.core import repertoire_algebra as ra
-
-    cache_module.clear_all()
-
-    monkeypatch.setattr(cache_utils, "memory_full", lambda: True)
-
-    ra.cause_repertoire(cs, (0,), (0, 1))
-    ra.cause_repertoire(cs, (0,), (1, 2))
-
-    info = cache_module.info()["kernel._cause_repertoire"]
-    assert info.currsize == 0, (
-        f"expected 0 cached entries when memory full, got {info.currsize}"
-    )
-    assert info.misses >= 2
 
 
 def test_forward_cause_repertoire_single_state_poisons_uncomputed(cs) -> None:
@@ -181,7 +44,7 @@ def test_effect_repertoire_rejects_wrong_length_mechanism_state(cs) -> None:
 
 
 def test_cached_repertoire_is_read_only():
-    """A caller must not be able to poison the kernel cache in place."""
+    """A caller must not be able to change the repertoire that the system keeps."""
     import numpy as np
 
     from pyphi import examples
@@ -190,7 +53,7 @@ def test_cached_repertoire_is_read_only():
     r = system.cause_repertoire((0,), (1,))
     with pytest.raises(ValueError, match="read-only"):
         r[...] = 99.0
-    again = examples.basic_system().cause_repertoire((0,), (1,))
+    again = system.cause_repertoire((0,), (1,))
     assert np.array_equal(again, r)
 
 

@@ -13,7 +13,6 @@ The sums are therefore computed with exact integers and rounded only once, at th
 
 from __future__ import annotations
 
-import functools
 import itertools
 import math
 import operator
@@ -28,8 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.cache.registry import register as _register_cache
+from pyphi.cache import cache
 
 
 def pair_indices(n: int, m: int | None = None, k: int = 0) -> Generator[tuple[int, int]]:
@@ -1079,7 +1077,7 @@ def set_partitions(
     return partitions
 
 
-@functools.lru_cache(maxsize=256)
+@cache(maxsize=256)
 def stirling_second_row(n: int) -> tuple[int, ...]:
     """Return how many partitions of ``n`` elements have each possible number of parts.
 
@@ -1154,7 +1152,7 @@ def bell_number(n: int) -> int:
     return sum(stirling_second_row(n))
 
 
-@functools.lru_cache(maxsize=512)
+@cache(maxsize=512)
 def joint_partition_count(m: int, p: int) -> int:
     """Return the number of partitions of a mechanism and its purview into any parts.
 
@@ -1270,11 +1268,3 @@ def directed_set_partition_count(n: int, *, include_total: bool = False) -> int:
     return int(n == 1 or include_total) + sum(
         stirling_second(n, k) * (3**k - (1 << (k + 1)) + 2) for k in range(2, n + 1)
     )
-
-
-_register_cache(
-    _FunctoolsCacheAdapter("combinatorics.stirling_second_row", stirling_second_row)
-)
-_register_cache(
-    _FunctoolsCacheAdapter("combinatorics.joint_partition_count", joint_partition_count)
-)

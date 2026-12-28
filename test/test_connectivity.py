@@ -154,15 +154,6 @@ def _allows_phi(cm, direction, mechanism, purview):
     return not _bipartite_reducible_oracle(cm, *direction.order(mechanism, core))
 
 
-def test_row_masks_cache_is_registered():
-    import pyphi
-
-    connectivity.reachable_units(np.eye(3, dtype=int), Direction.CAUSE, (0,), (0, 1))
-    assert "connectivity.row_masks" in pyphi.cache.info()
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["connectivity.row_masks"].currsize == 0
-
-
 def test_exhaustive_bipartite_graphs_through_five_by_five():
     from itertools import combinations_with_replacement
     from itertools import permutations

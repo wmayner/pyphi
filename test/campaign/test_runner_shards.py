@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from pyphi import config
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import runner
@@ -47,11 +48,7 @@ def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):
     assert seen == expected | {"whole_sia"}
 
 
-def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
-    """A ceiling that evicts throughout a shard's run does not alter results."""
-    from pyphi.cache import cache_utils
-    from pyphi.core import repertoire_algebra
-
+def test_results_are_the_same_if_memory_is_too_short_for_caches(tmp_path):
     directory = tmp_path / "camp"
     Campaign.ces(
         examples.basic_substrate(),
@@ -70,14 +67,8 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         formalisms="IIT_4_0_2026",
         units_per_job=SPLIT_BUDGET,
     ).write(bounded_dir)
-    repertoire_algebra.clear_caches()
-    real_memory_full = cache_utils.memory_full
-    cache_utils.memory_full = lambda: True
-    try:
+    with config.override(memory_ceiling_bytes=1):
         _run_all(bounded_dir)
-    finally:
-        cache_utils.memory_full = real_memory_full
-        repertoire_algebra.clear_caches()
 
     for task_id, expected in unbounded.items():
         got = load_output(bounded_dir, task_id)
@@ -138,7 +129,6 @@ def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
         assert metrics["wall_s"] == 0.25
         assert metrics["cache_hits"] >= 0
         assert metrics["cache_misses"] > 0
-        assert metrics["cache_evictions"] == 0
 
 
 def _ring_substrate(units, radius=2):

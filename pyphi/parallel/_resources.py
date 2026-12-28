@@ -2,7 +2,13 @@
 """The cores and memory of a process, and environment variables for its workers."""
 
 import os
+import sys
+import time
+from contextvars import ContextVar
+from functools import cache
 from pathlib import Path
+
+import psutil
 
 from pyphi._cgroup import cgroup_hierarchy_dirs
 from pyphi.conf import config
@@ -121,7 +127,7 @@ def cpu_budget() -> int:
     return min(limits)
 
 
-def job_memory_bytes() -> int | None:
+def _job_memory_limit() -> int | None:
     """Return the memory of the Slurm or HTCondor job that runs this process.
 
     It is ``None`` outside such a job.
@@ -134,6 +140,110 @@ def job_memory_bytes() -> int | None:
         or _condor_machine_ad("memory")
     )
     return megabytes * 1024**2 if megabytes else None
+
+
+def _cgroup_memory_limit(
+    root: Path = _DEFAULT_CGROUP_ROOT,
+    membership: Path = _DEFAULT_SELF_CGROUP,
+) -> int | None:
+    """Return the memory limit of the process's control group or of one above it.
+
+    A cluster's scheduler or a container sets such a limit. It is ``None`` if there is
+    no limit.
+    """
+    v2, v1 = cgroup_hierarchy_dirs("memory", cgroup_root=root, self_cgroup=membership)
+    files = [group / "memory.max" for group in v2]
+    files += [group / "memory.limit_in_bytes" for group in v1]
+    limits: list[int] = []
+    for file in files:
+        try:
+            limit = _positive_int(file.read_text())
+        except OSError:
+            continue
+        if limit is not None:  # Version 2 writes "max" if there is no limit.
+            limits.append(limit)
+    return min(limits, default=None)
+
+
+def _dask_memory_limit() -> int | None:
+    """Return the memory limit of the Dask worker in this process, or ``None``."""
+    distributed = sys.modules.get("distributed")
+    if distributed is None:
+        return None
+    try:
+        return distributed.get_worker().memory_manager.memory_limit
+    except ValueError:  # There is no worker here.
+        return None
+
+
+@cache
+def memory_limit() -> int:
+    """Return how much memory the process may use, in bytes.
+
+    This is the smallest of the memory of the computer, the memory limit of a
+    container, the allocation of a Slurm or HTCondor job, and the limit of a
+    Dask worker. It is read once.
+    """
+    limits = (
+        psutil.virtual_memory().total,
+        _cgroup_memory_limit(),
+        _job_memory_limit(),
+        _dask_memory_limit(),
+    )
+    return min(limit for limit in limits if limit)
+
+
+_memory_sample = (0.0, 0)
+
+
+def memory_in_use() -> int:
+    """Return how much memory the process uses, in bytes, measured every 50 ms."""
+    global _memory_sample  # noqa: PLW0603
+    due, in_use = _memory_sample
+    now = time.monotonic()
+    if now >= due:
+        in_use = psutil.Process().memory_info().rss
+        _memory_sample = now + 0.05, in_use
+    return in_use
+
+
+worker_share: ContextVar[int | None] = ContextVar("pyphi_worker_share", default=None)
+"""The memory that this process may use before its caches stop growing.
+
+It is set in a worker process while that process runs something, and not in the settings,
+because those are recorded with results.
+"""
+
+
+def memory_ceiling() -> int:
+    """Return the memory that the process may use before its caches stop growing.
+
+    This is ``pyphi.config.memory_ceiling_bytes`` if that is set. Otherwise it is
+    ``pyphi.config.memory_ceiling_percentage`` of :func:`memory_limit`, or the share
+    of a worker process if that is less.
+    """
+    settings = config.infrastructure
+    if settings.memory_ceiling_bytes is not None:
+        return settings.memory_ceiling_bytes
+    ceiling = memory_limit() * settings.memory_ceiling_percentage // 100
+    share = worker_share.get()
+    return ceiling if share is None else min(share, ceiling)
+
+
+def memory_full() -> bool:
+    """Return whether the process uses so much memory that its caches should not grow."""
+    return memory_in_use() >= memory_ceiling()
+
+
+def share_memory(workers: int) -> int | None:
+    """Return :data:`worker_share` for each of several worker processes.
+
+    They share what this process leaves of the memory. It is ``None`` if
+    ``pyphi.config.memory_ceiling_bytes`` is set, because that applies to each process.
+    """
+    if config.infrastructure.memory_ceiling_bytes is not None:
+        return None
+    return max(0, memory_ceiling() - memory_in_use()) // workers
 
 
 def get_num_processes() -> int:

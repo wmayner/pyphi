@@ -104,7 +104,7 @@ def test_forward_arrays_respect_state_overrides_and_unit_order(letter):
         selected = np.full_like(cause, np.nan)
         selected[0, 0, 1] = cause[0, 0, 1]
 
-        ra.clear_caches(system)
+        system.clear_caches()
         full = system.forward_repertoire(
             Direction.CAUSE, units, units, mechanism_state=state
         )
@@ -126,7 +126,7 @@ def test_forward_arrays_respect_state_overrides_and_unit_order(letter):
             effect,
         )
 
-        ra.clear_caches(system)
+        system.clear_caches()
         core = ra.forward_repertoire(
             system,
             Direction.CAUSE,
@@ -157,7 +157,7 @@ def test_dense_repertoire_limit_counts_output_entries(system, direction, monkeyp
     sizes = system.substrate.factored_tpm.alphabet_sizes
     entries = math.prod(sizes[u] for u in units)
     state = (0,) * len(units)
-    ra.clear_caches(system)
+    system.clear_caches()
     monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", entries - 1)
     with pytest.raises(ValueError, match="infeasible"):
         system.repertoire(direction, units, units)

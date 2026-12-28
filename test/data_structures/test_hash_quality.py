@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import lru_cache
 from types import FunctionType
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -33,10 +34,7 @@ from pyphi import Substrate
 from pyphi import actual
 from pyphi import examples
 from pyphi import serialize
-from pyphi.cache import registry as cache_registry
-from pyphi.cache.cache_utils import ByteBoundedStore
-from pyphi.cache.cache_utils import _HashedSeq
-from pyphi.cache.content import ContentCache
+from pyphi.cache import ObjectCache
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.data_structures import FrozenMap
@@ -88,11 +86,6 @@ KEY_TYPES: dict[type, Callable[[], Sequence[object]]] = {
     Substrate: lambda: [
         Substrate(np.array([[p], [1 - p]])) for p in np.linspace(0, 0.49, 64)
     ],
-    # The key wrapper built by the module-level ``@cache()`` decorator
-    # (``_make_key``); its hash is the hash of the argument tuple, so it is
-    # only as good as its components — which the backing-dict sweep below
-    # checks by descending into it.
-    _HashedSeq: lambda: [_HashedSeq((n, (0, 1), None)) for n in range(512)],
 }
 
 
@@ -130,20 +123,16 @@ def _key_component_types(key: object, into: set[type]) -> None:
 
 
 def _observed_key_types(run: Callable[[], object]) -> set[type]:
-    """Run ``run`` with the content cache instrumented; return key types seen."""
+    """Run ``run`` and return the types in the keys of every ``ObjectCache``."""
     observed: set[type] = set()
-    original = ContentCache.get_or_compute
+    original = ObjectCache.get
 
-    def instrumented(self, fingerprint, args, compute, *, store=True):
-        _key_component_types(fingerprint, observed)
-        _key_component_types(args, observed)
-        return original(self, fingerprint, args, compute, store=store)
+    def instrumented(self, owner, key, compute):
+        _key_component_types(key, observed)
+        return original(self, owner, key, compute)
 
-    ContentCache.get_or_compute = instrumented
-    try:
+    with mock.patch.object(ObjectCache, "get", instrumented):
         run()
-    finally:
-        ContentCache.get_or_compute = original
     return observed
 
 
@@ -203,55 +192,7 @@ def test_registry_covers_every_observed_key_type(name):
 
 def test_the_instrumentation_actually_sees_the_key_types():
     """Guard the guard: an instrumentation that observes nothing passes vacuously."""
-    assert {Direction, tuple} <= _observed_key_types(_iit4_structure)
-
-
-def _registered_cache_backings() -> dict[str, dict]:
-    """Every registered cache with an inspectable backing dict.
-
-    Covers the module-level ``@cache()`` caches (whose ``_HashedSeq`` keys the
-    ``ContentCache`` instrumentation above never sees) as well as any other
-    dict-backed cache registered with the cache registry.
-    """
-    return {
-        name: policy.backing
-        for name, policy in cache_registry._registry.items()
-        if getattr(policy, "backing", None) is not None
-    }
-
-
-# Capture production registrations during collection. Tests of the registry
-# and memoization decorators may register synthetic caches under any name.
-_PRODUCTION_CACHES = frozenset(_registered_cache_backings())
-
-
-def test_every_key_in_every_registered_cache_is_declared(monkeypatch):
-    """Inspect key components at admission, before eviction or finalization."""
-    from pyphi.partition import directed_tripartition_indices
-
-    cache_registry.clear_all()
-    existing = _registered_cache_backings()
-    observed = set()
-    populated = set()
-    admit = ByteBoundedStore.admit
-
-    def record(store, key, value):
-        _key_component_types(key, observed)
-        populated.add(id(store.data))
-        return admit(store, key, value)
-
-    monkeypatch.setattr(ByteBoundedStore, "admit", record)
-    for run in WORKLOADS.values():
-        run()
-    directed_tripartition_indices(3)
-    examples.basic_system().potential_purviews(Direction.CAUSE, (0,))
-    backings = _registered_cache_backings()
-    required = _PRODUCTION_CACHES | (backings.keys() - existing.keys())
-    missing = {name for name in required if id(backings.get(name)) not in populated}
-    assert not missing, f"no admissions observed for {sorted(missing)}"
-    assert not (
-        undeclared := {t for t in observed if t not in KEY_TYPES and not _trusted(t)}
-    ), undeclared
+    assert {str, tuple, int} <= _observed_key_types(_iit4_structure)
 
 
 def _functools_workload():

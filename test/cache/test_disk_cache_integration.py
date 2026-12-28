@@ -8,6 +8,7 @@ import pytest
 
 from pyphi import System
 from pyphi import examples
+from pyphi import serialize
 from pyphi.cache import disk
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -129,7 +130,7 @@ def test_cache_write_failure_does_not_destroy_the_result(monkeypatch):
     monkeypatch.setattr(disk_module.DiskCache, "put", failing_put)
     monkeypatch.setattr(disk_module.DiskCache, "get", lambda *_args: None)
     monkeypatch.setattr(disk_module, "result_cache_key", lambda *_a, **_k: "test-key")
-    monkeypatch.setattr(disk_module.serialize, "dumps", lambda *_a, **_k: b"blob")
+    monkeypatch.setattr(serialize, "dumps", lambda *_a, **_k: b"blob")
     with config.override(disk_cache_results=True):
         result = disk_module.maybe_disk_cached(
             system=None, kind="sia", compute=lambda: "computed", user_kwargs={}
@@ -209,7 +210,7 @@ def test_serialization_failure_does_not_destroy_result(monkeypatch, tmp_path):
 
     monkeypatch.setattr(disk, "result_cache_key", _fixed_key, raising=True)
     monkeypatch.setattr(disk._RESULT_DISK_CACHE, "get", _always_miss)
-    monkeypatch.setattr(disk.serialize, "dumps", _unserializable)
+    monkeypatch.setattr(serialize, "dumps", _unserializable)
 
     class _System:
         unit_labels = None

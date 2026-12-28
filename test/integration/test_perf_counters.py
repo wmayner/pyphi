@@ -19,28 +19,28 @@ import pyphi
 from pyphi import actual
 from pyphi import config
 from pyphi import examples
-from pyphi.cache import cache_utils
 from pyphi.conf import presets
+from pyphi.parallel import _resources
 from test.golden.perf import FIXTURES_BY_NAME
 from test.golden.perf import count_calls
 from test.golden.perf import count_package_calls
 from test.golden.perf import run_grain
 
 CALLS = {
-    "actual_causation::account": 4875,
-    "basic::analyze": 9222,
-    "basic::complexes": 7258,
-    "basic_iit3_emd::sia": 34570,
-    "basic_iit4_2023::mechanism_mips": 74272,
-    "basic_iit4_2023::phi_structure": 9359,
-    "basic_iit4_2023::repertoires": 7279,
-    "basic_iit4_2023::sia": 2162,
-    "basic_iit4_2026::sia": 2069,
-    "macro::search": 10438,
-    "multivalued_k3_tiny_iit4_2023::sia": 1776,
+    "actual_causation::account": 4534,
+    "basic::analyze": 8856,
+    "basic::complexes": 6989,
+    "basic_iit3_emd::sia": 31082,
+    "basic_iit4_2023::mechanism_mips": 70879,
+    "basic_iit4_2023::phi_structure": 8961,
+    "basic_iit4_2023::repertoires": 6110,
+    "basic_iit4_2023::sia": 2080,
+    "basic_iit4_2026::sia": 1987,
+    "macro::search": 10019,
+    "multivalued_k3_tiny_iit4_2023::sia": 1699,
     # Ten units: the cost grows with the size of the system, not of a mechanism.
-    "ring10_iit4_2026::specified_state": 2680,
-    "rule110_iit4_2023::phi_structure": 27158,
+    "ring10_iit4_2026::specified_state": 2533,
+    "rule110_iit4_2023::phi_structure": 25873,
 }
 
 
@@ -79,11 +79,11 @@ def _count(key):
     else:
         name, grain = key.split("::")
         preset, run = {}, partial(run_grain, FIXTURES_BY_NAME[name], grain)
-    # Every 50 ms, the caches measure the memory in use and add up their sizes. Do it
-    # once and then stop their clock, so that the count doesn't depend on the speed.
-    now = cache_utils.time.monotonic()
+    # The caches measure the memory in use every 50 ms. Stop the clock, so that the count
+    # doesn't depend on the speed.
+    now = _resources.time.monotonic()
     with (
-        mock.patch.object(cache_utils, "time", SimpleNamespace(monotonic=lambda: now)),
+        mock.patch.object(_resources, "time", SimpleNamespace(monotonic=lambda: now)),
         config.override(
             **preset, parallel=False, progress_bars=False, validate_phi_bounds=True
         ),
@@ -92,7 +92,6 @@ def _count(key):
         # it out, so that the count doesn't depend on what ran before.
         run()
         pyphi.cache.clear_all()
-        cache_utils._governor.make_room(0)
         return count_package_calls(run)
 
 
