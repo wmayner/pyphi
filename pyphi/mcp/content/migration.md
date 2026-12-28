@@ -524,8 +524,9 @@ read this section before anything else.
   `intrinsic_specification` column; `Complex.to_pandas()` adds
   `unit_indices`; `Analysis.to_pandas()` starts with `formalism`, `subset`,
   `state` (the substrate's state, as in sweep rows) and `current_state` (the
-  subset's); the `partition` column of landscape and optimization tables uses
-  the SIA string (`2 parts: AB | C; cut C→A, C→B`, `None` for no partition).
+  subset's); sweep, landscape and optimization tables describe a SIA with the
+  same columns, whose `partition` uses the SIA string (`2 parts: AB | C; cut C→A, C→B`,
+  `None` for no partition).
   Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
   longer counts candidates excluded without computing φₛ, which a "Gated
@@ -552,9 +553,12 @@ read this section before anything else.
 | `seed=` on `sweep`, `campaign.prepare`, `campaign.prepare_ces` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
 | `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; saved results load; `best_objective` and the trajectory `objective` column keep their names |
+| `optimize(...)` with the default `quantity="signed_normalized_phi"` (normalized φₛ) | default `quantity="signed_phi"` (φₛ) |
+| `OptimizationResult.config_snapshot`, `settings["selection"]`, `settings["verified_mip_search"]` | `OptimizationResult.config`; saved results load |
 | `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None, limit=1_000_000)`; `limit` keyword-only on both |
 | `actual.sia(..., **kwargs)` and `System` mechanism queries with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize`, `sequential_threshold`; anything else is a `TypeError` |
 | `SubstratePosterior.sample` with neither or both of `seed` and `rng` raised `ValueError` | raises `TypeError` |
+| module `pyphi.estimate` | `pyphi.inference` (or `pyphi.estimate_substrate`, `pyphi.phi_posterior`) |
 | modules `pyphi.analyze`, `pyphi.sweep`, `pyphi.optimize` | `pyphi.analysis`, `pyphi.sweeps`, `pyphi.optimization` (or `pyphi.Analysis`, `pyphi.SweepResult`, `pyphi.OptimizationResult`) |
 | `StateSpecification.intrinsic_information` / `runner_up_intrinsic_information`; `System.intrinsic_information(...)`; `iit4.system_intrinsic_information` | `intrinsic_specification` / `runner_up_intrinsic_specification`; `System.intrinsic_specification(...)`; `iit4.system_intrinsic_specification` |
 | `purview_state` on RIA / MICE and in `to_pandas()` | `current_state` |
@@ -575,6 +579,7 @@ read this section before anything else.
 | `estimate_analysis`, `phi_posterior` without `formalism=` | both take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate` / `mean_dynamics` with positional `seed` or `rng` (`rng` won when both were given) | `seed=` and `rng=` keyword-only; giving both raises `TypeError` |
 | `ConfigSnapshot.as_kwargs()` / `FormalismConfig.as_kwargs()` (rc1–rc4) | removed; pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
+| `landscape_section(...)` skipped unreachable states by default | raises; `on_unreachable="skip"` |
 | `analyze_trajectory(..., unreachable=...)` / `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` |
 | per-level `parallel_*_evaluation["parallel"] = False` defaults (rc1–rc4) | five recommended levels default to `True`, so `pyphi.config.parallel = True` works uniformly |
 

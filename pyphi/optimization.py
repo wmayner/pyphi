@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
+from scipy.optimize import differential_evolution
 
 from pyphi._progress import tqdm
 from pyphi._units import as_integer
@@ -36,7 +37,6 @@ from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import materialize_state
 from pyphi._workflow import materialize_subset
-from pyphi._workflow import optional_float as _optional_float
 from pyphi._workflow import run_batch
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
@@ -53,12 +53,13 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
-from pyphi.landscape import _QUANTITIES
-from pyphi.landscape import _analyze
+from pyphi.landscape import _check_quantity
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
+from pyphi.sweeps import _quantity_frame
+from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
 # Infinite, because scipy takes candidates with the same finite score for a
@@ -67,17 +68,6 @@ _UNREACHABLE_SCORE = math.inf
 
 # For the clamped objectives the caller controls the early stop.
 _CLAMPED_QUANTITIES = frozenset({"phi", "normalized_phi"})
-
-# The columns of a trajectory row that describe the selection behind the
-# objective.
-_SELECTION_COLUMNS = (
-    "partition",
-    "cause_state",
-    "effect_state",
-    "partition_margin",
-    "cause_state_margin",
-    "effect_state_margin",
-)
 
 
 def _evaluates_every_partition(quantity: Any) -> bool:
@@ -163,23 +153,7 @@ def weight_axes(
     )
 
 
-def _objective_value(sia: Any, objective: Any) -> float:
-    """The natural (maximization-convention) objective scalar for one SIA."""
-    if callable(objective):
-        value: Any = objective(sia)
-        return float(value)
-    try:
-        value = getattr(sia, objective)
-    except AttributeError:
-        raise ValueError(
-            f"quantity {objective!r} is not available on "
-            f"{type(sia).__name__}; choose a quantity the requested "
-            f"formalism provides (e.g. quantity='phi')"
-        ) from None
-    return _optional_float(value)
-
-
-def _eval_one(
+def _evaluate(
     theta: NDArray[Any],
     *,
     builder: Callable[[NDArray[Any]], Any],
@@ -187,38 +161,19 @@ def _eval_one(
     subset: Sequence[int] | None,
     quantity: Any,
     skip: bool,
-) -> dict[str, Any]:
-    """Evaluate one candidate with the active settings.
+) -> tuple[float, Any]:
+    """Return the value and the analysis of a candidate, with the active settings.
 
-    With ``skip``, a candidate whose state is unreachable gets a row without
-    values. ``theta`` is first-positional and the rest keyword-only so a
-    ``functools.partial`` over the fixed arguments is a picklable one-argument
-    worker for ``map_reduce``.
+    They are NaN and None if its state is unreachable and ``skip`` is true.
     """
     try:
-        row, sia = _analyze(builder(np.asarray(theta)), state, subset)
+        sia = System(builder(np.asarray(theta)), state, subset=subset).sia()
     except _UNREACHABLE:
-        if not skip:
-            raise
-        return {
-            "objective": math.nan,
-            "reachable": False,
-            "partition": None,
-            "cause_state": None,
-            "effect_state": None,
-            "partition_margin": math.nan,
-            "cause_state_margin": math.nan,
-            "effect_state_margin": math.nan,
-            "_sia": None,
-        }
-    # Selection margins and state specifications exist only on IIT 4.0
-    # SIAs; other formalisms' rows carry None/NaN in those columns.
-    return {
-        "objective": _objective_value(sia, quantity),
-        "reachable": True,
-        **{column: row[column] for column in _SELECTION_COLUMNS},
-        "_sia": sia,
-    }
+        if skip:
+            return math.nan, None
+        raise
+    value: Any = quantity(sia) if callable(quantity) else getattr(sia, quantity)
+    return float(value), sia
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -245,12 +200,10 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
           generation, both counted from 0.
         - ``p0``, ``p1`` and so on: the parameters.
         - ``objective``: the optimized quantity.
-        - ``reachable``: whether the state can be reached. If not, the remaining
-          columns and ``objective`` are empty.
-        - ``partition``, ``cause_state``, ``effect_state``: the minimum partition
-          and the specified states.
-        - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``:
-          how far the next best candidate for each was from being selected.
+        - ``reachable``: whether the state can be reached. If not, ``objective`` and
+          the remaining columns are empty.
+        - ``phi``, ``normalized_phi`` and the other columns that describe a system
+          analysis in a :class:`~pyphi.sweeps.SweepResult`.
     bounds : list of tuple of float
         The lower and upper bound of each parameter.
     seed : int
@@ -260,18 +213,14 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
     quantity_name : str
         The name of the optimized quantity, or ``"<callable>"`` for a function.
     settings : dict
-        The settings of the search (``backend``, ``popsize``, ``maxiter``, ``tol``)
-        and how the best candidate was selected (``selection``,
-        ``verified_mip_search``).
-    config_snapshot : dict
-        The numerical precision, the version of IIT and the value of
-        ``shortcircuit_sia`` in the analyses.
+        The settings of the search: ``backend``, ``popsize``, ``maxiter`` and
+        ``tol``.
     n_evaluations : int
         The number of candidates tried.
     n_unreachable : int
         The number of candidates whose state could not be reached.
     config : ConfigSnapshot or None
-        The full configuration of the analyses.
+        The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
 
@@ -291,7 +240,6 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
     goal: str
     quantity_name: str
     settings: dict[str, Any]
-    config_snapshot: dict[str, Any]
     n_evaluations: int
     n_unreachable: int
     config: ConfigSnapshot | None = None
@@ -318,7 +266,6 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
             and self.goal == other.goal
             and self.quantity_name == other.quantity_name
             and self.settings == other.settings
-            and self.config_snapshot == other.config_snapshot
             and self.n_evaluations == other.n_evaluations
             and self.n_unreachable == other.n_unreachable
             and scientific_config(self.config) == scientific_config(other.config)
@@ -377,46 +324,6 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
                 f"{format_value(float(self.best_objective))})"
             ),
         )
-
-
-def _eval_batch(
-    builder: Callable[[NDArray[Any]], Any],
-    thetas: list[NDArray[Any]],
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    formalism: str | None,
-    quantity: Any,
-    parallel: bool,
-    *,
-    skip: bool = True,
-) -> list[dict[str, Any]]:
-    """Evaluate a whole population, sequentially or through ``map_reduce``.
-
-    Delegates to :func:`pyphi._workflow.run_batch` with one level of
-    parallelism (outer ``map_reduce``, inner ``parallel=False`` and
-    ``progress_bars=False``). Neither branch draws a progress bar;
-    :func:`optimize` draws one over generations.
-    """
-    extra_overrides = (
-        {"shortcircuit_sia": False} if _evaluates_every_partition(quantity) else None
-    )
-    cell_fn = functools.partial(
-        _eval_one,
-        builder=builder,
-        state=state,
-        subset=subset,
-        quantity=quantity,
-        skip=skip,
-    )
-    return run_batch(
-        cell_fn,
-        thetas,
-        formalism=formalism,
-        extra_overrides=extra_overrides,
-        parallel=parallel,
-        progress=False,
-        chunksize=1,
-    )
 
 
 def _without_repeats(
@@ -478,8 +385,6 @@ def _check_inputs(
     An unreachable state at the midpoint is not an input error: the search
     handles unreachable candidates according to ``on_unreachable``.
     """
-    from pyphi.system import System
-
     midpoint = np.array([(lo + hi) / 2 for lo, hi in box])
     try:
         substrate = builder(midpoint)
@@ -498,7 +403,7 @@ def optimize(
     bounds: Sequence[tuple[float, float]],
     *,
     seed: int,
-    quantity: Any = "signed_normalized_phi",
+    quantity: Any = "signed_phi",
     goal: str = "maximize",
     x0: NDArray[Any] | None = None,
     popsize: int = 15,
@@ -511,11 +416,6 @@ def optimize(
     progress: bool | None = None,
 ) -> OptimizationResult:
     """Search for the substrate parameters that maximize φₛ or another quantity.
-
-    By default, the *normalized* φₛ is maximized. It usually changes more smoothly
-    with the parameters, but the result can have a much lower φₛ than other
-    candidates that were tried. For the largest φₛ itself, use ``quantity="phi"``
-    (see Notes).
 
     The search is :func:`scipy.optimize.differential_evolution`. It starts from
     random candidates within the bounds and combines the better ones to propose
@@ -538,9 +438,9 @@ def optimize(
         The seed of the random numbers, at least 0. The same seed gives the same
         result.
     quantity : str or callable, optional
-        What to optimize: ``"phi"``, ``"normalized_phi"``, ``"signed_phi"`` or
-        ``"signed_normalized_phi"`` (the default), or a function that takes the
-        :class:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis` of a candidate
+        What to optimize: ``"signed_phi"`` (the default), ``"phi"``,
+        ``"signed_normalized_phi"`` or ``"normalized_phi"``, or a function that takes
+        the :class:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis` of a candidate
         and returns a number, or ``NaN`` to rule the candidate out. IIT 3.0 has only
         ``"phi"``, which then has to be given.
     goal : {"maximize", "minimize"}, optional
@@ -591,21 +491,21 @@ def optimize(
         ``state`` or ``subset`` does not fit the substrate, or ``builder`` returns
         different substrates for the same parameters.
     TypeError
-        If ``seed``, ``popsize`` or ``maxiter`` is not an integer, or ``quantity``
-        is neither a name nor a function.
+        If ``seed``, ``popsize`` or ``maxiter`` is not an integer.
     StateUnreachableError
         If the state of a candidate cannot be reached and ``on_unreachable`` is
         ``"raise"``.
 
     Notes
     -----
-    The default quantity, ``"signed_normalized_phi"``, is φₛ divided by the capacity
-    of the minimum partition, before a negative value is replaced by 0. Candidates
-    with φₛ = 0 therefore still differ from each other, which shows where to look
-    next, and the value usually does not jump where another partition becomes the
-    minimum partition. φₛ can jump there, so two candidates with nearly the same
-    normalized value can differ in φₛ by a factor of 2 or more. The notes of
-    :mod:`pyphi.landscape` describe how each quantity changes with a parameter.
+    The default quantity, ``"signed_phi"``, is φₛ before a negative value is replaced
+    by 0. Its largest value is the largest φₛ, and candidates with φₛ = 0 still
+    differ from each other, which shows where to look next. φₛ can jump where another
+    partition becomes the minimum partition. ``"signed_normalized_phi"``, which is
+    divided by the capacity of that partition, usually does not jump there, but its
+    largest value can belong to a candidate with a much lower φₛ than others. The
+    notes of :mod:`pyphi.landscape` describe how each quantity changes with a
+    parameter.
 
     With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_sia`` setting
     applies, so an analysis can stop early where φₛ = 0. With other quantities, every
@@ -626,33 +526,19 @@ def optimize(
     >>> round(result.best_objective, 1)
     0.5
     """
-    from scipy.optimize import differential_evolution
-
     start = time.perf_counter()
-    if isinstance(quantity, str) and quantity not in _QUANTITIES:
-        raise ValueError(
-            f"unknown quantity {quantity!r}; expected one of "
-            f"{', '.join(sorted(_QUANTITIES))}, or a callable"
-        )
-    if not (isinstance(quantity, str) or callable(quantity)):
-        raise TypeError(
-            "quantity must be a quantity name or callable; "
-            f"got {type(quantity).__name__}"
-        )
     formalism = presets.canonical(formalism)
+    if not callable(quantity):
+        _check_quantity(quantity, formalism)
     if goal not in ("maximize", "minimize"):
         raise ValueError(f"goal must be 'maximize' or 'minimize', got {goal!r}")
-    on_unreachable_mode = check_on_unreachable(on_unreachable)
-    skip_unreachable = on_unreachable_mode == "skip"
-    # Coerced before the search: the seed is recorded on the result, and the
-    # budget is saved with it, so neither may be a type that fails afterwards.
-    seed = as_integer("seed", seed)
-    if seed < 0:
-        raise ValueError(f"seed must be non-negative (got {seed})")
+    skip = check_on_unreachable(on_unreachable) == "skip"
+    parallel = check_parallel_flag(parallel)
+    show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
+    # The result keeps these numbers, so they must be of a type that can be saved.
+    seed = as_integer("seed", seed, minimum=0)
     popsize = as_integer("popsize", popsize, minimum=1)
-    maxiter = as_integer("maxiter", maxiter)
-    if maxiter < 0:
-        raise ValueError(f"maxiter must be non-negative (got {maxiter})")
+    maxiter = as_integer("maxiter", maxiter, minimum=0)
     tol = float(tol)
     if not (math.isfinite(tol) and tol >= 0.0):
         raise ValueError(f"tol must be non-negative and finite (got {tol!r})")
@@ -674,73 +560,63 @@ def optimize(
     state_arg = materialize_state(state)
     subset_arg = materialize_subset(subset)
     _check_inputs(builder, box, state_arg, subset_arg, formalism)
-    sign = -1.0 if goal == "maximize" else 1.0  # DE minimizes sign*objective
-    show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
-    use_parallel = fallback(
-        check_parallel_flag(parallel), config.infrastructure.parallel
+    sign = -1.0 if goal == "maximize" else 1.0  # scipy minimizes
+    overrides = (
+        {"shortcircuit_sia": False} if _evaluates_every_partition(quantity) else {}
     )
-    quantity_name = quantity if isinstance(quantity, str) else "<callable>"
-
-    every_partition = _evaluates_every_partition(quantity)
-    extra_overrides = {"shortcircuit_sia": False} if every_partition else {}
-    # Read inside the resolved configuration context where candidates run.
-    with config.override(**formalism_preset(formalism), **extra_overrides):
+    with config.override(**formalism_preset(formalism), **overrides):
         resolved_config = config.snapshot()
-        config_snapshot = {
-            "precision": resolved_config.numerics.precision,
-            "formalism": resolved_config.formalism.iit.version,
-            "shortcircuit_sia": resolved_config.formalism.iit.shortcircuit_sia,
-        }
+    evaluate = functools.partial(
+        _evaluate,
+        builder=builder,
+        state=state_arg,
+        subset=subset_arg,
+        quantity=quantity,
+        skip=skip,
+    )
 
-    rows: list[dict[str, Any]] = []
-    # Only the best candidate's SIA is retained; keeping every candidate's
-    # full SIA would grow memory linearly with the number of evaluations.
-    best_index: int | None = None
-    best_value = 0.0
-    best_sia_seen: Any = None
+    candidates: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
+    # Only the best analysis is kept, since those of all candidates can fill the memory.
+    best_params: NDArray[Any] | None = None
+    best_value, best_sia = math.nan, None
     generation = 0
     # scipy evaluates the initial population and then one population per
     # generation, each in one call of the objective.
     bar = tqdm(total=maxiter + 1, desc="Optimizing", unit="generation", disable=not show)
 
     def batch_objective(population: NDArray[Any]) -> NDArray[Any]:
-        nonlocal generation, best_index, best_value, best_sia_seen
-        # scipy hands a (D, S) matrix under vectorized=True.
-        thetas = [population[:, i] for i in range(population.shape[1])]
-        evaluated = _eval_batch(
-            builder,
+        nonlocal generation, best_params, best_value, best_sia
+        # Each column is a candidate.
+        thetas = list(population.T)
+        outcomes = run_batch(
+            evaluate,
             thetas,
-            state_arg,
-            subset_arg,
-            formalism,
-            quantity,
-            use_parallel,
-            skip=skip_unreachable,
+            formalism=formalism,
+            extra_overrides=overrides,
+            parallel=parallel,
+            progress=False,
         )
-        scores = np.full(len(evaluated), _UNREACHABLE_SCORE)
-        for member, (theta, row) in enumerate(zip(thetas, evaluated, strict=True)):
-            record = {
-                "eval": len(rows),
-                "generation": generation,
-                **{f"p{d}": float(theta[d]) for d in range(len(theta))},
-                "objective": row["objective"],
-                "reachable": row["reachable"],
-                "partition": row["partition"],
-                "cause_state": row["cause_state"],
-                "effect_state": row["effect_state"],
-                "partition_margin": row["partition_margin"],
-                "cause_state_margin": row["cause_state_margin"],
-                "effect_state_margin": row["effect_state_margin"],
-            }
-            rows.append(record)
-            value = record["objective"]
-            if value is None or math.isnan(float(value)):
+        scores = np.full(len(thetas), _UNREACHABLE_SCORE)
+        for member, (theta, (value, sia)) in enumerate(
+            zip(thetas, outcomes, strict=True)
+        ):
+            candidates.append(
+                {
+                    "eval": len(candidates),
+                    "generation": generation,
+                    **{f"p{i}": float(parameter) for i, parameter in enumerate(theta)},
+                    "objective": value,
+                    "reachable": sia is not None,
+                }
+            )
+            records.append({} if sia is None else sia._pandas_record())
+            if math.isnan(value):
                 continue
-            scores[member] = sign * float(value)
-            if best_index is None or scores[member] < sign * best_value:
-                best_index = len(rows) - 1
-                best_value = float(value)
-                best_sia_seen = row["_sia"]
+            scores[member] = sign * value
+            # The first of several equal candidates is kept.
+            if best_params is None or scores[member] < sign * best_value:
+                best_params, best_value, best_sia = np.array(theta), value, sia
         generation += 1
         bar.update(1)
         return scores
@@ -777,20 +653,11 @@ def optimize(
     finally:
         bar.close()
 
-    trajectory = pd.DataFrame(rows)
+    trajectory = pd.concat(
+        [pd.DataFrame(candidates), _quantity_frame(records, "sia")], axis=1
+    )
     n_unreachable = int(np.count_nonzero(~trajectory["reachable"].to_numpy()))
-    # Derive the best from the logged evaluations (not `outcome`) so
-    # best_params / best_sia / best_objective stay mutually consistent and
-    # match the table. The running best skips NaN (unreachable) rows and
-    # keeps the first occurrence on exact ties; the default RangeIndex makes
-    # `best_index` line up with the trajectory rows.
-    param_cols = [f"p{d}" for d in range(len(box))]
-    if best_index is not None:
-        best_row = best_index
-        best_objective = best_value
-        best_params = trajectory.iloc[best_row][param_cols].to_numpy(dtype=float)
-        best_sia = best_sia_seen
-    else:
+    if best_params is None:
         warnings.warn(
             f"no candidate has a value, so there is no best one: state {state_arg} "
             f"was unreachable for {n_unreachable} of the {len(trajectory)} candidates. "
@@ -798,49 +665,36 @@ def optimize(
             PyPhiWarning,
             stacklevel=2,
         )
-        best_objective = math.nan
         best_params = np.asarray(outcome.x, dtype=float)
-        best_sia = None
-    # Rebuild under the same scientific settings as the workers and
-    # independently verify the selected SIA. A stochastic builder must
-    # never silently attach a new substrate to a previous evaluation.
     with config.override(
         formalism=resolved_config.formalism, numerics=resolved_config.numerics
     ):
         best_substrate = builder(best_params.copy())
         if best_sia is not None:
-            _, verified = _analyze(best_substrate, state_arg, subset_arg)
-            if (
-                verified.system_fingerprint != best_sia.system_fingerprint
-                or verified != best_sia
-            ):
+            best_system = System(best_substrate, state_arg, subset=subset_arg)
+            if best_system.fingerprint != best_sia.system_fingerprint:
                 raise ValueError(
-                    "The winning candidate changed on re-evaluation. "
-                    "Use a deterministic substrate builder."
+                    "The builder returned another substrate for the best parameters "
+                    "when it was called with them again. It must always return the "
+                    "same substrate for the same parameters."
                 )
-            best_sia = verified
 
     return OptimizationResult(
         best_params=best_params,
-        best_objective=float(best_objective),
+        best_objective=best_value,
         best_substrate=best_substrate,
         best_sia=best_sia,
         trajectory=trajectory,
         bounds=box,
         seed=seed,
         goal=goal,
-        quantity_name=quantity_name,
+        quantity_name=quantity if isinstance(quantity, str) else "<callable>",
         settings={
             "backend": "scipy.differential_evolution",
-            "selection": "best_sampled" if best_sia is not None else "unreachable",
-            "verified_mip_search": resolved_config.formalism.iit.mip_search
-            if best_sia is not None
-            else None,
             "popsize": popsize,
             "maxiter": maxiter,
             "tol": tol,
         },
-        config_snapshot=config_snapshot,
         n_evaluations=len(trajectory),
         n_unreachable=n_unreachable,
         config=resolved_config,

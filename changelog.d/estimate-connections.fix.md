@@ -1,0 +1,1 @@
+`estimate_analysis` counts only the purviews that the transition probabilities connect with a mechanism, as the analysis does. Without `cm=` it used to count every set of units: for a ring of 8 units it reported 130,050 purviews, of which the analysis considers 196. The MCP server therefore refused small analyses as too large.

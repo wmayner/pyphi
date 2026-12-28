@@ -121,8 +121,8 @@ def _cell_weights(
     whether that is because counting stopped at :data:`_COUNT_LIMIT`.
 
     The work that is the same for every state is counted once for each version,
-    subset and network of connections, since it doesn't depend on the
-    probabilities. A check for each state then adds the work of extra partition
+    subset and network of connections, since nothing else about the probabilities
+    matters. A check for each state then adds the work of extra partition
     searches, and of an unrestricted distinction search, when its intrinsic
     specification is tied.
     """
@@ -133,7 +133,7 @@ def _cell_weights(
         return [1.0] * len(cells), none, none
     networks = {
         label: (
-            substrate.cm.tobytes(),
+            substrate._effective_cm.tobytes(),
             substrate.factored_tpm.alphabet_sizes,
             tuple(map(substrate.factored_tpm.parents, substrate.unit_indices)),
             tuple(substrate.unit_labels),

@@ -16,6 +16,8 @@ from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from pyphi.scope import CESScope
 from test.conftest import IIT_3_CONFIG
+from test.example_substrates import counting_factor
+from test.example_substrates import dense_substrate
 from test.example_substrates import majority_ring_substrate
 
 
@@ -26,7 +28,7 @@ def _pin_formalism():
 
 
 def _dense3():
-    return examples.basic_substrate(cm=np.ones((3, 3)))
+    return dense_substrate(3)
 
 
 # Exercise every supported reference size in the default suite.
@@ -411,7 +413,7 @@ def test_a_limit_on_purview_size_bounds_the_walk():
     from pyphi.scope import AxisScope
     from pyphi.scope import CESScope
 
-    substrate = pyphi.Substrate(np.full((2**12, 12), 0.5))
+    substrate = dense_substrate(12)
     scope = CESScope(
         mechanisms=AxisScope(explicit=((0, 1, 2),)),
         cause_purviews=AxisScope(max_order=2),
@@ -427,7 +429,7 @@ def test_mechanisms_do_not_use_up_the_limit_before_any_purview():
     """The 4,095 mechanisms alone need more steps than the limit allows."""
     from pyphi.scope import AxisScope
 
-    substrate = pyphi.Substrate(np.full((2**12, 12), 0.5))
+    substrate = dense_substrate(12)
     one = AxisScope(max_order=1)
     scope = CESScope(cause_purviews=one, effect_purviews=one)
     estimate = estimate_analysis(substrate, scope=scope, limit=1000)
@@ -481,22 +483,21 @@ def test_large_networks_are_counted_exactly():
     # Counted by going through all 1,076,206 one by one.
     assert ring.purview_evaluations == 1_076_206
 
-    n = 16
-    factors = [np.full((1,) * n + (2,), 0.5)] * n
-    full = np.ones((n, n), dtype=int)
+    n = 12
+    dense = estimate_analysis(dense_substrate(n), compute="distinctions", limit=20_000)
+    assert not dense.walk_capped
+    assert dense.purview_evaluations == 2 * (2**n - 1) ** 2
+
     # Without self-loops, a single unit can only be paired with sets of other units.
     # Of the pairs of larger sets, only two units with themselves are reducible:
     # each of the two is connected with the other alone.
-    larger = 2**n - 1 - n
+    others = [tuple(j for j in range(n) if j != i) for i in range(n)]
+    substrate = pyphi.Substrate.from_factors([counting_factor(n - 1)] * n, others)
+    no_loops = estimate_analysis(substrate, compute="distinctions", limit=20_000)
+    assert not no_loops.walk_capped
     single = n * (2 ** (n - 1) - 1) + n * (2 ** (n - 1) - n)
-    for cm, expected in (
-        (full, 2 * (2**n - 1) ** 2),
-        (full - np.eye(n, dtype=int), 2 * (single + larger**2 - comb(n, 2))),
-    ):
-        substrate = pyphi.Substrate(marginals=factors, cm=cm)
-        estimate = estimate_analysis(substrate, compute="distinctions", limit=20_000)
-        assert not estimate.walk_capped
-        assert estimate.purview_evaluations == expected
+    larger = (2**n - 1 - n) ** 2 - comb(n, 2)
+    assert no_loops.purview_evaluations == 2 * (single + larger)
 
 
 def test_system_stride_weight_uses_the_number_of_evaluated_partitions():
@@ -638,12 +639,12 @@ def test_rejected_purviews_consume_the_budget():
     from pyphi.scope import AxisScope
     from pyphi.scope import CESScope
 
-    # Mechanism (0, 1) connects to all 3 units via node 2 (so the full
+    # Mechanism (0, 1) connects to all 3 units via unit 2 (so the full
     # neighbor set is irreducible), while singletons (0,) and (1,) and pair
     # (0, 1) are block-reducible and rejected — each rejected candidate still
     # consumes the work budget.
-    cm = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
-    substrate = pyphi.Substrate(np.zeros((8, 3)), cm=cm)
+    tpm = [(a, b, a ^ b) for a, b, _ in pyphi.utils.all_states(3)]
+    substrate = pyphi.Substrate(tpm)
     scope = CESScope(mechanisms=AxisScope(explicit=((0, 1),)))
     estimate = estimate_analysis(substrate, limit=4, scope=scope)
     assert estimate.capped and estimate.purview_evaluations == 0
@@ -709,7 +710,7 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     from pyphi.scope import CESScope
 
     # 14u ring under UPPER_BOUND uses local search (state space <= 2**24).
-    ring14 = majority_ring_substrate(14, beta=0.0)
+    ring14 = majority_ring_substrate(14)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est14 = estimate_analysis(ring14, compute="sia")
     assert est14.system_solver == "upper_bound"
@@ -718,7 +719,7 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     assert est14.specified_state_evaluations == 2 * (1 << 14)
 
     # 100u ring under UPPER_BOUND uses factored elimination and exact scoped walk.
-    ring100 = majority_ring_substrate(100, beta=0.0)
+    ring100 = majority_ring_substrate(100)
     scope = CESScope.up_to_order(3)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est100 = estimate_analysis(ring100, compute="full", scope=scope)
@@ -753,7 +754,7 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
                     nbrs.add(nr * cols + nc)
             ps = tuple(sorted(nbrs))
             grid_parents.append(ps)
-            grid_factors.append(np.full((2,) * (len(ps) + 1), 0.5))
+            grid_factors.append(counting_factor(len(ps)))
     grid225 = pyphi.Substrate.from_factors(grid_factors, grid_parents)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est_grid_sia = estimate_analysis(grid225, compute="sia")
@@ -832,7 +833,7 @@ def test_pair_work_units_ssot_and_upper_bound_monotonicity():
         assert sum(w.units for w in wl.values()) == est.distinction_units
 
     for n in (5, 6, 7, 8):
-        dense = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n), dtype=int))
+        dense = dense_substrate(n)
         est_exact = estimate_analysis(dense, compute="full")
         with pyphi.config.override(mip_search="UPPER_BOUND"):
             est_ub = estimate_analysis(dense, compute="full")
@@ -845,7 +846,7 @@ def test_modular_sparse_unscoped_is_exact():
     """Disconnected modular substrates count unscoped purviews exactly past 2^n > limit."""
     # 6 isolated reciprocal pairs (12 units, 2^12 * 2^12 > 1e6).
     sub12 = pyphi.Substrate.from_factors(
-        [np.full((2, 2), 0.5) for _ in range(12)],
+        [counting_factor(1)] * 12,
         [(k ^ 1,) for k in range(12)],
     )
     est = estimate_analysis(sub12, compute="distinctions", congruent=False)

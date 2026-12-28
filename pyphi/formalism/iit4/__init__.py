@@ -743,28 +743,38 @@ class SystemIrreducibilityAnalysis(
             return None
         return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
+    def _binding(self, cause_phi: float | None, effect_phi: float | None) -> str | None:
+        """Name the smallest of φ_c, φ_e and, if the requirement applies, ii(s).
+
+        That term determines φₛ. Terms that are equal within the tolerance are joined
+        by ``"+"``, so terms that are equal by symmetry always give the same text.
+        ``None`` if no partition was evaluated.
+        """
+        if cause_phi is None or effect_phi is None:
+            return None
+        terms = {"cause": cause_phi, "effect": effect_phi}
+        if self._applies_requirement() and self.intrinsic_information is not None:
+            terms["intrinsic_information"] = self.intrinsic_information
+        smallest = min(terms.values())
+        precision = _recorded_precision(self)
+        return "+".join(
+            name
+            for name, value in terms.items()
+            if numerics.eq(value, smallest, precision=precision)
+        )
+
     def _pandas_record(self):
         from pyphi.models.quality import system_quality
 
-        return {
-            **system_quality(self),
+        record = {
             "phi": float(self.phi),
-            "pre_specificity_phi": _optional_float(self.pre_specificity_phi),
             "normalized_phi": float(self.normalized_phi),
+            "signed_phi": _optional_float(self.signed_phi),
+            "signed_normalized_phi": _optional_float(self.signed_normalized_phi),
+            "pre_specificity_phi": _optional_float(self.pre_specificity_phi),
+            "is_irreducible": bool(self),
             "intrinsic_information": _optional_float(self.intrinsic_information),
             "integrated_fraction": _optional_float(self.integrated_fraction),
-            "cause_intrinsic_specification": self.intrinsic_specification[
-                Direction.CAUSE
-            ],
-            "effect_intrinsic_specification": self.intrinsic_specification[
-                Direction.EFFECT
-            ],
-            "cause_intrinsic_differentiation": _optional_float(
-                (self.intrinsic_differentiation or {}).get(Direction.CAUSE)
-            ),
-            "effect_intrinsic_differentiation": _optional_float(
-                (self.intrinsic_differentiation or {}).get(Direction.EFFECT)
-            ),
             "subset": None
             if self.unit_indices is None
             else tuple(int(i) for i in self.unit_indices),
@@ -773,10 +783,29 @@ class SystemIrreducibilityAnalysis(
             if self.partition is not None
             else None,
             "partition_margin": _optional_float(self.partition_margin),
-            "cause_state_margin": _optional_float(self.state_margins[Direction.CAUSE]),
-            "effect_state_margin": _optional_float(self.state_margins[Direction.EFFECT]),
             "effectively_tied": self.effectively_tied,
         }
+        for direction in Direction.both():
+            side = self[direction]
+            state = None if self.system_state is None else self.system_state[direction]
+            name = direction.name.lower()
+            record |= {
+                f"{name}_phi": None
+                if side is None
+                else float(side.phi if side.signed_phi is None else side.signed_phi),
+                f"{name}_state": None
+                if state is None
+                else tuple(int(x) for x in state.state),
+                f"{name}_state_margin": _optional_float(self.state_margins[direction]),
+                f"{name}_intrinsic_specification": self.intrinsic_specification[
+                    direction
+                ],
+                f"{name}_intrinsic_differentiation": _optional_float(
+                    (self.intrinsic_differentiation or {}).get(direction)
+                ),
+            }
+        record["binding"] = self._binding(record["cause_phi"], record["effect_phi"])
+        return {**record, **system_quality(self)}
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__

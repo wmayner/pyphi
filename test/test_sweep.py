@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import pickle
 
 import numpy as np
 import pytest
@@ -99,6 +100,21 @@ def test_parallel_equals_sequential():
     assert len(par.skipped) == len(seq.skipped) == 2
 
 
+def test_each_process_receives_only_the_substrate_that_it_analyzes(monkeypatch):
+    """What is sent for one cell doesn't grow with the number of substrates."""
+    sent = []
+
+    def run_batch(worker, items, **_kwargs):
+        sent.append(len(pickle.dumps((worker, items[0]))))
+        return [worker(item) for item in items]
+
+    monkeypatch.setattr("pyphi.sweeps.run_batch", run_batch)
+    for number in (1, 20):
+        substrates = [examples.basic_substrate() for _ in range(number)]
+        sweep(substrates, states=[(1, 0, 0)], compute=len)
+    assert sent[0] == sent[1]
+
+
 def test_sweep_on_unreachable_overrides_default():
     import pytest
 
@@ -166,20 +182,22 @@ def test_sweep_progress_false_silences_sequential_path():
     assert seen == [False]
 
 
-def test_sia_rows_carry_selection_margins():
-    substrate = examples.basic_substrate()
+def test_sia_rows_describe_the_analysis():
+    substrate = examples.iit4_2023_fig1a_substrate()
     state = (1, 0, 0)
-    result = sweep(substrate, states=[state])
-    row = result.df.iloc[0]
-    sia = System(substrate, state).sia()
-    assert math.isclose(row["partition_margin"], float(sia.partition_margin))
-    assert math.isclose(
-        row["cause_state_margin"], float(sia.state_margins[Direction.CAUSE])
-    )
-    assert math.isclose(
-        row["effect_state_margin"], float(sia.state_margins[Direction.EFFECT])
-    )
-    assert bool(row["effectively_tied"]) == sia.effectively_tied
+    with config.override(**presets.iit4_2026):
+        row = sweep(substrate, states=[state]).df.iloc[0]
+        sia = System(substrate, state).sia()
+    assert row["phi"] == row["signed_phi"] == sia.phi > 0
+    assert row["is_irreducible"]
+    assert row["intrinsic_information"] == sia.intrinsic_information
+    for name, direction in (("cause", Direction.CAUSE), ("effect", Direction.EFFECT)):
+        assert row[f"{name}_phi"] == sia[direction].signed_phi
+        assert row[f"{name}_state"] == tuple(sia.system_state[direction].state)
+        assert row[f"{name}_state_margin"] == sia.state_margins[direction]
+    assert row[f"{row['binding']}_phi"] == row["phi"]
+    assert row["partition_margin"] == sia.partition_margin
+    assert not row["effectively_tied"]
 
 
 def test_iit3_sia_rows_have_no_margins():
@@ -459,6 +477,21 @@ def test_callable_scalar_fills_a_value_column():
     result = sweep(_fig1a(), states=[(1, 0, 0)], compute=_forty_two, progress=False)
     assert "phi" not in result.df.columns
     assert result.df.value.tolist() == [42]
+
+
+@pytest.mark.usefixtures("parquet")
+def test_a_function_that_returns_an_analysis_adds_no_second_subset_column(tmp_path):
+    result = sweep(
+        examples.basic_substrate(),
+        states=[(1, 0, 0)],
+        subsets=[(0, 1), (0, 1, 2)],
+        compute=System.sia,
+    )
+    assert result.df.columns.is_unique
+    assert result.df["subset"].tolist() == [(0, 1), (0, 1, 2)]
+    assert result.df["phi"].tolist() == [sia.phi for sia in result.results]
+    result.save(path := tmp_path / "sweep.json")
+    assert SweepResult.load(path) == result
 
 
 def test_callable_object_adds_no_invented_columns():

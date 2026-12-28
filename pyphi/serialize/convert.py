@@ -2174,7 +2174,7 @@ def _decode_analysis(struct: Any) -> Any:
 
 
 def _register_coverage_report() -> None:
-    from pyphi.estimate import CoverageReport
+    from pyphi.inference import CoverageReport
 
     _ENCODERS[CoverageReport] = lambda c: schema.CoverageReportSchema(
         counts=arrays.array_to_bytes(np.asarray(c.counts)),
@@ -2189,7 +2189,7 @@ def _register_coverage_report() -> None:
 
 
 def _register_substrate_posterior() -> None:
-    from pyphi.estimate import SubstratePosterior
+    from pyphi.inference import SubstratePosterior
 
     def encode(p: Any) -> schema.SubstratePosteriorSchema:
         # Binary posteriors keep the two-array form; units with more states
@@ -2243,7 +2243,7 @@ def _register_substrate_posterior() -> None:
 
 
 def _register_phi_posterior() -> None:
-    from pyphi.estimate import PhiPosterior
+    from pyphi.inference import PhiPosterior
 
     _ENCODERS[PhiPosterior] = lambda p: schema.PhiPosteriorSchema(
         samples=arrays.array_to_bytes(np.asarray(p.samples)),
@@ -2446,7 +2446,6 @@ def _register_optimization_result() -> None:
             goal=r.goal,
             quantity_name=r.quantity_name,
             settings=_metadata(dict(r.settings), "settings"),
-            config_snapshot=_metadata(dict(r.config_snapshot), "config_snapshot"),
             n_evaluations=int(r.n_evaluations),
             n_unreachable=int(r.n_unreachable),
             config=_enc_config(r.config),
@@ -2469,7 +2468,6 @@ def _register_optimization_result() -> None:
             goal=_compat.renamed(s, "goal", "direction"),
             quantity_name=_compat.renamed(s, "quantity_name", "objective_name"),
             settings=s.settings,
-            config_snapshot=s.config_snapshot,
             n_evaluations=s.n_evaluations,
             n_unreachable=s.n_unreachable,
             config=_compat.config_snapshot(s.config),

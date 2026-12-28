@@ -18,10 +18,10 @@ from pyphi.conf import presets
 from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.direction import Direction
-from pyphi.estimate import estimate_substrate
-from pyphi.estimate import phi_posterior
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+from pyphi.inference import estimate_substrate
+from pyphi.inference import phi_posterior
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
 from pyphi.landscape import weight_axis
@@ -325,22 +325,6 @@ def test_every_config_carrier_loads_a_config_snapshot(name, fmt):
         assert after == before
         assert_snapshots_equal_field_for_field(before, after)
         assert after.as_overrides() == before.as_overrides()
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_optimization_settings_snapshot_round_trips(fmt):
-    pytest.importorskip("pyarrow")
-    # ``config_snapshot`` on an optimization result is by design a plain
-    # mapping of the three settings the search fixed, not a ``ConfigSnapshot``;
-    # the full snapshot is on ``best_sia``.
-    result = CARRIERS["optimization_result"][0]()
-    restored = round_trip(result, fmt)
-    assert restored.config_snapshot == result.config_snapshot
-    assert restored.config_snapshot == {
-        "precision": result.best_sia.config.numerics.precision,
-        "formalism": "IIT_4_0_2023",
-        "shortcircuit_sia": False,
-    }
 
 
 # ---- options the configuration no longer has ----

@@ -14,13 +14,13 @@ from pyphi import convert
 from pyphi import examples
 from pyphi import exceptions
 from pyphi.conf import presets
-from pyphi.estimate import CoverageReport
-from pyphi.estimate import PhiPosterior
-from pyphi.estimate import SubstratePosterior
-from pyphi.estimate import _draw_dirichlet
-from pyphi.estimate import _total_variation
-from pyphi.estimate import estimate_substrate
-from pyphi.estimate import phi_posterior
+from pyphi.inference import CoverageReport
+from pyphi.inference import PhiPosterior
+from pyphi.inference import SubstratePosterior
+from pyphi.inference import _draw_dirichlet
+from pyphi.inference import _total_variation
+from pyphi.inference import estimate_substrate
+from pyphi.inference import phi_posterior
 from pyphi.warnings import PyPhiWarning
 from test.conftest import IIT_4_CONFIG
 
@@ -540,15 +540,15 @@ def test_screen_engages_and_matches_unscreened(monkeypatch):
     substrate = examples.basic_substrate()
     posterior = _exact_mean_posterior(substrate, tightness=500.0)
     calls = {"n": 0}
-    from pyphi import estimate as estimate_mod
+    from pyphi import inference
 
-    true_maximal_complex = estimate_mod.maximal_complex
+    true_maximal_complex = inference.maximal_complex
 
     def counting(*args, **kwargs):
         calls["n"] += 1
         return true_maximal_complex(*args, **kwargs)
 
-    monkeypatch.setattr(estimate_mod, "maximal_complex", counting)
+    monkeypatch.setattr(inference, "maximal_complex", counting)
 
     screened = phi_posterior(
         posterior, (1, 0, 0), n_samples=8, seed=11, screen_margin=1e-3

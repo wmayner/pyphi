@@ -497,8 +497,7 @@ def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[Cell
         label, formalism, subset, state = cell
         with config.override(**execution_overrides(task.config_overrides, formalism)):
             return _run_cell(
-                (label, subset, state),
-                substrates=dict(substrates),
+                (substrates[label], subset, state),
                 compute=compute,
                 skip=task.skip_uncomputable,
                 scope=task.scope,

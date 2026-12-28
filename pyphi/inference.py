@@ -41,7 +41,6 @@ from ._workflow import materialize_state
 from ._workflow import materialize_subset
 from ._workflow import run_batch
 from ._workflow import scientific_config
-from ._workflow import selection_margins as _selection_margins
 from .conf import config
 from .conf import presets
 from .conf._helpers import check_on_unreachable
@@ -65,6 +64,18 @@ from .substrate import reachable_systems
 from .system import System
 
 REGIMES = ("perturbational", "observational")
+
+
+def _selection_margins(sia: Any) -> dict[str, float | None]:
+    """How far the selected partition and system states are from changing.
+
+    A margin is None if there was no other candidate. IIT 3.0 has none.
+    """
+    record = sia._pandas_record()
+    return {
+        name: record.get(f"{name}_margin")
+        for name in ("partition", "cause_state", "effect_state")
+    }
 
 
 def _labels(labels: Sequence[str] | None) -> tuple[str, ...] | None:

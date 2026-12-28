@@ -1,8 +1,4 @@
-"""The connectivity matrix saves work and changes no result.
-
-Each test compares a substrate whose connections are declared with one in which every
-connection counts as possible.
-"""
+"""No result depends on which connections are declared, as long as none is missing."""
 
 from __future__ import annotations
 
@@ -18,6 +14,7 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import actual
 from pyphi import config
+from pyphi import estimate_analysis
 from pyphi.actual import Transition
 from pyphi.conf import presets
 from pyphi.models.explanation import NullResultReason
@@ -55,6 +52,19 @@ def chain():
 
 def with_every_connection(substrate):
     return Substrate(np.asarray(substrate.joint_tpm()))
+
+
+def test_declared_connections_do_not_change_the_estimate():
+    """The estimate counts the purviews that an analysis considers."""
+    for substrate in (ring(), random_sparse(0)):
+        estimate = estimate_analysis(substrate)
+        assert estimate_analysis(with_every_connection(substrate)) == estimate
+        system = System(substrate, (0, 0, 0))
+        assert estimate.purview_evaluations == sum(
+            len(system.potential_purviews(direction, mechanism))
+            for direction in Direction.both()
+            for mechanism in subsets()
+        )
 
 
 def subsets(n=3):

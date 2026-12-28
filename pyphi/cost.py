@@ -1015,7 +1015,7 @@ def _walk(
 
     One step is charged for every mechanism and every purview visited.
     """
-    cm = substrate.cm
+    cm = substrate._effective_cm
     scope = scope or CESScope()
     for direction in Direction.both():
         for mechanism in _iter_scoped_mechanisms(
@@ -1124,7 +1124,7 @@ def _count_distinctions(
     capped = False
     try:
         if scope is None and formula is not None:
-            cm = np.asarray(substrate.cm)[np.ix_(indices, indices)]
+            cm = substrate._effective_cm[np.ix_(indices, indices)]
             groups.update(_linked_groups(cm, counter))
         else:
             for mechanism, direction, purview in _walk(

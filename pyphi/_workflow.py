@@ -1,7 +1,7 @@
 """Functions shared by the analyses that repeat a computation for many inputs.
 
 :mod:`pyphi.sweeps`, :mod:`pyphi.landscape`, :mod:`pyphi.optimization`,
-:mod:`pyphi.estimate`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching` and
+:mod:`pyphi.inference`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching` and
 :func:`pyphi.analysis.analyze_trajectory` use them, so that their options for
 parallel processes, progress bars and versions of IIT work alike.
 """
@@ -168,42 +168,6 @@ def materialize_subset(subset: Any) -> Any:
     if subset is None or isinstance(subset, (str, tuple)):
         return subset
     return tuple(subset)
-
-
-def optional_float(value: Any) -> float:
-    """Return ``value`` as a float, or NaN if it is None."""
-    return math.nan if value is None else float(value)
-
-
-def optional_margin(value: Any) -> float | None:
-    """Return ``value`` as a float, or None if it is None."""
-    return None if value is None else float(value)
-
-
-def selection_margins(sia: Any) -> dict[str, float | None]:
-    """Return how far the choices behind φₛ are from changing.
-
-    Parameters
-    ----------
-    sia : SystemIrreducibilityAnalysis
-        The analysis of the system.
-
-    Returns
-    -------
-    dict[str, float or None]
-        The difference to the next best alternative for the minimum partition
-        (``"partition"``) and for the specified cause and effect states
-        (``"cause_state"`` and ``"effect_state"``). None where the analysis has no
-        such difference. IIT 3.0 has none for the states, for example.
-    """
-    from pyphi.direction import Direction
-
-    state_margins = getattr(sia, "state_margins", None) or {}
-    return {
-        "partition": optional_margin(getattr(sia, "partition_margin", None)),
-        "cause_state": optional_margin(state_margins.get(Direction.CAUSE)),
-        "effect_state": optional_margin(state_margins.get(Direction.EFFECT)),
-    }
 
 
 def same_value(a: Any, b: Any) -> bool:

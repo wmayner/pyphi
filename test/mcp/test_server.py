@@ -33,6 +33,11 @@ BASIC_PHI_S = 0.20751874963942188
 BASIC_BIG_PHI = 2.0501249975961455
 
 
+def _dense_tpm(n):
+    """Probabilities with which every unit depends on every unit."""
+    return [[(1 + sum(s)) / (n + 2)] * n for s in pyphi.utils.all_states(n)]
+
+
 def test_list_examples_descriptions_are_whole_sentences():
     examples = srv.list_examples()
     assert examples["propagation_delay"] == (
@@ -158,15 +163,13 @@ def test_build_substrate_from_tpm():
 def test_analyze_guardrail_refuses_large_without_confirmation():
     # An 8-node substrate exceeds the soft threshold for a full analysis; the
     # guard fires before any computation runs.
-    tpm = np.zeros((2**8, 8))
-    handle = srv.build_substrate(tpm.tolist())["handle"]
+    handle = srv.build_substrate(_dense_tpm(8))["handle"]
     with pytest.raises(ValueError, match="confirm_large"):
         srv.analyze(handle, [0] * 8, compute="full")
 
 
 def test_analyze_guard_reports_estimated_counts():
-    tpm = np.zeros((2**8, 8))
-    handle = srv.build_substrate(tpm.tolist())["handle"]
+    handle = srv.build_substrate(_dense_tpm(8))["handle"]
     with pytest.raises(ValueError, match="mechanism-partition sweeps"):
         srv.analyze(handle, [0] * 8, compute="full")
 
@@ -403,8 +406,7 @@ def test_analyze_parallel_false_overrides_server_config(basic_handle):
 
 def test_analyze_guardrail_unchanged_with_parallel():
     # Parallelism divides constants, not exponents: the size guard still fires.
-    tpm = np.zeros((2**8, 8))
-    handle = srv.build_substrate(tpm.tolist())["handle"]
+    handle = srv.build_substrate(_dense_tpm(8))["handle"]
     with pytest.raises(ValueError, match="confirm_large"):
         srv.analyze(handle, [0] * 8, compute="full", parallel=True)
 
@@ -964,7 +966,7 @@ def test_guard_refuses_a_fully_connected_10_unit_substrate_quickly():
     exact count for intractable axes, while admitting the DP-eligible SIA."""
     import time
 
-    handle = srv.build_substrate(np.zeros((2**10, 10)).tolist())["handle"]
+    handle = srv.build_substrate(_dense_tpm(10))["handle"]
     start = time.perf_counter()
     # Full CES is still intractable on 10 dense units and refused immediately.
     with pytest.raises(
@@ -1204,7 +1206,8 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     from pyphi.scope import CESScope
 
     n = 70
-    t = np.full((2, 2, 2, 2), 0.5)
+    p_on = (1 + np.indices((2, 2, 2)).sum(axis=0)) / 5
+    t = np.stack([1 - p_on, p_on], axis=-1)
     parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
     ring70 = pyphi.Substrate.from_factors([t] * n, parents)
 
@@ -1220,6 +1223,7 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
         )
     assert est_ub.system_solver == "upper_bound_factored"
     assert est_ub.walk_capped is False
+    assert est_ub.purview_evaluations > 0
     srv._refuse_if_large(est_ub, "full", n)
 
     # Tool-level mip_search parameter routes cleanly through estimate_cost & analyze.
@@ -1230,7 +1234,7 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     assert res_ub["summary"]["system_phi"] >= 0.0
     summary = res_ub["summary"]
     assert summary["partition_score"] >= 0.0
-    assert "pre-cap" in summary["bound_target"]
+    assert "before the ii(s) requirement" in summary["bound_target"]
     assert summary["specified_state_certified"] is None  # dense search
 
     partial = srv.analyze(handle, [1, 0, 0], scope={"cause_purviews": {"max_order": 1}})
@@ -1242,8 +1246,8 @@ def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
     and estimate_cost exposes total_estimated_cpu_seconds."""
     import pyphi
 
-    dense7 = pyphi.Substrate(np.full((2**7, 7), 0.5), cm=np.ones((7, 7), dtype=int))
-    dense9 = pyphi.Substrate(np.full((2**9, 9), 0.5), cm=np.ones((9, 9), dtype=int))
+    dense7 = pyphi.Substrate(_dense_tpm(7))
+    dense9 = pyphi.Substrate(_dense_tpm(9))
     with pyphi.config.override(**pyphi.iit4_2026):
         est7_exact = pyphi.estimate_analysis(dense7, compute="full")
         with pytest.raises(ValueError, match="mechanism-partition sweeps"):

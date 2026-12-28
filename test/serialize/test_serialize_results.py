@@ -371,7 +371,7 @@ def _assert_optimization_equal(a, b):
     assert a.goal == b.goal
     assert a.quantity_name == b.quantity_name
     assert a.settings == b.settings
-    assert a.config_snapshot == b.config_snapshot
+    assert a.config == b.config
     assert a.n_evaluations == b.n_evaluations
     assert a.n_unreachable == b.n_unreachable
 
@@ -426,7 +426,6 @@ class TestOptimizationResultRoundTrip:
                 "maxiter": 3,
                 "tol": 0.01,
             },
-            config_snapshot={"precision": 13, "formalism": None},
             n_evaluations=n,
             n_unreachable=n,
         )

@@ -47,7 +47,6 @@ within it where the purview of a concept changes.
 
 from __future__ import annotations
 
-import functools
 import math
 import time
 from collections.abc import Callable
@@ -55,6 +54,8 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import accumulate
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -62,14 +63,11 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from pyphi import numerics
-from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import WeightAxis as _WeightAxis
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import materialize_state
 from pyphi._workflow import materialize_subset
-from pyphi._workflow import optional_float as _optional_float
-from pyphi._workflow import run_batch
 from pyphi._workflow import same_mapping as _same_dict
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
@@ -77,8 +75,6 @@ from pyphi._workflow import validate_weight_index as _weight_index
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf._helpers import check_parallel_flag
-from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -92,31 +88,24 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
+from pyphi.sweeps import sweep
 
-_QUANTITIES = frozenset({"phi", "signed_phi", "normalized_phi", "signed_normalized_phi"})
+_QUANTITIES = ("phi", "signed_phi", "normalized_phi", "signed_normalized_phi")
 
 _MARGIN_NAMES = ("partition", "cause_state", "effect_state")
 
-# The columns of a section's table, in order.
-_COLUMNS: tuple[str, ...] = (
-    "theta",
-    "phi",
-    "signed_phi",
-    "normalized_phi",
-    "signed_normalized_phi",
-    "partition",
-    "cause_state",
-    "effect_state",
-    "binding",
-    "cause_phi",
-    "effect_phi",
-    "intrinsic_information",
-    "partition_margin",
-    "cause_state_margin",
-    "effect_state_margin",
-    "effectively_tied",
-    "regime",
-)
+
+def _check_quantity(quantity: Any, formalism: str | None) -> None:
+    """Raise a ValueError if ``quantity`` is unknown or this version of IIT lacks it."""
+    if quantity not in _QUANTITIES:
+        raise ValueError(
+            f"unknown quantity {quantity!r}; expected one of {', '.join(_QUANTITIES)}"
+        )
+    version = config.formalism.iit.version if formalism is None else formalism
+    if version == "IIT_3_0" and quantity != "phi":
+        raise ValueError(
+            f"quantity {quantity!r} is not available under {version}; use quantity='phi'"
+        )
 
 
 def weight_axis(
@@ -187,135 +176,6 @@ def weight_axis(
     )
 
 
-def _part_id(partition: Any) -> str | None:
-    """The ``partition`` column of a table: the text that names the parts and the
-    severed connections, as in ``SystemIrreducibilityAnalysis.to_pandas()``. Equal
-    texts mean the same partition.
-    """
-    from pyphi.models.partitions import concise_partition
-
-    return None if partition is None else concise_partition(partition)
-
-
-def _direction_phi(analysis: Any) -> float:
-    """The integration of one direction over the selected partition, before
-    the positive-part clamp; ``NaN`` when the direction was not evaluated."""
-    if analysis is None:
-        return math.nan
-    signed = getattr(analysis, "signed_phi", None)
-    return float(analysis.phi if signed is None else signed)
-
-
-def _binding(sia: Any, terms: dict[str, float]) -> str | None:
-    """Name the term that sets φₛ at the selected partition.
-
-    ``terms`` maps ``"cause"``, ``"effect"`` and ``"intrinsic_information"``
-    to their values. The intrinsic information counts only when the
-    analysis ran under the intrinsic-information requirement. Terms equal
-    to the smallest up to ``config.numerics.precision`` are all named,
-    joined by ``"+"``, so two terms that are equal by symmetry give one
-    stable label instead of alternating with rounding. ``None`` when the
-    analysis evaluated no partition.
-    """
-    applies_requirement = getattr(sia, "_applies_requirement", None)
-    requirement = applies_requirement is not None and applies_requirement()
-    candidates = {
-        name: value
-        for name, value in terms.items()
-        if not math.isnan(value) and (name != "intrinsic_information" or requirement)
-    }
-    if not {"cause", "effect"} <= candidates.keys():
-        return None
-    smallest = min(candidates.values())
-    return "+".join(
-        name for name, value in candidates.items() if numerics.eq(value, smallest)
-    )
-
-
-def _row(sia: Any) -> dict[str, Any]:
-    """The table row of one system irreducibility analysis.
-
-    Specified states, margins, signed values and the terms of φₛ exist only
-    on IIT 4.0 analyses; the row of another formalism's analysis holds
-    ``None`` or ``NaN`` in those columns.
-    """
-    from pyphi.direction import Direction
-
-    system_state = getattr(sia, "system_state", None)
-    cause = system_state.cause if system_state is not None else None
-    effect = system_state.effect if system_state is not None else None
-    state_margins = getattr(sia, "state_margins", None)
-    terms = {
-        "cause": _direction_phi(getattr(sia, "cause", None)),
-        "effect": _direction_phi(getattr(sia, "effect", None)),
-        "intrinsic_information": _optional_float(
-            getattr(sia, "intrinsic_information", None)
-        ),
-    }
-    return {
-        "phi": float(sia.phi),
-        "signed_phi": _optional_float(getattr(sia, "signed_phi", None)),
-        "normalized_phi": _optional_float(getattr(sia, "normalized_phi", None)),
-        "signed_normalized_phi": _optional_float(
-            getattr(sia, "signed_normalized_phi", None)
-        ),
-        "partition": _part_id(sia.partition),
-        "cause_state": None if cause is None else tuple(int(x) for x in cause.state),
-        "effect_state": None if effect is None else tuple(int(x) for x in effect.state),
-        "binding": _binding(sia, terms),
-        "cause_phi": terms["cause"],
-        "effect_phi": terms["effect"],
-        "intrinsic_information": terms["intrinsic_information"],
-        "partition_margin": _optional_float(getattr(sia, "partition_margin", None)),
-        "cause_state_margin": _optional_float(
-            state_margins[Direction.CAUSE] if state_margins is not None else None
-        ),
-        "effect_state_margin": _optional_float(
-            state_margins[Direction.EFFECT] if state_margins is not None else None
-        ),
-        "effectively_tied": getattr(sia, "effectively_tied", None),
-    }
-
-
-def _analyze(
-    substrate: Any, state: tuple[int, ...], subset: Sequence[int] | None
-) -> tuple[dict[str, Any], Any]:
-    """Return the table row and the system irreducibility analysis of one system.
-
-    The analysis uses the active settings.
-    """
-    from pyphi.system import System
-
-    sia: Any = System(substrate, state, subset=subset).sia()
-    return _row(sia), sia
-
-
-def _eval_point(
-    theta: float,
-    *,
-    builder: Callable[[float], Any],
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    skip: bool,
-) -> tuple[dict[str, Any], Any] | None:
-    """Evaluate one point of :func:`landscape_section`; ``None`` if it is skipped."""
-    try:
-        return _analyze(builder(theta), state, subset)
-    except _UNREACHABLE:
-        if skip:
-            return None
-        raise
-
-
-def _selection_identity(row: dict[str, Any]) -> tuple[Any, ...]:
-    return (
-        row["partition"],
-        row["cause_state"],
-        row["effect_state"],
-        row["binding"],
-    )
-
-
 @dataclass(frozen=True, eq=False, repr=False)
 class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """φₛ and the selections behind it at a series of parameter values.
@@ -330,23 +190,8 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
         One row per parameter value, in the order given. The columns are:
 
         - ``theta``: the parameter value.
-        - ``phi``: φₛ. ``normalized_phi`` is φₛ divided by the capacity of the
-          minimum partition.
-        - ``signed_phi``, ``signed_normalized_phi``: the same values before a
-          negative number is replaced by 0.
-        - ``partition``, ``cause_state``, ``effect_state``: the minimum partition
-          and the specified states.
-        - ``cause_phi``, ``effect_phi``, ``intrinsic_information``: the cause
-          integration φ_c and effect integration φ_e, both signed, and the
-          intrinsic information ii(s).
-        - ``binding``: which of these is the smallest and so determines φₛ, as
-          ``"cause"``, ``"effect"`` or ``"intrinsic_information"``. Equal terms are
-          joined by ``"+"``. ii(s) is included only if the intrinsic-information
-          requirement applies.
-        - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``:
-          how far the next best candidate was from being selected.
-        - ``effectively_tied``: whether one of these margins is zero at the
-          configured precision.
+        - ``phi``, ``partition``, ``binding`` and the other columns that describe a
+          system analysis in a :class:`~pyphi.sweeps.SweepResult`.
         - ``regime``: a number that increases by 1 when ``partition``,
           ``cause_state``, ``effect_state`` or ``binding`` changes from one row to
           the next.
@@ -362,8 +207,8 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     Notes
     -----
     Where ``regime`` changes, φₛ can have a corner or a jump. The notes of
-    :mod:`pyphi.landscape` explain which. Under IIT 3.0, ``phi`` is that version's
-    Φ, and only ``theta``, ``partition`` and ``regime`` accompany it.
+    :mod:`pyphi.landscape` explain which. Under IIT 3.0, it changes only with
+    ``partition``.
     """
 
     df: pd.DataFrame
@@ -488,7 +333,7 @@ def landscape_section(
     *,
     subset: Sequence[int] | None = None,
     formalism: str | None = None,
-    on_unreachable: str = "skip",
+    on_unreachable: str = "raise",
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> LandscapeSection:
@@ -511,9 +356,9 @@ def landscape_section(
     formalism : str, optional
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
-    on_unreachable : {"skip", "raise"}, optional
-        What to do with a value at which the state cannot be reached: leave it out
-        of the table and list it in ``skipped`` (the default), or raise an error.
+    on_unreachable : {"raise", "skip"}, optional
+        What to do with a value at which the state cannot be reached: raise an error
+        (the default), or leave it out of the table and list it in ``skipped``.
     parallel : bool, optional
         Whether to analyze the values in parallel processes. By default,
         ``config.infrastructure.parallel`` decides.
@@ -532,8 +377,8 @@ def landscape_section(
     ValueError
         If ``grid`` is empty or ``on_unreachable`` is unknown.
     StateUnreachableError
-        If the state cannot be reached at some value and ``on_unreachable`` is
-        ``"raise"``.
+        If the state cannot be reached at some value and such values are not
+        skipped.
 
     Notes
     -----
@@ -561,77 +406,38 @@ def landscape_section(
     4    0.5  0.000       2
     """
     start = time.perf_counter()
-    on_unreachable_mode = check_on_unreachable(on_unreachable)
-    parallel_flag = check_parallel_flag(parallel)
-    progress_flag = check_progress_flag(progress)
-    formalism = presets.canonical(formalism)
-    state_arg = materialize_state(state)
-    subset_arg = materialize_subset(subset)
     thetas = [float(theta) for theta in grid]
     if not thetas:
         raise ValueError("grid is empty")
-    skip = on_unreachable_mode == "skip"
-    with config.override(**formalism_preset(formalism), shortcircuit_sia=False):
+    preset = formalism_preset(presets.canonical(formalism))
+    with config.override(**preset, shortcircuit_sia=False):
         resolved_config = config.snapshot()
+        result = sweep(
+            [builder(theta) for theta in thetas],
+            states=[materialize_state(state)],
+            subsets=None if subset is None else [materialize_subset(subset)],
+            on_unreachable=check_on_unreachable(on_unreachable),
+            parallel=parallel,
+            progress=progress,
+        )
 
-    worker = functools.partial(
-        _eval_point, builder=builder, state=state_arg, subset=subset_arg, skip=skip
+    # The sweep labels each substrate by its position in the list.
+    df = result.df.rename(columns={"substrate": "theta"})
+    df = df.drop(columns=["formalism", "subset", "state"])
+    df["theta"] = [thetas[i] for i in df["theta"]]
+    selections = df[["partition", "cause_state", "effect_state", "binding"]]
+    changes = (
+        before != after
+        for before, after in pairwise(selections.itertuples(index=False, name=None))
     )
-    outcomes = run_batch(
-        worker,
-        thetas,
-        formalism=formalism,
-        extra_overrides={"shortcircuit_sia": False},
-        parallel=parallel_flag,
-        progress=progress_flag,
-        desc="Evaluating landscape section",
-        chunksize=1,
-    )
-
-    kept_thetas: list[float] = []
-    rows: list[dict[str, Any]] = []
-    sias: list[Any] = []
-    skipped: list[float] = []
-    for theta, outcome in zip(thetas, outcomes, strict=True):
-        if outcome is None:
-            skipped.append(theta)
-            continue
-        row, sia = outcome
-        kept_thetas.append(theta)
-        rows.append(row)
-        sias.append(sia)
-
-    regime = 0
-    previous: tuple[Any, ...] | None = None
-    for row in rows:
-        identity = _selection_identity(row)
-        if previous is not None and identity != previous:
-            regime += 1
-        row["regime"] = regime
-        previous = identity
-
-    # The column list is given explicitly so a section with no rows has the
-    # same columns as any other.
-    df = pd.DataFrame(
-        [{"theta": theta, **row} for theta, row in zip(kept_thetas, rows, strict=True)],
-        columns=pd.Index(_COLUMNS),
-    )
+    df["regime"] = list(accumulate(changes, initial=0))[: len(df)]
     return LandscapeSection(
         df=df,
-        sias=sias,
-        skipped=skipped,
+        sias=result.results,
+        skipped=[thetas[i] for i, *_ in result.skipped],
         config=resolved_config,
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )
-
-
-def _version(sia: Any) -> str | None:
-    """The IIT version an analysis was computed under, from the
-    configuration it records."""
-    try:
-        return sia.config.formalism.iit.version
-    except AttributeError:
-        return None
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -856,63 +662,36 @@ def perturb(
     partition. Only a difference between the one-sided derivatives shows that.
     """
     start = time.perf_counter()
-    if quantity not in _QUANTITIES:
-        raise ValueError(
-            f"unknown quantity {quantity!r}; expected one of: "
-            f"{', '.join(sorted(_QUANTITIES))}"
-        )
+    formalism = presets.canonical(formalism)
+    _check_quantity(quantity, formalism)
     theta, h = float(theta), float(h)
     if not (math.isfinite(h) and h > 0):
         raise ValueError(f"h must be a positive finite step; got {h!r}")
-    formalism = presets.canonical(formalism)
-    state_arg = materialize_state(state)
-    subset_arg = materialize_subset(subset)
-    with config.override(
-        **formalism_preset(formalism),
-        shortcircuit_sia=False,
+    section = landscape_section(
+        builder,
+        state,
+        (theta - h, theta, theta + h),
+        subset=subset,
+        formalism=formalism,
         parallel=False,
-        progress_bars=False,
-    ):
-        resolved_config = config.snapshot()
-        # The point itself is evaluated first, so a quantity the formalism does
-        # not define is reported after one analysis, not three.
-        center_point = _analyze(builder(theta), state_arg, subset_arg)
-        version = _version(center_point[1])
-        if getattr(center_point[1], quantity, None) is None:
-            raise ValueError(
-                f"quantity {quantity!r} is not available under {version}; "
-                "use quantity='phi'"
-            )
-        rows_and_sias = [
-            _analyze(builder(theta - h), state_arg, subset_arg),
-            center_point,
-            _analyze(builder(theta + h), state_arg, subset_arg),
-        ]
-    rows = [row for row, _ in rows_and_sias]
-    sias = tuple(sia for _, sia in rows_and_sias)
-    left, center, right = (row[quantity] for row in rows)
-    derivative = (right - left) / (2 * h)
-
-    margin_keys = {name: f"{name}_margin" for name in _MARGIN_NAMES}
-    margins = {name: rows[1][margin_keys[name]] for name in _MARGIN_NAMES}
-    margin_derivatives = {
-        name: (rows[2][margin_keys[name]] - rows[0][margin_keys[name]]) / (2 * h)
-        for name in _MARGIN_NAMES
-    }
-    identities = {_selection_identity(row) for row in rows}
-
+        progress=False,
+    )
+    left, center, right = section.df[quantity].tolist()
+    margins = {name: section.df[f"{name}_margin"].tolist() for name in _MARGIN_NAMES}
     return Perturbation(
         theta=theta,
         h=h,
         quantity=quantity,
         value=center,
-        derivative=derivative,
+        derivative=(right - left) / (2 * h),
         left_derivative=(center - left) / h,
         right_derivative=(right - center) / h,
-        margins=margins,
-        margin_derivatives=margin_derivatives,
-        same_regime=len(identities) == 1,
-        sias=sias,
-        config=resolved_config,
+        margins={name: values[1] for name, values in margins.items()},
+        margin_derivatives={
+            name: (values[2] - values[0]) / (2 * h) for name, values in margins.items()
+        },
+        same_regime=not section.boundaries,
+        sias=tuple(section.sias),
+        config=section.config,
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )

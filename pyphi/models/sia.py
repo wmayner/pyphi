@@ -153,8 +153,8 @@ class IIT3SystemIrreducibilityAnalysis(
         from pyphi.models.quality import system_quality
 
         return {
-            **system_quality(self),
             "phi": float(self.phi),
+            "is_irreducible": bool(self),
             "subset": None
             if self.unit_indices is None
             else tuple(int(i) for i in self.unit_indices),
@@ -162,6 +162,7 @@ class IIT3SystemIrreducibilityAnalysis(
             "partition": concise_partition(self.partition)
             if self.partition is not None
             else None,
+            **system_quality(self),
         }
 
     def _describe(self, verbosity: int) -> Description:

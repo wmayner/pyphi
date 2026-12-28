@@ -95,19 +95,6 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         return float(self.sia.phi)
 
     @property
-    def system_phi(self) -> float:
-        """The same value as :attr:`phi`, under a name that cannot be confused with Φ."""
-        return self.phi
-
-    @property
-    def structure_phi(self) -> float | None:
-        """Φ, the structure integrated information, or None under IIT 3.0.
-
-        The same value as :attr:`big_phi`, which raises an error under IIT 3.0.
-        """
-        return None if self.formalism == "IIT_3_0" else self.big_phi
-
-    @property
     def config(self) -> ConfigSnapshot | None:
         """The settings that the analysis was computed with.
 
@@ -860,7 +847,6 @@ def analyze_trajectory(
     from pyphi.conf._helpers import check_progress_flag
     from pyphi.sweeps import _extract_row
     from pyphi.sweeps import _quantity_frame
-    from pyphi.sweeps import _quantity_schema
     from pyphi.sweeps import _run_cells
     from pyphi.sweeps import _Skipped
 
@@ -875,12 +861,11 @@ def analyze_trajectory(
         validate._coerce_state(state, substrate.state_space) for state in states
     )
     distinct = dict.fromkeys(path)
-    cells = [(0, units, state) for state in distinct]
+    cells = [(substrate, units, state) for state in distinct]
     with config.override(**formalism_preset(formalism)):
         resolved_config = config.snapshot()
     label = formalism if formalism is not None else "active config"
     results = _run_cells(
-        {0: substrate},
         formalism,
         cells,
         compute,
@@ -910,12 +895,9 @@ def analyze_trajectory(
             "reachable": [state in unique for state in path],
         }
     )
-    columns, numeric_columns = _quantity_schema(compute)
     distinct_list = list(distinct)
     unique_quantities = _quantity_frame(
-        [records[state] for state in distinct_list],
-        columns=columns,
-        numeric_columns=numeric_columns,
+        [records[state] for state in distinct_list], compute
     )
     if path:
         state_to_idx = {state: i for i, state in enumerate(distinct_list)}

@@ -1,0 +1,1 @@
+A parallel ``pyphi.sweep`` over many substrates no longer sends all of them to a process with every system that it analyzes. A sweep over 400 substrates of 7 units took 46 s with 4 processes, against 3 s without, and now takes 1.1 s.

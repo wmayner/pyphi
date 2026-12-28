@@ -878,7 +878,7 @@ def enumerate_scoped_mechanisms(
         The unit indices of each mechanism, ordered by size and then by index.
     """
     return enumerate_scoped_mechanisms_from_cm(
-        system.cm,
+        system._effective_cm,
         system.unit_indices,
         scope,
         directions=directions,

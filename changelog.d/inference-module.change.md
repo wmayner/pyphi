@@ -1,0 +1,1 @@
+The module `pyphi.estimate`, which infers a network from data, is now `pyphi.inference`. The estimates of running time are in `pyphi.cost`, so the old name was misleading. The names that you import from `pyphi` itself, such as `pyphi.estimate_substrate` and `pyphi.phi_posterior`, are the same.

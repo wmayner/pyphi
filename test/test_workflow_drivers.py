@@ -351,13 +351,13 @@ def test_optimize_on_unreachable_raise_vs_skip():
         ({"bounds": [(0.0, math.inf)]}, ValueError, "low <= high"),
         ({"bounds": [(math.nan, 1.0)]}, ValueError, "low <= high"),
         ({"popsize": 0}, ValueError, "popsize must be at least 1"),
-        ({"maxiter": -1}, ValueError, "maxiter must be non-negative"),
+        ({"maxiter": -1}, ValueError, "maxiter must be at least 0"),
         ({"tol": -0.1}, ValueError, "tol must be non-negative"),
         ({"tol": math.nan}, ValueError, "tol must be non-negative"),
         ({"x0": np.array([0.5, 0.5])}, ValueError, "x0 must be a finite 1-D vector"),
         ({"x0": np.array([math.nan])}, ValueError, "x0 must be a finite 1-D vector"),
         ({"seed": True}, TypeError, "seed must be an integer"),
-        ({"quantity": 123}, TypeError, "quantity must be a quantity name or callable"),
+        ({"quantity": 123}, ValueError, "unknown quantity 123"),
     ],
 )
 def test_optimize_validates_bounds_budgets_and_x0_eagerly(kwargs, error, match):
