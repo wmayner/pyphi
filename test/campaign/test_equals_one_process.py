@@ -385,7 +385,7 @@ def test_unsupported_output_is_a_per_item_failure(tmp_path):
 
 def test_script_local_functions_rejected_at_planning(monkeypatch):
     monkeypatch.setattr(identity, "__module__", "__main__")
-    with pytest.raises(ValueError, match="importable module"):
+    with pytest.raises(ValueError, match="can't import"):
         Campaign.map(identity, [1])
 
 
