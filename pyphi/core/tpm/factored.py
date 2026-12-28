@@ -651,7 +651,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._parents = parents
         self._state_space = state_space
         self._alphabet_sizes = tuple(len(space) for space in state_space)
-        # Optional per-unit display labels (node names); do not affect equality
+        # Optional per-unit display labels; do not affect equality
         # or hashing — purely for rendering. None falls back to integer indices.
         self._unit_labels = unit_labels
         self._views = [None] * len(tables)
@@ -1578,12 +1578,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
         )
         return self._derive(tables, parents, state_space, unit_labels, keep_labels=False)
 
-    def subtpm(self, fixed_nodes: Sequence[int], state: Sequence[int]) -> FactoredTPM:
+    def subtpm(self, fixed_units: Sequence[int], state: Sequence[int]) -> FactoredTPM:
         """Return the TPM of the other units when some are held in given states.
 
         Parameters
         ----------
-        fixed_nodes : sequence of int or str
+        fixed_units : sequence of int or str
             The units to hold and remove, as indices or labels.
         state : sequence of int
             The index of the state that each of them is held in, in the same order.
@@ -1600,9 +1600,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
             If a unit or state index is out of range.
         ValueError
             If every unit is fixed, ``state`` has a different length from
-            ``fixed_nodes``, or a unit label is unknown.
+            ``fixed_units``, or a unit label is unknown.
         """
-        fixed = self._checked_fixed(dict(zip(fixed_nodes, state, strict=True)))
+        fixed = self._checked_fixed(dict(zip(fixed_units, state, strict=True)))
         free = [i for i in range(self.n_units) if i not in fixed]
         if not free:
             raise ValueError("subtpm needs at least one free unit; every unit is fixed")

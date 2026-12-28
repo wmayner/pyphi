@@ -269,7 +269,7 @@ def require_axes(cs: Any) -> None:
             "because repertoires have one NumPy axis per substrate unit "
             "(NumPy's limit is 64). "
             "To analyze a smaller subset, condition out fixed units with "
-            "substrate.tpm.subtpm(fixed_nodes, fixed_state) and build a "
+            "substrate.tpm.subtpm(fixed_units, fixed_state) and build a "
             "Substrate from the result; use FactoredTPM.row(...) or "
             "Substrate.simulate(...) to work with the full sparse substrate."
         )

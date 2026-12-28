@@ -527,7 +527,7 @@ def effect_emd(p: ArrayLike, q: ArrayLike) -> float:
         if size == 2:
             total += abs(marginal_zero(p, i) - marginal_zero(q, i))
         else:
-            # Total variation = 1/2 * L1 between the node's k-ary marginals.
+            # Total variation = 1/2 * L1 between the unit's k-ary marginals.
             total += 0.5 * np.abs(marginal(p, i) - marginal(q, i)).sum()
     return float(total)
 
@@ -989,7 +989,7 @@ def intrinsic_information(
         # Per-state i_diff vector, kept at the repertoire's canonical rank so
         # the elementwise minimum with the specification array aligns axis by
         # axis (a squeezed operand would broadcast against the singleton axes
-        # of non-purview nodes, yielding wrong values and wrong-rank states).
+        # of units outside the purview, yielding wrong values and wrong-rank states).
         # Entries with p = 0 carry surprisal 0.0; they cannot win a
         # downstream argmax because the specification term vanishes at zero
         # forward probability as well.
