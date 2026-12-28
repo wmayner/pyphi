@@ -18,7 +18,7 @@ figure.write_html("structure.html")         # interactive, opens in any browser
 | --- | --- |
 | Result of `analyze`, or `analysis.ces` | The distinctions and relations |
 | `a.diff(b)` | What changed between two results |
-| `ces.fold(["B"])` | The distinctions of these mechanisms with their relations in color, the rest in gray. Use `layout="embedding"`. |
+| `ces.fold(["B"])` | The distinctions of these mechanisms with their relations in color, the rest in gray |
 | Result of `sweep`, `analyze_trajectory`, `landscape_section`, `optimize`, `phi_posterior` | A value for each state, moment, parameter or data set |
 | `pyphi.macro.complexes(...)` | One bar for each system that was considered, named by its groups of units and their mappings, with the complexes in color |
 | A substrate | The probability of each next state |
@@ -47,15 +47,11 @@ function behind them is `pyphi.visualize.plot_ces`.
 | `"spectrum"` | How much φ belongs to relations between two, three or more distinctions | Many relations |
 | `"scatter"` | Which distinctions consist of similar units | Comparing distinctions |
 
-- **An empty hypergraph.** For a system of two units, and sometimes for others, the default
-  layout puts all points in one plane, and the figure shows only a gray area. In Python, use
-  `analysis.plot(view="hypergraph", layout="embedding")`. The tool has no such option.
-- **How many relations are drawn.**
-  `max_relations` limits only the relations the `"hypergraph"` view draws. By default these are
-  the 1,000 with the most φ, and the title says how many there are. The other views always
-  include all relations. This works with the default setting `relation_computation="ANALYTICAL"`,
-  in which relations are summed without being listed, so don't change it to `"CONCRETE"` for a
-  plot.
+`max_relations` limits only the relations the `"hypergraph"` view draws. By default these are
+the 1,000 with the most φ, and the title says how many there are. The other views always
+include all relations. This works with the default setting `relation_computation="ANALYTICAL"`,
+in which relations are summed without being listed, so don't change it to `"CONCRETE"` for a
+plot.
 
 ## Explain what you drew
 

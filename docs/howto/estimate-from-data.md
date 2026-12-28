@@ -201,7 +201,8 @@ is a guess, however long the recording is.
   doubles with each unit.
 - **More than two states per unit.** Give their number with `alphabet=`.
 - **Reproducibility.** The seed is required, and saved with the result.
-  `phi.to_pandas()` has one row per draw, and `phi.plot()` shows them.
+  `phi.to_pandas()` has one row per draw. `phi.plot()` shows how their values are
+  distributed, and how often each set of units is the complex.
 
 ## Where to go next
 

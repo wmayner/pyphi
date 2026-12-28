@@ -46,7 +46,7 @@ def plot_sigmoid(
     figsize : tuple of float, optional
         Width and height of a new figure, in inches.
     theme : Theme, optional
-        Background color, line color and fonts.
+        Colors and fonts.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
 
@@ -92,7 +92,7 @@ def plot_inputs(
     figsize : tuple of float, optional
         Width and height of a new figure, in inches.
     theme : Theme, optional
-        Background color, marker color and fonts.
+        Colors and fonts.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
 
@@ -169,7 +169,7 @@ def plot(
     figsize : tuple of float, optional
         Width and height of a new figure, in inches. Default 10 and 5.
     theme : Theme, optional
-        Background color, line and marker colors, and fonts.
+        Colors and fonts.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
 

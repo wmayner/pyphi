@@ -1,6 +1,6 @@
 """Visualization projection, renderer, and workflow-plot benchmarks.
 
-Covers ``project_ces``, ``_inclusion_order``, ``_pair_sums_closed_form``,
+Covers ``project_ces``, ``_inclusion_order``, ``pair_sum_phi``,
 ``_mice_distance``, all five CES renderers (lattice, hypergraph, matrix,
 scatter, spectrum), ``state_by_state``, and the 2.0 workflow/summary result
 renderers.
@@ -72,7 +72,7 @@ class ProjectionAndLayoutMath:
 
     def time_pair_sum_phi_fig7(self) -> None:
         proj = project_ces(self.ces_analytical)
-        _ = len(proj.pair_sum_phi)
+        _ = proj.pair_sum_phi
 
     def time_inclusion_order_255(self) -> None:
         _inclusion_order(self.poset_255)
@@ -98,10 +98,11 @@ class CESRenderers:
         self.projection = project_ces(ces)
         # Materialize lazy fields so renderer benchmarks isolate rendering cost.
         _ = (
-            len(self.projection.edges),
-            len(self.projection.faces),
-            len(self.projection.pair_sum_phi),
-            len(self.projection.related),
+            self.projection.edges,
+            self.projection.faces,
+            self.projection.pair_sum_phi,
+            self.projection.related,
+            self.projection.degree_spectrum,
         )
 
     def teardown(self) -> None:

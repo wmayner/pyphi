@@ -73,7 +73,11 @@ def finish(
     ``details`` is a second, smaller line of the title, and ``empty`` the text to show in
     the middle of a figure that has nothing to draw.
     """
-    font = {"family": theme.font_family, "size": theme.text_size}
+    font = {
+        "family": theme.font_family,
+        "size": theme.text_size,
+        "color": theme.text_color,
+    }
     if details:
         title += f'<br><span style="font-size: {theme.text_size}px">{details}</span>'
     figure.update_layout(
@@ -83,9 +87,16 @@ def finish(
         title={"text": title, "font": {"size": theme.text_size + 2}},
         margin={"t": 70, "b": 60, "l": 60, "r": 40},
     )
-    # Faint lines for reading off values, on a light or a dark background.
-    figure.update_xaxes(automargin=True, gridcolor=_FAINT, zerolinecolor=_FAINT)
-    figure.update_yaxes(automargin=True, gridcolor=_FAINT, zerolinecolor=_FAINT)
+    axes = {
+        "automargin": True,
+        # Faint lines for reading off values, on a light or a dark background.
+        "gridcolor": _FAINT,
+        "zerolinecolor": _FAINT,
+        # 2×10⁹ and not 2B.
+        "exponentformat": "power",
+    }
+    figure.update_xaxes(axes)
+    figure.update_yaxes(axes)
     if empty is not None:
         figure.add_annotation(
             text=empty, xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False

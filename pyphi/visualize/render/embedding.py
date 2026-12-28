@@ -7,12 +7,12 @@ size. The same structure always gives the same positions.
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
+from collections.abc import Sequence
 
 import numpy as np
 
 from pyphi.visualize.render.common import spread_coincident
-
-Point = tuple[float, float, float]
 
 # Feature-vector block weights (PCA) and distance-blend weights (MDS). Purview
 # dominates because the relation faces are about purview congruence.
@@ -21,14 +21,21 @@ _MECHANISM_WEIGHT = 0.5
 _DIRECTION_WEIGHT = 0.5
 
 
-def _units(projection) -> list[int]:
-    return sorted(
-        {
-            u
-            for n in projection.nodes
-            for u in (*n.mechanism, *n.cause_purview, *n.effect_purview)
-        }
-    )
+def membership(subsets: Sequence[Collection[int]]) -> np.ndarray:
+    """Return which units are in which sets, as a row of 0s and 1s for each set.
+
+    Parameters
+    ----------
+    subsets : sequence of collection of int
+        The sets, as indices of units.
+
+    Returns
+    -------
+    numpy.ndarray
+        One column for each unit that is in any of them, in order.
+    """
+    units = sorted({unit for subset in subsets for unit in subset})
+    return np.array([[unit in subset for unit in units] for subset in subsets], float)
 
 
 def _mice_vectors(
@@ -43,20 +50,16 @@ def _mice_vectors(
     it is a cause or an effect. Each of these parts is multiplied by its weight. The rows
     are in the order of the ids.
     """
-    units = _units(projection)
-    column = {u: k for k, u in enumerate(units)}
-    width = len(units)
-    nodes_by_id = {n.id: n for n in projection.nodes}
-    vectors = np.zeros((len(projection.endpoints), 2 * width + 1))
-    for e in projection.endpoints:
-        for u in e.purview:
-            vectors[e.id, column[u]] = purview_weight
-        for u in nodes_by_id[e.distinction_id].mechanism:
-            vectors[e.id, width + column[u]] = mechanism_weight
-        vectors[e.id, 2 * width] = (
-            direction_weight if e.direction == "effect" else -direction_weight
-        )
-    return vectors
+    endpoints = projection.endpoints
+    mechanisms = [projection.nodes[e.distinction_id].mechanism for e in endpoints]
+    direction = [[1.0 if e.direction == "effect" else -1.0] for e in endpoints]
+    return np.hstack(
+        [
+            purview_weight * membership([e.purview for e in endpoints]),
+            mechanism_weight * membership(mechanisms),
+            direction_weight * np.array(direction),
+        ]
+    )
 
 
 def _pairwise_jaccard(indicator: np.ndarray) -> np.ndarray:
@@ -81,39 +84,14 @@ def _mice_distance(
     This is a weighted sum of the Jaccard distance between their purviews, that between
     their mechanisms, and 1 if one is a cause and the other an effect.
     """
-    eps = projection.endpoints
-    nodes_by_id = {n.id: n for n in projection.nodes}
-    n = len(eps)
-    if n == 0:
-        return np.zeros((0, 0), dtype=float)
-    unit_set = {
-        u
-        for n_ in projection.nodes
-        for u in (*n_.mechanism, *n_.cause_purview, *n_.effect_purview)
-    }
-    for e in eps:
-        unit_set.update(e.purview)
-    units = sorted(unit_set)
-    column = {u: k for k, u in enumerate(units)}
-    width = len(units)
-    p_mat = np.zeros((n, width), dtype=float)
-    m_mat = np.zeros((n, width), dtype=float)
-    is_effect = np.zeros(n, dtype=bool)
-    for idx, e in enumerate(eps):
-        for u in e.purview:
-            p_mat[idx, column[u]] = 1.0
-        for u in nodes_by_id[e.distinction_id].mechanism:
-            m_mat[idx, column[u]] = 1.0
-        is_effect[idx] = e.direction == "effect"
-    dist = np.zeros((n, n), dtype=float)
-    if purview_weight:
-        dist += purview_weight * _pairwise_jaccard(p_mat)
-    if mechanism_weight:
-        dist += mechanism_weight * _pairwise_jaccard(m_mat)
-    if direction_weight:
-        dist += direction_weight * (is_effect[:, None] != is_effect[None, :])
-    np.fill_diagonal(dist, 0.0)
-    return dist
+    endpoints = projection.endpoints
+    mechanisms = [projection.nodes[e.distinction_id].mechanism for e in endpoints]
+    is_effect = np.array([e.direction == "effect" for e in endpoints])
+    return (
+        purview_weight * _pairwise_jaccard(membership([e.purview for e in endpoints]))
+        + mechanism_weight * _pairwise_jaccard(membership(mechanisms))
+        + direction_weight * (is_effect[:, None] != is_effect)
+    )
 
 
 def _fallback_axis(n: int) -> np.ndarray:
@@ -201,9 +179,7 @@ def _normalize_cloud(coords: np.ndarray, max_radius: float) -> np.ndarray:
     return centered / scale * max_radius
 
 
-def embedding_positions(
-    projection, geometry
-) -> tuple[dict[int, Point], dict[int, Point]]:
+def embedding_positions(projection, geometry) -> tuple[np.ndarray, np.ndarray]:
     """Return the positions of causes and effects, and of mechanisms.
 
     Parameters
@@ -216,37 +192,22 @@ def embedding_positions(
 
     Returns
     -------
-    tuple of dict
-        The position of each cause and effect, by ``EndpointNode.id``, and of each
-        mechanism, by ``DistinctionNode.id``. A mechanism is midway between its cause and
-        its effect.
+    tuple of numpy.ndarray
+        One row of coordinates for each cause and effect, by ``EndpointNode.id``, and one
+        for each mechanism, by ``DistinctionNode.id``. A mechanism is midway between its
+        cause and its effect.
     """
-    method = geometry.embedding_method
     weights = (
         geometry.embed_purview_weight,
         geometry.embed_mechanism_weight,
         geometry.embed_direction_weight,
     )
     n_components = 2 if geometry.embed_planar else 3
-    if method == "pca":
-        coords = pca_embed(_mice_vectors(projection, *weights), n_components)
-    elif method == "mds":
-        coords = mds_embed(_mice_distance(projection, *weights), n_components)
+    if geometry.embedding_method == "pca":
+        found = pca_embed(_mice_vectors(projection, *weights), n_components)
     else:
-        raise ValueError(
-            f"unknown embedding_method {method!r}; expected one of 'mds', 'pca'"
-        )
-    if n_components == 2:
-        coords = np.hstack([coords, np.zeros((len(coords), 1))])
-    coords = _normalize_cloud(coords, geometry.max_radius)
-    coords = spread_coincident(coords, geometry.max_radius * 0.02)
-    endpoint_pos: dict[int, Point] = {
-        e.id: (float(coords[e.id, 0]), float(coords[e.id, 1]), float(coords[e.id, 2]))
-        for e in projection.endpoints
-    }
-    mechanism_pos: dict[int, Point] = {}
-    for node in projection.nodes:
-        cx, cy, cz = endpoint_pos[2 * node.id]
-        ex, ey, ez = endpoint_pos[2 * node.id + 1]
-        mechanism_pos[node.id] = ((cx + ex) / 2, (cy + ey) / 2, (cz + ez) / 2)
-    return endpoint_pos, mechanism_pos
+        found = mds_embed(_mice_distance(projection, *weights), n_components)
+    positions = np.zeros((len(found), 3))
+    positions[:, :n_components] = _normalize_cloud(found, geometry.max_radius)
+    positions = spread_coincident(positions, geometry.max_radius * 0.02)
+    return positions, (positions[::2] + positions[1::2]) / 2

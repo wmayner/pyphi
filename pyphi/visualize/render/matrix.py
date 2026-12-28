@@ -2,39 +2,35 @@
 
 from __future__ import annotations
 
-from itertools import combinations
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from pyphi.visualize._deps import require_plotly
+from pyphi.visualize._plotly import NAMES
+from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
+from pyphi.visualize.render.common import color_scale
+from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
 
 
-def _pair_sums_from_edges(projection: CESProjection) -> np.ndarray:
-    """Return the sum of φ_r over the relations in ``edges``, by pair of distinctions."""
-    n = len(projection.nodes)
-    sums = np.zeros((n, n))
-    for e in projection.edges:
-        relata = set(e.relata)
-        if len(relata) == 1:
-            (i,) = relata
-            sums[i, i] += e.phi
-        else:
-            for a, b in combinations(sorted(relata), 2):
-                sums[a, b] += e.phi
-                sums[b, a] += e.phi
-    return sums
+def _distinct(labels: list[str]) -> list[str]:
+    """Return labels with a number after each repeated one, so that all are different."""
+    seen: Counter[str] = Counter()
+    names = []
+    for label in labels:
+        seen[label] += 1
+        names.append(label if seen[label] == 1 else f"{label} ({seen[label]})")
+    return names
 
 
 def render_matrix(
-    projection: CESProjection,
-    theme: Theme,
-    fig: go.Figure | None = None,
+    projection: CESProjection, theme: Theme, fig: go.Figure | None = None
 ) -> go.Figure:
     """Draw how strongly each pair of distinctions is related.
 
@@ -45,8 +41,7 @@ def render_matrix(
     Parameters
     ----------
     projection : CESProjection
-        The structure, from :func:`~pyphi.visualize.project_ces`. If you made it yourself
-        without ``pair_sum_phi``, its ``edges`` are taken to be all the relations.
+        The structure, from :func:`~pyphi.visualize.project_ces`.
     theme : Theme
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -57,36 +52,26 @@ def render_matrix(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
-    order = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.label))
-    labels = [n.label for n in order]
-    n = len(order)
-    by_id = (
-        _pair_sums_from_edges(projection)
-        if projection.pair_sum_phi is None
-        else np.array(projection.pair_sum_phi, dtype=float).reshape(n, n)
+    figure = require_plotly().Figure() if fig is None else fig
+    nodes = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.mechanism))
+    ids = [n.id for n in nodes]
+    names = _distinct([n.label for n in nodes])
+    sums = np.asarray(projection.pair_sum_phi, dtype=float)[np.ix_(ids, ids)]
+    colors = color_scale(sums.ravel().tolist(), "Σφ_r", theme.colorscale)
+    figure.add_heatmap(
+        x=names,
+        y=names,
+        z=sums,
+        zmin=colors["cmin"],
+        zmax=colors["cmax"],
+        colorscale=colors["colorscale"],
+        colorbar=colors["colorbar"],
+        hovertemplate="%{y} and %{x}<br>Σφ<sub>r</sub> = %{z:.4g}<extra></extra>",
     )
-    ids = [node.id for node in order]
-    z = by_id[np.ix_(ids, ids)]
-    hover = [
-        [f"{labels[r]} · {labels[c]}<br>Σφ_r = {z[r, c]:.4g}" for c in range(n)]
-        for r in range(n)
-    ]
-    trace = go.Heatmap(
-        z=z,
-        x=labels,
-        y=labels,
-        colorscale=theme.colorscale,
-        colorbar={"title": "Σφ_r"},
-        hovertext=hover,
-        hoverinfo="text",
-    )
-    figure = go.Figure() if fig is None else fig
-    figure.add_trace(trace)
-    figure.update_layout(
-        plot_bgcolor=theme.background,
-        paper_bgcolor=theme.background,
-        font={"family": theme.font_family},
-        yaxis={"autorange": "reversed"},
+    details = "Relations that contain both distinctions. Diagonal: self-relations."
+    finish(figure, theme, structure_title(projection), details=details)
+    figure.update_xaxes(constrain="domain", **NAMES)
+    figure.update_yaxes(
+        autorange="reversed", scaleanchor="x", constrain="domain", **NAMES
     )
     return figure

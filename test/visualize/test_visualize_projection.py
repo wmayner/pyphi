@@ -1,643 +1,261 @@
-"""Tests for the pure visualization projection layer."""
+"""The numbers and labels from which the views of a structure are drawn.
 
+Relations are compared with an independent calculation that lists them from their
+definition (``test/relations/oracle.py``).
+"""
+
+import random
+
+import numpy as np
 import pytest
 
+import pyphi
+from pyphi import examples
+from pyphi.formalism.iit4 import NullCauseEffectStructure
+from pyphi.labels import UnitLabels
+from pyphi.relations import AnalyticalRelations
+from pyphi.relations import ConcreteRelations
+from pyphi.relations import Relation
+from pyphi.visualize import plot_ces
+from pyphi.visualize import project_ces
+from pyphi.visualize import projection as module
 from pyphi.visualize.projection import InclusionOrder
 from pyphi.visualize.projection import _inclusion_order
+from test.conftest import IIT_3_CONFIG
 from test.conftest import skip_if_no_emd_backend
+from test.relations.oracle import Oracle
+from test.visualize.structures import example_structure
+from test.visualize.structures import faces_by_definition
+from test.visualize.structures import pair_sums_by_definition
+from test.visualize.structures import random_structure
+
+# --- Which distinctions include which others --------------------------------
 
 
-def test_inclusion_order_exact():
-    # purview-unit sets: two points, a pair, the whole.
-    unions = (
-        frozenset({0}),
-        frozenset({1}),
-        frozenset({0, 1}),
-        frozenset({0, 1, 2}),
-    )
-    order = _inclusion_order(unions)
-    assert isinstance(order, InclusionOrder)
-    # covers = transitive reduction: the whole covers only the pair;
-    # the pair covers both points; points cover nothing.
+def test_inclusion_order_of_a_few_sets():
+    order = _inclusion_order([frozenset(s) for s in ({0}, {1}, {0, 1}, {0, 1, 2})])
+    # The whole directly includes only the pair, and the pair both points.
     assert order.covers == ((), (), (0, 1), (2,))
-    # rank = longest down-chain: points 0, pair 1, whole 2.
     assert order.rank == (0, 0, 1, 2)
-    # size = cardinality of each set.
     assert order.size == (1, 1, 2, 3)
 
 
-def test_inclusion_order_equal_unions_no_edge():
-    # Mutually-equal purview unions: same rank, no cover edge between them.
-    unions = (frozenset({0, 1}), frozenset({0, 1}), frozenset({0}))
-    order = _inclusion_order(unions)
+def test_equal_sets_do_not_include_each_other():
+    order = _inclusion_order([frozenset(s) for s in ({0, 1}, {0, 1}, {0})])
     assert order.covers == ((2,), (2,), ())
     assert order.rank == (1, 1, 0)
 
 
-@pytest.fixture(scope="module")
-def xor_projection():
-    from pyphi import examples
-    from pyphi.visualize.projection import project_ces
+def test_inclusion_order_of_random_sets_is_that_of_the_definition():
+    def by_definition(sets):
+        n = range(len(sets))
+        below = [{b for b in n if sets[b] < sets[a]} for a in n]
+        covers = [below[a] - {c for b in below[a] for c in below[b]} for a in n]
 
-    ces = examples.xor_system().ces()
-    return project_ces(ces)
+        def rank(a):
+            return max((1 + rank(b) for b in covers[a]), default=0)
 
+        return InclusionOrder(
+            covers=tuple(tuple(sorted(covered)) for covered in covers),
+            rank=tuple(map(rank, n)),
+            size=tuple(map(len, sets)),
+        )
 
-def test_project_xor_nodes(xor_projection):
-    proj = xor_projection
-    assert len(proj.nodes) == 4
-    assert [n.mechanism for n in proj.nodes] == [
-        (0, 1),
-        (0, 2),
-        (1, 2),
-        (0, 1, 2),
-    ]
-    assert [n.label for n in proj.nodes] == ["ab", "ac", "bc", "abc"]
-    # First distinction's observed values (xor in (0,0,0)):
-    assert proj.nodes[0].cause_purview == (0, 1, 2)
-    assert proj.nodes[0].effect_purview == (2,)
-    assert proj.nodes[0].phi == pytest.approx(0.5)
-
-
-def test_project_xor_edges(xor_projection):
-    proj = xor_projection
-    assert len(proj.edges) == 15
-    for e in proj.edges:
-        assert all(0 <= i < 4 for i in e.relata)
-        # Relation is a frozenset of relata, so a self-relation whose cause
-        # and effect relata coincide has degree 1.
-        assert e.degree >= 1
-        assert e.phi >= 0
+    assert _inclusion_order([]) == InclusionOrder((), (), ())
+    rng = random.Random(123)
+    for _ in range(20):
+        units = range(rng.randint(3, 9))
+        sets = [
+            frozenset(unit for unit in units if rng.random() < 0.45)
+            for _ in range(rng.randint(1, 34))
+        ]
+        assert _inclusion_order(sets) == by_definition(sets)
 
 
-def test_project_xor_sum_phi_relations_consistent(xor_projection):
-    proj = xor_projection
-    # Recompute independently from the projected edges.
-    expected = [0.0] * 4
-    for e in proj.edges:
-        for i in e.relata:
-            expected[i] += e.phi
-    for node, exp in zip(proj.nodes, expected, strict=True):
-        assert node.sum_phi_relations == pytest.approx(exp)
+# --- Distinctions, causes and effects ----------------------------------------
 
 
-def test_project_xor_inclusion_monotone(xor_projection):
-    proj = xor_projection
-    for order in (proj.mechanism_inclusion, proj.purview_union_inclusion):
-        # rank strictly decreases along covers edges.
-        for a, cov in enumerate(order.covers):
-            for b in cov:
-                assert order.rank[a] > order.rank[b]
+def test_distinctions_causes_and_effects_of_xor():
+    projection = project_ces(example_structure("xor"))
+    nodes = projection.nodes
+    assert [n.mechanism for n in nodes] == [(0, 1), (0, 2), (1, 2), (0, 1, 2)]
+    assert [n.label for n in nodes] == ["ab", "ac", "bc", "abc"]
+    assert [n.phi for n in nodes] == pytest.approx([0.5, 0.5, 0.5, 1.0])
+    assert all(n.mechanism_state == (0,) * len(n.mechanism) for n in nodes)
+    # The pairs do not include each other, and all three units include each pair.
+    assert projection.inclusion("mechanism").covers == ((), (), (), (0, 1, 2))
+    # The purviews of each distinction have all three units together.
+    assert projection.inclusion("purview_union").covers == ((), (), (), ())
+    assert not any(n.includes or n.included for n in nodes)
+    with pytest.raises(ValueError, match="unknown order 'bogus'"):
+        projection.inclusion("bogus")
+
+    ends = projection.endpoints
+    assert [e.id for e in ends] == list(range(8))
+    assert [e.distinction_id for e in ends] == [0, 0, 1, 1, 2, 2, 3, 3]
+    assert [e.direction for e in ends] == ["cause", "effect"] * 4
+    assert [e.label for e in ends[::2]] == ["abc"] * 4
+    assert [e.label for e in ends[1::2]] == ["c", "b", "a", "abc"]
+    assert [e.purview for e in ends[1::2]] == [(2,), (1,), (0,), (0, 1, 2)]
+    assert all(e.specified_state == (0,) * len(e.purview) for e in ends)
+    # φ_d is the smaller of the two.
+    assert [e.phi for e in (*ends[:2], *ends[6:])] == pytest.approx([0.5, 1, 1, 2])
+    assert (nodes[0].cause_purview, nodes[0].effect_purview) == ((0, 1, 2), (2,))
 
 
-def test_project_xor_mechanism_inclusion_exact(xor_projection):
-    # Mechanisms ab, ac, bc, abc: the pairs are incomparable; abc covers all.
-    order = xor_projection.mechanism_inclusion
-    assert order.covers == ((), (), (), (0, 1, 2))
-    assert order.rank == (0, 0, 0, 1)
-    assert order.size == (2, 2, 2, 3)
+def test_labels_can_be_replaced():
+    labels = UnitLabels(("X", "Y", "Z"), (0, 1, 2))
+    projection = project_ces(example_structure("xor"), unit_labels=labels)
+    assert [n.label for n in projection.nodes] == ["xy", "xz", "yz", "xyz"]
+    assert [e.label for e in projection.endpoints[1::2]] == ["z", "y", "x", "xyz"]
 
 
-def test_projection_inclusion_accessor(xor_projection):
-    proj = xor_projection
-    assert proj.inclusion("mechanism") is proj.mechanism_inclusion
-    assert proj.inclusion("purview_union") is proj.purview_union_inclusion
-    with pytest.raises(ValueError, match="order"):
-        proj.inclusion("bogus")
+# --- Relations ---------------------------------------------------------------
+
+SMALL_EXAMPLES = ("xor", "basic", "iit4_2023_fig1a", "grid3")
 
 
-def test_project_xor_endpoints_exact(xor_projection):
-    eps = xor_projection.endpoints
-    assert len(eps) == 8
-    assert tuple(e.id for e in eps) == tuple(range(8))
-    # Interleaved cause/effect per distinction.
-    assert [e.direction for e in eps] == ["cause", "effect"] * 4
-    assert [e.distinction_id for e in eps] == [0, 0, 1, 1, 2, 2, 3, 3]
-    # d0 = ab: cause over the whole substrate, effect on c.
-    assert eps[0].purview == (0, 1, 2)
-    assert eps[0].specified_state == (0, 0, 0)
-    assert eps[0].phi == pytest.approx(0.5)
-    assert eps[0].label == "abc"
-    assert eps[1].purview == (2,)
-    assert eps[1].phi == pytest.approx(1.0)
-    assert eps[1].label == "c"
-    # d3 = abc: effect phi 2.
-    assert eps[7].purview == (0, 1, 2)
-    assert eps[7].phi == pytest.approx(2.0)
+@pytest.fixture(scope="module", params=[*SMALL_EXAMPLES, *range(12)])
+def structure(request):
+    if isinstance(request.param, int):
+        return random_structure(request.param)
+    return example_structure(request.param)
 
 
-def test_project_xor_faces(xor_projection):
-    faces = xor_projection.faces
-    by_degree = {}
-    for f in faces:
-        by_degree.setdefault(f.degree, []).append(f)
-        assert f.degree == len(f.endpoints)
-        assert all(0 <= i < 8 for i in f.endpoints)
-        assert f.phi >= 0
-    # All face degrees are carried now (degree >= 4 used to be dropped).
-    assert {d: len(v) for d, v in sorted(by_degree.items())} == {
-        2: 25,
-        3: 40,
-        4: 35,
-        5: 16,
-        6: 3,
-    }
-    # Known face: cause and effect of d2 (bc) related over unit a.
-    assert any(
-        f.endpoints == (4, 5) and f.phi == pytest.approx(1 / 6) and f.overlap == (0,)
-        for f in by_degree[2]
+def test_relations_and_their_faces_are_those_of_the_definition(structure):
+    projection = project_ces(structure)
+    expected = Oracle(structure.distinctions).relations
+    assert len(projection.edges) == len(expected) == projection.num_relations
+    for edge in projection.edges:
+        relation = expected[frozenset(edge.relata)]
+        assert edge.degree == len(edge.relata)
+        assert edge.phi == pytest.approx(float(relation["phi"]), rel=1e-12)
+        assert set(edge.overlap) == {unit for unit, _ in relation["purview"]}
+
+    faces = {frozenset(face.endpoints): face for face in projection.faces}
+    expected = faces_by_definition(structure)
+    assert len(projection.faces) == len(faces)
+    assert faces.keys() == expected.keys()
+    for members, face in faces.items():
+        assert face.degree == len(members)
+        assert face.phi == pytest.approx(expected[members], rel=1e-12)
+        purviews = [set(projection.endpoints[i].purview) for i in members]
+        assert set(face.overlap) == set.intersection(*purviews)
+
+
+def test_sums_over_relations_are_those_of_the_definition(structure):
+    projection = project_ces(structure)
+    oracle = Oracle(structure.distinctions)
+    pairs = pair_sums_by_definition(structure)
+    assert projection.pair_sum_phi == pytest.approx(pairs, rel=1e-12, abs=0)
+    np.fill_diagonal(pairs, 0)
+    assert projection.related == set(np.flatnonzero(pairs.any(axis=1)))
+    assert [node.sum_phi_relations for node in projection.nodes] == pytest.approx(
+        [float(total) for total in oracle.sum_phi_by_distinction()], rel=1e-12
     )
-
-
-def test_projection_faces_deterministic(xor_projection):
-    from pyphi import examples
-    from pyphi.visualize.projection import project_ces
-
-    again = project_ces(examples.xor_system().ces())
-    assert again.faces == xor_projection.faces
-    assert again.endpoints == xor_projection.endpoints
-
-
-def test_theme_role_colors_cover_none():
-    from pyphi.visualize.theme import DEFAULT_THEME
-
-    roles = dict(DEFAULT_THEME.role_colors)
-    assert set(roles) == {"extended", "includes", "included", "none"}
-
-
-def test_theme_hypergraph_fields():
-    from pyphi.visualize.theme import DEFAULT_THEME
-
-    assert DEFAULT_THEME.cause_color == "#8D3D00"
-    assert DEFAULT_THEME.effect_color == "#006146"
-    assert DEFAULT_THEME.face_colorscale == "Blues"
-    assert 0 < DEFAULT_THEME.face_opacity <= 1
-    assert DEFAULT_THEME.text_size > 0
-    # Spokes are straight by default (curvature is an opt-in) and a flat
-    # neutral grey.
-    assert DEFAULT_THEME.spoke_curvature == 0.0
-    assert DEFAULT_THEME.spoke_width > 0
-    assert DEFAULT_THEME.spoke_color.startswith("rgba")
-    # Relation faces fade by opacity on a fixed hue; hubs have their own size
-    # range, smaller than the purview markers'.
-    assert len(DEFAULT_THEME.relation_rgb) == 3
-    assert DEFAULT_THEME.relation_alpha_range[0] < DEFAULT_THEME.relation_alpha_range[1]
-    assert DEFAULT_THEME.hub_size_range[0] < DEFAULT_THEME.hub_size_range[1]
-
-
-def test_hypergraph_geometry_defaults():
-    from pyphi.visualize.render.hypergraph import HypergraphGeometry
-
-    geo = HypergraphGeometry()
-    # Coincident purviews are separated by leaning toward their mechanism by
-    # default; the prior even-polygon spread stays reachable.
-    assert geo.endpoint_placement == "mechanism_anchored"
-    # The global-embedding layout defaults to the MDS method.
-    assert geo.embedding_method == "mds"
-    # Embedding block weights default so purview dominates mechanism and
-    # direction; they are exposed as knobs.
-    assert geo.embed_purview_weight == 1.0
-    assert geo.embed_mechanism_weight == 0.5
-    assert geo.embed_direction_weight == 0.5
-    # The embedding is volumetric (3-D) by default; planar flattening is opt-in.
-    assert geo.embed_planar is False
-
-
-def test_theme_frozen_with_defaults():
-    import dataclasses
-
-    from pyphi.visualize.theme import DEFAULT_THEME
-    from pyphi.visualize.theme import Theme
-
-    assert isinstance(DEFAULT_THEME, Theme)
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        DEFAULT_THEME.colorscale = "Plasma"  # type: ignore[misc]
-    dark = dataclasses.replace(DEFAULT_THEME, background="black")
-    assert dark.background == "black" and DEFAULT_THEME.background == "white"
-
-
-def test_project_rejects_fold_accepts_induced():
-    from pyphi import examples
-    from pyphi.visualize.projection import project_ces
-
-    ces = examples.xor_system().ces()
-    fold = ces.fold([ces.distinctions[0]])
-    with pytest.raises(TypeError, match="relation-closed"):
-        project_ces(fold)
-    induced = ces.induce(list(ces.distinctions)[:3])
-    projection = project_ces(induced)
-    assert len(projection.nodes) == 3
-
-
-def _xor_ces(analytical):
-    import pyphi
-    from pyphi import examples
-
-    backend = "ANALYTICAL" if analytical else "CONCRETE"
-    with pyphi.config.override(relation_computation=backend):
-        return examples.xor_system().ces()
-
-
-def test_project_ces_carries_degree_spectrum():
-    from pyphi.visualize.projection import project_ces
-
-    ces = _xor_ces(analytical=False)
-    proj = project_ces(ces)
-    assert proj.degree_spectrum == ces.relations.degree_spectrum()
-
-
-def test_project_ces_analytical_defaults_to_strongest_1000():
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.visualize.projection import DEFAULT_MAX_ANALYTICAL_RELATIONS
-    from pyphi.visualize.projection import project_ces
-
-    ces = _xor_ces(analytical=True)
-    assert isinstance(ces.relations, AnalyticalRelations)  # precondition
-    projection = project_ces(ces)
-    assert 0 < len(projection.edges) <= DEFAULT_MAX_ANALYTICAL_RELATIONS
-    # The default draws the same relations the concrete backend would
-    # (xor's relation set is far below the cap).
-    concrete = project_ces(_xor_ces(analytical=False))
-    assert {e.relata for e in projection.edges} == {e.relata for e in concrete.edges}
-
-
-def test_project_ces_analytical_truncates_at_cap(monkeypatch):
-    import pyphi.visualize.projection as projection_module
-    from pyphi.relations import AnalyticalRelations
-
-    ces = _xor_ces(analytical=True)
-    assert isinstance(ces.relations, AnalyticalRelations)  # precondition
-    full = projection_module.project_ces(ces)
-    assert len(full.edges) > 3  # the cap must bind below the full set
-    monkeypatch.setattr(projection_module, "DEFAULT_MAX_ANALYTICAL_RELATIONS", 3)
-    truncated = projection_module.project_ces(ces)
-    assert len(truncated.edges) == 3
-    # The cap keeps the strongest relations: the kept phi values are the
-    # top three of the full set (as a multiset, so ties at the cut are fine).
-    kept = sorted((e.phi for e in truncated.edges), reverse=True)
-    all_phis = sorted((e.phi for e in full.edges), reverse=True)
-    assert kept == pytest.approx(all_phis[:3])
-    # Node data and the degree spectrum stay computed over the full
-    # structure, independent of the cap.
-    assert truncated.degree_spectrum == full.degree_spectrum
-    assert len(truncated.nodes) == len(full.nodes)
-
-
-def test_project_ces_analytical_matches_concrete_and_sizes_faithfully():
-    from pyphi.visualize.projection import project_ces
-
-    concrete = project_ces(_xor_ces(analytical=False))
-    n = len(concrete.edges)
-    analytical = project_ces(_xor_ces(analytical=True), max_relations=n)
-    # Same rendered relations (as relata sets) when the cap covers all.
-    assert {e.relata for e in analytical.edges} == {e.relata for e in concrete.edges}
-    # Node sizing is faithful: identical to the concrete incident Σφ_r.
-    assert [node.sum_phi_relations for node in analytical.nodes] == pytest.approx(
-        [node.sum_phi_relations for node in concrete.nodes]
-    )
-    # And independent of the cap: a tight cap does not change node sizes.
-    capped = project_ces(_xor_ces(analytical=True), max_relations=1)
-    assert [node.sum_phi_relations for node in capped.nodes] == pytest.approx(
-        [node.sum_phi_relations for node in analytical.nodes]
-    )
-    assert len(capped.edges) <= 1
-
-
-def test_plot_ces_forwards_max_relations():
-    pytest.importorskip("plotly")
-    import pyphi
-    from pyphi import examples
-    from pyphi.visualize import plot_ces
-
-    with pyphi.config.override(relation_computation="ANALYTICAL"):
-        ces = examples.xor_system().ces()
-        fig_default = plot_ces(ces)
-        assert fig_default is not None
-        fig = plot_ces(ces, max_relations=2)
-    assert fig is not None
-
-
-def test_project_ces_empty_raises_clear_error():
-    from pyphi.formalism.iit4 import NullCauseEffectStructure
-    from pyphi.visualize.projection import project_ces
-
-    # The message gives the actual reason. A reducible system can still have
-    # distinctions, so it is not blamed on reducibility.
-    with pytest.raises(ValueError, match="no distinctions") as excinfo:
-        project_ces(NullCauseEffectStructure())
-    assert "system is reducible" not in str(excinfo.value)
-
-
-@pytest.fixture(scope="module")
-def iit3_xor_ces():
-    import pyphi
-    from pyphi import examples
-    from test.conftest import IIT_3_CONFIG
-
-    with IIT_3_CONFIG:
-        return pyphi.formalism.iit3.ces(examples.xor_system())
-
-
-@skip_if_no_emd_backend
-def test_project_ces_iit3(iit3_xor_ces):
-    from pyphi.visualize.projection import project_ces
-
-    projection = project_ces(iit3_xor_ces)
-    assert len(projection.nodes) == 3
-    # The purview-union inclusion order is built from purview indices, which
-    # IIT 3.0 distinctions carry (they have no specified states).
-    assert len(projection.purview_union_inclusion.rank) == 3
-
-
-@skip_if_no_emd_backend
-@pytest.mark.parametrize("view", ["lattice", "hypergraph", "scatter"])
-def test_plot_ces_iit3_views_render(iit3_xor_ces, view):
-    pytest.importorskip("plotly")
-    from pyphi.visualize import plot_ces
-
-    fig = plot_ces(iit3_xor_ces, view=view)
-    assert fig is not None
-
-
-def test_project_node_labels_override_mechanism_labels():
-    from pyphi import examples
-    from pyphi.labels import UnitLabels
-    from pyphi.visualize.projection import project_ces
-
-    ces = examples.xor_system().ces()
-    proj = project_ces(ces, unit_labels=UnitLabels(("X", "Y", "Z"), (0, 1, 2)))
-    assert [n.label for n in proj.nodes] == ["xy", "xz", "yz", "xyz"]
-    assert {e.label for e in proj.endpoints} <= {"x", "y", "z", "xy", "xz", "yz", "xyz"}
-
-
-# --- Relation data is computed on first use, and totals are exact ---------
-
-
-ENUMERABLE = ("xor", "basic", "iit4_2023_fig1a", "grid3", "iit4_2023_fig7_inactivated")
-
-
-def _example_ces(name, analytical=True):
-    import pyphi
-    from pyphi import examples
-    from test.conftest import IIT_4_CONFIG
-
-    computation = "ANALYTICAL" if analytical else "CONCRETE"
-    with (
-        IIT_4_CONFIG,
-        pyphi.config.override(progress_bars=False, relation_computation=computation),
-    ):
-        return examples.EXAMPLES["system"][name]().ces()
-
-
-def _enumerated_pair_sums(ces):
-    """Pairwise relation sums and related distinctions by listing every
-    relation of the structure."""
-    from itertools import combinations
-
-    import numpy as np
-
-    distinctions = list(ces.distinctions)
-    index = {tuple(d.mechanism): i for i, d in enumerate(distinctions)}
-    sums = np.zeros((len(distinctions), len(distinctions)))
-    related = set()
-    for relation in ces.relations.materialize():
-        ids = sorted(index[tuple(m)] for m in relation.mechanisms)
-        if len(relation) == 1:
-            sums[ids[0], ids[0]] += relation.phi
-            continue
-        related.update(ids)
-        for i, j in combinations(ids, 2):
-            sums[i, j] += relation.phi
-            sums[j, i] += relation.phi
-    return sums, tuple(sorted(related))
-
-
-@pytest.mark.parametrize("name", ENUMERABLE)
-def test_pair_sums_in_closed_form_match_enumeration(name):
-    import numpy as np
-
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.visualize.projection import project_ces
-
-    ces = _example_ces(name)
-    assert isinstance(ces.relations, AnalyticalRelations)  # the closed-form path
-    projection = project_ces(ces)
-    expected, expected_related = _enumerated_pair_sums(ces)
-    found = np.array(projection.pair_sum_phi)
-    assert found.shape == expected.shape
-    assert found == pytest.approx(expected, abs=1e-12)
-    assert np.array_equal(found, found.T)
-    assert tuple(projection.related) == expected_related
+    degrees = {len(members) for members in oracle.relations}
+    assert projection.degree_spectrum.keys() == degrees
+    for degree, (number, sum_phi) in projection.degree_spectrum.items():
+        assert number == oracle.num_relations_of_degree(degree)
+        expected = float(oracle.sum_phi_of_degree(degree))
+        assert sum_phi == pytest.approx(expected, rel=1e-12)
 
 
 @pytest.mark.parametrize("name", ["xor", "iit4_2023_fig1a"])
-def test_pair_sums_of_concrete_relations_match_the_closed_form(name):
-    import numpy as np
-
-    from pyphi.relations import ConcreteRelations
-    from pyphi.visualize.projection import project_ces
-
-    concrete = _example_ces(name, analytical=False)
-    assert isinstance(concrete.relations, ConcreteRelations)
-    analytical = project_ces(_example_ces(name))
-    projection = project_ces(concrete)
-    assert np.array(projection.pair_sum_phi) == pytest.approx(
-        np.array(analytical.pair_sum_phi), abs=1e-12
-    )
-    assert tuple(projection.related) == tuple(analytical.related)
+def test_a_list_of_relations_gives_the_same_as_the_closed_form(name):
+    listed = example_structure(name, relations="CONCRETE")
+    closed = example_structure(name)
+    assert isinstance(listed.relations, ConcreteRelations)
+    assert isinstance(closed.relations, AnalyticalRelations)
+    listed, closed = project_ces(listed), project_ces(closed)
+    assert listed.pair_sum_phi == pytest.approx(closed.pair_sum_phi, abs=1e-12)
+    assert listed.related == closed.related
+    assert listed.degree_spectrum.keys() == closed.degree_spectrum.keys()
+    assert {e.relata for e in listed.edges} == {e.relata for e in closed.edges}
+    assert {f.endpoints for f in listed.faces} == {f.endpoints for f in closed.faces}
 
 
-@pytest.mark.parametrize("analytical", [True, False])
-def test_totals_do_not_depend_on_the_relation_limit(analytical):
-    """The limit selects which relations are carried individually. Every
-    total is over the whole structure, whatever the limit."""
-    from pyphi.visualize.projection import project_ces
-
-    ces = _example_ces("iit4_2023_fig1a", analytical=analytical)
-    full = project_ces(ces)
-    for limit in (0, 1, 5):
-        capped = project_ces(ces, max_relations=limit)
-        assert len(capped.edges) == limit
-        assert capped.pair_sum_phi == full.pair_sum_phi
-        assert capped.related == full.related
-        assert capped.degree_spectrum == full.degree_spectrum
-        assert capped.num_relations == full.num_relations == 45
-        assert [n.sum_phi_relations for n in capped.nodes] == [
-            n.sum_phi_relations for n in full.nodes
-        ]
-
-
-def test_pair_sums_row_totals_agree_with_the_node_sums():
-    """Counting a relation once per pair it contains: a relation of degree k
-    containing a distinction contributes k − 1 times to that distinction's
-    row, so the rows bound the incident sums from above and the diagonal is
-    the self-relation alone."""
-    from pyphi.relations import Relation
-    from pyphi.visualize.projection import project_ces
-
-    ces = _example_ces("grid3")
-    projection = project_ces(ces)
-    for i, distinction in enumerate(ces.distinctions):
-        row = projection.pair_sum_phi[i]
-        assert row[i] == pytest.approx(float(Relation([distinction]).phi))
-        off_diagonal = sum(value for j, value in enumerate(row) if j != i)
-        incident = projection.nodes[i].sum_phi_relations - row[i]
-        assert off_diagonal >= incident - 1e-12
-
-
-def test_relation_data_is_computed_only_when_read():
-    from pyphi.visualize.projection import LazyTuple
-    from pyphi.visualize.projection import project_ces
-
-    projection = project_ces(_example_ces("xor"))
-    lazy = (
-        projection.edges,
-        projection.faces,
-        projection.pair_sum_phi,
-        projection.related,
-    )
-    assert all(isinstance(field, LazyTuple) for field in lazy)
-    assert not any(field.computed for field in lazy)
-    # Reading the faces selects the strongest relations and builds their
-    # faces; the other fields stay untouched.
-    assert len(projection.faces) == 119
-    assert projection.faces.computed
-    assert not projection.edges.computed
-    assert not projection.pair_sum_phi.computed
-    assert not projection.related.computed
-
-
-@pytest.mark.parametrize(
-    ("view", "reads"),
-    [
-        ("lattice", set()),
-        ("spectrum", set()),
-        ("scatter", {"related"}),
-        ("matrix", {"pair_sum_phi"}),
-        ("hypergraph", {"edges", "faces"}),
-    ],
-)
-def test_each_view_computes_only_the_relation_data_it_draws(view, reads, monkeypatch):
-    """The lattice and spectrum views draw no relation, and the scatter and
-    matrix views draw totals: none of them selects the strongest relations
-    or builds a relation face."""
-    from pyphi.visualize import ces as plots
-    from pyphi.visualize.projection import project_ces as real_project_ces
-
-    seen = []
-
-    def recording_project_ces(*args, **kwargs):
-        projection = real_project_ces(*args, **kwargs)
-        seen.append(projection)
-        return projection
-
-    monkeypatch.setattr(plots, "project_ces", recording_project_ces)
-    plots.plot_ces(_example_ces("xor"), view=view, max_relations=5)
-    (projection,) = seen
-    computed = {
-        name
-        for name in ("edges", "faces", "pair_sum_phi", "related")
-        if getattr(projection, name).computed
+@pytest.mark.parametrize("relations", ["ANALYTICAL", "CONCRETE"])
+@pytest.mark.parametrize("limit", [0, 1, 5])
+def test_a_limit_selects_the_strongest_relations_and_changes_no_sum(relations, limit):
+    ces = example_structure("iit4_2023_fig1a", relations)
+    everything = project_ces(ces)
+    limited = project_ces(ces, max_relations=limit)
+    phis = sorted((edge.phi for edge in everything.edges), reverse=True)
+    assert [edge.phi for edge in limited.edges] == pytest.approx(phis[:limit])
+    assert {face.endpoints for face in limited.faces} == {
+        face.endpoints
+        for face in everything.faces
+        if {i // 2 for i in face.endpoints} in [set(e.relata) for e in limited.edges]
     }
-    assert computed == reads
+    assert limited.num_relations == everything.num_relations == 45
+    assert limited.nodes == everything.nodes
+    assert limited.degree_spectrum == everything.degree_spectrum
+    assert np.array_equal(limited.pair_sum_phi, everything.pair_sum_phi)
 
 
-@pytest.mark.parametrize("view", ["lattice", "spectrum", "scatter", "matrix"])
-def test_views_without_individual_relations_never_enumerate_them(view, monkeypatch):
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.relations import Relation
-    from pyphi.visualize import plot_ces
+def test_only_relations_in_closed_form_are_limited_by_default(monkeypatch):
+    monkeypatch.setattr(module, "DEFAULT_MAX_ANALYTICAL_RELATIONS", 3)
+    assert len(project_ces(example_structure("xor")).edges) == 3
+    assert len(project_ces(example_structure("xor", "CONCRETE")).edges) == 15
+
+
+@pytest.mark.parametrize("view", ["lattice", "scatter", "matrix", "spectrum"])
+def test_views_of_sums_never_list_the_relations(view, monkeypatch):
+    """There can be more relations than anyone could list, such as 10⁶⁰."""
 
     def refuse(*args, **kwargs):
-        raise AssertionError("an edge-free view asked for individual relations")
+        raise AssertionError("this view needs no single relation")
 
+    ces = example_structure("iit4_2023_fig1a")
     monkeypatch.setattr(AnalyticalRelations, "strongest", refuse)
     monkeypatch.setattr(AnalyticalRelations, "materialize", refuse)
     monkeypatch.setattr(Relation, "_faces", refuse)
-    assert plot_ces(_example_ces("iit4_2023_fig1a"), view=view) is not None
+    assert plot_ces(ces, view=view).data
 
 
-def test_lazy_tuple_computes_once_and_behaves_as_its_items():
-    import copy
-    import pickle
-
-    from pyphi.visualize.projection import LazyTuple
-
-    calls = []
-
-    def factory():
-        calls.append(1)
-        return [1, 2, 3]
-
-    items = LazyTuple(factory)
-    assert not items.computed
-    assert repr(items) == "LazyTuple(<not computed>)"
-    assert not calls
-    assert len(items) == 3
-    assert list(items) == [1, 2, 3]
-    assert items[0] == 1 and items[1:] == (2, 3)
-    assert 2 in items
-    assert items == (1, 2, 3)
-    assert items == LazyTuple(lambda: (1, 2, 3))
-    assert items != (1, 2)
-    assert calls == [1]
-    assert repr(items) == "LazyTuple((1, 2, 3))"
-    # A copy or a pickle carries the items, not the factory.
-    for clone in (copy.deepcopy(items), pickle.loads(pickle.dumps(items))):
-        assert clone.computed
-        assert clone == (1, 2, 3)
-    with pytest.raises(TypeError):
-        hash(items)
+# --- What cannot be converted, and IIT 3.0 -----------------------------------
 
 
 @pytest.mark.parametrize(
     ("value", "error"),
     [(-1, ValueError), (1.5, TypeError), ("3", TypeError), (True, TypeError)],
 )
-def test_project_ces_rejects_a_bad_relation_limit(value, error):
-    from pyphi.visualize.projection import project_ces
-
+def test_a_limit_is_a_natural_number(value, error):
     with pytest.raises(error, match="max_relations"):
-        project_ces(_example_ces("xor"), max_relations=value)
+        project_ces(example_structure("xor"), max_relations=value)
 
 
-def test_pair_sums_refuse_the_relations_of_a_fold():
-    """A fold's relations are neither enumerable nor the complete relation
-    set of its distinctions, so no pairwise total is defined for them."""
-    from pyphi.relations import AnalyticalFoldRelations
-    from pyphi.visualize.projection import _pair_sum_phi
-    from pyphi.visualize.projection import _related
-
-    ces = _example_ces("xor")
-    fold = ces.fold([ces.distinctions[0]])
-    assert isinstance(fold.relations, AnalyticalFoldRelations)
-    mechanism_to_id = {tuple(d.mechanism): i for i, d in enumerate(ces.distinctions)}
-    with pytest.raises(TypeError, match="parent structure"):
-        _pair_sum_phi(fold.relations, mechanism_to_id)
-    with pytest.raises(TypeError, match="parent structure"):
-        _related(fold.relations, mechanism_to_id)
+def test_a_fold_is_refused_and_a_substructure_is_not():
+    ces = example_structure("xor")
+    with pytest.raises(TypeError, match="relation-closed"):
+        project_ces(ces.fold([(0, 1)]))
+    part = project_ces(ces.induce([(0, 1), (0, 2), (1, 2)]))
+    assert [n.mechanism for n in part.nodes] == [(0, 1), (0, 2), (1, 2)]
+    # Only the relations among these three are left.
+    assert part.num_relations == len(part.edges) < ces.relations.num_relations()
 
 
-def test_iit3_structure_has_no_relation_totals(iit3_xor_ces):
-    from pyphi.visualize.projection import project_ces
-
-    projection = project_ces(iit3_xor_ces)
-    n = len(projection.nodes)
-    assert projection.pair_sum_phi == tuple((0.0,) * n for _ in range(n))
-    assert tuple(projection.related) == ()
-    assert projection.num_relations is None
-    assert tuple(projection.edges) == () and tuple(projection.faces) == ()
+def test_a_structure_without_distinctions_is_refused():
+    with pytest.raises(ValueError, match="no distinctions"):
+        project_ces(NullCauseEffectStructure())
 
 
-def test_iit3_purview_labels_are_joined_as_mechanism_labels_are(iit3_xor_ces):
-    """A purview with no specified state is labeled by its units, with the
-    separator the mechanism labels use, so one figure does not mix
-    ``B,C`` with ``Bc``."""
-    from pyphi.visualize.projection import project_ces
-
-    projection = project_ces(iit3_xor_ces)
-    assert all("," not in endpoint.label for endpoint in projection.endpoints)
-    labels = projection.unit_labels
-    for endpoint in projection.endpoints:
-        assert endpoint.specified_state is None
-        assert endpoint.label == "".join(labels.coerce_to_labels(endpoint.purview))
+@skip_if_no_emd_backend
+def test_a_structure_of_iit_3_has_no_specified_states_and_no_relations():
+    with IIT_3_CONFIG, pyphi.config.override(progress_bars=False):
+        ces = pyphi.formalism.iit3.ces(examples.xor_system())
+    projection = project_ces(ces)
+    assert [n.mechanism for n in projection.nodes] == [(0, 1), (0, 2), (1, 2)]
+    assert all(e.specified_state is None for e in projection.endpoints)
+    # Mechanisms are written with their state. Purviews have none.
+    assert [n.label for n in projection.nodes] == ["ab", "ac", "bc"]
+    names = dict(enumerate("ABC"))
+    assert [e.label for e in projection.endpoints] == [
+        "".join(names[unit] for unit in e.purview) for e in projection.endpoints
+    ]
+    assert projection.num_relations == 0
+    assert projection.edges == projection.faces == ()
+    assert projection.degree_spectrum == {}
+    assert not projection.pair_sum_phi.any()
+    assert not projection.related

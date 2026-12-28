@@ -90,7 +90,7 @@ def plot_distribution(
         Width and height of a new figure, in inches. By default, it is wider for more
         states.
     theme : Theme, optional
-        Background color and fonts. The default is Matplotlib's settings.
+        Colors and fonts. The default is Matplotlib's settings.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
     **kwargs : Any
@@ -241,7 +241,7 @@ def plot_repertoires(
         Width and height of a new figure, in inches. By default, it is wider for more
         states.
     theme : Theme, optional
-        Background color, fonts, and the colors of causes and effects.
+        Colors and fonts. The default is Matplotlib's settings.
     ax : Sequence of matplotlib.axes.Axes, optional
         Two axes to draw in, for causes and for effects. By default, a new figure is
         made.

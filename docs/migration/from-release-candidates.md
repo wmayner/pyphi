@@ -168,6 +168,11 @@ different structures have the same Φ, and the one you get is only a representat
 | `plot_tpm(tpm, (5, 5))` and other options given by position | keyword-only, as in `plot_tpm(tpm, figsize=(5, 5))` |
 | `fig=` in `plot_tpm`, `plot_dynamics` and `plot_distribution` | removed; use `ax=` |
 | `plot_distribution(..., label=, labels=)` | `unit_labels=` (the labels of the units, as a sequence) and `series_labels=` |
+| `fig=` in `plot_trajectory(..., show_states=True)`, `plot_landscape(..., show_margins=True)` and `plot_phi_posterior` was ignored or drawn over | a `ValueError` if the figure needs several panels |
+| `pyphi.visualize.projection.CESProjection(nodes=..., edges=..., ...)`, put together by hand | `pyphi.visualize.project_ces(ces)` |
+| `plot_ces` raised a `ValueError` for a structure without distinctions | returns a figure that says so; `project_ces` still raises |
+| `Theme(face_colorscale=...)` | removed; the bars of the spectrum view have the `accent_color` |
+| `Theme(role_colors=...)` | removed; the scatter view uses `accent_color`, `warning_color`, `highlight_color` and `neutral_color` |
 
 ### Workflows
 
