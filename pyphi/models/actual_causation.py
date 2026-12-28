@@ -863,30 +863,25 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         num_links = len(self.causal_links)
-        headers = ("Direction", "Mechanism", "Purview", "α")
-        table = capped_table(
-            headers,
-            self.causal_links,
-            lambda link: (
-                str(link.direction),
-                link.mechanism_label,
-                link.purview_label,
-                link.alpha,
-            ),
-            total=num_links,
-            cell_tones=lambda link: (tone_of(link.direction), None, None, None),
-        )
+        rows = (Row("Causal links", num_links), Row("Σα", self._sum_alpha))
+        sections = [Section(rows=rows)]
+        if num_links:
+            table = capped_table(
+                ("Direction", "Mechanism", "Purview", "α"),
+                self.causal_links,
+                lambda link: (
+                    str(link.direction),
+                    link.mechanism_label,
+                    link.purview_label,
+                    link.alpha,
+                ),
+                total=num_links,
+                cell_tones=lambda link: (tone_of(link.direction), None, None, None),
+            )
+            sections.append(Section(label="Causal links", body=(table,)))
         return Description(
             title=cls,
-            sections=(
-                Section(
-                    rows=(
-                        Row("Causal links", num_links),
-                        Row("Σα", self._sum_alpha),
-                    ),
-                ),
-                Section(label="Causal links", body=(table,)),
-            ),
+            sections=tuple(sections),
             compact=(f"{cls}({num_links} links, Σα={format_value(self._sum_alpha)})"),
         )
 

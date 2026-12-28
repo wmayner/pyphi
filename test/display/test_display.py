@@ -481,6 +481,22 @@ def test_cards_of_actual_causation_say_why_nothing_was_compared():
     }
 
 
+def test_the_cards_of_a_network_without_causes_and_effects():
+    noise = pyphi.Substrate([[0.5, 0.5]] * 4)
+    # A search without a result returns a complex without units. Neither its card nor
+    # its explanation calls it the maximal complex.
+    no_complex = noise.maximal_complex((1, 0))
+    assert _card(no_complex)[None] == {
+        "φ_s": 0.0,
+        "Units": "∅",
+        "Excluded candidates": 0,
+    }
+    assert "is_maximal" not in {f.kind for f in no_complex.explain().findings}
+    transition = pyphi.Transition(noise, (1, 0), (1, 0), (0, 1), (0, 1))
+    account = pyphi.actual.account(transition)
+    assert _card(account) == {None: {"Causal links": 0, "Σα": 0.0}}
+
+
 def test_a_card_counts_ties_only_if_there_are_any():
     """A 0 could be wrong. If φ is 0, for example, other purviews with φ = 0 are not
     recorded."""
