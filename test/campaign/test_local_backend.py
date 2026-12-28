@@ -124,6 +124,7 @@ def test_a_run_ends_without_a_warning_about_locks(tmp_path):
     Campaign.map(use_a_lock, [1, 2, 3]).write(tmp_path / "camp")
     job = subprocess.run(
         [sys.executable, "-c", RUN_CAMPAIGN, str(tmp_path / "camp")],
+        env={**os.environ, "PYPHI_WELCOME_OFF": "1", "PYPHI_AGENT_NOTE_OFF": "1"},
         capture_output=True,
         check=False,
         text=True,
