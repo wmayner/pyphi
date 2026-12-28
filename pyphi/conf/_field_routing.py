@@ -107,56 +107,22 @@ The keys are the earlier names in lower case. The text is empty if there is
 nothing to say."""
 
 
-def _build_field_map() -> dict[str, tuple[str, str | None]]:
-    out: dict[str, tuple[str, str | None]] = {}
-    flat_layers: list[tuple[str, type]] = [
-        ("infrastructure", InfrastructureConfig),
-        ("numerics", NumericsConfig),
-    ]
-    for layer_name, layer_cls in flat_layers:
-        for f in fields(layer_cls):
-            if f.name in out:
-                raise ConfigurationError(
-                    f"Config field name collision: {f.name!r} appears in both "
-                    f"{out[f.name]!r} and ({layer_name!r}, None). Rename one."
-                )
-            out[f.name] = (layer_name, None)
-
-    for f in fields(FormalismConfig):
-        if f.name in out:
-            raise ConfigurationError(
-                f"Config field name collision: {f.name!r} appears in both "
-                f"{out[f.name]!r} and ('formalism', None)."
-            )
-        out[f.name] = ("formalism", None)
-
-    iit_field_names = {f.name for f in fields(IITConfig)}
-    ac_field_names = {f.name for f in fields(ActualCausationConfig)}
-
-    for name in iit_field_names - ac_field_names:
-        if name in out:
-            raise ConfigurationError(
-                f"Config field name collision: IIT field {name!r} also appears in "
-                f"{out[name]!r}."
-            )
-        out[name] = ("formalism", "iit")
-
-    for name in ac_field_names - iit_field_names:
-        if name in out:
-            raise ConfigurationError(
-                f"Config field name collision: AC field {name!r} also appears in "
-                f"{out[name]!r}."
-            )
-        out[name] = ("formalism", "actual_causation")
-
-    return out
-
-
-FIELD_TO_LAYER: dict[str, tuple[str, str | None]] = _build_field_map()
-
-_COLLIDING_FORMALISM_FIELDS: frozenset[str] = frozenset(
+_COLLIDING_FORMALISM_FIELDS = frozenset(
     {f.name for f in fields(IITConfig)} & {f.name for f in fields(ActualCausationConfig)}
 )
+
+FIELD_TO_LAYER: dict[str, tuple[str, str | None]] = {
+    f.name: (layer, group)
+    for layer, group, cls in (
+        ("infrastructure", None, InfrastructureConfig),
+        ("numerics", None, NumericsConfig),
+        ("formalism", None, FormalismConfig),
+        ("formalism", "iit", IITConfig),
+        ("formalism", "actual_causation", ActualCausationConfig),
+    )
+    for f in fields(cls)
+    if f.name not in _COLLIDING_FORMALISM_FIELDS
+}
 
 
 def colliding_formalism_fields() -> set[str]:

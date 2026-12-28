@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import FrozenInstanceError
 from dataclasses import fields
 from dataclasses import replace
@@ -343,10 +344,13 @@ class TestFieldRouting:
         for name in colliding_formalism_fields():
             assert name not in FIELD_TO_LAYER
 
-    def test_collisions_set_matches_intersection(self):
-        iit_names = {f.name for f in fields(IITConfig)}
-        ac_names = {f.name for f in fields(ActualCausationConfig)}
-        assert colliding_formalism_fields() == iit_names & ac_names
+    def test_no_other_name_is_in_two_groups(self):
+        """An option is set by its name alone, so the name has to be unique."""
+        groups = (InfrastructureConfig, NumericsConfig, FormalismConfig)
+        groups += (IITConfig, ActualCausationConfig)
+        names = Counter(f.name for group in groups for f in fields(group))
+        in_several = {name for name, count in names.items() if count > 1}
+        assert in_several == colliding_formalism_fields()
 
     def test_non_formalism_layer_fields_route_with_none_subnamespace(self):
         for f in fields(NumericsConfig):
