@@ -72,10 +72,11 @@ def default_labels(indices: Sequence[int]) -> tuple[str, ...]:
 
 
 class UnitLabels(Sequence[str]):
-    """The labels of the units of a substrate.
+    """The labels of the units of a substrate or a system.
 
-    ``substrate.unit_labels`` is one. It converts between labels and indices, and
-    writes sets of units as text. Iterating over it gives the labels.
+    ``substrate.unit_labels`` has the labels of all units, and ``system.unit_labels``
+    those of the system's units. It converts between labels and indices, and writes sets
+    of units as text. Iterating over it gives the labels.
 
     Parameters
     ----------
@@ -105,6 +106,11 @@ class UnitLabels(Sequence[str]):
     ('IN', 'A')
     >>> UnitLabels("AB", (0, 1))
     UnitLabels(('A', 'B'))
+
+    The indices are shown if they are not 0, 1, 2 and so on:
+
+    >>> UnitLabels("BC", (1, 2))
+    UnitLabels(('B', 'C'), (1, 2))
     """
 
     def __init__(
@@ -123,10 +129,13 @@ class UnitLabels(Sequence[str]):
         # differently and cannot be saved.
         self._labels = tuple(map(str, labels))
 
-        # Dicts mapping indices to labels and vice versa
-        self._l2i = dict(zip(self.labels, self.unit_indices, strict=False))
-        self._i2l = dict(zip(self.unit_indices, self.labels, strict=False))
-        self._hash: int | None = None
+    @cached_property
+    def _l2i(self) -> dict[str, int]:
+        return dict(zip(self.labels, self.unit_indices, strict=True))
+
+    @cached_property
+    def _i2l(self) -> dict[int, str]:
+        return dict(zip(self.unit_indices, self.labels, strict=True))
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -155,7 +164,9 @@ class UnitLabels(Sequence[str]):
         return self.labels[x]
 
     def __repr__(self) -> str:
-        return f"UnitLabels({self.labels})"
+        if self.unit_indices == tuple(range(len(self))):
+            return f"UnitLabels({self.labels})"
+        return f"UnitLabels({self.labels}, {self.unit_indices})"
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -164,9 +175,25 @@ class UnitLabels(Sequence[str]):
         return self.labels == other.labels and self.unit_indices == other.unit_indices
 
     def __hash__(self) -> int:
-        if self._hash is None:
-            self._hash = hash((self.labels, self.unit_indices))
         return self._hash
+
+    @cached_property
+    def _hash(self) -> int:
+        return hash((self.labels, self.unit_indices))
+
+    def __reduce__(self) -> tuple[object, ...]:
+        # Leaves out the hash, which is another number in another process.
+        return UnitLabels, (self.labels, self.unit_indices)
+
+    def _only(self, unit_indices: tuple[int, ...]) -> "UnitLabels":
+        """Return the labels of only the units with these indices."""
+        if unit_indices == self.unit_indices:
+            return self
+        # Every system needs its labels, so this is fast. They have been checked before.
+        own = object.__new__(UnitLabels)
+        own._labels = tuple([self._i2l[i] for i in unit_indices])
+        own._unit_indices = unit_indices
+        return own
 
     def index2label(self, index: int) -> str:
         """Return the label of the unit with this index.

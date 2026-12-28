@@ -125,7 +125,7 @@ class StateSpecification(
     runner_up_intrinsic_specification : float or None
         The intrinsic specification of ``runner_up_state``.
     unit_labels : UnitLabels or None
-        The labels of the units, used only for display.
+        The labels of the system's units, used only for display.
 
     Notes
     -----

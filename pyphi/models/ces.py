@@ -70,6 +70,7 @@ TIE_NOTES = {
 }
 
 if TYPE_CHECKING:
+    from pyphi.labels import UnitLabels
     from pyphi.relations import Relations
 
 
@@ -228,12 +229,11 @@ class CauseEffectStructure(
             relations = relations.materialize()
         yield from relations
 
-    def _unit_labels(self) -> Any:
-        """The labels of the structure's units, or ``None``."""
+    @property
+    def unit_labels(self) -> UnitLabels | None:
+        """The labels of the system's units, or ``None`` if they are unknown."""
         labels = getattr(self.sia, "unit_labels", None)
-        if labels is None:
-            labels = self.distinctions._unit_labels()
-        return labels
+        return self.distinctions.unit_labels if labels is None else labels
 
     def _mechanism_indices(self, mechanism: Any) -> tuple[int, ...]:
         """Return a mechanism, given as unit labels or indices, as its sorted
@@ -253,7 +253,7 @@ class CauseEffectStructure(
         """
         return self.distinctions._mechanism_indices(
             mechanism,
-            unit_labels=self._unit_labels(),
+            unit_labels=self.unit_labels,
             container_name="cause-effect structure",
         )
 
@@ -269,7 +269,7 @@ class CauseEffectStructure(
     def __getitem__(self, key: Any) -> Any:
         return self.distinctions._lookup(
             key,
-            unit_labels=self._unit_labels(),
+            unit_labels=self.unit_labels,
             container_name="cause-effect structure",
         )
 
@@ -292,14 +292,14 @@ class CauseEffectStructure(
         return self.distinctions._get_mechanism(
             mechanism,
             default,
-            unit_labels=self._unit_labels(),
+            unit_labels=self.unit_labels,
             container_name="cause-effect structure",
         )
 
     def __contains__(self, item: object) -> bool:
         return self.distinctions._contains_item(
             item,
-            unit_labels=self._unit_labels(),
+            unit_labels=self.unit_labels,
             container_name="cause-effect structure",
         )
 
@@ -312,7 +312,7 @@ class CauseEffectStructure(
         return self.distinctions._not_a_member(
             mechanism,
             error,
-            unit_labels=self._unit_labels(),
+            unit_labels=self.unit_labels,
             container_name="cause-effect structure",
         )
 

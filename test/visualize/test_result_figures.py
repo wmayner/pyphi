@@ -224,6 +224,16 @@ def test_trajectory_shows_the_state_of_each_unit(trajectory):
     assert "heatmap" not in {t.type for t in trajectory.plot(show_states=False).data}
 
 
+def test_trajectory_of_some_units_shows_the_states_of_all():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    states = [(0, 1, 1), (0, 0, 0)]
+    with IIT_4_CONFIG:
+        trajectory = pyphi.analyze_trajectory(substrate, states, subset=("A", "B"))
+    raster = trajectory.plot().data[-1]
+    assert raster.y == ("A", "B", "C")
+    np.testing.assert_array_equal(np.asarray(raster.z).T, states)
+
+
 def drawn_color(heatmap, value):
     """The color of a value. A heatmap without limits takes them from its data."""
     z = np.asarray(heatmap.z)

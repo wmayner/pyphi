@@ -89,6 +89,21 @@ def test_missing_precomputed_sia_does_not_become_zero(tmp_path):
         camp.collect_one()
 
 
+def test_limits_can_name_a_unit_outside_some_of_the_systems(tmp_path):
+    substrate = examples.iit4_2023_fig1a_substrate()
+    options = {
+        "states": (0, 1, 1),
+        "subsets": [("A", "B"), ("A", "B", "C")],
+        "compute": "ces",
+        "scope": CESScope(mechanisms=AxisScope(within=("A", "C"))),
+    }
+    collected = execute(Campaign.ces(substrate, **options), tmp_path).collect()
+    reference = sweep(substrate, parallel=False, progress=False, **options)
+    pd.testing.assert_frame_equal(collected.df, reference.df)
+    mechanisms = [[d.mechanism for d in ces.distinctions] for ces in collected.results]
+    assert mechanisms == [[(0,)], [(0,), (0, 2)]]
+
+
 def test_scope_replacement_detected(tmp_path):
     substrate = examples.xor_substrate()
     scope = CESScope(mechanisms=AxisScope(explicit=((0,),)))

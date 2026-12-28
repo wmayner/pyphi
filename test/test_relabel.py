@@ -209,16 +209,20 @@ def test_relabel_subsystem_keeps_background_axes(perm):
         direct = pyphi.System(
             permuted.substrate, permuted.state, subset=sorted(mapping.values())
         ).ces()
-        restored = renamed.relabel({new: old for old, new in mapping.items()})
+        restored = renamed.relabel(
+            {new: old for old, new in mapping.items()}, full.substrate.unit_labels
+        )
         assert structure_signature(renamed) == structure_signature(direct)
         assert structure_signature(restored) == structure_signature(original)
     assert renamed.sia.current_state == direct.sia.current_state
+    units = direct.sia.unit_indices
+    own_labels = UnitLabels(labels.coerce_to_labels(units), units)
     for direction in pyphi.Direction.both():
         actual = renamed.sia.system_state[direction]
         expected = direct.sia.system_state[direction]
-        assert actual.unit_labels is labels
+        assert actual.unit_labels == own_labels
         for distinction in renamed.distinctions:
-            assert distinction[direction].specified_state.unit_labels is labels
+            assert distinction[direction].specified_state.unit_labels == own_labels
         np.testing.assert_allclose(actual.repertoire, expected.repertoire)
         np.testing.assert_allclose(
             actual.unconstrained_repertoire, expected.unconstrained_repertoire

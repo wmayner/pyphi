@@ -98,7 +98,7 @@ class IIT3SystemIrreducibilityAnalysis(
     unit_indices : tuple[int, ...]
         The indices of the system's units.
     unit_labels : UnitLabels
-        The labels of the substrate's units.
+        The labels of the system's units.
     current_state : tuple[int, ...]
         The state of each unit in ``unit_indices``.
     reasons : list[NullResultReason]

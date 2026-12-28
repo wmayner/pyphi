@@ -483,7 +483,7 @@ def _evaluate_partition(partition, transition, unpartitioned_account, direction)
         unit_indices=transition.unit_indices,
         cause_indices=transition.cause_indices,
         effect_indices=transition.effect_indices,
-        unit_labels=transition.substrate.unit_labels,
+        unit_labels=transition.unit_labels,
     )
 
 

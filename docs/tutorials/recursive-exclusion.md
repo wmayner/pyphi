@@ -76,7 +76,7 @@ state = (0, 0, 0, 0)
 
 def name(system):
     """The units of a system as one word, such as AB."""
-    return "".join("ABCD"[i] for i in system.unit_indices)
+    return substrate.unit_labels.label_string(system.unit_indices)
 ```
 
 ## Rank the candidates

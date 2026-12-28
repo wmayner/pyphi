@@ -94,8 +94,7 @@ form the complex with the highest $\varphi_s$:
 ```{code-cell} python
 def strongest_complex(network):
     found = network.maximal_complex(state)
-    units = "".join(network.unit_labels[i] for i in found.unit_indices)
-    return {"complex": units, "φ_s": round(found.phi, 4)}
+    return {"complex": "".join(found.unit_labels), "φ_s": round(found.phi, 4)}
 
 rows = [{"cut": "none", **strongest_complex(substrate)}]
 for source, target in [("A", "B"), ("A", "C"), ("B", "A"), ("C", "B")]:

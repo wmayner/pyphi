@@ -182,13 +182,8 @@ it contains C. Of the systems that are left, the pair has the highest, so it is 
 {doc}`recursive-exclusion` explains this procedure, which is what `complexes` does:
 
 ```{code-cell} python
-def name(system):
-    """The units of a system as one word, such as AB."""
-    return "".join("ABC"[i] for i in system.unit_indices)
-
-
 for complex_ in substrate.complexes(state, formalism=version):
-    print(name(complex_), round(float(complex_.phi), 2))
+    print("".join(complex_.unit_labels), round(float(complex_.phi), 2))
 ```
 
 ## The distinctions of the pair (Figure 2)
@@ -255,7 +250,7 @@ and $\Phi$:
 
 ```{code-cell} python
 for complex_ in substrate.complexes(state):
-    print(name(complex_), round(float(complex_.phi), 2))
+    print("".join(complex_.unit_labels), round(float(complex_.phi), 2))
 ```
 
 {doc}`../theory/intrinsic-information` explains the new definition.

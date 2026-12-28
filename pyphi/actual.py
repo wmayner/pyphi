@@ -66,6 +66,7 @@ from .formalism.actual_causation.compute import _configured_repertoire_scheme
 from .formalism.actual_causation.compute import _partitioned_repertoire_product
 from .formalism.actual_causation.compute import probability_distance
 from .formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
+from .labels import UnitLabels
 from .models import Event
 from .models import NullCut
 from .models import _null_ac_sia
@@ -188,7 +189,7 @@ class Transition(Serializable):
         object.__setattr__(self, "effect_indices", effect)
         if unpartitioned:
             object.__setattr__(
-                self, "partition", NullCut(self.unit_indices, self.substrate.unit_labels)
+                self, "partition", NullCut(self.unit_indices, self.unit_labels)
             )
             validate._transition_support(
                 self.substrate,
@@ -248,10 +249,13 @@ class Transition(Serializable):
         """The transition's units, the sorted union of its cause and effect units."""
         return tuple(sorted(set(self.cause_indices) | set(self.effect_indices)))
 
-    @property
-    def unit_labels(self) -> Any:
-        """The labels of the substrate's units."""
-        return self.substrate.unit_labels
+    @cached_property
+    def unit_labels(self) -> UnitLabels:
+        """The labels of the transition's units.
+
+        ``substrate.unit_labels`` has the labels of all units.
+        """
+        return self.substrate.unit_labels._only(self.unit_indices)
 
     def _directed_system(self, direction: Direction) -> System:
         background = set(self.substrate.unit_indices) - set(self.cause_indices)
@@ -441,18 +445,16 @@ class Transition(Serializable):
         direction = validate._coerce_direction(direction)
         mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         if not set(purview).issubset(self.purview_indices(direction)):
-            raise ValueError(
-                f"{fmt.fmt_units(purview, self.unit_labels)} is not one of the "
-                f"{direction} purviews in {self}"
-            )
+            units = fmt.fmt_units(purview, self.substrate.unit_labels)
+            raise ValueError(f"{units} is not one of the {direction} purviews in {self}")
         self._check_mechanism(direction, mechanism)
         return direction, mechanism, purview
 
     def _check_mechanism(self, direction, mechanism):
         if not set(mechanism).issubset(self.mechanism_indices(direction)):
+            units = fmt.fmt_units(mechanism, self.substrate.unit_labels)
             raise ValueError(
-                f"{fmt.fmt_units(mechanism, self.unit_labels)} is not one of the "
-                f"{direction} mechanisms in {self}"
+                f"{units} is not one of the {direction} mechanisms in {self}"
             )
 
     def state_probability(

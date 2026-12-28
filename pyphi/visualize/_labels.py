@@ -104,10 +104,8 @@ def state_labels(states: Iterable[Iterable[Any]]) -> list[str]:
 
 def unit_labels_of(result: Any) -> Any:
     """Return the labels of the units that a result is about, or None if it has none."""
-    structure = getattr(result, "ces", None) or result
-    for owner in (getattr(structure, "sia", None), structure):
+    for owner in (result, getattr(result, "sia", None)):
         labels = getattr(owner, "unit_labels", None)
         if labels is not None:
             return labels
-    find = getattr(getattr(structure, "distinctions", structure), "_unit_labels", None)
-    return find() if callable(find) else None
+    return None

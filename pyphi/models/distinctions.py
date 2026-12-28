@@ -72,6 +72,7 @@ from .state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.labels import UnitLabels
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -210,8 +211,9 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     def __iter__(self):
         return iter(self._distinctions)
 
-    def _unit_labels(self) -> Any:
-        """The labels of the distinctions' units, or ``None``."""
+    @property
+    def unit_labels(self) -> UnitLabels | None:
+        """The labels of the system's units, or ``None`` if there are no distinctions."""
         if self._distinctions:
             return getattr(self._distinctions[0], "unit_labels", None)
         return None
@@ -239,7 +241,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             unit labels are available.
         """
 
-        labels = self._unit_labels() if unit_labels is _UNSET else unit_labels
+        labels = self.unit_labels if unit_labels is _UNSET else unit_labels
         return coerce_mechanism_key(
             mechanism,
             labels,
@@ -269,7 +271,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         argument whose units could not be resolved.
         """
 
-        labels = self._unit_labels() if unit_labels is _UNSET else unit_labels
+        labels = self.unit_labels if unit_labels is _UNSET else unit_labels
         return format_missing_mechanism(
             mechanism,
             labels,
@@ -525,7 +527,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 
         Unit indices are given as strings if the units have no labels.
         """
-        labels = self._unit_labels()
+        labels = self.unit_labels
         if labels is not None:
             return tuple(list(labels.coerce_to_labels(m)) for m in self.mechanisms)
         # Fallback to numeric indices as strings

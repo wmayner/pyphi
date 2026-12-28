@@ -132,8 +132,10 @@ def test_from_networkx_multigraph_parallel_edges_count_once():
     assert np.array_equal(np.asarray(sub.cm), [[0, 1], [1, 0]])
 
 
-def test_system_to_networkx_node_attributes():
-    system = pyphi.examples.basic_system()
+@pytest.mark.parametrize("subset", [None, ("B", "C")])
+def test_system_to_networkx_node_attributes(subset):
+    whole = pyphi.examples.basic_system()
+    system = pyphi.System(whole.substrate, whole.state, subset=subset)
     g = system.to_networkx()
     labels = list(system.substrate.unit_labels)
     for i, label in enumerate(labels):

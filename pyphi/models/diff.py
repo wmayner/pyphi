@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
+from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi import numerics
@@ -33,6 +34,9 @@ from pyphi.provenance import _use_recorded_precision
 
 from . import cmp
 from . import fmt
+
+if TYPE_CHECKING:
+    from pyphi.labels import UnitLabels
 
 # The cards name the kinds of changes in words. Those of single items follow the
 # pattern of ``distinction_lost``; these are the totals.
@@ -125,8 +129,8 @@ class ResultDiff(Displayable):
     delta_phi_label : str or None
         The symbol for ``delta_phi``, or ``None`` to choose it from ``level``.
     unit_labels : UnitLabels or None
-        The labels of the units, for display. ``None`` if the two results have
-        different labels, and then units are shown by index.
+        The labels of the units of both results, for display. ``None`` if a unit has
+        another label in the second one, and then units are shown by index.
     """
 
     subject: str
@@ -337,12 +341,38 @@ def _difference(a: Any, b: Any) -> float:
     return 0.0 if numerics.eq(a, b) else b - a
 
 
+def _combined_labels(found: Iterable[UnitLabels | None]) -> UnitLabels | None:
+    """Return the labels of all the units that several results are about.
+
+    ``None`` if a result has no labels, or if the results label a unit differently.
+    """
+    distinct = set(found)
+    if len(distinct) == 1:
+        return distinct.pop()
+    names: dict[int, str] = {}
+    for labels in distinct:
+        if labels is None:
+            return None
+        for unit, label in zip(labels.unit_indices, labels, strict=True):
+            if names.setdefault(unit, label) != label:
+                return None
+    # ``pyphi.labels`` imports this package.
+    from pyphi.labels import UnitLabels
+
+    units = sorted(names)
+    try:
+        return UnitLabels([names[unit] for unit in units], units)
+    except ValueError:  # Two units have the same label.
+        return None
+
+
 def _diff_common(a: Any, b: Any) -> dict[str, Any]:
     """Return the fields of a :class:`ResultDiff` that every type of result has."""
-    labels = getattr(a, "unit_labels", None)
     with _use_recorded_precision(a, b):
         return {
-            "unit_labels": labels if labels == getattr(b, "unit_labels", None) else None,
+            "unit_labels": _combined_labels(
+                getattr(result, "unit_labels", None) for result in (a, b)
+            ),
             "delta_phi": _difference(_phi_of(a), _phi_of(b)),
             "mip_changed": _mip_changed(a, b),
             "config_diff": _config_diff(a, b),

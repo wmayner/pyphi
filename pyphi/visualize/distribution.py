@@ -35,11 +35,16 @@ def _states_of(
     states = state_labels(utils.all_states([shape[i] for i in units]))
     if unit_labels is None:
         return states, "state"
-    if len(unit_labels) != len(shape):
+    if len(unit_labels) == len(shape):
+        labels = UnitLabels(unit_labels, range(len(shape)))
+    elif isinstance(unit_labels, UnitLabels) and set(units) <= set(
+        unit_labels.unit_indices
+    ):
+        labels = unit_labels
+    else:
         raise ValueError(
             f"unit_labels has {len(unit_labels)} labels for {len(shape)} units"
         )
-    labels = UnitLabels(unit_labels, range(len(shape)))
     return states, f"state of {fmt_units(units, labels)}"
 
 
@@ -76,8 +81,8 @@ def plot_distribution(
         states are numbered.
     unit_labels : Sequence of str, optional
         Labels of the units, one for each axis of the array, for the title of the
-        horizontal axis. For a repertoire, these are the labels of all units of the
-        substrate, and the title names those of the purview.
+        horizontal axis. A repertoire has an axis for every unit of the substrate, but
+        ``system.unit_labels`` is enough, because the title only names the purview.
     series_labels : Sequence of str, optional
         Names of the distributions, for the legend. By default they are numbered.
     title : str, optional

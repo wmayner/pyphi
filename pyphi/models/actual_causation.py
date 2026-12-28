@@ -44,6 +44,7 @@ from ._lookup import coerce_mechanism_key
 from ._lookup import format_missing_mechanism
 from .diff import Change
 from .diff import ResultDiff
+from .diff import _combined_labels
 from .diff import _diff_common
 from .diff import _difference
 from .diff import _item_changes
@@ -932,7 +933,6 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             key=lambda link: (str(link.direction), link.mechanism, link._purview_key),
         )
         delta = _difference(self._sum_alpha, other._sum_alpha)
-        labels = {link.unit_labels for link in (*self, *other)}
         return ResultDiff(
             subject=(f"ΔΣα = {format_value(delta)} ({len(self)} → {len(other)} links)"),
             level="system",
@@ -940,7 +940,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             mip_changed=False,
             changes=tuple(changes),
             delta_phi_label="ΔΣα",
-            unit_labels=labels.pop() if len(labels) == 1 else None,
+            unit_labels=_combined_labels(link.unit_labels for link in (*self, *other)),
         )
 
 
@@ -1330,6 +1330,6 @@ def _null_ac_sia(transition, direction, alpha=0.0, reasons=None):
         unit_indices=transition.unit_indices,
         cause_indices=transition.cause_indices,
         effect_indices=transition.effect_indices,
-        unit_labels=transition.substrate.unit_labels,
+        unit_labels=transition.unit_labels,
         reasons=reasons,
     )

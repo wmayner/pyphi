@@ -1,7 +1,14 @@
+import pickle
+
 import numpy as np
 import pytest
 
+import pyphi
+from pyphi import AxisScope
+from pyphi import CESScope
+from pyphi import Direction
 from pyphi import config
+from pyphi import examples
 from pyphi import serialize
 from pyphi.labels import UnitLabels
 from pyphi.labels import label_with_state
@@ -82,11 +89,12 @@ def test_labels_that_differ_only_in_case_are_refused():
         UnitLabels(("a", "B", "A"), (0, 1, 2))
 
 
-def test_node_labels_hash_is_cached(nl):
-    assert nl._hash is None
-    h = hash(nl)
-    assert nl._hash == h
-    assert hash(nl) == h
+def test_the_hash_is_kept_but_not_sent_to_other_processes(nl):
+    """Python's hash of a string differs between processes."""
+    assert hash(nl) == vars(nl)["_hash"] == hash(UnitLabels("ABC", (0, 1, 2)))
+    copy = pickle.loads(pickle.dumps(nl))
+    assert copy == nl
+    assert "_hash" not in vars(copy)
 
 
 def test_instantiation_from_other_node_labels_object(nl):
@@ -156,3 +164,107 @@ def test_the_label_separator_can_be_chosen():
     with config.override(label_separator=""):
         assert labels.label_string((0, 1)) == "AV1"
     assert labels.label_string((0, 1), sep=" ") == "A V1"
+
+
+def test_indices_are_shown_if_they_are_not_the_positions():
+    labels = UnitLabels(("A", "C"), (0, 2))
+    assert repr(labels) == "UnitLabels(('A', 'C'), (0, 2))"
+    assert eval(repr(labels)) == labels
+
+
+# ---- The labels of systems and results ----
+
+FIG1A_STATE = (0, 1, 1)
+
+
+def of_units(*indices):
+    """The labels that some units of the example network have."""
+    return UnitLabels(["ABC"[i] for i in indices], indices)
+
+
+@pytest.fixture(params=["iit3", "iit4_2023", "iit4_2026"])
+def version(request):
+    with config.override(**getattr(pyphi, request.param)):
+        yield request.param
+
+
+@pytest.mark.parametrize("units", [(0, 1), (0, 2), (1, 2)])
+def test_a_result_has_the_labels_of_its_own_units(version, units):
+    """``unit_labels`` has one label for each of the ``unit_indices`` next to it."""
+    substrate = examples.iit4_2023_fig1a_substrate()
+    analysis = pyphi.analyze(substrate, FIG1A_STATE, subset=units)
+    distinctions = list(analysis.distinctions)
+    assert distinctions
+    sides = [d.mice(direction) for d in distinctions for direction in Direction.both()]
+    results = [
+        analysis.system,
+        analysis.system.partition,
+        analysis.system.apply_partition(None).partition,
+        analysis.sia,
+        analysis.sia.partition,
+        analysis.ces,
+        analysis.distinctions,
+        *distinctions,
+        *sides,
+    ]
+    if version != "iit3":
+        results.append(analysis.ces.fold(distinctions[:1]))
+        results += [side.specified_state for side in sides]
+        if (state := analysis.sia.system_state) is not None:
+            results += [state.cause, state.effect]
+    assert [result.unit_labels for result in results] == [of_units(*units)] * len(
+        results
+    )
+
+
+def test_a_complex_has_the_labels_of_its_own_units(version):
+    complexes = examples.iit4_2023_fig1a_substrate().complexes(FIG1A_STATE)
+    assert (0, 1) in {found.unit_indices for found in complexes}
+    for found in complexes:
+        assert (
+            found.unit_labels == found.sia.unit_labels == of_units(*found.unit_indices)
+        )
+
+
+def test_a_transition_has_the_labels_of_its_own_units():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    transition = pyphi.actual.Transition(
+        substrate, FIG1A_STATE, (0, 0, 0), ("A",), ("C",)
+    )
+    account = pyphi.actual.account(transition)
+    assert len(account) == 2
+    results = [transition, transition.partition, pyphi.actual.sia(transition), *account]
+    assert [result.unit_labels for result in results] == [of_units(0, 2)] * 5
+    for mechanism, purview in ((("B",), ("C",)), (("A",), ("B",))):
+        with pytest.raises(ValueError, match="B is not one of the EFFECT"):
+            transition.repertoire(Direction.EFFECT, mechanism, purview)
+
+
+def test_limits_can_name_a_unit_outside_the_system(version):
+    """The same limits can then be used for several systems of a network."""
+    substrate = examples.iit4_2023_fig1a_substrate()
+    system = pyphi.System(substrate, FIG1A_STATE, subset=("A", "B"))
+    scope = CESScope(mechanisms=AxisScope(within=("A", "C")))
+    found = [
+        system.distinctions(scope=scope),
+        system.all_distinctions(scope=scope),
+        system.ces(scope=scope).distinctions,
+        pyphi.analyze(substrate, FIG1A_STATE, subset=("A", "B"), scope=scope).ces,
+    ]
+    assert [[d.mechanism for d in distinctions] for distinctions in found] == [
+        [(0,)]
+    ] * 4
+
+
+def test_differences_name_the_units_of_both_systems():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    with config.override(**pyphi.iit4_2023):
+        first, second = (
+            pyphi.analyze(substrate, FIG1A_STATE, subset=subset)
+            for subset in ((0, 1), (1, 2))
+        )
+    assert first.diff(second).unit_labels == of_units(0, 1, 2)
+    renamed = second.ces.relabel({1: 1, 2: 2}, UnitLabels("XY", (1, 2)))
+    assert first.ces.diff(renamed).unit_labels is None  # unit 1 is B and X
+    renamed = second.ces.relabel({1: 1, 2: 2}, UnitLabels("BA", (1, 2)))
+    assert first.ces.diff(renamed).unit_labels is None  # units 0 and 2 are both A

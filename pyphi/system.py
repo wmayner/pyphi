@@ -69,6 +69,7 @@ from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 
 if TYPE_CHECKING:
+    from pyphi.labels import UnitLabels
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinctions import Distinctions
     from pyphi.models.distinctions import UnresolvedDistinctions
@@ -269,7 +270,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             )
         if self.partition is None:
             object.__setattr__(
-                self, "partition", NullCut(self.unit_indices, substrate.unit_labels)
+                self, "partition", NullCut(self.unit_indices, self.unit_labels)
             )
         else:
             validate.system_partition(self.partition, self.unit_indices)
@@ -434,19 +435,12 @@ class System(Displayable, ToPandasMixin, Serializable):
     def __len__(self) -> int:
         return len(self.unit_indices)
 
-    def _unit_labels(self) -> tuple[str, ...]:
-        """The labels of the system's units, in order."""
-        return tuple(
-            str(label) for label in self.unit_labels.coerce_to_labels(self.unit_indices)
-        )
-
     def _to_pandas(self):
         import pandas as pd
 
-        labels = self._unit_labels()
         rows = [
             {"unit": idx, "label": label, "state": self.state[idx]}
-            for label, idx in zip(labels, self.unit_indices, strict=True)
+            for label, idx in zip(self.unit_labels, self.unit_indices, strict=True)
         ]
         return pd.DataFrame(rows)
 
@@ -464,7 +458,9 @@ class System(Displayable, ToPandasMixin, Serializable):
             Row("Substrate", f"{self.substrate.size} units"),
         ]
         if self.external_indices:
-            background = _display.format_units(self.unit_labels, self.external_indices)
+            background = _display.format_units(
+                self.substrate.unit_labels, self.external_indices
+            )
             rows.append(Row("Background units", background))
             rows.append(Row("Background state", state_of(self.external_indices)))
         if not isinstance(self.partition, NullCut):
@@ -475,7 +471,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             Section(rows=tuple(rows)),
             Section(
                 label="Connectivity",
-                body=(_display.connectivity_grid(self._unit_labels(), subset_cm),),
+                body=(_display.connectivity_grid(self.unit_labels, subset_cm),),
             ),
         ]
         # The conditioned cause/effect marginals are the heavy part — compute
@@ -533,7 +529,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             If the partition is not of this system's units.
         """
         if partition is None:
-            partition = NullCut(self.unit_indices, self.substrate.unit_labels)
+            partition = NullCut(self.unit_indices, self.unit_labels)
         else:
             cut_idx = getattr(partition, "indices", None)
             if cut_idx is not None and set(cut_idx) != set(self.unit_indices):
@@ -583,9 +579,12 @@ class System(Displayable, ToPandasMixin, Serializable):
     # ---- cached cheap derived properties ----
 
     @cached_property
-    def unit_labels(self) -> Any:
-        """The labels of all units of the substrate."""
-        return self.substrate.unit_labels
+    def unit_labels(self) -> UnitLabels:
+        """The labels of the system's units.
+
+        ``substrate.unit_labels`` has the labels of all units.
+        """
+        return self.substrate.unit_labels._only(self.unit_indices)
 
     def to_networkx(self) -> Any:
         """Return the network as a NetworkX graph with the current states.
@@ -710,7 +709,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 if self.unit_indices
                 else None
             ),
-            unit_labels=self._unit_labels(),
+            unit_labels=tuple(self.unit_labels),
         )
 
     @cached_property
@@ -1523,7 +1522,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         if scope is None:
             return None
 
-        return _normalize_scope(scope, self.unit_labels)
+        return _normalize_scope(scope, self.substrate.unit_labels)
 
     def distinctions(
         self,

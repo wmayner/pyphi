@@ -190,7 +190,7 @@ class RepertoireIrreducibilityAnalysis(
     precision : int
         The number of decimal places to which φ and the margins are compared.
     unit_labels : UnitLabels or None
-        The labels of the units.
+        The labels of the system's units.
 
     Notes
     -----

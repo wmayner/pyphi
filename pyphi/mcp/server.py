@@ -141,8 +141,7 @@ def load_example(name: str) -> dict[str, Any]:
         system = examples.example_info(name, category="system").factory()
         reply["state"] = [int(value) for value in system.state]
         if len(system.unit_indices) < substrate.size:
-            labels = substrate.unit_labels
-            reply["subset"] = [str(labels[i]) for i in system.unit_indices]
+            reply["subset"] = list(system.unit_labels)
     return reply
 
 

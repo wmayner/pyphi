@@ -136,13 +136,8 @@ the result for one set is a *system irreducibility analysis*, or SIA:
 ```{code-cell} python
 state = (0, 1, 1)
 
-
-def names(network, system):
-    return [network.unit_labels[i] for i in system.unit_indices]
-
-
 for candidate in substrate.irreducible_sias(state):
-    print(names(substrate, candidate), "φ_s =", round(candidate.phi, 4))
+    print(list(candidate.unit_labels), "φ_s =", round(candidate.phi, 4))
 ```
 
 So five of the seven sets could be a whole. But IIT holds that a unit can't belong to two
@@ -154,7 +149,7 @@ what remains, and the pair A and B is the second complex.
 
 ```{code-cell} python
 for complex_ in substrate.complexes(state):
-    print(names(substrate, complex_), "φ_s =", round(complex_.phi, 4))
+    print(list(complex_.unit_labels), "φ_s =", round(complex_.phi, 4))
 ```
 
 That a single unit comes first may be surprising. It can't be divided, so by definition it is
@@ -269,7 +264,7 @@ result = pyphi.analyze(copies, (0, 1))
 print("φ_s =", round(result.phi, 4), "  Φ =", round(result.big_phi, 4))
 
 for complex_ in copies.complexes((0, 1)):
-    print("complex:", names(copies, complex_))
+    print("complex:", list(complex_.unit_labels))
 ```
 
 The two units form one complex. Is a $\varphi_s$ of 0.30 high? Two units that are ON or

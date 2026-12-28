@@ -367,7 +367,7 @@ class SystemIrreducibilityAnalysis(
     unit_indices : tuple[int, ...]
         The units of the system.
     unit_labels : UnitLabels
-        The labels of the units.
+        The labels of the system's units.
     intrinsic_differentiation : dict[Direction, float] or None
         The intrinsic differentiation of the specified state in each direction
         (Mayner et al. 2026, Eqs. 4 and 6). ``None`` in a null analysis.
@@ -2466,7 +2466,7 @@ def _ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        resolved_scope = _normalize_scope(scope, system.unit_labels)
+        resolved_scope = _normalize_scope(scope, system.substrate.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 

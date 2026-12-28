@@ -68,10 +68,11 @@ def _check_response_has_causes(system: System, sensory_indices: tuple[int, ...])
     outside = system.external_indices
     never = [i for i in outside if not tpm.compact_factor(i)[..., state[i]].any()]
     named = never or outside
+    labels = system.substrate.unit_labels.coerce_to_labels(named)
     message = (
         f"No previous state of the substrate leads to stimulus {stimulus} and its "
         f"response {response}, because of the transition probabilities of "
-        f"{', '.join(system.unit_labels.coerce_to_labels(named))}: they never give the "
+        f"{', '.join(labels)}: they never give the "
         f"state {tuple(state[i] for i in named)}"
         f"{'' if never else ' together with this response'}. "
     )

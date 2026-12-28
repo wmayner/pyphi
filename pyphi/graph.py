@@ -130,7 +130,7 @@ def system_to_networkx(system: System) -> networkx.DiGraph:
         partition cuts. Each node has the attribute ``state``, the unit's current
         state, and ``in_system``, which is ``False`` for a background unit.
     """
-    labels = tuple(system.unit_labels)
+    labels = tuple(system.substrate.unit_labels)
     g = _digraph(system, labels)
     for index, label in enumerate(labels):
         g.nodes[label]["state"] = int(system.state[index])

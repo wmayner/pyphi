@@ -649,9 +649,10 @@ def _row_names(result: Any, columns: Iterable[str]) -> list[str]:
         if column == "state":
             names.append(state_labels(values))
         elif column == "subset":
-            labels = {unit_labels_of(item) for item in result.results}
-            unit_labels = labels.pop() if len(labels) == 1 else None
-            names.append([fmt_units(units, unit_labels) for units in values])
+            systems = zip(values, result.results, strict=True)
+            names.append(
+                [fmt_units(units, unit_labels_of(item)) for units, item in systems]
+            )
         else:
             names.append([str(value) for value in values])
     return [" | ".join(row) for row in zip(*names, strict=True)] or [""] * len(result.df)
@@ -852,8 +853,8 @@ def plot_trajectory(
     show_states : bool, optional
         Whether to add the second panel. Default True.
     unit_labels : Sequence[str], optional
-        Labels of all units of the substrate, for the second panel. By default they are
-        taken from the results. If these have none, the units are numbered.
+        Labels of all units of the substrate, for the second panel. The default is
+        ``trajectory.unit_labels``. If that is None, the units are numbered.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -901,10 +902,7 @@ def plot_trajectory(
             figure.add_trace(marks(skipped, 0, "unreachable", theme), **places[0])
 
     if has_states:
-        labels = unit_labels
-        if labels is None:
-            found = map(unit_labels_of, trajectory.unique_results.values())
-            labels = next((names for names in found if names is not None), None)
+        labels = trajectory.unit_labels if unit_labels is None else unit_labels
         labels = range(states.shape[1]) if labels is None else labels
         n_states = max(int(states.max()) + 1, 2)
         figure.add_trace(
