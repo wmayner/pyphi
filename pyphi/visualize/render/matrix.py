@@ -66,7 +66,10 @@ def render_matrix(
     )
     details = "Relations that contain both distinctions. Diagonal: self-relations."
     finish(figure, theme, structure_title(projection), details=details)
-    figure.update_xaxes(constrain="domain", **NAMES)
+    # Names that are wider than a column end at it. By default, they begin at it and run
+    # into the color bar.
+    wide = len(names) * max(map(len, names), default=0) > 90
+    figure.update_xaxes(constrain="domain", tickangle=-45 if wide else None, **NAMES)
     figure.update_yaxes(
         autorange="reversed", scaleanchor="x", constrain="domain", **NAMES
     )

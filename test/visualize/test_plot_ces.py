@@ -10,7 +10,9 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.visualize import HypergraphGeometry
 from pyphi.visualize import highlight_phi_fold
 from pyphi.visualize import plot_ces
+from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.conftest import skip_if_no_emd_backend
 from test.visualize.structures import example_structure
 
 VIEWS = ("lattice", "hypergraph", "scatter", "matrix", "spectrum")
@@ -129,6 +131,15 @@ def test_a_note_says_if_ties_allow_other_structures(monkeypatch, status, note):
     for fig in figures:
         *_, last = fig.layout.title.text.split("<br>")
         assert (last == f'<span style="font-size: 12px">{note}</span>') == bool(note)
+
+
+@skip_if_no_emd_backend
+@pytest.mark.parametrize("view", VIEWS)
+def test_a_note_says_that_iit_3_has_no_relations(view):
+    with IIT_3_CONFIG, pyphi.config.override(progress_bars=False):
+        ces = pyphi.formalism.iit3.ces(examples.xor_system())
+    title = plot_ces(ces, view=view).layout.title.text
+    assert title.endswith(">IIT 3.0 has no relations.</span>")
 
 
 @pytest.mark.parametrize("view", VIEWS)

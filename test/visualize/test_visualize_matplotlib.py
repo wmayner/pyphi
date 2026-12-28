@@ -135,6 +135,18 @@ def test_a_color_scale_that_only_plotly_has_is_refused(name):
         CALLS[name](theme=visualize.Theme(colorscale="Electric"))
 
 
+def test_a_theme_can_name_fonts_that_are_not_installed(caplog):
+    fonts = "No Such Font, 'DejaVu Serif', monospace"
+    for theme in (visualize.Theme(font_family=fonts), visualize.Theme()):
+        figure, axes = visualize.plot_distribution([0.5, 0.5], title="x", theme=theme)
+        figure.canvas.draw()
+        # The message "findfont: Font family 'Helvetica' not found" is a log record.
+        assert not caplog.records
+        assert axes.title.get_fontfamily()[-1] in ("monospace", "sans-serif")
+        if theme.font_family == fonts:
+            assert axes.title.get_fontfamily() == ["DejaVu Serif", "monospace"]
+
+
 # --- networks ---------------------------------------------------------------
 
 

@@ -50,6 +50,18 @@ def test_colors_start_at_zero():
     assert (heatmap.zmin, heatmap.zmax) == (0, 1)
 
 
+def test_long_names_of_columns_are_turned_away_from_the_color_bar():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    names = ("prefrontal cortex", "inferior parietal lobule", "thalamus")
+    long = pyphi.Substrate(substrate.tpm, substrate.cm, unit_labels=names)
+    angles = []
+    for network in (long, substrate):
+        with IIT_4_CONFIG:
+            ces = pyphi.System(network, (0, 1, 1)).ces()
+        angles.append(plot_ces(ces, view="matrix").layout.xaxis.tickangle)
+    assert angles == [-45, None]
+
+
 def test_distinctions_with_the_same_name_have_their_own_cells():
     xor = examples.xor_substrate()
     substrate = pyphi.Substrate(xor.tpm, xor.cm, unit_labels=("AB", "A", "BA"))

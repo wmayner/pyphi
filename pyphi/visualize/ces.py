@@ -13,6 +13,7 @@ from pyphi.models.ces import TIE_NOTES
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import StructureView
 from pyphi.relations import ConcreteRelations
+from pyphi.relations import NullRelations
 from pyphi.relations import Relation
 from pyphi.visualize._labels import count
 from pyphi.visualize._plotly import finish
@@ -74,13 +75,15 @@ def _hypergraph_options(
 
 
 def _add_notes(figure: Any, structure: CauseEffectStructure) -> Any:
-    """Say below the title if a structure is partial, or not the only one possible."""
+    """Say below the title what a structure lacks, or that it isn't the only one."""
     notes = []
     if structure.scope is not None:
         scope = escape(structure.scope.summary())
         notes.append(f"Only part of the structure ({scope}).")
         if structure.big_phi_is_lower_bound:
             notes.append("Φ is a lower bound.")
+    if isinstance(structure.relations, NullRelations):
+        notes.append("IIT 3.0 has no relations.")
     if structure.reading_status in TIE_NOTES:
         note = TIE_NOTES[structure.reading_status]
         notes.append(f"{note[0].upper()}{note[1:]}.")
@@ -148,7 +151,8 @@ def plot_ces(
 
     Labels are in upper case for units that are ON and lower case for units that are OFF.
     Hover over an element to see its values. If the structure covers only some
-    mechanisms, or if ties allow other structures, a note below the title says so.
+    mechanisms, if ties allow other structures, or if it has no relations because it is
+    from IIT 3.0, a note below the title says so.
 
     Parameters
     ----------
