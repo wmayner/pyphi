@@ -56,7 +56,7 @@ To use an earlier version of the theory, add `formalism="IIT_4_0_2023"` or
 ## Larger systems
 
 On one processor core and within a few minutes, PyPhi finds the exact $\varphi_s$ of a system
-with about 16 units, the complete structure of one with about 8, and all the complexes in a
+with about 18 units, the complete structure of one with about 8, and all the complexes in a
 network of about 12 ({doc}`theory/computational-complexity`).
 {func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` tells you beforehand how
 long an analysis will take. Beyond these sizes, you can compute a part of the structure, or

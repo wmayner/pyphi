@@ -95,7 +95,7 @@ extras](https://pyphi.readthedocs.io/en/latest/platforms.html) lists them all.
 
 By default, the computation is exact, and its cost grows faster than
 exponentially with the number of units. On one core and within a few minutes,
-PyPhi can compute the φₛ of a system of about 16 units, or the complete
+PyPhi can compute the φₛ of a system of about 18 units, or the complete
 structure of one of about 8. [Estimate the
 cost](https://pyphi.readthedocs.io/en/latest/howto/estimate-cost.html) before
 a large analysis.
