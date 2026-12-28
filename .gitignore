@@ -31,6 +31,9 @@ htmlcov
 benchmarks/pyphi_config.yml
 benchmarks/env
 /benchmarks/results/*
+# Keep the published backend comparison alongside local benchmark runs.
+!/benchmarks/results/factored-tpm-backend-2026-05-22.json
+!/benchmarks/results/factored-tpm-backend-2026-05-22.md
 benchmarks/html
 ignore
 matplotlibrc
