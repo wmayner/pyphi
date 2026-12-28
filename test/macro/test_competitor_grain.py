@@ -95,7 +95,7 @@ def test_unit_valid_at_its_own_grain_is_not_rejected_by_slower_competitors():
 def test_competitors_use_only_background_that_the_unit_has(grain, background):
     """The competitors of a unit over {0, 1}, listed from the definition."""
     bounds = SearchBounds(
-        max_constituents=2,
+        max_micro_units=2,
         max_update_grain=2,
         max_depth=1,
         apportionment="ENUMERATE",
