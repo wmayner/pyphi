@@ -415,6 +415,8 @@ def landscape_section(
     4    0.5  0.000       2
     """
     start = time.perf_counter()
+    if not isinstance(grid, Iterable):
+        raise TypeError(f"grid must be a sequence of numbers; got {grid!r}")
     thetas = [float(theta) for theta in grid]
     if not thetas:
         raise ValueError("grid is empty")

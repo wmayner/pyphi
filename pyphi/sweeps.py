@@ -58,6 +58,7 @@ from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from pyphi.system import _check_substrate
 
 
 @dataclass(frozen=True)
@@ -363,12 +364,14 @@ def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
                 "the keys of a mapping of substrates label the rows, so they must be "
                 f"all strings or all numbers; got {list(substrates)}"
             )
-    elif isinstance(substrates, Substrate):
-        labeled = [(0, substrates)]
-    else:
+    elif isinstance(substrates, Iterable):
         labeled = list(enumerate(substrates))
+    else:
+        labeled = [(0, substrates)]
     if not labeled:
         raise ValueError("substrates is empty")
+    for _, substrate in labeled:
+        _check_substrate(substrate)
     return labeled
 
 

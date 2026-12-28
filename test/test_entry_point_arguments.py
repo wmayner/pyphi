@@ -4,14 +4,18 @@ ignoring them, and values that cannot be right are errors."""
 
 import numpy as np
 import pytest
+from scipy.optimize import Bounds
 
 import pyphi
+from pyphi import CESScope
 from pyphi import actual
 from pyphi import convert
 from pyphi import examples
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
+from pyphi.landscape import landscape_section
+from pyphi.provenance import save_data
 from pyphi.relations import all_relations
 from pyphi.relations import relations
 from pyphi.substrate_generator import build_substrate
@@ -112,6 +116,37 @@ def test_a_set_is_refused_where_the_order_matters(call):
 )
 def test_impossible_values_are_refused(call, error, message):
     with pytest.raises(error, match=message):
+        call(examples.basic_substrate())
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda s: pyphi.sweep(pyphi.System(s, (1, 0, 0)), states="all"), "got System"),
+        (lambda _: pyphi.sweep(TPM, states="all"), "got ndarray"),
+        (lambda _: landscape_section(lambda _: TPM, (0, 0), [0.1]), "got ndarray"),
+        (lambda _: landscape_section(lambda _: None, (0, 0), [0.1]), "got NoneType"),
+        (lambda s: landscape_section(lambda _: s, (1, 0, 0), 0.5), "grid must be"),
+        (
+            lambda s: pyphi.optimize(lambda _: s, (1, 0, 0), Bounds([0], [1]), seed=0),
+            "bounds must be",
+        ),
+        (
+            lambda s: pyphi.phi_posterior(s, (1, 0, 0), n_samples=1, seed=0),
+            "from estimate_substrate; got Substrate",
+        ),
+        (lambda _: save_data(TPM, ".", "x", format="npz"), "got ndarray"),
+        (lambda _: save_data({"x": TPM}, ".", "x", format="parquet"), "got dict"),
+        (lambda _: CESScope(mechanisms=2), "must be an AxisScope"),
+        (
+            lambda _: CESScope(max_purview_order_by_mechanism_order={1: 2}),
+            "must be pairs",
+        ),
+        (lambda _: CESScope.up_to_order(2.5), "must be an integer"),
+    ],
+)
+def test_an_error_says_what_type_an_argument_needs(call, message):
+    with pytest.raises(TypeError, match=message):
         call(examples.basic_substrate())
 
 

@@ -34,6 +34,7 @@ from typing import cast
 
 from pyphi import connectivity as _connectivity
 from pyphi import utils
+from pyphi._units import as_integer
 from pyphi.direction import Direction
 
 __all__ = [
@@ -77,6 +78,8 @@ class AxisScope:
 
     Raises
     ------
+    TypeError
+        If a number of units is not an integer.
     ValueError
         If ``explicit`` is combined with another limit, or if a number of units is
         below 1.
@@ -95,11 +98,9 @@ class AxisScope:
                 "explicit is exclusive: an explicit list is the axis and "
                 "cannot combine with other constraint fields"
             )
-        for order in (self.min_order, self.max_order):
-            if order is not None and order < 1:
-                raise ValueError(
-                    f"min_order and max_order must be at least 1; got {order!r}"
-                )
+        for name in ("min_order", "max_order"):
+            if (order := getattr(self, name)) is not None:
+                object.__setattr__(self, name, as_integer(name, order, minimum=1))
 
     @classmethod
     def from_dict(
@@ -261,6 +262,9 @@ class CESScope:
 
     Raises
     ------
+    TypeError
+        If a limit is not an :class:`AxisScope`, or if
+        ``max_purview_order_by_mechanism_order`` is not made of pairs of integers.
     ValueError
         If ``max_purview_order_by_mechanism_order`` lists a mechanism size twice or
         has a number below 1.
@@ -291,14 +295,25 @@ class CESScope:
     max_purview_order_by_mechanism_order: tuple[tuple[int, int], ...] | None = None
 
     def __post_init__(self) -> None:
+        for name in ("mechanisms", "cause_purviews", "effect_purviews"):
+            if not isinstance(limit := getattr(self, name), AxisScope):
+                raise TypeError(
+                    f"{name} must be an AxisScope, such as AxisScope(max_order=2); "
+                    f"got {limit!r}"
+                )
         table = self.max_purview_order_by_mechanism_order
         if table is None:
             return
-        orders = [mech_order for mech_order, _ in table]
-        if len(set(orders)) != len(orders):
-            raise ValueError("mechanism orders in the cap table must be unique")
-        if any(m < 1 or p < 1 for m, p in table):
-            raise ValueError("cap table orders must be positive")
+        name = "max_purview_order_by_mechanism_order"
+        if isinstance(table, Mapping):
+            raise TypeError(f"{name} must be pairs, such as ((1, 2), (2, 3))")
+        table = tuple(
+            (as_integer(name, m, minimum=1), as_integer(name, p, minimum=1))
+            for m, p in table
+        )
+        if len(dict(table)) != len(table):
+            raise ValueError(f"{name} has more than one entry for a mechanism size")
+        object.__setattr__(self, name, table)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any] | None) -> CESScope:
@@ -319,7 +334,6 @@ class CESScope:
         if data is None:
             return cls()
         _check_dict_keys(data, cls, "scope")
-        table = data.get("max_purview_order_by_mechanism_order")
         return cls(
             mechanisms=AxisScope.from_dict(
                 data.get("mechanisms"), where="scope['mechanisms']"
@@ -330,8 +344,8 @@ class CESScope:
             effect_purviews=AxisScope.from_dict(
                 data.get("effect_purviews"), where="scope['effect_purviews']"
             ),
-            max_purview_order_by_mechanism_order=(
-                None if table is None else tuple((int(m), int(p)) for m, p in table)
+            max_purview_order_by_mechanism_order=data.get(
+                "max_purview_order_by_mechanism_order"
             ),
         )
 
@@ -358,6 +372,8 @@ class CESScope:
 
         Raises
         ------
+        TypeError
+            If a number is not an integer.
         ValueError
             If a number is below 1, or the smallest mechanism size exceeds the
             largest.
