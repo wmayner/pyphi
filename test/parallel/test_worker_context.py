@@ -61,8 +61,8 @@ def test_worker_configuration_prevents_nested_dispatch(backend, monkeypatch):
         distributed = pytest.importorskip("distributed")
 
         class Client:
-            def scheduler_info(self):
-                return {"workers": {"a": {}, "b": {}}}
+            def nthreads(self):
+                return {"a": 1, "b": 1}
 
             def submit(self, fn, *args, pure):
                 assert pure is False
