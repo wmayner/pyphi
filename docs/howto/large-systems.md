@@ -143,11 +143,15 @@ pyphi.estimate_analysis(ring(12), scope=in_region).mechanisms
 
 ## Estimate φₛ of a very large system
 
-The exact search for the minimum partition ends at 20 units. With
-`mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising ones
-and improving them step by step. It works for networks of 100 units and more, if each unit
-has few inputs. Systems of up to 12 units are searched exactly anyway, because that takes no
-longer.
+The exact search for the minimum partition ends at 20 units. In our tests with 19 and 20
+units it took between a few seconds and half an hour, and up to 2 GB of memory. The time
+depends on how many partitions are almost as good as the minimum partition, so it is hard to
+predict.
+
+With `mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising
+ones and improving them step by step. It works for networks of 100 units and more, if each
+unit has few inputs. Systems of up to 12 units are searched exactly anyway, because that
+takes no longer.
 
 ```{code-cell} python
 with pyphi.config.override(mip_search="UPPER_BOUND"):
