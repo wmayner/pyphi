@@ -10,18 +10,8 @@ from typing import Any
 from pyphi._optional import plt
 from pyphi.visualize.theme import Theme
 
-# The color scales of Plotly that have another name in Matplotlib.
-_COLORMAPS = {
-    "greys": "Greys",
-    "blues": "Blues",
-    "greens": "Greens",
-    "oranges": "Oranges",
-    "purples": "Purples",
-    "reds": "Reds",
-    "rdbu": "RdBu",
-    "picnic": "coolwarm",
-    "portland": "turbo",
-}
+# The color scales of Plotly that have a similar one with another name in Matplotlib.
+_SIMILAR = {"picnic": "coolwarm", "portland": "turbo"}
 
 # Width of a digit and height of a line of text, relative to the size of the font.
 _DIGIT = 0.6
@@ -39,11 +29,23 @@ def new_axes(ax: Any, figsize: tuple[float, float] | None, rows: int = 1) -> Any
 
 
 def colormap(theme: Theme | None, default: str) -> str:
-    """Return the name of the colormap of a theme, or ``default`` without a theme."""
+    """Return the name of the colormap of a theme, or ``default`` without a theme.
+
+    As in Plotly, upper and lower case don't matter, and ``_r`` at the end of a name
+    reverses the colors. Raises a ``ValueError`` if Matplotlib has no such colormap.
+    """
     if theme is None:
         return default
     name = theme.colorscale.lower()
-    return _COLORMAPS.get(name, name)
+    scale = name.removesuffix("_r")
+    wanted = _SIMILAR.get(scale, scale) + name[len(scale) :]
+    for known in plt.colormaps():
+        if known.lower() == wanted:
+            return known
+    raise ValueError(
+        f"Matplotlib has no color scale {theme.colorscale!r}. Choose one that Plotly "
+        "has, too, such as 'Viridis', 'Plasma', 'Blues' or 'RdBu'."
+    )
 
 
 def css_color(color: str) -> Any:

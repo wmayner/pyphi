@@ -114,9 +114,25 @@ def test_figsize_and_the_colors_of_a_theme_reach_the_figure(draw):
 
 
 @pytest.mark.parametrize("name", ["plot_tpm", "plot_dynamics"])
-def test_the_color_scale_of_a_theme_reaches_the_figure(name):
-    _, axes = CALLS[name](theme=visualize.Theme(colorscale="Plasma"))
-    assert axes.get_images()[0].cmap.name == "plasma"
+@pytest.mark.parametrize(
+    ("colorscale", "colormap"),
+    [
+        ("Plasma", "plasma"),
+        ("Blues", "Blues"),
+        ("ylgnbu", "YlGnBu"),
+        ("Spectral_r", "Spectral_r"),
+        ("Portland_r", "turbo_r"),
+    ],
+)
+def test_the_color_scale_of_a_theme_reaches_the_figure(name, colorscale, colormap):
+    _, axes = CALLS[name](theme=visualize.Theme(colorscale=colorscale))
+    assert axes.get_images()[0].cmap.name == colormap
+
+
+@pytest.mark.parametrize("name", ["plot_tpm", "plot_dynamics"])
+def test_a_color_scale_that_only_plotly_has_is_refused(name):
+    with pytest.raises(ValueError, match="Matplotlib has no color scale 'Electric'"):
+        CALLS[name](theme=visualize.Theme(colorscale="Electric"))
 
 
 # --- networks ---------------------------------------------------------------
