@@ -34,11 +34,11 @@ def _enumerate(rows, tolerance):
                 parts.extend([min(d for _, d, _ in subset)] * len(shared))
         scores[choice] = math.fsum(parts)
     maximum = max(scores.values())
-    return next(
+    return [
         choice
         for choice, score in scores.items()
         if math.isclose(score, maximum, rel_tol=tolerance, abs_tol=tolerance)
-    )
+    ]
 
 
 @pytest.mark.parametrize("precision", [1, 13])
@@ -58,13 +58,21 @@ def test_matches_direct_enumeration(precision):
             ]
             if trial % 3 == 0:
                 rows[-1] = rows[0][::-1]
-            expected = _enumerate(rows, 10.0**-precision)
-            assert _composition.select(rows) == expected
+            tied = _enumerate(rows, 10.0**-precision)
+            assert _composition.maximizers(rows) == tied
+            assert _composition.select(rows) == tied[0]
             table, denominator = _composition._integers(rows)
             search = _composition._Search(table)
             if search.terms:
                 counts = _composition._CountSearch(search)
-                assert counts.select(denominator) == expected
+                assert counts.select(denominator) == tied[0]
+            # Going through the rows once makes the best choice for each, given the
+            # choices for the rows before it and the first options of those after it.
+            choice, _ = _composition.one_at_a_time(rows)
+            for i, row in enumerate(rows):
+                fixed = [[r[j]] for r, j in zip(rows[:i], choice, strict=False)]
+                fixed += [row, *([r[0]] for r in rows[i + 1 :])]
+                assert _enumerate(fixed, 10.0**-precision)[0][i] == choice[i]
 
 
 @st.composite
@@ -87,12 +95,13 @@ def _reading(draw):
 )
 def test_joint_readings_match_enumeration_across_exponents(rows, precision):
     with IIT_4_CONFIG, config.override(precision=precision):
-        expected = _enumerate(rows, 10.0**-precision)
-        assert _composition.select(rows) == expected
+        tied = _enumerate(rows, 10.0**-precision)
+        assert _composition.maximizers(rows) == tied
+        assert _composition.select(rows) == tied[0]
         table, denominator = _composition._integers(rows)
         search = _composition._Search(table)
         if search.terms:
-            assert _composition._CountSearch(search).select(denominator) == expected
+            assert _composition._CountSearch(search).select(denominator) == tied[0]
 
 
 def test_full_budget_for_one_node(monkeypatch):
@@ -105,7 +114,7 @@ def test_full_budget_for_one_node(monkeypatch):
     monkeypatch.setattr(_composition, "_MAX_NODES", 1)
     monkeypatch.setattr(_composition, "_MAX_WORK", 22)
     with IIT_4_CONFIG, config.override(precision=13):
-        assert _composition.select(rows) == _enumerate(rows, 1e-13) == (0, 0)
+        assert _composition.select(rows) == _enumerate(rows, 1e-13)[0] == (0, 0)
 
 
 def _count_rows():
@@ -133,7 +142,7 @@ def test_counts_can_certify_a_choice_within_the_row_budget(
     rows = _count_rows()
     monkeypatch.setattr(_composition, "_MAX_WORK", 6000)
     with IIT_4_CONFIG, config.override(precision=precision):
-        expected = _enumerate(rows, 10.0**-precision)
+        expected = _enumerate(rows, 10.0**-precision)[0]
         assert expected == (1, second, 0, 0, 1, 0)
         assert _composition.select(rows) == expected
         # Nine row nodes and three count nodes settle the maximum.
@@ -365,7 +374,7 @@ def test_global_tolerance_can_split_identical_dominated_rows(monkeypatch):
     row = [(atoms, d, 0.0), (atoms, d, d)]
     rows = [row, row]
     with IIT_4_CONFIG, config.override(precision=13):
-        assert _enumerate(rows, 1e-13) == (0, 1)
+        assert _enumerate(rows, 1e-13)[0] == (0, 1)
         assert _composition.select(rows) == (0, 1)
         # A proof of the maximum alone cannot certify the canonical choice.
         monkeypatch.setattr(_composition, "_MAX_NODES", 1)
@@ -401,7 +410,7 @@ def test_member_bound_checks_both_adjacent_maxima():
         assert pyphi.numerics.eq(f + t, 1.0)
         assert not pyphi.numerics.eq(f + t, 1.0 + 2 * t)
         assert _composition._least_member(*_composition._integers(rows)) is None
-        assert _composition.select(rows) == _enumerate(rows, 1e-13) == (0, 0)
+        assert _composition.select(rows) == _enumerate(rows, 1e-13)[0] == (0, 0)
 
 
 def test_member_bound_cannot_break_a_self_tie():
@@ -441,21 +450,9 @@ def test_wide_exponent_range_and_rounding_ambiguity():
             0,
         )
         assert _composition.select([single(0, 1e308), single(1, 1e308)]) == (0, 0)
-        for invalid in (math.inf, math.nan, -0.01):
-            assert _composition.select([single(0, invalid)]) is None
 
 
-def test_same_winner_across_enumeration_limit_and_input_order(monkeypatch):
-    def readings(ds):
-        return [
-            (
-                d.mechanism,
-                distinctions._reading_key(d.cause),
-                distinctions._reading_key(d.effect),
-            )
-            for d in ds
-        ]
-
+def test_same_choice_below_and_above_the_enumeration_limit(monkeypatch):
     with config.override(
         **presets.iit4_2026, precision=13, progress_bars=False, parallel=False
     ):
@@ -463,16 +460,12 @@ def test_same_winner_across_enumeration_limit_and_input_order(monkeypatch):
         state = system.sia().system_state
         raw = system.distinctions()
         monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1280)
-        reference = raw.resolve_congruence(state)
-        assert reference.resolution_method == "exhaustive"
+        compared = raw.resolve_congruence(state)
+        assert compared.resolution_method == "exhaustive"
         monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1279)
-        # The public bag constructor sorts its inputs. Supply the reverse
-        # listing directly so that restoring the caller's order is exercised.
-        selected, method = distinctions._choose_congruent_readings(
-            list(raw)[::-1], state
-        )
-        assert method == "exact"
-        assert readings(selected) == readings(reference)[::-1]
+        searched = raw.resolve_congruence(state)
+        assert searched.resolution_method == "exact"
+        assert searched == compared
 
 
 def _repeated_and(noise, swap):

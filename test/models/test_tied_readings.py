@@ -1,0 +1,184 @@
+"""Which of the tied causes and effects of its mechanisms a structure contains."""
+
+import itertools
+
+import pytest
+
+from pyphi import System
+from pyphi import config
+from pyphi.conf import presets
+from pyphi.direction import Direction
+from pyphi.exceptions import UnresolvedCompositionError
+from pyphi.models import _composition
+from pyphi.models import distinctions as distinctions_module
+from pyphi.models.distinction import Distinction
+from pyphi.models.distinctions import ResolvedDistinctions
+from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.models.state_specification import StateSpecification
+from pyphi.models.state_specification import SystemStateSpecification
+from pyphi.relations import AnalyticalRelations
+from pyphi.warnings import PyPhiWarning
+from test.conftest import IIT_4_CONFIG
+from test.example_substrates import majority_ring_substrate
+from test.relations.oracle import make_distinction
+
+
+def _specification(direction):
+    return StateSpecification(
+        direction=direction,
+        purview=tuple(range(8)),
+        state=(0,) * 8,
+        intrinsic_specification=1.0,
+        repertoire=None,
+        unconstrained_repertoire=None,
+    )
+
+
+ALL_OFF = SystemStateSpecification(
+    cause=_specification(Direction.CAUSE), effect=_specification(Direction.EFFECT)
+)
+
+
+def _distinction(mechanism, cause, effects):
+    """Return a distinction with one cause and several tied effects.
+
+    ``cause`` has the units of the cause. ``effects`` maps the units of each effect to
+    its φ, which the cause does not limit. All units are OFF.
+    """
+    readings = [
+        make_distinction(
+            mechanism, phi, dict.fromkeys(cause, 0), dict.fromkeys(effect, 0)
+        )
+        for effect, phi in effects.items()
+    ]
+    ties = [reading.effect for reading in readings]
+    for tie in ties:
+        tie.set_purview_ties(ties)
+    strongest = max(readings, key=lambda reading: reading.phi)
+    return Distinction(mechanism, strongest.cause, ties[0])
+
+
+def _resolve(*distinctions):
+    return UnresolvedDistinctions(distinctions).resolve_congruence(ALL_OFF)
+
+
+def _effects(distinctions):
+    return [d.effect.purview for d in distinctions]
+
+
+@pytest.mark.parametrize(
+    ("method", "bound", "nodes", "effects", "sum_phi_r"),
+    [
+        ("exhaustive", 4, 0, [(1, 2), (1, 2)], 4),
+        ("exact", 3, 4096, [(1, 2), (1, 2)], 4),
+        ("greedy", 3, 0, [(0,), (0,)], 3),
+    ],
+)
+def test_ways_to_choose_among_combinations(
+    monkeypatch, method, bound, nodes, effects, sum_phi_r
+):
+    # If both effects are (0,), each density is 6 / 2 and one unit is shared. If both
+    # are (1, 2), each is 6 / 3 and two units are shared. Otherwise there is no
+    # relation. While the second distinction still has its first effect, the first
+    # distinction is better off with its own first effect.
+    monkeypatch.setattr(distinctions_module, "_JOINT_READING_BOUND", bound)
+    monkeypatch.setattr(_composition, "_MAX_NODES", nodes)
+    pair = [
+        _distinction((0,), {4}, {(0,): 6.0, (1, 2): 6.0}),
+        _distinction((1,), {5}, {(0,): 6.0, (1, 2): 6.0}),
+    ]
+    with IIT_4_CONFIG, config.override(allow_greedy_composition=method == "greedy"):
+        if method == "greedy":
+            with pytest.warns(PyPhiWarning, match="resolving greedily"):
+                resolved = _resolve(*pair)
+        else:
+            resolved = _resolve(*pair)
+        assert resolved.resolution_method == method
+        assert _effects(resolved) == effects
+        assert AnalyticalRelations(resolved).sum_phi() == sum_phi_r
+        record = resolved.composition
+        if method == "greedy":
+            assert record.maximizers == ()
+            assert record.gap_upper_bound >= 1
+            with (
+                config.override(allow_greedy_composition=False),
+                pytest.warns(PyPhiWarning),
+                pytest.raises(UnresolvedCompositionError) as error,
+            ):
+                _resolve(*pair)
+            assert error.value.distinctions == resolved
+        else:
+            assert record.selected == (1, 1)
+            assert record.maximizers == ((1, 1),)
+
+
+@pytest.mark.parametrize(
+    ("mechanisms", "status"),
+    [
+        # Swapping units 1 and 2 turns one structure into the other.
+        (((6,), (7,)), "tied"),
+        # Unit 1 is also a mechanism here, so the structures really differ.
+        (((0,), (1,)), "indeterminate"),
+    ],
+)
+def test_every_best_combination_is_recorded(mechanisms, status):
+    # The two are related only if their effects are the same unit.
+    first, second = mechanisms
+    with IIT_4_CONFIG:
+        resolved = _resolve(
+            _distinction(first, {4}, {(0,): 1.0, (1,): 1.0, (2,): 1.0}),
+            _distinction(second, {5}, {(1,): 1.0, (2,): 1.0, (3,): 1.0}),
+        )
+        assert _effects(resolved) == [(1,), (1,)]
+        record = resolved.composition
+        assert record.selected == (1, 0)
+        assert record.maximizers == ((1, 0), (2, 1))
+        assert record.complete
+        assert record.status == status
+        assert (record.distinct_witness is not None) == (status == "indeterminate")
+
+
+@pytest.mark.parametrize("bound", [4096, 1])
+def test_combinations_tie_with_the_largest_sum(monkeypatch, bound):
+    """Equality up to a tolerance is not transitive.
+
+    Only combinations that tie with the largest sum count, whichever are compared
+    first.
+    """
+    monkeypatch.setattr(distinctions_module, "_JOINT_READING_BOUND", bound)
+    # The tolerance is 0.1. The φ_r of the relation of a distinction with itself is
+    # half of the φ of the effect for the pair, and a third for the triple.
+    with IIT_4_CONFIG, config.override(precision=1):
+        pair = [
+            _distinction((0,), {0, 1}, {(0,): 0.66, (1,): 0.50}),
+            _distinction((1,), {2, 3}, {(2,): 0.50, (3,): 0.66}),
+        ]
+        # The sums are 0.58, 0.66, 0.50 and 0.58.
+        for listing in (pair, pair[::-1]):
+            assert _effects(_resolve(*listing)) == [(0,), (2,)]
+        # The sums are 0.50, 0.58 and 0.66.
+        triple = _distinction((0,), {0, 1, 2}, {(0,): 1.50, (1,): 1.74, (2,): 1.98})
+        assert _effects(_resolve(triple)) == [(1,)]
+
+
+def test_the_choice_maximizes_the_sum_over_the_relations():
+    system = System(majority_ring_substrate(3, beta=0.3), (0, 0, 0))
+    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+        state = system.sia().system_state
+        some = UnresolvedDistinctions(list(system.distinctions())[-3:])
+        sums = [
+            AnalyticalRelations(
+                ResolvedDistinctions(
+                    Distinction(d.mechanism, *pair)
+                    for d, pair in zip(some, combination, strict=True)
+                )
+            ).sum_phi()
+            for combination in itertools.product(
+                *(distinctions_module._congruent_pairs(d, state) for d in some)
+            )
+        ]
+        resolved = some.resolve_congruence(state)
+        assert min(sums) < max(sums)
+        assert float(AnalyticalRelations(resolved).sum_phi()) == pytest.approx(
+            float(max(sums)), rel=1e-12
+        )

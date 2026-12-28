@@ -1,10 +1,19 @@
-"""Exact search for the tied causes and effects that give the largest Φ.
+"""Choice among tied causes and effects, so that Φ is as large as possible.
 
 If several causes or effects of a mechanism tie, each choice of one cause and
-one effect is called a *reading* of the mechanism. This module chooses a reading
-for each mechanism so that the sum of φ over the relations is as large as
-possible, without comparing every combination. The search has limits on its
-size and work, beyond which it does not give an answer.
+one effect is called a *reading* of the mechanism. The relations of a distinction
+depend on the readings of the others, so a reading is chosen for all mechanisms
+together, such that the sum of φ over the relations is as large as possible.
+There are three ways to do this:
+
+- :func:`maximizers` compares all combinations of readings.
+- :func:`select` finds the first of the best combinations without comparing them
+  all. The search has limits on its size and work, beyond which it does not give
+  an answer.
+- :func:`one_at_a_time` goes through the mechanisms once. The result need not be
+  the best.
+
+All of them calculate with integers, so no sum is rounded before it is compared.
 
 Notes
 -----
@@ -23,6 +32,7 @@ the precision of the comparison. A separate pass finds the first of them in a
 fixed order, and also considers different readings for such mechanisms.
 """
 
+import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterable
@@ -33,10 +43,10 @@ from typing import Any
 from pyphi import _work
 from pyphi import numerics
 
-type _Reading = tuple[frozenset[Any], float, float]
+type Reading = tuple[frozenset[Any], float, float]
 type _Option = tuple[frozenset[Any], int, int]
 type _Table = list[list[_Option]]
-type _Choice = tuple[int, ...]
+type Choice = tuple[int, ...]
 type _Mask = tuple[tuple[int, tuple[int, ...]], ...]
 type _Terms = list[tuple[int, int, _Mask]]
 
@@ -110,28 +120,15 @@ class _Uncertified(Exception):
     """Raised when the search cannot prove an answer within its limits."""
 
 
-def _integers(rows: Sequence[Sequence[_Reading]]) -> tuple[_Table, int]:
-    """Clear the common binary denominator of all densities and self-terms.
+def _integers(rows: Sequence[Sequence[Reading]]) -> tuple[_Table, int]:
+    """Return all densities and self-relation terms as multiples of a common fraction.
 
-    Both the analytical accumulator and integer division round the exact
-    dyadic sum once. The candidate order therefore needs no allowance
-    for truncation, even when the exponents are far apart.
+    The second value is the denominator of the fraction. Dividing a sum of the
+    integers by it rounds once, as the sum over the relations of a structure does.
     """
-    if not rows or len(rows) > 1024:
-        raise _Uncertified
-    size = 0
-    denominator = 1
-    for row in rows:
-        if not row:
-            raise _Uncertified
-        for atoms, density, self_phi in row:
-            size += 1 + len(atoms)
-            if size > _MAX_INCIDENCES:
-                raise _Uncertified
-            for value in (density, self_phi):
-                if not math.isfinite(value) or value < 0:
-                    raise _Uncertified
-                denominator = max(denominator, value.as_integer_ratio()[1])
+    values = (value for row in rows for _, *terms in row for value in terms)
+    # The denominators are powers of two, so the largest is a multiple of the others.
+    denominator = max((v.as_integer_ratio()[1] for v in values), default=1)
 
     def integer(value: float) -> int:
         n, d = value.as_integer_ratio()
@@ -149,7 +146,7 @@ def _rank_sum(values: Iterable[int]) -> int:
     )
 
 
-def _score(table: _Table, choice: _Choice) -> int:
+def _score(table: _Table, choice: Sequence[int]) -> int:
     """Sum self-relations and subset minima by descending density rank."""
     by_atom: defaultdict[Any, list[int]] = defaultdict(list)
     total = 0
@@ -161,6 +158,22 @@ def _score(table: _Table, choice: _Choice) -> int:
     for values in by_atom.values():
         total += _rank_sum(values)
     return total
+
+
+def _first_tied(best: int, denominator: int) -> int:
+    """Find the first integer whose rounded score ties a certified maximum."""
+    # Shift all ratios together if their common maximum could overflow.
+    # It stays well above one, so the tolerance remains purely relative.
+    denominator <<= max(0, best.bit_length() - denominator.bit_length() - 1022)
+    maximum = best / denominator
+    low, high = 0, best
+    while low < high:
+        mid = (low + high) // 2
+        if numerics.eq(mid / denominator, maximum):
+            high = mid
+        else:
+            low = mid + 1
+    return low
 
 
 def _dominant(row: list[_Option]) -> int:
@@ -216,8 +229,8 @@ def _subsets(k: int) -> int:
 
 
 def _dominant_in_context(
-    table: _Table, fixed: _Choice, terms: dict[tuple[int, _Mask], int]
-) -> _Choice:
+    table: _Table, fixed: Choice, terms: dict[tuple[int, _Mask], int]
+) -> Choice:
     """Fix an option if it wins against every peer for every possible context."""
     # An extra hit on top of k others adds 2**k - 1 subsets. Bound that
     # marginal for each threshold where two options differ. Fixed prefixes
@@ -324,8 +337,8 @@ class _Search:
         return terms, cost
 
     def _bound(
-        self, fixed: _Choice, terms: _Terms
-    ) -> tuple[int, _Choice, list[list[int]], list[int]]:
+        self, fixed: Choice, terms: _Terms
+    ) -> tuple[int, Choice, list[list[int]], list[int]]:
         """Majorize each convex count by its secant over attainable counts."""
         weights = [row.copy() for row in self.weights]
         upper = 0
@@ -366,8 +379,8 @@ class _Search:
         return upper, candidate, weights, slack
 
     def maximize(
-        self, prefix: _Choice = (), minimum: int | None = None
-    ) -> tuple[int, _Choice] | None:
+        self, prefix: Choice = (), minimum: int | None = None
+    ) -> tuple[int, Choice] | None:
         """Find a maximum, or any witness reaching a requested integer score."""
         floor = -1 if minimum is None else (minimum - 1) * self.scale
         result = None
@@ -406,12 +419,12 @@ class _Search:
 
     def _split(
         self,
-        fixed: _Choice,
+        fixed: Choice,
         gap: int,
-        candidate: _Choice,
+        candidate: Choice,
         weights: list[list[int]],
         slack: list[int],
-    ) -> list[_Choice]:
+    ) -> list[Choice]:
         """Discard branches whose linear upper bound cannot improve the score."""
         forced = list(fixed)
         viable = {}
@@ -441,7 +454,7 @@ class _Search:
 
 def _least_member(
     table: _Table, denominator: int, stats: SearchStats | None = None
-) -> _Choice | None:
+) -> Choice | None:
     """Certify a canonical maximum by bounding each subset by its weakest member.
 
     The overlap fits in each member's union. Bound each member by the
@@ -504,25 +517,9 @@ def _indices(mask: int) -> Iterable[int]:
         mask ^= bit
 
 
-def _first(masks: tuple[int, ...]) -> _Choice:
+def _first(masks: tuple[int, ...]) -> Choice:
     """Take the first available reading in each row."""
     return tuple((v & -v).bit_length() - 1 for v in masks)
-
-
-def _first_tied(best: int, denominator: int) -> int:
-    """Find the first integer whose rounded score ties a certified maximum."""
-    # Shift all ratios together if their common maximum could overflow.
-    # It stays well above one, so the tolerance remains purely relative.
-    denominator <<= max(0, best.bit_length() - denominator.bit_length() - 1022)
-    maximum = best / denominator
-    low, high = 0, best
-    while low < high:
-        mid = (low + high) // 2
-        if numerics.eq(mid / denominator, maximum):
-            high = mid
-        else:
-            low = mid + 1
-    return low
 
 
 class _CountSearch:
@@ -550,7 +547,7 @@ class _CountSearch:
             for d, f, masks in search.terms
         ]
         self.best = -1
-        self.choice: _Choice = ()
+        self.choice: Choice = ()
         self.target: int | None = None
         self.stack: list[_Branch] = []
 
@@ -599,7 +596,7 @@ class _CountSearch:
             out.append((d, f, limit, masks))
         return out
 
-    def _candidate(self, chosen: _Choice, base: int, terms: list[_Term]) -> bool:
+    def _candidate(self, chosen: Choice, base: int, terms: list[_Term]) -> bool:
         """Update the global incumbent from an actual reading."""
         # It may exceed a local count limit. It is still a legal full
         # choice, scored using the actual count without applying the limit.
@@ -704,7 +701,7 @@ class _CountSearch:
                 restricted[i] = a
                 self.stack.append((tuple(restricted), base, projected))
 
-    def select(self, denominator: int) -> _Choice:
+    def select(self, denominator: int) -> Choice:
         """Find a maximum and then the canonical reading at that precision."""
         self._debit(self.search.cost)
         rows = tuple(
@@ -729,8 +726,13 @@ class _CountSearch:
         return self.choice
 
 
-def _canonical(rows: Sequence[Sequence[_Reading]], stats: SearchStats) -> _Choice:
+def _canonical(rows: Sequence[Sequence[Reading]], stats: SearchStats) -> Choice:
     """Find the least prefix that extends to a tie with the global maximum."""
+    if (
+        len(rows) > 1024
+        or sum(1 + len(a) for r in rows for a, _, _ in r) > _MAX_INCIDENCES
+    ):
+        raise _Uncertified
     table, denominator = _integers(rows)
     if any(len(row) > 1 for row in table):
         choice = _least_member(table, denominator, stats)
@@ -765,8 +767,8 @@ def _canonical(rows: Sequence[Sequence[_Reading]], stats: SearchStats) -> _Choic
 
 
 def select(
-    rows: Sequence[Sequence[_Reading]], *, stats: SearchStats | None = None
-) -> _Choice | None:
+    rows: Sequence[Sequence[Reading]], *, stats: SearchStats | None = None
+) -> Choice | None:
     """Return the choice of readings that gives the largest sum over the relations.
 
     Parameters
@@ -789,3 +791,60 @@ def select(
         return _canonical(rows, stats if stats is not None else SearchStats())
     except (_Uncertified, OverflowError):
         return None
+
+
+def maximizers(rows: Sequence[Sequence[Reading]]) -> list[Choice]:
+    """Return all choices of readings that give the largest sum over the relations.
+
+    Parameters
+    ----------
+    rows : Sequence[Sequence[tuple[frozenset, float, float]]]
+        The readings of each mechanism, as for :func:`select`.
+
+    Returns
+    -------
+    list of tuple[int, ...]
+        The choices, in order, whose sum ties with the largest at the configured
+        precision.
+    """
+    table, denominator = _integers(rows)
+    choices = list(itertools.product(*(range(len(row)) for row in table)))
+    _work.charge("Composition work units", len(choices) * len(table))
+    scores = [_score(table, choice) for choice in choices]
+    low = _first_tied(max(scores), denominator)
+    return [c for c, score in zip(choices, scores, strict=True) if score >= low]
+
+
+def one_at_a_time(rows: Sequence[Sequence[Reading]]) -> tuple[Choice, float]:
+    """Choose a reading for one mechanism after another.
+
+    Each mechanism gets the first of the readings that give the largest sum over the
+    relations, while the later mechanisms still have their first readings.
+
+    Parameters
+    ----------
+    rows : Sequence[Sequence[tuple[frozenset, float, float]]]
+        The readings of each mechanism, as for :func:`select`.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The position of the chosen reading of each mechanism.
+    float
+        The sum, which need not be the largest. It is ``inf`` if it is too large for a
+        float.
+    """
+    table, denominator = _integers(rows)
+    choice = [0] * len(table)
+    for i, row in enumerate(table):
+        if len(row) > 1:
+            scores = []
+            for choice[i] in range(len(row)):
+                scores.append(_score(table, choice))
+            low = _first_tied(max(scores), denominator)
+            choice[i] = next(j for j, score in enumerate(scores) if score >= low)
+    try:
+        total = _score(table, choice) / denominator
+    except OverflowError:
+        total = math.inf
+    return tuple(choice), total
