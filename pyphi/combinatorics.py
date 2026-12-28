@@ -22,6 +22,7 @@ from collections import Counter
 from collections import defaultdict
 from collections.abc import Generator
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import Any
 
@@ -1027,197 +1028,152 @@ def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> 
     return scaled_to_float(*total.result())
 
 
-def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:
-    """Return all nonempty sets that are intersections of one or more of the given sets.
+def _shared_with_later(
+    sets: Iterable[frozenset], required_prefix: int | None
+) -> Iterator[np.ndarray]:
+    """Compare each of the first ``required_prefix`` sets with the sets after it.
+
+    Yields a matrix that tells which elements of the set (columns) each later set (rows)
+    contains.
+    """
+    sets = list(sets)
+    columns = {element: i for i, element in enumerate(frozenset().union(*sets))}
+    contains = np.zeros((len(sets), len(columns)), bool)
+    for row, elements in zip(contains, sets, strict=True):
+        row[[columns[element] for element in elements]] = True
+    for i in range(len(sets))[:required_prefix]:
+        yield contains[i + 1 :, np.flatnonzero(contains[i])]
+
+
+def _list_intersections(shared: np.ndarray) -> np.ndarray:
+    """Return how many elements the sets of each combination of rows have in common.
+
+    The bits of an index tell which rows are in the combination. The first entry is for
+    none of them and counts all elements.
+    """
+    common = np.ones((1, shared.shape[1]), bool)
+    for row in shared:
+        common = np.concatenate([common, common & row])
+    return common.sum(axis=1)
+
+
+def _count_subsets(shared: np.ndarray) -> Iterator[tuple[int, int, int]]:
+    """Count the subsets of the elements by how many of the rows contain them.
+
+    Yields ``(k, m, number)`` if ``number`` subsets with ``k`` elements are contained in
+    exactly ``m`` rows.
+    """
+    rows, size = shared.shape
+    # Each subset is an index whose bits tell which elements are in it.
+    containing = np.bincount(shared @ (1 << np.arange(size)), minlength=1 << size)
+    for bit in range(size):
+        # A row with this element also contains the subsets without it.
+        halves = containing.reshape(-1, 2, 1 << bit)
+        halves[:, 0] += halves[:, 1]
+    sizes = np.bitwise_count(np.arange(1 << size)).astype(np.int64)
+    table = np.bincount(sizes * (rows + 1) + containing)
+    cells = np.flatnonzero(table)
+    for cell, number in zip(cells.tolist(), table[cells].tolist(), strict=True):
+        k, m = divmod(cell, rows + 1)
+        yield k, m, number
+
+
+def intersection_sizes(
+    sets: Iterable[frozenset], *, required_prefix: int | None = None
+) -> Iterator[list[int]]:
+    """Count the combinations of two or more sets by the size of their intersection.
+
+    Each combination is counted at the first of its sets.
 
     Parameters
     ----------
     sets : iterable of frozenset
-        The sets.
-
-    Returns
-    -------
-    set of frozenset
-        The given sets, except an empty one, and their intersections. If the sets have
-        ``k`` different elements in all, there can be up to ``2**k − 1``.
-    """
-    base = [frozenset(s) for s in sets if s]
-    closure: set[frozenset] = set()
-    frontier = set(base)
-    while frontier:
-        closure |= frontier
-        frontier = {
-            intersection
-            for p in frontier
-            for s in base
-            if (intersection := p & s) and intersection not in closure
-        }
-    return closure
-
-
-def _update_bitmask_closure(closure: set[int], new_masks: Iterable[int]) -> None:
-    """Add sets, given as bit masks, and all their intersections to a set of masks.
-
-    ``closure`` must already contain every intersection of its own elements. It is
-    changed in place.
-    """
-    added = [m for m in dict.fromkeys(new_masks) if m and m not in closure]
-    if not added:
-        return
-    existing = list(closure)
-    closure.update(added)
-    frontier: set[int] = set()
-    for idx, a in enumerate(added):
-        for c in existing:
-            if (inter := a & c) and inter not in closure:
-                frontier.add(inter)
-        for b in added[idx + 1 :]:
-            if (inter := a & b) and inter not in closure:
-                frontier.add(inter)
-    while frontier:
-        closure |= frontier
-        frontier = {
-            inter
-            for p in frontier
-            for a in added
-            if (inter := p & a) and inter not in closure
-        }
-
-
-def _bitmask_mobius_counts(
-    closure: Iterable[int], mask_counts: Counter[int]
-) -> dict[int, int]:
-    """Return :func:`exact_intersection_counts` for sets that are given as bit masks.
-
-    The counts of all strict supersets are subtracted from each mask's count (Möbius
-    inversion). Indices from each bit to the masks that contain it make the supersets
-    quick to find.
-    """
-    items_by_bit: defaultdict[int, set[int]] = defaultdict(set)
-    max_item_bits = 0
-    for s in mask_counts:
-        b = s.bit_count()
-        max_item_bits = max(max_item_bits, b)
-        mm = s
-        while mm:
-            lsb = mm & -mm
-            items_by_bit[lsb].add(s)
-            mm ^= lsb
-
-    closure_by_bits: defaultdict[int, list[int]] = defaultdict(list)
-    for p in closure:
-        b = p.bit_count()
-        if b <= max_item_bits:
-            closure_by_bits[b].append(p)
-
-    exact: dict[int, int] = {}
-    exact_by_bit: defaultdict[int, set[int]] = defaultdict(set)
-    exact_sum_by_bit: defaultdict[int, int] = defaultdict(int)
-    for b in range(max_item_bits, 0, -1):
-        p_list = closure_by_bits.get(b)
-        if not p_list:
-            continue
-        newly_added: list[tuple[int, int]] = []
-        for p in p_list:
-            if b == 1:
-                supersets = items_by_bit.get(p)
-                if not supersets:
-                    continue
-                m = sum(mask_counts[s] for s in supersets)
-                if m < 2:
-                    continue
-                sub = exact_sum_by_bit.get(p, 0)
-            else:
-                bits: list[int] = []
-                bit_sets: list[set[int]] = []
-                mm = p
-                ok = True
-                while mm:
-                    lsb = mm & -mm
-                    bs = items_by_bit.get(lsb)
-                    if not bs:
-                        ok = False
-                        break
-                    bits.append(lsb)
-                    bit_sets.append(bs)
-                    mm ^= lsb
-                if not ok:
-                    continue
-                bit_sets.sort(key=len)
-                m = sum(mask_counts[s] for s in bit_sets[0].intersection(*bit_sets[1:]))
-                if m < 2:
-                    continue
-                e_sets = [exact_by_bit.get(lsb) for lsb in bits]
-                if all(e_sets):
-                    nonempty = [s for s in e_sets if s is not None]
-                    nonempty.sort(key=len)
-                    sub = sum(exact[q] for q in nonempty[0].intersection(*nonempty[1:]))
-                else:
-                    sub = 0
-            count = ((1 << m) - m - 1) - sub
-            if count:
-                exact[p] = count
-                newly_added.append((p, count))
-        for p, count in newly_added:
-            mm = p
-            while mm:
-                lsb = mm & -mm
-                exact_by_bit[lsb].add(p)
-                exact_sum_by_bit[lsb] += count
-                mm ^= lsb
-    return exact
-
-
-def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]:
-    """Return, for each possible intersection, how many combinations of sets have it.
-
-    Parameters
-    ----------
-    sets : sequence of frozenset
         The sets. Equal sets count as different members of a combination.
+    required_prefix : int, optional
+        If given, count only the combinations that include at least one of the first
+        ``required_prefix`` sets.
 
-    Returns
-    -------
-    dict of frozenset to int
-        The number of combinations of two or more sets whose intersection is exactly this
-        set. An intersection that no combination has is left out, as is the empty set.
+    Yields
+    ------
+    list of int
+        For each set, or each of the first ``required_prefix``, how many of its
+        combinations with later sets have 0, 1, 2, … elements in common.
 
     Notes
     -----
-    If ``m`` of the sets contain ``P``, then ``2**m − m − 1`` combinations have an
-    intersection that contains ``P``. Subtracting the counts for all larger intersections
-    leaves the combinations whose intersection is exactly ``P`` (Möbius inversion).
+    For each set, either all combinations of the later sets are listed, or all subsets of
+    the set, whichever are fewer. If ``m`` later sets contain a subset ``P``, then
+    ``2**m − 1`` combinations have an intersection that contains ``P``. For all subsets
+    of ``k`` elements together, this is ``Σ_s C(s, k) N_s``, where ``N_s`` combinations
+    have exactly ``s`` elements in common. Inclusion and exclusion gives each ``N_s``.
     """
-    elem_to_bit: dict[Any, int] = {}
-    bit_to_elem: list[Any] = []
-    mask_counts: Counter[int] = Counter()
-    for s in sets:
-        if not s:
+    for shared in _shared_with_later(sets, required_prefix):
+        num_later, size = shared.shape
+        if num_later <= size:
+            common = _list_intersections(shared)[1:]
+            yield np.bincount(common, minlength=size + 1).tolist()
             continue
-        mask = 0
-        for elem in s:
-            bit = elem_to_bit.get(elem)
-            if bit is None:
-                bit = 1 << len(bit_to_elem)
-                elem_to_bit[elem] = bit
-                bit_to_elem.append(elem)
-            mask |= bit
-        mask_counts[mask] += 1
-    if not mask_counts:
-        return {}
-    closure: set[int] = set()
-    _update_bitmask_closure(closure, mask_counts)
-    exact_masks = _bitmask_mobius_counts(closure, mask_counts)
-    result: dict[frozenset, int] = {}
-    for mask, count in exact_masks.items():
-        elems = []
-        m = mask
-        while m:
-            lsb = m & -m
-            elems.append(bit_to_elem[lsb.bit_length() - 1])
-            m ^= lsb
-        result[frozenset(elems)] = count
-    return result
+        containing = [0] * (size + 1)
+        for k, m, number in _count_subsets(shared):
+            containing[k] += number * ((1 << m) - 1)
+        yield [
+            sum(
+                (-1) ** (k - s) * math.comb(k, s) * containing[k]
+                for k in range(s, size + 1)
+            )
+            for s in range(size + 1)
+        ]
+
+
+def num_intersecting_combinations(
+    sets: Iterable[frozenset], *, required_prefix: int | None = None
+) -> int:
+    """Return how many combinations of two or more sets have an element in common.
+
+    Parameters
+    ----------
+    sets, required_prefix
+        As for :func:`intersection_sizes`.
+    """
+    return sum(
+        sum(numbers[1:])
+        for numbers in intersection_sizes(sets, required_prefix=required_prefix)
+    )
+
+
+def num_intersecting_combinations_by_size(
+    sets: Iterable[frozenset], *, required_prefix: int | None = None
+) -> dict[int, int]:
+    """Count the combinations that have an element in common by their number of sets.
+
+    Parameters
+    ----------
+    sets, required_prefix
+        As for :func:`intersection_sizes`.
+
+    Returns
+    -------
+    dict of int to int
+        For each number of sets, starting at two, how many combinations there are.
+        Numbers without any are left out.
+    """
+    # {number of later sets: combinations with an element in common}
+    counts: Counter[int] = Counter()
+    # {m: Σ (−1)^(|P|−1) over the nonempty subsets P that m later sets contain}
+    signed: Counter[int] = Counter()
+    for shared in _shared_with_later(sets, required_prefix):
+        num_later, size = shared.shape
+        if num_later <= size:
+            intersecting = np.flatnonzero(_list_intersections(shared))
+            numbers = np.bincount(np.bitwise_count(intersecting)).tolist()
+            counts.update(dict(enumerate(numbers)))
+        else:
+            for k, m, number in _count_subsets(shared):
+                if k:
+                    signed[m] += number if k % 2 else -number
+    for n in range(1, max(signed, default=0) + 1):
+        counts[n] += sum(number * math.comb(m, n) for m, number in signed.items())
+    return {n + 1: counts[n] for n in sorted(counts) if n and counts[n]}
 
 
 def only_nonsubsets(sets: Iterable[set]) -> list[set]:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import random
-from collections import Counter
 from dataclasses import dataclass
 
 from pyphi import combinatorics
@@ -45,14 +44,16 @@ class _Candidate:
 
 
 class Combinatorics:
-    """Bitmask overlap enumeration, closure/Möbius inversion, and subset-min sums."""
+    """Enumeration and counts of overlapping sets, and sums of minima over subsets."""
 
     def setup(self) -> None:
         rng = random.Random(42)
         self.sets18 = [
             frozenset(i for i in range(10) if rng.random() < 0.45) for _ in range(18)
         ]
-        self.masks_sweep = [[rng.getrandbits(12) for _ in range(3)] for _ in range(20)]
+        self.sets60 = [
+            frozenset(i for i in range(12) if rng.random() < 0.5) for _ in range(60)
+        ]
         self.values200 = [rng.uniform(0.01, 2.0) for _ in range(200)]
 
     def time_combinations_with_nonempty_intersection_18(self) -> None:
@@ -60,18 +61,14 @@ class Combinatorics:
             1 for _ in combinatorics.combinations_with_nonempty_intersection(self.sets18)
         )
 
-    def time_exact_intersection_counts_18(self) -> None:
-        combinatorics.exact_intersection_counts(self.sets18)
+    def time_num_intersecting_combinations_18(self) -> None:
+        combinatorics.num_intersecting_combinations(self.sets18)
 
-    def time_bitmask_closure_mobius_sweep(self) -> None:
-        closure: set[int] = set()
-        counts: Counter[int] = Counter()
-        for batch in self.masks_sweep:
-            for mask in batch:
-                if mask:
-                    counts[mask] += 1
-            combinatorics._update_bitmask_closure(closure, batch)
-            combinatorics._bitmask_mobius_counts(closure, counts)
+    def time_num_intersecting_combinations_60(self) -> None:
+        combinatorics.num_intersecting_combinations(self.sets60)
+
+    def time_num_intersecting_combinations_by_size_60(self) -> None:
+        combinatorics.num_intersecting_combinations_by_size(self.sets60)
 
     def time_sum_of_minimum_among_subsets_200(self) -> None:
         combinatorics.sum_of_minimum_among_subsets(self.values200)

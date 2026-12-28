@@ -395,3 +395,17 @@ def test_self_relation_requires_a_congruent_overlap():
     assert analytical.num_relations_of_degree(1) == 1
     assert sum(1 for r in enumerate_relations(distinctions) if len(r) == 1) == 1
     assert sum(1 for s in Oracle(distinctions).relations if len(s) == 1) == 1
+
+
+def test_relations_with_large_purviews_are_counted():
+    """The subsets of a large purview are not listed when there are few distinctions."""
+    causes, effects = dict.fromkeys(range(40), 0), dict.fromkeys(range(40), 1)
+    distinctions = make_distinctions(
+        [((i,), phi, causes, effects) for i, phi in enumerate((0.25, 0.5, 1.0))],
+        n_units=40,
+    )
+    analytical = R.AnalyticalRelations(distinctions)
+    assert analytical.num_relations() == 4
+    assert analytical.num_faces() == 8
+    assert analytical.phi_histogram() == {0.25: 3, 0.5: 1}
+    assert [analytical.num_relations_of_degree(k) for k in range(5)] == [0, 0, 3, 1, 0]

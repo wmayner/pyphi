@@ -64,6 +64,7 @@ from .display.tables import capped_table
 from .models import cmp
 from .models import fmt
 from .models.distinctions import ResolvedDistinctions
+from .models.distinctions import _concept_sort_key
 from .models.pandas import ToPandasMixin
 from .models.pandas import records_to_frame
 from .parallel import map_reduce
@@ -1712,11 +1713,10 @@ class AnalyticalRelations(Relations):
         The sums below are computed from this map and each distinction's φ_d per
         purview unit (Albantakis et al. 2023, S3 Text).
         """
-        index = {}
-        for purview, group in self.distinctions.purview_inclusion(max_order=1):
-            (atom,) = purview
-            index[atom] = tuple(sorted(group, key=lambda d: tuple(d.mechanism)))
-        return index
+        return {
+            atom: sorted(group, key=lambda d: tuple(d.mechanism))
+            for atom, group in _atom_groups(self.distinctions).items()
+        }
 
     @staticmethod
     def _density(distinction) -> float:
@@ -1737,6 +1737,18 @@ class AnalyticalRelations(Relations):
             tuple(distinction.mechanism) in self._seed_mechanisms
             for distinction in group
         ]
+
+    def _seeds_first(self) -> tuple[list, int]:
+        """Return the distinctions with the seeds first, and the number of seeds.
+
+        If the sums run over all relations, every distinction counts as a seed.
+        """
+        seeds = self._seed_mechanisms
+        if seeds is None:
+            return list(self.distinctions), len(self.distinctions)
+        first = [d for d in self.distinctions if tuple(d.mechanism) in seeds]
+        rest = [d for d in self.distinctions if tuple(d.mechanism) not in seeds]
+        return [*first, *rest], len(first)
 
     def _facet_context(self) -> tuple[Iterable, frozenset | None]:
         return (self.distinctions, None)
@@ -1882,24 +1894,15 @@ class AnalyticalRelations(Relations):
         total.add([float(relation.phi) ** power for relation in self.self_relations])
         return total.result()
 
-    def _relation_counts_by_degree(self) -> dict[int, int]:
-        """Return ``{degree: count}``, by inclusion-exclusion over shared units."""
-        counts: dict[int, int] = {}
+    @cached_property
+    def _counts_by_degree(self) -> dict[int, int]:
+        """Map each degree that a relation has to the number of relations."""
+        distinctions, num_seeds = self._seeds_first()
+        counts = combinatorics.num_intersecting_combinations_by_size(
+            (d.purview_union for d in distinctions), required_prefix=num_seeds
+        )
         if self.self_relations:
-            counts[1] = len(self.self_relations)
-        inclusions = [
-            (len(purview), len(group))
-            for purview, group in self.distinctions.purview_inclusion(max_order=None)
-        ]
-        max_degree = max((g_len for _, g_len in inclusions), default=0)
-        for degree in range(2, max_degree + 1):
-            count = 0
-            for p_len, g_len in inclusions:
-                if g_len >= degree:
-                    term = math.comb(g_len, degree)
-                    count += term if (p_len & 1) else -term
-            if count:
-                counts[degree] = count
+            counts = {1: len(self.self_relations), **counts}
         return counts
 
     def num_relations_of_degree(self, degree: int) -> int:
@@ -1911,14 +1914,7 @@ class AnalyticalRelations(Relations):
             The number of distinctions in each relation. Degree 1 counts the
             self-relations.
         """
-        if degree < 1:
-            return 0
-        if degree == 1:
-            return len(self.self_relations)
-        count = 0
-        for purview, group in self.distinctions.purview_inclusion(max_order=None):
-            count += (-1) ** (len(purview) - 1) * math.comb(len(group), degree)
-        return count
+        return self._counts_by_degree.get(degree, 0)
 
     def sum_phi_of_degree(self, degree: int) -> float:
         """Return Σφ_r over the relations among exactly ``degree`` distinctions.
@@ -1950,7 +1946,7 @@ class AnalyticalRelations(Relations):
         dict[int, tuple[int, float]]
             ``{degree: (count, Σφ_r)}``. Degrees with no relations are left out.
         """
-        counts = self._relation_counts_by_degree()
+        counts = self._counts_by_degree
         if not counts:
             return {}
         spectrum: dict[int, tuple[int, float]] = {}
@@ -2075,9 +2071,12 @@ class AnalyticalRelations(Relations):
         largest value belongs to a self-relation or to a relation between two
         distinctions. Only those are examined.
         """
-        ds = list(self.distinctions)
-        masks, densities = _encode_distinction_bitmasks(ds)
-        return _max_phi_from_bitmasks(masks, densities, self.self_relations)
+        distinctions, num_seeds = self._seeds_first()
+        return _max_phi_from_bitmasks(
+            *_encode_distinction_bitmasks(distinctions),
+            self.self_relations,
+            seed_prefix=num_seeds,
+        )
 
     def strongest(
         self,
@@ -2106,13 +2105,12 @@ class AnalyticalRelations(Relations):
         steps, however many relations there are. Memory grows with the number of
         relations yielded.
         """
-        ds = list(self.distinctions)
-        masks, densities = _encode_distinction_bitmasks(ds)
+        distinctions, num_seeds = self._seeds_first()
         yield from _strongest_from_bitmasks(
-            ds,
-            masks,
-            densities,
+            distinctions,
+            *_encode_distinction_bitmasks(distinctions),
             self.self_relations,
+            seed_prefix=num_seeds,
             k=k,
             min_phi=min_phi,
             max_degree=max_degree,
@@ -2174,59 +2172,17 @@ class AnalyticalRelations(Relations):
 
         return pd.DataFrame(arr, index=pd.Index(atoms), columns=pd.Index(atoms))
 
-    def phi_histogram(self) -> dict[float, int]:
-        """Return the number of relations at each value of φ_r.
-
-        Returns
-        -------
-        dict[float, int]
-            ``{φ_r: count}``. Values that are equal at ``config.numerics.precision``
-            are counted together; the key is the smallest of them, rounded to that
-            precision. The counts add up to :meth:`num_relations`.
-
-        Notes
-        -----
-        φ_r is a number of units times the φ_d per purview unit of one distinction. If D
-        distinctions specify n units, counting a unit once for each of its states, there
-        are therefore at most n·D different values. The relations at each value are
-        counted from the intersections of the distinctions' purviews, of which there can
-        be up to 2ⁿ. If this is too slow, use :meth:`sample`.
-        """
-        return _cluster_histogram(self._raw_phi_histogram())
-
     def _raw_phi_histogram(self) -> Counter[float]:
-        histogram: Counter[float] = Counter()
-        atom_bits: dict[Any, int] = {}
-        by_density: defaultdict[float, list[int]] = defaultdict(list)
-        for distinction in self.distinctions:
-            mask = 0
-            for atom in distinction.purview_union:
-                bit = atom_bits.get(atom)
-                if bit is None:
-                    bit = 1 << len(atom_bits)
-                    atom_bits[atom] = bit
-                mask |= bit
-            by_density[self._density(distinction)].append(mask)
-        mask_counts: Counter[int] = Counter()
-        closure: set[int] = set()
-        previous: Counter[int] = Counter()
-        for density in sorted(by_density, reverse=True):
-            new_masks = by_density[density]
-            for m in new_masks:
-                if m:
-                    mask_counts[m] += 1
-            combinatorics._update_bitmask_closure(closure, new_masks)
-            exact = combinatorics._bitmask_mobius_counts(closure, mask_counts)
-            counts: Counter[int] = Counter()
-            for mask, count in exact.items():
-                counts[mask.bit_count()] += count
-            for size in counts.keys() | previous.keys():
-                delta = counts[size] - previous[size]
-                if delta:
-                    histogram[size * density] += delta
-            previous = counts
-        for relation in self.self_relations:
-            histogram[float(relation.phi)] += 1
+        histogram = Counter(float(relation.phi) for relation in self.self_relations)
+        # The distinction with the smallest φ_d per purview unit determines φ_r.
+        # In this order it is the first one of each relation.
+        distinctions = sorted(self.distinctions, key=self._density)
+        sizes = combinatorics.intersection_sizes(d.purview_union for d in distinctions)
+        for distinction, numbers in zip(distinctions, sizes, strict=True):
+            density = self._density(distinction)
+            for size, number in enumerate(numbers):
+                if size and number:
+                    histogram[size * density] += number
         return histogram
 
     def _sum_phi(self):
@@ -2235,11 +2191,9 @@ class AnalyticalRelations(Relations):
     def _sum_phi_scaled(self) -> tuple[float, int]:
         total = combinatorics.ScaledSum()
         # Sum of phi excluding self-relations
-        for _, overlapping_distinctions in self.distinctions.purview_inclusion(
-            max_order=1
-        ):
+        for group in self._atom_index.values():
             combinatorics.accumulate_minimum_among_subsets(
-                total, *self._group_values(overlapping_distinctions)
+                total, *self._group_values(group)
             )
         # Self-relations
         total.add([float(relation.phi) for relation in self.self_relations])
@@ -2248,30 +2202,19 @@ class AnalyticalRelations(Relations):
     def _apportioned_sum_phi(self):
         total = combinatorics.ScaledSum()
         # Apportioned sum (Σ φ_r / |r|) excluding self-relations
-        for _, overlapping_distinctions in self.distinctions.purview_inclusion(
-            max_order=1
-        ):
+        for group in self._atom_index.values():
             combinatorics.accumulate_minimum_over_size_among_subsets(
-                total, *self._group_values(overlapping_distinctions)
+                total, *self._group_values(group)
             )
         # Self-relations have |r| = 1, so they enter at full phi
         total.add([float(relation.phi) for relation in self.self_relations])
         return combinatorics.scaled_to_float(*total.result())
 
     def _num_relations(self):
-        count = 0
-        # Compute number of relations excluding self-relations
-        for purview, overlapping_distinctions in self.distinctions.purview_inclusion(
-            max_order=None
-        ):
-            inclusion_exclusion_term = (-1) ** (len(purview) - 1)
-            overlap_size_term = (
-                2 ** len(overlapping_distinctions) - len(overlapping_distinctions) - 1
-            )
-            count += inclusion_exclusion_term * overlap_size_term
-        # Count self-relations
-        count += len(self.self_relations)
-        return count
+        distinctions, num_seeds = self._seeds_first()
+        return len(self.self_relations) + combinatorics.num_intersecting_combinations(
+            (d.purview_union for d in distinctions), required_prefix=num_seeds
+        )
 
     def num_faces(self) -> int:
         """Return the total number of faces over all relations.
@@ -2284,12 +2227,13 @@ class AnalyticalRelations(Relations):
         the same state, so faces are counted from the individual causes and effects as
         relations are from the distinctions.
         """
-        mice_purviews = [
-            frozenset(side.purview_units)
-            for distinction in self.distinctions
-            for side in (distinction.cause, distinction.effect)
-        ]
-        return sum(combinatorics.exact_intersection_counts(mice_purviews).values())
+        distinctions, num_seeds = self._seeds_first()
+        purviews = (
+            side.purview_units for d in distinctions for side in (d.cause, d.effect)
+        )
+        return combinatorics.num_intersecting_combinations(
+            purviews, required_prefix=2 * num_seeds
+        )
 
     # No __len__: analytical relations hold no relation objects (iteration
     # raises), and the closed-form count (~2^(2^n)) exceeds sys.maxsize on
@@ -2306,6 +2250,11 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     :meth:`strongest` and :meth:`materialize` give individual relations;
     :meth:`sample` and :meth:`save` are not available.
 
+    :meth:`sum_phi_by_distinction` and :meth:`binding_matrix` have an entry for every
+    distinction and every unit of the structure. For a distinction outside the Φ-fold,
+    the sum is over the relations that it shares with the Φ-fold. An entry of the matrix
+    is zero if no relation of the Φ-fold contains its units.
+
     Parameters
     ----------
     parent_distinctions : Distinctions
@@ -2320,8 +2269,7 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     by distinctions with values v₁ ≤ v₂ ≤ … of φ_d per purview unit, and s of the
     ``a`` distinctions after the i-th are seeds, then v_i is counted ``2**a − 1``
     times when the i-th distinction is a seed and ``2**(a − s) · (2**s − 1)`` times
-    otherwise. Counts are the difference between the structure with and without the
-    seeds.
+    otherwise.
 
     Two instances are equal when both their parent distinctions and their seeds
     are equal.
@@ -2343,20 +2291,9 @@ class AnalyticalFoldRelations(AnalyticalRelations):
 
     def __init__(self, parent_distinctions, seeds):
         super().__init__(parent_distinctions)
-        self._full = AnalyticalRelations(parent_distinctions)
-        from pyphi.models.distinctions import _concept_sort_key
-
         self._seeds = tuple(sorted(seeds, key=_concept_sort_key))
-        self._share_weighted_cached = None
         self._seed_mechanisms = frozenset(tuple(d.mechanism) for d in self._seeds)
-        from pyphi.models.distinctions import ResolvedDistinctions
-
-        complement = ResolvedDistinctions(
-            d
-            for d in parent_distinctions
-            if tuple(d.mechanism) not in self._seed_mechanisms
-        )
-        self._complement = AnalyticalRelations(complement)
+        self._share_weighted_cached = None
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):
@@ -2369,12 +2306,7 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     @cached_property
     def self_relations(self):
         """The self-relations of the Φ-fold's distinctions."""
-        seeds = self._seed_mechanisms or frozenset()
-        return tuple(
-            relation
-            for relation in self._full.self_relations
-            if any(tuple(d.mechanism) in seeds for d in relation)
-        )
+        return tuple(_self_relations(self._seeds))
 
     def _facet_context(self) -> tuple[Iterable, frozenset | None]:
         """Return the parent distinctions and the units that the seeds specify.
@@ -2383,28 +2315,6 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         """
         atoms = frozenset().union(*(seed.purview_union for seed in self._seeds))
         return (self.distinctions, atoms)
-
-    def _num_relations(self):
-        return self._full.num_relations() - self._complement.num_relations()
-
-    def sum_phi_by_distinction(self, distinctions=None) -> tuple[float, ...]:
-        """Return each distinction's Σφ_r over the Φ-fold's relations that contain it.
-
-        For a distinction of the Φ-fold, those are all of its relations. For any other
-        distinction, they are the relations that it shares with the Φ-fold.
-
-        Parameters
-        ----------
-        distinctions : Iterable[Distinction], optional
-            The distinctions to report on. By default, all the distinctions of the
-            structure that the Φ-fold comes from.
-
-        Returns
-        -------
-        tuple[float, ...]
-            One value for each of ``distinctions``, in the same order.
-        """
-        return super().sum_phi_by_distinction(distinctions)
 
     def share_weighted_sum_phi(self):
         """Return the Φ-fold's share of Σφ_r.
@@ -2418,136 +2328,13 @@ class AnalyticalFoldRelations(AnalyticalRelations):
             self._share_weighted_cached = self._sum_shares(self._seed_mechanisms)
         return self._share_weighted_cached
 
-    def _difference(self, query, *args, **kwargs):
-        """Return a count over the Φ-fold's relations as the parent structure's count
-        minus the count without the seeds.
-
-        This is exact because counts are integers. Sums of φ_r are not computed this
-        way.
-        """
-        return getattr(self._full, query)(*args, **kwargs) - getattr(
-            self._complement, query
-        )(*args, **kwargs)
-
-    def sum_phi_moment(self, k: int = 2) -> float:
-        """Return the sum of φ_r raised to a power, over the Φ-fold's relations.
-
-        Parameters
-        ----------
-        k : int, optional
-            The power, a positive integer. The default is the sum of squares.
-        """
-        return super().sum_phi_moment(k)
-
-    def _relation_counts_by_degree(self) -> dict[int, int]:
-        full = self._full._relation_counts_by_degree()
-        comp = self._complement._relation_counts_by_degree()
-        return {
-            degree: count
-            for degree, full_count in full.items()
-            if (count := full_count - comp.get(degree, 0))
-        }
-
-    def num_relations_of_degree(self, degree: int) -> int:
-        """Return the number of the Φ-fold's relations among ``degree`` distinctions.
-
-        Parameters
-        ----------
-        degree : int
-            The number of distinctions in each relation, whether or not they are in
-            the Φ-fold.
-        """
-        return self._difference("num_relations_of_degree", degree)
-
-    def sum_phi_of_degree(self, degree: int) -> float:
-        """Return Σφ_r over the Φ-fold's relations among ``degree`` distinctions.
-
-        Parameters
-        ----------
-        degree : int
-            The number of distinctions in each relation, whether or not they are in
-            the Φ-fold.
-        """
-        return super().sum_phi_of_degree(degree)
-
-    def num_faces(self) -> int:
-        """Return the total number of faces over the Φ-fold's relations."""
-        return self._difference("num_faces")
-
-    def phi_histogram(self) -> dict[float, int]:
-        """Return the number of the Φ-fold's relations at each value of φ_r.
-
-        Returns
-        -------
-        dict[float, int]
-            ``{φ_r: count}``, as in :meth:`Relations.phi_histogram`.
-        """
-        return _cluster_histogram(self._raw_phi_histogram())
-
     def _raw_phi_histogram(self) -> Counter[float]:
-        histogram = self._full._raw_phi_histogram()
-        histogram.subtract(self._complement._raw_phi_histogram())
+        # All relations of the structure, without those that contain no seed.
+        distinctions, num_seeds = self._seeds_first()
+        histogram = AnalyticalRelations(distinctions)._raw_phi_histogram()
+        others = AnalyticalRelations(distinctions[num_seeds:])
+        histogram.subtract(others._raw_phi_histogram())
         return histogram
-
-    def binding_matrix(self) -> pd.DataFrame:
-        """Return a table of how strongly the Φ-fold's relations bind each pair of units.
-
-        See :meth:`Relations.binding_matrix` for the definition of the entries.
-
-        Returns
-        -------
-        pandas.DataFrame
-            A table with the same rows and columns as that of the whole structure.
-            An entry is zero when no relation of the Φ-fold contains its units.
-        """
-        return super().binding_matrix()
-
-    def _seed_ordered_distinctions(self) -> tuple[list, int]:
-        """Return the distinctions with the seeds first, and the number of seeds."""
-        seed_set = set(self._seeds)
-        seeds = [d for d in self.distinctions if d in seed_set]
-        non_seeds = [d for d in self.distinctions if d not in seed_set]
-        return [*seeds, *non_seeds], len(seeds)
-
-    def max_phi(self) -> float:
-        """Return the largest φ_r of the Φ-fold's relations, or ``0.0`` if none."""
-        ds, n_seeds = self._seed_ordered_distinctions()
-        masks, densities = _encode_distinction_bitmasks(ds)
-        return _max_phi_from_bitmasks(
-            masks, densities, self.self_relations, seed_prefix=n_seeds
-        )
-
-    def strongest(
-        self,
-        k: int | None = None,
-        min_phi: float | None = None,
-        max_degree: int | None = None,
-    ) -> Iterator[Relation]:
-        """Yield the Φ-fold's relations from the highest φ_r to the lowest.
-
-        Relations with equal φ_r come in a fixed order that has no meaning.
-
-        Parameters
-        ----------
-        k : int, optional
-            Stop after this many relations. If None, yield all of them.
-        min_phi : float, optional
-            Stop when φ_r falls below this value, at the configured precision.
-        max_degree : int, optional
-            Leave out relations among more distinctions than this.
-        """
-        ds, n_seeds = self._seed_ordered_distinctions()
-        masks, densities = _encode_distinction_bitmasks(ds)
-        yield from _strongest_from_bitmasks(
-            ds,
-            masks,
-            densities,
-            self.self_relations,
-            seed_prefix=n_seeds,
-            k=k,
-            min_phi=min_phi,
-            max_degree=max_degree,
-        )
 
     def sample(self, n: int, *, seed: int) -> RelationSample:
         """Not available for a Φ-fold.

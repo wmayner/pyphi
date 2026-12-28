@@ -1,6 +1,7 @@
 import itertools
 import math
 import random
+from collections import Counter
 
 import pytest
 from hypothesis import given
@@ -195,38 +196,35 @@ def test_sum_of_minimum_of_size_out_of_range():
     assert combinatorics.sum_of_minimum_of_size_among_subsets(values, 3) == 0.0
 
 
-def _random_set_family(rng, num_sets=5, universe=6):
+def _random_set_family(rng, num_sets, universe):
     return [
         frozenset(i for i in range(universe) if rng.random() < 0.5)
         for _ in range(num_sets)
     ]
 
 
-@pytest.mark.parametrize("seed", [0, 1, 2, 3])
-def test_intersection_closure_matches_brute_force(seed):
+@pytest.mark.parametrize("num_sets,universe", [(4, 7), (9, 3), (10, 6)])
+@pytest.mark.parametrize("seed", range(5))
+def test_intersection_counts_match_enumeration(seed, num_sets, universe):
+    """The counts are right with fewer sets than elements and with more."""
     rng = random.Random(seed)
-    sets = _random_set_family(rng)
-    base = [s for s in sets if s]
-    expected = set()
-    for r in range(1, len(base) + 1):
-        for family in itertools.combinations(base, r):
-            intersection = frozenset.intersection(*family)
-            if intersection:
-                expected.add(intersection)
-    assert combinatorics.intersection_closure(sets) == expected
-
-
-@pytest.mark.parametrize("seed", [0, 1, 2, 3])
-def test_exact_intersection_counts_match_brute_force(seed):
-    rng = random.Random(seed)
-    sets = _random_set_family(rng)
-    expected = {}
-    for r in range(2, len(sets) + 1):
-        for indices in itertools.combinations(range(len(sets)), r):
-            intersection = frozenset.intersection(*(sets[i] for i in indices))
-            if intersection:
-                expected[intersection] = expected.get(intersection, 0) + 1
-    assert combinatorics.exact_intersection_counts(sets) == expected
+    sets = _random_set_family(rng, num_sets, universe)
+    for prefix in (None, 0, 1, num_sets - 1):
+        sizes = [[0] * (len(s) + 1) for s in sets[:prefix]]
+        by_number = Counter()
+        for r in range(2, num_sets + 1):
+            for indices in itertools.combinations(range(num_sets), r):
+                if prefix is None or indices[0] < prefix:
+                    common = frozenset.intersection(*(sets[i] for i in indices))
+                    sizes[indices[0]][len(common)] += 1
+                    by_number[r] += bool(common)
+        count = combinatorics.num_intersecting_combinations
+        by_size = combinatorics.num_intersecting_combinations_by_size
+        assert (
+            list(combinatorics.intersection_sizes(sets, required_prefix=prefix)) == sizes
+        )
+        assert count(sets, required_prefix=prefix) == by_number.total()
+        assert by_size(sets, required_prefix=prefix) == +by_number
 
 
 def test_sum_of_minimum_among_subsets_no_int64_overflow():
@@ -365,33 +363,6 @@ def test_accumulate_minimum_among_subsets_multiplicity(multiplicity, with_marked
     assert combinatorics.scaled_to_float(*scaled.result()) == pytest.approx(
         combinatorics.scaled_to_float(*repeated.result()), rel=1e-13, abs=1e-13
     )
-
-
-def test_incremental_bitmask_closure_and_mobius_match_brute_force():
-    from collections import Counter
-
-    for seed in range(5):
-        rng = random.Random(seed + 100)
-        batches = [[rng.getrandbits(7) for _ in range(3)] for _ in range(5)]
-        closure: set[int] = set()
-        counts: Counter[int] = Counter()
-        seen_masks: list[int] = []
-        for batch in batches:
-            for mask in batch:
-                if mask:
-                    counts[mask] += 1
-                    seen_masks.append(mask)
-            combinatorics._update_bitmask_closure(closure, batch)
-            got = combinatorics._bitmask_mobius_counts(closure, counts)
-            expected: dict[int, int] = {}
-            for r in range(2, len(seen_masks) + 1):
-                for combo in itertools.combinations(seen_masks, r):
-                    inter = combo[0]
-                    for m in combo[1:]:
-                        inter &= m
-                    if inter:
-                        expected[inter] = expected.get(inter, 0) + 1
-            assert got == expected
 
 
 def test_combinatorial_count_guards_and_cache_registration():

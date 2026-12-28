@@ -37,7 +37,6 @@ import numpy as np
 
 from pyphi import utils
 from pyphi._composition_evidence import CompositionEvidence
-from pyphi.conf import fallback
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -77,22 +76,6 @@ def _concept_sort_key(concept):
 def defaultdict_set():
     """Return a dictionary in which every missing key maps to a new empty set."""
     return defaultdict(set)
-
-
-def _purview_inclusion(distinction_attr, distinctions, min_order, max_order):
-    purview_inclusion_by_order = defaultdict(defaultdict_set)
-    for distinction in distinctions:
-        for subset in map(
-            frozenset,
-            utils.powerset(
-                getattr(distinction, distinction_attr),
-                nonempty=True,
-                min_size=min_order,
-                max_size=max_order,
-            ),
-        ):
-            purview_inclusion_by_order[len(subset)][subset].add(distinction)
-    return purview_inclusion_by_order
 
 
 def _find_multiplicities(func, distinctions):
@@ -219,7 +202,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
         self._specifiers = None
-        self._purview_inclusion_by_order = defaultdict(defaultdict_set)
         self._sum_phi = None
         self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
 
@@ -573,68 +555,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             return tuple(list(labels.indices2labels(m)) for m in self.mechanisms)
         # Fallback to numeric indices as strings
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
-
-    def purview_inclusion_of_intersection(self, min_order, max_order):
-        """Return the distinctions whose cause and effect both contain each set of units.
-
-        A unit counts only if the cause and the effect specify the same state
-        for it.
-
-        Parameters
-        ----------
-        min_order : int
-            The smallest number of units in a set.
-        max_order : int
-            The largest number of units in a set.
-
-        Returns
-        -------
-        dict[int, dict[frozenset[UnitState], set[Distinction]]]
-            For each number of units, a mapping from each set of that size to the
-            distinctions that contain it.
-        """
-        return _purview_inclusion(
-            "purview_intersection",
-            distinctions=self,
-            min_order=min_order,
-            max_order=max_order,
-        )
-
-    def _purview_inclusion_of_union(self, min_order, max_order):
-        return _purview_inclusion(
-            "purview_union", distinctions=self, min_order=min_order, max_order=max_order
-        )
-
-    def purview_inclusion(self, max_order=None):
-        """Yield each set of units in a cause or effect, with its distinctions.
-
-        A set belongs to a distinction when each of its units, in the given
-        state, is in the distinction's cause or its effect.
-
-        Parameters
-        ----------
-        max_order : int, optional
-            The largest number of units in a set. By default there is no limit,
-            and the number of sets grows exponentially with purview size.
-
-        Yields
-        ------
-        tuple[frozenset[UnitState], set[Distinction]]
-            The set of units with their states, and the distinctions it belongs
-            to.
-        """
-        if max_order is None or max_order not in self._purview_inclusion_by_order:
-            self._purview_inclusion_by_order.update(
-                # NOTE: We use the union of the cause/effect purviews
-                self._purview_inclusion_of_union(
-                    min_order=max(self._purview_inclusion_by_order, default=0) + 1,
-                    max_order=max_order,
-                )
-            )
-        max_order = fallback(max_order, float("inf"))
-        for order, mapping in self._purview_inclusion_by_order.items():
-            if order <= max_order:
-                yield from mapping.items()
 
     def mechanism_multiplicities(self):
         """Return the mechanisms that have each purview as their cause or effect.
