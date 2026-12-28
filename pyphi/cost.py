@@ -31,7 +31,6 @@ import numpy as np
 
 from pyphi import connectivity
 from pyphi import utils
-from pyphi.combinatorics import bell_number
 from pyphi.combinatorics import directed_set_partition_count
 from pyphi.combinatorics import joint_bipartition_count as _joint_bipartitions
 from pyphi.combinatorics import joint_partition_count as _joint_partitions
@@ -94,18 +93,17 @@ partition. See ``system_solver`` in :class:`AnalysisEstimate`.
 """
 
 _TABULATED_SIA_BASE_UNITS = 200
-"""Fixed setup work units for vectorized tabulated IIT 4.0 SIA (``n <= 8``)."""
+"""Fixed work units if all partitions of a system are evaluated together."""
 
 _TABULATED_SIA_DIVISOR = 120
-"""Directed partitions per work unit for vectorized tabulated IIT 4.0 SIA."""
+"""Partitions per work unit if all partitions of a system are evaluated together."""
 
-_DP_SIA_BASE_UNITS = 4500
-"""Setup baseline for the exact Dinkelbach-DP system MIP solver (``n >= 9``)."""
+_SEARCHED_SIA_BASE_UNITS = 4500
+"""Fixed work units for a search that leaves most partitions of the system out."""
 
-_DP_SIA_UNITS_DIVISOR = 30
-"""Number by which ``3**n`` is divided to give the work units of the exact
-Dinkelbach-DP system MIP solver, besides :data:`_DP_SIA_BASE_UNITS`. Fitted to
-systems of 9 to 16 units.
+_SEARCHED_SIA_DIVISOR = 30
+"""Number by which ``3**n`` is divided to give the other work units of such a search,
+where ``n`` is the number of units.
 """
 
 _UPPER_BOUND_SIA_UNITS_PER_N2 = 4
@@ -121,6 +119,15 @@ _TABULATED_PAIR_EXACT_CUTOFF = 250
 
 _TABULATED_PAIR_DIVISOR = 40
 """Tabulated mechanism partitions per work unit above that number."""
+
+_SEARCHED_PAIR_BASE_UNITS = 100
+"""Fixed work units for a search that leaves most mechanism partitions out."""
+
+_SEARCHED_PAIR_DIVISOR = 100
+"""Number by which ``k * 2**k`` is divided to give the other work units of such a search,
+where ``k`` is the number of units at the earlier end of the connections. Fitted to pairs
+of up to 13 units each.
+"""
 
 _IIT3_PER_CUT_STATE_SQUARED_FACTOR = 20
 """Fallback per-cut work multiplier when estimating IIT 3.0 SIA without a CES walk."""
@@ -405,54 +412,34 @@ def pair_work_units(
     int
         Work units, including :data:`PURVIEW_EVALUATION_UNITS`.
     """
-    from pyphi.formalism.iit4._mechanism_mip import config_mechanism_solver
+    from pyphi.formalism.iit4 import _mechanism_mip
 
     if raw_sweeps is None:
         raw_sweeps = partition_sweep_count(mechanism_size, purview_size)
     if raw_sweeps <= 0:
         return PURVIEW_EVALUATION_UNITS
 
-    solver = config_mechanism_solver(
-        mechanism_size,
-        purview_size,
-        direction,
-        fast_kernel_enabled=fast_kernel_enabled,
+    if fast_kernel_enabled is None:
+        fast_kernel_enabled = _mechanism_mip.config_uses_fast_mechanism_kernel()
+    solver = (
+        _mechanism_mip.solver(mechanism_size, purview_size, direction)
+        if fast_kernel_enabled
+        else "enumerated"
     )
-    if solver == "enumerated":
-        part_units = raw_sweeps
-    elif solver == "tabulated":
-        if raw_sweeps <= _TABULATED_PAIR_EXACT_CUTOFF:
-            part_units = raw_sweeps
-        else:
-            part_units = (
-                _TABULATED_PAIR_EXACT_CUTOFF
-                + (raw_sweeps - _TABULATED_PAIR_EXACT_CUTOFF) // _TABULATED_PAIR_DIVISOR
-            )
-    elif solver == "few_targets":
-        if direction is None:
-            sources = max(mechanism_size, purview_size)
-        elif direction == Direction.EFFECT:
-            sources = mechanism_size
-        else:
-            sources = purview_size
-        part_units = min(raw_sweeps, 200 + (sources * (1 << sources)) // 20)
-    elif solver == "separable":
-        if direction is None:
-            sources = max(mechanism_size, purview_size)
-            targets = min(mechanism_size, purview_size)
-        elif direction == Direction.EFFECT:
-            sources, targets = mechanism_size, purview_size
-        else:
-            sources, targets = purview_size, mechanism_size
-        part_units = min(raw_sweeps, 200 + (bell_number(sources) * targets) // 8)
-    elif solver == "upper_bound":
-        part_units = min(
-            raw_sweeps,
-            6 * (mechanism_size + purview_size) + 4 * mechanism_size * purview_size,
+    units = raw_sweeps
+    if solver == "tabulated":
+        further = max(0, raw_sweeps - _TABULATED_PAIR_EXACT_CUTOFF)
+        units = raw_sweeps - further + further // _TABULATED_PAIR_DIVISOR
+    elif solver == "searched":
+        sources = (
+            max(mechanism_size, purview_size)
+            if direction is None
+            else direction.order(mechanism_size, purview_size)[0]
         )
-    else:
-        part_units = raw_sweeps
-    return PURVIEW_EVALUATION_UNITS + part_units
+        units = (
+            _SEARCHED_PAIR_BASE_UNITS + (sources << sources) // _SEARCHED_PAIR_DIVISOR
+        )
+    return PURVIEW_EVALUATION_UNITS + units
 
 
 def format_count(value: int) -> str:
@@ -524,8 +511,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     system_solver : str or None
         How the minimum partition of the system is found:
 
-        - ``"tabulated"``: all partitions are evaluated together (up to 8 units).
-        - ``"dp"``: an exact search that does not list the partitions (9 to 20
+        - ``"tabulated"``: all partitions are evaluated together, from tables of
+          probabilities (up to 7 units).
+        - ``"searched"``: an exact search that leaves most partitions out (8 to 20
           units).
         - ``"upper_bound"`` and ``"upper_bound_factored"``: the heuristic search
           chosen with ``mip_search="UPPER_BOUND"``.
@@ -533,9 +521,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
           for every partition.
         - ``"enumerated"``: the partitions are evaluated one by one.
     mechanism_solver : str or None
-        How the minimum partitions of the mechanisms are found: ``"fast"`` (exact
-        vectorized methods), ``"upper_bound"`` (the heuristic search) or
-        ``"enumerated"`` (one by one).
+        How the minimum partitions of the mechanisms are found: ``"fast"`` (together,
+        from tables of probabilities) or ``"enumerated"`` (one by one).
     solver_distinction_units : int or None
         The work units for the mechanisms. Use :attr:`distinction_units`.
     iit3_per_cut_units : int or None
@@ -615,8 +602,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
                 else _TABULATED_SIA_BASE_UNITS
                 + self.system_partitions // _TABULATED_SIA_DIVISOR
             )
-        if self.system_solver == "dp":
-            return _DP_SIA_BASE_UNITS + (3**self.n_units) // _DP_SIA_UNITS_DIVISOR
+        if self.system_solver == "searched":
+            return _SEARCHED_SIA_BASE_UNITS + 3**self.n_units // _SEARCHED_SIA_DIVISOR
         if self.system_solver == "iit3":
             per_cut = (
                 self.iit3_per_cut_units
@@ -700,9 +687,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
                 Row("System partitions", f"{q} {format_count(self.system_partitions)}")
             )
         if self.system_solver == "tabulated":
-            rows.append(Row("System solver", "tabulated (vectorized)"))
-        elif self.system_solver == "dp":
-            rows.append(Row("System solver", "exact DP (no enumeration)"))
+            rows.append(Row("System solver", "all partitions together"))
+        elif self.system_solver == "searched":
+            rows.append(Row("System solver", "exact search (most partitions left out)"))
         elif self.system_solver == "upper_bound":
             rows.append(Row("System solver", "upper bound (local search)"))
         elif self.system_solver == "upper_bound_factored":
@@ -720,8 +707,6 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             )
         if self.mechanisms is not None:
             rows.append(Row("Mechanisms", format_count(self.mechanisms)))
-        if self.mechanism_solver == "upper_bound":
-            rows.append(Row("Mechanism solver", "upper bound (local search)"))
         if self.purview_evaluations is not None:
             rows.append(
                 Row(
@@ -947,8 +932,7 @@ def _classify_system_solver(
 ) -> tuple[str, int | None]:
     """Return ``(system_solver, factored_spec_entries)`` for active IIT config."""
     from pyphi.conf import config
-    from pyphi.formalism.iit4._system_mip import config_uses_dp
-    from pyphi.formalism.iit4._system_mip import config_uses_tabulated
+    from pyphi.formalism.iit4 import _system_mip
     from pyphi.formalism.iit4._upper_bound_mip import DENSE_STATE_LIMIT
     from pyphi.formalism.iit4._upper_bound_mip import config_uses_upper_bound
     from pyphi.formalism.iit4._upper_bound_mip import estimate_factored_spec_entries
@@ -966,10 +950,8 @@ def _classify_system_solver(
             "upper_bound_factored" if factored_entries is not None else "upper_bound"
         )
         return solver, factored_entries
-    if config_uses_dp(m):
-        return "dp", None
-    if config_uses_tabulated(m):
-        return "tabulated", None
+    if _system_mip.config_uses_fast_system_kernel():
+        return _system_mip.solver(m), None
     return "enumerated", None
 
 
@@ -1163,8 +1145,7 @@ def _estimate_analysis(
     counts_system_partitions = request.needs_system_search
     counts_distinctions = request.needs_distinctions
 
-    # Classify the active system MIP solver before running the walk so
-    # tabulated, DP, upper-bound, and IIT 3.0 regimes price the work run.
+    # The price of the system search depends on the method, so name it before the walk.
     system_solver: str | None = None
     factored_spec_entries: int | None = None
     if counts_system_partitions:
@@ -1174,12 +1155,9 @@ def _estimate_analysis(
 
     mechanism_solver: str | None = None
     if counts_distinctions:
-        if not config_uses_fast_mechanism_kernel():
-            mechanism_solver = "enumerated"
-        elif config.formalism.iit.mip_search == "UPPER_BOUND":
-            mechanism_solver = "upper_bound"
-        else:
-            mechanism_solver = "fast"
+        mechanism_solver = (
+            "fast" if config_uses_fast_mechanism_kernel() else "enumerated"
+        )
 
     # Congruence needs the system state even without a partition search.
     # The distinctions path can use elimination independently of mip_search.

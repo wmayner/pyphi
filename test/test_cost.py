@@ -669,21 +669,19 @@ def test_relation_ceiling_respects_the_representation_budget():
     assert estimate.purview_evaluations == estimate.mechanism_partition_sweeps == 0
 
 
-def test_estimate_analysis_dp_solver_and_full_alias():
-    """IIT 4.0 SIAs above MAX_TABULATED_UNITS report system_solver='dp' with
-    realistic DP work units instead of B_n(3) enumeration cost."""
+def test_estimate_of_a_search_that_leaves_most_partitions_out():
+    """Its work doesn't grow with the number of partitions."""
     from pyphi.cost import runtime_seconds
 
     n = 14
     t = np.full((2, 2), 0.5)
     sub = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
     with pyphi.config.override(**pyphi.iit4_2026):
-        est_dp = estimate_analysis(sub, compute="sia")
-        assert est_dp.system_solver == "dp"
-        assert "exact DP" in str(est_dp)
-        assert est_dp.system_partition_units is not None
-        # Predicts seconds (not decades) for 14-unit DP SIA.
-        assert 1.0 < runtime_seconds(est_dp.system_partition_units) < 60.0
+        searched = estimate_analysis(sub, compute="sia")
+        assert searched.system_solver == "searched"
+        assert "exact search" in str(searched)
+        assert searched.system_partition_units is not None
+        assert 1.0 < runtime_seconds(searched.system_partition_units) < 60.0
 
     with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
         est_enum = estimate_analysis(sub, compute="sia")
@@ -760,15 +758,15 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)
 
 
-def test_tabulated_to_dp_monotonic_without_cliff():
-    """SIA units and estimated seconds grow monotonically across n=4..12."""
+def test_estimates_grow_with_the_system_whatever_the_method():
+    """They don't jump or fall where another method takes over."""
     from test.golden.perf_fixtures import noisy_ring
 
     units = []
     seconds = []
     for n in (4, 6, 8, 9, 10, 12):
         est = estimate_analysis(noisy_ring(n, seed=0), compute="sia")
-        expected_solver = "tabulated" if n <= 8 else "dp"
+        expected_solver = "tabulated" if n < 8 else "searched"
         assert est.system_solver == expected_solver
         assert est.system_partition_units is not None
         units.append(est.system_partition_units)
@@ -809,8 +807,7 @@ def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
     assert scoped.system_partition_units == full.system_partition_units
 
 
-def test_pair_work_units_ssot_and_upper_bound_monotonicity():
-    """mechanism_workloads matches estimate.distinction_units; UPPER_BOUND <= EXACT."""
+def test_workloads_of_the_mechanisms_add_up_to_the_estimate():
     from pyphi.cost import mechanism_workloads
 
     for sub in (
@@ -821,14 +818,15 @@ def test_pair_work_units_ssot_and_upper_bound_monotonicity():
         wl = mechanism_workloads(sub)
         assert sum(w.units for w in wl.values()) == est.distinction_units
 
-    for n in (5, 6, 7, 8):
-        dense = dense_substrate(n)
-        est_exact = estimate_analysis(dense, compute="full")
-        with pyphi.config.override(mip_search="UPPER_BOUND"):
-            est_ub = estimate_analysis(dense, compute="full")
-        assert est_exact.mechanism_solver == "fast"
-        assert est_ub.mechanism_solver == "upper_bound"
-        assert est_ub.distinction_units <= est_exact.distinction_units
+
+def test_mip_search_changes_only_the_estimate_for_the_system():
+    substrate = dense_substrate(8)
+    exact = estimate_analysis(substrate, compute="full")
+    with pyphi.config.override(mip_search="UPPER_BOUND"):
+        bound = estimate_analysis(substrate, compute="full")
+    assert bound.system_solver == "upper_bound" != exact.system_solver
+    assert bound.mechanism_solver == exact.mechanism_solver == "fast"
+    assert bound.distinction_units == exact.distinction_units > 0
 
 
 def test_modular_sparse_unscoped_is_exact():

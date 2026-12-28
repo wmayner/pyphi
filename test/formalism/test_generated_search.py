@@ -12,8 +12,8 @@ from pyphi import config
 from pyphi.conf import presets
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4._partition_scores import Loss
-from test.formalism.search_results import mip_summary
-from test.formalism.search_results import sia_summary
+from test.formalism.search_results import assert_same_mip
+from test.formalism.search_results import assert_same_sia
 from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import mechanism_purview_pair
 from test.hypothesis_utils import small_system
@@ -27,8 +27,8 @@ from test.hypothesis_utils import small_system
     stop=st.booleans(),
     direction=st.sampled_from([Direction.CAUSE, Direction.EFFECT]),
 )
-def test_search_matches_scalar_enumeration(data, preset, dense, stop, direction):
-    """Check the winning cut, every tie, signed scores and runner-up margins."""
+def test_search_matches_the_general_search(data, preset, dense, stop, direction):
+    """The general search evaluates every partition, or stops at the first with φ = 0."""
     with config.override(
         **getattr(presets, preset),
         parallel=False,
@@ -37,13 +37,13 @@ def test_search_matches_scalar_enumeration(data, preset, dense, stop, direction)
     ):
         system = data.draw(small_system(fully_connected=dense))
         pair = data.draw(mechanism_purview_pair(system))
-        actual = mip_summary(system.find_mip(direction, *pair))
-        sia = sia_summary(system.sia())
-        # A fresh carrier avoids reusing the search result being checked.
+        mip = system.find_mip(direction, *pair)
+        sia = system.sia()
+        # A new system has no results from before.
         with _kernels.disabled():
             reference = System(system.substrate, system.state)
-            assert actual == mip_summary(reference.find_mip(direction, *pair))
-            assert sia == sia_summary(reference.sia())
+            assert_same_mip(mip, reference.find_mip(direction, *pair))
+            assert_same_sia(sia, reference.sia())
 
 
 @settings(max_examples=example_budget(100), deadline=None)

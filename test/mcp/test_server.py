@@ -6,6 +6,7 @@ and reference material.
 """
 
 import asyncio
+import contextlib
 import importlib.util
 import re
 
@@ -173,7 +174,7 @@ def test_analyze_guardrail_refuses_large_without_confirmation():
 
 def test_analyze_guard_reports_estimated_counts():
     handle = srv.build_substrate(_dense_tpm(8))["handle"]
-    with pytest.raises(ValueError, match="mechanism-partition sweeps"):
+    with pytest.raises(ValueError, match="distinction work units"):
         srv.analyze(handle, [0] * 8, compute="full")
 
 
@@ -830,10 +831,10 @@ def test_guard_checks_the_specified_state_axis_on_its_own():
         srv._refuse_if_large(estimate, "ces", 19)
 
 
-def test_capped_counting_walk_still_reports_exact_dp_cost(monkeypatch):
-    estimate = _estimate(system_solver="dp", capped=True, walk_capped=True)
-    monkeypatch.setattr(srv, "_SIA_DP_UNIT_LIMIT", 1)
-    with pytest.raises(ValueError, match="system DP work units") as error:
+def test_the_work_of_the_system_search_is_known_if_counting_stopped(monkeypatch):
+    estimate = _estimate(system_solver="searched", capped=True, walk_capped=True)
+    monkeypatch.setattr(srv, "_SIA_UNIT_LIMIT", 1)
+    with pytest.raises(ValueError, match="system search work units") as error:
         srv._refuse_if_large(estimate, "sia", 16)
     assert "at least" not in str(error.value)
 
@@ -977,9 +978,7 @@ def test_guard_refuses_a_fully_connected_10_unit_substrate_quickly():
     handle = srv.build_substrate(_dense_tpm(10))["handle"]
     start = time.perf_counter()
     # Full CES is still intractable on 10 dense units and refused immediately.
-    with pytest.raises(
-        ValueError, match="191,188,257,054,762 mechanism-partition sweeps"
-    ):
+    with pytest.raises(ValueError, match="distinction work units"):
         srv.analyze(handle, [0] * 10, compute="full")
     # Enumerated SIA (non-DP tie resolution) refuses immediately with exact count.
     with (
@@ -1138,13 +1137,14 @@ def test_prepare_campaign_reads_a_flat_list_as_one_state_or_subset(tmp_path):
     assert prepared["status"]["n_cells"] == 1
 
 
-def test_guard_admits_dp_sia_up_to_16_and_refuses_17_while_enumerated_refuses_9():
-    """DP-eligible IIT 4.0 SIAs are admitted up to 16 units (gated by DP work
-    and specified-state evaluations) and refused at 17; enumerated schemes
-    still admit 8 units (510,313 partitions) and refuse 9 (4,419,572)."""
+def test_the_guard_admits_larger_systems_if_most_partitions_are_left_out():
+    """By default, the φₛ of up to 16 units is admitted.
+
+    If every partition has to be evaluated, 8 units (510,313 partitions) are, and 9
+    (4,419,572) are refused.
+    """
     import pyphi
 
-    # DP-eligible default IIT 4.0: 9 and 16 units are admitted; 17 is refused.
     for n, refused in ((9, False), (16, False), (17, True)):
         t = np.full((2, 2), 0.5)
         substrate = pyphi.Substrate.from_factors(
@@ -1153,14 +1153,13 @@ def test_guard_admits_dp_sia_up_to_16_and_refuses_17_while_enumerated_refuses_9(
         with pyphi.config.override(**pyphi.iit4_2026):
             estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
         if refused:
-            with pytest.raises(ValueError, match=r"DP work|specified-state"):
+            with pytest.raises(ValueError, match=r"search work|specified-state"):
                 srv._refuse_if_large(estimate, "sia", n)
         else:
-            assert estimate.system_solver == "dp"
+            assert estimate.system_solver == "searched"
             srv._refuse_if_large(estimate, "sia", n)
 
-    # Non-DP enumerated scheme (e.g. PHI tie strategy disables DP above 8 units):
-    # 8 units admitted, 9 units refused on system partitions.
+    # The search needs normalized φ to be compared first.
     for n, refused in ((8, False), (9, True)):
         substrate = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n)))
         with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
@@ -1173,38 +1172,32 @@ def test_guard_admits_dp_sia_up_to_16_and_refuses_17_while_enumerated_refuses_9(
             srv._refuse_if_large(estimate, "sia", n)
 
 
-@pytest.mark.parametrize("route", ["stream", "overflow", "general"])
-def test_guard_limits_dp_fallback_before_caching(basic_handle, monkeypatch, route):
+def test_guard_stops_before_every_partition_is_evaluated(basic_handle, monkeypatch):
+    """If the search gives no answer, the partitions count against their own limit."""
+    from pyphi.exceptions import WorkLimitExceeded
     from pyphi.formalism import iit4
-    from pyphi.formalism.iit4 import _system_dp
     from pyphi.formalism.iit4 import _system_mip
 
-    # Exercise both fallback paths on a tiny system, even if the guard breaks.
-    monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
-    monkeypatch.setattr(_system_dp, "search_rows", lambda *_: None)
-    monkeypatch.setattr(srv, "_SIA_PARTITION_LIMIT", 7)
-    if route == "overflow":
-        monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 3)
-        monkeypatch.setattr(_system_mip, "MAX_KEPT_ROWS", 0)
-    elif route == "general":
-        monkeypatch.setattr(iit4, "_make_fast_mip_finder", lambda *_a, **_kw: None)
+    monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
+    monkeypatch.setattr(_system_mip, "minimum_partition", lambda *_: None)
+    monkeypatch.setattr(srv, "_SIA_PARTITION_LIMIT", 21)
 
     def analyze(**kwargs):
         return srv.analyze(basic_handle, BASIC_STATE, compute="sia", **kwargs)
 
     def no_partitions(*args, **kwargs):
-        pytest.fail("materialized the general search before confirmation")
+        pytest.fail("began with the partitions before confirmation")
         yield
 
-    with pyphi.config.override(shortcircuit_sia=False):
-        with monkeypatch.context() as check:
-            check.setattr(iit4, "system_partitions", no_partitions)
-            with pytest.raises(ValueError, match=r"fallback.*confirm_large=true"):
-                analyze()
-        assert not list(srv._results.items())
-        result = analyze(confirm_large=True)
-        assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
-        assert analyze()["result_ref"] == result["result_ref"]
+    with monkeypatch.context() as check:
+        check.setattr(iit4, "system_partitions", no_partitions)
+        with pytest.raises(WorkLimitExceeded, match="system partitions") as failure:
+            analyze()
+    assert (failure.value.required, failure.value.limit) == (22, 21)
+    assert not list(srv._results.items())
+    result = analyze(confirm_large=True)
+    assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
+    assert analyze()["result_ref"] == result["result_ref"]
 
 
 def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
@@ -1249,22 +1242,19 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     assert partial["summary"]["certified_lower_bound"] is False
 
 
-def test_guard_upper_bound_distinction_axis():
-    """UPPER_BOUND admits dense 7u CES (refused under EXACT) and refuses dense 9u."""
-    import pyphi
-
-    dense7 = pyphi.Substrate(_dense_tpm(7))
-    dense9 = pyphi.Substrate(_dense_tpm(9))
-    with pyphi.config.override(**pyphi.iit4_2026):
-        est7_exact = pyphi.estimate_analysis(dense7, compute="full")
-        with pytest.raises(ValueError, match="mechanism-partition sweeps"):
-            srv._refuse_if_large(est7_exact, "full", 7)
-    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
-        est7_ub = pyphi.estimate_analysis(dense7, compute="full")
-        srv._refuse_if_large(est7_ub, "full", 7)
-        est9_ub = pyphi.estimate_analysis(dense9, compute="full")
-        with pytest.raises(ValueError, match="upper-bound distinction work units"):
-            srv._refuse_if_large(est9_ub, "full", 9)
+@pytest.mark.parametrize("mip_search", ["EXACT", "UPPER_BOUND"])
+def test_guard_limits_the_work_for_distinctions(mip_search):
+    """The search for the partition of the system doesn't change this work."""
+    with pyphi.config.override(**pyphi.iit4_2026, mip_search=mip_search):
+        for n, refused in [(7, False), (9, True)]:
+            dense = pyphi.Substrate(_dense_tpm(n))
+            estimate = pyphi.estimate_analysis(dense, compute="full")
+            with (
+                pytest.raises(ValueError, match="distinction work units")
+                if refused
+                else contextlib.nullcontext()
+            ):
+                srv._refuse_if_large(estimate, "full", n)
 
 
 def test_workflows_topic_covers_2_0_ecosystems():

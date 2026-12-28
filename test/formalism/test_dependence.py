@@ -29,8 +29,7 @@ from pyphi.core import repertoire_algebra as ra
 from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _kernels
-from pyphi.formalism.iit4 import _mechanism_mip
-from pyphi.formalism.iit4 import _partition_scores
+from pyphi.formalism.iit4 import _purview_search
 from pyphi.macro import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
@@ -40,6 +39,7 @@ from pyphi.utils import powerset
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 from test.example_substrates import noisy_copy_ring
+from test.formalism.search_results import assert_same_mice
 
 CAUSE, EFFECT = Direction.CAUSE, Direction.EFFECT
 QUIET = {"progress_bars": False, "parallel": False}
@@ -281,7 +281,7 @@ def causal_marginalization():
 
 
 @pytest.mark.usefixtures("causal_marginalization")
-def test_background_counts_keep_a_dependence_the_table_rounds_away():
+def test_exact_averages_keep_a_dependence_the_table_rounds_away(monkeypatch):
     substrate = with_background(lambda b, k: 0.75 if k else 0.25 + b * 2.0**-54)
 
     def system():
@@ -295,27 +295,24 @@ def test_background_counts_keep_a_dependence_the_table_rounds_away():
     mice = system().mic((0,))
     assert mice.purview == (1,)
     assert 0 < mice.phi < 1e-17
-    # Without the counts the filter would report φ = 0.
-    blind = system()
-    _kernels.factor_tables(blind).cause_counts[0] = None
-    assert _dependence.candidate_purviews(blind, CAUSE, (0,)) == ((), True)
+    # From rounded averages the filter would report φ = 0.
+    monkeypatch.setattr(_kernels, "_background_weights", lambda *_: None)
+    assert _dependence.candidate_purviews(system(), CAUSE, (0,)) == ((), True)
 
 
 @pytest.mark.usefixtures("causal_marginalization")
-def test_unrounded_tails_keep_a_dependence_that_underflows():
+def test_unrounded_tails_keep_a_dependence_that_underflows(monkeypatch):
     least = 2.0**-1074
     substrate = with_background(lambda b, k: least * (1 if (b, k) == (0, 0) else 2))
 
     def system():
         return System(substrate, (1, 0, 0), subset=(0, 1))
 
-    def zeros(*, counts, tails):
+    def zeros(*, tails=True):
         fresh = system()
         tables = _kernels.factor_tables(fresh)
         assert len(np.unique(tables.cause_likelihood(0))) == 1
         assert 0 in tables.cause_tails
-        if not counts:
-            tables.cause_counts[0] = None
         if not tails:
             tables.cause_tails.clear()
         found = _dependence.certain_zeros(
@@ -323,9 +320,12 @@ def test_unrounded_tails_keep_a_dependence_that_underflows():
         )
         return found.tolist()
 
-    assert zeros(counts=True, tails=False) == [True, False, False]
-    assert zeros(counts=False, tails=True) == [True, False, False]
-    assert zeros(counts=False, tails=False) == [True, True, True]
+    assert zeros(tails=False) == [True, False, False]
+    with monkeypatch.context() as patch:
+        # Averages that are too large to compute exactly.
+        patch.setattr(_kernels, "_background_weights", lambda *_: None)
+        assert zeros() == [True, False, False]
+        assert zeros(tails=False) == [True, True, True]
     # The search still refuses to report a score it cannot represent.
     with pytest.raises(FloatingPointError, match="smallest normal"):
         system().mic((0,))
@@ -367,33 +367,16 @@ def test_a_table_too_large_to_transform_depends_on_every_active_input(monkeypatc
 
 # ---- complete searches with and without the filter ----
 
-VALUES = (
-    "phi",
-    "normalized_phi",
-    "signed_phi",
-    "signed_normalized_phi",
-    "purview",
-    "purview_margin",
-    "partition_margin",
-    "state_margin",
-    "reasons",
-)
 
-
-def report(mice):
-    """Everything a MICE reports, with the exact bits of its floats."""
-    if not mice.purview:
-        return {"serialized": serialize.dumps(mice)}
-    return {
-        **{name: getattr(mice, name) for name in VALUES},
-        "partition": str(mice.partition),
-        "purview_ties": [t.purview for t in mice.purview_ties or ()],
-        "state_ties": [t.specified_state.state for t in mice.state_ties or ()],
-        "partition_ties": [str(t.partition) for t in mice.partition_ties or ()],
-        "repertoire": np.asarray(mice.repertoire).tobytes(),
-        "partitioned_repertoire": np.asarray(mice.partitioned_repertoire).tobytes(),
-        "serialized": serialize.dumps(mice),
-    }
+def assert_same_report(found, expected):
+    """Compare all that a cause or effect reports."""
+    assert found.reasons == expected.reasons
+    if not expected.purview:
+        assert serialize.dumps(found) == serialize.dumps(expected)
+        return
+    assert_same_mice(found, expected)
+    for name in ("repertoire", "partitioned_repertoire"):
+        np.testing.assert_array_equal(getattr(found, name), getattr(expected, name))
 
 
 def assert_filter_changes_no_positive_result(build, monkeypatch, choose=None, **kwargs):
@@ -407,13 +390,12 @@ def assert_filter_changes_no_positive_result(build, monkeypatch, choose=None, **
         kept, left_out = _dependence.candidate_purviews(filtered, direction, mechanism)
         with monkeypatch.context() as patch:
             patch.setattr(_dependence, "applies", lambda _: False)
-            patch.setattr(_dependence, "purview_extensions", lambda *_: {})
             expected = queries.find_mice(plain, direction, mechanism, **kwargs)
         assert bool(found) == bool(expected)
         seen["zero" if not expected else "positive"] += 1
         seen["skipped"] += left_out
         if expected:
-            assert report(found) == report(expected)
+            assert_same_report(found, expected)
             seen["margins"] += expected.purview_margin is not None
         elif not kept:
             assert found.phi == 0.0
@@ -439,51 +421,46 @@ RING_MECHANISMS = [(0,), (0, 1), (0, 2), (0, 1, 2), (0, 1, 2, 3), (0, 1, 2, 3, 4
 
 
 @pytest.mark.parametrize("dense", [False, True], ids=["sparse", "dense"])
-@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 @pytest.mark.parametrize("name", list(SYSTEMS))
-def test_positive_results_are_unchanged(name, preset, mode, dense, monkeypatch):
-    with config.override(**getattr(presets, preset), **QUIET, mip_search=mode):
+def test_positive_results_are_unchanged(name, preset, dense, monkeypatch):
+    with config.override(**getattr(presets, preset), **QUIET):
         seen = assert_filter_changes_no_positive_result(
             lambda: SYSTEMS[name](dense),
             monkeypatch,
             choose=RING_MECHANISMS.__contains__ if name == "ring" else None,
         )
-    # The bounded search never reports a purview margin.
-    assert (seen["margins"] == 0) == (mode == "UPPER_BOUND")
+    assert seen["margins"] > 0
 
 
-@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
-def test_positive_macro_results_are_unchanged(mode, monkeypatch):
+def test_positive_macro_results_are_unchanged(monkeypatch):
     units = (
         micro_unit(0),
         micro_unit(1),
         micro_unit(2),
         MacroUnit((3, 4), 1, coarse_grain(2, on_counts={2})),
     )
-    with IIT_4_CONFIG, config.override(**QUIET, mip_search=mode):
+    with IIT_4_CONFIG, config.override(**QUIET):
         assert_filter_changes_no_positive_result(
             lambda: MacroSystem.from_micro(xor_ring(5, True), units, ((0,) * 5,)),
             monkeypatch,
         )
 
 
-@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
 @pytest.mark.parametrize("backend", ["local", "thread"])
-def test_positive_results_are_unchanged_in_parallel(backend, mode, monkeypatch):
-    tables = _mechanism_mip.find_mice_from_tables
+def test_positive_results_are_unchanged_in_parallel(backend, monkeypatch):
+    search = _purview_search.find_mice
     direct = []
     monkeypatch.setattr(
-        _mechanism_mip,
-        "find_mice_from_tables",
-        lambda *args, **kwargs: direct.append(args) or tables(*args, **kwargs),
+        _purview_search,
+        "find_mice",
+        lambda *args, **kwargs: direct.append(args) or search(*args, **kwargs),
     )
     options = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     with (
         IIT_4_CONFIG,
         config.override(
             progress_bars=False,
-            mip_search=mode,
             parallel=True,
             parallel_backend=backend,
             parallel_workers=2,
@@ -579,7 +556,7 @@ def test_margin_when_one_purview_remains(parallel):
 
 
 @pytest.mark.parametrize("threshold", [1, 2, 4])
-def test_upper_bound_search_reports_no_purview_margin(threshold, monkeypatch):
+def test_same_result_below_and_above_the_parallel_threshold(threshold, monkeypatch):
     """Skipping zeros can move a search across the parallel threshold."""
     with (
         IIT_4_CONFIG,
@@ -593,19 +570,23 @@ def test_upper_bound_search_reports_no_purview_margin(threshold, monkeypatch):
                 "sequential_threshold": threshold,
             },
             progress_bars=False,
-            mip_search="UPPER_BOUND",
         ),
     ):
-        dense = System(copy_ring(dense=True), (0, 0, 0))
-        mice = dense.mie((0,), purviews=[(0,), (1,), (2,)])
+        # Units 0 and 1 copy unit 0, and unit 2 is the parity of units 0 and 1.
+        bits = (np.arange(8)[:, None] >> np.arange(3)) & 1
+        on = np.where(bits[:, [0, 0, 0]], 0.9, 0.1)
+        on[:, 2] = np.where(bits[:, 0] ^ bits[:, 1], 0.9, 0.1)
+        purviews = [(0,), (1,), (2,), (1, 2)]
+        mice = System(Substrate(on), (0, 0, 0)).mie((0,), purviews=purviews)
         assert mice.phi > 0
-        assert mice.purview_margin is None
+        assert mice.purview_margin is not None
         monkeypatch.setattr(_dependence, "applies", lambda _: False)
-        plain = System(copy_ring(dense=True), (0, 0, 0))
-        assert report(mice) == report(plain.mie((0,), purviews=[(0,), (1,), (2,)]))
+        plain = System(Substrate(on), (0, 0, 0)).mie((0,), purviews=purviews)
+        assert_same_report(mice, plain)
 
 
-def test_signed_normalization_can_tie_zero_with_positive_phi():
+def test_a_reducible_purview_can_win_under_another_rule():
+    """φ over the second purview is positive, but its rank ties with the first."""
     # Unit 0 is XOR(0, 1) so 0->0 is an effective edge whose marginal over 1 is
     # flat (φ = 0); unit 1 shifts by 1e-8 with unit 0.
     bits = (np.arange(8)[:, None] >> np.arange(3)) & 1
@@ -621,8 +602,8 @@ def test_signed_normalization_can_tie_zero_with_positive_phi():
         system = System(Substrate(table), (1, 1, 1))
         assert not _dependence.applies(system)
         found = system.mie((0,), purviews=[(0,), (1,)])
-        assert [m.purview for m in found.purview_ties] == [(0,), (1,)]
-        assert found.phi == 0.0 < found.purview_ties[1].phi < 1e-6
+        assert found.purview == (0,)
+        assert found.phi == 0.0 < system.mie((0,), purviews=[(1,)]).phi < 1e-6
 
 
 def test_reasons_for_an_empty_purview():
@@ -733,7 +714,7 @@ def test_largest_system_that_fits_a_mask(n, applies, monkeypatch):
                 patch.setattr(_dependence, "applies", lambda _: False)
                 expected = queries.find_mice(plain, direction, (n - 2, n - 1))
             assert expected.phi > 0
-            assert report(found) == report(expected)
+            assert_same_report(found, expected)
 
 
 # ---- cost ----
@@ -789,9 +770,8 @@ def test_reducible_mechanism_needs_no_search(direction, monkeypatch):
     with IIT_4_CONFIG, config.override(**QUIET):
         system = System(all_xor, (0,) * (n + 1), subset=tuple(range(n)))
         _kernels.factor_tables(system)
-        monkeypatch.setattr(_mechanism_mip, "find_mice_from_tables", unexpected)
+        monkeypatch.setattr(_purview_search, "find_mice", unexpected)
         monkeypatch.setattr(queries, "map_fold", unexpected)
-        monkeypatch.setattr(_partition_scores, "DirectionLaw", unexpected)
         tracemalloc.start()
         try:
             mice = queries.find_mice(system, direction, (0, 3))

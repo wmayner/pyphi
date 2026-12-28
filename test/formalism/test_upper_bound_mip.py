@@ -15,12 +15,9 @@ from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import evaluate_partition as evaluate_system_partition
-from pyphi.formalism.queries import evaluate_partition as evaluate_mechanism_partition
 from pyphi.measures.distribution import generalized_intrinsic_difference
-from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models.partitions import DirectedSetPartition
-from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import TotalCut
 from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate as _majority_ring_substrate
@@ -424,216 +421,21 @@ def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-def test_mechanism_mip_upper_bound_soundness_and_validity(direction):
-    sub = examples.iit4_2023_fig6d_substrate()
-    sys_obj = pyphi.System(sub, (0, 0, 0, 0, 0, 0))
-    mech = (0, 1, 2, 3, 4)
-    purv = (0, 1, 2, 3, 4)  # 48,001 joint partitions (> SEARCH_ABOVE_PARTITIONS)
-    with config.override(**presets.iit4_2026, progress_bars=False):
-        exact = sys_obj.find_mip(direction, mech, purv)
-        with config.override(mip_search="UPPER_BOUND"):
-            ub = sys_obj.find_mip(direction, mech, purv)
-
-        assert isinstance(ub.partition, JointPartition)
-        assert ub.partition_margin is None
-        # Validate JointPartition structure: disjoint cover of mech & purv, >=2 parts,
-        # at most 1 empty-purview mechanism part, mechanism split unless purview severed.
-        m_seen = sorted(u for part in ub.partition for u in part.mechanism)
-        z_seen = sorted(u for part in ub.partition for u in part.purview)
-        assert m_seen == list(mech)
-        assert z_seen == list(purv)
-        assert len(ub.partition) >= 2
-        empty_z_m_parts = [p for p in ub.partition if p.mechanism and not p.purview]
-        assert len(empty_z_m_parts) <= 1
-        assert not any(
-            set(p.mechanism) == set(mech) and bool(p.purview) for p in ub.partition
-        )
-        # Rigorous upper bound on normalized phi, and exact value of returned partition.
-        assert float(ub.normalized_phi) >= float(exact.normalized_phi) - 1e-11
-        mech_measure = resolve_mechanism_measure(
-            config.formalism.iit.mechanism_phi_measure
-        )
-        re_eval = evaluate_mechanism_partition(
-            sys_obj,
-            direction,
-            mech,
-            purv,
-            ub.partition,
-            state=ub.specified_state,
-            mechanism_measure=mech_measure,
-        )
-        assert math.isclose(
-            float(re_eval.phi), float(ub.phi), rel_tol=1e-11, abs_tol=1e-11
-        )
-
-
-@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-@pytest.mark.parametrize("n", [5, 9])
-def test_cause_upper_bound_splits_receivers_even_on_tied_blocks(preset, n):
-    x = np.arange(1 << n)
-    if n == 5:
-        # All 30 legal mixtures of masks 2 and 4 tie. Keeping mask 2
-        # everywhere would have the same score but an illegal partition.
-        on = 0.5 + (x != 0) / 64 + ((x & 6) == 6) / 4
-        mechanism = tuple(range(n))
-        minimum = 0.0005154765883176474
-    else:
-        # Of 3**9 disjoint mask pairs, only (6, 8) and (8, 6) minimize.
-        # The illegal pair (6, 6) understates the true minimum.
-        both = ((x & 8) != 0) & np.isin(x & 6, [2, 4])
-        on = np.select(
-            [x == 0, x == 8, np.isin(x, [2, 4, 6]), both],
-            [0.5, 0.5419744040113557, 0.5856670596355638, 0.5391635704451019],
-            default=0.500010576474754,
-        )
-        mechanism = (0, 1)
-        minimum = 5.297148207918032e-7
-
-    sub = pyphi.Substrate(np.tile(on[:, None], (1, n)))
-    purview = tuple(range(n))
-    with config.override(**preset, parallel=False, precision=13):
-        exact = pyphi.System(sub, (0,) * n).find_mip(Direction.CAUSE, mechanism, purview)
-        with config.override(mip_search="UPPER_BOUND"):
-            mip = pyphi.System(sub, (0,) * n).find_mip(
-                Direction.CAUSE, mechanism, purview
-            )
-
-    assert all(p.mechanism != mechanism or not p.purview for p in mip.partition)
-    assert mip.normalized_phi >= exact.normalized_phi
-    assert mip.normalized_phi == pytest.approx(minimum, abs=1e-13)
-
-
-@pytest.mark.parametrize(("receivers", "sources"), [(14, 1), (9, 2)])
-def test_cause_upper_bound_can_keep_every_source_with_the_other_receivers(
-    receivers, sources
-):
-    # Each receiver is likeliest at all ON. Only the last one depends
-    # weakly on the sources. Removing all its inputs is cheaper per link
-    # than removing even one source from the other receivers.
-    mechanism = tuple(range(receivers))
-    purview = tuple(range(sources))
-    state = (1,) * receivers
-    ratios = [0.25] * (receivers - 1) + [63 / 64]
-    factors = []
-    for ratio in ratios:
-        on = np.full((2,) * sources, 0.75 * ratio)
-        on[(1,) * sources] = 0.75
-        factors.append(np.stack([1 - on, on], axis=-1))
-    sub = pyphi.Substrate.from_factors(factors, parents=[purview] * receivers)
-    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", precision=13):
-        pyphi.estimate_analysis(sub, state, subset=purview, compute="sia")
-        result = pyphi.System(sub, state).find_mip(Direction.CAUSE, mechanism, purview)
-
-    other = 2**sources - 1
-    posterior = 1 / (1 + other * math.prod(ratios))
-    expected = posterior * math.log2((1 + other) / (1 + other * ratios[-1]))
-    assert result.normalized_phi == pytest.approx(expected / sources, rel=0, abs=1e-13)
-    assert any(
-        part.mechanism == mechanism[:-1] and part.purview == purview
-        for part in result.partition
-    )
-
-
-@pytest.mark.parametrize(
-    ("weak", "bridge", "cut_weak"),
-    [(31 / 32, 0.73373499531999, True), (63 / 64, 0.86317043984863, False)],
-)
-def test_cause_upper_bound_is_invariant_to_a_common_likelihood_scale(
-    weak, bridge, cut_weak
-):
-    # Copies force posterior one. The split cuts nine links, isolating
-    # the weak receiver cuts two. Their normalized losses differ by
-    # 1.024 and 0.977 times the tolerance, respectively. Within tolerance
-    # the split wins on raw loss. Scaling the bridge cancels in both.
-    m = tuple(range(9))
-    z = (0, 1)
-    state = (1,) * len(m)
-    parents = [(0,), z, *((i % 2,) for i in m[2:])]
-    expected = -math.log2(weak if cut_weak else (1 + bridge) / 2)
-    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", precision=13):
-        for scale in (1.0, 2.0**-900):
-            on = [
-                np.array([2 * weak - 1, 1.0]) / 2,
-                np.array([[0.25, 0.25], [bridge, 1.0]]) * (scale / 2),
-                *(np.array([0.0, 0.5]) for _ in m[2:]),
-            ]
-            sub = pyphi.Substrate.from_factors(
-                [np.stack([1 - p, p], axis=-1) for p in on], parents=parents
-            )
-            pyphi.estimate_analysis(sub, state, subset=z, compute="sia")
-            result = pyphi.System(sub, state).find_mip(Direction.CAUSE, m, z)
-            assert result.phi == pytest.approx(expected, rel=0, abs=1e-13)
-
-
-def test_mechanism_mip_upper_bound_deterministic_zero_factors():
-    """Zero-valued factors (e.g. deterministic gates where total cut gives +inf)
-    must never produce NaN in Dinkelbach reduced-cost differences."""
-    n = 5
-    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
-    # Deterministic majority gate on 3 inputs (0.0 and 1.0 probabilities)
-    idx = np.arange(8, dtype=np.uint32)
-    bits = (idx[:, None] >> np.arange(3, dtype=np.uint32)) & 1
-    p1 = (bits.sum(axis=1) >= 2).astype(float)
-    factor = np.stack([1.0 - p1, p1], axis=-1).reshape(2, 2, 2, 2)
-    sub = pyphi.Substrate.from_factors([factor] * n, parents=parents)
-    sys_obj = pyphi.System(sub, (1,) * n)
-    mech = purv = tuple(range(n))
-    with config.override(
-        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        for direction in (Direction.CAUSE, Direction.EFFECT):
-            ria = sys_obj.find_mip(direction, mech, purv)
-            assert not math.isnan(float(ria.phi))
-            assert not math.isnan(float(ria.normalized_phi))
-
-
-def test_mechanism_upper_bound_beyond_exact_search_limit(monkeypatch):
-    """Exercise the first size above the exact separable search limit."""
-    from pyphi.formalism import queries
-    from pyphi.formalism.iit4 import _separable_mip
-
-    def no_scalar(*args, **kwargs):
-        pytest.fail("The upper-bound search fell back to exhaustive enumeration.")
-
-    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
-    n = _separable_mip.MAX_SOURCES + 1
-    sub = _majority_ring_substrate(n)
-    sys_obj = pyphi.System(sub, (1,) * n)
-    units = tuple(range(n))
-    with config.override(
-        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        ria = sys_obj.find_mip(Direction.EFFECT, units, units)
-    assert isinstance(ria.partition, JointPartition)
-    assert ria.partition_margin is None
-    assert math.isfinite(float(ria.phi)) and float(ria.phi) > 0.0
-
-
-def test_ces_upper_bound_accuracy_and_parallel_parity():
+def test_mechanisms_are_still_evaluated_exactly():
+    """``UPPER_BOUND`` applies only to the partitions of the system."""
     sub = examples.iit4_2023_fig7_substrate()
-    state = (0, 0, 0, 0, 0)
-    with config.override(**presets.iit4_2026, progress_bars=False):
-        exact = pyphi.analyze(sub, state, compute="ces")
-        with config.override(mip_search="UPPER_BOUND", parallel=False):
-            ub_seq = pyphi.analyze(sub, state, compute="ces")
-        with config.override(
-            mip_search="UPPER_BOUND", parallel=True, parallel_workers=2
-        ):
-            ub_par = pyphi.analyze(sub, state, compute="ces")
-    assert len(ub_seq.distinctions) == len(exact.distinctions)
-    assert math.isclose(
-        float(ub_seq.distinctions.sum_phi()),
-        float(exact.distinctions.sum_phi()),
-        rel_tol=1e-6,
-    )
-    assert len(ub_par.distinctions) == len(ub_seq.distinctions)
-    assert math.isclose(
-        float(ub_par.distinctions.sum_phi()),
-        float(ub_seq.distinctions.sum_phi()),
-        rel_tol=1e-11,
-    )
-    assert "UPPER_BOUND" in str(ub_seq.explain())
+    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+        exact = pyphi.analyze(sub, (0,) * 5, compute="ces")
+        with config.override(mip_search="UPPER_BOUND"):
+            found = pyphi.analyze(sub, (0,) * 5, compute="ces")
+    for one, other in zip(found.distinctions, exact.distinctions, strict=True):
+        assert one.phi == other.phi
+        for side in ("cause", "effect"):
+            mice, expected = getattr(one, side), getattr(other, side)
+            assert mice.partition == expected.partition
+            assert mice.partition_margin == expected.partition_margin
+            assert mice.purview_margin == expected.purview_margin
+    assert "UPPER_BOUND" in str(found.explain())
 
 
 # ---------------------------------------------------------------------------

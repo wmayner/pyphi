@@ -41,7 +41,6 @@ from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
 from . import _kernels
-from . import _mask_mip
 from . import _mechanism_mip
 from . import _partition_scores as scores
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
@@ -240,45 +239,40 @@ def _given_or_configured(measure: Any, option: str) -> Any:
 
 
 def _find_mip_single_state_from_tables(
-    system: Any, specified_state: Any, *, shared_selection: Any = None, **kwargs: Any
+    system: Any, specified_state: Any, *, known: Any = None, **kwargs: Any
 ) -> Any:
     """Find a mechanism's minimum partition for one specified state by the exact search
     of :mod:`~pyphi.formalism.iit4._mechanism_mip`.
 
     If that search gives no answer, evaluates every partition with
     :func:`pyphi.formalism.queries._find_mip_single_state`, whose keyword arguments
-    this function takes. A ``MechanismFallbackWarning`` says so when the numbers of
-    units are within the limits of the exact search.
+    this function takes. A ``MechanismFallbackWarning`` says so if there are many.
+    ``known`` keeps results to share among tied states.
     """
+    direction = kwargs["direction"]
+    mechanism, purview = kwargs["mechanism"], kwargs["purview"]
     mip = _mechanism_mip.find_mip(
         system,
         specified_state,
-        kwargs["direction"],
-        kwargs["mechanism"],
-        kwargs["purview"],
+        direction,
+        mechanism,
+        purview,
         kwargs["repertoire"],
         kwargs["mechanism_measure"],
-        selection=shared_selection,
+        known=known,
     )
     if mip is None:
         from pyphi.formalism.queries import (
             _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
         )
 
-        # Only this handoff starts the scalar search. Earlier mask probes
-        # can still be resolved by another exact path or a pruning bound.
-        mechanism, purview = kwargs["mechanism"], kwargs["purview"]
-        direction = kwargs["direction"]
-        sources, targets = direction.order(mechanism, purview)
-        if config.formalism.iit.mip_search == "EXACT" and _mask_mip.supports(
-            len(sources), len(targets)
-        ):
+        if _mechanism_mip.solver(len(mechanism), len(purview), direction) == "searched":
             count = joint_partition_count(len(mechanism), len(purview))
             warnings.warn(
-                f"The exact mechanism search could not certify a "
-                f"{direction.name.lower()} MIP for {len(sources)} sources and "
-                f"{len(targets)} targets. Falling back to enumeration of up to "
-                f"{count:,} joint partitions for this specified state.",
+                "The exact search did not find the minimum partition of a "
+                f"{direction.name.lower()} with {len(mechanism)} mechanism units and "
+                f"{len(purview)} purview units. Evaluating up to {count:,} partitions "
+                "for this specified state instead.",
                 MechanismFallbackWarning,
                 stacklevel=2,
             )
@@ -339,13 +333,8 @@ def _find_mip_iit4(
     if partitions is None and _mechanism_mip.applicable(
         system, direction, mechanism, purview, mechanism_measure
     ):
-        find_single_state = _find_mip_single_state_from_tables
-        if len(specified_states) > 1:
-            shared = _mechanism_mip.shared_zero_selection(
-                system, direction, mechanism, purview, specified_states, repertoire
-            )
-            if shared is not None:
-                find_single_state = partial(find_single_state, shared_selection=shared)
+        known: dict[Any, Any] | None = {} if len(specified_states) > 1 else None
+        find_single_state = partial(_find_mip_single_state_from_tables, known=known)
 
     # Specified-state ties are resolved positionally downstream, so
     # results must arrive in input order, not completion order.

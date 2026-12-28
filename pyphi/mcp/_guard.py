@@ -17,16 +17,15 @@ from pyphi.cost import format_count
 # under IIT 4.0 computes a system irreducibility analysis before unfolding
 # distinctions, so it answers to both.
 #
-# SIA_PARTITION_LIMIT is the DIRECTED_SET_PARTITION count for 8 fully
-# connected binary units — the largest enumerated system-level analysis
-# admitted without confirmation (e.g. IIT 3.0, custom measures, or non-DP
-# partition schemes). For DP-eligible IIT 4.0 systems (9-20 units under
-# DIRECTED_SET_PARTITION + GID/II), the exact Dinkelbach-DP solver avoids
-# enumerating B_n(3) partitions and is instead gated by SIA_DP_UNIT_LIMIT
-# (~1.5M work units, admitting up to 16 units in ~1 minute) alongside
-# SPECIFIED_STATE_LIMIT (524,288 = 2 * 2^18). CES_SWEEP_LIMIT admits a fully
-# connected 6-unit binary cause-effect structure under JOINT_PARTITION_ALL
-# (31,938,830 sweeps) and refuses the 7-unit one (1,450,456,298 sweeps).
+# SIA_PARTITION_LIMIT is the number of directed set partitions of 8 units. It
+# applies if the partitions of the system are evaluated one by one, or all
+# together from tables. If most of them are left out by a search, or with
+# ``mip_search="UPPER_BOUND"``, SIA_UNIT_LIMIT applies instead (1.5 million work
+# units, which admits up to 16 units). CES_UNIT_LIMIT admits a fully connected
+# cause-effect structure of 7 binary units and refuses one of 8. If
+# the partitions of the mechanisms are evaluated one by one, CES_SWEEP_LIMIT
+# applies instead: it admits 6 units under JOINT_PARTITION_ALL (31,938,830
+# partitions) and refuses 7 (1,450,456,298).
 # COMPOSITION_WORK_LIMIT allows about six seconds for choosing among tied causes and
 # effects.
 #
@@ -40,9 +39,9 @@ from pyphi.cost import format_count
 # may still look modest over sparse connectivity. The guard's contribution is
 # to say so before any work rather than partway through the first sweep.
 SIA_PARTITION_LIMIT = 510_313
-SIA_DP_UNIT_LIMIT = 1_500_000
+SIA_UNIT_LIMIT = 1_500_000
 CES_SWEEP_LIMIT = 100_000_000
-CES_UPPER_BOUND_UNIT_LIMIT = 25_000_000
+CES_UNIT_LIMIT = 25_000_000
 SPECIFIED_STATE_LIMIT = 524_288
 COMPOSITION_WORK_LIMIT = 4_000_000
 GUARD_COUNT_BUDGET = 1_000_000
@@ -82,13 +81,14 @@ def runtime_budget(
 ) -> _work.Budget:
     """Return the limits on work that only becomes necessary while an analysis runs.
 
-    They apply to the comparison of tied specified states, to the choice among tied
+    They apply to the comparison of tied specified states, to the partitions that are
+    evaluated one at a time if a faster search gives no answer, to the choice among tied
     causes and effects, and to the number of relations that are listed one by one.
     """
     from pyphi.cache.cache_utils import memory_limit_bytes
 
     if estimate.system_solver in (
-        "dp",
+        "searched",
         "tabulated",
         "upper_bound",
         "upper_bound_factored",
@@ -99,6 +99,7 @@ def runtime_budget(
     return _work.Budget(
         {
             "specified-state pairs": pairs,
+            "system partitions": partition_limit,
             "Composition work units": COMPOSITION_WORK_LIMIT,
             "concrete relations": min(
                 RELATION_LIMIT, memory_limit_bytes() // (4 * RELATION_BYTES)
@@ -113,9 +114,9 @@ def refuse_if_large(
     n_units: int,
     *,
     sia_partition_limit: int = SIA_PARTITION_LIMIT,
-    sia_dp_unit_limit: int = SIA_DP_UNIT_LIMIT,
+    sia_unit_limit: int = SIA_UNIT_LIMIT,
     ces_sweep_limit: int = CES_SWEEP_LIMIT,
-    ces_upper_bound_unit_limit: int = CES_UPPER_BOUND_UNIT_LIMIT,
+    ces_unit_limit: int = CES_UNIT_LIMIT,
     specified_state_limit: int = SPECIFIED_STATE_LIMIT,
 ) -> None:
     """Raise an error if an analysis is estimated to need more work than a limit allows.
@@ -134,14 +135,11 @@ def refuse_if_large(
     # (name, count, limit, exact) — ``exact`` marks an axis whose count does
     # not depend on the counting walk, so capping never makes it a lower bound.
     solver = getattr(estimate, "system_solver", None)
-    if solver in ("dp", "upper_bound", "upper_bound_factored"):
-        axis_label = (
-            "system DP work units" if solver == "dp" else "upper-bound system work units"
-        )
+    if solver in ("searched", "upper_bound", "upper_bound_factored"):
         sia_axis: tuple[str, int | None, int, bool] = (
-            axis_label,
+            "system search work units",
             estimate.system_partition_units,
-            sia_dp_unit_limit,
+            sia_unit_limit,
             True,
         )
     else:
@@ -151,12 +149,11 @@ def refuse_if_large(
             sia_partition_limit,
             False,
         )
-    mech_solver = getattr(estimate, "mechanism_solver", None)
-    if mech_solver == "upper_bound":
+    if getattr(estimate, "mechanism_solver", None) == "fast":
         ces_axis: tuple[str, int | None, int, bool] = (
-            "upper-bound distinction work units",
+            "distinction work units",
             estimate.distinction_units,
-            ces_upper_bound_unit_limit,
+            ces_unit_limit,
             False,
         )
     else:
@@ -188,9 +185,8 @@ def refuse_if_large(
     # Unfiltered distinctions skip both system searches.
     system_level = (
         "system partitions",
-        "system DP work units",
+        "system search work units",
         "IIT 3.0 per-cut concept work units",
-        "upper-bound system work units",
         "specified-state evaluations",
     )
     walk_capped = (

@@ -50,9 +50,7 @@ class Direction(IntEnum):
 
     __format__ = object.__format__
 
-    def order(
-        self, mechanism: tuple[int, ...], purview: tuple[int, ...]
-    ) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    def order[T](self, mechanism: T, purview: T) -> tuple[T, T]:
         """Return the mechanism and purview in the order of time.
 
         Connections run from the first to the second. A cause purview is one
@@ -60,14 +58,13 @@ class Direction(IntEnum):
 
         Parameters
         ----------
-        mechanism : tuple[int, ...]
-            The indices of the units in the mechanism.
-        purview : tuple[int, ...]
-            The indices of the units in the purview.
+        mechanism, purview : object
+            The mechanism and the purview, or something about each of them, such as
+            its size.
 
         Returns
         -------
-        tuple[tuple[int, ...], tuple[int, ...]]
+        tuple
             ``(purview, mechanism)`` for ``CAUSE`` and ``(mechanism, purview)``
             for ``EFFECT``.
 

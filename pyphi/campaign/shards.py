@@ -130,14 +130,13 @@ def plan_ces_shards(
     list of CESShardSpec
         The tasks, with their estimated cost and memory.
     """
-    from pyphi.formalism.iit4._mechanism_mip import config_mechanism_solver
-    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
+    from pyphi.formalism.iit4 import _mechanism_mip
 
     if workloads is None:
         workloads = mechanism_workloads(
             system.substrate, subset=system.unit_indices, scope=scope, limit=limit
         )
-    fast_mech = config_uses_fast_mechanism_kernel()
+    fast_mech = _mechanism_mip.config_uses_fast_mechanism_kernel()
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []
@@ -180,16 +179,11 @@ def plan_ces_shards(
             undivided = []
             for purview, weight, memory in triples:
                 parts = 1
-                if (
-                    weight > units_per_job
-                    and config_mechanism_solver(
-                        len(mechanism),
-                        len(purview),
-                        direction,
-                        fast_kernel_enabled=fast_mech,
-                    )
+                enumerated = not fast_mech or (
+                    _mechanism_mip.solver(len(mechanism), len(purview), direction)
                     == "enumerated"
-                ):
+                )
+                if weight > units_per_job and enumerated:
                     # Rung 3: divide the partitions of this purview.
                     count = partition_sweep_count(len(mechanism), len(purview))
                     parts = min(math.ceil(weight / units_per_job), count)

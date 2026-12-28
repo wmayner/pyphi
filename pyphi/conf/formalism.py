@@ -138,17 +138,18 @@ class IITConfig:
     every connection, even those from a unit to itself (default ``False``). For
     a system of one unit it always does, because there is no other partition."""
     mip_search: str = "EXACT"
-    """How the minimum partition is searched for under IIT 4.0. ``"EXACT"``
-    (default) finds the minimum over every partition of the scheme.
+    """How the minimum partition of a system is searched for under IIT 4.0.
+    ``"EXACT"`` (default) finds the minimum over every partition of the scheme.
     ``"UPPER_BOUND"`` is for systems that are too large for that: it evaluates
     only the partitions that a faster search proposes, each of them exactly, and
-    can miss the minimum. ``partition_margin`` and ``purview_margin`` are then
-    ``None``, and ``sia.partition_score`` is an upper bound on the smallest
-    normalized φ for the specified state, before the intrinsic-information
-    requirement; ``sia.phi`` itself is not a bound. For a sparse system with
-    more than 2²⁴ states, the specified state is also found by a search, and
+    can miss the minimum. ``sia.partition_margin`` is then ``None``, and
+    ``sia.partition_score`` is an upper bound on the smallest normalized φ for the
+    specified state, before the intrinsic-information requirement; ``sia.phi``
+    itself is not a bound. For a sparse system with more than 2²⁴ states, the
+    specified state is also found by a search, and
     ``sia.specified_state_certified`` says whether it is proved to be the right
-    one. See :doc:`the guide to large systems </howto/large-systems>`."""
+    one. The minimum partition of a mechanism is always found exactly. See
+    :doc:`the guide to large systems </howto/large-systems>`."""
     distinction_phi_normalization: str = "NUM_CONNECTIONS_CUT"
     """What the φ of a mechanism over each partition is divided by when partitions
     are compared to find the minimum. ``"NUM_CONNECTIONS_CUT"`` (default) is the

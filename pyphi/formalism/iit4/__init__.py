@@ -21,7 +21,6 @@ formalism it also applies the intrinsic-information requirement of Mayner et al.
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -32,11 +31,12 @@ from dataclasses import field
 from dataclasses import replace
 from typing import Any
 
+from pyphi import _work
+from pyphi import combinatorics
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import measures
 from pyphi import numerics
-from pyphi import resolve_ties
 from pyphi import utils
 from pyphi import validate
 from pyphi._composition_evidence import StatePair
@@ -87,7 +87,6 @@ from pyphi.models.explanation import binding_direction_finding
 from pyphi.models.explanation import phi_for_display
 from pyphi.models.explanation import reasons_section
 from pyphi.models.explanation import requirement_binding_finding
-from pyphi.models.explanation import sia_runner_up_key
 from pyphi.models.explanation import sia_runner_up_strategy
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.partitions import DirectedBipartition
@@ -99,6 +98,7 @@ from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
 from pyphi.parallel import false as _false
+from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
 from pyphi.provenance import HasProvenance
@@ -110,7 +110,6 @@ from pyphi.relations import relations as compute_relations
 from pyphi.serializable import Serializable
 from pyphi.system import System
 
-from . import _partition_scores
 from . import _system_mip
 from . import _upper_bound_mip
 
@@ -1683,7 +1682,7 @@ def _make_fast_mip_finder(
 
         return _upper_bound
 
-    if not _system_mip.applicable(system, partition_scheme, system_measure, directions):
+    if not _system_mip.applicable(system, partition_scheme, system_measure):
         return None
 
     def _from_tables(
@@ -1979,12 +1978,11 @@ def _search_sia(  # noqa: C901
             partition_filter = is_disconnecting_partition
         elif (
             partition_scheme == "DIRECTED_SET_PARTITION"
-            and system_partition_types[partition_scheme]
-            is _system_mip.directed_set_partitions
+            and system_partition_types[partition_scheme] is directed_set_partitions
         ):
-            partition_total = _system_mip._directed_set_partition_count(
+            partition_total = combinatorics.directed_set_partition_count(
                 len(system),
-                bool(config.formalism.iit.system_partition_include_total),
+                include_total=bool(config.formalism.iit.system_partition_include_total),
             )
     elif isinstance(partitions, Sequence):
         partition_total = len(partitions)
@@ -2064,7 +2062,8 @@ def _search_sia(  # noqa: C901
             found = fast_finder(pair_state)
             if found is not None:
                 return found
-        _system_mip.charge_general_fallback(len(system))
+        if partition_total is not None:
+            _work.charge("system partitions", partition_total)
         return _find_mip_for_fixed_state(
             system=system,
             system_state=pair_state,
@@ -2093,8 +2092,6 @@ def _search_sia(  # noqa: C901
         if apply_cap:
             mip_sia = _apply_ii_cap(mip_sia, _alphabet_sizes_unless_binary(system))
     else:
-        from pyphi import _work
-
         _work.charge("specified-state pairs", len(cause_specs) * len(effect_specs))
         per_pair_sias: dict[tuple, SystemIrreducibilityAnalysis] = {}
         for c in cause_specs:
@@ -2530,105 +2527,52 @@ def _find_mip_from_tables(
     """Find the minimum partition for one pair of specified states by the exact search
     of :mod:`~pyphi.formalism.iit4._system_mip`.
 
-    That search selects the partitions. Each selected partition is then evaluated
-    by :func:`evaluate_partition`, so the analysis and its ties hold the values that
+    The partition that it finds and the ties are then evaluated by
+    :func:`evaluate_partition`, so the analysis and its ties hold the values that
     evaluating every partition would give.
 
     Returns
     -------
     SystemIrreducibilityAnalysis or None
         The analysis of the minimum partition. ``None`` if the search gives no
-        answer, or if its φ over a selected partition differs from that of
+        answer, or if its φ over one of these partitions differs from that of
         :func:`evaluate_partition`, which gives a warning. The caller then
         evaluates every partition.
     """
-    selection = _system_mip.find_minimum_partition(
-        system,
-        {
-            direction: tuple(system_state.require(direction).state)
-            for direction in directions
-        },
-    )
-    if selection is None:
-        return None
-    intrinsic_differentiation = {
-        direction: intrinsic_differentiation_value(
-            direction, system, system_state.require(direction).state
-        )
+    states = {
+        direction: tuple(system_state.require(direction).state)
         for direction in directions
     }
-    evaluated: dict[int, SystemIrreducibilityAnalysis] = {}
+    minimum = _system_mip.minimum_partition(system, states)
+    if minimum is None:
+        return None
+    intrinsic_differentiation = {
+        direction: intrinsic_differentiation_value(direction, system, state)
+        for direction, state in states.items()
+    }
 
     def evaluate(partition: Any) -> SystemIrreducibilityAnalysis:
-        if id(partition) not in evaluated:
-            evaluated[id(partition)] = evaluate_partition(
-                partition,
-                system,
-                system_state,
-                system_measure=system_measure,
-                directions=directions,
-                intrinsic_differentiation=intrinsic_differentiation,
-                capture_provenance=False,
-            )
-        return evaluated[id(partition)]
+        return evaluate_partition(
+            partition,
+            system,
+            system_state,
+            system_measure=system_measure,
+            directions=directions,
+            intrinsic_differentiation=intrinsic_differentiation,
+            capture_provenance=False,
+        )
 
-    # If φₛ is zero, the partitions after the first are not evaluated.
-    ties = tuple(resolve_ties.one_if_reducible(map(evaluate, selection.ties)))
-    for tied, expected in zip(ties, selection.signed_phi, strict=False):
-        assert tied.signed_phi is not None
-        # numerics: exact — self-check of the tables at a fixed tolerance.
-        if not math.isclose(
-            float(tied.signed_phi), expected, rel_tol=1e-11, abs_tol=1e-11
-        ):
-            warnings.warn(
-                "The factor tables give integrated information "
-                f"{expected!r} over {tied.partition}, but evaluating the "
-                f"partition gives {float(tied.signed_phi)!r}. Searching "
-                "partitions one at a time instead; please report this.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-            return None
+    ties = minimum.evaluated(evaluate)
+    if ties is None:
+        return None
     mip_sia = ties[0]
-    if selection.complete:
-        replay = selection.replay or _partition_scores.Replay(
-            system, {d: tuple(system_state.require(d).state) for d in directions}
-        )
-        runner_up_key, key_is_normalized = sia_runner_up_key(
-            config.formalism.iit.sia_tie_resolution
-        )
-        if selection.runner_up is not None:
-            runner_up = evaluate(selection.runner_up)
-            # Reuse the precomputed exact gap when the runner-up key is the
-            # uncapped normalized score (under the 2026 cap, raw phi can be
-            # capped independently of the GID replay).
-            if key_is_normalized and selection.runner_up_gap is not None:
-                gap = selection.runner_up_gap
-            else:
-                gap = replay.gap(
-                    mip_sia,
-                    runner_up,
-                    sia_runner_up_strategy(config.formalism.iit.sia_tie_resolution),
-                    float(runner_up_key(mip_sia)),
-                    float(runner_up_key(runner_up)),
-                )
-            _set(
-                mip_sia,
-                "runner_up",
-                RunnerUp(
-                    partition=runner_up.partition,
-                    phi=runner_up.phi,
-                    normalized_phi=(
-                        runner_up.normalized_phi if key_is_normalized else None
-                    ),
-                    gap=gap,
-                ),
-            )
-        if selection.zero_margin:
-            _set(mip_sia, "partition_margin", 0.0)
-        elif selection.nearest:
-            margin = replay.margin(mip_sia, (evaluate(p) for p in selection.nearest))
-            _set(mip_sia, "partition_margin", margin)
+    _set(mip_sia, "partition_margin", minimum.margin)
+    rule = sia_runner_up_strategy(config.formalism.iit.sia_tie_resolution)
+    if (following := minimum.runner_up(rule)) is not None:
+        partition, phi, normalized_phi, gap = following
+        if "NORMALIZED" not in rule:
+            normalized_phi = None
+        _set(mip_sia, "runner_up", RunnerUp(partition, phi, normalized_phi, gap))
     for tied_mip in ties:
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()

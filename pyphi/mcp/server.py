@@ -38,7 +38,6 @@ from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.cost import estimate_analysis
 from pyphi.cost import format_count
 from pyphi.formalism.iit4 import _escalation
-from pyphi.formalism.iit4 import _system_mip
 
 from . import _campaign
 from . import _guard
@@ -82,9 +81,9 @@ from .registry import FORGOTTEN
 # Module-level guard and inspection knobs (kept here so tests can monkeypatch
 # them on ``pyphi.mcp.server`` without coupling to internal helper modules).
 _SIA_PARTITION_LIMIT = _guard.SIA_PARTITION_LIMIT
-_SIA_DP_UNIT_LIMIT = _guard.SIA_DP_UNIT_LIMIT
+_SIA_UNIT_LIMIT = _guard.SIA_UNIT_LIMIT
 _CES_SWEEP_LIMIT = _guard.CES_SWEEP_LIMIT
-_CES_UPPER_BOUND_UNIT_LIMIT = _guard.CES_UPPER_BOUND_UNIT_LIMIT
+_CES_UNIT_LIMIT = _guard.CES_UNIT_LIMIT
 _SPECIFIED_STATE_LIMIT = _guard.SPECIFIED_STATE_LIMIT
 _GUARD_COUNT_BUDGET = _guard.GUARD_COUNT_BUDGET
 _INSPECT_MAX_CHARS = _inspect.INSPECT_MAX_CHARS
@@ -112,9 +111,9 @@ def _refuse_if_large(estimate: Any, compute: str, n_units: int) -> None:
         compute,
         n_units,
         sia_partition_limit=_SIA_PARTITION_LIMIT,
-        sia_dp_unit_limit=_SIA_DP_UNIT_LIMIT,
+        sia_unit_limit=_SIA_UNIT_LIMIT,
         ces_sweep_limit=_CES_SWEEP_LIMIT,
-        ces_upper_bound_unit_limit=_CES_UPPER_BOUND_UNIT_LIMIT,
+        ces_unit_limit=_CES_UNIT_LIMIT,
         specified_state_limit=_SPECIFIED_STATE_LIMIT,
     )
 
@@ -562,7 +561,6 @@ def _run_analysis(
     """
     compute_arg = _compute_arg(compute)
     budget = None
-    fallback_rows = None
     check_composition: Callable[[], None] | None = None
     if not confirm_large:
         estimate = estimate_analysis(
@@ -579,10 +577,8 @@ def _run_analysis(
         budget = _guard.runtime_budget(
             estimate,
             partition_limit=_SIA_PARTITION_LIMIT,
-            solver_limit=_SIA_DP_UNIT_LIMIT,
+            solver_limit=_SIA_UNIT_LIMIT,
         )
-        if estimate.system_solver == "dp":
-            fallback_rows = _SIA_PARTITION_LIMIT
 
         def check_full_structure() -> None:
             # Scope governs the requested output. The preceding state
@@ -610,27 +606,15 @@ def _run_analysis(
 
         check_composition = check_full_structure
 
-    try:
-        with (
-            _system_mip.fallback_limit(fallback_rows),
-            _work.using(budget),
-            _escalation.guard(check_composition),
-        ):
-            return pyphi.analyze(
-                substrate,
-                state,
-                subset=subset,
-                compute=compute_arg,
-                scope=scope,
-                congruent=congruent,
-            )
-    except _system_mip.FallbackLimitReached as exc:
-        raise ValueError(
-            "Dynamic programming fell back to enumerating system partitions. "
-            f"This exceeds the soft limit of {_SIA_PARTITION_LIMIT:,} "
-            "fallback rows. Pass confirm_large=true to allow the additional "
-            "work, which may take a long time and exhaust memory."
-        ) from exc
+    with _work.using(budget), _escalation.guard(check_composition):
+        return pyphi.analyze(
+            substrate,
+            state,
+            subset=subset,
+            compute=compute_arg,
+            scope=scope,
+            congruent=congruent,
+        )
 
 
 @_tool

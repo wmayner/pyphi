@@ -14,7 +14,10 @@ from dataclasses import field
 from typing import Literal
 
 type Axis = Literal[
-    "specified-state pairs", "Composition work units", "concrete relations"
+    "specified-state pairs",
+    "system partitions",
+    "Composition work units",
+    "concrete relations",
 ]
 
 
@@ -26,6 +29,7 @@ class Budget:
     ----------
     limits : Mapping[str, int]
         The largest amount of each kind of work: ``"specified-state pairs"``,
+        ``"system partitions"`` (those that are evaluated one at a time),
         ``"Composition work units"`` or ``"concrete relations"``. A kind that is not
         in it has no limit.
     used : dict[str, int]

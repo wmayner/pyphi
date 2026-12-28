@@ -1,5 +1,6 @@
 import itertools
 
+import numpy as np
 import pytest
 
 from pyphi import Direction
@@ -12,6 +13,8 @@ from pyphi.models import JointBipartition
 from pyphi.models import JointPartition
 from pyphi.models import JointTripartition
 from pyphi.models import Part
+from pyphi.partition import _direction_chunks
+from pyphi.partition import _k_partition_key
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_bipartition
 from pyphi.partition import directed_set_partitions
@@ -651,6 +654,28 @@ def test_complete_joint_partition_handles_empty_and_list_schemes(monkeypatch):
     with config.override({"iit.mechanism_partition_scheme": "LIST_SCHEME"}):
         part = complete_joint_partition((0,), (1,))
         assert part.mechanism == (0,) and part.purview == (1,)
+
+
+def test_key_of_a_partition_into_k_parts_gives_its_place():
+    for n in range(1, 9):
+        for k in range(1, n + 1):
+            keys = [
+                _k_partition_key(tuple(map(tuple, parts)), n)
+                for parts in k_partitions(range(n), k)
+            ]
+            assert keys == sorted(set(keys))
+
+
+@pytest.mark.parametrize("cache_limit", [2, 11])
+def test_directions_of_the_parts_in_chunks(cache_limit):
+    for n_parts in range(2, 7):
+        every = np.array(list(itertools.product((0, 1, 2), repeat=n_parts)))
+        distinct = (every == 0).any(axis=1) & (every == 1).any(axis=1)
+        distinct[0] = True
+        for max_rows in (1, 7, 13, 50):
+            chunks = list(_direction_chunks(n_parts, max_rows, cache_limit=cache_limit))
+            assert all(0 < len(chunk) <= max_rows for chunk in chunks)
+            np.testing.assert_array_equal(np.concatenate(chunks), every[distinct])
 
 
 def test_part_directions_cache_is_registered():

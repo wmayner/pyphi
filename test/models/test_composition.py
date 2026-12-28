@@ -370,3 +370,15 @@ def test_relabeling_recovers_the_joint_maximum(noise, expected):
             copies = [d for d in result.distinctions if set(d.mechanism) <= {3, 4, 5, 6}]
             assert len(copies) == 15
             assert all(d.cause.purview == (int(not swap),) for d in copies)
+
+
+def test_ring_with_ten_million_combinations():
+    """Only 1,280 of the 10,077,696 combinations differ in what decides Φ.
+
+    An independent search over integers found the same maximum, and so did a comparison
+    of all combinations that differ.
+    """
+    with config.override(**presets.iit4_2026, progress_bars=False):
+        system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
+        relations = system.ces().relations
+    assert float(relations.sum_phi()) == pytest.approx(40.76703905787193, rel=1e-12)

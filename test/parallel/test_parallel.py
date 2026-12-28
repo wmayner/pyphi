@@ -562,23 +562,23 @@ def test_thread_scheduler_single_worker_pool_reuse_and_ragged():
         assert list(res) == [11, 22]
 
 
-def test_find_mice_keeps_table_kernel_when_parallel_below_threshold(monkeypatch):
-    """Enabling global parallel=True must not bypass find_mice_from_tables when below threshold."""
+def test_few_purviews_are_searched_even_if_parallel(monkeypatch):
+    """``parallel=True`` changes the search over purviews only if there are many."""
     from pyphi import config
     from pyphi import examples
     from pyphi.conf import presets
     from pyphi.direction import Direction
-    from pyphi.formalism.iit4 import _mechanism_mip
+    from pyphi.formalism.iit4 import _purview_search
 
     calls = 0
-    orig = _mechanism_mip.find_mice_from_tables
+    orig = _purview_search.find_mice
 
     def spy(*args, **kwargs):
         nonlocal calls
         calls += 1
         return orig(*args, **kwargs)
 
-    monkeypatch.setattr(_mechanism_mip, "find_mice_from_tables", spy)
+    monkeypatch.setattr(_purview_search, "find_mice", spy)
     with config.override(**presets.iit4_2026, parallel=True, progress_bars=False):
         system = examples.basic_system()
         system.find_mice(Direction.CAUSE, (0,))

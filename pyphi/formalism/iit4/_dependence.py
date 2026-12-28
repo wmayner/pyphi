@@ -48,13 +48,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import connectivity as _connectivity
+from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.core.tpm import _dyadic
 from pyphi.direction import Direction
 from pyphi.types import Purview
 
 from . import _kernels
-from . import _partition_scores
 
 MAX_UNITS = 62
 """Largest system to test. Its subsets fit in a signed 64-bit mask."""
@@ -76,16 +76,24 @@ entry is None for a table above :data:`MAX_CELLS`."""
 def applies(system: Any) -> bool:
     """Whether the configuration lets purviews with certain φ = 0 be left out.
 
-    This requires the generalized intrinsic difference over all joint partitions,
-    with the minimum partition chosen by φ or normalized φ. The purviews must be
-    ranked by one of these too, so that a purview with φ = 0 never displaces one
-    with positive φ.
+    A partition that changes nothing proves that φ is zero if all joint partitions are
+    compared by the generalized intrinsic difference, and the minimum partition is chosen
+    by φ or normalized φ. The purviews must be ranked by one of these too, so that a
+    purview with φ = 0 never displaces one with positive φ.
     """
-    from . import _mechanism_mip
+    from pyphi import resolve_ties
 
+    from . import _mechanism_mip
+    from . import _purview_search
+
+    iit = config.formalism.iit
+    leaders = resolve_ties.POSITIVE_BEATS_ZERO
     return (
         len(system.unit_indices) <= MAX_UNITS
-        and _mechanism_mip.certifies_zeros()
+        and _mechanism_mip.config_uses_fast_mechanism_kernel()
+        and not leaders.isdisjoint(_mechanism_mip.partition_rules()[:1])
+        and _purview_search.ranks_purviews()
+        and not leaders.isdisjoint(_purview_search.rules(iit.purview_tie_resolution)[:1])
         and _kernels.supports(system)
     )
 
@@ -93,32 +101,20 @@ def applies(system: Any) -> bool:
 def _likelihoods(
     system: Any, tables: _kernels.FactorTables, unit: int, direction: Direction
 ) -> list[NDArray[np.object_]]:
-    """Collect every integer likelihood from which φ may be computed.
+    """Return the likelihood of each state of a target in integers.
 
-    The rounded table of a cause can lose a dependence that the exact
-    evaluation recovers from the counts before a background is averaged, or from
-    the likelihood before it underflows.
+    A cause has only the current state. The integers have one axis for each input.
     """
-    if direction == Direction.EFFECT:
-        return [
-            _dyadic.integers(tables.effect_likelihood(unit, letter))[0]
-            for letter in range(tables.alphabet_sizes[unit])
-        ]
-    found = [_dyadic.integers(tables.cause_likelihood(unit))[0]]
-    if unit in tables.cause_counts:
-        counts = tables.cause_counts[unit]
-    else:
-        counts = _partition_scores.background_counts(
-            system, unit, tables.cause_inputs[unit]
-        )
-        tables.cause_counts[unit] = counts
-    if counts is not None:
-        found.append(counts[0])
-    if unit in tables.cause_tails:
-        mantissas, exponents = tables.cause_tails[unit]
-        shifts = exponents.astype(object) - int(exponents.min())
-        found.append(_dyadic.integers(mantissas)[0] << shifts)
-    return found
+    effect = direction == Direction.EFFECT
+    inputs = (tables.effect_inputs if effect else tables.cause_inputs)[unit]
+    laws: list[NDArray[np.object_]] = []
+    for state in range(tables.alphabet_sizes[unit]) if effect else [None]:
+        cells, _ = _kernels.exact_likelihood(system, direction, unit, state)
+        if cells.dtype != object:
+            cells, _ = _dyadic.integers(cells)
+        others = tuple(range(len(inputs), cells.ndim))
+        laws.append(np.asarray(cells.sum(axis=others), dtype=object))
+    return laws
 
 
 def _interactions(likelihood: NDArray[np.object_]) -> NDArray[np.bool_]:
@@ -195,6 +191,50 @@ def _links(
     return reads[index]
 
 
+def linked_positions(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Sequence[Purview],
+) -> list[tuple[int, ...]]:
+    """Return the positions in each purview of the units linked with the mechanism.
+
+    An effect purview unit is linked if its likelihood depends on the mechanism, once the
+    inputs outside the mechanism are averaged. A cause purview unit is linked if the
+    likelihood of some mechanism unit depends on it, once the inputs outside the purview
+    are averaged.
+
+    The state of the other units changes φ only through the selectivity, which is
+    multiplied by the probability of that state. φ over every partition is therefore the
+    same for two states of a purview that differ only in units that aren't linked and
+    have the same selectivity.
+    """
+    everything = [tuple(range(len(purview))) for purview in purviews]
+    if not purviews or len(system.unit_indices) > MAX_UNITS:
+        return everything
+    tables = _kernels.factor_tables(system)
+    bits = {unit: 1 << i for i, unit in enumerate(tables.units)}
+    masks = np.array([sum(map(bits.__getitem__, z)) for z in purviews], dtype=np.int64)
+    if direction == Direction.EFFECT:
+        whole = np.array([sum(map(bits.__getitem__, mechanism))], dtype=np.int64)
+        units = {unit for purview in purviews for unit in purview}
+        linked = masks & sum(
+            bits[u] for u in units if _links(system, u, direction, whole, tables)[0]
+        )
+    else:
+        linked = np.zeros_like(masks)
+        for unit in mechanism:
+            linked |= _links(system, unit, direction, masks, tables)
+    return [
+        positions
+        if mask == some
+        else tuple(i for i in positions if bits[purview[i]] & some)
+        for purview, positions, mask, some in zip(
+            purviews, everything, masks.tolist(), linked.tolist(), strict=True
+        )
+    ]
+
+
 def certain_zeros(
     system: Any,
     direction: Direction,
@@ -256,132 +296,6 @@ def certain_zeros(
         if np.array_equal(grown, group):
             return np.asarray(zero | (group != linked), dtype=np.bool_)
         group = grown
-
-
-def _unlinked_effect_max(tables: _kernels.FactorTables, unit: int) -> float:
-    """Return ``max_z p_e(z | ∅)`` for one unit without building its subset table."""
-    likelihood = tables.effect_likelihood
-    n = likelihood(unit, 0).size
-    if n > MAX_CELLS:
-        # An oversize table can be unlinked by connectivity alone. Avoid
-        # summing it or guessing the probability used to scale state gaps.
-        return math.nan
-    return min(
-        1.0,
-        max(
-            math.fsum(likelihood(unit, letter).reshape(-1)) / n
-            for letter in range(tables.alphabet_sizes[unit])
-        ),
-    )
-
-
-def purview_extensions(
-    system: Any,
-    direction: Direction,
-    mechanism: tuple[int, ...],
-    purviews: Sequence[Purview],
-) -> dict[int, tuple[int, float]]:
-    """Map each purview with unlinked units to its linked core and scale factor.
-
-    When a purview ``Z`` splits into linked units ``Z_0`` and unlinked units
-    ``F``, every disintegrating partition ``θ`` of ``(M, Z)`` restricts to a
-    disintegrating partition ``θ|_{Z_0}`` of ``(M, Z_0)`` with
-    ``φ(M, Z, z, θ) = p(z_F) · φ(M, Z_0, z_0, θ|_{Z_0})``. The maximum possible φ
-    over ``θ`` is at most that over ``θ|_{Z_0}`` plus a constant ``Δ``, and equals
-    this sum when ``F`` joins the part with no mechanism units. If the minimum
-    partition is chosen by φ or normalized φ, this gives the bound in
-    :mod:`pyphi.formalism.iit4._purview_extensions` for each fixed state. Changing
-    the specified state can break the bound.
-
-    Parameters
-    ----------
-    system : pyphi.system.System
-        A system supported by the factor tables with at most :data:`MAX_UNITS`
-        units.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    mechanism : tuple[int, ...]
-        The mechanism units.
-    purviews : Sequence[tuple[int, ...]]
-        Candidate purviews in search order.
-
-    Returns
-    -------
-    dict[int, tuple[int, float]]
-        ``index -> (core_index, factor)`` for every purview at ``index`` in
-        ``purviews`` that has both linked units (whose core purview also
-        appears in ``purviews``, at ``core_index``) and at least one unlinked
-        purview unit. ``factor`` is ``max_{z_F} p_e(z_F | ∅)`` for effects and
-        ``1 / |Ω_F|`` for causes.
-    """
-    if (
-        len(purviews) <= 1
-        or not mechanism
-        or direction not in (Direction.CAUSE, Direction.EFFECT)
-    ):
-        return {}
-    tables = _kernels.factor_tables(system)
-    units = tables.units
-    if len(units) > MAX_UNITS:
-        return {}
-    slot = {u: i for i, u in enumerate(units)}
-    bits = {u: 1 << i for u, i in slot.items()}
-    try:
-        mech_mask = sum(map(bits.__getitem__, mechanism))
-        masks = np.array(
-            [sum(map(bits.__getitem__, z)) for z in purviews], dtype=np.int64
-        )
-    except KeyError:
-        # Leave invalid candidates to the ordinary validation path.
-        return {}
-
-    if direction == Direction.EFFECT:
-        whole = np.array([mech_mask], dtype=np.int64)
-        spanned = int(np.bitwise_or.reduce(masks, initial=0))
-        linked_purview = 0
-        for i, u in enumerate(units):
-            if (spanned >> i) & 1 and _links(system, u, direction, whole, tables)[0]:
-                linked_purview |= 1 << i
-        core_masks = masks & linked_purview
-    else:
-        linked = np.zeros_like(masks)
-        for u in mechanism:
-            linked |= _links(system, u, direction, masks, tables)
-        core_masks = masks & linked
-
-    free_masks = masks ^ core_masks
-    is_ext = (core_masks != 0) & (free_masks != 0)
-    core_pos: dict[int, int] = {}
-    if is_ext.any():
-        core_indices = np.flatnonzero((free_masks == 0) & (core_masks != 0))
-        for idx in core_indices.tolist():
-            core_pos.setdefault(int(masks[idx]), idx)
-    if not core_pos:
-        return {}
-
-    ext_indices = np.flatnonzero(is_ext)
-    ext_cores = core_masks[ext_indices]
-    ext_free = free_masks[ext_indices]
-    spanned_free = int(np.bitwise_or.reduce(ext_free))
-
-    alphas = np.ones(len(ext_indices), dtype=np.float64)
-    for i, u in enumerate(units):
-        if (spanned_free >> i) & 1:
-            unit_factor = (
-                1.0 / tables.alphabet_sizes[u]
-                if direction == Direction.CAUSE
-                else _unlinked_effect_max(tables, u)
-            )
-            alphas = np.where((ext_free >> i) & 1, alphas * unit_factor, alphas)
-
-    result: dict[int, tuple[int, float]] = {}
-    for idx, cm, alpha in zip(
-        ext_indices.tolist(), ext_cores.tolist(), alphas.tolist(), strict=True
-    ):
-        core_idx = core_pos.get(cm)
-        if core_idx is not None and math.isfinite(alpha):
-            result[idx] = (core_idx, alpha)
-    return result
 
 
 def _canonical(purviews: Iterable[Purview]) -> tuple[Purview, ...]:

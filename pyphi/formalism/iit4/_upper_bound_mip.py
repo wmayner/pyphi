@@ -1,16 +1,16 @@
 # pyright: strict
-"""Heuristic search for partitions with low φ, for large systems and mechanisms.
+"""Heuristic search for system partitions with low φ, for large systems.
 
-These searches are used when ``config.formalism.iit.mip_search`` is
-``"UPPER_BOUND"``. They evaluate a selection of partitions instead of proving
-which one is the minimum. Each φ they report is exact for a valid partition of
-the configured scheme. For a fixed specified state, its normalized φ is
-therefore an upper bound on that of the minimum partition. φ itself need not be
-an upper bound, because the minimum partition is the one with the least
-normalized φ. For a system, normalized φ here is the value before the
-intrinsic-information requirement, which can change the order of the values.
+The search is used when ``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``. It
+evaluates a selection of partitions instead of proving which one is the minimum. Each
+φ that it reports is exact for a valid partition of the configured scheme. For a fixed
+specified state, its normalized φ is therefore an upper bound on that of the minimum
+partition. φ itself need not be an upper bound, because the minimum partition is the
+one with the least normalized φ. Normalized φ here is the value before the
+intrinsic-information requirement, which can change the order of the values. The
+minimum partitions of mechanisms are always searched for exactly.
 
-*Systems* (:func:`find_system_mip`). A partition is evaluated from a table for
+*The search* (:func:`find_system_mip`). A partition is evaluated from a table for
 each unit over the sets of its own inputs, so sparsely connected systems can be
 large. The search starts from the cuts of single units, from divisions
 suggested by how strongly each connection affects the probabilities, from the
@@ -27,16 +27,8 @@ a partition is the same. Whatever ``mip_search`` is,
 states of a large system in this way too, and accepts them only if they are
 proved to be the unique maxima.
 
-*Mechanisms* (:func:`search_mechanism_mip`). The search first finds the best
-partition that divides the units at the earlier end of the connections into two
-blocks. It considers every division of up to 14 units, and a selection above. It
-then tries single units as blocks, and improves the best candidates by one
-change at a time. For causes it also tries severing all the inputs of one
-mechanism unit. Mechanism and purview have at most :data:`MAX_MECHANISM_UNITS`
-units each.
-
-Because the searches are not exhaustive, ``partition_margin`` is ``None`` and
-tied partitions are not reported.
+Because the search is not exhaustive, ``partition_margin`` is ``None`` and tied
+partitions are not reported.
 """
 
 from __future__ import annotations
@@ -44,7 +36,6 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
-from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import Any
@@ -59,7 +50,6 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
-from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models import StateSpecification
@@ -71,8 +61,6 @@ from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 
 from . import _kernels
-from . import _separable_mip
-from ._kernels import MechanismFactors
 
 # Part-direction codes for directed set partitions (Albantakis et al. 2023, Eq. 16).
 _CAUSE_DIR = 0
@@ -84,12 +72,6 @@ _TWO_BLOCK_DIRS = (
     [_EFFECT_DIR, _CAUSE_DIR],
     [_COMPLETE_DIR, _COMPLETE_DIR],
 )
-
-MAX_MECHANISM_UNITS = 16
-"""Largest mechanism or purview size searched by :func:`search_mechanism_mip`."""
-
-_EXACT_TWO_BLOCK_MAX_SOURCES = 14
-"""Largest number of sources for which every division into two blocks is tried."""
 
 _CutKey = tuple[float, float, float]
 
@@ -1875,473 +1857,7 @@ def _factored_cut_result(
     )
 
 
-# ============================================================================
-# Mechanism MIP upper-bound search (JOINT_PARTITION_ALL)
-# ============================================================================
-
-
-def _bits_to_tuple(mask: int) -> tuple[int, ...]:
-    out: list[int] = []
-    rem = mask
-    while rem:
-        lsb = rem & -rem
-        out.append(lsb.bit_length() - 1)
-        rem ^= lsb
-    return tuple(out)
-
-
-def _to_positional_partition(
-    direction: Direction,
-    source_blocks: Sequence[int],
-    slots: Sequence[int],
-    n_sources: int,
-    n_targets: int,
-) -> _separable_mip.PositionalPartition:
-    """Convert ``(source_blocks, target_slots)`` into a valid ``PositionalPartition``."""
-    by_slot: dict[int, list[int]] = {}
-    for target, slot in enumerate(slots):
-        by_slot.setdefault(int(slot), []).append(target)
-
-    unused_mask = 0
-    used_pairs: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
-    for idx, block_mask in enumerate(source_blocks, start=1):
-        tgts = by_slot.get(idx)
-        if tgts:
-            used_pairs.append((_bits_to_tuple(block_mask), tuple(tgts)))
-        else:
-            unused_mask |= block_mask
-
-    empty_src_tgts = tuple(by_slot.get(0, ()))
-    parts: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
-    if direction == Direction.EFFECT:
-        if empty_src_tgts:
-            parts.append(((), empty_src_tgts))
-        if unused_mask:
-            parts.append((_bits_to_tuple(unused_mask), ()))
-        parts.extend(used_pairs)
-    else:
-        if empty_src_tgts:
-            parts.append((empty_src_tgts, ()))
-        parts.extend((tgt_t, src_t) for src_t, tgt_t in used_pairs)
-        if unused_mask:
-            parts.append(((), _bits_to_tuple(unused_mask)))
-
-    if len(parts) < 2:
-        full_src = tuple(range(n_sources))
-        full_tgt = tuple(range(n_targets))
-        return (
-            ((full_src, ()), ((), full_tgt))
-            if direction == Direction.EFFECT
-            else ((full_tgt, ()), ((), full_src))
-        )
-    return tuple(parts)
-
-
-def _optimal_slots_at_ratio(
-    neg_logs: NDArray[np.float64],
-    weights: NDArray[np.float64],
-    direction: Direction,
-    cols: Sequence[int],
-    ratio: float,
-) -> tuple[float, list[int]]:
-    """Return the least reduced cost at λ = ``ratio`` and the assignment that has it."""
-    num = neg_logs[:, cols]
-    den = weights[list(cols)]
-    red = num if not math.isfinite(ratio) else num - ratio * den[None, :]
-    n_targets = num.shape[0]
-    targets = np.arange(n_targets, dtype=np.intp)
-    slots = _separable_mip.optimal_slots(red, direction)
-    reduced_sum = float(red[targets, slots].sum())
-    return reduced_sum, [int(s) for s in slots]
-
-
-def _converge_source_blocks(
-    neg_logs: NDArray[np.float64],
-    offset: float,
-    weights: NDArray[np.float64],
-    direction: Direction,
-    blocks: Sequence[int],
-    init_ratio: float,
-    tol: float,
-) -> tuple[float, list[int]]:
-    """Find the best assignment of targets to fixed blocks of sources.
-
-    Dinkelbach's method starts from ``init_ratio``, which is returned if no
-    assignment has a smaller normalized φ.
-    """
-    cols = [0, *blocks]
-    num = neg_logs[:, cols]
-    den = weights[cols]
-    n_targets = num.shape[0]
-    targets = np.arange(n_targets, dtype=np.intp)
-    ratio = init_ratio
-    best_slots = [0] * n_targets
-    for _ in range(16):
-        red_sum, slots = _optimal_slots_at_ratio(
-            neg_logs, weights, direction, cols, ratio
-        )
-        if math.isfinite(ratio) and not offset + red_sum < -tol:
-            break
-        raw = offset + float(num[targets, slots].sum())
-        denom = float(den[slots].sum())
-        if denom <= 0.0 or not math.isfinite(raw):
-            break
-        new_ratio = raw / denom
-        if new_ratio < ratio - tol:
-            ratio = new_ratio
-            best_slots = slots
-        else:
-            break
-    return ratio, best_slots
-
-
-def _two_block_masks_for_sources(
-    n_sources: int,
-    neg_logs: NDArray[np.float64],
-) -> NDArray[np.intp]:
-    """List the divisions of the sources into two blocks that are tried.
-
-    Each row holds zero, a block and its complement. Above 14 sources these are the
-    blocks of one or two sources, blocks that collect the sources in order of
-    increasing influence, and 128 random ones with a fixed seed.
-    """
-    full = (1 << n_sources) - 1
-    if n_sources <= _EXACT_TWO_BLOCK_MAX_SOURCES:
-        n_rows = (1 << (n_sources - 1)) - 1
-        m1 = np.arange(1, n_rows + 1, dtype=np.intp)
-        return np.stack([np.zeros(n_rows, dtype=np.intp), m1, full ^ m1], axis=1)
-
-    m1_set: set[int] = set()
-    for s in range(n_sources):
-        m = 1 << s
-        m1_set.add(min(m, full ^ m))
-    for i in range(n_sources):
-        for j in range(i + 1, n_sources):
-            m = (1 << i) | (1 << j)
-            m1_set.add(min(m, full ^ m))
-    base = neg_logs[:, full]
-    sens = np.zeros(n_sources, dtype=np.float64)
-    for s in range(n_sources):
-        delta = neg_logs[:, full ^ (1 << s)] - base
-        sens[s] = float(np.where(np.isfinite(delta), np.abs(delta), 10.0).sum())
-    prefix = 0
-    for idx in np.argsort(sens)[:-1]:
-        prefix |= 1 << int(idx)
-        m1_set.add(min(prefix, full ^ prefix))
-    rng = np.random.default_rng(0)
-    for _ in range(128):
-        m = int(rng.integers(1, full))
-        m1_set.add(min(m, full ^ m))
-    m1 = np.array(sorted(m1_set), dtype=np.intp)
-    return np.stack([np.zeros(len(m1), dtype=np.intp), m1, full ^ m1], axis=1)
-
-
-def _two_block_mechanism_phase(
-    neg_logs: NDArray[np.float64],
-    offset: float,
-    weights: NDArray[np.float64],
-    direction: Direction,
-    n_sources: int,
-    n_targets: int,
-    init_ratio: float,
-    tolerance: float,
-    shortcircuit: bool,
-    cutoff_ratio: float | None,
-) -> tuple[float, list[int] | None, list[int] | None]:
-    """Find the best partition that divides the sources into two blocks."""
-    two_masks = _two_block_masks_for_sources(n_sources, neg_logs)
-    n_rows = len(two_masks)
-    num2 = np.ascontiguousarray(neg_logs[:, two_masks].transpose(1, 0, 2))
-    den2 = weights[two_masks][:, None, :]
-    targets = np.arange(n_targets, dtype=np.intp)
-    ratio = init_ratio
-    best_blocks: list[int] | None = None
-    best_slots: list[int] | None = None
-    for _ in range(16):
-        red = num2 if not math.isfinite(ratio) else num2 - ratio * den2
-        if direction == Direction.EFFECT:
-            bounds = red.min(axis=2).sum(axis=1)
-        else:
-            choice = red.argmin(axis=2)
-            flat_idx = np.arange(n_rows * n_targets, dtype=np.intp) * 3 + choice.ravel()
-            least = red.ravel()[flat_idx].reshape(n_rows, n_targets)
-            bounds = least.sum(axis=1)
-            same = (choice == choice[:, :1]).all(axis=1) & (choice[:, 0] != 0)
-            if same.any():
-                bad = np.flatnonzero(same)
-                alt = np.minimum(red[bad, :, 0], red[bad, :, 3 - choice[bad, 0]])
-                bounds[bad] += (alt - least[bad]).min(axis=1)
-        row = int(bounds.argmin())
-        if math.isfinite(ratio) and not offset + float(bounds[row]) < -tolerance:
-            break
-        slots_arr = _separable_mip.optimal_slots(red[row], direction)
-        raw = offset + float(num2[row, targets, slots_arr].sum())
-        denom = float(den2[row, 0, slots_arr].sum())
-        if denom <= 0.0 or not math.isfinite(raw):
-            break
-        new_ratio = raw / denom
-        if not new_ratio < ratio - tolerance:
-            break
-        ratio = new_ratio
-        best_blocks = [int(two_masks[row, 1]), int(two_masks[row, 2])]
-        best_slots = [int(s) for s in slots_arr]
-        if cutoff_ratio is not None and ratio < cutoff_ratio:
-            raise _separable_mip.BelowCutoff
-        if shortcircuit and ratio <= tolerance:
-            break
-    return ratio, best_blocks, best_slots
-
-
-def _mechanism_block_neighbors(cur_b: list[int]) -> list[list[int]]:
-    """List the source blocks after moving or separating one unit, or merging two."""
-    neighbors: list[list[int]] = []
-    for bi, mask in enumerate(cur_b):
-        rem = mask
-        while rem:
-            lsb = rem & -rem
-            rem ^= lsb
-            without = mask ^ lsb
-            for dst in range(len(cur_b)):
-                if dst == bi:
-                    continue
-                nb = list(cur_b)
-                nb[dst] |= lsb
-                if without == 0:
-                    nb.pop(bi)
-                else:
-                    nb[bi] = without
-                if len(nb) >= 2:
-                    neighbors.append(nb)
-            if without != 0:
-                nb = list(cur_b)
-                nb[bi] = without
-                nb.append(lsb)
-                neighbors.append(nb)
-    if len(cur_b) >= 3:
-        for i in range(len(cur_b)):
-            for j in range(i + 1, len(cur_b)):
-                nb = [cur_b[k] for k in range(len(cur_b)) if k not in (i, j)]
-                nb.append(cur_b[i] | cur_b[j])
-                neighbors.append(nb)
-    return neighbors
-
-
-def _refine_mechanism_blocks(
-    neg_logs: NDArray[np.float64],
-    offset: float,
-    weights: NDArray[np.float64],
-    direction: Direction,
-    start_ratio: float,
-    start_blocks: list[int],
-    start_slots: list[int],
-    tolerance: float,
-    shortcircuit: bool,
-    cutoff_ratio: float | None,
-) -> tuple[float, list[int], list[int]]:
-    """Improve blocks of sources by the best single change, up to ten times."""
-    cur_r = start_ratio
-    cur_b = list(start_blocks)
-    cur_sl = list(start_slots)
-    for _ in range(10):
-        best_cand: list[int] | None = None
-        best_screen = -tolerance if math.isfinite(cur_r) else math.inf
-        for nb in _mechanism_block_neighbors(cur_b):
-            red_sum, _ = _optimal_slots_at_ratio(
-                neg_logs, weights, direction, [0, *nb], cur_r
-            )
-            gap = offset + red_sum
-            if gap < best_screen:
-                best_screen = gap
-                best_cand = nb
-        if best_cand is None:
-            break
-        new_r, new_sl = _converge_source_blocks(
-            neg_logs, offset, weights, direction, best_cand, cur_r, tolerance
-        )
-        if not new_r < cur_r - tolerance:
-            break
-        cur_r, cur_b, cur_sl = new_r, best_cand, new_sl
-        if cutoff_ratio is not None and cur_r < cutoff_ratio:
-            raise _separable_mip.BelowCutoff
-        if shortcircuit and cur_r <= tolerance:
-            break
-    return cur_r, cur_b, cur_sl
-
-
-def search_mechanism_mip(
-    values: MechanismFactors,
-    direction: Direction,
-    *,
-    shortcircuit: bool,
-    phi_cutoff: float | None = None,
-) -> (
-    tuple[
-        NDArray[np.integer],
-        NDArray[np.float64],
-        Callable[[int], _separable_mip.PositionalPartition],
-        bool,
-        Callable[[], Sequence[_separable_mip.PositionalPartition] | None],
-        NDArray[np.float64] | None,
-    ]
-    | None
-):
-    """Find a partition of a mechanism and purview with low normalized φ.
-
-    Parameters
-    ----------
-    values : MechanismFactors
-        The factors, selectivity and probability of the pair.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    shortcircuit : bool
-        Whether to stop once a partition with φ = 0 is found.
-    phi_cutoff : float, optional
-        A value of φ below which the result is not needed.
-
-    Returns
-    -------
-    tuple or None
-        The result in the form that
-        :func:`pyphi.formalism.iit4._mechanism_mip._select_pending` expects from its
-        searches, marked as incomplete so that no margin is reported. ``None`` if
-        the selectivity or probability is not positive, a side has more than
-        :data:`MAX_MECHANISM_UNITS` units, or a product may underflow.
-
-    Raises
-    ------
-    pyphi.formalism.iit4._separable_mip.BelowCutoff
-        If a valid partition proves that φ is below ``phi_cutoff``.
-    """
-    if not (
-        math.isfinite(values.selectivity)
-        and values.selectivity > 0.0
-        and math.isfinite(values.probability)
-        and values.probability > 0.0
-    ):
-        return None
-
-    n_sources = values.n_sources
-    n_targets = values.n_targets
-    if n_sources > MAX_MECHANISM_UNITS or n_targets > MAX_MECHANISM_UNITS:
-        return None
-
-    tolerance = 10.0 ** -int(config.numerics.precision)
-    offset, neg_logs = values.log_costs()
-    weights = values.source_weights()
-
-    total_weight = float(weights[0] * n_targets)
-    cutoff_ratio: float | None = None
-    if phi_cutoff is not None:
-        pad = max((10.0 + total_weight) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
-        if phi_cutoff > pad:
-            cutoff_ratio = (phi_cutoff - pad) / total_weight
-
-    full = (1 << n_sources) - 1
-    complete_ratio = (offset + float(neg_logs[:, 0].sum())) / total_weight
-    best_ratio = complete_ratio
-    best_blocks: list[int] = [full]
-    best_slots: list[int] = [0] * n_targets
-    if cutoff_ratio is not None and best_ratio < cutoff_ratio:
-        raise _separable_mip.BelowCutoff
-
-    best_2b_blocks: list[int] | None = None
-    if n_sources >= 2 and not (shortcircuit and best_ratio <= tolerance):
-        r2, b2, sl2 = _two_block_mechanism_phase(
-            neg_logs,
-            offset,
-            weights,
-            direction,
-            n_sources,
-            n_targets,
-            best_ratio,
-            tolerance,
-            shortcircuit,
-            cutoff_ratio,
-        )
-        if b2 is not None and sl2 is not None:
-            best_ratio, best_blocks, best_slots = r2, b2, sl2
-            best_2b_blocks = b2
-
-    if n_sources >= 3 and not (shortcircuit and best_ratio <= tolerance):
-        starts: list[tuple[float, list[int], list[int]]] = []
-        if best_2b_blocks is not None:
-            starts.append((best_ratio, list(best_2b_blocks), list(best_slots)))
-        sing = [1 << s for s in range(n_sources)]
-        r_sing, sl_sing = _converge_source_blocks(
-            neg_logs, offset, weights, direction, sing, complete_ratio, tolerance
-        )
-        starts.append((r_sing, sing, sl_sing))
-        if r_sing < best_ratio - tolerance:
-            best_ratio, best_blocks, best_slots = r_sing, sing, sl_sing
-            if cutoff_ratio is not None and best_ratio < cutoff_ratio:
-                raise _separable_mip.BelowCutoff
-
-        for r0, b0, sl0 in starts:
-            if shortcircuit and best_ratio <= tolerance:
-                break
-            rr, rb, rsl = _refine_mechanism_blocks(
-                neg_logs,
-                offset,
-                weights,
-                direction,
-                r0,
-                b0,
-                sl0,
-                tolerance,
-                shortcircuit,
-                cutoff_ratio,
-            )
-            if rr < best_ratio - tolerance:
-                best_ratio, best_blocks, best_slots = rr, rb, rsl
-
-    # For causes all sources may stay with the same strict subset of
-    # receivers. Disconnecting several receivers costs the mean of their
-    # individual normalized losses, so one of the single cuts is as good.
-    if (
-        direction == Direction.CAUSE
-        and n_targets > 1
-        and best_ratio > tolerance
-        and (values.factors[:, 0] > 0).all()
-        and (values.factors[:, full] > 0).all()
-    ):
-        # Rank by the ratio before taking logs, then multiply in the same
-        # order as signed_phi to account for rounding of the intact product.
-        intact = values.factors[:, full]
-        target = int((intact / values.factors[:, 0]).argmin())
-        factors = intact.tolist()
-        factors[target] = float(values.factors[target, 0])
-        cut = math.prod(factors)
-        if cut >= _SMALLEST_NORMAL:
-            loss = values.selectivity * pointwise_mutual_information(
-                values.probability, cut
-            )
-            ratio = loss / weights[0]
-            if ratio < best_ratio - tolerance:
-                best_blocks = [full]
-                best_slots = [1] * n_targets
-                best_slots[target] = 0
-                if cutoff_ratio is not None and ratio < cutoff_ratio:
-                    raise _separable_mip.BelowCutoff
-
-    shared_row = [0 if s == 0 else best_blocks[s - 1] for s in best_slots]
-    shared = np.array([shared_row], dtype=np.int64)
-    signed_phi = values.signed_phi(shared)
-    if signed_phi is None:
-        return None
-    part = _to_positional_partition(
-        direction, best_blocks, best_slots, n_sources, n_targets
-    )
-    partitions = (part,)
-
-    def _no_beyond() -> None:
-        return None
-
-    return (shared, signed_phi, partitions.__getitem__, False, _no_beyond, None)
-
-
 __all__ = [
-    "MAX_MECHANISM_UNITS",
     "find_system_mip",
-    "search_mechanism_mip",
     "system_applicable",
 ]

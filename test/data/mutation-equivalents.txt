@@ -10,87 +10,68 @@ pyphi.distribution.flatten
 -    order = "C" if big_endian else "F"
 +    order = "c" if big_endian else "F"
 
-# Binary masks up to 16 bits fit the default signed integer. Their population
-# counts are the same, and astype(None) still returns float64.
-pyphi.formalism.iit4._kernels.binary_source_weights
--    masks = np.arange(1 << n, dtype=np.uint32)
-+    masks = np.arange(1 << n, )
+# With a minus sign, two rows still have the same code only if they are equal.
+pyphi.formalism.iit4._phi_terms._distinct_rows
+-        codes, largest = codes * bound + column, largest * bound
++        codes, largest = codes * bound - column, largest * bound
 
-pyphi.formalism.iit4._kernels.binary_source_weights
--    masks = np.arange(1 << n, dtype=np.uint32)
-+    masks = np.arange(1 << n, dtype=None)
+# Codes of up to 63 bits fit into the array, so the limit has a bit to spare.
+# With a lower one the codes are renumbered more often.
+pyphi.formalism.iit4._phi_terms._distinct_rows
+-        if largest * bound >= 2**62:
++        if largest * bound > 2**62:
 
-pyphi.formalism.iit4._kernels.binary_source_weights
--    return np.bitwise_count(masks)[::-1].astype(np.float64)
-+    return np.bitwise_count(masks)[::-1].astype(None)
+pyphi.formalism.iit4._phi_terms._distinct_rows
+-        if largest * bound >= 2**62:
++        if largest * bound >= 2 * 62:
 
-# Both logs and every pattern have one entry per distinct alphabet size.
-# The zip length check never fires.
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
-+                int(count) * weight for weight, count in zip(logs, pattern, )
+pyphi.formalism.iit4._phi_terms._distinct_rows
+-        if largest * bound >= 2**62:
++        if largest * bound >= 2**63:
 
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
-+                int(count) * weight for weight, count in zip(logs, pattern, strict=False)
+pyphi.formalism.iit4._phi_terms._distinct_rows
+-    codes, largest = np.zeros(len(rows), dtype=np.int64), 1
++    codes, largest = np.zeros(len(rows), dtype=np.int64), 2
 
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
-+                int(count) * weight for weight, count in zip(logs, pattern, strict=None)
+# When no unit is left, a further step adds copies of the divisions there are.
+pyphi.formalism.iit4._search._cheapest_divisions
+-            for _ in range(size - 1):
++            for _ in range(size + 1):
 
-# The sums count set bits. They and their complements are nonnegative
-# and fit either signed or unsigned accumulation.
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=np.int64)
-+        total = np.bitwise_count(masks & mask).sum(axis=1, )
+# These change only how many sets are treated together.
+pyphi.formalism.iit4._search._cheapest_divisions
+-        for start in range(0, len(members), step):
++        for start in range(0, len(members), ):
 
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=np.int64)
-+        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=None)
+pyphi.formalism.iit4._search._cheapest_divisions
+-        step = max(1, (entries >> (size - 1)) // columns)
++        step = max(1, (entries << (size - 1)) // columns)
 
-# Float64 stores these small integer counts exactly. The loop converts
-# each count back to int before weighting it.
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--    counts = np.empty((len(masks), len(sizes)), dtype=np.int64)
-+    counts = np.empty((len(masks), len(sizes)), )
+pyphi.formalism.iit4._search._cheapest_divisions
+-        step = max(1, (entries >> (size - 1)) // columns)
++        step = max(1, (entries >> (size + 1)) // columns)
 
-pyphi.formalism.iit4._kernels.mixed_cut_weights
--    counts = np.empty((len(masks), len(sizes)), dtype=np.int64)
-+    counts = np.empty((len(masks), len(sizes)), dtype=None)
+pyphi.formalism.iit4._search._cheapest_divisions
+-        step = max(1, (entries >> (size - 1)) // columns)
++        step = max(2, (entries >> (size - 1)) // columns)
 
-# Assigning None to a Boolean array stores False.
-pyphi.formalism.iit4._kernels.nearest_rows
--    others[winner] = False
-+    others[winner] = None
+pyphi.formalism.iit4._search._cheapest_divisions
+-    columns = max(1, price[0].size)
++    columns = max(1, price[1].size)
 
-# Replacing the nearest score with an equal score leaves the gap unchanged.
-pyphi.formalism.iit4._kernels.partition_margin
--        if nearest is None or value < nearest:
-+        if nearest is None or value <= nearest:
+pyphi.formalism.iit4._search._cheapest_divisions
+-    columns = max(1, price[0].size)
++    columns = max(2, price[0].size)
+
+# No set is larger than the largest one.
+pyphi.formalism.iit4._search._cheapest_divisions
+-    for size in range(1, int(sizes[-1]) + 1):
++    for size in range(1, int(sizes[-1]) + 2):
 
 # NumPy infers the single negative dimension for either value.
-pyphi.formalism.iit4._kernels.subset_minima
--        halves = minima.reshape(-1, 2, width)
-+        halves = minima.reshape(-2, 2, width)
-
-# The default for empty is float64.
-pyphi.formalism.iit4._kernels.subset_weights
--    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
-+    weights = np.empty(1 << len(alphabet_sizes), )
-
-pyphi.formalism.iit4._kernels.subset_weights
--    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
-+    weights = np.empty(1 << len(alphabet_sizes), dtype=None)
-
-# A positive reduced binary fraction at most one has an odd numerator.
-# Both num & -num and abs(num | -num) are 1, so the shift is zero.
-pyphi.formalism.iit4._product_bounds._exact_intact_product
--        odd = num >> ((num & -num).bit_length() - 1)
-+        odd = num << ((num & -num).bit_length() - 1)
-
-pyphi.formalism.iit4._product_bounds._exact_intact_product
--        odd = num >> ((num & -num).bit_length() - 1)
-+        odd = num >> ((num | -num).bit_length() - 1)
+pyphi.formalism.iit4._search._subset_minima
+-        pairs = out.reshape(-1, 2, 1 << bit)
++        pairs = out.reshape(-2, 2, 1 << bit)
 
 # All three changes narrow the fast path. The absolute floor dominates
 # there, so the general comparison gives the same answer. Division is safe

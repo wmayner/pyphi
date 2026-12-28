@@ -41,6 +41,8 @@ from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.models.explanation import sia_runner_up_key
 from pyphi.parallel import Fold
+from test.formalism.search_results import assert_same_margin
+from test.formalism.search_results import assert_same_runner_up
 from test.hypothesis_utils import example_budget
 
 # ---------------------------------------------------------------------------
@@ -358,8 +360,8 @@ def test_exact_selection_fold_replay_decimal_ties_and_runner_up() -> None:
                         res = _run_chunked_fold(fold, ordered, chunk_size)
                         assert res.ties[0].partition == ref.partition
                         assert res.ties[0].phi == ref.phi
-                        assert res.margin == ref.partition_margin
-                        assert res.runner_up == ref.runner_up
+                        assert_same_margin(res.margin, ref.partition_margin)
+                        assert_same_runner_up(res.runner_up, ref.runner_up)
             if not expect_runner_up:
                 assert ref.partition.num_connections_cut() == 2
                 assert ref.partition_margin == 0.0

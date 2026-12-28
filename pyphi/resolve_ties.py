@@ -421,15 +421,16 @@ def states[T](
 
 
 def one_if_reducible[T](ties: Iterable[T]) -> Iterator[T]:
-    """Yield tied minimum partitions, or only the first if φ is 0.
+    """Yield tied candidates, or only the first if φ is 0.
 
     A single partition that makes no difference shows that a mechanism or system
-    is reducible, however many others there are.
+    is reducible, however many others there are. And if φ is 0 over every purview,
+    the mechanism specifies no cause or effect that a tie could leave undecided.
 
     Parameters
     ----------
     ties : Iterable
-        The analyses of the partitions that tie. Each is true if its φ is positive.
+        The analyses that tie. Each is true if its φ is positive.
     """
     for analysis in ties:
         yield analysis
@@ -472,6 +473,8 @@ def purviews[T](
 ) -> Iterator[T]:
     """Yield the best causes or effects of a mechanism among different purviews.
 
+    If φ is 0 over every purview, only the first is yielded.
+
     Parameters
     ----------
     mice : Iterable
@@ -485,7 +488,7 @@ def purviews[T](
     """
     strategy = fallback(strategy, config.formalism.iit.purview_tie_resolution)
     assert strategy is not None, "purview_tie_resolution config must be set"
-    return resolve(mice, strategy, operation=max, **kwargs)
+    return one_if_reducible(resolve(mice, strategy, operation=max, **kwargs))
 
 
 def sias[T](

@@ -130,6 +130,30 @@ def integers(values: Likelihood) -> tuple[NDArray[np.object_], int]:
     return np.array(numerators, dtype=object).reshape(values.shape), divisor
 
 
+def exact_sum(values: NDArray[np.float64]) -> tuple[int, int]:
+    """Return the sum of numbers between -1 and 1 without rounding.
+
+    Returns
+    -------
+    tuple[int, int]
+        Integers a and k such that the sum is a / 2ᵏ.
+    """
+    if values.size < 32:
+        ratios = [value.as_integer_ratio() for value in values.ravel().tolist()]
+        bits = max(d.bit_length() for _, d in ratios)
+        return sum(n << (bits - d.bit_length()) for n, d in ratios), bits - 1
+    mantissas, exponents = np.frexp(values.ravel())
+    # Each number is an integer below 2⁵³ times a power of two. The halves of these
+    # integers can be added as floats without rounding, for up to 2²⁶ numbers.
+    high, low = np.divmod(np.ldexp(mantissas, 53), 2.0**27)
+    lowest = int(exponents.min())
+    total = 0
+    for halves, shift in (high, 27), (low, 0):
+        sums = np.bincount(exponents - lowest, weights=halves)
+        total += sum(int(part) << (i + shift) for i, part in enumerate(sums.tolist()))
+    return total, 53 - lowest
+
+
 def background_weights(
     likelihoods: Iterable[Likelihood],
     alphabet: tuple[int, ...],

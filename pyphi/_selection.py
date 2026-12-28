@@ -95,6 +95,19 @@ def _upper_eq_bound(value: float, eps: float) -> float:
     return value + eps * max(1.0, abs(value))
 
 
+def runner_up_ceiling(above: float, tolerance: float) -> float:
+    """Return a threshold that admits every score tied with the runner-up.
+
+    ``above`` is at least the runner-up's score. A larger score y that ties with
+    the runner-up satisfies y − above ≤ tolerance · max(1, y), which is at most
+    2 · tolerance · (1 + above) for a tolerance up to 1/2. A separate allowance
+    covers rounding between the two ways of evaluating a partition.
+    """
+    if tolerance >= 1.0:
+        return math.inf
+    return above + max(2e-6 * above, 2 * tolerance * (1.0 + above)) + 1e-12
+
+
 def _above_tie_band(score: float, best_min: float, eps: float, precision: int) -> bool:
     """Return whether a score exceeds every score that ties with ``best_min``."""
     top = _upper_eq_bound(best_min, eps)
@@ -1651,6 +1664,7 @@ class _TolerantSelectionAccumulator[T]:
         "_effective",
         "_exact_primary",
         "_iit3_abs_phi",
+        "_keep_reducible_ties",
         "_lex_key",
         "_maximize",
         "_norm_margin",
@@ -1674,6 +1688,7 @@ class _TolerantSelectionAccumulator[T]:
         iit3_abs_phi: bool,
         positive_beats_zero: bool,
         sort_by_index: bool,
+        keep_reducible_ties: bool,
         lex_key: Callable[[Any], Any] | None = None,
     ) -> None:
         self._strategy = strategy
@@ -1684,6 +1699,7 @@ class _TolerantSelectionAccumulator[T]:
         self._iit3_abs_phi = iit3_abs_phi
         self._precision = int(config.numerics.precision)
         self._sort_by_index = sort_by_index
+        self._keep_reducible_ties = keep_reducible_ties
 
         if iit3_abs_phi:
             self._primary_name: str | None = "_ABS_PHI"
@@ -1893,7 +1909,7 @@ class _TolerantSelectionAccumulator[T]:
                 lex_key=self._lex_key,
             )
         )
-        if not self._maximize:
+        if not self._keep_reducible_ties:
             ties = tuple(resolve_ties.one_if_reducible(ties))
         winner = ties[0]
         winner_idx = index_of.get(id(winner), -1)
@@ -1941,6 +1957,9 @@ class TolerantSelectionFold[T](
     sort_by_index : bool, optional
         Whether to put the candidates in the order of the input before ties are
         resolved. It is needed if they can arrive in another order.
+    keep_reducible_ties : bool, optional
+        Whether to report every candidate that ties if φ is 0, rather than only the
+        first. This is for specified states: which of them tie doesn't depend on φ.
     """
 
     def __init__(
@@ -1953,6 +1972,7 @@ class TolerantSelectionFold[T](
         iit3_abs_phi: bool = False,
         positive_beats_zero: bool = False,
         sort_by_index: bool = False,
+        keep_reducible_ties: bool = False,
         lex_key: Callable[[Any], Any] | None = None,
     ) -> None:
         self._strategy = _normalize_strategy(strategy)
@@ -1962,6 +1982,7 @@ class TolerantSelectionFold[T](
         self._iit3_abs_phi = iit3_abs_phi
         self._positive_beats_zero = positive_beats_zero
         self._sort_by_index = sort_by_index
+        self._keep_reducible_ties = keep_reducible_ties
         self._lex_key = lex_key
         effective = tuple(name for name in self._strategy if name != "NONE")
         self.combine_in_worker = iit3_abs_phi or (
@@ -1978,6 +1999,7 @@ class TolerantSelectionFold[T](
             iit3_abs_phi=self._iit3_abs_phi,
             positive_beats_zero=self._positive_beats_zero,
             sort_by_index=self._sort_by_index,
+            keep_reducible_ties=self._keep_reducible_ties,
             lex_key=self._lex_key,
         )
 
@@ -1998,6 +2020,7 @@ class TolerantSelectionFold[T](
             iit3_abs_phi=self._iit3_abs_phi,
             positive_beats_zero=self._positive_beats_zero,
             sort_by_index=False,
+            keep_reducible_ties=self._keep_reducible_ties,
             lex_key=self._lex_key,
         )
 
@@ -2231,6 +2254,7 @@ def state_selection_fold(
         default=None,
         margin_kind=None,
         positive_beats_zero=positive_beats_zero,
+        keep_reducible_ties=True,
     )
 
 

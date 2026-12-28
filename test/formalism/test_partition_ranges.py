@@ -18,9 +18,9 @@ from pyphi.formalism._partition_ranges import evaluate_range
 from pyphi.formalism.iit4 import _kernels
 from pyphi.partition import mechanism_partitions
 from pyphi.system import System
+from test.formalism.search_results import assert_same_mip
+from test.formalism.search_results import assert_same_sia
 from test.formalism.search_results import divided
-from test.formalism.search_results import mip_summary
-from test.formalism.search_results import sia_summary
 from test.hypothesis_utils import POSITIVE_LEVELS
 from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import mechanism_purview_pair
@@ -58,7 +58,7 @@ def test_mechanism(
             queries.find_mip, _example(name, state), direction, mechanism, purview
         )
         found = divided(query, "mechanism", *starts)
-        assert mip_summary(found) == mip_summary(query())
+        assert_same_mip(found, query())
 
 
 @pytest.mark.parametrize("shortcircuit", [False, True])
@@ -84,7 +84,7 @@ def test_system(name, state, scheme, starts, shortcircuit):
     ):
         query = partial(queries.sia, _example(name, state))
         found, expected = divided(query, "system", *starts), query()
-        assert sia_summary(found) == sia_summary(expected)
+        assert_same_sia(found, expected)
         assert found.system_state == expected.system_state
 
 
@@ -108,11 +108,11 @@ def test_generated_systems(data, version, ties, shortcircuit):
         direction = data.draw(st.sampled_from(Direction.both()))
         query = partial(queries.find_mip, system, direction, mechanism, purview)
         found = divided(query, "mechanism", 0, *sorted(starts))
-        assert mip_summary(found) == mip_summary(query())
+        assert_same_mip(found, query())
         if version != "IIT_3_0":
             query = partial(queries.sia, system)
             found = divided(query, "system", 0, *sorted(starts))
-            assert sia_summary(found) == sia_summary(query())
+            assert_same_sia(found, query())
 
 
 def test_tied_partitions_keep_their_order():
@@ -130,7 +130,7 @@ def test_tied_partitions_keep_their_order():
         assert ties == [3, 34]
         # The second one is the first in its range.
         found = divided(query, "mechanism", 0, 34)
-        assert mip_summary(found) == mip_summary(expected)
+        assert_same_mip(found, expected)
 
 
 def test_search_that_ends_where_a_range_ends():
@@ -161,7 +161,7 @@ def test_search_that_ends_where_a_range_ends():
         end = 17
         for starts in ((0, end), (0, end - 1), (0, end - 1, end), (0, 1, end, end + 1)):
             found = divided(query, "mechanism", *starts)
-            assert mip_summary(found) == mip_summary(expected)
+            assert_same_mip(found, expected)
 
 
 def test_few_partitions_are_evaluated_twice(monkeypatch):
@@ -240,4 +240,4 @@ def test_search_by_a_faster_method_is_not_divided():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         query = partial(queries.sia, _example("basic", (1, 0, 0)))
         assert evaluate_range(query, "system", (0, 5)) == []
-        assert sia_summary(divided(query, "system", 0, 5)) == sia_summary(query())
+        assert_same_sia(divided(query, "system", 0, 5), query())

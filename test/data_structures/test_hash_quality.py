@@ -259,9 +259,6 @@ def _functools_workload():
     from pyphi.automorphism import substrate_canonical_form
     from pyphi.cache.disk import _warn_bypass
     from pyphi.convert import state_by_state2state_by_unit
-    from pyphi.formalism.iit4 import _lagrangian_mip
-    from pyphi.formalism.iit4 import _mechanism_sweep
-    from pyphi.formalism.iit4 import _separable_mip
     from pyphi.measures.distribution import _cached_hamming_matrix
     from pyphi.measures.distribution import intrinsic_differentiation
     from pyphi.measures.protocols import satisfies_state_aware_measure
@@ -275,12 +272,6 @@ def _functools_workload():
     hash(System(substrate, (1, 0, 0)).find_mip(Direction.CAUSE, (0,), (1,)))
     substrate_canonical_form(substrate)
     state_by_state2state_by_unit(np.eye(32))
-    _lagrangian_mip._base_splits(2)
-    _lagrangian_mip._high_pairs(1, 2)
-    _lagrangian_mip._masks_by_popcount(2)
-    _mechanism_sweep._assignments(2, 2)
-    _separable_mip.last_partition(2, 2)
-    _separable_mip._set_partitions(2)
     satisfies_state_aware_measure(intrinsic_differentiation)
     _cached_hamming_matrix((3, 2))
     _warn_bypass("hash-quality probe")

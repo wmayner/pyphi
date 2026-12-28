@@ -684,7 +684,7 @@ def find_mice(
 
     This is the cause or effect over the purview with the largest φ.
     ``config.formalism.iit.purview_tie_resolution`` determines what happens if
-    several purviews tie.
+    several purviews tie. If φ is 0 over every purview, only one is reported.
 
     Parameters
     ----------
@@ -718,7 +718,7 @@ def find_mice(
     Purviews that the connections rule out are not evaluated (see
     :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>`). Under
     IIT 4.0, neither are those that the transition probabilities make reducible in every
-    state. If the largest φ is 0, such purviews are therefore missing from the ties.
+    state.
     """
     mechanism, purviews = _units(cs, mechanism), _purviews(cs, purviews)
     purviews_list, skipped_zeros = _candidate_purviews(
@@ -772,9 +772,9 @@ def find_mice(
         or len(cs.substrate.factored_tpm.alphabet_sizes)
         > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     ):
-        from pyphi.formalism.iit4 import _mechanism_mip
+        from pyphi.formalism.iit4 import _purview_search
 
-        winner = _mechanism_mip.find_mice_from_tables(
+        winner = _purview_search.find_mice(
             cs,
             direction,
             mechanism,
@@ -817,12 +817,10 @@ def find_mice(
         )
         ties = selection.ties
         winner = ties[0]
-        margin = None
-        if _reports_purview_margin():
-            margin = selection.margin
-            if margin is None and skipped_zeros:
-                # numerics: exact — the only rivals have φ = 0.
-                margin = max(0.0, float(winner.phi))
+        margin = selection.margin
+        if margin is None and skipped_zeros:
+            # numerics: exact — the only rivals have φ = 0.
+            margin = max(0.0, float(winner.phi))
         for tie in ties:
             tie.set_purview_ties(ties, margin)
     _validate_mice_bounds(winner, cs, direction, mechanism)
@@ -990,15 +988,6 @@ def distinction(
     return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
-def _reports_purview_margin() -> bool:
-    """Whether differences in φ between purviews are exact.
-
-    They are not with ``mip_search="UPPER_BOUND"``, which gives upper bounds of φ.
-    """
-    iit = config.formalism.iit
-    return iit.version == "IIT_3_0" or iit.mip_search != "UPPER_BOUND"
-
-
 def finalize_mice(
     direction: Direction,
     rias: Iterable[Any],
@@ -1051,7 +1040,7 @@ def finalize_mice(
     winner = ties[0]
     margin = None
     others = [m for m in all_mice if m is not winner]
-    if others and _reports_purview_margin():
+    if others:
         # numerics: exact — reported margin, not a selection.
         best_rival = max(float(m.phi) for m in others)
         # numerics: exact — reported margin, not a selection.

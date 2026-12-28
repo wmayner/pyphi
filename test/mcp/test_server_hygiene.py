@@ -924,7 +924,7 @@ def test_the_new_tools_are_registered_and_reject_unknown_arguments():
     assert set(tools["forget"].parameters["properties"]) == {"refs", "all_results"}
 
 
-@pytest.mark.parametrize("formalism,n", [("iit4_2026", 7), ("iit3", 10)])
+@pytest.mark.parametrize("formalism,n", [("iit4_2026", 5), ("iit3", 10)])
 @pytest.mark.parametrize("scoped", [False, True])
 def test_guard_charges_unrestricted_work_before_starting_it(
     monkeypatch, formalism, n, scoped
@@ -941,13 +941,17 @@ def test_guard_charges_unrestricted_work_before_starting_it(
 
     monkeypatch.setattr(_distinctions, "compute_distinctions", stop)
     monkeypatch.setattr(iit3, "_compute_distinctions", stop)
+    # More than the mechanisms of one unit need, and less than all of them.
+    monkeypatch.setattr(srv, "_CES_UNIT_LIMIT", 50_000)
     with pyphi.config.override(**getattr(pyphi, formalism), parallel=False):
         request = (
             {"compute": "ces", "scope": {"mechanisms": {"max_order": 1}}}
             if scoped
             else {"compute": "sia"}
         )
-        expected = "unrestricted Composition" if n == 7 else "per-cut concept"
+        expected = (
+            "per-cut concept" if formalism == "iit3" else "unrestricted Composition"
+        )
         with pytest.raises(ValueError, match=expected):
             srv.analyze(handle, [0] * n, parallel=False, **request)
 
@@ -960,7 +964,7 @@ def test_state_pair_limit_precedes_mip_and_does_not_cache_partial_results(monkey
     handle = _register(sub)
     with pyphi.config.override(**pyphi.iit4_2026):
         est = pyphi.estimate_analysis(sub, compute="sia")
-        monkeypatch.setattr(srv, "_SIA_DP_UNIT_LIMIT", est.system_partition_units)
+        monkeypatch.setattr(srv, "_SIA_UNIT_LIMIT", est.system_partition_units)
         with pytest.raises(WorkLimitExceeded, match="specified-state pairs") as failure:
             srv.analyze(handle, [0] * 3, compute="sia", parallel=False)
         assert (failure.value.required, failure.value.limit) == (2, 1)
@@ -977,7 +981,7 @@ def test_scoped_and_unrestricted_sweeps_share_the_allowance(monkeypatch):
     handle = _register(sub)
     with pyphi.config.override(**pyphi.iit4_2026):
         estimate = pyphi.estimate_analysis(sub, compute="ces")
-        monkeypatch.setattr(srv, "_CES_SWEEP_LIMIT", estimate.mechanism_partition_sweeps)
+        monkeypatch.setattr(srv, "_CES_UNIT_LIMIT", estimate.distinction_units)
         with pytest.raises(ValueError, match="unrestricted Composition"):
             srv.analyze(
                 handle,

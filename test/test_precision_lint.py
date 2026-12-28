@@ -3,7 +3,8 @@
 A comparison, min/max/sorted call, or isclose/allclose call whose operand
 mentions an attribute named like a φ magnitude — directly (``x.phi``) or
 wrapped (``float(x.phi)``, ``round(x.phi, 4)``, ``-x.phi``, ``x.phi + y``)
-— must route through pyphi.numerics or pyphi.resolve_ties, or carry an
+— must route through pyphi.numerics, pyphi.resolve_ties or the ranking of
+partitions (pyphi.formalism.iit4._ranking and _search), or carry an
 explicit waiver comment (``# numerics: exact — <reason>``) on its line or
 the line above.
 
@@ -32,7 +33,13 @@ PHI_ATTRS = {
     "intrinsic_information",
     "intrinsic_specification",
 }
-ALLOWED_MODULES = {"pyphi/numerics.py", "pyphi/resolve_ties.py"}
+# The last two compare φ over partitions, with a bound for the rounding of each value.
+ALLOWED_MODULES = {
+    "pyphi/numerics.py",
+    "pyphi/resolve_ties.py",
+    "pyphi/formalism/iit4/_ranking.py",
+    "pyphi/formalism/iit4/_search.py",
+}
 # isclose/allclose carry their own default tolerances, which are not
 # PyPhi's configured precision — comparing φ through them bypasses the
 # tolerant layer just as surely as a raw ``==`` does.

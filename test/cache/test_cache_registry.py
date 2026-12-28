@@ -221,18 +221,15 @@ def test_kernel_partition_tables_registered_and_cleared():
     """Large IIT 4.0 partition tables are registered in pyphi.cache and freed by clear_all()."""
     from pyphi import cache as cache_module
     from pyphi.formalism.iit4 import _mechanism_mip
-    from pyphi.formalism.iit4 import _separable_mip
     from pyphi.formalism.iit4 import _system_mip
 
     _system_mip.partition_table(3)
     _mechanism_mip.joint_partition_table(2, 2)
-    _separable_mip._set_partitions(3)
 
     info = cache_module.info()
     for name in (
         "kernel.system_partition_table",
         "kernel.joint_partition_table",
-        "kernel.separable_set_partitions",
     ):
         assert name in info
         assert info[name].currsize >= 1
@@ -242,6 +239,5 @@ def test_kernel_partition_tables_registered_and_cleared():
     for name in (
         "kernel.system_partition_table",
         "kernel.joint_partition_table",
-        "kernel.separable_set_partitions",
     ):
         assert after[name].currsize == 0
