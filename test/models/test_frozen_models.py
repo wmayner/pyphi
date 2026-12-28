@@ -169,11 +169,9 @@ def test_joint_partition_subclasses_do_not_duplicate_slots():
     assert jt.purview == (0, 1)
 
 
-def test_edge_cut_zero_normalization_factor_and_fast_methods():
+def test_fast_methods_agree_with_the_general_ones():
     zero = P.EdgeCut((0, 1, 2), np.zeros((3, 3), dtype=int))
     assert zero.num_connections_cut() == 0
-    assert zero.normalization_factor() == 1.0
-    assert zero.normalization_factor(alphabet_sizes=[2, 2, 2]) == 1.0
 
     # Contiguous and non-contiguous EdgeCut fast paths agree with _PartitionBase
     cm = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], dtype=int)

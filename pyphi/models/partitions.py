@@ -484,6 +484,30 @@ class _PartitionBase(Frozen, ToPandasMixin):
             return self.num_connections_cut()
         return _summed_log2_alphabet(self._severed_sources(direction), alphabet_sizes)
 
+    def normalization_factor(
+        self,
+        alphabet_sizes: Sequence[int] | None = None,
+        direction: Direction | None = None,
+    ) -> float:
+        """Return the number by which φ is multiplied when partitions are compared.
+
+        More φ can be lost over a partition that cuts more connections. So φ is divided
+        by the largest value possible over the partition (Albantakis et al. 2023, Eqs.
+        23 and 43).
+
+        Parameters
+        ----------
+        alphabet_sizes, direction : optional
+            The same as for :meth:`max_possible_phi`.
+
+        Returns
+        -------
+        float
+            1 divided by :meth:`max_possible_phi`, or 1 if nothing is cut.
+        """
+        maximum = self.max_possible_phi(alphabet_sizes, direction)
+        return 1 / maximum if maximum else 1.0
+
     def refines(self, other: _PartitionBase) -> bool:
         """Return whether this partition cuts every connection that another cuts.
 
@@ -879,26 +903,6 @@ class EdgeCut(Displayable, _PartitionBase):
                 f"units, got {len(unit_indices)}"
             )
         return tuple(unit_indices)
-
-    def normalization_factor(self, alphabet_sizes: Sequence[int] | None = None) -> float:
-        """Return the number by which φ is multiplied when partitions are compared.
-
-        Parameters
-        ----------
-        alphabet_sizes : Sequence[int], optional
-            The number of states of each unit, indexed by unit index. By default
-            every unit is taken to be binary.
-
-        Returns
-        -------
-        float
-            1 divided by ``max_possible_phi()``, or 1 if nothing is cut.
-        """
-        if alphabet_sizes is None:
-            total = self.num_connections_cut()
-            return float(1 / total) if total else 1.0
-        maximum = self.max_possible_phi(alphabet_sizes)
-        return float(1 / maximum) if maximum else 1.0
 
     def _severed_sources(
         self,

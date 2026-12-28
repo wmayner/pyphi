@@ -257,7 +257,7 @@ class TestARegisteredEntryCanBeSelected:
             pass
 
         @registry.register("MY_NORM")
-        def half(partition):
+        def half(partition, alphabet_sizes, direction):
             return 0.5
 
         try:
@@ -278,7 +278,7 @@ class TestARegisteredEntryCanBeSelected:
         file = tmp_path / "config.yml"
         file.write_text(_yaml_document("iit.distinction_phi_normalization", "MY_NORM"))
         before = config.snapshot()
-        distinction_phi_normalizations.register("MY_NORM")(lambda _partition: 0.5)
+        distinction_phi_normalizations.register("MY_NORM")(lambda *_: 0.5)
         try:
             config.load_yaml(file)
             assert config.distinction_phi_normalization == "MY_NORM"

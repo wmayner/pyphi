@@ -11,9 +11,11 @@ its effect purview: those that it picks out most strongly and selectively.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
+from typing import Any
 
 from numpy.typing import ArrayLike
 
@@ -285,9 +287,8 @@ class StateSpecification(
 class DistinctionPhiNormalizationRegistry(Registry):
     """The rules for normalizing the φ of a mechanism over a partition.
 
-    ``config.formalism.iit.distinction_phi_normalization`` names the one in use.
-    Each is a function that takes a partition and returns the number by which φ is
-    multiplied when partitions are compared.
+    ``config.formalism.iit.distinction_phi_normalization`` names the one in use. Each is
+    a function with the parameters of :func:`normalization_factor`.
     """
 
     desc = "functions for normalizing distinction φ values"
@@ -297,40 +298,44 @@ distinction_phi_normalizations = DistinctionPhiNormalizationRegistry()
 
 
 @distinction_phi_normalizations.register("NONE")
-def _no_normalization(partition: _PartitionBase) -> float:  # noqa: ARG001
-    return 1
+def _no_normalization(*_: Any) -> float:
+    return 1.0
 
 
 @distinction_phi_normalizations.register("NUM_CONNECTIONS_CUT")
-def _num_connections_cut(partition: _PartitionBase) -> float:
-    num = partition.num_connections_cut()
-    # A partition that severs no connections has no normalization scale.
-    return 1 / num if num else 1
+def _num_connections_cut(
+    partition: _PartitionBase,
+    alphabet_sizes: Sequence[int] | None,
+    direction: Direction | None,
+) -> float:
+    return partition.normalization_factor(alphabet_sizes, direction)
 
 
-def normalization_factor(partition: _PartitionBase) -> float:
-    """Return the number by which φ is multiplied when partitions are compared.
+def normalization_factor(
+    partition: _PartitionBase,
+    alphabet_sizes: Sequence[int] | None = None,
+    direction: Direction | None = None,
+) -> float:
+    """Return the number by which a mechanism's φ is multiplied to compare partitions.
 
     Parameters
     ----------
     partition : JointPartition
-        A partition of a mechanism and purview.
+        A partition of the mechanism and the purview.
+    alphabet_sizes : Sequence[int], optional
+        The number of states of each unit, indexed by unit index. By default every unit
+        is taken to be binary.
+    direction : Direction, optional
+        ``Direction.CAUSE`` or ``Direction.EFFECT``. Needed with ``alphabet_sizes``.
 
     Returns
     -------
     float
-        1 divided by the number of connections cut under
-        ``"NUM_CONNECTIONS_CUT"``, or 1 under ``"NONE"``; see
-        ``config.formalism.iit.distinction_phi_normalization``.
-
-    Notes
-    -----
-    This rule is for binary units. For units with more states, φ is divided
-    by ``partition.max_possible_phi(...)``.
+        1 divided by ``partition.max_possible_phi(alphabet_sizes, direction)``, or 1 if
+        ``config.formalism.iit.distinction_phi_normalization`` is ``"NONE"``.
     """
-    key = config.formalism.iit.distinction_phi_normalization
-    func = distinction_phi_normalizations[key]
-    return func(partition)
+    rule = config.formalism.iit.distinction_phi_normalization
+    return distinction_phi_normalizations[rule](partition, alphabet_sizes, direction)
 
 
 @dataclass(frozen=True, repr=False)
