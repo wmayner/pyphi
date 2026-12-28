@@ -295,15 +295,18 @@ class Ranking(ABC):
         rows = np.flatnonzero(others)
         return self._least(rule, rows) if len(rows) else rows
 
-    @functools.cached_property
-    def minimum(self) -> NDArray[np.intp]:
-        """The minimum partitions. There is only one if φ is zero."""
-        first, *others = self.criterion.rules
-        rows = self.least(first)
-        for rule in others:
+    def _decide(self, rows: NDArray[np.intp]) -> NDArray[np.intp]:
+        """Return which partitions the other rules prefer if some tie by the first."""
+        for rule in self.criterion.rules[1:]:
             if len(rows) == 1:
                 break
             rows = self._least(rule, rows)
+        return rows
+
+    @functools.cached_property
+    def minimum(self) -> NDArray[np.intp]:
+        """The minimum partitions. There is only one if φ is zero."""
+        rows = self._decide(self.least(self.criterion.rules[0]))
         return rows[:1] if self._is_reducible(rows[0]) else rows
 
     @property
@@ -327,19 +330,18 @@ class Ranking(ABC):
     def runner_up(self) -> RunnerUp | None:
         """The closest partition by the first rule that doesn't tie.
 
-        If several tie for this place, it is the first in a fixed order of partitions.
-        ``None`` if φ is zero, if there is no such partition, or if the search ended
-        before all partitions were compared.
+        If several tie for this place, the other rules decide between them, and then a
+        fixed order of partitions. ``None`` if φ is zero, if there is no such partition,
+        or if the search ended before all partitions were compared.
         """
         rule, winner = self.criterion.rules[0], self.minimum[0]
         if not (self.complete and _compares_phi(rule)) or self._is_reducible(winner):
             return None
-        rows = self._next_least(rule).tolist()
-        if not rows:
+        rows = self._next_least(rule)
+        if not len(rows):
             return None
-        row = rows[0]
-        if len(rows) > 1:
-            row = min(rows, key=lambda row: self._partition(row).lex_key())
+        rows = self._decide(rows)
+        row = min(rows.tolist(), key=lambda row: self._partition(row).lex_key())
         scores, phi = self._scores(rule), self._scores("PHI")
         normalized = None
         if isinstance(rule, str) and "NORMALIZED" in rule:

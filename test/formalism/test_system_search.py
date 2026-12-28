@@ -7,6 +7,7 @@ at a time and runs if the tables are switched off, and with values worked out by
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import math
@@ -140,6 +141,35 @@ def test_runner_up_uses_the_configured_precision(method):
     substrate = random_substrate(3, (2, 2, 2))
     with config.override(settings("iit4_2023", False), precision=4):
         _assert_matches(method, lambda: System(substrate, (0, 0, 0)))
+
+
+@pytest.mark.parametrize("general", [False, True])
+def test_rules_for_ties_also_choose_the_runner_up(general, method):
+    """Several partitions tie as the runner-up, with different φ.
+
+    The rules prefer the one with the largest φ, however the units are numbered.
+    """
+
+    def runner_up(order):
+        """Analyze the same four noisy gates, with the units in this order."""
+        tpm = np.zeros((2,) * 4 + (4,))
+        for state in np.ndindex(2, 2, 2, 2):
+            a, b, c, d = (state[order.index(unit)] for unit in range(4))
+            on = (a ^ b ^ d, b & d, b, a ^ b ^ c ^ d)
+            tpm[state] = [0.1 + 0.8 * on[unit] for unit in order]
+        system = System(Substrate(tpm), tuple((0, 1, 1, 1)[unit] for unit in order))
+        with _tables.disabled() if general else contextlib.nullcontext():
+            found = system.sia().runner_up
+        severed = found.partition.removed_edges()
+        return found, {(order[source], order[target]) for source, target in severed}
+
+    with config.override(**settings("iit4_2023", False)):
+        one, severed = runner_up((0, 1, 2, 3))
+        other, same = runner_up((0, 2, 1, 3))
+    assert one.normalized_phi == pytest.approx(0.139093, abs=1e-6)
+    assert one.phi == pytest.approx(8 * one.normalized_phi, rel=1e-12)
+    assert other.phi == pytest.approx(one.phi, rel=1e-12)
+    assert severed == same
 
 
 # ---- the search against the table ----
