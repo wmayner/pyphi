@@ -90,6 +90,13 @@ def _overlap_label(purview, relata) -> str:
     return fmt.fmt_units([u.index for u in units], labels, [u.state for u in units])
 
 
+def _purview_columns(purview: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
+    """Return the units and their states that a relation or a face is about."""
+    units = sorted(purview)
+    names = (unit.index if unit.label is None else unit.label for unit in units)
+    return {"purview": tuple(names), "specified_state": tuple(u.state for u in units)}
+
+
 class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
     """A set of causes and effects that all specify some unit in the same state.
 
@@ -181,7 +188,9 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return bool(self.congruent_overlap)
 
     def _pandas_record(self):
-        return plain_record(purview=sorted(self.purview), phi=self.phi, degree=len(self))
+        return plain_record(
+            **_purview_columns(self.purview), phi=self.phi, degree=len(self)
+        )
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
@@ -269,7 +278,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
             relata=relata,
             phi=self.phi,
             degree=len(self),
-            purview=sorted(self.purview),
+            **_purview_columns(self.purview),
         )
 
     def _faces(self):
@@ -731,7 +740,8 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             r._pandas_record()
             for r in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         ]
-        return records_to_frame(rows, columns=["relata", "phi", "degree", "purview"])
+        columns = ["relata", "phi", "degree", "purview", "specified_state"]
+        return records_to_frame(rows, columns=columns)
 
     def sum_phi(self):
         """Return Σφ_r, the sum of φ_r over all relations, including self-relations.
