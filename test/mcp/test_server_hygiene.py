@@ -537,16 +537,15 @@ def test_plot_tpm_labels_the_states_of_the_substrate(basic_handle, monkeypatch):
 def test_plot_repertoires_draws_under_the_results_own_configuration(
     basic_handle, monkeypatch
 ):
-    """The partition in a result was found under the result's formalism, so
-    the repertoires it is compared on are evaluated under that formalism,
-    whatever is in force when the plot is asked for."""
+    """The result goes to ``plot_repertoires`` itself, which uses the settings that
+    are recorded in it, whatever is in force when the plot is asked for."""
     from pyphi import visualize
 
     seen = []
     real = visualize.plot_repertoires
 
     def spy(system, sia, **kwargs):
-        seen.append(pyphi.config.formalism.iit.version)
+        seen.append(sia.config.formalism.iit.version)
         return real(system, sia, **kwargs)
 
     monkeypatch.setattr(visualize, "plot_repertoires", spy)

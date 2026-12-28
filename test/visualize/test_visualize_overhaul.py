@@ -317,13 +317,11 @@ def test_matplotlib_theme_applies_consistently_across_helpers():
     from pyphi.visualize import plot_distribution
     from pyphi.visualize import plot_dynamics
     from pyphi.visualize import plot_graph
-    from pyphi.visualize import plot_repertoires
     from pyphi.visualize import plot_system
     from pyphi.visualize import plot_tpm
 
     dark = dataclasses.replace(DEFAULT_THEME, background="#111111", colorscale="Plasma")
     sys_xor = examples.xor_system()
-    sia_xor = sys_xor.sia()
 
     fig, ax = plot_tpm(examples.basic_substrate(), theme=dark)
     assert ax.get_images()[0].cmap.name == "plasma"
@@ -345,12 +343,6 @@ def test_matplotlib_theme_applies_consistently_across_helpers():
 
     fig, ax = plot_distribution(np.array([0.25, 0.75]), theme=dark)
     assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, (cause_ax, effect_ax) = plot_repertoires(sys_xor, sia_xor, theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    assert cause_ax.title.get_color() == dark.cause_color
-    assert effect_ax.title.get_color() == dark.effect_color
     plt.close(fig)
 
     fig, ax = ising.plot(

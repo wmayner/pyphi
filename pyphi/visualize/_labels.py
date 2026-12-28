@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from collections.abc import Mapping
-from collections.abc import Sequence
 from numbers import Real
 from typing import Any
 
@@ -86,14 +85,14 @@ def number(value: float, sign: str = "-") -> str:
     return f"{value:{sign}.3g}".replace("-", "−")
 
 
-def state_labels(states: Iterable[Sequence[int]]) -> list[str]:
+def state_labels(states: Iterable[Iterable[Any]]) -> list[str]:
     """Return states as text for an axis, such as ``"011"``, with the first unit first.
 
-    Commas separate the units if one of them is in a state of two digits.
+    Commas separate the units if the state of one of them has several characters.
     """
-    states = [tuple(int(value) for value in state) for state in states]
-    separator = "," if any(value > 9 for state in states for value in state) else ""
-    return [separator.join(map(str, state)) for state in states]
+    names = [[str(value) for value in state] for state in states]
+    separator = "," if any(len(name) > 1 for state in names for name in state) else ""
+    return [separator.join(state) for state in names]
 
 
 def unit_labels_of(result: Any) -> Any:

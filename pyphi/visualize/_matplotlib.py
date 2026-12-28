@@ -1,0 +1,74 @@
+"""What the Matplotlib figures have in common: axes, theme, and labels of states."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from typing import Any
+
+from pyphi.visualize._deps import require_matplotlib
+from pyphi.visualize.theme import Theme
+
+# Width of a digit and height of a line of text, relative to the size of the font.
+_DIGIT = 0.6
+_LINE = 1.2
+
+
+def new_axes(ax: Any, figsize: tuple[float, float] | None, rows: int = 1) -> Any:
+    """Return the axes to draw in: those of the caller, or those of a new figure.
+
+    With several ``rows``, both are arrays of axes, one below the other.
+    """
+    if ax is not None:
+        return ax
+    plt = require_matplotlib()
+    return plt.subplots(rows, figsize=figsize, layout="constrained")[1]
+
+
+def css_color(color: str) -> Any:
+    """Return a color of a theme, which is written as in CSS, as Matplotlib reads it."""
+    if not color.startswith("rgb"):
+        return color
+    red, green, blue, *opacity = map(float, re.findall(r"[\d.]+", color))
+    return (red / 255, green / 255, blue / 255, *opacity)
+
+
+def finish(ax: Any, theme: Theme | None) -> tuple[Any, Any]:
+    """Apply the background and the fonts of a theme, and return the figure and the axes.
+
+    Without a theme, the settings of Matplotlib stay in force.
+    """
+    figure = ax.figure
+    if theme is not None:
+        figure.patch.set_facecolor(css_color(theme.background))
+        ax.set_facecolor(css_color(theme.background))
+        # Matplotlib needs one name, where CSS has a list.
+        font = theme.font_family.split(",")[0].strip(" '\"")
+        for text in (ax.title, ax.xaxis.label, ax.yaxis.label):
+            text.set_fontsize(theme.text_size)
+            text.set_fontfamily([font, "sans-serif"])
+    return figure, ax
+
+
+def name_positions(
+    axis: Any, labels: Sequence[str], fontsize: float | None = None
+) -> None:
+    """Name the positions 0, 1, 2 and so on of an axis, for example with states.
+
+    If there is no room for all names, only every second, third and so on is given. The
+    names on a horizontal axis are turned if they are too wide.
+    """
+    axis.set_ticks(range(len(labels)), labels=labels, fontsize=fontsize)
+    if not labels:
+        return
+    size = axis.get_ticklabels()[0].get_fontsize()
+    horizontal = axis.axis_name == "x"
+    box = axis.axes.get_window_extent()
+    length = (box.width if horizontal else box.height) * 72 / axis.axes.figure.dpi
+    step = max(1, math.ceil(len(labels) * _LINE * size / length))
+    shown = labels[::step]
+    axis.set_ticks(range(0, len(labels), step), labels=shown, fontsize=fontsize)
+    if horizontal:
+        width = sum(len(label) + 1 for label in shown) * _DIGIT * size
+        axis.set_tick_params(rotation=90 if width > length else 0)
