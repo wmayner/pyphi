@@ -380,7 +380,6 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
             parallel=parallel,
             progress=progress,
             desc="Unfolding perceptions",
-            chunksize=1,
         )
         return {p.stimulus: p for p in unfolded}
 

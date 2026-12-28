@@ -197,7 +197,7 @@ def test_the_choice_maximizes_the_sum_over_the_relations():
     system = System(majority_ring_substrate(3, beta=0.3), (0, 0, 0))
     with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
         state = system.sia().system_state
-        some = UnresolvedDistinctions(list(system.distinctions())[-3:])
+        some = UnresolvedDistinctions(list(system.all_distinctions())[-3:])
         sums = [
             AnalyticalRelations(
                 ResolvedDistinctions(

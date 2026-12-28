@@ -28,7 +28,7 @@ analysis. It takes a few seconds and computes no φ. Then tell the user what to 
 - If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
   can be far too low. In Python, raise `limit`.
 - Ties are not included. If a symmetric system specifies several states equally well, even
-  φₛ can take longer than estimated.
+  φₛ can take hundreds of times longer than estimated.
 
 `analyze` refuses an analysis that is estimated to take more than five minutes on one core. If
 all units are connected, that is a complete analysis of 9 binary units or more, or one of 6
