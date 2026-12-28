@@ -168,7 +168,8 @@ def _resolve_unit_functions(
         choices = list(unit_functions)
         if len(choices) != n:
             raise ValueError(
-                "Number of unit functions must match number of nodes in weight matrix"
+                f"got {len(choices)} unit functions for {n} units; give one for each "
+                "unit, or a single one for all"
             )
     functions = [look_up(choice, UNIT_FUNCTIONS, "unit function") for choice in choices]
     _check_unit_function_kwargs(functions, kwargs)
@@ -625,7 +626,7 @@ def create_substrate(
         specs = list(unit_params)
     n = len(specs)
     for j, spec in enumerate(specs):
-        _check_spec(spec, f"the spec of node {j}", n)
+        _check_spec(spec, f"the spec of unit {j}", n)
 
     functions = [_unit_function(spec) for spec in specs]
     cm = np.zeros((n, n), dtype=int)

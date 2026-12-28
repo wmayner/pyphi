@@ -1,0 +1,1 @@
+Errors call the units of a substrate units, no longer nodes. If the number of unit functions is wrong, or a perception is made from a structure of other units, the error now also shows what was given.

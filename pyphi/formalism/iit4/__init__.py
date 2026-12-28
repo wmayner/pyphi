@@ -2177,7 +2177,7 @@ def _check_system_phi_bounds(
     """
     from pyphi.formalism.iit4 import bounds
 
-    label = f"SIA phi_s (nodes={tuple(system.unit_indices)})"
+    label = f"SIA phi_s (units={tuple(system.unit_indices)})"
     partition = mip_sia.partition
     if partition is None:
         # A null analysis: φ_s is zero and no partition was selected.

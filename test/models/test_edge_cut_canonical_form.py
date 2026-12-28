@@ -118,9 +118,9 @@ def test_relabel_keeps_or_replaces_node_labels():
     assert partition.relabel((2, 0, 1), other).unit_labels is other
 
 
-def test_relabel_requires_one_index_per_node():
+def test_relabel_requires_one_index_per_unit():
     partition = DirectedSetPartition((0, 1, 2), CUT, [[0], [1, 2]])
-    with pytest.raises(ValueError, match="same length"):
+    with pytest.raises(ValueError, match="each of the 3 units, got 2"):
         partition.relabel((0, 1))
 
 

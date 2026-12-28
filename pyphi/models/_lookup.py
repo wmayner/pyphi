@@ -59,24 +59,15 @@ def coerce_mechanism_key(
         return tuple(unit_labels.coerce_to_indices(units))
     indices: list[int] = []
     for unit in units:
-        if isinstance(unit, bool):
-            if not has_items:
-                raise ValueError(empty_reason)
+        if isinstance(unit, (int, np.integer)) and not isinstance(unit, bool):
+            indices.append(int(cast(int, unit)))
+        elif has_items:
             raise ValueError(
-                f"this {container_name} has no node labels; give the "
+                f"this {container_name} has no unit labels; give the "
                 f"mechanism as unit indices, not {units!r}"
             )
-        if isinstance(unit, int):
-            indices.append(unit)
-        elif isinstance(unit, np.integer):
-            indices.append(int(cast(np.integer[Any], unit).item()))
         else:
-            if not has_items:
-                raise ValueError(empty_reason)
-            raise ValueError(
-                f"this {container_name} has no node labels; give the "
-                f"mechanism as unit indices, not {units!r}"
-            )
+            raise ValueError(empty_reason)
     return tuple(sorted(indices))
 
 

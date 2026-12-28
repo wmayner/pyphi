@@ -852,7 +852,10 @@ class EdgeCut(Displayable, _PartitionBase):
 
     def _relabeled_indices(self, unit_indices: tuple[int, ...]) -> tuple[int, ...]:
         if len(unit_indices) != len(self.unit_indices):
-            raise ValueError("New node indices must have same length as the old.")
+            raise ValueError(
+                f"expected one new index for each of the {len(self.unit_indices)} "
+                f"units, got {len(unit_indices)}"
+            )
         return tuple(unit_indices)
 
     def normalization_factor(self, alphabet_sizes: Sequence[int] | None = None) -> float:
