@@ -89,9 +89,8 @@ def parallel_kwargs(
         and ``progress`` are replaced by ``False`` if ``config.parallel`` or
         ``config.progress_bars`` is off.
     **user_kwargs
-        The arguments of the call, which take the place of those values.
-        ``parallel`` and ``progress`` are left out if they are ``None``, and
-        names that are not keys of the option are ignored.
+        The arguments of the call, which take the place of those values unless they
+        are ``None``. Names that are not keys of the option are ignored.
 
     Returns
     -------
@@ -116,15 +115,9 @@ def parallel_kwargs(
         kwargs["progress"] = False
     if not infra.parallel:
         kwargs["parallel"] = False
-    if user_kwargs:
-        kwargs.update(
-            {
-                k: v
-                for k, v in user_kwargs.items()
-                if k in PARALLEL_KWARGS
-                and not (v is None and k in {"parallel", "progress"})
-            }
-        )
+    kwargs.update(
+        {k: v for k, v in user_kwargs.items() if k in PARALLEL_KWARGS and v is not None}
+    )
     return kwargs
 
 

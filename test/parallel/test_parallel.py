@@ -330,8 +330,8 @@ def test_parallel_turns_on_the_levels_for_which_it_helps():
 def test_arguments_of_a_call_take_precedence_unless_they_are_none():
     level = config.infrastructure.parallel_distinction_evaluation
     with config.override(parallel=True, progress_bars=False):
-        options = parallel_kwargs(level, parallel=None, progress=None)
-        assert (options["parallel"], options["progress"]) == (True, False)
+        options = parallel_kwargs(level, **dict.fromkeys(level))
+        assert options == {**level, "parallel": True, "progress": False}
         options = parallel_kwargs(level, parallel=False, progress=True, chunksize=3)
         assert (options["parallel"], options["progress"]) == (False, True)
         assert options["chunksize"] == 3

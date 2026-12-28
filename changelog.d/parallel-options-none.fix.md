@@ -1,0 +1,1 @@
+`chunksize=None` and `sequential_threshold=None` in a call stand for the configured value, as `parallel=None` and `progress=None` do. `System.find_mice(direction, mechanism, sequential_threshold=None)` used to raise a `TypeError` if `config.parallel` was on.
