@@ -165,6 +165,12 @@ Compute a result again if one of these applies to it.
   `analysis.sia.config` shows which settings a result was computed with.
 - **The tie rule `"NONE"`**, if it was the only rule, for example in `purview_tie_resolution`.
   PyPhi took the first candidate instead of the best. The rule is gone.
+- **A `mip_tie_resolution` or `sia_tie_resolution` that starts with another rule than
+  `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI` or `PHI`.** PyPhi chose the minimum partition by
+  this rule, for example the one with the largest φ for `["NEGATIVE_PHI"]`. So φ,
+  $\varphi_s$ or the Φ of IIT 3.0 was usually too large. Such a setting is an error now. Only
+  `sia_tie_resolution` under IIT 3.0 can start with any rule, because it decides only between
+  partitions that tie.
 - **A `precision` of your own together with a version of IIT 4.0.** `formalism=` and the presets
   `pyphi.iit4_2023` and `pyphi.iit4_2026` left your setting as it was. Now they set it to 13. The
   precision decides which values tie, so the result can be different.
@@ -227,12 +233,14 @@ different structures have the same Φ, and the one you get is only a representat
   units have the same number of states, nothing else changes.
 - **Tied partitions when φ = 0.** A result with φ = 0 lists only one minimum partition,
   because one is enough to show that φ is 0. With `shortcircuit_sia=False`, the ties used to
-  include every partition that makes no difference. Ties with φ > 0 are still complete.
+  include every partition that makes no difference. Ties with φ > 0 are still complete, unless
+  more than 65,536 partitions tie.
 - **The partition that a result shows**, if several tie for the minimum, or if φ = 0. It can be
   another one than before, for a system and for a mechanism. For a system with
-  $\varphi_s > 0$, it no longer depends on the order in which you list the units. The same
-  holds for `sia.runner_up` if several partitions tie for the second place, and these can have
-  different values of $\varphi_s$, so `sia.runner_up.phi` can change.
+  $\varphi_s > 0$, it no longer depends on the order in which you list the units, unless more
+  than 65,536 partitions tie. The same holds for `sia.runner_up` if several partitions tie for
+  the second place, and these can have different values of $\varphi_s$, so
+  `sia.runner_up.phi` can change.
 - **Reasons for φ = 0.** A mechanism that is reducible over every purview has an empty purview
   and the reason `CONNECTIVITY_REDUCIBLE` or `TPM_REDUCIBLE`. These say whether the
   connections or the transition probabilities rule out every purview. The reason used to be
@@ -262,6 +270,11 @@ different structures have the same Φ, and the one you get is only a representat
 - **Tables.** Sweeps, landscapes, optimizations and campaigns describe a system with the same
   columns, some of them new, and missing numbers are `NaN`. The table of a TPM names its
   levels by the labels of the units, and `to_xarray()` its axes, as in `A_now` and `A_next`.
+- **The column `subset`** has the labels of the units in every table, as in `("A", "B")`, where
+  it had their indices. So do the column `complex` of a `phi_posterior` and
+  `SweepResult.skipped`. `substrate.unit_labels.coerce_to_indices(subset)` gives the indices.
+- **The `binding_matrix()` of a Φ-fold** leaves out units that none of its relations contains.
+  They had only zeros.
 - **`a.diff(b)`** lists a relation whose φ changed as `relation_changed`, where it was listed as
   lost and as gained. It also compares the specified states. If two values are equal apart
   from rounding errors, `delta_phi` is 0, where it could be `1e-16`.
@@ -296,8 +309,6 @@ different structures have the same Φ, and the one you get is only a representat
   "B")` is one subset with two units. If you give a subset or a version twice, it runs once,
   but a repeated state gives a row each time. The result of your own `compute` function is in
   the column `value`.
-- **The column `subset`** has the labels of the units in every table, as in `("A", "B")`, and
-  no longer their indices. `SweepResult.skipped` gives them in the same way.
 - **States.** A purview's label shows the state that the mechanism specifies, where it was the
   current state. Under IIT 3.0, `sia.current_state` is the state of the system, where it was
   the state of the whole substrate.
@@ -364,8 +375,9 @@ different structures have the same Φ, and the one you get is only a representat
 - **Two overlapping blocks of `config.override`** raise a `RuntimeError` if they end in the wrong
   order. `config.override` raises a `TypeError` as the decorator of a generator or an `async`
   function, on which it had no effect.
-- **Changing a result**, as in `sia.phi = 0`, and comparing systems, or results of different kinds,
-  with `<` or `>`.
+- **Changing a result**, as in `sia.phi = 0`, a relation or a collection of distinctions, and
+  comparing systems, or results of different kinds, with `<` or `>`.
+- **Two distinctions of the same mechanism** in one collection. Φ counted both.
 - **An empty string as a label, and labels that differ only in their case**, such as `"a"` and
   `"A"`. PyPhi shows the state of a unit by the case of its label.
 - **`precision=` together with a preset of IIT 4.0 that has asterisks**, as in
@@ -379,8 +391,8 @@ different structures have the same Φ, and the one you get is only a representat
 - **`pyphi.measures.distribution.intrinsic_differentiation`** with the state of a purview. The
   state is an index into the repertoire, so it needs one entry for each unit of the network,
   with 0 for the units outside the purview.
-- **A misspelled option** of `pyphi.relations.relations` or `concrete_relations`, such as
-  `max_degre=2`. It was ignored.
+- **A misspelled option** of `pyphi.relations.concrete_relations`, such as `max_degre=2`. It was
+  ignored, also by `relations(..., relation_computation="CONCRETE")`.
 
 ### Calls that rc1 to rc3 accepted
 
@@ -556,10 +568,11 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.analyze`, `pyphi.sweep` and `pyphi.optimize` as modules (`from pyphi.sweep import SweepResult`) | the modules are `pyphi.analysis`, `pyphi.sweeps` and `pyphi.optimization`; the classes are also `pyphi.Analysis`, `pyphi.SweepResult` and `pyphi.OptimizationResult`. The functions keep their top-level names (since rc4) |
 | `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False` or `None`, and `progress=`. Finer tuning goes through the per-level options in `config.infrastructure`, with `pyphi.config.override`. `bounds=` on the search functions is keyword-only (since rc4) |
 | `sweep(..., seed=)` | removed, because no random numbers are drawn; record a seed with `pyphi.provenance.save_data(..., seed=)` |
-| `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `seed=`, `ordering=` and `workloads=` are gone. For only some of the mechanisms, use `scope=` |
+| `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `resolution_state=` takes a specified state or a mapping from states, and no longer a function or a mapping from cells. `seed=`, `ordering=`, `workloads=` and `strict=` are gone. For only some of the mechanisms, use `scope=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods: `Campaign.open(d).status()`, `.collect()`, `.scope_report()`. `status()` only reads the folder. Before you submit the HTCondor job file again, call `.sync()`, which lists the tasks that are left in `remaining.txt`, as `campaign.status` did |
 | `units_per_job=` in `campaign.prepare` and `campaign.prepare_ces`, in work units; `pyphi.cost.units_for_runtime`, `pyphi.cost.runtime_seconds`, `pyphi.cost.SECONDS_PER_UNIT`; `total_units` of a plan or a status | `seconds_per_job=` in `Campaign.sweep` and `Campaign.ces`. All estimates are in seconds now, so nothing has to be converted; `estimated_seconds` |
 | `infeasible_threshold=` in the same functions, in work units | `warn_above=`, in seconds. The default is a day |
+| `pyphi.campaign.CESShardTask`, `CampaignTaskOutput` and `CellOutput` | in `pyphi.campaign.models` |
 | `AxisScope` and `CESScope` from `pyphi.campaign.scope`; `scope.select(candidates)` and `scope.order_bound()` of an `AxisScope` | `pyphi.AxisScope`, `pyphi.CESScope`; `filter(scope.admits, candidates)`; `order_bound` is removed |
 | `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` (since rc4), and `"all_distinctions"` |
 | `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal` (since rc4) |
