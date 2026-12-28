@@ -36,11 +36,15 @@ def _probability_of_on(function):
 def _logistic(logits, floor=0.0, ceiling=1.0):
     """Return the probabilities that a logistic unit is OFF and ON.
 
-    Both are computed directly. If one were what the other lacks to 1, a small one would
-    lose its digits.
+    The smaller one is computed directly, because it would lose its digits if it were
+    what the other lacks to 1.
     """
+    smaller = expit(-np.abs(logits))
+    larger = 1 - smaller
     span = ceiling - floor
-    return (1 - ceiling) + span * expit(-logits), floor + span * expit(logits)
+    off = (1 - ceiling) + span * np.where(logits > 0, smaller, larger)
+    on = floor + span * np.where(logits > 0, larger, smaller)
+    return off, on
 
 
 def inputs(element, weights, state):
