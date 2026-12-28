@@ -493,7 +493,6 @@ _SIA_NUMERIC_COLUMNS = (
     "cause_state_margin",
     "effect_state_margin",
 )
-_SIA_OBJECT_COLUMNS = ("is_irreducible", "effectively_tied")
 _SIA_COLUMNS = (
     "phi",
     "normalized_phi",

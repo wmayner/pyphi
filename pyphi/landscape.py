@@ -292,79 +292,29 @@ def _row(sia: Any) -> dict[str, Any]:
 
 
 def _analyze(
-    substrate: Any,
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    formalism: str | None,
-    *,
-    every_partition: bool = True,
-    apply_context: bool = True,
+    substrate: Any, state: tuple[int, ...], subset: Sequence[int] | None
 ) -> tuple[dict[str, Any], Any]:
-    """Return the table row and the system irreducibility analysis of one
-    candidate system.
+    """Return the table row and the system irreducibility analysis of one system.
 
-    With ``every_partition``, the analysis runs with
-    ``shortcircuit_sia=False`` to disable early stopping at a
-    nonpositive signed φ. Otherwise the active setting is used, or
-    the preset's when ``formalism`` names one. When ``apply_context`` is
-    ``False``, the caller has already installed the resolved configuration
-    context (such as inside :func:`pyphi._workflow.run_batch`).
+    The analysis uses the active settings.
     """
     from pyphi.system import System
 
-    if not apply_context:
-        sia: Any = System(substrate, state, subset=subset).sia()
-        return _row(sia), sia
-
-    # ``formalism`` applies the whole preset, which carries its own
-    # ``shortcircuit_sia``; the option is therefore set inside the preset's
-    # context.
-    override = {"shortcircuit_sia": False} if every_partition else {}
-    with presets.use(formalism), config.override(**override):
-        sia = System(substrate, state, subset=subset).sia()
-        return _row(sia), sia
+    sia: Any = System(substrate, state, subset=subset).sia()
+    return _row(sia), sia
 
 
 def _eval_point(
-    builder: Callable[[float], Any],
-    theta: float,
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    formalism: str | None,
-    *,
-    apply_context: bool = True,
-) -> tuple[dict[str, Any], Any]:
-    """Evaluate one SIA at ``theta``, over every partition, and extract its
-    row."""
-    return _analyze(
-        builder(float(theta)),
-        state,
-        subset,
-        formalism,
-        apply_context=apply_context,
-    )
-
-
-def _eval_point_worker(
     theta: float,
     *,
     builder: Callable[[float], Any],
     state: tuple[int, ...],
     subset: Sequence[int] | None,
-    formalism: str | None,
     skip: bool,
-    apply_context: bool = False,
 ) -> tuple[dict[str, Any], Any] | None:
     """Evaluate one point of :func:`landscape_section`; ``None`` if it is skipped."""
     try:
-        return _eval_point(
-            builder,
-            theta,
-            state,
-            subset,
-            formalism,
-            apply_context=apply_context,
-        )
+        return _analyze(builder(theta), state, subset)
     except _UNREACHABLE:
         if skip:
             return None
@@ -639,13 +589,7 @@ def landscape_section(
         resolved_config = config.snapshot()
 
     worker = functools.partial(
-        _eval_point_worker,
-        builder=builder,
-        state=state_arg,
-        subset=subset_arg,
-        formalism=formalism,
-        skip=skip,
-        apply_context=False,
+        _eval_point, builder=builder, state=state_arg, subset=subset_arg, skip=skip
     )
     outcomes = run_batch(
         worker,
@@ -956,9 +900,7 @@ def perturb(
         resolved_config = config.snapshot()
         # The point itself is evaluated first, so a quantity the formalism does
         # not define is reported after one analysis, not three.
-        center_point = _eval_point(
-            builder, theta, state_arg, subset_arg, formalism, apply_context=False
-        )
+        center_point = _analyze(builder(theta), state_arg, subset_arg)
         version = _version(center_point[1])
         if getattr(center_point[1], quantity, None) is None:
             raise ValueError(
@@ -966,23 +908,9 @@ def perturb(
                 "use quantity='phi'"
             )
         rows_and_sias = [
-            _eval_point(
-                builder,
-                theta - h,
-                state_arg,
-                subset_arg,
-                formalism,
-                apply_context=False,
-            ),
+            _analyze(builder(theta - h), state_arg, subset_arg),
             center_point,
-            _eval_point(
-                builder,
-                theta + h,
-                state_arg,
-                subset_arg,
-                formalism,
-                apply_context=False,
-            ),
+            _analyze(builder(theta + h), state_arg, subset_arg),
         ]
     rows = [row for row, _ in rows_and_sias]
     sias = tuple(sia for _, sia in rows_and_sias)

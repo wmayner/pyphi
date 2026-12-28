@@ -38,13 +38,13 @@ from pyphi import config
 from pyphi import dynamics
 from pyphi import examples
 from pyphi import formalism
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
 from pyphi.macro import coarse_grain
 from pyphi.macro import macro_tpms
 from pyphi.macro.units import micro_unit
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG

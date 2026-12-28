@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 
 import pyphi
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
-from pyphi.campaign.scope import enumerate_scoped_mechanisms
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.relations import AnalyticalRelations
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
+from pyphi.scope import enumerate_scoped_mechanisms
 from test.example_substrates import noisy_copy_ring
 from test.example_substrates import noisy_copy_substrate
 

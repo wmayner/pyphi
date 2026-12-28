@@ -76,8 +76,8 @@
       "confidence": "INFERRED",
       "confidence_score": 0.9,
       "relation": "implements",
-      "source": "campaign_scope",
-      "source_file": "pyphi/campaign/scope.py",
+      "source": "pyphi_scope",
+      "source_file": "pyphi/scope.py",
       "target": "papers_2023_iit_4_0_s4_unfolding",
       "weight": 1.0
     },
@@ -2389,10 +2389,10 @@
       "_origin": "ast",
       "community": 1,
       "file_type": "code",
-      "id": "campaign_scope",
+      "id": "pyphi_scope",
       "label": "scope.py",
       "norm_label": "scope.py",
-      "source_file": "pyphi/campaign/scope.py"
+      "source_file": "pyphi/scope.py"
     },
     {
       "_origin": "ast",

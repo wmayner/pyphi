@@ -988,9 +988,6 @@ def _reachable_purview_units(
     return tuple(j for j in indices if rows[j] & mech_mask)
 
 
-_DEFAULT_BLOCK_REDUCIBLE = connectivity.block_reducible
-
-
 def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks=None):
     axis = scope.purview_axis(direction, mechanism) if scope else None
     rows, bits = (
@@ -1009,15 +1006,10 @@ def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks
         and not frozenset(axis.containing) <= frozenset(reachable)
     ):
         return
-    use_masks = connectivity.block_reducible is _DEFAULT_BLOCK_REDUCIBLE
     for purview in _axis_candidates(reachable, axis, counter):
-        src, dst = direction.order(mechanism, purview)
-        reducible = (
-            connectivity._block_reducible_masks(rows, bits, src, dst)
-            if use_masks
-            else connectivity.block_reducible(substrate.cm, src, dst)
-        )
-        if not reducible:
+        if not connectivity._block_reducible_masks(
+            rows, bits, *direction.order(mechanism, purview)
+        ):
             yield purview
 
 
@@ -1057,9 +1049,6 @@ def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
         return 0
     extra_pool = pool_size - len(req)
     return sum(math.comb(extra_pool, k - len(req)) for k in range(lo, hi + 1))
-
-
-_scoped_mechanism_count = scoped_mechanism_count
 
 
 def _classify_system_solver(
@@ -1144,7 +1133,7 @@ def _count_scoped_distinctions(
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
     cm_masks = connectivity._cm_masks(substrate.cm)
-    mechanisms = _scoped_mechanism_count(indices, unit_scope.mechanisms)
+    mechanisms = scoped_mechanism_count(indices, unit_scope.mechanisms)
     purview_evaluations = 0
     sweeps = 0
     work_units = 0

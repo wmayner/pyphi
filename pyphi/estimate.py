@@ -42,7 +42,6 @@ from ._workflow import scientific_config
 from ._workflow import selection_margins as _selection_margins
 from .conf import config
 from .conf import presets
-from .conf._helpers import ON_UNREACHABLE_MODES
 from .conf._helpers import check_on_unreachable
 from .conf._helpers import check_parallel_flag
 from .conf._helpers import check_progress_flag
@@ -64,9 +63,6 @@ from .substrate import reachable_systems
 from .system import System
 
 REGIMES = ("perturbational", "observational")
-
-#: What :func:`phi_posterior` does with a draw in which the state is unreachable.
-ON_UNREACHABLE = ON_UNREACHABLE_MODES
 
 
 def _labels(labels: Sequence[str] | None) -> tuple[str, ...] | None:
