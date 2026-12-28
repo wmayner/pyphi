@@ -127,6 +127,13 @@ these units is best is settled later, when the systems that can be made of them 
 compared. Micro units are exempt from both conditions, because they are where the
 construction starts.
 
+This departs from the wording of Eq. 17, which allows any alternative with units that are no
+slower. A single unit made of all the same micro units is one, and so is the macro unit
+itself. But in the first example of the paper, the macro unit has a $\varphi_s$ of 0.788 and
+its constituents have 0.005, and it still counts as a unit. So the paper can't mean the macro
+unit itself. PyPhi also leaves out single units that take fewer steps, which the example
+doesn't settle. This matters only for units that take more than one step.
+
 The same unit can often be built in several ways, for example directly from four micro units,
 or from two pairs of them. PyPhi counts it once, and it qualifies if one of these ways meets
 both conditions.

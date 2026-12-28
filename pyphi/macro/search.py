@@ -924,6 +924,13 @@ def competing_systems(
     and 1 exchanged, or with their micro units divided in another way (see
     :class:`SearchBounds`). A system made of all the micro constituents of ``unit``
     competes only if it divides them among several units.
+
+    This departs from the wording of Eq. 17, which includes single units made of all
+    these micro constituents if their micro grain is no longer. ``unit`` itself is one of
+    them. In Example 1 of the paper, its φₛ (0.788) is higher than that of its
+    constituents (0.005), and the paper still counts it as an intrinsic unit. PyPhi
+    treats single units with a shorter micro grain in the same way. They are compared
+    with ``unit`` later, as parts of systems that overlap (Eq. 20).
     """
     search = _Search(substrate, micro_history, bounds, parallel, progress)
     _check_unit(substrate, unit, bounds)
