@@ -38,7 +38,7 @@ def exhaustive_faces(relation):
                 mice.extend([distinction.cause, distinction.effect])
             else:
                 mice.append(distinction.mice(direction))
-        face = RelationFace(mice, phi=relation.phi)
+        face = RelationFace(mice, phi=relation.phi, distinctions=relation)
         if face:
             faces.append(face)
     return faces
@@ -91,10 +91,10 @@ def test_no_face_is_built_and_then_discarded(monkeypatch):
     built = 0
 
     class CountingFace(RelationFace):
-        def __new__(cls, *args, phi=None):
+        def __new__(cls, *args, **kwargs):
             nonlocal built
             built += 1
-            return super().__new__(cls, *args, phi=phi)
+            return super().__new__(cls, *args, **kwargs)
 
     monkeypatch.setattr(relations_module, "RelationFace", CountingFace)
     num_faces = sum(len(list(relation._faces())) for relation in relations)

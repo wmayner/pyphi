@@ -75,9 +75,9 @@ if TYPE_CHECKING:
     from .models.distinction import Distinction
 
 
-def _restore_relation_face(cls, contents, phi):
+def _restore_relation_face(cls, relata, phi, distinctions):
     """Reconstruct a :class:`RelationFace` from pickled state."""
-    return cls(contents, phi=phi)
+    return cls(relata, phi=phi, distinctions=distinctions)
 
 
 class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
@@ -94,22 +94,18 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
     ----------
     phi : float
         φ_r of the relation that the face belongs to.
+    distinctions : frozenset[Distinction]
+        The distinctions of that relation. The face has the cause, the effect or
+        both of each.
     """
 
     phi: float  # Set in __new__
+    distinctions: frozenset  # Set in __new__
 
-    def __new__(cls, *args, phi=None):
-        self = super().__new__(cls, *args)
-        if phi is None:
-            raise ValueError("phi keyword argument is required")
-
-        # Preserve DistanceResult type if possible, otherwise convert to float
-        from pyphi.measures.distribution import DistanceResult
-
-        if isinstance(phi, DistanceResult):
-            self.phi = phi
-        else:
-            self.phi = float(phi)
+    def __new__(cls, relata, *, phi, distinctions):
+        self = super().__new__(cls, relata)
+        self.phi = float(phi)
+        self.distinctions = frozenset(distinctions)
         return self
 
     # Orderable.__eq__ raises NotImplementedError; keep frozenset's set
@@ -125,11 +121,12 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return frozenset.__hash__(self)
 
     # frozenset's default __reduce__ reconstructs via ``cls(list(self))``,
-    # which omits the required ``phi`` keyword; route pickling (and hence
-    # copy/deepcopy) through a reconstructor that passes it. Cached
+    # which omits the required keywords; route pickling (and hence
+    # copy/deepcopy) through a reconstructor that passes them. Cached
     # properties are recomputable and deliberately not carried.
     def __reduce__(self):
-        return (_restore_relation_face, (type(self), list(self), self.phi))
+        state = (type(self), list(self), self.phi, self.distinctions)
+        return (_restore_relation_face, state)
 
     @cached_property
     def overlap(self):
@@ -166,18 +163,9 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return (relatum.purview for relatum in self)
 
     @property
-    def distinctions(self):
-        """Iterator over the distinctions that the causes and effects belong to.
-
-        A distinction appears twice when both its cause and its effect are in the
-        face.
-        """
-        return (relatum.parent for relatum in self)
-
-    @property
     def num_distinctions(self):
-        """The number of different distinctions in the face."""
-        return len(set(self.distinctions))
+        """The number of distinctions of the relation."""
+        return len(self.distinctions)
 
     def __bool__(self):
         return bool(self.congruent_overlap)
@@ -318,6 +306,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
                 options.append((mice, units))
             choices.append(options)
 
+        distinctions = frozenset(self)
         # An explicit stack keeps the search independent of the recursion
         # limit; pushing each relatum's choices in reverse pops them in
         # ``direction_set`` order, the order of ``itertools.product``.
@@ -325,7 +314,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         while stack:
             index, mice, overlap = stack.pop()
             if index == len(choices):
-                yield RelationFace(mice, phi=self.phi)
+                yield RelationFace(mice, phi=self.phi, distinctions=distinctions)
                 continue
             for chosen, units in reversed(choices[index]):
                 remaining = units if overlap is None else overlap & units
@@ -706,8 +695,9 @@ def maximal_faces(distinctions, atoms=None):
         )
         candidates.setdefault(sides, frozenset(group))
     return frozenset(
-        RelationFace(sides, phi=Relation(candidates[sides]).phi)
+        RelationFace(sides, phi=Relation(group).phi, distinctions=group)
         for sides in _maximal_sets(candidates)
+        for group in [candidates[sides]]
     )
 
 

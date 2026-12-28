@@ -245,7 +245,6 @@ def test_distinction_survives_copy_and_pickle(analysis):
     ):
         assert duplicate == distinction
         assert hash(duplicate) == hash(distinction)
-        assert duplicate.cause.parent is duplicate
         with pytest.raises(dataclasses.FrozenInstanceError):
             duplicate.mechanism = (0,)
 

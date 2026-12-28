@@ -47,8 +47,6 @@ def test_distinction_round_trips(fmt):
     obj = make_distinction()
     restored = round_trip(obj, fmt)
     assert restored == obj
-    assert restored.cause.parent is restored
-    assert restored.effect.parent is restored
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

@@ -12,7 +12,6 @@ hold these; together they make up a
 from __future__ import annotations
 
 from itertools import chain
-from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -33,14 +32,10 @@ from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.serializable import Serializable
 
+from . import cmp
 from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
 from .ria import _ria_dict_attrs
-
-if TYPE_CHECKING:
-    from .distinction import Distinction
-
-from . import cmp
 
 
 class MaximallyIrreducibleCauseOrEffect(
@@ -63,19 +58,11 @@ class MaximallyIrreducibleCauseOrEffect(
     (:attr:`purview_ties`) and the margin by which the purview was chosen
     (:attr:`purview_margin`).
 
-    Attributes
-    ----------
-    parent : Distinction
-        The distinction that this is the cause or the effect of. It is set only
-        for the ``cause`` and ``effect`` of a distinction.
-
     Notes
     -----
     A cause or effect is true in a boolean test when its φ > 0. ``<``, ``>`` and
     ``max()`` compare φ.
     """
-
-    parent: Distinction  # Set by Distinction.__init__
 
     def __init__(self, ria):
         self._ria = ria
@@ -88,8 +75,7 @@ class MaximallyIrreducibleCauseOrEffect(
         """Copy this cause or effect with its ties, sharing the analyses behind them.
 
         A group of ties may contain its owner, share members with other groups
-        and form cycles. Each resolved distinction needs its own parent links and
-        margins.
+        and form cycles. Each resolved distinction needs its own margins.
         """
         root = type(self)(self._ria)
         copies = {id(self): root}
@@ -475,13 +461,6 @@ class MaximallyIrreducibleCauseOrEffect(
         ties = self.purview_ties
         return np.nan if ties is None else len(ties) - 1
 
-    def flip(self):
-        """Return the effect of the same distinction for a cause, or the reverse.
-
-        Only the ``cause`` and ``effect`` of a distinction know the other one.
-        """
-        return self.parent.mice(self.direction.flip())
-
     def is_congruent(self, specified_state):
         """Return whether the specified state agrees with another specified state.
 
@@ -604,11 +583,6 @@ class MaximallyIrreducibleCauseOrEffect(
         return system.partition.splits_mechanism(
             self.mechanism
         ) or system.partition.cuts_connections(_from, to)
-
-    def __getstate__(self):
-        dct = self.__dict__.copy()
-        dct["parent"] = None
-        return dct
 
 
 class MaximallyIrreducibleCause(MaximallyIrreducibleCauseOrEffect):

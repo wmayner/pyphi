@@ -183,7 +183,7 @@ def test_restricted_search_is_identified():
         assert system.ces(sia=result, allow_unverified=True).sia is result
 
 
-def test_resolution_does_not_reparent_or_reannotate_input():
+def test_resolution_does_not_change_its_input():
     sub = pyphi.Substrate(np.array([[0.9, 0.1], [0.1, 0.9], [0.1, 0.1], [0.5, 0.9]]))
     with IIT_4_CONFIG:
         system = pyphi.System(sub, (0, 0))
@@ -192,9 +192,7 @@ def test_resolution_does_not_reparent_or_reannotate_input():
         margins = [r.purview_margin for r in original.cause.state_ties]
         for _ in range(2):
             selected = system.ces(distinctions=raw).distinctions[(0,)]
-            assert original.effect.flip() is original.cause
-            assert selected.effect.flip() is selected.cause
-            assert selected.effect is not original.effect
+            assert selected.cause.purview_margin == margins[0]
             assert margins == [r.purview_margin for r in original.cause.state_ties]
 
 
