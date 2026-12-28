@@ -53,8 +53,9 @@ class Perception(Displayable, ToPandasMixin, Serializable):
     Raises
     ------
     ValueError
-        If ``ces`` belongs to other units than ``triggered_tpm``, or if its state
-        is not a most probable response to ``stimulus``.
+        If ``ces`` belongs to other units than ``triggered_tpm``, if its state is not
+        a most probable response to ``stimulus``, or if it is a Φ-fold. For the
+        perception value of a Φ-fold, use :meth:`fold_perception`.
     """
 
     ces: CauseEffectStructure
@@ -62,6 +63,11 @@ class Perception(Displayable, ToPandasMixin, Serializable):
     stimulus: tuple[int, ...]
 
     def __post_init__(self) -> None:
+        if not self.ces.relation_closed:
+            raise ValueError(
+                "ces is a Φ-fold, whose relations can bind distinctions outside it; "
+                "make a Perception of the whole structure and use fold_perception()"
+            )
         sia = self.ces.sia
         if tuple(sia.unit_indices) != tuple(self.triggered_tpm.system_indices):
             raise ValueError(
@@ -170,22 +176,17 @@ class Perception(Displayable, ToPandasMixin, Serializable):
     def _has_every_relation(self) -> bool:
         """Whether ``ces`` holds every relation among its distinctions.
 
-        True for a closed-form relation summary over the structure's own
-        distinctions, which stands for all of them. An enumerated relation
-        set may have been filtered by degree or φ_r, and a Φ-fold's summary
-        covers only the relations incident on its seeds, so neither
-        qualifies.
+        A closed-form summary stands for all of them. An enumerated relation set may
+        have been filtered by degree or φ_r.
         """
-
-        return type(self.ces.relations) is AnalyticalRelations
+        return isinstance(self.ces.relations, AnalyticalRelations)
 
     @cached_property
     def _instances(self) -> tuple[DistinctionInstance, ...]:
         """The quantities of each distinction that perception values use."""
-
         relations = self.ces.relations
         distinctions = self.ces.distinctions
-        if self._has_every_relation and isinstance(relations, AnalyticalRelations):
+        if isinstance(relations, AnalyticalRelations):
             # The distinctions the summary was built over.
             distinctions = relations.distinctions
         return tuple(

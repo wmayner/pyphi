@@ -1,0 +1,1 @@
+`Perception` now refuses a Φ-fold with a `ValueError` that points to `fold_perception`. Before, the differentiation of such a perception stopped with a `KeyError` if a relation of the Φ-fold bound a distinction outside it.
