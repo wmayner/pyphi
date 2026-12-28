@@ -8,6 +8,7 @@ from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi import Substrate
 from pyphi import convert
 from pyphi.exceptions import InvalidTPM
 from test.hypothesis_utils import example_budget
@@ -506,7 +507,7 @@ def test_binary_marginals_empty_and_tiny_off_tail():
         factors = letters_of(view)
         assert np.all(factors[..., 0] == tiny)
         assert np.all(factors[..., 1] == 1)
-        with pytest.raises(ValueError, match="OFF probabilities"):
+        with pytest.raises(ValueError, match="probability of state 0"):
             convert.state_by_state2state_by_unit(view)
 
 
@@ -567,8 +568,35 @@ def test_projection_refuses_to_drop_a_positive_off_probability(case, exponent):
     table[row] = 0.0
     table[row, -1] = 1.0
     table[row, 0] = ldexp(1.0, -exponent)
-    with pytest.raises(ValueError, match="OFF probabilities"):
+    with pytest.raises(ValueError, match="probability of state 0"):
         convert.state_by_state2state_by_unit(table)
+
+
+@pytest.mark.parametrize("off", [0.0005, 1e-5, 3e-9, 1e-12, 3e-16])
+def test_projection_keeps_ordinary_off_probabilities(off):
+    """The complement is off by up to 1e-16, which is much only for tiny values."""
+    table = np.array([[off, 1 - off], [0.5, 0.5]])
+    if off < 1e-9:
+        with pytest.raises(ValueError, match=f"state 0 .{off}. is too small"):
+            convert.state_by_state2state_by_unit(table)
+    else:
+        result = convert.to_2dimensional(convert.state_by_state2state_by_unit(table))
+        np.testing.assert_array_equal(result, table[:, 1:])
+        np.testing.assert_array_equal(Substrate(table).factored_tpm, table[:, None, 1])
+
+
+@pytest.mark.parametrize("n", [3, 6, 9])
+def test_random_tables_can_be_projected(n):
+    """Of thousands of probabilities, some are small, and after rounding, some are 0."""
+    for seed in range(4):
+        on = np.random.default_rng([n, seed]).random((1 << n, n))
+        for table in (on, on.round(2)):
+            joint = convert.state_by_unit2state_by_state(table)
+            result = convert.to_2dimensional(convert.state_by_state2state_by_unit(joint))
+            np.testing.assert_allclose(result, table, rtol=0, atol=1e-13)
+            # What is impossible or certain stays so, although the sums are rounded.
+            np.testing.assert_array_equal(result == 0, table == 0)
+            np.testing.assert_array_equal(result == 1, table == 1)
 
 
 def test_projection_checks_every_row_before_taking_complements():
@@ -576,7 +604,7 @@ def test_projection_checks_every_row_before_taking_complements():
     joint = np.eye(256)
     for extra in (np.nextafter(0.0, 1.0), 2.0**-52):
         joint[-1, 0] = extra
-        with pytest.raises(ValueError, match="OFF probabilities"):
+        with pytest.raises(ValueError, match="probability of state 0"):
             convert.state_by_state2state_by_unit(joint)
 
     # Complementary matrix products can agree while losing all the small

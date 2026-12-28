@@ -70,6 +70,10 @@ def _numpy_max_ndim() -> int:
 
 _MAX_NDIM = _numpy_max_ndim()
 
+MAX_COMPLEMENT_ERROR = 1e-6
+"""How far, relatively, the probability of a unit's state 0 may be from what follows from
+that of state 1, if only the latter is kept."""
+
 # A dense array smaller than this many bytes is materialized without asking
 # the operating system how much memory is available.
 _UNCHECKED_DENSE_BYTES = 2**26
@@ -89,9 +93,9 @@ def probability_tolerance() -> float:
 def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return state 1's probabilities in binary factors, if they determine state 0's.
 
-    A state-by-unit TPM stores only the probability that a unit is in state 1. The
-    probability of state 0 is then its complement, which floating-point rounding
-    can lose when it is very small.
+    A state-by-unit TPM has only the probability that a unit is in state 1. The
+    probability of state 0 is what is missing to 1. This difference is rounded to
+    about 1e-16, which matters if the probability itself is very small.
 
     Parameters
     ----------
@@ -101,19 +105,25 @@ def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64
     Returns
     -------
     numpy.ndarray
-        ``factors[..., 1]``.
+        ``factors[..., 1]``, and exactly 1 where ``factors[..., 0]`` is 0.
 
     Raises
     ------
     ValueError
         If ``1 - factors[..., 1]`` differs from ``factors[..., 0]`` by more than
-        :func:`probability_tolerance` times the latter.
+        :data:`MAX_COMPLEMENT_ERROR` times the latter, or by more than
+        :func:`probability_tolerance` times the latter if that is larger.
     """
-    off, on = factors[..., 0], factors[..., 1]
-    if not numerics.relatively_close(1.0 - on, off, probability_tolerance()).all():
+    off = factors[..., 0]
+    on = np.where(off == 0, 1.0, factors[..., 1])
+    tolerance = max(probability_tolerance(), MAX_COMPLEMENT_ERROR)
+    lost = ~numerics.relatively_close(1.0 - on, off, tolerance)
+    if lost.any():
         raise ValueError(
-            "The ON-only TPM would lose OFF probabilities. Keep both letters "
-            "in the explicit factors or use the state-by-state TPM."
+            "a state-by-unit TPM has only the probability that each unit is in "
+            f"state 1, and here a probability of state 0 ({off[lost].min():.3g}) is too "
+            "small to follow from it. Use a state-by-state TPM or the unit's "
+            "probabilities for both states."
         )
     return on
 

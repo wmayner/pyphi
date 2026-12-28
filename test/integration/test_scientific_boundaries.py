@@ -57,7 +57,7 @@ def test_joint_projection_cannot_create_an_impossible_state(exponent):
 def test_square_and_explicit_tables_preserve_both_letters(exponent):
     a, _ = factors(exponent)
     if exponent >= 54:
-        with pytest.raises(ValueError, match="OFF"):
+        with pytest.raises(ValueError, match="probability of state 0"):
             pyphi.convert.state_by_state2state_by_unit(a)
     for sub in (pyphi.Substrate(a), pyphi.Substrate(marginals=[a])):
         np.testing.assert_array_equal(sub.tpm.compact_factor(0), a)
@@ -65,9 +65,9 @@ def test_square_and_explicit_tables_preserve_both_letters(exponent):
             pyphi.System(sub, (0,)).cause_repertoire((0,), (0,)).ravel(), [0.75, 0.25]
         )
         if exponent >= 54:
-            with pytest.raises(ValueError, match="OFF"):
+            with pytest.raises(ValueError, match="probability of state 0"):
                 run_tpm(sub.tpm, 1)
-            with pytest.raises(ValueError, match="OFF"):
+            with pytest.raises(ValueError, match="probability of state 0"):
                 np.asarray(sub.tpm)
             np.testing.assert_array_equal(run_tpm(sub.tpm, 0), [[0], [1]])
 
