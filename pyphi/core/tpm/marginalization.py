@@ -407,11 +407,17 @@ def _exact_averages(
     This is :func:`_average_background` with exact integers.
     """
     parents = {i: tpm.parents(i) for i in range(tpm.n_units)}
-    tables = {i: _dyadic.integers(tpm.compact_factor(i)) for i in units}
     observed = {
         k: tpm.compact_factor(k)[..., state[k]]
         for k in _observed(parents, units, system)
     }
+    # Refuse a sum over a table that is too large before converting any of them, which
+    # can take seconds.
+    kept = {p for i in units for p in parents[i] if p not in system}
+    for k, table in observed.items():
+        if not kept.issuperset(parents[k]):
+            _check_intermediate(table.size, np.dtype(object))
+    tables = {i: _dyadic.integers(tpm.compact_factor(i)) for i in units}
     sums = _weighted_sums(
         {i: table for i, (table, _) in tables.items()},
         [(_dyadic.integers(table)[0], parents[k]) for k, table in observed.items()],

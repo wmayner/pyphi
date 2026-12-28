@@ -323,6 +323,21 @@ def test_oversize_table_does_not_allocate_integer_likelihoods(monkeypatch):
             ).any()
 
 
+def test_inputs_outside_the_system_count_for_the_working_limit(monkeypatch):
+    """A cause is averaged over them, so the exact sum needs the whole table."""
+
+    def unexpected(*args):
+        raise AssertionError("converted a table larger than the working limit")
+
+    dense = np.random.default_rng(0).uniform(0.1, 0.9, size=(2**6, 6))
+    with IIT_4_CONFIG:
+        system = System(Substrate(dense), (0,) * 6, subset=(0, 1, 2))
+        monkeypatch.setattr(_dependence, "MAX_CELLS", 2**5)
+        monkeypatch.setattr(_dyadic, "integers", unexpected)
+        purviews = masks(system, [(0,), (1, 2)])
+        assert not _dependence.certain_zeros(system, CAUSE, (0,), purviews).any()
+
+
 def test_a_table_too_large_to_transform_depends_on_every_active_input(monkeypatch):
     with IIT_4_CONFIG:
         substrate = xor_ring(4)
