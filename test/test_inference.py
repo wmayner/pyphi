@@ -983,6 +983,10 @@ def test_lone_candidate_is_screened_against_its_own_phi(formalism):
     assert above.complex_identity is not None
     below = phi_posterior(posterior, (1, 1), screen_margin=0.5, **arguments)
     assert below.screened is True
+    # A margin that exceeds the threshold only by a rounding error doesn't clear it.
+    threshold = below.reference_margins["complex"] - 1e-15
+    close = phi_posterior(posterior, (1, 1), screen_margin=threshold, **arguments)
+    assert close.screened is False
 
 
 def test_screen_margin_must_be_nonnegative(grid3_posterior):
