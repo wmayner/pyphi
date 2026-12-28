@@ -3,39 +3,12 @@
 import numpy as np
 import pytest
 
+from pyphi.convert import le_index2state
 from pyphi.macro.units import MacroUnit
-from pyphi.macro.units import _mixed_radix_digits
-from pyphi.macro.units import _mixed_radix_index
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.utils import all_states
-
-
-class TestMixedRadix:
-    def test_roundtrip_binary(self):
-        radices = (2, 2, 2)
-        for i in range(8):
-            digits = _mixed_radix_digits(i, radices)
-            assert _mixed_radix_index(digits, radices) == i
-
-    def test_first_digit_varies_fastest(self):
-        # little-endian: index 1 flips the FIRST digit
-        assert _mixed_radix_digits(1, (2, 3, 2)) == (1, 0, 0)
-        assert _mixed_radix_digits(2, (2, 3, 2)) == (0, 1, 0)
-
-    def test_heterogeneous_radices(self):
-        radices = (2, 3, 4)
-        seen = set()
-        for i in range(24):
-            digits = _mixed_radix_digits(i, radices)
-            assert _mixed_radix_index(digits, radices) == i
-            seen.add(digits)
-        assert len(seen) == 24
-
-    def test_index_rejects_out_of_range_digit(self):
-        with pytest.raises(ValueError):
-            _mixed_radix_index((2, 0), (2, 2))
 
 
 class TestMacroUnitConstruction:
@@ -43,7 +16,6 @@ class TestMacroUnitConstruction:
         unit = MacroUnit(constituents=(0,), update_grain=1, mapping=(0, 1))
         assert unit.micro_constituents == (0,)
         assert unit.micro_grain == 1
-        assert unit.alphabet_size == 2
 
     def test_micro_constituents_sorted_union(self):
         unit = MacroUnit(constituents=(3, 1), update_grain=1, mapping=(0, 0, 0, 1))
@@ -184,7 +156,7 @@ class TestStateFrom:
         n = len(outer.micro_constituents)
         tau = outer.micro_grain
         for index in range(2 ** (n * tau)):
-            digits = _mixed_radix_digits(index, (2,) * (n * tau))
+            digits = le_index2state(index, n * tau)
             history = tuple(digits[t * n : (t + 1) * n] for t in range(tau))
             assert outer.micro_mapping[index] == outer.state_from(history)
 
@@ -228,7 +200,7 @@ class TestMappingConstructors:
         table = blackbox(4, update_grain=2, output_constituents=(2,))
         assert len(table) == 2**8
         for index in (0, 5, 64, 127, 200, 255):
-            digits = _mixed_radix_digits(index, (2,) * 8)
+            digits = le_index2state(index, 8)
             final = digits[4:]
             assert table[index] == final[2]
 

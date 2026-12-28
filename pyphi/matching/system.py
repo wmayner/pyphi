@@ -274,28 +274,6 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         return {x: ttpm.argmax_state(x) for x in ttpm.stimuli}
 
-    def triggered_state(
-        self, stimulus: Any, *, tau: int, tau_clamp: int
-    ) -> tuple[int, ...]:
-        """The most probable response of the system to one stimulus.
-
-        Parameters
-        ----------
-        stimulus : tuple[int, ...]
-            The state of each unit of the sensory interface.
-        tau : int
-            The delay between the stimulus and the response, in updates.
-        tau_clamp : int
-            For how many updates the stimulus is held; see :meth:`triggered_tpm`.
-
-        Returns
-        -------
-        tuple[int, ...]
-            The system state, chosen as in :meth:`triggered_states`.
-        """
-        ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
-        return ttpm.argmax_state(tuple(stimulus))
-
     def perceptions(
         self,
         *,

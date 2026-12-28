@@ -682,9 +682,7 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
                 "stimulus": s,
                 "world_probability": float(self.world_distribution.get(s, 0.0)),
                 "noise_probability": float(noise_dist[s]),
-                "richness": float(self.perceptions[s].richness)
-                if hasattr(self.perceptions[s], "richness")
-                else math.nan,
+                "richness": float(self.perceptions[s].richness),
             }
             for s in stimuli
         ]

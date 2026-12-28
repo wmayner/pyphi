@@ -31,9 +31,7 @@ niag013.
 from pyphi.constants import MIGRATION_GUIDE_URL
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import UnitVerdict
-from pyphi.macro.criteria import constituent_system
 from pyphi.macro.criteria import judge_candidate
-from pyphi.macro.criteria import unit_integration
 from pyphi.macro.estimate import SearchEstimate
 from pyphi.macro.estimate import estimate_search
 from pyphi.macro.search import ComplexesResult
@@ -70,14 +68,12 @@ __all__ = [
     "coarse_grain",
     "competing_systems",
     "complexes",
-    "constituent_system",
     "estimate_search",
     "intrinsic_units",
     "is_intrinsic_unit",
     "judge_candidate",
     "macro_tpms",
     "micro_unit",
-    "unit_integration",
     "valid_systems",
 ]
 

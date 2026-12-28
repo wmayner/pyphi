@@ -2556,11 +2556,6 @@ PAPERS: list[dict[str, Any]] = [
                 "pyphi.macro.macro_tpms",
             ),
             (
-                "Integrated information φₛ(v^J) of the system of a unit's constituents",
-                "Eq. 16",
-                "pyphi.macro.unit_integration",
-            ),
-            (
                 "Criteria for an intrinsic unit: its constituent system is "
                 "integrated and more irreducible than every competing "
                 "system within it",

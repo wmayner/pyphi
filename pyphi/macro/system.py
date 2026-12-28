@@ -88,8 +88,12 @@ class MacroSystem(System):
     micro_history : tuple[tuple[int, ...], ...]
         The states of ``micro_substrate`` that give the macro units their current state,
         oldest first.
-    macro_cause_marginal : FactoredTPM
-        The same as :attr:`cause_marginal`.
+    cause_marginal : FactoredTPM
+        The cause TPM of the macro units. It differs from the effect TPM in how it
+        treats the background. The states of the background before the update window are
+        weighted by their probability given the observed state (Marshall et al. 2026,
+        Eq. 34), while the effect TPM fixes the background at its current state
+        (Eq. 33).
 
     Notes
     -----
@@ -102,7 +106,8 @@ class MacroSystem(System):
     macro_units: tuple[MacroUnit, ...] = ()
     micro_substrate: Substrate | None = None
     micro_history: tuple[tuple[int, ...], ...] = ()
-    macro_cause_marginal: FactoredTPM | None = field(default=None, repr=False)
+    # A field in place of the property of System, which derives it from the substrate.
+    cause_marginal: FactoredTPM = field(default=None, repr=False)  # pyright: ignore
 
     def __post_init__(self, subset: Any) -> None:
         if self.micro_substrate is None or not self.macro_units:
@@ -190,7 +195,7 @@ class MacroSystem(System):
             macro_units=macro_units,
             micro_substrate=substrate,
             micro_history=history,
-            macro_cause_marginal=cause_marginal,
+            cause_marginal=cause_marginal,
         )
 
     @contextmanager
@@ -215,24 +220,6 @@ class MacroSystem(System):
 
         if not validate._state_in_image(self.cause_marginal, self.state):
             raise exceptions.StateUnreachableForwardsError(self.state)
-
-    @property
-    # A macro system's cause TPM is one FactoredTPM, not ``CauseMarginals``.
-    def cause_marginal(self) -> FactoredTPM:  # pyright: ignore[reportIncompatibleMethodOverride]
-        """The cause TPM of the macro units.
-
-        It differs from the effect TPM in how it treats the background. The states of
-        the background before the update window are weighted by their probability given
-        the observed state (Marshall et al. 2026, Eq. 34), while the effect TPM fixes
-        the background at its current state (Eq. 33).
-        """
-        assert self.macro_cause_marginal is not None
-        return self.macro_cause_marginal
-
-    @property
-    def proper_cause_marginal(self) -> FactoredTPM:
-        """The same as :attr:`cause_marginal`, because no unit is external."""
-        return self.cause_marginal
 
     @property
     def _uncut_cm(self) -> Any:
@@ -278,10 +265,9 @@ class MacroSystem(System):
 
         Systems with the same fingerprint have identical repertoires. It covers the
         state, the units, the partition and both TPMs: the one for effects, which
-        is the macro substrate, and the one for causes
-        (:attr:`macro_cause_marginal`). :attr:`System._fingerprint` leaves out the
-        second one, because an ordinary system derives it from the first, and two
-        macro systems can differ in it alone.
+        is the macro substrate, and the one for causes (:attr:`cause_marginal`).
+        :attr:`System._fingerprint` leaves out the second one, because an ordinary
+        system derives it from the first, and two macro systems can differ in it alone.
         """
         h = hashlib.blake2b(digest_size=32)
         h.update(self.substrate._fingerprint)

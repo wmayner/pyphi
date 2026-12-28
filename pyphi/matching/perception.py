@@ -248,29 +248,25 @@ class Perception(Displayable, ToPandasMixin, Serializable):
             "q",
             "distinction_perception",
         ]
-        distinctions = getattr(self.ces, "distinctions", ())
-        tc_map = self.triggering_coefficients if distinctions else {}
         rows = []
-        for d in distinctions:
-            tc = tc_map[d.mechanism]
-            d_phi = float(d.phi)
+        for d in self.ces.distinctions:
+            tc = self.triggering_coefficients[d.mechanism]
             rows.append(
                 {
-                    "mechanism": tuple(d.mechanism),
-                    "mechanism_state": tuple(d.mechanism_state),
-                    "phi": d_phi,
+                    "mechanism": d.mechanism,
+                    "mechanism_state": d.mechanism_state,
+                    "phi": float(d.phi),
                     "triggering": float(tc.value),
                     "connectedness": float(tc.connectedness),
                     "p": float(tc.p),
                     "q": float(tc.q),
-                    "distinction_perception": float(tc.value) * d_phi,
+                    "distinction_perception": self.distinction_perception(d),
                 }
             )
         return records_to_frame(rows, columns=columns)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        distinctions = tuple(getattr(self.ces, "distinctions", ()))
-        n_dist = len(distinctions)
+        distinctions = self.ces.distinctions
         sia = self.ces.sia
         rows = [
             Row("Stimulus", self.stimulus),
@@ -279,14 +275,10 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         ]
         if self._n_tied_responses:
             rows.append(Row("Tied responses", self._n_tied_responses))
-        rows.append(Row("Distinctions", n_dist))
-        richness_val: float | None = None
-        if hasattr(self.ces, "relations"):
-            richness_val = self.richness
-            rows.append(Row("Perceptual richness P", richness_val))
+        rows.append(Row("Distinctions", len(distinctions)))
+        rows.append(Row("Perceptual richness P", self.richness))
         sections = [Section(rows=tuple(rows))]
         if distinctions:
-            tc_map = self.triggering_coefficients
             sections.append(
                 Section(
                     label="Distinctions",
@@ -297,23 +289,19 @@ class Perception(Displayable, ToPandasMixin, Serializable):
                             lambda d: (
                                 d.mechanism_label,
                                 float(d.phi),
-                                tc_map[d.mechanism].value,
-                                tc_map[d.mechanism].value * float(d.phi),
+                                self.triggering_coefficients[d.mechanism].value,
+                                self.distinction_perception(d),
                             ),
-                            total=n_dist,
+                            total=len(distinctions),
                         ),
                     ),
                 )
             )
-        summary = (
-            f"Perception(stimulus={self.stimulus}, P={format_value(richness_val)})"
-            if richness_val is not None
-            else f"Perception(stimulus={self.stimulus})"
-        )
+        richness = format_value(self.richness)
         return Description(
             title="Perception",
             sections=tuple(sections),
-            compact=summary,
+            compact=f"Perception(stimulus={self.stimulus}, P={richness})",
         )
 
     def plot(self, **kwargs: Any) -> Any:

@@ -262,9 +262,5 @@ def test_environment_rejects_empty_and_bad_arguments():
         env.superpose({}, {(0,): 1.0})
     with pytest.raises(ValueError, match="must not be empty"):
         env.mixture([{}])
-    with pytest.raises(ValueError, match="must not be empty"):
-        env.sample({}, 5, seed=0)
     with pytest.raises(ValueError, match="at least 1"):
         env.noise(0, 0.5)
-    with pytest.raises(ValueError, match="at least 0"):
-        env.sample({(0,): 1.0}, 5, seed=-1)

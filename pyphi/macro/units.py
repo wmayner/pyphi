@@ -10,6 +10,7 @@ from __future__ import annotations
 import operator
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import batched
 from itertools import chain
 from itertools import product
 
@@ -17,28 +18,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi._units import as_integer
+from pyphi.convert import state2le_index
 from pyphi.core.tpm import marginalization
 from pyphi.serializable import Serializable
-
-
-def _mixed_radix_index(digits, radices):
-    """Index of mixed-radix ``digits``; the first digit varies fastest."""
-    index = 0
-    for digit, radix in zip(reversed(digits), reversed(radices), strict=True):
-        if not 0 <= digit < radix:
-            raise ValueError(f"digit {digit} out of range for radix {radix}")
-        # A NumPy digit can narrow the entire accumulated index.
-        index = index * radix + int(digit)
-    return index
-
-
-def _mixed_radix_digits(index, radices):
-    """Digits of ``index`` in mixed radix; the first digit varies fastest."""
-    digits = []
-    for radix in radices:
-        digits.append(index % radix)
-        index //= radix
-    return tuple(digits)
+from pyphi.utils import all_states
 
 
 def _canonical_table(table: tuple[int, ...]) -> tuple[int, ...]:
@@ -166,10 +149,7 @@ class MacroUnit(Serializable):
             raise ValueError(
                 f"constituents must share a single micro grain; got {sorted(grains)}"
             )
-        expected = 1
-        for size in self.constituent_alphabet_sizes:
-            expected *= size
-        expected **= self.update_grain
+        expected = 2 ** (len(self.constituents) * self.update_grain)
         if len(self.mapping) != expected:
             raise ValueError(
                 f"mapping must have {expected} entries for "
@@ -186,18 +166,6 @@ class MacroUnit(Serializable):
                 "background apportionment overlaps the unit's micro "
                 f"constituents: {sorted(set(apportionment) & union)}"
             )
-
-    @property
-    def alphabet_size(self) -> int:
-        """The number of states of the unit, which is always 2."""
-        return 2
-
-    @cached_property
-    def constituent_alphabet_sizes(self) -> tuple[int, ...]:
-        """The number of states of each constituent, in order."""
-        return tuple(
-            c.alphabet_size if isinstance(c, MacroUnit) else 2 for c in self.constituents
-        )
 
     @cached_property
     def micro_constituents(self) -> tuple[int, ...]:
@@ -275,8 +243,7 @@ class MacroUnit(Serializable):
                 else:
                     # micro constituents imply child_grain == 1
                     digits.append(window[0][position[c]])
-        radices = self.constituent_alphabet_sizes * self.update_grain
-        return self.mapping[_mixed_radix_index(tuple(digits), radices)]
+        return self.mapping[state2le_index(digits)]
 
     @cached_property
     def _nested_units(self) -> tuple[MacroUnit, ...]:
@@ -343,14 +310,10 @@ class MacroUnit(Serializable):
         2^(n·τ_J) entries.
         """
         n = len(self.micro_constituents)
-        tau = self.micro_grain
-        radices = (2,) * (n * tau)
-        table = []
-        for index in range(2 ** (n * tau)):
-            digits = _mixed_radix_digits(index, radices)
-            history = tuple(digits[t * n : (t + 1) * n] for t in range(tau))
-            table.append(self.state_from(history))
-        return tuple(table)
+        return tuple(
+            self.state_from(batched(states, n, strict=True))
+            for states in all_states(n * self.micro_grain)
+        )
 
     @cached_property
     def _micro_terms(self) -> tuple[tuple[int, ...], int, tuple, tuple[int, ...]]:
@@ -437,11 +400,7 @@ def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
         raise ValueError(
             f"on_counts must be counts in 0..{num_constituents}; got {sorted(on_counts)}"
         )
-    radices = (2,) * num_constituents
-    return tuple(
-        1 if sum(_mixed_radix_digits(i, radices)) in on_counts else 0
-        for i in range(2**num_constituents)
-    )
+    return tuple(int(sum(state) in on_counts) for state in all_states(num_constituents))
 
 
 def blackbox(
@@ -491,10 +450,8 @@ def blackbox(
             f"output_constituents must be local indices in "
             f"0..{num_constituents - 1}; got {outputs}"
         )
-    radices = (2,) * (num_constituents * update_grain)
-    table = []
-    for i in range(2 ** (num_constituents * update_grain)):
-        digits = _mixed_radix_digits(i, radices)
-        final = digits[(update_grain - 1) * num_constituents :]
-        table.append(1 if all(final[o] for o in outputs) else 0)
-    return tuple(table)
+    last = (update_grain - 1) * num_constituents
+    return tuple(
+        int(all(states[last + output] for output in outputs))
+        for states in all_states(num_constituents * update_grain)
+    )

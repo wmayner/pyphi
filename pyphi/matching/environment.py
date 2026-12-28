@@ -17,8 +17,6 @@ import math
 from collections import defaultdict
 from collections.abc import Iterable
 
-import numpy as np
-
 from pyphi._units import as_integer
 
 Distribution = dict[tuple[int, ...], float]
@@ -213,34 +211,3 @@ def mixture(
         for state, prob in dist.items():
             result[state] += (weight / total) * prob
     return _normalize(dict(result))
-
-
-def sample(distribution: Distribution, size: int, *, seed: int) -> list[tuple[int, ...]]:
-    """Stimuli drawn independently at random from a world.
-
-    Use this to look at examples of what a world contains.
-    :meth:`.MatchingAnalysis.matching` draws its own sequences.
-
-    Parameters
-    ----------
-    distribution : dict[tuple[int, ...], float]
-        The probability of each stimulus.
-    size : int
-        The number of stimuli to draw.
-    seed : int
-        The seed of the random number generator.
-
-    Returns
-    -------
-    list[tuple[int, ...]]
-        The stimuli, in the order they were drawn.
-    """
-    size = as_integer("size", size, minimum=0)
-    seed = as_integer("seed", seed, minimum=0)
-    normalized = _normalize(distribution)
-    rng = np.random.default_rng(seed)
-    states = list(normalized.keys())
-    probs = np.array(list(normalized.values()), dtype=float)
-    probs /= probs.sum()
-    indices = rng.choice(len(states), size=size, p=probs)
-    return [states[int(i)] for i in indices]

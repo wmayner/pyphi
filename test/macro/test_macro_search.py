@@ -16,7 +16,6 @@ from pyphi import numerics
 from pyphi.conf import presets
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import judge_candidate
-from pyphi.macro.criteria import unit_integration
 from pyphi.macro.search import ComplexesResult
 from pyphi.macro.search import SearchBounds
 from pyphi.macro.search import _assemble_systems
@@ -221,7 +220,10 @@ class TestFig2Verdicts:
 
     def test_sfn_singleton_anchor(self):
         with config.override(**presets.iit4_2023):
-            phi = unit_integration(dancing_couples(0.0), (0,), (SF_STATE,))
+            system = MacroSystem.from_micro(
+                dancing_couples(0.0), [micro_unit(0)], SF_STATE
+            )
+            phi = system.sia().phi
         assert phi == pytest.approx(0.02363345634846179, abs=1e-13)
 
     def test_sfnn_not_maximal(self):
@@ -386,9 +388,7 @@ class TestWrappingExcludedFromF:
         # exclusion is load-bearing, not a free choice.
         with config.override(**presets.iit4_2023):
             shipped = competing_systems(min_substrate(), MIN_BOTH_ON, (0, 0))
-            phi_vJ = float(
-                unit_integration(min_substrate(), MIN_BOTH_ON.constituents, (0, 0))
-            )
+            phi_vJ = is_intrinsic_unit(min_substrate(), MIN_BOTH_ON, (0, 0)).phi
             wrapping = MacroSystem.from_micro(min_substrate(), (MIN_BOTH_ON,), ((0, 0),))
             competitors = [(s, float(s.sia().phi)) for s in shipped]
             with_wrapping = judge_candidate(
@@ -845,7 +845,6 @@ def test_public_surface_importable():
         "intrinsic_units",
         "is_intrinsic_unit",
         "judge_candidate",
-        "unit_integration",
         "valid_systems",
     ):
         assert hasattr(macro, name)

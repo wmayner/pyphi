@@ -693,7 +693,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
                 macro_units=(micro_unit(0), micro_unit(1)),
                 micro_substrate=sub_disjoint,
                 micro_history=((1, 1),),
-                macro_cause_marginal=disjoint_tpm,
+                cause_marginal=disjoint_tpm,
             )
         with pytest.raises(exceptions.StateUnreachableForwardsError):
             System(sub_disjoint, (1, 1))

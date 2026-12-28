@@ -20,12 +20,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
-from pyphi import exceptions
 from pyphi import numerics
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import micro_unit
-from pyphi.substrate import Substrate
 
 
 class Reason(Enum):
@@ -111,46 +109,24 @@ def judge_candidate(
         that is equal at ``config.numerics.precision`` is a tie, which is not valid.
     """
     competitors = tuple(competitors)
+    reason, witness, witness_phi = Reason.VALID, None, None
     if not numerics.strictly_positive(phi):
-        return UnitVerdict(
-            valid=False,
-            reason=Reason.NOT_INTEGRATED,
-            phi=phi,
-            witness=None,
-            witness_phi=None,
-            num_competitors=len(competitors),
-        )
-    best_system: MacroSystem | None = None
-    best_phi = float("-inf")
-    for system, competitor_phi in competitors:
-        if best_system is None or competitor_phi > best_phi:
-            best_system = system
-            best_phi = competitor_phi
-    if best_system is not None:
-        if numerics.strictly_positive(best_phi) and numerics.eq(phi, best_phi):
-            return UnitVerdict(
-                valid=False,
-                reason=Reason.TIED,
-                phi=phi,
-                witness=best_system,
-                witness_phi=best_phi,
-                num_competitors=len(competitors),
-            )
+        reason = Reason.NOT_INTEGRATED
+    elif competitors:
+        # The first of those with the highest φₛ.
+        best, best_phi = max(competitors, key=lambda competitor: competitor[1])
         if numerics.lt(phi, best_phi):
-            return UnitVerdict(
-                valid=False,
-                reason=Reason.NOT_MAXIMAL,
-                phi=phi,
-                witness=best_system,
-                witness_phi=best_phi,
-                num_competitors=len(competitors),
-            )
+            reason = Reason.NOT_MAXIMAL
+        elif numerics.eq(phi, best_phi) and numerics.strictly_positive(best_phi):
+            reason = Reason.TIED
+        if reason is not Reason.VALID:
+            witness, witness_phi = best, best_phi
     return UnitVerdict(
-        valid=True,
-        reason=Reason.VALID,
+        valid=reason is Reason.VALID,
+        reason=reason,
         phi=phi,
-        witness=None,
-        witness_phi=None,
+        witness=witness,
+        witness_phi=witness_phi,
         num_competitors=len(competitors),
     )
 
@@ -189,73 +165,3 @@ def canonical_units(units: Iterable[MacroUnit]) -> tuple[MacroUnit, ...]:
             ),
         )
     )
-
-
-def constituent_system(
-    substrate: Substrate,
-    constituents: Iterable[MacroUnit | int],
-    micro_history,
-) -> MacroSystem:
-    """Create the system whose units are the constituents of a macro unit.
-
-    A macro unit meets the requirements for a unit of a complex only if this system has
-    φₛ > 0 (Marshall et al. 2026, Eq. 16). All the other micro units are its background.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate of the micro units.
-    constituents : iterable of int or MacroUnit
-        The constituents of the macro unit.
-    micro_history : sequence
-        The states of the whole substrate, as for
-        :meth:`MacroSystem.from_micro() <pyphi.macro.system.MacroSystem.from_micro>`,
-        which also describes the errors that can be raised.
-
-    Returns
-    -------
-    MacroSystem
-        The system.
-    """
-    units = canonical_units(_as_unit(c) for c in constituents)
-    return MacroSystem.from_micro(substrate, units, micro_history)
-
-
-def unit_integration(
-    substrate: Substrate,
-    constituents: Iterable[MacroUnit | int],
-    micro_history,
-) -> float:
-    """Compute φₛ of the system whose units are the constituents of a macro unit.
-
-    A macro unit meets the requirements for a unit of a complex only if this is positive
-    (Marshall et al. 2026, Eq. 16).
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate of the micro units.
-    constituents : iterable of int or MacroUnit
-        The constituents of the macro unit.
-    micro_history : sequence
-        The states of the whole substrate, as for
-        :meth:`MacroSystem.from_micro() <pyphi.macro.system.MacroSystem.from_micro>`.
-
-    Returns
-    -------
-    float
-        φₛ. It is 0 if no earlier state could have led to the current state of the
-        constituents.
-
-    Raises
-    ------
-    pyphi.exceptions.TransitionUnreachableError
-        If a state in ``micro_history`` cannot follow the one before it.
-    """
-    try:
-        system = constituent_system(substrate, constituents, micro_history)
-    except exceptions.TransitionUnreachableError:
-        raise
-    except exceptions.StateUnreachableError:
-        return 0.0
-    return float(system.sia().phi)

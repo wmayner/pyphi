@@ -676,28 +676,10 @@
       "weight": 1.0
     },
     {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "macro_criteria_constituent_system",
-      "source_file": "pyphi/macro/criteria.py",
-      "target": "papers_2024_intrinsic_units_candidate_substrate",
-      "weight": 1.0
-    },
-    {
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
       "source": "macro_criteria_judge_candidate",
-      "source_file": "pyphi/macro/criteria.py",
-      "target": "papers_2024_intrinsic_units_intrinsic_units",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "implements",
-      "source": "macro_criteria_unit_integration",
       "source_file": "pyphi/macro/criteria.py",
       "target": "papers_2024_intrinsic_units_intrinsic_units",
       "weight": 1.0
@@ -799,15 +781,6 @@
       "source": "macro_system_macrosystem",
       "source_file": "pyphi/macro/system.py",
       "target": "papers_2024_intrinsic_units_macro_unit",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.75,
-      "relation": "implements",
-      "source": "macro_system_macrosystem_cause_marginal",
-      "source_file": "pyphi/macro/system.py",
-      "target": "papers_2024_intrinsic_units_transition_probability_matrix",
       "weight": 1.0
     },
     {
@@ -2706,27 +2679,9 @@
       "_origin": "ast",
       "community": 111,
       "file_type": "code",
-      "id": "macro_criteria_constituent_system",
-      "label": "constituent_system()",
-      "norm_label": "constituent_system()",
-      "source_file": "pyphi/macro/criteria.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 111,
-      "file_type": "code",
       "id": "macro_criteria_judge_candidate",
       "label": "judge_candidate()",
       "norm_label": "judge_candidate()",
-      "source_file": "pyphi/macro/criteria.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 111,
-      "file_type": "code",
-      "id": "macro_criteria_unit_integration",
-      "label": "unit_integration()",
-      "norm_label": "unit_integration()",
       "source_file": "pyphi/macro/criteria.py"
     },
     {
@@ -2820,16 +2775,6 @@
       "label": "MacroSystem",
       "norm_label": "macrosystem",
       "source_file": "pyphi/macro/system.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 531,
-      "file_type": "code",
-      "id": "macro_system_macrosystem_cause_marginal",
-      "label": ".cause_marginal()",
-      "norm_label": ".cause_marginal()",
-      "source_file": "pyphi/macro/system.py",
-      "symbol": "MacroSystem.cause_marginal"
     },
     {
       "_origin": "ast",
@@ -3665,19 +3610,6 @@
       "source_file": "papers/2024__mayner-et-al__intrinsic-meaning-perception-and-matching.pdf",
       "source_location": null,
       "source_url": "arXiv:2412.21111v2"
-    },
-    {
-      "author": null,
-      "captured_at": null,
-      "community": 249,
-      "contributor": null,
-      "file_type": "concept",
-      "id": "papers_2024_intrinsic_units_candidate_substrate",
-      "label": "Candidate Substrate (Candidate System)",
-      "norm_label": "candidate substrate (candidate system)",
-      "source_file": "papers/2024__marshall-et-al__intrinsic-units.pdf",
-      "source_location": null,
-      "source_url": null
     },
     {
       "author": null,
