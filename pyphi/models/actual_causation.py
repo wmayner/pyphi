@@ -593,6 +593,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
                 Section(
                     rows=(
                         Row("α", self.alpha),
+                        *reason_rows("α", self.alpha, self._ria.reasons),
                         Row(
                             "Direction",
                             str(self.direction),

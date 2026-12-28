@@ -26,6 +26,12 @@ def test_every_reason_has_a_structural_level():
         assert reason.level in {"system", "mechanism"}
 
 
+@pytest.mark.parametrize("reason", NullResultReason)
+def test_every_reason_is_explained_in_words(reason):
+    assert reason.description
+    assert reason.description != reason.name.replace("_", " ").lower()
+
+
 def test_level_partition_is_correct():
     system = {
         NullResultReason.NO_SYSTEM,
