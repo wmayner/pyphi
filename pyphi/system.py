@@ -284,12 +284,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 self, "partition", NullCut(self.unit_indices, substrate.unit_labels)
             )
         else:
-            cut_idx = getattr(self.partition, "indices", None)
-            if cut_idx is not None and set(cut_idx) != set(self.unit_indices):
-                raise ValueError(
-                    f"{self.partition} nodes are not equal to "
-                    f"system nodes {self.unit_indices}"
-                )
+            validate.system_partition(self.partition, self.unit_indices)
         # Resolve external_indices: None resolves to substrate-minus-system
         # (the IIT 4.0 extended-background convention). An explicit override
         # is validated for shape, then accepted as-is.

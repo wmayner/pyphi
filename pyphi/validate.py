@@ -29,29 +29,6 @@ if TYPE_CHECKING:
 # pylint: disable=redefined-outer-name
 
 
-def directions(directions: Iterable[Direction], **kwargs: bool) -> bool:
-    """Check that every element of an iterable is a direction.
-
-    Parameters
-    ----------
-    directions : iterable of Direction
-        The values to check.
-    **kwargs
-        ``allow_bi``, as for :func:`direction`.
-
-    Returns
-    -------
-    bool
-        ``True``.
-
-    Raises
-    ------
-    ValueError
-        If an element is not an allowed direction.
-    """
-    return all(direction(d, **kwargs) for d in directions)
-
-
 def _coerce_direction(direction: Any, *, allow_bi: bool = False) -> Direction:
     """Return a direction that is given as itself or as its integer value."""
     if direction is Direction.CAUSE or direction is Direction.EFFECT:
@@ -502,11 +479,7 @@ def state_reachable(system: System) -> None:
     background units' previous states, given the current state of the substrate
     (Albantakis et al. 2023, Eq. 4 and S2 Text, "Background Conditions").
     """
-    substrate = system.substrate
-    tpm = getattr(substrate, "factored_tpm", None)
-    if tpm is None:
-        tpm = substrate.joint_tpm()
-    if not _state_in_image(tpm, system.state):
+    if not _state_in_image(system.substrate.factored_tpm, system.state):
         raise exceptions.StateUnreachableForwardsError(system.state)
 
     # Subsystem-level: only when the background's past is held at its
@@ -546,58 +519,9 @@ def system_partition(partition: _PartitionBase, unit_indices: Sequence[int]) -> 
     """
     if set(partition.indices) != set(unit_indices):
         raise ValueError(
-            f"{partition} nodes are not equal to system nodes {unit_indices}"
+            f"the partition is one of units {tuple(partition.indices)}, but the "
+            f"system consists of units {tuple(unit_indices)}"
         )
-
-
-def system(s: System) -> bool:
-    """Check the state and the partition of a system.
-
-    The option ``config.infrastructure.validate_system_states``, which is on by default,
-    decides whether the state must also be one that can occur (:func:`state_reachable`).
-
-    Parameters
-    ----------
-    s : System
-        The system.
-
-    Returns
-    -------
-    bool
-        ``True``.
-
-    Raises
-    ------
-    pyphi.exceptions.StateUnreachableForwardsError
-        If the state cannot occur.
-    ValueError
-        If a unit's state is not one of its possible states, or if the partition does
-        not divide exactly the system's units.
-    """
-    _coerce_state(s.state, s.substrate.state_space)
-    system_partition(s.partition, s.partition_indices)
-    if config.infrastructure.validate_system_states:
-        state_reachable(s)
-    return True
-
-
-def relata(relata: Iterable[object] | None) -> None:
-    """Check that a collection of relata is not empty.
-
-    The relata of a relation are the distinctions that it binds together.
-
-    Parameters
-    ----------
-    relata : collection
-        The relata.
-
-    Raises
-    ------
-    ValueError
-        If the collection is empty or ``None``.
-    """
-    if not relata:
-        raise ValueError("relata cannot be empty")
 
 
 def non_overlapping(complexes: Iterable[Any]) -> bool:

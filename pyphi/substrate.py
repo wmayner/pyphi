@@ -35,7 +35,6 @@ from ._substrate_search import irreducible_sias
 from ._substrate_search import maximal_complex
 from ._substrate_search import possible_complexes
 from ._substrate_search import reachable_systems
-from ._substrate_search import systems
 from .condensation import _sia_unit_indices  # noqa: F401
 from .core.tpm import _display
 from .core.tpm.factored import MULTIVALUED_FORMS
@@ -854,9 +853,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             and self._factored_tpm._same_dynamics(other._factored_tpm)
         )
 
-    def __ne__(self, other: object) -> bool:
-        return not self.__eq__(other)
-
     def __getstate__(self) -> dict[str, Any]:
         """Leave out the hash, which is different in each process."""
         return {**self.__dict__, "_hash": None}
@@ -1241,7 +1237,6 @@ __all__ = [
     "maximal_complex",
     "possible_complexes",
     "reachable_systems",
-    "systems",
 ]
 
 
@@ -1257,7 +1252,6 @@ def _set_public_module() -> None:
         maximal_complex,
         possible_complexes,
         reachable_systems,
-        systems,
     ):
         fn.__module__ = __name__
 

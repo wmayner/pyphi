@@ -4,10 +4,6 @@
 import numpy as np
 from numpy.typing import NDArray
 
-# =============================================================================
-# Node and State Types
-# =============================================================================
-
 type UnitIndex = int
 """The index of a unit in its substrate, starting from 0."""
 
@@ -27,17 +23,6 @@ type Mechanism = tuple[UnitIndex, ...]
 type Purview = tuple[UnitIndex, ...]
 """The indices of the units of a purview, over which a repertoire is defined."""
 
-# =============================================================================
-# NumPy Array Types
-# =============================================================================
-
-type TPMArray = NDArray[np.float64]
-"""A transition probability matrix, as an array.
-
-It gives the probabilities of the units' next states given their current states.
-:mod:`pyphi.convert` describes its forms.
-"""
-
 type ConnectivityMatrix = NDArray[np.int_]
 """A connectivity matrix, as an array of 0s and 1s.
 
@@ -50,47 +35,3 @@ type Repertoire = NDArray[np.float64]
 It has one axis for each unit of the substrate. The axis of a unit outside the purview
 has size 1.
 """
-
-type StateArray = NDArray[np.int_]
-"""The state of a substrate or a system, as an array instead of a tuple."""
-
-# =============================================================================
-# Phi Types
-# =============================================================================
-
-type Phi = float
-"""An amount of integrated information, such as φ, φₛ or Φ."""
-
-type SmallPhi = float
-"""φ, the integrated information of a mechanism."""
-
-type BigPhi = float
-"""Φ, the structure integrated information of a cause-effect structure in IIT 4.0.
-
-In IIT 3.0, Φ is the integrated information of a system. The integrated information of a
-system in IIT 4.0 is φₛ.
-"""
-
-# =============================================================================
-# Distance Measure Types
-# =============================================================================
-
-type Distance = float
-"""The distance between two probability distributions or cause-effect structures."""
-
-# =============================================================================
-# Configuration Types
-# =============================================================================
-
-type Precision = int
-"""The number of decimal places to which numbers are compared."""
-
-# =============================================================================
-# General Utility Types
-# =============================================================================
-
-# Note: Additional type aliases can be added here as the typing effort progresses.
-# For example:
-# - Partition types (once pyphi/partition.py is typed)
-# - Cut types (once pyphi/models/cuts.py is fully typed)
-# - Cache types (once pyphi/cache is typed)

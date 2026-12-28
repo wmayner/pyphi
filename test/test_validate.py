@@ -187,15 +187,6 @@ def test_validate_node_labels():
         validate.unit_labels(["A", "B"], (0, 0))
 
 
-def test_validate_relata_empty():
-    with pytest.raises(ValueError):
-        validate.relata([])
-
-
-def test_validate_relata_nonempty():
-    validate.relata([object()])
-
-
 @pytest.mark.parametrize("alphabets", [(2, 2, 2, 2), (2, 3, 2), (3, 3, 3)])
 @pytest.mark.parametrize("dense", [False, True])
 @pytest.mark.parametrize("stochastic", [False, True])

@@ -147,22 +147,6 @@ def test_is_full():
     assert connectivity.is_full(cm, (0, 1, 2), (0, 1, 2))
 
 
-def test_apply_boundary_conditions():
-    # fmt: off
-    cm = np.array([
-        [0, 0, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    answer = np.array([
-        [0, 0, 1],
-        [0, 0, 0],
-        [1, 0, 0],
-    ])
-    # fmt: on
-    assert np.array_equal(connectivity.apply_boundary_conditions_to_cm((1,), cm), answer)
-
-
 def _bipartite_reducible_oracle(cm, source, target):
     """Independent bipartite connected-components oracle via scipy."""
     from scipy.sparse.csgraph import connected_components

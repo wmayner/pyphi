@@ -58,30 +58,6 @@ def subadjacency(
     return cm_array[np.ix_(source, target)]
 
 
-def apply_boundary_conditions_to_cm(
-    external_indices: tuple[int, ...], cm: ArrayLike
-) -> NDArray[np.int_]:
-    """Return a copy of a connectivity matrix without the connections of some units.
-
-    Parameters
-    ----------
-    external_indices : tuple of int
-        The units to disconnect.
-    cm : array_like
-        A connectivity matrix.
-
-    Returns
-    -------
-    numpy.ndarray
-        The new matrix, of the same shape, with the rows and columns of those
-        units set to 0.
-    """
-    cm_array = np.asarray(cm).copy()
-    cm_array[external_indices, :] = 0  # Zero-out row
-    cm_array[:, external_indices] = 0  # Zero-out column
-    return cm_array
-
-
 def get_inputs_from_cm(index: int, cm: ArrayLike) -> tuple[int, ...]:
     """Return the units that have a connection to a given unit.
 

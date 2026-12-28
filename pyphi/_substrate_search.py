@@ -74,25 +74,6 @@ def reachable_systems(
             yield System(substrate, coerced, subset=units, **system_options)
 
 
-def systems(
-    substrate: Substrate, state: tuple[Any, ...], **kwargs: Any
-) -> Iterator[System]:
-    """Yield every system of a substrate whose state is reachable.
-
-    This is the same as :func:`reachable_systems`.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-    state : tuple
-        The state of the substrate's units.
-    **kwargs
-        Passed to :func:`reachable_systems`.
-    """
-    return reachable_systems(substrate, state, **kwargs)
-
-
 def possible_complexes(
     substrate: Substrate, state: tuple[Any, ...], **kwargs: Any
 ) -> Iterator[System]:
