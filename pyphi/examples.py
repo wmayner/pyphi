@@ -1745,9 +1745,10 @@ def frog_transition(species="F3"):
 
     Notes
     -----
-    The causal-reductionism tutorial computes the accounts with the settings
-    ``mechanism_partition_scheme="WEDGE_TRIPARTITION"`` and ``alpha_measure="WPMI"`` of
-    ``config.formalism.actual_causation``, which are not the defaults.
+    The paper's code uses the settings ``alpha_measure="WPMI"`` and
+    ``mechanism_partition_scheme="WEDGE_TRIPARTITION"`` of
+    ``config.formalism.actual_causation``, which are not the defaults. For these frogs,
+    only the first one changes the account.
     """
     spec = _frog_spec(species)
     return actual.Transition(
