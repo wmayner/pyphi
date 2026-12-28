@@ -159,6 +159,21 @@ def test_results_carry_provenance_and_config_without_breaking_equality(matching_
     assert hash(e1) == hash(e2)
 
 
+def test_a_result_records_the_configuration_of_its_structures(matching_bundle):
+    """Another version of IIT can be active when M is computed."""
+    perceptions, world = matching_bundle["perceptions"], matching_bundle["world"]
+    with pyphi.config.override(**presets.iit4_2023, progress_bars=False):
+        others = matching_bundle["ps"].perceptions(tau=2, tau_clamp=1, parallel=False)
+        analysis = MatchingAnalysis(perceptions, world)
+        exact = analysis.exact_matching(k=3)
+        estimate = analysis.matching(seed=0, n_trials=2, k=3)
+    for result in (exact, estimate):
+        assert result.config == perceptions[(0,)].ces.config
+        assert "IIT_4_0_2026" in str(result)
+    mixed = MatchingAnalysis({**perceptions, (0,): others[(0,)]}, world)
+    assert mixed.exact_matching(k=3).config is None
+
+
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
 def test_all_matching_types_roundtrip_save_load(matching_bundle, tmp_path, fmt):
     ext = "json" if fmt == "json" else "msgpack"

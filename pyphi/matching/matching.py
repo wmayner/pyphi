@@ -16,7 +16,6 @@ from numpy.lib.stride_tricks import sliding_window_view
 from pyphi import numerics
 from pyphi._units import as_integer
 from pyphi._workflow import append_provenance_section
-from pyphi.conf import config
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -82,7 +81,8 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     noise_by_trial : tuple[float, ...]
         The same for the noise sequence of each trial.
     config : ConfigSnapshot or None
-        The configuration at the time. Not compared by ``==``.
+        The configuration that the structures were computed with, or ``None`` if it was
+        not the same for all of them. Not compared by ``==``.
     provenance : Provenance or None
         The software versions, machine and running time. Not compared by ``==``.
     """
@@ -654,6 +654,7 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
         # The first maximum is that of the shortest length.
         best = gaps.index(max(gaps))
         world, noise = means[:, best].tolist()
+        configurations = {p.ces.config for p in self.perceptions.values()}
         world_by_trial, noise_by_trial = map(tuple, by_trial[:, best].tolist())
         return MatchingResult(
             value=gaps[best],
@@ -667,7 +668,7 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
             seed=seed,
             world_by_trial=world_by_trial,
             noise_by_trial=noise_by_trial,
-            config=config.snapshot(),
+            config=configurations.pop() if len(configurations) == 1 else None,
             provenance=Provenance.capture(
                 wall_time=time.perf_counter() - start_time, seed=seed
             ),

@@ -1,0 +1,1 @@
+A `MatchingResult` recorded the configuration that was active when matching was computed. If the perceptions had been computed with another version of IIT, the result named the wrong one. It now records the configuration that the structures were computed with.
