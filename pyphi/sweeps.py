@@ -32,11 +32,15 @@ from pyphi._units import is_sequence
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
+from pyphi._workflow import same_table
+from pyphi._workflow import same_value
+from pyphi._workflow import scientific_config
 from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _structure_record
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
+from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -87,6 +91,9 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         The ``(substrate, formalism, subset, state)`` combinations left out of
         ``df`` because the state cannot be reached from any state, and so cannot
         be analyzed.
+    config : ConfigSnapshot or None
+        The configuration of the analyses. If the sweep compares versions of IIT, it is
+        the active configuration, to which the preset of each version is applied.
     provenance : Provenance or None
         The software, the machine and the running time of the sweep.
 
@@ -181,23 +188,21 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     df: pd.DataFrame
     results: list[Any]
     skipped: list[tuple[Any, str, tuple, tuple]]
+    config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
 
     # A DataFrame and lists are mutable, so a sweep result has no hash.
     __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
-        # The generated dataclass __eq__ would compare ``df`` with ``==``,
-        # which yields an elementwise DataFrame whose truth value raises.
         # ``provenance`` records when and where the sweep ran, so it is left out.
         if not isinstance(other, SweepResult):
             return NotImplemented
-        if len(self.df) or len(other.df):
-            same_df = self.df.equals(other.df)
-        else:
-            same_df = list(self.df.columns) == list(other.df.columns)
         return (
-            same_df and self.results == other.results and self.skipped == other.skipped
+            same_table(self.df, other.df)
+            and same_value(self.results, other.results)
+            and self.skipped == other.skipped
+            and scientific_config(self.config) == scientific_config(other.config)
         )
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -607,6 +612,16 @@ def _build_df(
     return pd.concat([axes, _quantity_frame(rows, compute)], axis=1)
 
 
+def _sweep_settings(formalisms: Iterable[str | None]) -> ConfigSnapshot:
+    """Return the configuration of a sweep, given the version of each cell.
+
+    The preset of a version is included only if there is no other version.
+    """
+    version, *others = set(formalisms)
+    with config.override(**({} if others else formalism_preset(version))):
+        return config.snapshot()
+
+
 def sweep(
     substrates: Any,
     *,
@@ -725,5 +740,6 @@ def sweep(
         df=_build_df(keys, [_extract_row(r, compute) for r in analyzed], compute),
         results=analyzed,
         skipped=skipped,
+        config=_sweep_settings(formalism for _, formalism, *_ in cells),
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )

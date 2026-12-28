@@ -92,6 +92,7 @@ def test_local_backend_modes_match_local_sweep(tmp_path, mode):
     expected = sweep(substrates, **axes, parallel=False, progress=False)
     assert isinstance(got, SweepResult)
     pd.testing.assert_frame_equal(got.df, expected.df)
+    assert got == expected
 
 
 def test_local_backend_selective_task_ids_and_backend_guards(tmp_path):

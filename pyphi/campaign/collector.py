@@ -43,6 +43,7 @@ from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
+from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.formalism._partition_search import combine_ranges
@@ -68,6 +69,7 @@ from pyphi.sweeps import SweepResult
 from pyphi.sweeps import _build_df
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _extract_row
+from pyphi.sweeps import _sweep_settings
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
@@ -90,6 +92,12 @@ def _label_formalism(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, 
         (label, version if formalism is None else formalism, subset, state)
         for label, formalism, subset, state in cells
     ]
+
+
+def _settings(manifest: CampaignManifest) -> ConfigSnapshot:
+    """Return the configuration of the analyses, as :func:`pyphi.sweep` records it."""
+    with config.override(**execution_overrides(manifest.config_overrides, None)):
+        return _sweep_settings(formalism for _, formalism, *_ in manifest.cells)
 
 
 def _results(
@@ -482,7 +490,12 @@ def _collect_sweep(
 
     rows = [_extract_row(result, compute) for result in raw]
     df = _build_df(_label_formalism(keys, manifest), rows, compute)
-    return SweepResult(df=df, results=raw, skipped=_label_formalism(skipped, manifest))
+    return SweepResult(
+        df=df,
+        results=raw,
+        skipped=_label_formalism(skipped, manifest),
+        config=_settings(manifest),
+    )
 
 
 def _collect_map(
@@ -627,7 +640,9 @@ def _collect_ces(
     labeled_cells = _label_formalism(cells, manifest)
     df = _build_df(labeled_cells, rows, manifest.compute)
     skipped = _label_formalism(manifest.skipped_cells, manifest)
-    return SweepResult(df=df, results=results, skipped=skipped)
+    return SweepResult(
+        df=df, results=results, skipped=skipped, config=_settings(manifest)
+    )
 
 
 def collect_results(

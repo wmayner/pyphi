@@ -14,6 +14,7 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -27,6 +28,9 @@ from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.parallel import map_reduce
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
 # φ cannot be computed; these are the errors that signal unreachability.
@@ -119,18 +123,31 @@ def run_batch[T, R](
 
 
 def same_value(a: Any, b: Any) -> bool:
-    """Return whether two values are equal, where NaN is equal to NaN."""
+    """Return whether two values are equal, where NaN is equal to NaN.
+
+    The values in arrays, lists, tuples, mappings and tables are compared in the same
+    way.
+    """
+    a, b = (x.tolist() if isinstance(x, np.ndarray) else x for x in (a, b))
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
+        return a.keys() == b.keys() and all(same_value(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and type(a) is type(b):
+        return len(a) == len(b) and all(map(same_value, a, b))
     if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
         return True
-    return bool(a == b)
+    equals = getattr(a, "equals", None)  # of a table or a series
+    return bool(a == b if equals is None else equals(b))
 
 
-def same_mapping(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Return whether two mappings have the same keys and values.
+def same_table(a: pd.DataFrame, b: pd.DataFrame) -> bool:
+    """Return whether two tables are equal, where missing values are equal.
 
-    NaN is equal to NaN, as in :func:`same_value`.
+    The types of the columns count only if there are rows. They carry no data in a table
+    without rows, and saving such a table doesn't keep them.
     """
-    return a.keys() == b.keys() and all(same_value(a[k], b[k]) for k in a)
+    if len(a) or len(b):
+        return a.equals(b)
+    return list(a.columns) == list(b.columns)
 
 
 def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None:
