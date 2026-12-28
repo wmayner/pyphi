@@ -136,6 +136,7 @@ different structures have the same Φ, and the one you get is only a representat
 
 | Release candidates | 2.0 |
 | --- | --- |
+| the module `pyphi.estimate` (`from pyphi.estimate import estimate_substrate`) | `pyphi.inference`. `pyphi.estimate_substrate`, `pyphi.phi_posterior` and the classes keep their top-level names |
 | `pyphi.analyze`, `pyphi.sweep` and `pyphi.optimize` as modules (`from pyphi.sweep import SweepResult`) | the modules are `pyphi.analysis`, `pyphi.sweeps` and `pyphi.optimization`; the classes are also `pyphi.Analysis`, `pyphi.SweepResult` and `pyphi.OptimizationResult`. The functions keep their top-level names |
 | `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False` or `None`, and `progress=`. Finer tuning goes through the per-level options in `config.infrastructure`, with `pyphi.config.override`. `bounds=` and `prune=` on the search functions are keyword-only |
 | `sweep(..., seed=)`, `campaign.prepare(..., seed=)`, `campaign.prepare_ces(..., seed=)` | removed, because no random numbers are drawn; record a seed with the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |

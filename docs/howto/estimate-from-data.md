@@ -162,7 +162,7 @@ than a single value. {doc}`tie-breaking` has more on margins.
 ## Ask which connections are real
 
 An estimated matrix is never exactly zero anywhere, so every unit appears to
-depend on every other. {meth}`~pyphi.estimate.SubstratePosterior.edge_probability`
+depend on every other. {meth}`~pyphi.inference.SubstratePosterior.edge_probability`
 gives the fraction of draws in which one unit changes another's probability of
 being ON by more than a threshold you choose:
 

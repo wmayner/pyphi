@@ -14,7 +14,7 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi import visualize
-from pyphi.estimate import CoverageReport
+from pyphi.inference import CoverageReport
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
 from pyphi.macro.search import EvaluationRecord

@@ -1,7 +1,7 @@
 """Functions shared by the analyses that repeat a computation for many inputs.
 
 :mod:`pyphi.sweeps`, :mod:`pyphi.landscape`, :mod:`pyphi.optimization`,
-:mod:`pyphi.estimate`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching` and
+:mod:`pyphi.inference`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching` and
 :func:`pyphi.analysis.analyze_trajectory` use them, so that their options for
 parallel processes, progress bars and versions of IIT work alike.
 """

@@ -2205,7 +2205,7 @@ def _decode_analysis(struct: Any) -> Any:
 
 
 def _register_coverage_report() -> None:
-    from pyphi.estimate import CoverageReport
+    from pyphi.inference import CoverageReport
 
     _ENCODERS[CoverageReport] = lambda c: schema.CoverageReportSchema(
         counts=arrays.array_to_bytes(np.asarray(c.counts)),
@@ -2220,7 +2220,7 @@ def _register_coverage_report() -> None:
 
 
 def _register_substrate_posterior() -> None:
-    from pyphi.estimate import SubstratePosterior
+    from pyphi.inference import SubstratePosterior
 
     def encode(p: Any) -> schema.SubstratePosteriorSchema:
         # Binary posteriors keep the two-array form; units with more states
@@ -2274,7 +2274,7 @@ def _register_substrate_posterior() -> None:
 
 
 def _register_phi_posterior() -> None:
-    from pyphi.estimate import PhiPosterior
+    from pyphi.inference import PhiPosterior
 
     _ENCODERS[PhiPosterior] = lambda p: schema.PhiPosteriorSchema(
         samples=arrays.array_to_bytes(np.asarray(p.samples)),

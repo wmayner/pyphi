@@ -41,7 +41,7 @@ What to use
 
 - :class:`~pyphi.substrate.Substrate` describes a network. :mod:`pyphi.examples` has
   networks from the papers, :mod:`pyphi.substrate_generator` builds one from connection
-  weights or logic gates, and :func:`~pyphi.estimate.estimate_substrate` estimates one
+  weights or logic gates, and :func:`~pyphi.inference.estimate_substrate` estimates one
   from data.
 - :func:`~pyphi.analyze` analyzes one system, and
   :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the complexes
@@ -114,11 +114,11 @@ if TYPE_CHECKING:
     from .cost import AnalysisEstimate as AnalysisEstimate
     from .cost import estimate_analysis as estimate_analysis
     from .direction import Direction
-    from .estimate import CoverageReport as CoverageReport
-    from .estimate import PhiPosterior as PhiPosterior
-    from .estimate import SubstratePosterior as SubstratePosterior
-    from .estimate import estimate_substrate as estimate_substrate
-    from .estimate import phi_posterior as phi_posterior
+    from .inference import CoverageReport as CoverageReport
+    from .inference import PhiPosterior as PhiPosterior
+    from .inference import SubstratePosterior as SubstratePosterior
+    from .inference import estimate_substrate as estimate_substrate
+    from .inference import phi_posterior as phi_posterior
     from .labels import UnitLabels as UnitLabels
     from .landscape import LandscapeSection as LandscapeSection
     from .landscape import Perturbation as Perturbation
@@ -156,11 +156,11 @@ _EXPORT_MODULES = {
     "AnalysisEstimate": ".cost",
     "estimate_analysis": ".cost",
     "Direction": ".direction",
-    "CoverageReport": ".estimate",
-    "PhiPosterior": ".estimate",
-    "SubstratePosterior": ".estimate",
-    "estimate_substrate": ".estimate",
-    "phi_posterior": ".estimate",
+    "CoverageReport": ".inference",
+    "PhiPosterior": ".inference",
+    "SubstratePosterior": ".inference",
+    "estimate_substrate": ".inference",
+    "phi_posterior": ".inference",
     "LandscapeSection": ".landscape",
     "Perturbation": ".landscape",
     "landscape_section": ".landscape",
@@ -306,11 +306,11 @@ __all__ += [
     "display",
     "distribution",
     "dynamics",
-    "estimate",
     "examples",
     "exceptions",
     "formalism",
     "graph",
+    "inference",
     "labels",
     "landscape",
     "macro",

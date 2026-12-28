@@ -19,10 +19,10 @@ from pyphi.conf import presets
 from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.direction import Direction
-from pyphi.estimate import estimate_substrate
-from pyphi.estimate import phi_posterior
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+from pyphi.inference import estimate_substrate
+from pyphi.inference import phi_posterior
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
 from pyphi.landscape import weight_axis

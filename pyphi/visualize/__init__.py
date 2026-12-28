@@ -16,7 +16,7 @@
   plot the results of the functions with similar names.
 - :func:`~pyphi.visualize.plot_phi_posterior`, :func:`~pyphi.visualize.plot_coverage` and
   :func:`~pyphi.visualize.plot_edge_probability` plot estimates from data
-  (:mod:`pyphi.estimate`).
+  (:mod:`pyphi.inference`).
 - :func:`~pyphi.visualize.plot_matching`, :func:`~pyphi.visualize.plot_perception` and
   :func:`~pyphi.visualize.plot_differentiation` plot the results of
   :mod:`pyphi.matching`.

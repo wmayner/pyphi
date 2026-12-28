@@ -52,7 +52,7 @@ After `import pyphi`, everything in this table is available without further impo
    pyphi.substrate
    pyphi.substrate_generator
    pyphi.examples
-   pyphi.estimate
+   pyphi.inference
    pyphi.dynamics
    pyphi.graph
    pyphi.connectivity

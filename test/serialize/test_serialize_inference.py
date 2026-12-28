@@ -5,8 +5,8 @@ import pytest
 
 import pyphi
 from pyphi import serialize
-from pyphi.estimate import estimate_substrate
-from pyphi.estimate import phi_posterior
+from pyphi.inference import estimate_substrate
+from pyphi.inference import phi_posterior
 
 FORMATS = ["json", "msgpack"]
 

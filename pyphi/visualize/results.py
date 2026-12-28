@@ -541,7 +541,7 @@ def plot_coverage(
     Parameters
     ----------
     coverage : CoverageReport
-        The counts: the ``coverage`` of the :class:`~pyphi.estimate.SubstratePosterior`
+        The counts: the ``coverage`` of the :class:`~pyphi.inference.SubstratePosterior`
         that :func:`pyphi.estimate_substrate` returns.
     theme : Theme, optional
         Colors, sizes and fonts.
@@ -598,7 +598,7 @@ def plot_edge_probability(
     ----------
     matrix : array_like
         The probabilities, from :meth:`SubstratePosterior.edge_probability
-        <pyphi.estimate.SubstratePosterior.edge_probability>`. This is a square array in
+        <pyphi.inference.SubstratePosterior.edge_probability>`. This is a square array in
         which ``matrix[i][j]`` is the probability that unit ``i`` affects unit ``j``.
     unit_labels : Sequence[str], optional
         Labels of the units. By default they are numbered.

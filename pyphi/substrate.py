@@ -170,7 +170,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     --------
     from_factors : For large networks in which each unit has few inputs.
     pyphi.substrate_generator : Substrates from connection weights or logic gates.
-    pyphi.estimate.estimate_substrate : A substrate estimated from recorded data.
+    pyphi.inference.estimate_substrate : A substrate estimated from recorded data.
 
     Examples
     --------
