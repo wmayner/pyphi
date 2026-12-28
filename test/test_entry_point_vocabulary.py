@@ -268,7 +268,7 @@ def test_analyze_parallel_and_progress_do_not_change_the_result(forced_dispatch)
             sia = pyphi.analyze(
                 s, (0, 1, 1), compute="sia", parallel=True, progress=False
             )
-            assert sia.phi == expected.phi
+            assert sia == expected
 
 
 @pytest.mark.parametrize("value", [1, "yes", "partitions"])
