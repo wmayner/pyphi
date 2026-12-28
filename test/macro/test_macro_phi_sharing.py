@@ -233,7 +233,7 @@ SEARCHES = {
     "exchangeable pair": (exchangeable_pair, PAIR_STATE, SearchBounds()),
     "dancing couples": (lambda: dancing_couples(0.0), SF_STATE, SearchBounds()),
     "example 1": (lambda: Substrate(CG_TPM), (0, 0, 0, 0), SearchBounds()),
-    "tie": (tie_substrate, (0, 0, 0), SearchBounds(max_constituents=2)),
+    "tie": (tie_substrate, (0, 0, 0), SearchBounds(max_micro_units=2)),
     "min": (min_substrate, (0, 0), SearchBounds(mappings="EXHAUSTIVE")),
     "min at grain 2": (
         min_substrate,

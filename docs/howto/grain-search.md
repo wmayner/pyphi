@@ -125,13 +125,13 @@ By default, a search considers groups of up to four units over a single time ste
 
 | To consider | Set | Default |
 | --- | --- | --- |
-| Larger groups, or only small ones | `max_constituents`, the most units in one group | 4 |
+| Larger groups, or only small ones | `max_micro_units`, the most units in one group | 4 |
 | Units over several time steps | `max_update_grain`, the most steps | 1 |
 | Macro units that are made of macro units | `max_depth=2` | 1 |
 | Every possible mapping | `mappings="EXHAUSTIVE"`, for groups of up to three units | Only {func}`coarse-grainings <pyphi.macro.coarse_grain>` and {func}`black boxes <pyphi.macro.blackbox>` |
 
 ```{code-cell} python
-bounds = pyphi.macro.SearchBounds(max_constituents=2, mappings="EXHAUSTIVE")
+bounds = pyphi.macro.SearchBounds(max_micro_units=2, mappings="EXHAUSTIVE")
 exhaustive = pyphi.analyze(substrate, state, grains=bounds).maximal_complex
 exhaustive.macro_units == best.macro_units
 ```
@@ -157,7 +157,7 @@ These are upper limits. A group only counts as a unit if it holds together, so m
 searches compare far fewer systems, 80 in the example above. We tried ten random networks of
 six units and ten of seven. On one core, a search took 1 to 3 seconds with six units and 2 to
 13 seconds with seven. With {doc}`four cores <parallel>`, those with seven units took half as
-long. A smaller `max_constituents` saved time in only four of the 20 networks, because in the
+long. A smaller `max_micro_units` saved time in only four of the 20 networks, because in the
 others no group of more than two units held together.
 
 ### Include longer time steps

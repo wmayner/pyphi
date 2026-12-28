@@ -141,7 +141,7 @@ def test_recursive_search_skips_incompatible_background_claims():
     sub = Substrate(np.array([[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]))
     history = ((0, 0),) * 4
     scope = SearchBounds(
-        max_constituents=2,
+        max_micro_units=2,
         max_update_grain=2,
         max_depth=2,
         apportionment="ENUMERATE",

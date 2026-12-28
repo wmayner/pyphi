@@ -76,7 +76,7 @@ def test_idle_background_over_two_updates_does_not_hide_a_complex():
     after = [2, 3, 4, 3, 0, 0, 5, 0]
     substrate = with_coin([[(row >> unit) & 1 for unit in range(3)] for row in after])
     history = [(0, 0, 1, 0), (0, 0, 0, 0)]
-    grains = {"max_constituents": 2, "max_update_grain": 2}
+    grains = {"max_micro_units": 2, "max_update_grain": 2}
     with config.override(**presets.iit4_2023):
         without = complexes(substrate, history, bounds=SearchBounds(**grains))
         result = complexes(substrate, history, bounds=enumerate_background(**grains))
@@ -93,7 +93,7 @@ def test_background_over_one_update_does_not_invalidate_a_unit():
     AND units has no equal among its competitors."""
     substrate = with_coin(CG_TPM)
     ands = {(0, 1), (2, 3)}
-    bounds = enumerate_background(max_constituents=4, max_depth=2)
+    bounds = enumerate_background(max_micro_units=4, max_depth=2)
     with config.override(**presets.iit4_2023):
         verdicts = intrinsic_units(substrate, (0,) * 5, bounds=bounds).verdicts
     judged = [
@@ -111,7 +111,7 @@ def test_idle_background_over_two_updates_changes_no_verdict():
     """The constituents of a unit can each take two updates. Then the systems that differ
     from theirs only in background without effect are no competitors."""
     substrate = with_coin(pair((0.9, 0.98, 0.98, 0.5)))
-    bounds = enumerate_background(max_constituents=2, max_update_grain=2, max_depth=2)
+    bounds = enumerate_background(max_micro_units=2, max_update_grain=2, max_depth=2)
     with config.override(**presets.iit4_2023):
         verdicts = intrinsic_units(substrate, [(1, 1, 0)] * 4, bounds=bounds).verdicts
 
@@ -164,7 +164,7 @@ def test_a_unit_over_one_update_can_need_its_background():
             ]
         )
     )
-    bounds = enumerate_background(max_constituents=2, max_update_grain=2)
+    bounds = enumerate_background(max_micro_units=2, max_update_grain=2)
     both_on = coarse_grain(2, {2})
     slow = MacroUnit((2,), 2, blackbox(1, 2, (0,)))
     with config.override(**presets.iit4_2023):
@@ -194,9 +194,7 @@ def test_a_unit_that_can_be_built_in_two_ways_is_one_unit(preset, on, state, phi
     history = [state] * 4
     with config.override(**preset):
         for depth in (1, 2):
-            bounds = SearchBounds(
-                max_constituents=2, max_update_grain=2, max_depth=depth
-            )
+            bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=depth)
             result = complexes(
                 substrate, history[-bounds.max_micro_grain :], bounds=bounds
             )
@@ -227,7 +225,7 @@ def test_an_unconnected_unit_makes_no_difference(seed):
     rng = np.random.default_rng(seed)
     tpm = rng.choice([0.02, 0.1, 0.5, 0.9, 0.98], size=(4, 2))
     history = [tuple(int(v) for v in rng.integers(0, 2, size=3)) for _ in range(2)]
-    bounds = enumerate_background(max_constituents=2, max_update_grain=2)
+    bounds = enumerate_background(max_micro_units=2, max_update_grain=2)
     with config.override(**presets.iit4_2026):
         expected = complexes(Substrate(tpm), [s[:2] for s in history], bounds=bounds)
         result = complexes(with_coin(tpm), history, bounds=bounds)

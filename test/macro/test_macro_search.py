@@ -95,7 +95,7 @@ AB = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
 class TestSearchBounds:
     def test_defaults(self):
         bounds = SearchBounds()
-        assert bounds.max_constituents == 4
+        assert bounds.max_micro_units == 4
         assert bounds.max_update_grain == 1
         assert bounds.max_depth == 1
         assert bounds.mappings == "FAMILIES"
@@ -112,9 +112,9 @@ class TestSearchBounds:
         assert SearchBounds().max_micro_grain == 1
         assert SearchBounds(max_update_grain=2, max_depth=2).max_micro_grain == 4
 
-    def test_max_constituents_below_one_rejected(self):
-        with pytest.raises(ValueError, match="max_constituents"):
-            SearchBounds(max_constituents=0)
+    def test_max_micro_units_below_one_rejected(self):
+        with pytest.raises(ValueError, match="max_micro_units"):
+            SearchBounds(max_micro_units=0)
 
     def test_max_update_grain_below_one_rejected(self):
         with pytest.raises(ValueError, match="max_update_grain"):
@@ -400,7 +400,7 @@ class TestWrappingExcludedFromF:
         # same-U^J reorganizations into several smaller units, and still
         # excludes any single unit spanning U^J.
         unit = MacroUnit((0, 1, 2), 1, coarse_grain(3, on_counts={3}))
-        bounds = SearchBounds(max_depth=2, max_constituents=3)
+        bounds = SearchBounds(max_depth=2, max_micro_units=3)
         with config.override(**presets.iit4_2023):
             systems = competing_systems(
                 dancing_couples(0.25), unit, SF_STATE, bounds=bounds
@@ -467,7 +467,7 @@ class TestIntrinsicUnits:
             assert verdict.verdict.phi == 0.0  # valid despite zero phi
 
     def test_tie_substrate_excludes_unintegrated_footprint(self):
-        bounds = SearchBounds(max_constituents=2)
+        bounds = SearchBounds(max_micro_units=2)
         with config.override(**presets.iit4_2023):
             result = intrinsic_units(tie_substrate(), (0, 0, 0), bounds=bounds)
         grouped = result.units_by_footprint()
@@ -541,7 +541,7 @@ class TestValidSystems:
         )
 
     def test_tie_substrate_count(self):
-        bounds = SearchBounds(max_constituents=2)
+        bounds = SearchBounds(max_micro_units=2)
         with config.override(**presets.iit4_2023):
             systems = valid_systems(tie_substrate(), (0, 0, 0), bounds=bounds)
         # 7 micro combos + 5 [alpha_AB] + 5 [alpha_AB, C] + 5 [alpha_BC]
@@ -676,7 +676,7 @@ class TestTiePath:
     candidate that is its own mirror image."""
 
     def test_tied_twins_fail_and_symmetric_complex_is_accepted(self):
-        bounds = SearchBounds(max_constituents=2)
+        bounds = SearchBounds(max_micro_units=2)
         with config.override(**presets.iit4_2023):
             result = complexes(tie_substrate(), (0, 0, 0), bounds=bounds)
         # The top clique is the (0,1,1,1)-mapped mirror pair.
@@ -812,7 +812,7 @@ class TestParallelEquivalenceSweep:
         _results_equal(sequential, parallel)
 
     def test_tie_path_driver(self):
-        bounds = SearchBounds(max_constituents=2)
+        bounds = SearchBounds(max_micro_units=2)
         enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
         with config.override(**presets.iit4_2023):
             sequential = complexes(tie_substrate(), (0, 0, 0), bounds=bounds)
@@ -1051,7 +1051,7 @@ class TestCrossDoorEquivalence:
         """Forcing full escalation (unique fingerprints) changes nothing."""
         substrate = tie_substrate()
         state = (0, 0, 0)
-        bounds = SearchBounds(max_constituents=2)
+        bounds = SearchBounds(max_micro_units=2)
         with config.override(**presets.iit4_2023):
             with_skip = complexes(substrate, state, bounds=bounds)
 
@@ -1547,7 +1547,7 @@ def test_certified_equals_off_on_random_substrates(preset, data):
     )
     with config.override(**preset):
         substrate = Substrate(tpm)
-        bounds = SearchBounds(max_constituents=2, max_update_grain=1)
+        bounds = SearchBounds(max_micro_units=2, max_update_grain=1)
         off = complexes(substrate, (0, 0, 0), bounds=bounds, prune="off")
         on = complexes(substrate, (0, 0, 0), bounds=bounds, prune="certified")
         _complexes_equal(off, on)
@@ -1584,7 +1584,7 @@ def test_macro_units_are_labelled_by_their_joined_micro_labels():
     ("seed", "n", "extreme", "state", "bounds"),
     [
         (52, 3, 0.0, (0, 0, 1), SearchBounds()),
-        (1, 4, 0.3, (0, 0, 1, 1), SearchBounds(max_constituents=2, max_depth=2)),
+        (1, 4, 0.3, (0, 0, 1, 1), SearchBounds(max_micro_units=2, max_depth=2)),
     ],
 )
 def test_certified_prune_reports_exact_exclusion_margins(
@@ -1612,7 +1612,7 @@ def test_depth_two_discovery_has_complete_competitor_sets():
         marginals.append(np.stack((1 - on, on), axis=-1))
     substrate = Substrate(marginals=marginals)
     state = tuple(int(v) for v in rng.integers(0, 2, size=4))
-    bounds = SearchBounds(max_constituents=4, max_depth=2)
+    bounds = SearchBounds(max_micro_units=4, max_depth=2)
     with config.override(**presets.iit4_2026):
         result = intrinsic_units(
             substrate, state, bounds=bounds, prune="off", parallel=False
@@ -1655,7 +1655,7 @@ def test_supplied_parent_must_have_intrinsic_children(preset, prune):
     history = ((0, 0),) * 4
     child = MacroUnit((0, 1), 1, (0, 1, 1, 1))
     parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
-    bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=2)
+    bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=2)
     options = {"bounds": bounds, "prune": prune, "parallel": False}
     with config.override(**preset, precision=13):
         pool = intrinsic_units(substrate, history, **options).units
@@ -1681,7 +1681,7 @@ def test_supplied_grandchild_is_checked_using_one_pool(monkeypatch):
     child = MacroUnit((0, 1), 1, (0, 1, 0, 1))
     parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
     root = MacroUnit((parent,), 2, blackbox(1, 2, (0,)))
-    bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=3)
+    bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=3)
     calls = []
     units = _Search.units
 
@@ -1706,7 +1706,7 @@ def test_supplied_complement_can_pass_without_pool_membership(preset):
     # Discovery keeps the OR representative only. Either labeling is a
     # valid child here, and each parent passes its own local comparison.
     substrate = min_substrate()
-    bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=2)
+    bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=2)
     history = ((0, 0),) * 4
     with config.override(**preset):
         pool = intrinsic_units(substrate, history, bounds=bounds).units
@@ -1750,7 +1750,7 @@ def test_supplied_meso_unit_cannot_compete_against_its_own_relabeling():
         / 32
     )
     history = ((0, 0, 0),) * 8
-    bounds = SearchBounds(max_constituents=3, max_update_grain=2, max_depth=3)
+    bounds = SearchBounds(max_micro_units=3, max_update_grain=2, max_depth=3)
     gate = (0, 1, 1, 1)
     ab = MacroUnit((0, 1), 1, gate)
     representations = (
@@ -1792,7 +1792,7 @@ def test_a_supplied_unit_is_recognized_however_its_constituents_are_described():
     )
     history = ((0, 0, 0),) * 4
     bounds = SearchBounds(
-        max_constituents=2,
+        max_micro_units=2,
         max_update_grain=2,
         max_depth=2,
         apportionment="ENUMERATE",
@@ -1880,7 +1880,7 @@ def _copy_nor_substrate():
 
 UNREACHABLE_START = [(1, 0, 0), (0, 0, 0)]
 REACHABLE_START = [(1, 0, 1), (0, 0, 0)]
-TWO_STEP = SearchBounds(max_constituents=3, max_update_grain=2)
+TWO_STEP = SearchBounds(max_micro_units=3, max_update_grain=2)
 
 
 def _caught(search, history, **kwargs):
@@ -1914,7 +1914,7 @@ def test_search_warns_once_about_candidates_dropped_as_unreachable(search, prune
 
 @pytest.mark.parametrize(
     ("history", "bounds"),
-    [(REACHABLE_START, TWO_STEP), ((0, 0, 0), SearchBounds(max_constituents=3))],
+    [(REACHABLE_START, TWO_STEP), ((0, 0, 0), SearchBounds(max_micro_units=3))],
 )
 @pytest.mark.parametrize("search", [complexes, intrinsic_units, valid_systems])
 def test_search_without_dropped_candidates_is_silent(search, history, bounds):

@@ -54,9 +54,7 @@ class TestCountingWalk:
         assert 0 < est.distinct_systems_upper_bound <= 5
 
     def test_exhaustive_above_cap_raises_without_running(self):
-        bounds = SearchBounds(
-            mappings="EXHAUSTIVE", max_constituents=4, exhaustive_cap=8
-        )
+        bounds = SearchBounds(mappings="EXHAUSTIVE", max_micro_units=4, exhaustive_cap=8)
         with pytest.raises(ValueError, match="exhaustive_cap"):
             estimate_search(_units(4), bounds=bounds)
 
@@ -161,8 +159,8 @@ class TestAgainstRealSweeps:
         assert est.is_exact is True
         assert est.distinct_systems_upper_bound == len(result.records) == 3
 
-    @pytest.mark.parametrize("max_constituents", [2, 4])
-    def test_first_level_judgments_match_the_search(self, max_constituents):
+    @pytest.mark.parametrize("max_micro_units", [2, 4])
+    def test_first_level_judgments_match_the_search(self, max_micro_units):
         """The search judges each decomposition once per update grain, so the
         first level's judgment count must count each grain."""
         from pyphi import examples
@@ -170,7 +168,7 @@ class TestAgainstRealSweeps:
 
         substrate = examples.grid3_substrate()
         bounds = SearchBounds(
-            max_depth=1, max_update_grain=2, max_constituents=max_constituents
+            max_depth=1, max_update_grain=2, max_micro_units=max_micro_units
         )
         with config.override(**presets.iit4_2026):
             result = intrinsic_units(substrate, ((0, 0, 0), (0, 0, 0)), bounds=bounds)

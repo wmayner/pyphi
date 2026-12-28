@@ -304,7 +304,7 @@ def _estimate_search(
     # members gained variants is re-judged for the new concretes only.
     judged: dict[tuple, int] = {}
     min_size = 1 if bounds.max_update_grain > 1 else 2
-    max_size = min(n, bounds.max_constituents)
+    max_size = min(n, bounds.max_micro_units)
     assemblies = 0
     sweep_buckets: dict[int, int] = {}
 

@@ -105,7 +105,7 @@ def _require_macro_formalism() -> None:
 
 
 _INT_BOUNDS = (
-    "max_constituents",
+    "max_micro_units",
     "max_update_grain",
     "max_depth",
     "exhaustive_cap",
@@ -127,7 +127,7 @@ class SearchBounds:
 
     Parameters
     ----------
-    max_constituents : int
+    max_micro_units : int
         The largest number of micro units that one macro unit can be made of. The
         default is 4.
     max_update_grain : int
@@ -189,7 +189,7 @@ class SearchBounds:
     2
     """
 
-    max_constituents: int = 4
+    max_micro_units: int = 4
     max_update_grain: int = 1
     max_depth: int = 1
     mappings: str = "FAMILIES"
@@ -205,10 +205,8 @@ class SearchBounds:
                 object.__setattr__(self, name, value)
             if not isinstance(value, int) or isinstance(value, bool):
                 raise TypeError(f"{name} must be an integer; got {value!r}")
-        if self.max_constituents < 1:
-            raise ValueError(
-                f"max_constituents must be >= 1; got {self.max_constituents}"
-            )
+        if self.max_micro_units < 1:
+            raise ValueError(f"max_micro_units must be >= 1; got {self.max_micro_units}")
         if self.max_update_grain < 1:
             raise ValueError(
                 f"max_update_grain must be >= 1; got {self.max_update_grain}"
@@ -898,7 +896,7 @@ class _Search:
         level_of = dict.fromkeys(pool, 0)
         known: set[tuple] = {(unit._micro_terms, ()) for unit in pool}
         smallest = 1 if bounds.max_update_grain > 1 else 2
-        largest = min(len(indices) - proper, bounds.max_constituents)
+        largest = min(len(indices) - proper, bounds.max_micro_units)
         for size in range(smallest, largest + 1):
             for level in range(1, bounds.max_depth + 1):
                 lower = [unit for unit in pool if level_of[unit] < level]
