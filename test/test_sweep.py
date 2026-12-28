@@ -336,13 +336,11 @@ def test_flat_label_subset_is_one_subset_like_indices():
 
 
 def test_explicit_axis_reads_flat_sequences_as_one_entry():
-    from pyphi.campaign import _axis_as_json
     from pyphi.sweeps import _explicit_axis
 
     assert _explicit_axis(("A", "B"), "subsets") == [("A", "B")]
     assert _explicit_axis((0, 1), "subsets") == [(0, 1)]
     assert _explicit_axis([("A", "B"), ("C",)], "subsets") == [("A", "B"), ("C",)]
-    assert _axis_as_json(("A", "B"), "subsets") == [["A", "B"]]
 
 
 # ---- axis normalization ----

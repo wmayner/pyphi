@@ -27,7 +27,6 @@ from pyphi.campaign.models import CESShardSpec
 from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import PartitionStrideShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
-from pyphi.campaign.models import ShardSpec
 from pyphi.campaign.models import SIAShardSpec
 from pyphi.conf import config
 from pyphi.cost import AnalysisEstimate
@@ -52,7 +51,6 @@ __all__ = [
     "PartitionStrideShardSpec",
     "PurviewRangeShardSpec",
     "SIAShardSpec",
-    "ShardSpec",
     "bottleneck_order",
     "cut_present_edges",
     "enumerate_partition_stride",
@@ -416,8 +414,6 @@ def plan_sia_shards(
     system: Any,
     units_per_job: float,
     memory_floor_bytes: int = 0,
-    *,
-    force_strides: bool = False,
 ) -> list[SIAShardSpec]:
     """Plan the tasks that search for φₛ of one system.
 
@@ -433,9 +429,6 @@ def plan_sia_shards(
         The most work units in one task.
     memory_floor_bytes : int, optional
         The least memory to request for a task.
-    force_strides : bool, optional
-        If True, evaluate the partitions one by one even if a faster method
-        applies. Default False.
 
     Returns
     -------
@@ -443,9 +436,7 @@ def plan_sia_shards(
         The tasks, with their estimated cost and memory.
     """
     est = estimate_analysis(system.substrate, subset=system.unit_indices, compute="sia")
-    specs = _base_sia_shards(
-        system, est, units_per_job, memory_floor_bytes, force_strides
-    )
+    specs = _base_sia_shards(system, est, units_per_job, memory_floor_bytes)
     return _reserve_shards(specs, _state_reserve(system, est))
 
 
@@ -454,7 +445,6 @@ def _base_sia_shards(
     est: AnalysisEstimate,
     units_per_job: float,
     memory_floor_bytes: int,
-    force_strides: bool = False,
 ) -> list[SIAShardSpec]:
     """Plan the search for φₛ before adding the work caused by tied states."""
     from pyphi.formalism.base import FORMALISM_REGISTRY
@@ -477,7 +467,7 @@ def _base_sia_shards(
     whole_spec = SIAShardSpec(
         mode="whole", stride=None, units=est_units, memory_bytes=memory
     )
-    if not force_strides and (
+    if (
         not has_pins
         or est.system_solver
         in ("tabulated", "dp", "upper_bound", "upper_bound_factored")
@@ -495,7 +485,7 @@ def _base_sia_shards(
         if not math.isfinite(units_per_job)
         else max(1, min(math.ceil(est_units / units_per_job), total))
     )
-    if k == 1 and not force_strides:
+    if k == 1:
         return [whole_spec]
     return [
         SIAShardSpec(

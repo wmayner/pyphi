@@ -31,7 +31,6 @@ __all__ = [
     "CalibrationResult",
     "CampaignManifest",
     "CampaignStatus",
-    "CampaignTask",
     "CampaignTaskOutput",
     "CellOutput",
     "MapSharedPayload",
@@ -43,7 +42,6 @@ __all__ = [
     "SIAShardSpec",
     "SIAShardTask",
     "ScopeReport",
-    "ShardSpec",
     "StrideSummary",
     "SweepTask",
     "TaskError",
@@ -134,7 +132,6 @@ class SIAShardSpec:
 type CESShardSpec = (
     MechanismsShardSpec | PurviewRangeShardSpec | PartitionStrideShardSpec
 )
-type ShardSpec = CESShardSpec | SIAShardSpec
 
 
 # ---- Stride summaries ----
@@ -200,10 +197,6 @@ class SweepTask:
     scope: CESScope | None = None
     congruent: bool = True
     kind: Literal["sweep_cells"] = "sweep_cells"
-
-
-# Familiar alias for sweep tasks.
-CampaignTask = SweepTask
 
 
 @dataclass(frozen=True)

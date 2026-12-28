@@ -73,7 +73,6 @@ from pyphi.sweeps import _axis_values
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _enumerate_cells
 from pyphi.sweeps import _enumerates
-from pyphi.sweeps import _explicit_axis
 from pyphi.sweeps import _formalism_preset
 from pyphi.sweeps import _normalize_formalisms
 from pyphi.sweeps import _normalize_substrates
@@ -93,13 +92,6 @@ _ORDERINGS = (None, "bottleneck_first")
 
 _COUNT_LIMIT = 10_000_000
 """Steps to spend counting the work of one cell, which can take about a minute."""
-
-
-def _axis_as_json(axis: Any, name: str) -> Any:
-    """Return a sweep axis as its mode string or as a list of lists."""
-    if isinstance(axis, str):
-        return axis
-    return [list(entry) for entry in _explicit_axis(axis, name)]
 
 
 def _pack(

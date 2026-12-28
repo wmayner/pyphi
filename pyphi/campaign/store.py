@@ -39,7 +39,6 @@ __all__ = [
     "load_manifest",
     "read_outputs",
     "read_remaining_memory",
-    "remaining_lines",
     "save_manifest",
     "substrate_filename",
     "sync_directory",
@@ -150,22 +149,6 @@ def checkpoint_output(output: CampaignTaskOutput, outputs_dir: Path) -> bool:
     return output.succeeded
 
 
-def _task_input_files(
-    record: TaskRecord,
-    manifest: CampaignManifest,
-    extra_inputs: Sequence[str] = (),
-) -> str:
-    """List the input files of one task, as paths separated by commas."""
-    paths: list[str] = [
-        f"tasks/{task_filename(record.task_id)}",
-        *(f"substrates/{sub_file}" for sub_file in record.substrates),
-    ]
-    if manifest.kind == "map" and manifest.shared_digest is not None:
-        paths.append(SHARED_FILENAME)
-    paths.extend(extra_inputs)
-    return ", ".join(paths)
-
-
 def read_remaining_memory(path: Path) -> dict[int, str]:
     """Return the memory requests in ``remaining.txt``, which users may have edited."""
     if not path.is_file():
@@ -188,69 +171,30 @@ def read_remaining_memory(path: Path) -> dict[int, str]:
     return requests
 
 
-def remaining_lines(
-    manifest: CampaignManifest,
-    task_ids: Iterable[int],
-    *,
-    edited_memory: dict[int, str] | None = None,
-    extra_inputs: Sequence[str] = (),
-) -> str:
-    """Return the contents of ``remaining.txt``.
-
-    Each line has the number of a task, its memory request and its input files,
-    separated by commas.
-
-    Parameters
-    ----------
-    manifest : CampaignManifest
-        The manifest of the campaign.
-    task_ids : iterable of int
-        The tasks to list.
-    edited_memory : dict, optional
-        Memory requests by task number, to use instead of those in the manifest.
-    extra_inputs : sequence of str, optional
-        Input files to add to every line.
-    """
-    overrides = edited_memory or {}
-    lines: list[str] = []
-    for task_id in sorted(task_ids):
-        record = manifest.tasks[task_id]
-        memory = overrides.get(task_id, format_memory(record.memory_bytes))
-        inputs = _task_input_files(record, manifest, extra_inputs=extra_inputs)
-        lines.append(f"{task_id}, {memory}, {inputs}\n")
-    return "".join(lines)
-
-
 def write_remaining(
-    directory: Path,
-    manifest: CampaignManifest,
-    task_ids: Iterable[int],
-    *,
-    extra_inputs: Sequence[str] = (),
+    directory: Path, manifest: CampaignManifest, task_ids: Iterable[int]
 ) -> Path:
     """Write ``remaining.txt``, keeping memory requests that the user has edited.
 
-    Parameters
-    ----------
-    directory : Path
-        The campaign directory.
-    manifest : CampaignManifest
-        The manifest of the campaign.
-    task_ids : iterable of int
-        The tasks to list.
-    extra_inputs : sequence of str, optional
-        Input files to add to every line.
+    Each line has the number of a task, its memory request and its input files,
+    separated by commas.
     """
-    remaining_path = directory / "remaining.txt"
-    edited = read_remaining_memory(remaining_path)
-    content = remaining_lines(
-        manifest,
-        task_ids,
-        edited_memory=edited,
-        extra_inputs=extra_inputs,
-    )
-    atomic_write_text(remaining_path, content)
-    return remaining_path
+    path = directory / "remaining.txt"
+    edited = read_remaining_memory(path)
+    lines = []
+    for task_id in sorted(task_ids):
+        record = manifest.tasks[task_id]
+        fields = [
+            str(task_id),
+            edited.get(task_id, format_memory(record.memory_bytes)),
+            f"tasks/{task_filename(task_id)}",
+            *(f"substrates/{name}" for name in record.substrates),
+        ]
+        if manifest.shared_digest is not None:
+            fields.append(SHARED_FILENAME)
+        lines.append(", ".join(fields) + "\n")
+    atomic_write_text(path, "".join(lines))
+    return path
 
 
 def _read_attempt(
@@ -366,7 +310,6 @@ def sync_directory(
     *,
     manifest: CampaignManifest | None = None,
     outputs: Iterable[tuple[TaskRecord, CampaignTaskOutput | None]] | None = None,
-    extra_inputs: Sequence[str] = (),
 ) -> CampaignStatus:
     """Return the state of a campaign's tasks and update ``remaining.txt``.
 
@@ -376,8 +319,6 @@ def sync_directory(
     ----------
     directory, manifest, outputs : optional
         As in :func:`inspect_status`.
-    extra_inputs : sequence of str, optional
-        Input files to add to every line of ``remaining.txt``.
 
     Returns
     -------
@@ -391,10 +332,5 @@ def sync_directory(
         (directory / name).exists()
         for name in ("remaining.txt", "pyphi.sub", "pyphi.sbatch")
     ):
-        write_remaining(
-            directory,
-            manifest,
-            status.pending + status.failed,
-            extra_inputs=extra_inputs,
-        )
+        write_remaining(directory, manifest, status.pending + status.failed)
     return status
