@@ -4,6 +4,7 @@ Each test reads a figure as its viewer does and compares it with the result: whi
 is at which place, under which name.
 """
 
+import dataclasses
 from collections import defaultdict
 
 import numpy as np
@@ -12,6 +13,7 @@ import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
@@ -244,3 +246,116 @@ def test_a_plot_with_two_panels_refuses_an_existing_figure(trajectory):
         trajectory.plot(fig=go.Figure())
     fig = go.Figure()
     assert trajectory.plot(fig=fig, show_states=False) is fig
+
+
+# ---- a parameter of the substrate ----
+
+WEIGHTS = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
+UNITS = [ising.probability] * 3
+
+
+@pytest.fixture(scope="module")
+def section():
+    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    with IIT_4_CONFIG:
+        return pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.2, 1.0, 7))
+
+
+def test_landscape_shows_the_table(section):
+    # Two points tie, and the state is unreachable at a third.
+    df = section.df.assign(effectively_tied=section.df["theta"].isin([0.2, 1.0]))
+    section = dataclasses.replace(section, df=df, skipped=[1.1])
+    fig = section.plot(y=["phi", "signed_phi"], show_margins=True)
+    shown = {trace.name: trace for trace in fig.data}
+    names = {
+        "φ<sub>s</sub>": "phi",
+        "signed φ<sub>s</sub>": "signed_phi",
+        "partition margin": "partition_margin",
+        "cause-state margin": "cause_state_margin",
+        "effect-state margin": "effect_state_margin",
+    }
+    assert set(shown) == {*names, "effectively tied", "unreachable"}
+    for name, column in names.items():
+        np.testing.assert_array_equal(shown[name].x, df["theta"])
+        np.testing.assert_array_equal(shown[name].y, df[column].astype(float))
+        assert shown[name].yaxis == ("y2" if "margin" in name else "y")
+    ties = df[df["effectively_tied"]]
+    assert list(shown["effectively tied"].x) == list(ties["theta"])
+    assert list(shown["effectively tied"].y) == list(ties["phi"])
+    assert list(shown["unreachable"].x) == [1.1]
+    # A line where the regime changes, in both panels.
+    middles = [sum(pair) / 2 for pair in section.boundaries]
+    assert len(middles) > 0
+    assert {shape.x0 for shape in fig.layout.shapes} == set(middles)
+    assert not section.plot(show_boundaries=False).layout.shapes
+
+
+def test_landscape_of_iit_3_shows_big_phi():
+    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    with IIT_3_CONFIG:
+        fig = pyphi.landscape_section(axis, (1, 0, 0), [0.2, 0.6]).plot()
+    assert fig.layout.yaxis.title.text == fig.data[0].name == "Φ"
+
+
+def test_landscape_without_points_or_with_a_wrong_column(section):
+    empty = dataclasses.replace(section, df=section.df.iloc[:0], sias=[], skipped=[0.5])
+    (note,) = empty.plot().layout.annotations
+    assert note.text == "The state is unreachable at every θ"
+    with pytest.raises(ValueError, match="unknown column 'bogus'"):
+        section.plot(y="bogus")
+    with pytest.raises(ValueError, match="at least one column"):
+        section.plot(y=[])
+
+
+@pytest.mark.parametrize("goal", ["maximize", "minimize"])
+def test_optimization_shows_every_candidate_and_the_best(goal):
+    axes = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
+    with IIT_4_CONFIG:
+        result = pyphi.optimize(
+            axes, (1, 0, 0), [(0.1, 1.2)], seed=7, popsize=3, maxiter=2, goal=goal
+        )
+    df = result.trajectory.copy()
+    # As if one candidate had made the state unreachable.
+    df.loc[2, ["objective", "reachable"]] = [np.nan, False]
+    fig = dataclasses.replace(result, trajectory=df).plot()
+    shown = {trace.name: trace for trace in fig.data}
+    known = df[df["reachable"].astype(bool)]
+    assert list(shown["candidates"].x) == list(known["eval"])
+    assert list(shown["candidates"].y) == list(known["objective"])
+    best = (
+        known["objective"].cummax()
+        if goal == "maximize"
+        else known["objective"].cummin()
+    )
+    assert list(shown["best so far"].y) == list(best)
+    assert list(shown["best"].y) == [best.iloc[-1]]
+    assert known.set_index("eval")["objective"][shown["best"].x[0]] == best.iloc[-1]
+    assert list(shown["unreachable"].x) == [2]
+    assert set(shown) - {t.name for t in result.plot(show_population=False).data} == {
+        "candidates",
+        "unreachable",
+    }
+
+
+def test_optimization_names_the_quantity():
+    axes = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
+
+    def optimize(quantity):
+        with IIT_4_CONFIG:
+            return pyphi.optimize(
+                axes,
+                (1, 0, 0),
+                [(0.1, 1.2)],
+                quantity=quantity,
+                seed=7,
+                popsize=3,
+                maxiter=1,
+            )
+
+    result = optimize("normalized_phi")
+    assert result.plot().layout.yaxis.title.text == "normalized φ<sub>s</sub>"
+    # Plotly would take "<callable>" for an HTML tag and drop it.
+    function = optimize(lambda sia: float(sia.phi))
+    assert function.plot().layout.yaxis.title.text == "objective"
+    empty = dataclasses.replace(result, trajectory=result.trajectory.iloc[:0])
+    assert empty.plot().layout.annotations

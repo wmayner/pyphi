@@ -13,20 +13,24 @@ import numpy as np
 import pandas as pd
 
 from pyphi import utils
+from pyphi.display import system_phi_label
 from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
 from pyphi.visualize._deps import require_plotly_colors
 from pyphi.visualize._deps import require_plotly_subplots
 from pyphi.visualize._labels import count
+from pyphi.visualize._labels import hover_text
 from pyphi.visualize._labels import quantity_label
 from pyphi.visualize._labels import state_labels
+from pyphi.visualize._labels import system_phi_of
 from pyphi.visualize._labels import unit_labels_of
 from pyphi.visualize._plotly import NAMES
-from pyphi.visualize._plotly import crosses
 from pyphi.visualize._plotly import finish
 from pyphi.visualize._plotly import line
+from pyphi.visualize._plotly import marks
 from pyphi.visualize._plotly import panels
 from pyphi.visualize._plotly import series_colors
+from pyphi.visualize._plotly import show_zero
 from pyphi.visualize.theme import DEFAULT_THEME
 from pyphi.visualize.theme import Theme
 
@@ -45,16 +49,6 @@ _PREFERRED_NUMERIC_COLS = (
     "value",
 )
 _SWEEP_AXES = ("substrate", "formalism", "subset", "state")
-_LANDSCAPE_Y_LABELS = {
-    "phi": "φₛ",
-    "signed_phi": "signed φₛ",
-    "normalized_phi": "normalized φₛ",
-    "signed_normalized_phi": "signed normalized φₛ",
-    "cause_phi": "cause φ",
-    "effect_phi": "effect φ",
-    "intrinsic_information": "ii(s)",
-    "big_phi": "Φ",
-}
 
 
 def _apply_base_layout(
@@ -91,34 +85,6 @@ def _format_cell(value: Any) -> str:
     if isinstance(value, tuple):
         return "(" + ",".join(map(str, value)) + ")"
     return str(value)
-
-
-def _select_numeric_column(
-    df: Any,
-    y: str | None,
-    *,
-    exclude: frozenset[str],
-    caller: str,
-) -> str:
-    """Return the column to plot: ``y`` if it is a column, or else a numeric one."""
-    if y is not None:
-        if y not in df.columns:
-            available = ", ".join(map(str, df.columns))
-            raise ValueError(
-                f"{caller}: unknown column {y!r}; available columns: {available}"
-            )
-        return y
-    for candidate in _PREFERRED_NUMERIC_COLS:
-        if candidate in df.columns and candidate not in exclude:
-            return candidate
-    numeric = [
-        col for col in df.select_dtypes(include="number").columns if col not in exclude
-    ]
-    if numeric:
-        return str(numeric[0])
-    raise ValueError(
-        f"{caller}: no numeric column found to plot; pass y=<column> explicitly"
-    )
 
 
 def _check_columns(df: Any, columns: Iterable[str], caller: str) -> None:
@@ -178,7 +144,7 @@ def plot_landscape(
     y: str | Sequence[str] = "phi",
     show_boundaries: bool = True,
     show_margins: bool = False,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot φₛ against a parameter of the substrate.
@@ -187,8 +153,8 @@ def plot_landscape(
     vertical lines mark where the regime changes: another partition becomes the minimum
     partition, another state is specified, or another term becomes the smallest and so
     determines φₛ. The curve can bend or jump there. Open diamonds mark values at which
-    two partitions or two states are effectively tied, and gray crosses at 0 mark values
-    at which the state cannot be reached.
+    two partitions or two states are effectively tied, and crosses at 0 mark values at
+    which the state cannot be reached.
 
     Parameters
     ----------
@@ -207,8 +173,8 @@ def plot_landscape(
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or with ``show_margins``, a new one is
-        made.
+        A figure to add the plot to. By default, a new one is made. This is not possible
+        with ``show_margins``.
 
     Returns
     -------
@@ -218,167 +184,79 @@ def plot_landscape(
     Raises
     ------
     ValueError
-        If ``y`` is empty or contains something that is not a column.
+        If ``y`` is empty or contains something that is not a column, or if ``fig`` is
+        given together with ``show_margins``.
     """
-    go = require_plotly()
+    theme = theme or DEFAULT_THEME
     df = section.df
-    columns = [y] if isinstance(y, str) else list(y)
-    if not columns:
-        raise ValueError("plot_landscape requires at least one column name in y")
-    for col in columns:
-        if col not in df.columns:
-            available = ", ".join(map(str, df.columns))
-            raise ValueError(
-                f"plot_landscape: unknown column {col!r}; available columns: {available}"
-            )
-
-    figure: Any
-    if show_margins:
-        subplots = require_plotly_subplots()
-        figure = subplots.make_subplots(
-            rows=2,
-            cols=1,
-            shared_xaxes=True,
-            vertical_spacing=0.08,
-            row_heights=[0.68, 0.32],
-        )
-    else:
-        figure = go.Figure() if fig is None else fig
-
+    figure, places = panels(
+        fig,
+        rows=2 if show_margins else 1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+        row_heights=[0.68, 0.32],
+    )
     if not len(df):
-        _empty_annotation(figure, "No reachable grid points", theme)
-        _apply_base_layout(figure, theme, title="Landscape section")
-        figure.update_xaxes(title_text="θ")
-        return figure
+        empty = "The state is unreachable at every θ"
+        return finish(figure, theme, "Landscape", empty=empty)
+    columns = _columns_to_plot(df, y, "plot_landscape")
+    system_phi = system_phi_label(section.config, section.sias[0])
+    names = [quantity_label(column, system_phi) for column in columns]
 
     thetas = df["theta"].to_numpy(dtype=float)
-    regimes = df["regime"].to_numpy() if "regime" in df.columns else np.zeros(len(df))
-    palette = [theme.effect_color, theme.cause_color, "#2f6fdb", "#e6b422", "#d85a46"]
-
-    def _hover_rows(col: str) -> list[str]:
-        rows: list[str] = []
-        for idx in range(len(df)):
-            val = df[col].iloc[idx]
-            val_str = f"{float(val):.4g}" if np.isfinite(val) else str(val)
-            parts = [f"<b>θ = {thetas[idx]:.4g}</b>", f"{col} = {val_str}"]
-            if "regime" in df.columns:
-                parts.append(f"regime {int(regimes[idx])}")
-            if "binding" in df.columns and df["binding"].iloc[idx] is not None:
-                parts.append(f"binding: {df['binding'].iloc[idx]}")
-            if "partition" in df.columns and df["partition"].iloc[idx] is not None:
-                parts.append(f"MIP: {df['partition'].iloc[idx]}")
-            if "partition_margin" in df.columns:
-                pm = df["partition_margin"].iloc[idx]
-                if pm is not None and np.isfinite(pm):
-                    parts.append(f"partition margin = {float(pm):.4g}")
-            rows.append("<br>".join(parts))
-        return rows
-
-    row_kw: dict[str, Any] = {"row": 1, "col": 1} if show_margins else {}
-    for k, col in enumerate(columns):
-        vals = df[col].to_numpy(dtype=float)
-        color = palette[k % len(palette)]
-        figure.add_trace(
-            go.Scatter(
-                x=thetas,
-                y=vals,
-                mode="lines+markers",
-                name=_LANDSCAPE_Y_LABELS.get(col, col),
-                line={"color": color, "width": theme.edge_width},
-                marker={"size": 6, "color": color},
-                hovertext=_hover_rows(col),
-                hoverinfo="text",
-            ),
-            **row_kw,
+    hover = [
+        hover_text(
+            f"θ = {row['theta']:.4g}",
+            {name: row[column] for name, column in zip(names, columns, strict=True)}
+            | {
+                "regime": row.get("regime"),
+                "determined by": row.get("binding"),
+                "minimum partition": row.get("partition"),
+                "partition margin": row.get("partition_margin"),
+            },
         )
+        for row in df.to_dict("records")
+    ]
+    colors = series_colors(theme, len(columns))
+    for values, name, color in zip(columns.values(), names, colors, strict=True):
+        trace = line(
+            thetas, values, name, color, theme, hovertext=hover, hoverinfo="text"
+        )
+        figure.add_trace(trace, **places[0])
 
+    first = next(iter(columns.values()))
     if "effectively_tied" in df.columns:
-        tied_mask = df["effectively_tied"].fillna(False).to_numpy(dtype=bool)
-        if tied_mask.any():
-            primary = df[columns[0]].to_numpy(dtype=float)
-            figure.add_trace(
-                go.Scatter(
-                    x=thetas[tied_mask],
-                    y=primary[tied_mask],
-                    mode="markers",
-                    name="effectively tied",
-                    marker={
-                        "symbol": "diamond-open",
-                        "size": 11,
-                        "color": "#d85a46",
-                        "line": {"width": 2, "color": "#d85a46"},
-                    },
-                    hovertemplate="θ = %{x:.4g}<br>effectively tied<extra></extra>",
-                ),
-                **row_kw,
-            )
-
+        # Without a value where no margin was computed, as in IIT 3.0.
+        tied = df["effectively_tied"].eq(True).to_numpy()
+        if tied.any():
+            trace = marks(thetas[tied], first[tied], "effectively tied", theme)
+            figure.add_trace(trace.update(marker_symbol="diamond-open"), **places[0])
     if section.skipped:
-        skipped = np.asarray(section.skipped, dtype=float)
-        figure.add_trace(
-            go.Scatter(
-                x=skipped,
-                y=np.zeros(len(skipped)),
-                mode="markers",
-                name="unreachable",
-                marker={"symbol": "x", "size": 9, "color": "#888888"},
-                hovertemplate="θ = %{x:.4g}<br>unreachable<extra></extra>",
-            ),
-            **row_kw,
+        figure.add_trace(marks(section.skipped, 0, "unreachable", theme), **places[0])
+    for left, right in section.boundaries if show_boundaries else ():
+        figure.add_vline(
+            x=(left + right) / 2,
+            line={"dash": "dash", "width": 1, "color": theme.neutral_color},
         )
-
-    if show_boundaries:
-        for left, right in section.boundaries:
-            mid = 0.5 * (float(left) + float(right))
-            figure.add_vline(
-                x=mid,
-                line_dash="dash",
-                line_color="rgba(120, 120, 120, 0.55)",
-                line_width=1,
-            )
-
     if show_margins:
-        margin_specs = (
-            ("partition_margin", "partition margin", "#2f6fdb"),
-            ("cause_state_margin", "cause-state margin", theme.cause_color),
-            ("effect_state_margin", "effect-state margin", theme.effect_color),
-        )
-        for col, label, color in margin_specs:
-            if col in df.columns:
-                vals = df[col].to_numpy(dtype=float)
-                if np.isfinite(vals).any():
-                    figure.add_trace(
-                        go.Scatter(
-                            x=thetas,
-                            y=vals,
-                            mode="lines+markers",
-                            name=label,
-                            line={"color": color, "width": 1.5},
-                            marker={"size": 4, "color": color},
-                        ),
-                        row=2,
-                        col=1,
-                    )
-        figure.update_yaxes(title_text="selection margin", row=2, col=1)
-        figure.update_xaxes(title_text="θ", row=2, col=1)
-    else:
-        figure.update_xaxes(title_text="θ")
+        margins = ("partition_margin", "cause_state_margin", "effect_state_margin")
+        colors = (theme.accent_color, theme.cause_color, theme.effect_color)
+        for column, color in zip(margins, colors, strict=True):
+            if column in df.columns and df[column].notna().any():
+                values = df[column].to_numpy(dtype=float)
+                trace = line(thetas, values, quantity_label(column), color, theme)
+                figure.add_trace(trace, **places[1])
+        figure.update_yaxes(title_text="margin", **places[1])
+        show_zero(figure, **places[1])
 
-    y_title = (
-        _LANDSCAPE_Y_LABELS.get(columns[0], columns[0]) if len(columns) == 1 else "value"
-    )
-    if show_margins:
-        figure.update_yaxes(title_text=y_title, row=1, col=1)
-    else:
-        figure.update_yaxes(title_text=y_title)
-
-    n_regimes = int(df["regime"].nunique()) if "regime" in df.columns else 0
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Landscape section ({len(df)} points, {n_regimes} regimes)",
-    )
-    return figure
+    figure.update_xaxes(title_text="θ", **places[-1])
+    y_title = names[0] if len(names) == 1 else "value"
+    figure.update_yaxes(title_text=y_title, **places[0])
+    show_zero(figure, **places[0])
+    title = f"Landscape: {count(len(df), 'point')}"
+    if "regime" in df.columns:
+        title += f", {count(df['regime'].nunique(), 'regime')}"
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------
@@ -390,7 +268,7 @@ def plot_optimization(
     result: Any,
     *,
     show_population: bool = True,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the candidates that a search tried, and the best value so far.
@@ -417,139 +295,72 @@ def plot_optimization(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-    df = result.trajectory
-    if not len(df):
-        _empty_annotation(figure, "No evaluations recorded", theme)
-        _apply_base_layout(figure, theme, title="Optimization trajectory")
-        return figure
-
-    evals = df["eval"].to_numpy(dtype=int)
-    objectives = df["objective"].to_numpy(dtype=float)
-    reachable = (
-        df["reachable"].to_numpy(dtype=bool)
-        if "reachable" in df.columns
-        else np.isfinite(objectives)
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    name = (
+        "objective"
+        if result.quantity_name == "<callable>"
+        else quantity_label(result.quantity_name, system_phi_label(result.config))
     )
-    finite_mask = reachable & np.isfinite(objectives)
-    param_cols = [c for c in df.columns if c.startswith("p") and c[1:].isdigit()]
+    title = f"Optimization: {result.goal} {name}"
+    df = result.trajectory
+    values = df["objective"].to_numpy(dtype=float)
+    known = np.isfinite(values)
+    if not known.any():
+        empty = "The state is unreachable with every candidate"
+        return finish(figure, theme, title, empty=empty)
 
-    def _param_summary(idx: int) -> str:
-        if not param_cols:
-            return ""
-        return (
-            "<br>params: ("
-            + ", ".join(f"{float(df[c].iloc[idx]):.4g}" for c in param_cols)
-            + ")"
-        )
-
-    if show_population and finite_mask.any():
-        r_idx = np.flatnonzero(finite_mask)
+    candidates = df["eval"].to_numpy(dtype=int)
+    parameters = [c for c in df.columns if c.startswith("p") and c[1:].isdigit()]
+    if show_population:
         hover = [
-            (
-                f"eval {int(evals[i])}"
-                + (
-                    f" (gen {int(df['generation'].iloc[i])})"
-                    if "generation" in df.columns
-                    else ""
-                )
-                + f"<br>{result.quantity_name} = {objectives[i]:.4g}"
-                + _param_summary(int(i))
+            hover_text(
+                f"candidate {row['eval']}",
+                {
+                    "generation": row.get("generation"),
+                    name: row["objective"],
+                    "parameters": ", ".join(f"{row[p]:.4g}" for p in parameters),
+                },
             )
-            for i in r_idx
+            for row in df[known].to_dict("records")
         ]
         figure.add_trace(
             go.Scatter(
-                x=evals[r_idx],
-                y=objectives[r_idx],
+                x=candidates[known],
+                y=values[known],
                 mode="markers",
-                name="evaluations",
-                marker={
-                    "size": 6,
-                    "color": "rgba(100, 100, 100, 0.35)",
-                },
+                name="candidates",
+                marker={"size": 6, "color": theme.neutral_color, "opacity": 0.7},
                 hovertext=hover,
                 hoverinfo="text",
             )
         )
-
-    if finite_mask.any():
-        r_idx = np.flatnonzero(finite_mask)
-        r_evals = evals[r_idx]
-        r_obj = objectives[r_idx]
-        best_so_far = (
-            np.maximum.accumulate(r_obj)
-            if result.goal == "maximize"
-            else np.minimum.accumulate(r_obj)
-        )
-        figure.add_trace(
-            go.Scatter(
-                x=r_evals,
-                y=best_so_far,
-                mode="lines",
-                name="best so far",
-                line={"color": theme.effect_color, "width": theme.edge_width + 0.5},
-                hovertemplate=(
-                    "eval %{x}<br>best "
-                    f"{result.quantity_name} = "
-                    "%{y:.4g}<extra></extra>"
-                ),
-            )
-        )
-        win_pos = (
-            int(np.argmax(r_obj)) if result.goal == "maximize" else int(np.argmin(r_obj))
-        )
-        win_eval = int(r_evals[win_pos])
-        win_val = float(r_obj[win_pos])
-        figure.add_trace(
-            go.Scatter(
-                x=[win_eval],
-                y=[win_val],
-                mode="markers",
-                name="best",
-                marker={
-                    "symbol": "star",
-                    "size": 14,
-                    "color": theme.cause_color,
-                    "line": {"width": 1, "color": "black"},
-                },
-                hovertemplate=(
-                    f"best at eval {win_eval}<br>"
-                    f"{result.quantity_name} = {win_val:.4g}<extra></extra>"
-                ),
-            )
-        )
-    else:
-        _empty_annotation(figure, "No reachable candidate found", theme)
-
-    unreach_mask = ~reachable
-    if unreach_mask.any():
-        u_evals = evals[unreach_mask]
-        y_base = float(np.nanmin(objectives[finite_mask])) if finite_mask.any() else 0.0
-        figure.add_trace(
-            go.Scatter(
-                x=u_evals,
-                y=np.full(len(u_evals), y_base),
-                mode="markers",
-                name="unreachable",
-                marker={"symbol": "x", "size": 8, "color": "#d85a46"},
-                hovertemplate="eval %{x}<br>unreachable<extra></extra>",
-            )
-        )
-
-    best_str = (
-        f"{float(result.best_objective):.4g}"
-        if np.isfinite(result.best_objective)
-        else "none"
+    maximize = result.goal == "maximize"
+    so_far = (np.maximum if maximize else np.minimum).accumulate(values[known])
+    trace = line(
+        candidates[known], so_far, "best so far", theme.effect_color, theme, mode="lines"
     )
-    figure.update_xaxes(title_text="evaluation")
-    figure.update_yaxes(title_text=result.quantity_name)
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Optimization ({result.goal} {result.quantity_name}; best = {best_str})",
+    # The best value stays the same until a better candidate is tried.
+    figure.add_trace(trace.update(line_shape="hv"))
+    best = np.nanargmax(values) if maximize else np.nanargmin(values)
+    figure.add_trace(
+        go.Scatter(
+            x=[candidates[best]],
+            y=[values[best]],
+            mode="markers",
+            name="best",
+            marker={"symbol": "star", "size": 14, "color": theme.cause_color},
+            hovertemplate=f"candidate %{{x}}<br>{name} = %{{y:.4g}}<extra></extra>",
+        )
     )
-    return figure
+    unreachable = ~df["reachable"].to_numpy(dtype=bool)
+    if unreachable.any():
+        lowest = values[known].min()
+        trace = marks(candidates[unreachable], lowest, "unreachable", theme)
+        figure.add_trace(trace)
+    figure.update_xaxes(title_text="candidate")
+    figure.update_yaxes(title_text=name)
+    return finish(figure, theme, f"{title} (best {values[best]:.4g})")
 
 
 # ---------------------------------------------------------------------------
@@ -1054,11 +865,12 @@ def plot_sweep(
     if numeric:
         table = table.sort_values("x", kind="stable")
 
-    label = quantity_label(quantity, df)
+    system_phi = system_phi_of(df)
+    label = quantity_label(quantity, system_phi)
     title = f"Sweep: {label}"
     if result.skipped:
         title += f" ({len(result.skipped)} unreachable, not shown)"
-    x_title = quantity_label(across[0], df) if points else " × ".join(across)
+    x_title = quantity_label(across[0], system_phi) if points else " × ".join(across)
     figure.update_xaxes(title_text=x_title, **({} if numeric else NAMES))
     if color is None and len(varying) == 2 and {*across, *split} == {*varying}:
         # Not ``unstack(sort=False)``, which puts values into the wrong cells.
@@ -1100,7 +912,8 @@ def plot_sweep(
             trace = go.Bar(marker={"color": tint}, **options)
         figure.add_trace(trace)
     figure.update_layout(legend_title_text=" × ".join(split))
-    figure.update_yaxes(title_text=label, rangemode="tozero")
+    figure.update_yaxes(title_text=label)
+    show_zero(figure)
     return finish(figure, theme, title)
 
 
@@ -1181,7 +994,7 @@ def plot_trajectory(
     )
 
     times = df["time"].to_numpy(dtype=int)
-    names = [quantity_label(column, df) for column in columns]
+    names = [quantity_label(column, system_phi_of(df)) for column in columns]
     colors = series_colors(theme, len(columns))
     mode = "lines+markers" if len(times) <= 100 else "lines"
     for values, name, color in zip(columns.values(), names, colors, strict=True):
@@ -1189,7 +1002,7 @@ def plot_trajectory(
     if "reachable" in df.columns:
         skipped = times[~df["reachable"].to_numpy(dtype=bool)]
         if len(skipped):
-            figure.add_trace(crosses(skipped, 0, "unreachable", theme), **places[0])
+            figure.add_trace(marks(skipped, 0, "unreachable", theme), **places[0])
 
     if has_states:
         labels = unit_labels
@@ -1223,7 +1036,8 @@ def plot_trajectory(
     if len(times) <= 20:
         figure.update_xaxes(dtick=1)
     y_title = names[0] if len(names) == 1 else "value"
-    figure.update_yaxes(title_text=y_title, rangemode="tozero", **places[0])
+    figure.update_yaxes(title_text=y_title, **places[0])
+    show_zero(figure, **places[0])
     title = (
         f"Trajectory: {count(len(times), 'time step')}, "
         f"{count(len(set(trajectory.states)), 'distinct state')}"

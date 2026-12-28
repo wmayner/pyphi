@@ -83,6 +83,21 @@ def finish(figure: Any, theme: Theme, title: str, *, empty: str | None = None) -
     return figure
 
 
+def show_zero(figure: Any, **panel: int) -> None:
+    """Let the vertical axis of a panel include 0, the value of a reducible system.
+
+    By default the axis ends near the lowest value. If all values are equal, it reaches
+    below 0, where no φ can be.
+    """
+    traces = figure.select_traces(**panel)
+    heights = np.concatenate([np.asarray(trace.y, dtype=float) for trace in traces])
+    heights = heights[np.isfinite(heights)]
+    if len(heights) and heights.min() > 0:
+        figure.update_yaxes(rangemode="tozero", **panel)
+    elif not heights.any():
+        figure.update_yaxes(range=[-0.05, 1], **panel)
+
+
 def series_colors(theme: Theme, n: int) -> list[str]:
     """Return a different color for each of ``n`` lines or groups of bars.
 
@@ -111,16 +126,17 @@ def line(x: Any, y: Any, name: str, color: str, theme: Theme, **options: Any) ->
     return require_plotly().Scatter(x=x, y=y, name=name, **(style | options))
 
 
-def crosses(x: Any, y: Any, name: str, theme: Theme) -> Any:
-    """Return crosses that mark where there is no result, as a trace.
+def marks(x: Any, y: Any, name: str, theme: Theme) -> Any:
+    """Return crosses for points that need attention, as a trace to add to a figure.
 
-    ``y`` is one height for all, or one for each.
+    ``y`` is one height for all of them, or one for each.
     """
+    color = theme.warning_color
     return require_plotly().Scatter(
         x=x,
         y=np.broadcast_to(y, np.shape(x)),
         mode="markers",
         name=name,
-        marker={"symbol": "x", "size": 9, "color": theme.warning_color},
+        marker={"symbol": "x", "size": 9, "color": color, "line": {"color": color}},
         hovertemplate=f"%{{x:.4g}}<br>{name}<extra></extra>",
     )

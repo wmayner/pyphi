@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
+from collections.abc import Mapping
 from collections.abc import Sequence
+from numbers import Real
 from typing import Any
 
 from pyphi.display.render.html import subscripts
@@ -28,30 +31,46 @@ _QUANTITIES = {
 }
 
 
-def quantity_label(column: str, df: Any = None) -> str:
+def quantity_label(column: str, system_phi: str = "φ_s") -> str:
     """Return the name of a quantity, for an axis, a legend or a hover text.
 
     Parameters
     ----------
     column : str
         A column of a table of results. A name that PyPhi doesn't use stays as it is.
-    df : pandas.DataFrame, optional
-        The table. Its column ``system_phi_symbol`` says whether the integrated
-        information of a system is called φₛ or, under IIT 3.0, Φ.
+    system_phi : str, optional
+        The symbol of the integrated information of a system: ``"φ_s"``, or ``"Φ"``
+        under IIT 3.0.
 
     Returns
     -------
     str
         The name, with its subscripts as HTML.
     """
-    label = _QUANTITIES.get(column, str(column))
-    if df is not None and "φ_s" in label and "system_phi_symbol" in df:
-        used = set(df["system_phi_symbol"].dropna())
-        symbols = [
-            name for name, symbol in (("φ_s", "φₛ"), ("Φ", "Φ")) if symbol in used
-        ]
-        label = label.replace("φ_s", " or ".join(symbols) or "φ_s")
-    return subscripts(label)
+    return subscripts(_QUANTITIES.get(column, column).replace("φ_s", system_phi))
+
+
+def system_phi_of(df: Any) -> str:
+    """Return the symbol of the integrated information of the systems in a table.
+
+    It is ``"φ_s or Φ"`` if the table has results of IIT 4.0 and of IIT 3.0.
+    """
+    if "system_phi_symbol" not in df:
+        return "φ_s"
+    symbols = sorted(df["system_phi_symbol"].dropna().unique(), reverse=True)
+    return " or ".join(symbols).replace("φₛ", "φ_s") or "φ_s"
+
+
+def hover_text(heading: str, values: Mapping[str, Any]) -> str:
+    """Return a heading, and a line for each value that isn't missing, as HTML."""
+    lines = [f"<b>{heading}</b>"]
+    for name, value in values.items():
+        if isinstance(value, Real):
+            if not math.isnan(value):
+                lines.append(f"{name} = {value:.4g}")
+        elif value is not None:
+            lines.append(f"{name}: {value}")
+    return "<br>".join(lines)
 
 
 def count(n: int, noun: str) -> str:
