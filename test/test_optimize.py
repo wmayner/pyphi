@@ -50,9 +50,10 @@ def test_weight_axes_sets_indexed_entries_without_mutating():
     assert not np.array_equal(one, two)
 
 
-def _fig1a_axis(indices=((0, 1),)):
+def _fig1a_axis(indices=((0, 1),), n=3):
+    """Weights among the first ``n`` units."""
     return weight_axes(
-        [ising.probability] * 3, FIG1A_WEIGHTS, list(indices), temperature=0.25
+        [ising.probability] * n, FIG1A_WEIGHTS[:n, :n], list(indices), temperature=0.25
     )
 
 
@@ -289,9 +290,11 @@ def test_result_round_trip(completed_optimization, tmp_path):
 
 @skip_if_no_emd_backend
 def test_an_iit3_candidate_has_phi_but_no_specified_states_or_margins():
-    row, sia = _evaluate(_fig1a_axis(), [0.7], "phi", formalism="IIT_3_0")
+    row, sia = _evaluate(
+        _fig1a_axis(n=2), [0.7], "phi", state=STATE[:2], formalism="IIT_3_0"
+    )
     assert row["reachable"]
-    assert row["objective"] == row["phi"] == sia.phi
+    assert row["objective"] == row["phi"] == sia.phi > 0
     assert isinstance(row["partition"], str)
     assert row["cause_state"] is None
     assert row["effect_state"] is None
@@ -356,12 +359,7 @@ def test_every_trajectory_row_matches_a_direct_analysis(formalism):
     """Each evaluated point's objective equals φ_s of the substrate at that
     point computed directly, and the best row is the reported optimum."""
     # The two weights have different roles, so exchanging them would change φ_s.
-    axis = weight_axes(
-        [ising.probability] * 2,
-        FIG1A_WEIGHTS[:2, :2],
-        [(0, 1), (1, 1)],
-        temperature=0.25,
-    )
+    axis = _fig1a_axis([(0, 1), (1, 1)], n=2)
     state = STATE[:2]
     with pyphi.config.override(**pyphi.conf.presets.by_name[formalism]):
         result = optimize(

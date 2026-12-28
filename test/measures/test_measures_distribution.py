@@ -736,18 +736,15 @@ def _neuron_fanout(n, t=1.0):
         return 1.0 / (1.0 + np.exp(-2.0 / t * (h + b)))
 
     p_all = p_fire(n)  # every input +1
-    P = np.zeros(2**n)
-    Q = np.zeros(2**n)
-    for y in range(2**n):
-        k = bin(y).count("1")  # outputs firing
-        P[y] = p_all**k * (1 - p_all) ** (n - k)
-        Q[y] = sum(
-            comb(n, ones)
-            / 2**n
-            * p_fire(2 * ones - n) ** k
-            * (1 - p_fire(2 * ones - n)) ** (n - k)
-            for ones in range(n + 1)
-        )
+    k = np.bitwise_count(np.arange(2**n))  # outputs firing
+    P = p_all**k * (1 - p_all) ** (n - k)
+    Q = sum(
+        comb(n, ones)
+        / 2**n
+        * p_fire(2 * ones - n) ** k
+        * (1 - p_fire(2 * ones - n)) ** (n - k)
+        for ones in range(n + 1)
+    )
     return P, Q
 
 

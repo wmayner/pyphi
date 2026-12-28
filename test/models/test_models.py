@@ -632,14 +632,14 @@ def test_sia_ordering(s, s_noised, subsys_n0n2, subsys_n1n2):
     _ = phi1 >= different_system
 
 
-def test_iit3_sia_orderable_across_substrates(s, micro_s):
+def test_iit3_sia_orderable_across_substrates(s, s_noised):
     """IIT 3.0 SIAs from different substrates are comparable by phi alone."""
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 
     with config.override(**presets.iit3, progress_bars=False):
         sia_a = iit3.sia(s)
-        sia_b = iit3.sia(micro_s)
+        sia_b = iit3.sia(s_noised)
 
     # Comparison must not raise; result reduces to phi-ordering
     assert (sia_a == sia_b) == (sia_a.phi == sia_b.phi)

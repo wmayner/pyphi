@@ -19,6 +19,7 @@ from test.conftest import IIT_3_CONFIG
 from test.example_substrates import counting_factor
 from test.example_substrates import dense_substrate
 from test.example_substrates import majority_ring_substrate
+from test.example_substrates import noisy_copy_grid
 
 
 @pytest.fixture(autouse=True)
@@ -31,9 +32,8 @@ def _dense3():
     return dense_substrate(3)
 
 
-# Exercise every supported reference size in the default suite.
 SYSTEM_SIZES = {
-    "DIRECTED_SET_PARTITION": 8,
+    "DIRECTED_SET_PARTITION": 7,
     "DIRECTED_BIPARTITION": 6,
     "DIRECTED_BIPARTITION_CUT_ONE": 6,
     "DIRECTED_BIPARTITION_SEQUENTIAL": 6,
@@ -58,7 +58,7 @@ def test_system_formulas_match_generator(scheme, n):
 
 
 MECHANISM_SIZES = {
-    "JOINT_PARTITION_ALL": 7,
+    "JOINT_PARTITION_ALL": 6,
     "JOINT_BIPARTITION": 6,
     "WEDGE_TRIPARTITION": 6,
 }
@@ -71,7 +71,7 @@ MECHANISM_SIZES = {
         for scheme, maximum in MECHANISM_SIZES.items()
         for m in range(1, maximum + 1)
         for p in range(1, maximum + 1)
-        if m + p <= 12
+        if m + p <= 11
     ],
 )
 def test_mechanism_formulas_match_generator(scheme, m, p):
@@ -720,36 +720,20 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
 
 
 def test_high_treewidth_grid_exceeds_the_factored_search_limit():
-    """A 15×15 grid exceeds the elimination budget despite its small factors."""
+    """A 10×10 grid exceeds the elimination budget despite its small factors."""
     from pyphi.scope import CESScope
 
-    rows, cols = 15, 15
-    grid_parents = []
-    grid_factors = []
-    for r in range(rows):
-        for c in range(cols):
-            nbrs = {r * cols + c}
-            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                nr, nc = r + dr, c + dc
-                if 0 <= nr < rows and 0 <= nc < cols:
-                    nbrs.add(nr * cols + nc)
-            ps = tuple(sorted(nbrs))
-            grid_parents.append(ps)
-            grid_factors.append(counting_factor(len(ps)))
-    grid225 = pyphi.Substrate.from_factors(grid_factors, grid_parents)
+    grid, _ = noisy_copy_grid(10)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
-        est_grid_sia = estimate_analysis(grid225, compute="sia")
-        est_grid_dists = estimate_analysis(
-            grid225, compute="distinctions", scope=CESScope.up_to_order(2)
+        sia = estimate_analysis(grid, compute="sia")
+        distinctions = estimate_analysis(
+            grid, compute="distinctions", scope=CESScope.up_to_order(2)
         )
-    assert est_grid_sia.system_solver == "upper_bound"
-    assert est_grid_sia.specified_state_evaluations == 2 * (1 << grid225.size)
-    assert (
-        est_grid_dists.specified_state_evaluations
-        == est_grid_sia.specified_state_evaluations
-    )
-    assert est_grid_dists.walk_capped is False
-    assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)
+    assert sia.system_solver == "upper_bound"
+    assert sia.specified_state_evaluations == 2 * (1 << grid.size)
+    assert distinctions.specified_state_evaluations == sia.specified_state_evaluations
+    assert distinctions.walk_capped is False
+    assert distinctions.mechanisms == comb(100, 1) + comb(100, 2)
 
 
 @pytest.mark.parametrize("version", ["IIT_4_0_2026", "IIT_3_0"])

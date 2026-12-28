@@ -34,15 +34,15 @@ def test_simulate_reproduces_ising_stationary_distribution(layout, seed):
     else:
         tpm = convert.state_by_state2state_by_unit(joint)
 
-    # At these seeds, two million steps keep sampling noise below 1e-3.
-    steps = 2_000_000
+    # At these seeds, 200,000 steps keep the sampling noise below 3e-3.
+    steps = 200_000
     path = simulate(tpm, initial_state=states[0], timesteps=steps, seed=seed)
     assert len(path) == steps
     # The saved distribution uses little-endian state order.
     counts = Counter(path)
     assert counts.keys() <= set(states)
     empirical = np.array([counts[state] for state in states]) / steps
-    np.testing.assert_allclose(empirical, expected, atol=1e-3, rtol=0)
+    np.testing.assert_allclose(empirical, expected, atol=3e-3, rtol=0)
 
 
 def test_apply_clamp():

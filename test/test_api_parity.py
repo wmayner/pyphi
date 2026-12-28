@@ -15,6 +15,7 @@ from pyphi import models
 from pyphi import relations
 from pyphi import substrate_generator
 from pyphi.conf import config
+from test.example_substrates import noisy_copy_grid
 
 
 class TestTransitionLabelParity:
@@ -373,56 +374,21 @@ class TestBatchResultContainersAndScopeForwarding:
         from pyphi.formalism import _distinctions
         from pyphi.models.distinctions import UnresolvedDistinctions
 
-        # Build a 15x15 (225-unit) 2D grid past the exact system-s* treewidth ceiling.
-        rows, cols = 15, 15
-        n = rows * cols
-        parents: list[tuple[int, ...]] = []
-        factors: list[np.ndarray] = []
-        for r in range(rows):
-            for c in range(cols):
-                i = r * cols + c
-                ps = tuple(
-                    sorted(
-                        {
-                            i,
-                            ((r - 1) % rows) * cols + c,
-                            ((r + 1) % rows) * cols + c,
-                            r * cols + ((c - 1) % cols),
-                            r * cols + ((c + 1) % cols),
-                        }
-                    )
-                )
-                k = len(ps)
-                self_pos = ps.index(i)
-                table = np.zeros((2,) * k + (2,), dtype=float)
-                for flat in range(1 << k):
-                    bits = tuple((flat >> b) & 1 for b in range(k))
-                    nbr_sum = sum(bits[b] for b in range(k) if b != self_pos)
-                    p1 = (
-                        0.99 - 0.02 * (4 - nbr_sum)
-                        if bits[self_pos]
-                        else 0.01 + 0.02 * nbr_sum
-                    )
-                    table[bits] = [1.0 - p1, p1]
-                parents.append(ps)
-                factors.append(table)
-        grid225 = pyphi.Substrate.from_factors(factors, parents=parents)
-        state = (1,) * n
-        patch_scope = pyphi.CESScope(
-            mechanisms=pyphi.AxisScope(max_order=2, within=(0, 1, cols))
-        )
+        # Too wide for the exact search for the state that the system specifies.
+        grid, state = noisy_copy_grid(10)
+        patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(explicit=((0,), (0, 1))))
 
         with config.override(**pyphi.iit4_2026, progress_bars=False):
-            expected = pyphi.System(grid225, state).all_distinctions(scope=patch_scope)
+            expected = pyphi.System(grid, state).all_distinctions(scope=patch_scope)
             got = pyphi.analyze(
-                grid225, state, compute="all_distinctions", scope=patch_scope
+                grid, state, compute="all_distinctions", scope=patch_scope
             )
             assert isinstance(got, UnresolvedDistinctions)
             assert got == expected
             assert len(got) > 0
 
             traj = pyphi.analyze_trajectory(
-                grid225,
+                grid,
                 [state],
                 compute="all_distinctions",
                 scope=patch_scope,
@@ -432,7 +398,7 @@ class TestBatchResultContainersAndScopeForwarding:
             assert traj.df.loc[0, "congruence"] == "unresolved"
 
             sw = pyphi.sweep(
-                grid225,
+                grid,
                 states=[state],
                 compute="all_distinctions",
                 scope=patch_scope,
@@ -452,5 +418,5 @@ class TestBatchResultContainersAndScopeForwarding:
 
             monkeypatch.setattr(_distinctions, "compute_distinctions", spy)
             with pytest.raises(ValueError, match=r"infeasible.*all_distinctions"):
-                pyphi.analyze(grid225, state, compute="distinctions", scope=patch_scope)
+                pyphi.analyze(grid, state, compute="distinctions", scope=patch_scope)
             assert calls == 0
