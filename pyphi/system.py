@@ -645,10 +645,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name in _RENAMED_ATTRIBUTES:
-            message += f". PyPhi 2.0 renamed it `{_RENAMED_ATTRIBUTES[name]}`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, _RENAMED_ATTRIBUTES)
 
     def apply_partition(self, partition: DirectedBipartition) -> System:
         """Return this system with a partition that cuts some of its connections.

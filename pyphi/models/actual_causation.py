@@ -34,6 +34,7 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
 from pyphi.utils import NO_DEFAULT
+from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
@@ -1349,10 +1350,7 @@ class AcSystemIrreducibilityAnalysis(
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name == "cut":
-            message += ". PyPhi 2.0 renamed it `partition`"
-        raise AttributeError(message)
+        return missing_attribute(self, name, {"cut": "partition"})
 
     def order_by(self):
         """Return the values that comparison operators use.

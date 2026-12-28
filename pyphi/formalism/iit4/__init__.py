@@ -527,10 +527,7 @@ class SystemIrreducibilityAnalysis(
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name == "cut":
-            message += ". PyPhi 2.0 renamed it `partition`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, {"cut": "partition"})
 
     @property
     def ties(self):

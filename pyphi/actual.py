@@ -71,6 +71,7 @@ from .serializable import Serializable
 from .substrate import Substrate
 from .substrate import _coerce_state_to_indices
 from .substrate import _StateIndices
+from .system import _RENAMED_ATTRIBUTES
 from .system import System
 
 if TYPE_CHECKING:
@@ -449,13 +450,7 @@ class TransitionSystem(Serializable):
         """
         if name in _DELEGATED_TO_SYSTEM:
             return getattr(self._underlying_system, name)
-        from pyphi.system import _RENAMED_ATTRIBUTES
-
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        new = _RENAMED_ATTRIBUTES.get(name)
-        if new is not None and hasattr(self, new):
-            message += f". PyPhi 2.0 renamed it `{new}`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, _RENAMED_ATTRIBUTES)
 
     def sia(self, **kw: Any) -> Any:
         """Not defined here; use :func:`pyphi.actual.sia` instead.
@@ -813,10 +808,7 @@ class Transition(Serializable):
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name == "apply_cut":
-            message += ". PyPhi 2.0 renamed it `apply_partition`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, {"apply_cut": "apply_partition"})
 
     def apply_partition(self, partition: DirectedBipartition) -> "Transition":
         """A copy of this transition with a partition applied.
