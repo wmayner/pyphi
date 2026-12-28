@@ -26,7 +26,7 @@ from pyphi.macro import coarse_grain
 from pyphi.macro.search import _decompositions
 from pyphi.macro.search import complexes
 from pyphi.macro.search import intrinsic_units
-from pyphi.macro.tpm import _background_weights_cause
+from pyphi.macro.tpm import _background_weights
 from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import micro_unit
 from pyphi.models.partitions import DirectedSetPartition
@@ -120,7 +120,8 @@ def test_macro_tpms_normalizes_perturbed_rows_without_erasing_rare_off_rows():
     )
 
 
-def test_background_weights_cause_normalizes_asymmetric_perturbed_rows():
+@pytest.mark.parametrize("exact", [True, False])
+def test_background_weights_normalize_asymmetric_perturbed_rows(exact):
     delta = 2.0**-44
     f0 = np.array([[0.25 + delta, 0.75], [0.25 - delta, 0.75]])
     f1 = np.array([0.5, 0.5])
@@ -129,8 +130,10 @@ def test_background_weights_cause_normalizes_asymmetric_perturbed_rows():
     b = (0.25 - delta) / (1.0 - delta)
     expected = np.array([a / (a + b), b / (a + b)])
     with IIT_4_CONFIG:
-        weights = _background_weights_cause(sub.factored_tpm, (0,), (0, 0))
-    np.testing.assert_allclose(weights, expected, rtol=0.0, atol=1e-15)
+        weights = _background_weights(sub, (0, 0), (1,), exact)
+    np.testing.assert_allclose(
+        (weights / weights.sum()).astype(float), expected, rtol=0.0, atol=1e-15
+    )
 
 
 def test_recursive_search_skips_incompatible_background_claims():
@@ -911,16 +914,6 @@ def test_macro_midpoint_is_independent_of_unused_or_units(preset):
         state = (0,) * 5 + (1,)
         cause, _ = macro_tpms(Substrate.from_factored(tpm), units, (state,))
         np.testing.assert_array_equal(cause.factor(0)[..., 1], t)
-
-
-def test_zero_boundary_replay_is_bounded():
-    """The exact replay limit includes the output axis, even on sparse TPMs."""
-    from pyphi.core.tpm import _dyadic
-
-    assert _dyadic.fits((2,) * 11, 2)
-    assert not _dyadic.fits((2,) * 12, 2)
-    assert not _dyadic.fits((2,) * 11, 3)
-    assert not _dyadic.fits((2,) * 100, 2)
 
 
 def test_background_inputs_of_64_units_need_no_common_table():

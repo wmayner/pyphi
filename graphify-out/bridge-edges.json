@@ -850,7 +850,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "macro_tpm_full_transition_matrix",
+      "source": "macro_tpm_from_micro_states",
       "source_file": "pyphi/macro/tpm.py",
       "target": "papers_2024_intrinsic_units_transition_probability_matrix",
       "weight": 1.0
@@ -2872,9 +2872,9 @@
       "_origin": "ast",
       "community": 7,
       "file_type": "code",
-      "id": "macro_tpm_full_transition_matrix",
-      "label": "_full_transition_matrix()",
-      "norm_label": "_full_transition_matrix()",
+      "id": "macro_tpm_from_micro_states",
+      "label": "_from_micro_states()",
+      "norm_label": "_from_micro_states()",
       "source_file": "pyphi/macro/tpm.py"
     },
     {

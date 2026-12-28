@@ -316,39 +316,6 @@ def _check_intermediate(size: int, dtype: np.dtype[Any]) -> None:
         )
 
 
-def joint_weights(
-    likelihoods: Sequence[NDArray[np.float64]], keep: Collection[int]
-) -> NDArray[Any]:
-    """Return a multiple of the likelihood of each state of some inputs.
-
-    Parameters
-    ----------
-    likelihoods : sequence of numpy.ndarray
-        For each observed unit, the probability of its state given the previous state of
-        the substrate. Each array has one axis per unit of the substrate, with size 1 if
-        the observed unit does not depend on it.
-    keep : collection of int
-        The units whose states to tell apart. The product of the likelihoods is summed
-        over the states of all others.
-
-    Returns
-    -------
-    numpy.ndarray
-        One axis per unit in ``keep``, in ascending order. The entries are floats, or
-        exact integers if a product was too small for a float.
-    """
-    tables: list[_Table] = [
-        (table.squeeze(), tuple(u for u, size in enumerate(table.shape) if size > 1))
-        for table in likelihoods
-    ]
-    try:
-        with np.errstate(under="raise"):
-            return _multiply(_eliminate(tables, keep))[0]
-    except FloatingPointError:
-        exact = [(_dyadic.integers(table)[0], units) for table, units in tables]
-        return _multiply(_eliminate(exact, keep))[0]
-
-
 def _sum_background(
     table: NDArray[Any], axes: Sequence[int], weight: NDArray[Any]
 ) -> NDArray[Any]:
