@@ -665,30 +665,6 @@ def expand_repertoire(
     return _dist.normalize(expanded)
 
 
-def expand_cause_repertoire(
-    cs: Any, repertoire_array: Any, *, new_purview: tuple[int, ...] | None = None
-) -> Any:
-    """Return a cause repertoire extended to a larger purview.
-
-    See :func:`expand_repertoire`.
-    """
-    return expand_repertoire(
-        cs, Direction.CAUSE, repertoire_array, new_purview=new_purview
-    )
-
-
-def expand_effect_repertoire(
-    cs: Any, repertoire_array: Any, *, new_purview: tuple[int, ...] | None = None
-) -> Any:
-    """Return an effect repertoire extended to a larger purview.
-
-    See :func:`expand_repertoire`.
-    """
-    return expand_repertoire(
-        cs, Direction.EFFECT, repertoire_array, new_purview=new_purview
-    )
-
-
 def partitioned_repertoire(
     cs: Any,
     direction: Direction,
@@ -867,19 +843,6 @@ def _forward_cause_repertoire(
     return _likelihood(cs, mechanism, mechanism_state, purview).reshape(shape)
 
 
-def forward_effect_repertoire(
-    cs: Any,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
-    **kwargs: Any,
-) -> Any:
-    """Return the forward effect repertoire, which is the effect repertoire.
-
-    See :func:`effect_repertoire`.
-    """
-    return effect_repertoire(cs, mechanism, purview, **kwargs)
-
-
 def forward_repertoire(
     cs: Any,
     direction: Direction,
@@ -896,7 +859,7 @@ def forward_repertoire(
         The system.
     direction : Direction
         ``CAUSE`` for :func:`forward_cause_repertoire` or ``EFFECT`` for
-        :func:`forward_effect_repertoire`.
+        :func:`effect_repertoire`.
     mechanism, purview : tuple of int
         The indices of the units.
     purview_state : tuple of int, optional
@@ -913,7 +876,7 @@ def forward_repertoire(
     if direction == Direction.CAUSE:
         return forward_cause_repertoire(cs, mechanism, purview, purview_state, **kwargs)
     if direction == Direction.EFFECT:
-        return forward_effect_repertoire(cs, mechanism, purview, **kwargs)
+        return effect_repertoire(cs, mechanism, purview, **kwargs)
     _validate.direction(direction)
     raise AssertionError("unreachable")
 

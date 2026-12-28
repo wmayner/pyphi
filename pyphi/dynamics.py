@@ -478,22 +478,6 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
             raise NonConvergenceError(f"did not settle within max_steps={max_steps}")
 
 
-def number_of_units(tpm: ArrayLike | Any):
-    """Return the number of units in a substrate or TPM.
-
-    Parameters
-    ----------
-    tpm : Substrate, FactoredTPM or array_like
-        The dynamics, in any form that :func:`simulate` accepts except a DataFrame.
-
-    Returns
-    -------
-    int
-        The number of units.
-    """
-    return _as_substrate(tpm).size
-
-
 def apply_clamp(clamp, state):
     """Return a state with the clamped units set to their fixed values.
 

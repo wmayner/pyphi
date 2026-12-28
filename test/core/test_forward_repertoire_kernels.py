@@ -216,9 +216,7 @@ def test_unconstrained_forward_effect_repertoire_matches_the_average_over_states
     for mechanism, purview in _pairs(system):
         average = np.mean(
             [
-                ra.forward_effect_repertoire(
-                    system, mechanism, purview, mechanism_state=state
-                )
+                ra.effect_repertoire(system, mechanism, purview, mechanism_state=state)
                 for state in itertools.product(*(range(sizes[u]) for u in mechanism))
             ],
             axis=0,

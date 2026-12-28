@@ -144,7 +144,7 @@ def test_unconstrained_forward_effect_repertoire_matches_stacked_mean():
     mechanism, purview = (0, 1), (0, 2)
     expected = np.stack(
         [
-            ra.forward_effect_repertoire(system, mechanism, purview, mechanism_state=s)
+            ra.effect_repertoire(system, mechanism, purview, mechanism_state=s)
             for s in all_states((2, 2))
         ]
     ).mean(axis=0)

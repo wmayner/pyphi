@@ -99,25 +99,6 @@ def purview(repertoire: Repertoire | None) -> Purview | None:
     return tuple(i for i, dim in enumerate(repertoire.shape) if dim > 1)
 
 
-def purview_size(repertoire: Repertoire | None) -> int:
-    """Return the number of units that a repertoire is a distribution over.
-
-    Parameters
-    ----------
-    repertoire : numpy.ndarray or None
-        The repertoire. ``None`` gives 0.
-
-    Returns
-    -------
-    int
-        The number of units.
-    """
-    p = purview(repertoire)
-    if p is None:
-        return 0
-    return len(p)
-
-
 def repertoire_shape(
     unit_indices: UnitIndices | Iterable[int],
     purview: Purview | Iterable[int],

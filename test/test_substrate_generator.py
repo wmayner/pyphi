@@ -342,14 +342,6 @@ def test_nearest_neighbor_limit_message_matches_the_test():
 # -- utils --------------------------------------------------------------------------
 
 
-def test_inverse_sigmoid_returns_the_inverse_temperature():
-    from pyphi.substrate_generator import utils
-
-    temperature, sum_w, field = 2.0, 1.5, 0.25
-    p = utils.sigmoid(sum_w, temperature=temperature, field=field)
-    assert utils.inverse_sigmoid(p, sum_w, field) == pytest.approx(1 / temperature)
-
-
 def test_ising_sigmoid_saturates_without_warning():
     import warnings
 

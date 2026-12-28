@@ -56,44 +56,6 @@ def subadjacency(
     return cm_array[np.ix_(source, target)]
 
 
-def get_inputs_from_cm(index: int, cm: ArrayLike) -> tuple[int, ...]:
-    """Return the units that have a connection to a given unit.
-
-    Parameters
-    ----------
-    index : int
-        The index of the unit.
-    cm : array_like
-        A connectivity matrix.
-
-    Returns
-    -------
-    tuple of int
-        The indices of its input units, in ascending order.
-    """
-    cm_array = np.asarray(cm)
-    return tuple(i for i in range(cm_array.shape[0]) if cm_array[i][index])
-
-
-def get_outputs_from_cm(index: int, cm: ArrayLike) -> tuple[int, ...]:
-    """Return the units that a given unit has a connection to.
-
-    Parameters
-    ----------
-    index : int
-        The index of the unit.
-    cm : array_like
-        A connectivity matrix.
-
-    Returns
-    -------
-    tuple of int
-        The indices of its output units, in ascending order.
-    """
-    cm_array = np.asarray(cm)
-    return tuple(i for i in range(cm_array.shape[0]) if cm_array[index][i])
-
-
 def causally_significant_units(cm: ArrayLike) -> tuple[int, ...]:
     """Return the units that have at least one input and at least one output.
 

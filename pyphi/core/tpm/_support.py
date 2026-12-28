@@ -113,10 +113,8 @@ def _eliminate(factors: list[_Factor]) -> bool:
             if pivot not in scope:
                 rest.append((scope, support))
                 continue
-            # Compact axes follow their parent order. Align them by input ID.
-            positions = [scope.index(v) for v in union if v in scope]
             shape = tuple(sizes[v] if v in scope else 1 for v in union)
-            combined = combined & support.transpose(positions).reshape(shape)
+            combined = combined & support.reshape(shape)
         reduced = combined.any(axis=union.index(pivot))
         if not reduced.any():
             return False

@@ -15,7 +15,6 @@ from pyphi.dynamics import apply_clamp
 from pyphi.dynamics import insert_clamp
 from pyphi.dynamics import mean_dynamics
 from pyphi.dynamics import most_probable_next_state
-from pyphi.dynamics import number_of_units
 from pyphi.dynamics import settle
 from pyphi.dynamics import simulate
 from pyphi.exceptions import InvalidTPM
@@ -56,11 +55,6 @@ def test_insert_clamp():
     # insert_clamp inserts the clamped values at their indices (length grows).
     assert insert_clamp({1: 9}, (1, 1)) == (1, 9, 1)
     assert insert_clamp({}, (1, 1)) == (1, 1)  # empty clamp is identity
-
-
-def test_number_of_units():
-    tpm = np.zeros((2, 2, 2))  # state-by-unit, 2 binary units
-    assert number_of_units(tpm) == 2
 
 
 def test_simulate_deterministic_tpm():
@@ -183,11 +177,6 @@ def _ternary_cycle_joint():
             joint[a, b, 0, (a + 1) % 3] = 1.0
             joint[a, b, 1, (b + 1) % 3] = 1.0
     return joint
-
-
-def test_number_of_units_explicit_alphabet_layout():
-    # (3, 3, 2, 3) is (*alphabets, n_units, max_alphabet): 2 units, not 3.
-    assert number_of_units(_ternary_cycle_joint()) == 2
 
 
 def test_simulate_explicit_alphabet_deterministic():
@@ -601,7 +590,6 @@ def test_dynamics_accepts_substrate_and_factored_tpm():
     assert most_probable_next_state(labeled, ("on", "off")) == (0, 1)
     assert settle(labeled, ("off", "off"), clamp={"A": "on"}) == [(1, 0), (1, 1)]
     assert mean_dynamics(labeled, repetitions=2, timesteps=3, seed=0).shape == (3, 2)
-    assert number_of_units(labeled) == 2 and number_of_units(labeled.tpm) == 2
 
 
 def _noisy_three_unit_tpm_2d():

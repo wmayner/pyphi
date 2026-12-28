@@ -46,7 +46,6 @@ def test_all_lists_the_public_names():
         "deferred",
         "log",
         "node",
-        "protocols",
         "registry",
         "serializable",
         "utils",

@@ -174,7 +174,9 @@ message.
 
 | 1.x | 2.0 |
 | --- | --- |
-| `pyphi.convert.b2l`, `l2b`, `l2s`, `b2s`, `s2l`, `s2b` | `be2le`, `le2be`, `le_index2state`, `be_index2state`, `state2le_index`, `state2be_index` |
+| `pyphi.convert.l2s`, `s2l` | `le_index2state`, `state2le_index` |
+| `pyphi.convert.b2s(i, n)`, `s2b(state)` | `numpy.unravel_index(i, (2,) * n)`, `numpy.ravel_multi_index(state, (2,) * n)` |
+| `pyphi.convert.b2l(i, n)`, `l2b(i, n)` | `state2le_index(numpy.unravel_index(i, (2,) * n))`, for both |
 | `pyphi.convert.b2l_sbs`, `l2b_sbs` | `be2le_state_by_state`, `le2be_state_by_state`, which now also change the order of the columns ({ref}`see above <changed-without-error>`) |
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` |
 | `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
