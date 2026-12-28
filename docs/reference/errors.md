@@ -28,8 +28,8 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   probabilities depend on it. The message lists the connections. Check first that
   the matrix isn't transposed: `cm[i, j]` is the connection *from* unit `i` *to*
   unit `j`. Otherwise add the missing connections, or leave out `cm=`. PyPhi then
-  treats every connection as possible. That takes longer, but gives the same results,
-  with {ref}`one exception <substrate-connections>`.
+  treats every connection as possible. That can take longer, but
+  {ref}`the results are the same <substrate-connections>`.
 
 (state-unreachable)=
 ## Choosing a state

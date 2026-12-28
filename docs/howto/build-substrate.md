@@ -60,7 +60,7 @@ called `u0`, `u1` and so on.
 ### Say which units are connected
 
 By default, PyPhi treats every unit as a possible input to every other, and to itself. That
-is never wrong, but it makes an analysis slower. If you know the connections, give them as
+is never wrong, but it can make an analysis slower. If you know the connections, give them as
 a matrix, with a 1 in row *i* and column *j* if unit *i* is an input to unit *j*:
 
 ```{code-cell} python
@@ -77,14 +77,9 @@ If you leave out a connection that the probabilities depend on, PyPhi raises an 
 says which one.
 
 :::{dropdown} Can the connectivity matrix change a result?
-Almost never. PyPhi computes everything from the probabilities, which already show which
-connections have an effect. The matrix only saves it some work.
-
-The exception is Φ in a system where one unit goes to the same state whatever the others do.
-Adding that unit to a purview costs nothing, so the larger purview ties with the smaller one.
-If the matrix says that the mechanism isn't connected to the unit, PyPhi leaves out the
-larger purview. Such a system has $\varphi_s = 0$. To compare Φ between such systems, give the
-matrix for all of them or for none.
+No, as long as it includes every connection that has an effect. PyPhi computes everything
+from the probabilities, which already show which connections these are. The matrix only saves
+it some work.
 
 To ignore a connection that does have an effect, set
 `pyphi.config.validate_connectivity = False`. PyPhi then averages over the states of the

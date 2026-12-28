@@ -99,10 +99,9 @@ of these arguments applies:
 
 The last argument shows that such a purview can't win, but its $\varphi$ can be positive and
 even equal to the best one. PyPhi leaves out purviews with unconnected units before it
-compares the others, so `purview_margin` doesn't take them into account
-({ref}`missing-margins`), and a tie with one of them goes unnoticed. If a unit always
-goes to the same state, Φ can therefore depend on
-{ref}`whether you declare the connections <substrate-connections>`.
+compares the others, so they don't count as ties, and `purview_margin` doesn't take them into
+account ({ref}`missing-margins`). It finds the connections in the probabilities, so
+{ref}`whether you declare them <substrate-connections>` makes no difference.
 
 (tie-early-stop)=
 ## When a partition counts as zero

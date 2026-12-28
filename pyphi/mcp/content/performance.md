@@ -59,8 +59,7 @@ result.
   mechanisms of at most two units: `pyphi.CESScope.up_to_order(2)`, or
   `{"mechanisms": {"max_order": 2}}` in the tools. φₛ is unaffected. Φ is then the Φ of the
   part that was computed. It is a lower bound on the complete Φ only if
-  `ces.big_phi_is_lower_bound` is true. If the network has a `cm`, limit purviews only with
-  `max_order` or `within`: with the other limits, PyPhi can miss distinctions.
+  `ces.big_phi_is_lower_bound` is true.
 - **An approximate φₛ.** `mip_search="UPPER_BOUND"` looks for a good partition instead of
   going through all of them. It works for 100 units and more if each has few inputs. **It can
   miss the minimum partition, and it doesn't say when.** In our tests on systems with φₛ > 0,

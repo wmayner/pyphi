@@ -164,9 +164,9 @@ cm = np.array([
 ```
 
 The connectivity matrix is optional. Without one, PyPhi treats every connection as
-possible. The results are the same, with {ref}`one exception <substrate-connections>`, but it
-takes longer to compute them. A connection that has no effect does no harm. If you leave out
-a connection that does have one, PyPhi raises an error.
+possible. {ref}`The results are the same <substrate-connections>`, but it can take longer to
+compute them. A connection that has no effect does no harm. If you leave out a connection
+that does have one, PyPhi raises an error.
 
 ## Converting between forms
 

@@ -89,13 +89,6 @@ cause or effect than in the complete structure. It is also `False` if tied cause
 effects could be chosen differently in the complete structure, or if any partition search
 wasn't exact.
 
-```{warning}
-If you gave the network's connections with `cm=`, limit purviews only by their largest size
-(`max_order`) or to a region (`within`). PyPhi leaves out purviews with a unit that isn't
-connected with the mechanism. With `min_order`, `containing` or `explicit`, no purview may be
-left, and the mechanism's distinction is then missing. Without `cm=`, all limits work.
-```
-
 To look at one region of the system, or at the mechanisms that include a certain unit, build
 the scope from an {class}`~pyphi.scope.AxisScope`:
 
