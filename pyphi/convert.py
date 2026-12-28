@@ -31,6 +31,8 @@ import numpy as np
 
 from .cache.policy import _FunctoolsCacheAdapter
 from .cache.registry import register as _register_cache
+from .exceptions import ConditionallyDependentError
+from .exceptions import InvalidTPM
 from .numerics import relatively_close
 from .utils import assume_integer
 
@@ -455,8 +457,6 @@ def _binary_marginals(tpm, *, tolerance=None):
             rows, letters, max(tolerance, n * np.finfo(float).eps)
         )
         if not independent.all():
-            from .exceptions import ConditionallyDependentError
-
             row = start + int(independent.argmin())
             raise ConditionallyDependentError(
                 f"the state-by-state TPM is not conditionally independent "
@@ -537,9 +537,11 @@ def state_by_state2state_by_unit(tpm):
     Raises
     ------
     ValueError
-        If ``tpm`` is not square, its size is not a power of two, a row does not
-        sum to 1, or the probability of a unit's state 0 is too small to recover
-        as 1 minus the probability of its state 1.
+        If ``tpm`` is not square, its size is not a power of two, or the probability of
+        a unit's state 0 is too small to recover as 1 minus the probability of its
+        state 1.
+    pyphi.exceptions.InvalidTPM
+        If an entry is not a probability or a row does not sum to 1.
 
     Warnings
     --------
@@ -582,8 +584,9 @@ def state_by_state2state_by_unit(tpm):
         if exact is not None:
             return exact.reshape((2,) * N + (N,), order="F")
     from .core.tpm.factored import checked_on_probabilities
+    from .core.tpm.factored import checked_state_by_state
 
-    return checked_on_probabilities(_binary_marginals(tpm))
+    return checked_on_probabilities(_binary_marginals(checked_state_by_state(tpm)))
 
 
 def state_by_unit2state_by_state(sbn):
@@ -607,6 +610,8 @@ def state_by_unit2state_by_state(sbn):
 
     Raises
     ------
+    pyphi.exceptions.InvalidTPM
+        If an entry is not a probability.
     FloatingPointError
         If a positive transition probability is too small to represent.
 
@@ -629,6 +634,9 @@ def state_by_unit2state_by_state(sbn):
            [0.09, 0.81, 0.01, 0.09],
            [0.01, 0.09, 0.09, 0.81]])
     """
+    from .core.tpm.factored import first_improbable_entry
+    from .core.tpm.factored import probability_tolerance
+
     # First convert to multidimensional form
     sbn = to_multidimensional(sbn)
 
@@ -644,6 +652,16 @@ def state_by_unit2state_by_state(sbn):
 
     # Reshape rows in little-endian (Fortran) order: shape (2**n_prev, n_next).
     sbn_2d = sbn.reshape((1 << n_prev, n_next), order="F")
+    bad = first_improbable_entry(sbn_2d, probability_tolerance())
+    if bad is not None:
+        row, unit = bad
+        raise InvalidTPM(
+            f"unit {unit} at input state {le_index2state(row, n_prev)}: "
+            f"P(unit {unit} = 1) = {float(sbn_2d[bad])}, which is not a probability "
+            "in [0, 1]"
+        )
+    # An entry can be outside [0, 1] by rounding error.
+    sbn_2d = np.clip(sbn_2d, 0.0, 1.0)
 
     # Build the conditional joint distribution across next-state nodes
     # incrementally in little-endian column order (node 0 varies fastest).

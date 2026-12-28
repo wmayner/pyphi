@@ -41,9 +41,7 @@ from .core.tpm import _display
 from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
-from .core.tpm.factored import _repair_roundoff
-from .core.tpm.factored import first_improbable_entry
-from .core.tpm.factored import format_nonunit_sum
+from .core.tpm.factored import checked_state_by_state
 from .core.tpm.factored import probability_tolerance
 from .core.tpm.joint import JointTPM
 from .direction import Direction
@@ -297,7 +295,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
             # State-by-state → state-by-unit silently drops any conditional
             # dependence between nodes; reject dependent TPMs unless opted out.
-            from pyphi import exceptions
             from pyphi.conf import config as _config
 
             n_states = int(arr.shape[0])
@@ -308,32 +305,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                     f"{MULTIVALUED_FORMS}"
                 )
             n_units = n_states.bit_length() - 1
-
-            def row_label(row: int) -> str:
-                state = convert.le_index2state(row, n_units)
-                return f"row {row} (input state {state})"
-
-            tol = probability_tolerance()
-            bad = first_improbable_entry(arr, tol)
-            if bad is not None:
-                row, column = bad
-                raise exceptions.InvalidTPM(
-                    f"state-by-state TPM {row_label(row)}: the entry for next "
-                    f"state {convert.le_index2state(column, n_units)} is "
-                    f"{float(arr[bad])}, which is not a probability in [0, 1]"
-                )
-            sums = arr.sum(axis=1)
-            off = np.flatnonzero(np.abs(sums - 1.0) > tol)
-            if off.size:
-                row = int(off[0])
-                raise exceptions.InvalidTPM(
-                    f"state-by-state TPM {row_label(row)} sums to "
-                    f"{format_nonunit_sum(float(sums[row]), tol)}, not 1; each row "
-                    "is the distribution of next states given that input state"
-                )
             check = _config.infrastructure.validate_conditional_independence
             factors = convert._binary_marginals(
-                _repair_roundoff(arr), tolerance=tol if check else None
+                checked_state_by_state(arr),
+                tolerance=probability_tolerance() if check else None,
             )
             if cm is not None and np.shape(cm) == (n_units, n_units):
                 # A supplied topology declares exact constancies. Recover

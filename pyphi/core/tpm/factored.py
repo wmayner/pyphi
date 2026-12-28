@@ -244,6 +244,52 @@ def first_improbable_entry(array: NDArray[Any], tol: float) -> tuple[int, ...] |
     return tuple(int(k) for k in np.argwhere(~valid)[0])
 
 
+def checked_state_by_state(tpm: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return a state-by-state TPM of binary units after checking its probabilities.
+
+    Values slightly below 0 or above 1 are corrected (:func:`_repair_roundoff`).
+
+    Parameters
+    ----------
+    tpm : numpy.ndarray
+        The TPM, of shape ``(2**n, 2**n)``, with states in little-endian order.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``tpm`` itself, or a corrected copy.
+
+    Raises
+    ------
+    pyphi.exceptions.InvalidTPM
+        If an entry is not a probability or a row does not sum to 1. Differences up to
+        :func:`probability_tolerance` are allowed.
+    """
+
+    def state(index: int) -> tuple[int, ...]:
+        return tuple((index >> i) & 1 for i in range(len(tpm).bit_length() - 1))
+
+    tol = probability_tolerance()
+    bad = first_improbable_entry(tpm, tol)
+    if bad is not None:
+        row, column = bad
+        raise exceptions.InvalidTPM(
+            f"state-by-state TPM row {row} (input state {state(row)}): the entry for "
+            f"next state {state(column)} is {float(tpm[bad])}, which is not a "
+            "probability in [0, 1]"
+        )
+    sums = tpm.sum(axis=1)
+    off = np.flatnonzero(np.abs(sums - 1.0) > tol)
+    if off.size:
+        row = int(off[0])
+        raise exceptions.InvalidTPM(
+            f"state-by-state TPM row {row} (input state {state(row)}) sums to "
+            f"{format_nonunit_sum(float(sums[row]), tol)}, not 1; each row is the "
+            "distribution of next states given that input state"
+        )
+    return _repair_roundoff(tpm)
+
+
 def _repair_roundoff(factor: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return a unit's table with values slightly below 0 or above 1 moved to 0 or 1.
 

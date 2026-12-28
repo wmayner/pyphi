@@ -9,6 +9,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi import convert
+from pyphi.exceptions import InvalidTPM
 from test.hypothesis_utils import example_budget
 
 
@@ -587,3 +588,29 @@ def test_projection_checks_every_row_before_taking_complements():
     expected = letters_of(joint)[..., 1]
     result = convert.to_2dimensional(convert.state_by_state2state_by_unit(joint))
     np.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.parametrize("n", [2, 6])
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ({0: 0.9}, r"row 1 \(input state \(1, 0.*\) sums to 0\.9, not 1"),
+        ({0: 1.5, 1: -0.5}, r"row 1 .* next state \(0, 0.* is 1\.5"),
+    ],
+)
+def test_a_wrong_state_by_state_row_is_named(n, entries, message):
+    tpm = np.eye(2**n)
+    tpm[1] = 0
+    for column, value in entries.items():
+        tpm[1, column] = value
+    with pytest.raises(InvalidTPM, match=message):
+        convert.state_by_state2state_by_unit(tpm)
+
+
+@pytest.mark.parametrize("value", [1.5, -0.1, np.nan])
+def test_a_state_by_unit_entry_that_is_not_a_probability_is_named(value):
+    tpm = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=float)
+    tpm[2, 1] = value
+    message = rf"input state \(0, 1\): P\(unit 1 = 1\) = {value}, which is not a prob"
+    with pytest.raises(InvalidTPM, match=message):
+        convert.state_by_unit2state_by_state(tpm)
