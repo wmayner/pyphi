@@ -5,8 +5,7 @@ A world is a dictionary that maps each stimulus to its probability. A stimulus
 is a tuple with one state (0 or 1) for each unit of the sensory interface, in
 the order of ``sensory_indices``. The functions here make such dictionaries
 from a few parameters, and they can be combined with :func:`superpose` and
-:func:`mixture`. Pass the result to :func:`~pyphi.matching.exact_matching` or
-:func:`~pyphi.matching.matching`.
+:func:`mixture`. Pass the result to :class:`~pyphi.matching.MatchingAnalysis`.
 
 For sensory units with more than two states, write the dictionary directly.
 """
@@ -220,7 +219,7 @@ def sample(distribution: Distribution, size: int, *, seed: int) -> list[tuple[in
     """Stimuli drawn independently at random from a world.
 
     Use this to look at examples of what a world contains.
-    :func:`~pyphi.matching.matching` draws its own sequences.
+    :meth:`.MatchingAnalysis.matching` draws its own sequences.
 
     Parameters
     ----------

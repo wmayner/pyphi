@@ -1114,26 +1114,14 @@ class MatchingResultSchema(
     msgspec.Struct, frozen=True, tag="matching_result", omit_defaults=True
 ):
     value: NumberSchema
-    seed: int
-    n_trials: int
-    k: int
-    world_differentiation: tuple[NumberSchema, ...]
-    noise_differentiation: tuple[NumberSchema, ...]
-    window_length: int | None = None
-    gap_by_length: tuple[tuple[int, NumberSchema], ...] | None = None
-    config: dict[str, Any] | None = None
-    provenance: ProvenanceSchema | None = None
-
-
-class ExactMatchingResultSchema(
-    msgspec.Struct, frozen=True, tag="exact_matching_result", omit_defaults=True
-):
-    value: NumberSchema
     k: int
     world_differentiation: NumberSchema
     noise_differentiation: NumberSchema
     window_length: int | None = None
     gap_by_length: tuple[tuple[int, NumberSchema], ...] | None = None
+    seed: int | None = None
+    world_by_trial: tuple[NumberSchema, ...] = ()
+    noise_by_trial: tuple[NumberSchema, ...] = ()
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
 
@@ -1224,7 +1212,6 @@ Schema = (
     | PerceptionSchema
     | DifferentiationSchema
     | MatchingResultSchema
-    | ExactMatchingResultSchema
     | PerceptualSystemSchema
     | MatchingAnalysisSchema
     | CampaignMissingSchema

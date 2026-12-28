@@ -20,9 +20,6 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
 
-from .matching import ExactMatchingResult
-from .matching import MatchingAnalysis
-from .matching import MatchingResult
 from .perception import Perception
 from .triggered_tpm import TriggeredTPM
 from .triggered_tpm import _full_state
@@ -172,7 +169,7 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
     excite each other. The stimuli are the four states of X and Y:
 
     >>> import numpy as np
-    >>> from pyphi.matching import PerceptualSystem, exact_matching
+    >>> from pyphi.matching import MatchingAnalysis, PerceptualSystem
     >>> from pyphi.substrate_generator import build_substrate
     >>> weights = np.zeros((4, 4))
     >>> weights[0, 2] = weights[1, 3] = 1  # X to A, and Y to B
@@ -192,9 +189,9 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
 
     >>> same = {(0, 0): 0.5, (1, 1): 0.5}
     >>> different = {(1, 0): 0.5, (0, 1): 0.5}
-    >>> round(exact_matching(perceptions, same, k=4).value, 2)
+    >>> round(MatchingAnalysis(perceptions, same).exact_matching(k=4).value, 2)
     0.17
-    >>> round(exact_matching(perceptions, different, k=4).value, 2)
+    >>> round(MatchingAnalysis(perceptions, different).exact_matching(k=4).value, 2)
     -0.46
     """
 
@@ -315,8 +312,8 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
 
         For each stimulus, the system's cause-effect structure is unfolded in the
         system's most probable response, with the sensory interface in the state of
-        the stimulus. To compare several worlds, compute the perceptions once and pass
-        them to :func:`exact_matching` for each world.
+        the stimulus. To compare several worlds, compute the perceptions once and make a
+        :class:`.MatchingAnalysis` for each world.
 
         Parameters
         ----------
@@ -388,128 +385,6 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
             chunksize=1,
         )
         return {p.stimulus: p for p in unfolded}
-
-    def matching(
-        self,
-        world_distribution: Any,
-        *,
-        tau: int,
-        tau_clamp: int,
-        seed: int,
-        n_trials: int,
-        k: int,
-        subsequence_max: bool = False,
-        formalism: Any = None,
-        scope: CESScope | None = None,
-        parallel: bool | None = None,
-        progress: bool | None = None,
-    ) -> MatchingResult:
-        """Matching M between the system and a world, estimated from random sequences.
-
-        This computes the perceptions and passes them to
-        :func:`pyphi.matching.matching`, which explains the estimate.
-        :meth:`exact_matching` gives M without sampling error.
-
-        Parameters
-        ----------
-        world_distribution : Mapping[tuple[int, ...], float]
-            The probability of each stimulus in the world.
-        tau : int
-            The delay between the stimulus and the response, in updates.
-        tau_clamp : int
-            For how many updates the stimulus is held; see :meth:`triggered_tpm`.
-        seed : int
-            The seed of the random number generator.
-        n_trials : int
-            The number of pairs of sequences to draw.
-        k : int
-            The number of stimuli in each sequence.
-        subsequence_max : bool, optional
-            Whether to take the largest estimate over windows of 2 to ``k``
-            consecutive stimuli. By default whole sequences are used.
-        formalism, scope
-            As in :meth:`perceptions`.
-        parallel : bool, optional
-            Whether to compute in parallel. By default the configuration decides.
-        progress : bool, optional
-            Whether to show progress bars. By default the configuration decides.
-
-        Returns
-        -------
-        MatchingResult
-            The estimate, its standard error and the values for each trial.
-        """
-        perceptions = self.perceptions(
-            tau=tau,
-            tau_clamp=tau_clamp,
-            formalism=formalism,
-            scope=scope,
-            parallel=parallel,
-            progress=progress,
-        )
-        return MatchingAnalysis(
-            perceptions=perceptions,
-            world_distribution=world_distribution,
-        ).matching(
-            seed=seed,
-            n_trials=n_trials,
-            k=k,
-            subsequence_max=subsequence_max,
-            parallel=parallel,
-            progress=progress,
-        )
-
-    def exact_matching(
-        self,
-        world_distribution: Any,
-        *,
-        tau: int,
-        tau_clamp: int,
-        k: int,
-        subsequence_max: bool = False,
-        formalism: Any = None,
-        scope: CESScope | None = None,
-        parallel: bool | None = None,
-        progress: bool | None = None,
-    ) -> ExactMatchingResult:
-        """Matching M between the system and a world, as an exact expected value.
-
-        This computes the perceptions and passes them to
-        :func:`pyphi.matching.exact_matching`, which explains M. To compare several
-        worlds, call :meth:`perceptions` once and that function for each world.
-
-        Parameters
-        ----------
-        world_distribution : Mapping[tuple[int, ...], float]
-            The probability of each stimulus in the world.
-        tau : int
-            The delay between the stimulus and the response, in updates.
-        tau_clamp : int
-            For how many updates the stimulus is held; see :meth:`triggered_tpm`.
-        k : int
-            The number of stimuli in a sequence.
-        subsequence_max : bool, optional
-            Whether to take the largest value over windows of 2 to ``k`` consecutive
-            stimuli. By default the whole sequence is used.
-        formalism, scope, parallel, progress
-            As in :meth:`perceptions`.
-
-        Returns
-        -------
-        ExactMatchingResult
-            M and the two expected values it is the difference of.
-        """
-        return MatchingAnalysis(
-            perceptions=self.perceptions(
-                tau=tau,
-                tau_clamp=tau_clamp,
-                formalism=formalism,
-                scope=scope,
-                parallel=parallel,
-                progress=progress,
-            ),
-            world_distribution=world_distribution,
-        ).exact_matching(k=k, subsequence_max=subsequence_max)
 
     def _to_pandas(self) -> pd.DataFrame:
         """One row per substrate unit with its role (system, sensory, environment)."""

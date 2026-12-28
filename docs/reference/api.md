@@ -22,7 +22,7 @@ After `import pyphi`, everything in this table is available without further impo
 | Find the grain with the highest φₛ | {func}`pyphi.macro.complexes`, {class}`pyphi.macro.SearchBounds` |
 | Vary the parameters of a network | {func}`pyphi.landscape_section`, {func}`pyphi.optimize` |
 | Find what caused what in a transition | {class}`pyphi.Transition`, {mod}`pyphi.actual` |
-| Study perception and matching | {class}`pyphi.matching.PerceptualSystem`, {func}`pyphi.matching.matching` |
+| Study perception and matching | {class}`pyphi.matching.PerceptualSystem`, {class}`pyphi.matching.MatchingAnalysis` |
 | Plot results | {func}`pyphi.visualize.plot_ces`, and [more plots](#plots) |
 | Save and load results | {func}`pyphi.save`, {func}`pyphi.load` |
 | Change settings | {doc}`pyphi.config <configuration>`, and the [presets](../howto/earlier-versions.md) `pyphi.iit4_2026`, `pyphi.iit4_2023` and `pyphi.iit3` |
@@ -79,18 +79,6 @@ After `import pyphi`, everything in this table is available without further impo
    pyphi.matching
    pyphi.landscape
    pyphi.optimization
-```
-
-These functions and classes are part of {mod}`pyphi.matching` too:
-
-```{eval-rst}
-.. autosummary::
-   :toctree: _autosummary
-
-   pyphi.matching.MatchingAnalysis
-   pyphi.matching.MatchingResult
-   pyphi.matching.exact_matching
-   pyphi.matching.ExactMatchingResult
 ```
 
 ## Results

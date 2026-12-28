@@ -19,11 +19,10 @@ from pyphi.conf import presets
 from pyphi.display.numbers import format_value
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.matching import Differentiation
-from pyphi.matching import ExactMatchingResult
 from pyphi.matching import MatchingAnalysis
 from pyphi.matching import PerceptualSystem
 from pyphi.matching import _overlap
-from pyphi.matching import exact_matching
+from pyphi.matching.matching import differentiation_of_sets
 from pyphi.matching.matching import expected_differentiation
 from pyphi.matching.perception import DistinctionInstance
 from pyphi.matching.perception import Perception
@@ -231,7 +230,7 @@ def test_too_many_common_relations_raise_an_error(monkeypatch):
     with pytest.raises(WorkLimitExceeded):
         analysis.exact_matching(k=2)
     with pytest.raises(WorkLimitExceeded):
-        analysis.matching(seed=0, n_trials=8, k=4, parallel=False)
+        analysis.matching(seed=0, n_trials=8, k=4)
 
 
 def test_perceptual_differentiation_does_not_depend_on_structure_order(overlapping):
@@ -646,7 +645,6 @@ def test_exact_matching_matches_enumeration_of_all_sequences(
             enumerated, analysis.noise_distribution, k
         )
         result = analysis.exact_matching(k=k)
-        assert isinstance(result, ExactMatchingResult)
         assert result.world_differentiation == pytest.approx(expected_world, rel=1e-13)
         assert result.noise_differentiation == pytest.approx(expected_noise, rel=1e-13)
         assert result.value == pytest.approx(
@@ -654,6 +652,7 @@ def test_exact_matching_matches_enumeration_of_all_sequences(
         )
         assert result.window_length is None
         assert result.gap_by_length is None
+        assert (result.seed, result.n_trials, result.standard_error) == (None, 0, 0.0)
 
 
 def test_exact_matching_with_impossible_stimuli(perceptions, enumerated):
@@ -684,7 +683,8 @@ def test_exact_matching_over_window_lengths(perceptions, enumerated, world):
 
 def test_exact_matching_of_noise_is_zero_and_resolves_to_the_shortest(perceptions):
     uniform = dict.fromkeys(perceptions, 1 / len(perceptions))
-    result = exact_matching(perceptions, uniform, k=5, subsequence_max=True)
+    analysis = MatchingAnalysis(perceptions, uniform)
+    result = analysis.exact_matching(k=5, subsequence_max=True)
     assert result.gap_by_length == {2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}
     assert result.window_length == 2
     assert result.value == 0.0
@@ -698,9 +698,7 @@ def test_exact_matching_arguments(perceptions, world):
         analysis.exact_matching(k=2.0)  # pyright: ignore[reportArgumentType]
     with pytest.raises(ValueError, match="subsequence_max requires k >= 2"):
         analysis.exact_matching(k=1, subsequence_max=True)
-    assert exact_matching(perceptions, world, k=np.int64(3)) == analysis.exact_matching(
-        k=3
-    )
+    assert analysis.exact_matching(k=np.int64(3)) == analysis.exact_matching(k=3)
 
 
 @pytest.mark.parametrize("again", ["the same object", "an equal object"])
@@ -768,9 +766,10 @@ def test_expected_noise_differentiation_approaches_that_of_all_stimuli(overlappi
     """Eq. 22: long noise sequences contain every stimulus."""
     uniform = dict.fromkeys(overlapping, 1 / len(overlapping))
     everything = Differentiation(tuple(overlapping.values())).perceptual_differentiation
-    result = exact_matching(overlapping, uniform, k=400)
+    analysis = MatchingAnalysis(overlapping, uniform)
+    result = analysis.exact_matching(k=400)
     assert result.noise_differentiation == pytest.approx(everything, rel=1e-12)
-    single = exact_matching(overlapping, uniform, k=1)
+    single = analysis.exact_matching(k=1)
     mean_richness = np.mean([p.richness for p in overlapping.values()])
     assert single.noise_differentiation == pytest.approx(mean_richness, rel=1e-13)
 
@@ -791,26 +790,46 @@ def _brute_expected_differentiation(probabilities, components, length):
     return math.fsum(total)
 
 
+def _synthetic_components(rng, m):
+    """Random components of ``m`` structures, their richness, and the shared ones."""
+    components = [
+        {
+            int(s): float(rng.uniform(0.01, 2.0))
+            for s in rng.choice(m, size=int(rng.integers(1, m + 1)), replace=False)
+        }
+        for _ in range(int(rng.integers(5, 25)))
+    ]
+    richness = [math.fsum(values.get(s, 0.0) for values in components) for s in range(m)]
+    blocks = [
+        (np.array(list(values)), np.array([list(values.values())]), 1)
+        for values in components
+        if len(values) > 1
+    ]
+    return components, richness, blocks
+
+
+@pytest.mark.parametrize("m", [3, 8, 9, 70])
+def test_differentiation_of_sets_on_synthetic_components(m):
+    rng = np.random.default_rng([SEED, m])
+    components, richness, blocks = _synthetic_components(rng, m)
+    held = rng.random((2, 20, m)) < 0.4
+    result = differentiation_of_sets(richness, blocks, held)
+    assert result.shape == (2, 20)
+    for position in np.ndindex(result.shape):
+        inside = np.flatnonzero(held[position]).tolist()
+        expected = math.fsum(
+            max((values.get(s, 0.0) for s in inside), default=0.0)
+            for values in components
+        )
+        assert result[position] == pytest.approx(expected, rel=1e-13)
+
+
 def test_expected_differentiation_on_synthetic_components():
     rng = np.random.default_rng(SEED)
     for _ in range(30):
         m = int(rng.integers(3, 6))
         probabilities = rng.dirichlet(np.ones(m))
-        components = [
-            {
-                int(s): float(rng.uniform(0.01, 2.0))
-                for s in rng.choice(m, size=int(rng.integers(1, m + 1)), replace=False)
-            }
-            for _ in range(int(rng.integers(5, 25)))
-        ]
-        richness = [
-            math.fsum(values.get(s, 0.0) for values in components) for s in range(m)
-        ]
-        blocks = [
-            (np.array(list(values)), np.array([list(values.values())]), 1)
-            for values in components
-            if len(values) > 1
-        ]
+        components, richness, blocks = _synthetic_components(rng, m)
         lengths = [1, 2, 3, 4]
         result = expected_differentiation(richness, blocks, probabilities, lengths)
         for length, value in zip(lengths, result, strict=True):
@@ -854,10 +873,7 @@ def test_perceptual_system_unfolds_the_structure_of_every_stimulus():
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
     with pyphi.config.override(**presets.iit4_2026):
         perceptions = ps.perceptions(tau=3, tau_clamp=3)
-        world = {(0, 0): 0.5, (1, 1): 0.5}
-        result = ps.exact_matching(world, tau=3, tau_clamp=3, k=3)
     assert list(perceptions) == list(reference)
     for stimulus, perception in perceptions.items():
         assert perception.stimulus == stimulus
         assert perception.richness == pytest.approx(reference[stimulus].richness)
-    assert result == exact_matching(reference, world, k=3)

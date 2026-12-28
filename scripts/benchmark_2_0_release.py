@@ -2656,7 +2656,7 @@ PAPERS: list[dict[str, Any]] = [
             (
                 "Matching M, computed exactly for independent stimuli",
                 "Eq. 21",
-                "pyphi.matching.exact_matching",
+                "pyphi.matching.MatchingAnalysis.exact_matching",
             ),
         ],
         "examples": [],

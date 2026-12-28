@@ -428,13 +428,14 @@ def test_diff_and_matching_plots(workflow_results):
 
     match_res = MatchingResult(
         value=0.35,
-        seed=1,
-        n_trials=4,
         k=5,
-        world_differentiation=(1.2, 1.4, 1.3, 1.5),
-        noise_differentiation=(0.9, 1.0, 1.0, 1.1),
+        world_differentiation=1.35,
+        noise_differentiation=1.0,
         window_length=3,
         gap_by_length={2: 0.2, 3: 0.35, 4: 0.28, 5: 0.22},
+        seed=1,
+        world_by_trial=(1.2, 1.4, 1.3, 1.5),
+        noise_by_trial=(0.9, 1.0, 1.0, 1.1),
     )
     fig_m = match_res.plot()
     assert isinstance(fig_m, go.Figure)

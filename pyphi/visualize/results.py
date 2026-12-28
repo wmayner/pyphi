@@ -1264,7 +1264,7 @@ def plot_diff(
 
 
 # ---------------------------------------------------------------------------
-# MatchingResult / ExactMatchingResult / Perception / Differentiation
+# MatchingResult / Perception / Differentiation
 # ---------------------------------------------------------------------------
 
 
@@ -1276,21 +1276,20 @@ def plot_matching(
 ) -> go.Figure:
     """Plot a matching result: perceptual differentiation for the world and for noise.
 
-    Matching is the difference between the two. For a
-    :class:`~pyphi.matching.MatchingResult`, there is a point for each trial: the
-    perceptual differentiation D_p of its world sequence (green) and of its noise
-    sequence (brown, dashed). The title gives matching with its standard error. For an
-    :class:`~pyphi.matching.ExactMatchingResult`, two bars show the expected values of
-    D_p.
+    Matching is the difference between the two. If it was estimated from random
+    sequences, there is a point for each trial: the perceptual differentiation D_p of its
+    world sequence (green) and of its noise sequence (brown, dashed). The title gives
+    matching with its standard error. If it is exact, two bars show the expected values
+    of D_p.
 
     If windows of different lengths were compared, a second panel shows the difference
     for each length, with a star at the length that was chosen.
 
     Parameters
     ----------
-    result : MatchingResult or ExactMatchingResult
-        The result of :func:`pyphi.matching.matching` or
-        :func:`pyphi.matching.exact_matching`.
+    result : MatchingResult
+        The result of :meth:`.MatchingAnalysis.exact_matching` or
+        :meth:`.MatchingAnalysis.matching`.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1303,9 +1302,7 @@ def plot_matching(
         The figure.
     """
     go = require_plotly()
-    is_sampled = hasattr(result, "n_trials") and isinstance(
-        result.world_differentiation, tuple
-    )
+    is_sampled = result.n_trials > 0
     has_lengths = bool(result.gap_by_length)
     figure: Any
     if has_lengths:
@@ -1326,11 +1323,11 @@ def plot_matching(
 
     col_kw: dict[str, Any] = {"row": 1, "col": 1} if has_lengths else {}
     if is_sampled:
-        trials = list(range(len(result.world_differentiation)))
+        trials = list(range(result.n_trials))
         figure.add_trace(
             go.Scatter(
                 x=trials,
-                y=list(result.world_differentiation),
+                y=list(result.world_by_trial),
                 mode="lines+markers",
                 name="world",
                 line={"color": theme.effect_color, "width": theme.edge_width},
@@ -1341,7 +1338,7 @@ def plot_matching(
         figure.add_trace(
             go.Scatter(
                 x=trials,
-                y=list(result.noise_differentiation),
+                y=list(result.noise_by_trial),
                 mode="lines+markers",
                 name="noise",
                 line={
@@ -1354,12 +1351,10 @@ def plot_matching(
             **col_kw,
         )
     else:
-        world_scalar: Any = result.world_differentiation
-        noise_scalar: Any = result.noise_differentiation
         figure.add_trace(
             go.Bar(
                 x=["world", "noise"],
-                y=[float(world_scalar), float(noise_scalar)],
+                y=[result.world_differentiation, result.noise_differentiation],
                 marker={"color": [theme.effect_color, theme.cause_color]},
                 hovertemplate="%{x}<br>E[D_p] = %{y:.4g}<extra></extra>",
                 showlegend=False,
