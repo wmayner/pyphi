@@ -123,6 +123,7 @@ def find_system_mip(
     found: list[_Partitions] = []
     for row, phi, phi_of in _local_minima(directions):
         found.append(row)
+        # numerics: exact — only a φ that may be zero ends the search.
         if iit.shortcircuit_sia and phi <= phi_of.rounding:
             partition = _partition(system, row)
             # numerics: exact — rounding can hide that φ is positive.

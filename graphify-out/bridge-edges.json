@@ -1055,15 +1055,6 @@
     },
     {
       "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "measures_distribution_pointwise_intrinsic_differentiation",
-      "source_file": "pyphi/measures/distribution.py",
-      "target": "papers_2026_intrinsic_cause_effect_power_intrinsic_differentiation",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
       "confidence_score": 0.95,
       "relation": "implements",
       "source": "measures_distribution_pointwise_mutual_information",
@@ -2959,15 +2950,6 @@
       "id": "measures_distribution_kld",
       "label": "kld()",
       "norm_label": "kld()",
-      "source_file": "pyphi/measures/distribution.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 104,
-      "file_type": "code",
-      "id": "measures_distribution_pointwise_intrinsic_differentiation",
-      "label": "pointwise_intrinsic_differentiation()",
-      "norm_label": "pointwise_intrinsic_differentiation()",
       "source_file": "pyphi/measures/distribution.py"
     },
     {
