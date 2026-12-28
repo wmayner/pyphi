@@ -80,36 +80,6 @@ def causally_significant_units(cm: ArrayLike) -> tuple[int, ...]:
     return tuple(int(i) for i in np.where(used)[0])
 
 
-def relevant_connections(
-    n: int, _from: tuple[int, ...], to: tuple[int, ...]
-) -> NDArray[np.float64]:
-    """Return a matrix with every connection from one group of units to another.
-
-    Parameters
-    ----------
-    n : int
-        The number of units in the substrate.
-    _from : tuple of int
-        The units that the connections come from.
-    to : tuple of int
-        The units that the connections go to.
-
-    Returns
-    -------
-    numpy.ndarray
-        An array of shape ``(n, n)``. Entry ``[i, j]`` is 1 if ``i`` is in
-        ``_from`` and ``j`` is in ``to``, and 0 otherwise.
-    """
-    cm = np.zeros((n, n))
-
-    # An empty source or target set gives an all-zero matrix.
-    if not _from or not to:
-        return cm
-
-    cm[np.ix_(_from, to)] = 1
-    return cm
-
-
 @cache(maxsize=8)
 def _row_masks(
     shape: tuple[int, ...], dtype: np.dtype, edges: bytes

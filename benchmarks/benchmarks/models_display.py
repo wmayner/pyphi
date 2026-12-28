@@ -52,8 +52,8 @@ class Partitions:
         self.db = DirectedBipartition(Direction.EFFECT, (0, 1, 2, 3), (4, 5, 6, 7))
         self.jb = JointBipartition(Part((0, 1, 2), (0, 1)), Part((3, 4), (2, 3, 4)))
 
-    def time_edge_cut_num_connections_8u(self) -> None:
-        self.ec8.num_connections_cut()
+    def time_edge_cut_removed_edges_8u(self) -> None:
+        self.ec8.removed_edges()
 
     def time_edge_cut_hash_8u(self) -> None:
         hash(self.ec8)
@@ -61,11 +61,8 @@ class Partitions:
     def time_edge_cut_lex_key_8u(self) -> None:
         self.ec8.lex_key()
 
-    def time_edge_cut_cuts_connections_8u(self) -> None:
-        self.ec8.cuts_connections((0, 1, 2), (3, 4))
-
-    def time_directed_bipartition_num_connections(self) -> None:
-        self.db.num_connections_cut()
+    def time_directed_bipartition_cuts_connections(self) -> None:
+        self.db.cuts_connections((0, 1, 2), (3, 4))
 
     def time_joint_bipartition_num_connections(self) -> None:
         self.jb.num_connections_cut()

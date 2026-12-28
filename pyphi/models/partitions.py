@@ -34,6 +34,7 @@ that are cut, ``cut_matrix(n)``, which gives them as a matrix, and
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -42,6 +43,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from itertools import chain
 from itertools import pairwise
+from itertools import product
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
@@ -50,7 +52,6 @@ from typing import overload
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi import connectivity
 from pyphi import utils
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -214,7 +215,7 @@ def _ascending_order(unit_indices: tuple[int, ...]) -> list[int] | None:
 class _PartitionBase(Frozen, ToPandasMixin):
     """The methods shared by all partitions.
 
-    Subclasses implement :meth:`cut_matrix` and :attr:`indices`, from which the
+    Subclasses implement :attr:`indices` and :meth:`removed_edges`, from which the
     other methods are derived. Partitions are immutable: assigning to an
     attribute of one raises :class:`dataclasses.FrozenInstanceError`.
     """
@@ -287,6 +288,17 @@ class _PartitionBase(Frozen, ToPandasMixin):
         """The indices of the units that are partitioned."""
         raise NotImplementedError
 
+    def removed_edges(self) -> frozenset[tuple[int, int]]:
+        """Return the set of connections that are cut.
+
+        Returns
+        -------
+        frozenset[tuple[int, int]]
+            Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
+            ``b``.
+        """
+        raise NotImplementedError
+
     def cut_matrix(self, n: int) -> NDArray[np.int_]:
         """Return the connections that are cut, as a matrix.
 
@@ -300,8 +312,21 @@ class _PartitionBase(Frozen, ToPandasMixin):
         numpy.ndarray
             An ``n`` × ``n`` matrix. Entry ``[a, b]`` is 1 if the connection from
             unit ``a`` to unit ``b`` is cut, and 0 otherwise.
+
+        Examples
+        --------
+        >>> from pyphi.direction import Direction
+        >>> partition = DirectedBipartition(Direction.EFFECT, (1,), (0, 2))
+        >>> partition.cut_matrix(3)
+        array([[0, 0, 0],
+               [1, 0, 1],
+               [0, 0, 0]])
         """
-        raise NotImplementedError
+        matrix = np.zeros((n, n), dtype=int)
+        if edges := self.removed_edges():
+            sources, targets = zip(*edges, strict=True)
+            matrix[sources, targets] = 1
+        return matrix
 
     @property
     def is_null(self) -> bool:
@@ -339,10 +364,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
         bool
             True if at least one connection from ``a`` to ``b`` is cut.
         """
-        if not a or not b:
-            return False
-        n = max(self.indices + a + b) + 1
-        return bool(self.cut_matrix(n)[np.ix_(a, b)].any())
+        return not self.removed_edges().isdisjoint(product(a, b))
 
     def splits_mechanism(self, mechanism: tuple[int, ...]) -> bool:
         """Return whether any connection within a mechanism is cut.
@@ -387,21 +409,6 @@ class _PartitionBase(Frozen, ToPandasMixin):
             return b""
         return self.cut_matrix(max(indices) + 1).astype(np.uint8).tobytes()
 
-    def removed_edges(self) -> frozenset[tuple[int, int]]:
-        """Return the set of connections that are cut.
-
-        Returns
-        -------
-        frozenset[tuple[int, int]]
-            Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
-            ``b``.
-        """
-        indices = self.indices
-        if not indices:
-            return frozenset()
-        matrix = self.cut_matrix(max(indices) + 1)
-        return frozenset((int(a), int(b)) for a, b in np.argwhere(matrix))
-
     def num_connections_cut(self) -> int:
         """Return the number of connections that are cut.
 
@@ -423,10 +430,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
             Pairs ``(unit, count)``. The unit is the one at the earlier end of
             the connections.
         """
-        counts: dict[int, int] = {}
-        for source, _ in self.removed_edges():
-            counts[source] = counts.get(source, 0) + 1
-        return counts.items()
+        return Counter(source for source, _ in self.removed_edges()).items()
 
     def max_possible_phi(
         self,
@@ -574,23 +578,9 @@ class NullCut(Displayable, _PartitionBase):
         """The indices of the units."""
         return self._indices
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        return np.zeros((n, n), dtype=int)
-
-    def cuts_connections(
-        self,
-        a: tuple[int, ...],  # noqa: ARG002
-        b: tuple[int, ...],  # noqa: ARG002
-    ) -> bool:
-        return False
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         """Return an empty set, since nothing is cut."""
         return frozenset()
-
-    def num_connections_cut(self) -> int:
-        """Return 0, since nothing is cut."""
-        return 0
 
     def _concise(self) -> str:
         return f"NullCut({fmt.fmt_units(self.indices, self.unit_labels)})"
@@ -649,56 +639,9 @@ class DirectedBipartition(Displayable, _PartitionBase):
         """The indices of the units in ``from_units`` and ``to_units``, in order."""
         return tuple(sorted(set(self.from_units + self.to_units)))
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        """Return the connections that are cut, as a matrix.
-
-        Parameters
-        ----------
-        n : int
-            The number of units in the substrate.
-
-        Returns
-        -------
-        numpy.ndarray
-            An ``n`` × ``n`` matrix. Entry ``[a, b]`` is 1 if ``a`` is in
-            ``from_units`` and ``b`` in ``to_units``, and 0 otherwise.
-
-        Examples
-        --------
-        >>> from pyphi.direction import Direction
-        >>> sp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-        >>> sp.cut_matrix(3)
-        array([[0, 0, 0],
-               [0, 0, 1],
-               [0, 0, 0]])
-        """
-        return connectivity.relevant_connections(
-            n, self.from_units, self.to_units
-        ).astype(np.int_)
-
-    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        if not a or not b:
-            return False
-        return not set(a).isdisjoint(self.from_units) and not set(b).isdisjoint(
-            self.to_units
-        )
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         """Return the set of connections from ``from_units`` to ``to_units``."""
-        # relevant_connections sets cm[f, t] = 1 for f in from_units,
-        # t in to_units (see connectivity.relevant_connections).
-        return frozenset((f, t) for f in self.from_units for t in self.to_units)
-
-    def num_connections_cut(self) -> int:
-        """Return the number of connections from ``from_units`` to ``to_units``."""
-        return len(set(self.from_units)) * len(set(self.to_units))
-
-    def _severed_sources(
-        self,
-        direction: Direction | None,  # noqa: ARG002
-    ) -> Iterable[tuple[int, int]]:
-        targets = len(set(self.to_units))
-        return [(source, targets) for source in set(self.from_units)]
+        return frozenset(product(self.from_units, self.to_units))
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -764,20 +707,6 @@ class DirectedJointPartition(Displayable, _PartitionBase):
         """The indices of all units in the mechanism or the purview, in order."""
         return tuple(sorted(set(self.partition.mechanism + self.partition.purview)))
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        # Severed edges run only into the whole partition's receiving side
-        # (the purview under ψ's direction ordering), not into every index
-        # the partition touches.
-        _, whole_to = self.direction.order(
-            self.partition.mechanism, self.partition.purview
-        )
-        cm = np.zeros((n, n), dtype=int)
-        for part in self.partition:
-            from_, to = self.direction.order(part.mechanism, part.purview)
-            external = tuple(set(whole_to) - set(to))
-            cm[np.ix_(from_, external)] = 1
-        return cm
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         """Return the set of connections that are cut.
 
@@ -787,6 +716,8 @@ class DirectedJointPartition(Displayable, _PartitionBase):
             Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
             ``b`` in the partition's direction.
         """
+        # The connections run to the units of the purview for an effect, and to those
+        # of the mechanism for a cause; not to every unit that the partition contains.
         _, whole_to = self.direction.order(
             self.partition.mechanism, self.partition.purview
         )
@@ -904,60 +835,10 @@ class EdgeCut(Displayable, _PartitionBase):
             )
         return tuple(unit_indices)
 
-    def _severed_sources(
-        self,
-        direction: Direction | None,  # noqa: ARG002
-    ) -> Iterable[tuple[int, int]]:
-        # Row ``i`` of the matrix lists the connections leaving
-        # ``unit_indices[i]``.
-        return [
-            (unit, int(count))
-            for unit, count in zip(
-                self.unit_indices, self._cut_matrix.sum(axis=1), strict=True
-            )
-            if count
-        ]
-
     @property
     def indices(self) -> tuple[int, ...]:
         """The indices of the units, in ascending order."""
         return self.unit_indices
-
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        cm = np.zeros([n, n], dtype=int)
-        cm[np.ix_(self.unit_indices, self.unit_indices)] = self._cut_matrix
-        return cm
-
-    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        idx = self.unit_indices
-        if not a or not b or not idx:
-            return False
-        n = len(idx)
-        if idx[0] == 0 and idx[-1] == n - 1 and idx == tuple(range(n)):
-            rows = [u for u in a if 0 <= u < n]
-            cols = [v for v in b if 0 <= v < n]
-        else:
-            pos = {u: i for i, u in enumerate(idx)}
-            rows = [pos[u] for u in a if u in pos]
-            cols = [pos[v] for v in b if v in pos]
-        if not rows or not cols:
-            return False
-        cm = self._cut_matrix
-        if len(rows) * len(cols) <= 64:
-            return any(cm.item(r, c) for r in rows for c in cols)
-        return bool(cm[np.ix_(rows, cols)].any())
-
-    def lex_key(self) -> bytes:
-        idx = self.unit_indices
-        if not idx:
-            return b""
-        n = len(idx)
-        if idx[0] == 0 and idx[-1] == n - 1 and idx == tuple(range(n)):
-            return self._cut_matrix.astype(np.uint8, order="C").tobytes()
-        size = idx[-1] + 1
-        cm = np.zeros((size, size), dtype=np.uint8)
-        cm[np.ix_(idx, idx)] = self._cut_matrix
-        return cm.tobytes()
 
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         """Return the set of connections that are cut.
@@ -968,12 +849,12 @@ class EdgeCut(Displayable, _PartitionBase):
             Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
             ``b``.
         """
-        idx = self.unit_indices
-        return frozenset((idx[i], idx[j]) for i, j in np.argwhere(self._cut_matrix))
-
-    def num_connections_cut(self) -> int:
-        """Return the number of connections that are cut."""
-        return int(np.count_nonzero(self._cut_matrix))
+        units = self.unit_indices
+        rows, columns = self._cut_matrix.nonzero()
+        return frozenset(
+            (units[i], units[j])
+            for i, j in zip(rows.tolist(), columns.tolist(), strict=True)
+        )
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -1031,17 +912,6 @@ class TotalCut(EdgeCut):
         _set(self, "unit_labels", unit_labels)
         _set(self, "_cut_matrix", matrix)
         _set(self, "_hash", None)
-
-    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        if not a or not b or not self.unit_indices:
-            return False
-        idx = set(self.unit_indices)
-        return not idx.isdisjoint(a) and not idx.isdisjoint(b)
-
-    def num_connections_cut(self) -> int:
-        """Return the square of the number of units, since every connection is cut."""
-        n = len(self.unit_indices)
-        return n * n
 
     def relabel(
         self,
@@ -1320,27 +1190,6 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
         """Return the same partition with its parts in a fixed order."""
         return type(self)(*sorted(self), unit_labels=self.unit_labels)
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        """Return the connections that are cut, as a matrix.
-
-        Parameters
-        ----------
-        n : int
-            The number of units in the substrate.
-
-        Returns
-        -------
-        numpy.ndarray
-            An ``n`` × ``n`` matrix. Entry ``[a, b]`` is 1 if the mechanism unit
-            ``a`` and the purview unit ``b`` are in different parts, and 0
-            otherwise.
-        """
-        cm = np.zeros((n, n), dtype=int)
-        for part in self.parts:
-            outside_part = tuple(set(self.purview) - set(part.purview))
-            cm[np.ix_(part.mechanism, outside_part)] = 1
-        return cm
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         """Return the set of connections that are cut.
 
@@ -1357,20 +1206,6 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
             edges.update((m, o) for m in part.mechanism for o in outside)
         return frozenset(edges)
 
-    def num_connections_cut(self) -> int:
-        """Return the number of connections that are cut."""
-        n_purview = len(set(self.purview))
-        seen_mechs: set[int] = set()
-        total = 0
-        for part in self.parts:
-            mechs = set(part.mechanism)
-            if not seen_mechs.isdisjoint(mechs):
-                # Overlapping mechanism blocks across parts: fall back to exact edge set.
-                return len(self.removed_edges())
-            seen_mechs.update(mechs)
-            total += len(mechs) * (n_purview - len(set(part.purview)))
-        return total
-
     def _severed_sources(self, direction: Direction | None) -> Iterable[tuple[int, int]]:
         # ``removed_edges`` lists each severed connection as (mechanism unit,
         # purview unit) whatever the direction. The unit at the earlier end,
@@ -1382,18 +1217,8 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
                 "purview depends on the causal direction when alphabet sizes "
                 "are given; pass direction=Direction.CAUSE or Direction.EFFECT"
             )
-        purview = set(self.purview)
-        counts: dict[int, int] = {}
-        for part in self.parts:
-            outside = purview - set(part.purview)
-            mechanism = set(part.mechanism)
-            if direction == Direction.CAUSE:
-                for unit in outside:
-                    counts[unit] = counts.get(unit, 0) + len(mechanism)
-            else:
-                for unit in mechanism:
-                    counts[unit] = counts.get(unit, 0) + len(outside)
-        return counts.items()
+        earlier = 1 if direction == Direction.CAUSE else 0
+        return Counter(edge[earlier] for edge in self.removed_edges()).items()
 
 
 class JointBipartition(JointPartition):
