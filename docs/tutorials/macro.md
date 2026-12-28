@@ -511,7 +511,7 @@ two_pairs = network(pairs, "ABCD")
 all_off = (0, 0, 0, 0)
 
 for complex_ in two_pairs.complexes(all_off):
-    print("Complex:", "".join("ABCD"[i] for i in complex_.unit_indices))
+    print("Complex:", "".join(complex_.unit_labels))
 
 phi_s({
     "A": pyphi.System(two_pairs, all_off, subset=("A",)),
