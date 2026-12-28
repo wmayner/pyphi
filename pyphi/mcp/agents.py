@@ -33,6 +33,9 @@ AGENTS: dict[str, tuple[str, str]] = {
     "cursor": (".cursor", "Cursor"),
 }
 
+#: Environment variables that move an agent's directory out of the home directory.
+MOVED_BY: dict[str, str] = {"claude-code": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+
 #: Written inside every installed skill directory, holding the PyPhi version
 #: that wrote it. Removal touches only directories containing this file, so a
 #: hand-written skill that shares a name is left alone.
@@ -112,6 +115,13 @@ class Target:
     path: Path
 
 
+def _directory(name: str, home: Path | None) -> Path:
+    """Return the directory in which an agent keeps its settings and skills."""
+    if home is None and (moved := os.environ.get(MOVED_BY.get(name, ""))):
+        return Path(moved)
+    return (home or Path.home()) / AGENTS[name][0]
+
+
 def detect(home: Path | None = None) -> list[Target]:
     """Return the coding agents that are installed on this computer.
 
@@ -120,18 +130,18 @@ def detect(home: Path | None = None) -> list[Target]:
     Parameters
     ----------
     home : Path, optional
-        Where to look for these directories. By default, the user's home directory.
+        Where to look for these directories. By default, in the user's home directory, or
+        where the variables in :data:`MOVED_BY` say.
 
     Returns
     -------
     list of Target
         The agents, in the order of :data:`AGENTS`.
     """
-    root = Path.home() if home is None else Path(home)
     return [
-        Target(name, display, root / probe / "skills")
-        for name, (probe, display) in AGENTS.items()
-        if (root / probe).is_dir()
+        Target(name, display, directory / "skills")
+        for name, (_, display) in AGENTS.items()
+        if (directory := _directory(name, home)).is_dir()
     ]
 
 
@@ -154,23 +164,14 @@ def chosen(
     -------
     list of Target
         The named agents, followed by the directories.
-
-    Raises
-    ------
-    ValueError
-        If a name is not a key of :data:`AGENTS`.
     """
-    root = Path.home() if home is None else Path(home)
-    targets: list[Target] = []
-    for name in names:
-        try:
-            probe, display = AGENTS[name]
-        except KeyError:
-            known = ", ".join(AGENTS)
-            raise ValueError(f"unknown agent {name!r}; known agents: {known}") from None
-        targets.append(Target(name, display, root / probe / "skills"))
-    targets.extend(Target(str(path), str(path), Path(path)) for path in paths)
-    return targets
+    return [
+        *(
+            Target(name, AGENTS[name][1], _directory(name, home) / "skills")
+            for name in names
+        ),
+        *(Target(str(path), str(path), Path(path)) for path in paths),
+    ]
 
 
 def resolve(
@@ -193,11 +194,6 @@ def resolve(
     list of Target
         From :func:`chosen` if there is any name or path, and otherwise from
         :func:`detect`.
-
-    Raises
-    ------
-    ValueError
-        If a name is not a key of :data:`AGENTS`.
     """
     if names or paths:
         return chosen(names, paths, home=home)
@@ -226,10 +222,9 @@ def _split_cursor(
         cursor = next(target for target in targets if target.name == "cursor")
         return [target for target in targets if target is not cursor], cursor
     if explicit and "cursor" not in names:
-        root = Path.home() if home is None else Path(home)
-        probe, display = AGENTS["cursor"]
-        if (root / probe).is_dir():
-            return targets, Target("cursor", display, root / probe / "skills")
+        (cursor,) = chosen(["cursor"], [], home=home)
+        if cursor.path.parent.is_dir():
+            return targets, cursor
     return targets, None
 
 
@@ -254,12 +249,17 @@ def _version() -> str:
         return "unknown"
 
 
+def _written_by_pyphi(skill: Path) -> bool:
+    """Return whether PyPhi created this skill. It never creates a link."""
+    return (skill / SENTINEL).is_file() and not skill.is_symlink()
+
+
 def _remove_marked(path: Path, names: Iterable[str]) -> list[str]:
     """Delete the named skills if PyPhi wrote them, and return the names of those."""
     removed: list[str] = []
     for name in names:
         destination = path / name
-        if (destination / SENTINEL).is_file():
+        if _written_by_pyphi(destination):
             shutil.rmtree(destination)
             removed.append(name)
     return removed
@@ -268,8 +268,8 @@ def _remove_marked(path: Path, names: Iterable[str]) -> list[str]:
 def deliver(target: Target) -> None:
     """Copy PyPhi's skills to the skills directory of an agent.
 
-    A skill with the same name in that directory is overwritten, and the ``references``
-    folder in it is deleted, even if PyPhi did not write them.
+    An earlier copy is replaced. A skill of the same name that PyPhi did not write is
+    kept, and so is a link of that name, wherever it leads.
 
     The ``pyphi`` skill comes with the reference documents of :mod:`pyphi.mcp.content`. A
     file named ``.pyphi-skill`` in each copy marks it as written by PyPhi, so that
@@ -282,12 +282,19 @@ def deliver(target: Target) -> None:
 
     Raises
     ------
+    FileExistsError
+        If the directory has a skill of the same name that PyPhi did not write.
     OSError
         If the directory cannot be written.
     """
     _remove_marked(target.path, sorted(RETIRED))
     for name in skill_names():
         destination = target.path / name
+        if os.path.lexists(destination) and not _written_by_pyphi(destination):
+            raise FileExistsError(
+                f"{destination} is not from PyPhi and was left as it is; rename it "
+                "and run the command again"
+            )
         with resources.as_file(_source() / name) as source:
             shutil.copytree(source, destination, dirs_exist_ok=True)
         (destination / SENTINEL).write_text(_version() + "\n", encoding="utf-8")

@@ -84,6 +84,11 @@ class TestRegistration:
         assert user.name == ".claude.json" and tmp_path not in user.parents
         assert desktop.name == "claude_desktop_config.json"
 
+    def test_user_scope_follows_a_moved_directory(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "moved"))
+        path = mod.config_path(tmp_path, "user", "claude-code")
+        assert path == tmp_path / "moved" / ".claude.json"
+
     def test_unknown_scope_or_client_is_rejected(self, tmp_path):
         with pytest.raises(ValueError, match="scope"):
             mod.config_path(tmp_path, "global", "claude-code")
@@ -165,15 +170,24 @@ class TestUninstall:
         assert not (tmp_path / mod.INSTRUCTIONS_FILE).exists()
         assert not (tmp_path / mod.CLAUDE_FILE).exists()
 
-    def test_leaves_surrounding_content_byte_identical(self, tmp_path):
-        agents = tmp_path / mod.INSTRUCTIONS_FILE
-        claude = tmp_path / mod.CLAUDE_FILE
-        agents.write_text("# Mine\n\nBuild with make.\n", encoding="utf-8")
-        claude.write_text("## Mine\n\nUse plan mode.\n", encoding="utf-8")
+    @pytest.mark.parametrize(
+        "mine",
+        [
+            b"# Mine\n\nBuild with make.\n",
+            b"# Mine\r\n\r\nBuild with make.\r\n",
+            b"\n    An indented first line.\n\n\n",
+        ],
+        ids=["plain", "windows-line-endings", "blank-lines"],
+    )
+    def test_leaves_surrounding_content_byte_identical(self, tmp_path, mine):
+        files = [tmp_path / mod.INSTRUCTIONS_FILE, tmp_path / mod.CLAUDE_FILE]
+        for path in files:
+            path.write_bytes(mine)
         _install(tmp_path)
+        for path in files:
+            assert mine in path.read_bytes() != mine
         mod.uninstall(tmp_path)
-        assert agents.read_text(encoding="utf-8") == "# Mine\n\nBuild with make.\n"
-        assert claude.read_text(encoding="utf-8") == "## Mine\n\nUse plan mode.\n"
+        assert [path.read_bytes() for path in files] == [mine, mine]
 
     def test_leaves_other_servers_registered(self, tmp_path):
         path = tmp_path / ".mcp.json"
@@ -263,12 +277,12 @@ class TestCommandLine:
         assert mod.run(args) == 0
 
     @pytest.mark.parametrize("command", ["install", "uninstall"])
-    def test_an_unknown_agent_exits_nonzero(self, command, tmp_path, capsys):
-        args = mod.build_parser().parse_args(
-            [command, "--agent", "nope", "--directory", str(tmp_path)]
-        )
-        assert mod.run(args) == 1
-        assert "unknown agent" in capsys.readouterr().out
+    def test_an_unknown_agent_changes_nothing(self, command, tmp_path, capsys):
+        with pytest.raises(SystemExit) as exit_info:
+            _run(command, "--agent", "nope", "--directory", str(tmp_path))
+        assert exit_info.value.code != 0
+        assert "'nope'" in capsys.readouterr().err
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestReporting:
@@ -487,6 +501,15 @@ class TestDamagedBlock:
         with pytest.raises(ValueError, match="damaged PyPhi block"):
             mod.remove_block(path)
         assert path.read_text(encoding="utf-8") == text
+
+    def test_a_text_about_the_markers_is_not_a_block(self, tmp_path):
+        path = tmp_path / mod.INSTRUCTIONS_FILE
+        mine = "Don't edit the text between `pyphi:begin` and `pyphi:end`.\n"
+        path.write_text(mine, encoding="utf-8")
+        assert mod.write_block(path) is True
+        assert mod.write_block(path) is False
+        assert mod.remove_block(path) is True
+        assert path.read_text(encoding="utf-8") == mine
 
     def test_a_reworded_marker_still_delimits_the_block(self, tmp_path):
         path = tmp_path / mod.INSTRUCTIONS_FILE

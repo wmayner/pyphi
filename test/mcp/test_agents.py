@@ -43,15 +43,21 @@ class TestDetection:
             "cursor",
         ]
 
+    def test_a_directory_moved_by_the_user_is_used(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+        (tmp_path / "codex").mkdir()
+        assert [target.path for target in mod.detect()] == [
+            tmp_path / "codex" / "skills"
+        ]
+        (claude,) = mod.chosen(["claude-code"], [])
+        assert claude.path == tmp_path / "claude" / "skills"
+
 
 class TestExplicitTargets:
     def test_named_agent_is_returned_undetected(self, tmp_path):
         (target,) = mod.chosen(["codex"], [], home=tmp_path)
         assert target.path == tmp_path / ".codex" / "skills"
-
-    def test_unknown_agent_name_is_refused(self, tmp_path):
-        with pytest.raises(ValueError, match="unknown agent"):
-            mod.chosen(["nope"], [], home=tmp_path)
 
     def test_an_explicit_path_is_used_verbatim(self, tmp_path):
         elsewhere = tmp_path / "somewhere" / "skills"
@@ -110,6 +116,44 @@ class TestDelivery:
         (tmp_path / "pyphi" / "SKILL.md").write_text("stale")
         mod.deliver(target)
         assert (tmp_path / "pyphi" / "SKILL.md").read_text() != "stale"
+
+
+class TestSkillsOfTheUser:
+    """PyPhi changes and deletes only the skills that it wrote."""
+
+    def _mine(self, tmp_path):
+        mine = tmp_path / "mine"
+        (mine / "references").mkdir(parents=True)
+        (mine / "SKILL.md").write_text("mine", encoding="utf-8")
+        (mine / "references" / "notes.md").write_text("notes", encoding="utf-8")
+        return mine
+
+    @pytest.mark.parametrize(
+        ("linked", "marked"),
+        [(False, False), (True, False), (True, True)],
+        ids=["folder", "link", "link-to-a-marked-folder"],
+    )
+    def test_a_skill_that_pyphi_did_not_write_is_kept(self, tmp_path, linked, marked):
+        (tmp_path / ".claude" / "skills").mkdir(parents=True)
+        destination = tmp_path / ".claude" / "skills" / "pyphi"
+        mine = self._mine(tmp_path)
+        if marked:
+            # An earlier version of PyPhi wrote its files through the link.
+            (mine / mod.SENTINEL).write_text("2.0.0rc4\n", encoding="utf-8")
+        if linked:
+            destination.symlink_to(mine, target_is_directory=True)
+        else:
+            mine.rename(destination)
+        (tmp_path / ".codex").mkdir()
+
+        actions = mod.install_step(skills=True, names=[], paths=[], home=tmp_path)
+
+        assert any(str(destination) in line and "rename" in line for line in actions)
+        assert (tmp_path / ".codex" / "skills" / "pyphi" / "SKILL.md").is_file()
+        mod.remove_step(names=[], paths=[], home=tmp_path)
+        assert destination.is_symlink() == linked
+        assert (destination / "SKILL.md").read_text(encoding="utf-8") == "mine"
+        assert (destination / "references" / "notes.md").is_file()
 
 
 class TestRemoval:

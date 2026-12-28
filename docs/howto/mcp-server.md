@@ -75,10 +75,8 @@ also installed IIT Expert, it prints the command that removes it.
 To update the instructions after you upgrade PyPhi, run `install` again. In a script, answer its
 two questions with `--skills` or `--no-skills`, and `--iit-expert` or `--no-iit-expert`.
 
-:::{warning}
-If you have written a skill named `pyphi` yourself, rename it first. `install` overwrites it, and
-`uninstall` deletes it.
-:::
+If you have written a skill named `pyphi` yourself, `install` leaves it as it is and says so. Rename
+it if you want to have PyPhi's as well.
 
 ## What the assistant can do
 

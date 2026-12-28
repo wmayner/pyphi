@@ -155,7 +155,8 @@ def config_path(directory: Path, scope: str, client: str) -> Path:
         return (
             directory / ".mcp.json"
             if scope == "project"
-            else Path.home() / ".claude.json"
+            else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home())
+            / ".claude.json"
         )
     if client == "claude-desktop":
         system = platform.system()
@@ -183,7 +184,7 @@ def _write_text(path: Path, text: str) -> None:
     )
     temporary = Path(name)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
             stream.write(text)
         if target.exists():
             temporary.chmod(target.stat().st_mode & 0o7777)
@@ -364,7 +365,13 @@ _IMPORT_MARKER = re.compile(r"<!--\s*pyphi:import\b.*?-->")
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    """Return the text of a file with its line endings unchanged."""
+    return path.read_text(encoding="utf-8", newline="") if path.exists() else ""
+
+
+def _newline(text: str) -> str:
+    """Return the line ending that a text uses."""
+    return "\r\n" if "\r\n" in text else "\n"
 
 
 def _locate_block(text: str, path: Path) -> tuple[int, int] | None:
@@ -382,7 +389,10 @@ def _locate_block(text: str, path: Path) -> tuple[int, int] | None:
         If a marker is missing or repeated, or if they are in the wrong order. It is then
         unknown where the block ends, and replacing it could delete text of the user's.
     """
-    begins, ends = text.count("pyphi:begin"), text.count("pyphi:end")
+    # A marker that lost its end still counts, but not a sentence about the markers.
+    begins, ends = (
+        len(re.findall(rf"<!--\s*pyphi:{name}\b", text)) for name in ("begin", "end")
+    )
     if begins == 0 and ends == 0:
         return None
     begin = _BEGIN_MARKER.search(text)
@@ -423,11 +433,14 @@ def write_block(path: Path) -> bool:
         block ends.
     """
     text = _read(path)
+    newline = _newline(text)
+    written = block().replace("\n", newline)
     span = _locate_block(text, path)
     if span is None:
-        body = f"{text.rstrip()}\n\n{block()}\n" if text.strip() else f"{block()}\n"
+        gap = newline * (0 if not text else 1 if text.endswith("\n") else 2)
+        body = f"{text}{gap}{written}{newline}"
     else:
-        body = f"{text[: span[0]]}{block()}{text[span[1] :]}"
+        body = f"{text[: span[0]]}{written}{text[span[1] :]}"
     if body == text:
         return False
     _write_text(path, body)
@@ -437,7 +450,7 @@ def write_block(path: Path) -> bool:
 def remove_block(path: Path) -> bool:
     """Remove the block of text about PyPhi from a file.
 
-    If there is nothing else in the file, it is deleted.
+    The rest of the text stays exactly as it is. If there is none, the file is deleted.
 
     Parameters
     ----------
@@ -461,9 +474,15 @@ def remove_block(path: Path) -> bool:
     span = _locate_block(text, path)
     if span is None:
         return False
-    remainder = f"{text[: span[0]]}{text[span[1] :]}"
+    before, after = text[: span[0]], text[span[1] :]
+    newline = _newline(text)
+    if not before or before.endswith(newline * 2):
+        # The blank line above the block and the line ending below it were added
+        # with the block.
+        before, after = before.removesuffix(newline), after.removeprefix(newline)
+    remainder = before + after
     if remainder.strip():
-        _write_text(path, remainder.strip() + "\n")
+        _write_text(path, remainder)
     else:
         path.unlink()
     return True
@@ -741,7 +760,7 @@ def uninstall(
     if remove_registration(path):
         actions.append(f"removed the pyphi server from {path}")
     if not project:
-        if "pyphi:begin" in _read(instructions):
+        if _BEGIN_MARKER.search(_read(instructions)):
             actions.append(
                 f"left the PyPhi block in {instructions}: it belongs to a "
                 "project-scoped install. Run `pyphi-mcp uninstall` there "
@@ -833,11 +852,8 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         "--agent",
         action="append",
         default=[],
-        metavar="NAME",
-        help=(
-            "install skills for this agent whether or not it was detected "
-            f"({', '.join(agents.AGENTS)}); repeatable"
-        ),
+        choices=tuple(agents.AGENTS),
+        help="install skills for this agent whether or not it was detected; repeatable",
     )
     parser.add_argument(
         "--agent-path",
