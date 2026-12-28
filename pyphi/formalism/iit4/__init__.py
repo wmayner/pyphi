@@ -210,10 +210,10 @@ def system_intrinsic_specification(
         raise ValueError(
             f"exact system-level specified state over {len(system.unit_indices)} "
             f"units ({n_states:,} states) is infeasible: it exceeds dense and "
-            "bounded-treewidth elimination limits; pass congruent=False to "
-            "pyphi.analyze(..., compute='distinctions', scope=..., congruent=False) "
-            "or System(substrate, state).distinctions(scope=..., congruent=False) "
-            "for unfiltered exact distinctions"
+            "bounded-treewidth elimination limits. The distinctions can be computed "
+            "without it, whether or not they are part of the structure, with "
+            "pyphi.analyze(..., compute='all_distinctions') or "
+            "System.all_distinctions()"
         )
     ii = {
         direction: system.intrinsic_specification(
@@ -2626,7 +2626,7 @@ def congruent_distinctions(
 
     No system partition is evaluated: the specified state is the one of greatest
     intrinsic specification (Mayner et al. 2026, Eq. 12).
-    :meth:`pyphi.system.System.distinctions` calls this with ``congruent=True``.
+    :meth:`pyphi.system.System.distinctions` calls this.
 
     Parameters
     ----------

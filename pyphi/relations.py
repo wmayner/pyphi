@@ -2392,8 +2392,8 @@ def relations(
     ----------
     distinctions : ResolvedDistinctions
         The distinctions to relate, each with a single cause and effect. Those of
-        a cause-effect structure can be used directly. ``system.distinctions()``
-        keeps tied causes and effects, so call
+        a cause-effect structure can be used directly.
+        ``system.all_distinctions()`` keeps tied causes and effects, so call
         :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` on its
         result first; otherwise the relations can include some that the
         cause-effect structure does not have.

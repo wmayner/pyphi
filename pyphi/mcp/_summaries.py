@@ -218,10 +218,7 @@ def report_saturation(summary: dict[str, Any], relations: Any) -> None:
 
 
 def distinctions_summary(
-    distinctions: Any,
-    formalism: str | None = None,
-    *,
-    congruent: bool = True,
+    distinctions: Any, formalism: str | None = None
 ) -> dict[str, Any]:
     """Return the number of distinctions and their Σφ, and whether they are congruent.
 
@@ -235,28 +232,18 @@ def distinctions_summary(
     if formalism == "IIT_3_0":
         return {"num_distinctions": count, "sum_phi_distinctions": total}
     if isinstance(distinctions, UnresolvedDistinctions):
-        note = (
-            "Congruence filtering was skipped (congruent=False), so the "
-            "system-level specified state was not computed. These "
-            "distinctions have not been filtered for congruence, so the count "
-            "and φ sum are upper bounds on the cause-effect structure's — "
-            "filtering can remove any number of them, including all."
-            if not congruent
-            else (
-                "The system's specified state is tied, and the tie is broken "
-                "by the φₛ cascade over the tied cause/effect pairs, which "
-                "needs the system-partition search. These distinctions have "
-                "not been filtered for congruence, so the count and φ sum are "
-                "upper bounds on the cause-effect structure's — filtering can "
-                "remove any number of them, including all. Run "
-                "compute='ces' for the congruent set."
-            )
-        )
         return {
             "congruence": "unresolved",
             "num_distinctions_upper_bound": count,
             "sum_phi_distinctions_upper_bound": total,
-            "note": note,
+            "note": (
+                "These distinctions have not been compared with the state that the "
+                "system specifies, because all were requested or because several "
+                "states tie for it and φₛ is needed to choose among them. Some or "
+                "even all of them may not belong to the cause-effect structure, so "
+                "their number and the sum of their φ are upper bounds. Use "
+                "compute='ces' for those of the structure."
+            ),
         }
     summary: dict[str, Any] = {
         "congruence": "resolved",
@@ -290,12 +277,7 @@ def diff_summary(delta: ResultDiff) -> dict[str, Any]:
     return out
 
 
-def result_summary(
-    result: Any,
-    formalism: str | None = None,
-    *,
-    congruent: bool = True,
-) -> dict[str, Any]:
+def result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]:
     """Return the main quantities of a result, by name."""
     if isinstance(result, ResultDiff):
         return diff_summary(result)
@@ -305,7 +287,7 @@ def result_summary(
     if isinstance(result, Distinctions):
         if formalism is not None:
             summary["formalism"] = formalism
-        summary.update(distinctions_summary(result, formalism, congruent=congruent))
+        summary.update(distinctions_summary(result, formalism))
         return summary
 
     def add_float(key: str, obj: Any, attr: str) -> None:

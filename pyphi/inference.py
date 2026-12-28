@@ -33,12 +33,11 @@ from numpy.typing import NDArray
 from . import convert
 from . import exceptions
 from . import numerics
+from . import validate
 from ._substrate_search import irreducible_sias
 from ._substrate_search import maximal_complex
 from ._units import as_integer
 from ._workflow import append_provenance_section
-from ._workflow import materialize_state
-from ._workflow import materialize_subset
 from ._workflow import run_batch
 from ._workflow import scientific_config
 from .conf import config
@@ -1476,21 +1475,7 @@ def phi_posterior(
     """
     n_samples = _as_integer("n_samples", n_samples, 1)
     seed = _as_integer("seed", seed, 0)
-    state = tuple(int(unit) for unit in materialize_state(state))
-    if len(state) != posterior.n_units:
-        raise ValueError(
-            f"state must have one entry per unit: got {len(state)} entries "
-            f"for {posterior.n_units} units"
-        )
-    for unit_idx, (value, size) in enumerate(
-        zip(state, posterior.alphabet, strict=True)
-    ):
-        if not 0 <= value < size:
-            raise ValueError(
-                f"state[{unit_idx}]={value} is outside unit {unit_idx}'s "
-                f"alphabet range(0, {size})"
-            )
-    subset_arg = materialize_subset(subset)
+    state = validate._coerce_state(state, [range(k) for k in posterior.alphabet])
     if screen_margin is not None:
         screen_margin = _as_threshold("screen_margin", screen_margin)
     on_unreachable_mode = check_on_unreachable(on_unreachable)
@@ -1503,7 +1488,7 @@ def phi_posterior(
             state,
             n_samples,
             seed,
-            subset_arg,
+            subset,
             screen_margin,
             on_unreachable_mode,
             parallel_flag,

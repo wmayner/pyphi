@@ -35,8 +35,6 @@ from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import WeightAxis
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
-from pyphi._workflow import materialize_state
-from pyphi._workflow import materialize_subset
 from pyphi._workflow import run_batch
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
@@ -557,9 +555,7 @@ def optimize(
             )
         x0 = x0_arr
 
-    state_arg = materialize_state(state)
-    subset_arg = materialize_subset(subset)
-    _check_inputs(builder, box, state_arg, subset_arg, formalism)
+    _check_inputs(builder, box, state, subset, formalism)
     sign = -1.0 if goal == "maximize" else 1.0  # scipy minimizes
     overrides = (
         {"shortcircuit_sia": False} if _evaluates_every_partition(quantity) else {}
@@ -569,8 +565,8 @@ def optimize(
     evaluate = functools.partial(
         _evaluate,
         builder=builder,
-        state=state_arg,
-        subset=subset_arg,
+        state=state,
+        subset=subset,
         quantity=quantity,
         skip=skip,
     )
@@ -659,7 +655,7 @@ def optimize(
     n_unreachable = int(np.count_nonzero(~trajectory["reachable"].to_numpy()))
     if best_params is None:
         warnings.warn(
-            f"no candidate has a value, so there is no best one: state {state_arg} "
+            f"no candidate has a value, so there is no best one: state {state} "
             f"was unreachable for {n_unreachable} of the {len(trajectory)} candidates. "
             "Try other bounds or a larger popsize",
             PyPhiWarning,
@@ -671,7 +667,7 @@ def optimize(
     ):
         best_substrate = builder(best_params.copy())
         if best_sia is not None:
-            best_system = System(best_substrate, state_arg, subset=subset_arg)
+            best_system = System(best_substrate, state, subset=subset)
             if best_system.fingerprint != best_sia.system_fingerprint:
                 raise ValueError(
                     "The builder returned another substrate for the best parameters "

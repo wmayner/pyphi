@@ -173,10 +173,6 @@ class TestScope:
 
     def test_preflight_rejects_the_same_combinations_as_analyze(self):
         sub = _dense3()
-        with pytest.raises(ValueError, match="congruent=False"):
-            estimate_analysis(sub, compute="full", congruent=False)
-        with pytest.raises(TypeError, match="congruent must be a bool"):
-            estimate_analysis(sub, compute="distinctions", congruent=0)
         with pytest.raises(ValueError, match="compute='sia'"):
             estimate_analysis(sub, compute="sia", scope=pyphi.CESScope.up_to_order(1))
 
@@ -526,7 +522,7 @@ class TestSpecifiedStateAxis:
     def test_not_counted_for_a_bare_distinction_sweep(self):
         assert (
             estimate_analysis(
-                _dense3(), compute="distinctions", congruent=False
+                _dense3(), compute="all_distinctions"
             ).specified_state_evaluations
             is None
         )
@@ -836,7 +832,7 @@ def test_modular_sparse_unscoped_is_exact():
         [counting_factor(1)] * 12,
         [(k ^ 1,) for k in range(12)],
     )
-    est = estimate_analysis(sub12, compute="distinctions", congruent=False)
+    est = estimate_analysis(sub12, compute="all_distinctions")
     assert est.walk_capped is False
     assert est.capped is False
     assert est.purview_evaluations == 24
@@ -855,6 +851,9 @@ def test_estimate_analysis_grains_delegates_to_estimate_search():
     assert isinstance(est, SearchEstimate)
     assert est == estimate_search(sub, bounds=bounds)
     assert estimate_analysis(sub, grains=True) == estimate_search(sub)
+    # The states are those that analyze accepts, which can be more than it needs.
+    history = [(1, 0, 0), (0, 0, 1)]
+    assert estimate_analysis(sub, history, grains=bounds) == est
 
     with pytest.raises(ValueError, match="grains cannot be combined with subset"):
         estimate_analysis(sub, subset=(0, 1), grains=True)

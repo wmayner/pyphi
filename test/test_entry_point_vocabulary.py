@@ -97,7 +97,7 @@ def test_transition_options_are_keyword_only():
 def test_compute_vocabulary_is_shared():
     s = examples.basic_substrate()
     with config.override(**pyphi.iit4_2026, progress_bars=False):
-        for compute in (None, "sia", "ces", "distinctions"):
+        for compute in (None, "sia", "ces", "distinctions", "all_distinctions"):
             pyphi.analyze(s, (1, 0, 0), compute=compute)
             pyphi.sweep(s, states=[(1, 0, 0)], compute=compute, progress=False)
             pyphi.estimate_analysis(s, compute=compute)
@@ -113,7 +113,7 @@ def test_estimate_analysis_takes_formalism():
 
 
 def test_estimate_analysis_says_a_callable_cannot_be_priced():
-    with pytest.raises(ValueError, match="cannot price a callable"):
+    with pytest.raises(ValueError, match="cost of a function cannot be estimated"):
         pyphi.estimate_analysis(
             examples.basic_substrate(), compute=lambda system: system.sia()
         )

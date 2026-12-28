@@ -8,14 +8,11 @@ import json
 from collections.abc import Sequence
 from typing import Annotated
 from typing import Any
-from typing import cast
 
 import numpy as np
 from pydantic import BeforeValidator
 
 import pyphi
-from pyphi.analysis import Product
-from pyphi.conf import presets
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf._helpers import parallel_overrides
 
@@ -143,32 +140,6 @@ def parallel_state() -> dict[str, Any]:
             "get_iit_reference('parallelization')."
         ),
     }
-
-
-def formalism_overrides(
-    formalism: str | None, mip_search: str | None = None
-) -> tuple[str | None, dict[str, Any]]:
-    """Return the full name of a version of IIT, and the options that select it.
-
-    The options include ``mip_search`` if it is given.
-    """
-    canonical = presets.canonical(formalism)
-    overrides: dict[str, Any] = (
-        dict(presets.by_name[canonical]) if canonical is not None else {}
-    )
-    if mip_search is not None:
-        overrides["mip_search"] = mip_search
-    return canonical, overrides
-
-
-def compute_arg(compute: str) -> Product | None:
-    """Return the value of ``compute`` in :func:`pyphi.analyze` for that of a tool."""
-    if compute not in ("full", "sia", "ces", "distinctions"):
-        raise ValueError(
-            f"unknown compute: {compute!r}; expected 'full', 'sia', 'ces' or "
-            "'distinctions'"
-        )
-    return None if compute == "full" else cast(Product, compute)
 
 
 def _reject_bool(value: Any) -> Any:

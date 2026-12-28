@@ -22,6 +22,7 @@ import pyphi
 pytest.importorskip("mcp")
 
 from pyphi import examples
+from pyphi.analysis import AnalysisRequest
 from pyphi.mcp import _inspect
 from pyphi.mcp import server as srv
 
@@ -38,16 +39,16 @@ BASIC_STATE = [1, 1, 0]
 
 @pytest.fixture
 def count_analyses(monkeypatch):
-    """Count the calls that reach ``pyphi.analyze``."""
-    calls = []
-    real = pyphi.analyze
+    """Collect the analyses that the server runs."""
+    requests = []
+    run = AnalysisRequest.run
 
-    def counted(*args, **kwargs):
-        calls.append((args, kwargs))
-        return real(*args, **kwargs)
+    def counted(request, **kwargs):
+        requests.append(request)
+        return run(request, **kwargs)
 
-    monkeypatch.setattr(pyphi, "analyze", counted)
-    return calls
+    monkeypatch.setattr(AnalysisRequest, "run", counted)
+    return requests
 
 
 # --- Identical work is done once ------------------------------------------

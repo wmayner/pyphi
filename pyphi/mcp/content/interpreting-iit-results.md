@@ -64,8 +64,9 @@ number of units: with four binary units, for example, φₛ can't exceed 1.21.
 - **`compute="distinctions"`** leaves out φₛ, Φ and the relations. If `summary.congruence` is
   `"resolved"`, these are the distinctions of the cause-effect structure. If it is
   `"unresolved"`, some may not belong to it, because the state that the system specifies is
-  tied. The fields are then called `num_distinctions_upper_bound` and
-  `sum_phi_distinctions_upper_bound`. Report them as upper bounds, or use `compute="ces"`.
+  tied. This is also the case with `compute="all_distinctions"`. The fields are then called
+  `num_distinctions_upper_bound` and `sum_phi_distinctions_upper_bound`. Report them as upper
+  bounds, or use `compute="ces"`.
 - **`scope`** limits the mechanisms or purviews, so Φ covers only a part of the structure.
   `summary.certified_lower_bound` says whether it is certain not to exceed the Φ of the
   complete structure. If it is false, say only that it is the Φ of that part. φₛ isn't

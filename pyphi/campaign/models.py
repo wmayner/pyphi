@@ -128,7 +128,6 @@ class SweepTask:
     cells: tuple[Cell, ...]
     skip_uncomputable: bool
     scope: CESScope | None = None
-    congruent: bool = True
     kind: Literal["sweep_cells"] = "sweep_cells"
 
 
@@ -336,7 +335,6 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     skipped_cells: tuple[Cell, ...] = ()
     compute: str | None = None
     compute_ref: str | None = None
-    congruent: bool = True
     has_scope: bool = False
     skip_uncomputable: bool = False
     weights: tuple[float, ...] = ()

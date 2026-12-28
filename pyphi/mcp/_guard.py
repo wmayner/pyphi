@@ -218,8 +218,9 @@ def refuse_if_large(
 
     if blames_sia and compute != "sia":
         cheaper = (
-            ", or use compute='distinctions', congruent=False for unfiltered "
-            "distinctions without the system-level searches"
+            ", or compute only the distinctions: compute='distinctions' leaves out "
+            "the partitions of the system, and compute='all_distinctions' also the "
+            "state that it specifies"
         )
     elif compute in ("full", "ces") and solver != "iit3":
         cheaper = ", or use compute='sia' for a cheaper system-level result"

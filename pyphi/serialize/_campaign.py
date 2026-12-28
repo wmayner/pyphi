@@ -71,7 +71,6 @@ def _register_campaign() -> None:
         ),
         skip_uncomputable=t.skip_uncomputable,
         scope=None if t.scope is None else to_schema(t.scope),
-        congruent=t.congruent,
     )
 
     def _decode_campaign_task(s: schema.CampaignTaskSchema) -> Any:
@@ -85,7 +84,6 @@ def _register_campaign() -> None:
             cells=tuple(map(_cell_key, s.cells)),
             skip_uncomputable=s.skip_uncomputable,
             scope=None if s.scope is None else from_schema(s.scope),
-            congruent=s.congruent,
         )
 
     _DECODERS[schema.CampaignTaskSchema] = _decode_campaign_task

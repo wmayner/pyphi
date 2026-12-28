@@ -385,6 +385,13 @@ def test_a_state_that_a_unit_does_not_have_is_rejected(form, state):
 
 
 @pytest.mark.parametrize("form", FORMS)
+def test_an_initial_state_that_is_a_dict_is_rejected(form):
+    tpm = _in_every_form(_noisy_three_unit_tpm_2d())[form]
+    with pytest.raises(TypeError, match="a state is a sequence"):
+        simulate(tpm, {0: 1, 1: 0, 2: 0}, timesteps=1, seed=0)
+
+
+@pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("clamp", [{0: -1}, {0: 5}, {0: 0.5}, {-1: 1}, {7: 1}])
 def test_a_clamp_of_a_unit_or_state_that_does_not_exist_is_rejected(form, clamp):
     tpm = _in_every_form(_noisy_three_unit_tpm_2d())[form]

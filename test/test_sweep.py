@@ -354,14 +354,6 @@ def test_flat_label_subset_is_one_subset_like_indices():
     assert list(by_label.df["phi"]) == list(by_index.df["phi"])
 
 
-def test_explicit_axis_reads_flat_sequences_as_one_entry():
-    from pyphi.sweeps import _explicit_axis
-
-    assert _explicit_axis(("A", "B"), "subsets") == [("A", "B")]
-    assert _explicit_axis((0, 1), "subsets") == [(0, 1)]
-    assert _explicit_axis([("A", "B"), ("C",)], "subsets") == [("A", "B"), ("C",)]
-
-
 # ---- axis normalization ----
 
 
@@ -446,14 +438,14 @@ def test_subsets_none_is_the_whole_system():
 @pytest.mark.parametrize(
     ("subsets", "match"),
     [
-        ([(0, 1), "full"], "valid only as the whole subsets value"),
+        ([(0, 1), "full"], "expected a list or tuple"),
         (("A", 0), "more than once"),
         ((True, False), "boolean"),
         ([(0, 5)], "out of range"),
     ],
 )
 def test_invalid_subsets_raise_before_computing(subsets, match):
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises((TypeError, ValueError), match=match):
         sweep(_fig1a(), states=(1, 0, 0), subsets=subsets)
 
 

@@ -136,8 +136,9 @@ different quantity.
 - **Ties between specified states.** If a system specifies several states equally well,
   PyPhi searches for a minimum partition for each. If they also have the same positive
   $\varphi_s$, it compares their Φ, and this takes the distinctions of the system even with
-  `compute="sia"`. To see how much work that could be, estimate `compute="distinctions"`
-  with `congruent=False`. Ties are common in symmetric networks ({doc}`/theory/ties`).
+  `compute="sia"`. To see how much work that could be, estimate
+  `compute="all_distinctions"`. Ties are common in symmetric networks
+  ({doc}`/theory/ties`).
 - **Memory.** {doc}`cache` explains how to limit it, which matters most when several
   processes run at once.
 

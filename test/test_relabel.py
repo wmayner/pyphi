@@ -384,6 +384,6 @@ def test_relabel_rejects_unresolved_distinctions():
     from pyphi.relabel import relabel_ces
 
     with IIT_4_CONFIG:
-        distinctions = examples.grid3_system().distinctions()
+        distinctions = examples.grid3_system().all_distinctions()
     with pytest.raises(TypeError, match="UnresolvedDistinctions"):
         relabel_ces(distinctions, {0: 2, 1: 0, 2: 1})

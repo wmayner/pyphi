@@ -418,7 +418,7 @@ def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism)
             substrate, state = _reordered(tpm, cm, (0, 1, 0), order)
             analysis = pyphi.analyze(substrate, state)
             system = pyphi.System(substrate, state)
-            assembled = _assemble_without_sia(system, system.distinctions(), None)
+            assembled = _assemble_without_sia(system, system.all_distinctions(), None)
             assert NullResultReason.NO_STRONG_CONNECTIVITY in analysis.sia.reasons
             assert analysis.phi == 0
             assert float(analysis.big_phi) == pytest.approx(0.75)
@@ -437,6 +437,8 @@ def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism)
                 _spec_candidates(spec.cause)[0],
                 _spec_candidates(spec.effect)[0],
             )
-            preserved = _assemble_without_sia(system, system.distinctions(), explicit)
+            preserved = _assemble_without_sia(
+                system, system.all_distinctions(), explicit
+            )
             assert preserved.sia.system_state == explicit
             assert preserved.distinctions.resolution_state == _resolution_state(explicit)

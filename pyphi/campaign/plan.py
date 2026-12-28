@@ -22,8 +22,8 @@ from typing import Any
 from typing import Literal
 
 from pyphi import serialize
-from pyphi.analysis import AnalysisRequest
-from pyphi.analysis import _validate_congruent
+from pyphi._workflow import formalism_preset
+from pyphi.analysis import _check_options
 from pyphi.campaign.integrity import check_packing
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import compute_spec
@@ -53,7 +53,6 @@ from pyphi.campaign.store import save_manifest
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
-from pyphi.conf._helpers import check_on_unreachable
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
 from pyphi.cost import runtime_seconds
@@ -72,10 +71,9 @@ from pyphi.sweeps import _UNREACHABLE
 from pyphi.sweeps import _axis_values
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _enumerate_cells
-from pyphi.sweeps import _enumerates
-from pyphi.sweeps import _formalism_preset
 from pyphi.sweeps import _normalize_formalisms
 from pyphi.sweeps import _normalize_substrates
+from pyphi.sweeps import _skips_unreachable
 from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
@@ -111,7 +109,6 @@ def _cell_weights(
     substrate_map: dict[Any, Any],
     compute_name: str | None,
     scope: CESScope | None,
-    congruent: bool,
 ) -> tuple[list[float], list[bool], list[bool]]:
     """Estimate the work of each cell.
 
@@ -142,14 +139,13 @@ def _cell_weights(
     weights, capped, uncounted = [], [], []
     for label, formalism, subset, state in cells:
         key = (networks[label], formalism, subset)
-        with config.override(**_formalism_preset(formalism), progress_bars=False):
+        with config.override(**formalism_preset(formalism), progress_bars=False):
             if key not in memo:
                 memo[key] = estimate_analysis(
                     substrate_map[label],
                     subset=subset,
                     compute=compute_arg(compute_name),
                     scope=scope,
-                    congruent=congruent,
                     limit=_COUNT_LIMIT,
                 )
             est = memo[key]
@@ -185,7 +181,7 @@ def _split_computable_cells(
     skipped: list[Any] = []
     for cell in cells:
         label, formalism_, subset, state = cell
-        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+        with config.override(**formalism_preset(formalism_), progress_bars=False):
             try:
                 System(substrate_map[label], tuple(state), subset=subset)
             except _UNREACHABLE:
@@ -333,7 +329,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
     _skipped_cells: tuple[Cell, ...] = ()
     _compute: str | None = None
     _compute_ref: str | None = None
-    _congruent: bool = True
     _scope: CESScope | None = None
     _skip_uncomputable: bool = False
     _weights: tuple[float, ...] = ()
@@ -583,7 +578,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
             skipped_cells=self._skipped_cells,
             compute=self._compute,
             compute_ref=self._compute_ref,
-            congruent=self._congruent,
             has_scope=self._scope is not None,
             skip_uncomputable=self._skip_uncomputable,
             weights=self._weights,
@@ -616,7 +610,6 @@ def plan_sweep(
     formalisms: Any = None,
     compute: Any = "sia",
     scope: CESScope | None = None,
-    congruent: bool = True,
     on_unreachable: str | None = None,
     jobs: int | None = None,
     units_per_job: float | None = None,
@@ -646,7 +639,7 @@ def plan_sweep(
     formalisms : iterable of str, optional
         Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its complete
         preset. By default, the active configuration is used as it is.
-    compute : {"sia", "ces", "distinctions"}, None, or callable, optional
+    compute : str, None or callable, optional
         What to compute in each cell, as in :func:`pyphi.sweep`. The default,
         ``"sia"``, finds φₛ. None gives the full :class:`~pyphi.analysis.Analysis`.
         A callable takes a :class:`~pyphi.system.System` and must be defined at the
@@ -654,9 +647,6 @@ def plan_sweep(
     scope : CESScope, optional
         Limits on the mechanisms and purviews to evaluate. Not available with
         ``compute="sia"`` or a callable.
-    congruent : bool, optional
-        With ``compute="distinctions"``, False keeps the distinctions that are not
-        congruent with the system's specified state. Default True.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a cell whose state the substrate cannot reach. By default,
         skip it if ``states`` or ``subsets`` is ``"all"``, and otherwise treat it as
@@ -690,18 +680,12 @@ def plan_sweep(
     """
     jobs, units_per_job = check_packing(jobs, units_per_job)
     compute_name, compute_ref = compute_spec(compute)
-    normalized_compute = (
-        compute_arg(compute_name) if compute_name is not None else compute
-    )
-    request = AnalysisRequest.resolve(
-        normalized_compute, scope=scope, congruent=congruent
-    )
-    congruent = request.congruent
-    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
+    _check_options(compute, scope)
     memory_bytes = parse_memory(request_memory)
 
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
+    skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
     labeled = _normalize_substrates(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
@@ -709,14 +693,7 @@ def plan_sweep(
     if not cells:
         raise ValueError("the given axes enumerate no cells")
 
-    if on_unreachable_mode is None:
-        skip_uncomputable = _enumerates(states_) or _enumerates(subsets_)
-    else:
-        skip_uncomputable = on_unreachable_mode == "skip"
-
-    weights, capped, uncounted = _cell_weights(
-        cells, substrate_map, compute_name, scope, congruent
-    )
+    weights, capped, uncounted = _cell_weights(cells, substrate_map, compute_name, scope)
     notices: list[str] = []
     for cell, weight, partial in zip(cells, weights, uncounted, strict=True):
         if partial:
@@ -761,7 +738,6 @@ def plan_sweep(
             cells=task_cells,
             skip_uncomputable=skip_uncomputable,
             scope=scope,
-            congruent=congruent,
         )
         planned_tasks.append(
             _PlannedTask(
@@ -791,7 +767,6 @@ def plan_sweep(
         ),
         _compute=compute_name,
         _compute_ref=compute_ref,
-        _congruent=congruent,
         _scope=scope,
         _skip_uncomputable=skip_uncomputable,
         _weights=tuple(weights),
@@ -851,7 +826,7 @@ def _cell_sia_specs(
     if not specs or not data["sia_est"].conditional_composition:
         return specs
     label, formalism, subset, state = cell
-    with config.override(**_formalism_preset(formalism), progress_bars=False):
+    with config.override(**formalism_preset(formalism), progress_bars=False):
         system = System(substrates[label], tuple(state), subset=subset)
         reserve = _state_reserve(system, data["sia_est"])
     if reserve.capped:
@@ -884,8 +859,7 @@ def plan_ces(
     subsets: Any = "full",
     formalisms: Any = None,
     scope: CESScope | None = None,
-    compute: Literal["ces", "distinctions"] = "ces",
-    congruent: bool = True,
+    compute: Literal["ces", "distinctions", "all_distinctions"] = "ces",
     on_unreachable: str | None = None,
     units_per_job: float | None = None,
     limit: int = 100_000_000,
@@ -921,14 +895,12 @@ def plan_ces(
     scope : CESScope, optional
         Limits on the mechanisms and purviews to evaluate. By default, all of them
         are.
-    compute : {"ces", "distinctions"}, optional
+    compute : {"ces", "distinctions", "all_distinctions"}, optional
         ``"ces"`` (the default) gives the cause-effect structure. ``"distinctions"``
-        gives the distinctions alone, without the partition search for φₛ and
-        without relations.
-    congruent : bool, optional
-        With ``compute="distinctions"``, False keeps the distinctions that are not
-        congruent with the system's specified state, which then doesn't have to be
-        found. Default True.
+        gives its distinctions alone, without the partition search for φₛ and
+        without relations. ``"all_distinctions"`` also gives those that are not
+        congruent with the state that the system specifies. That state doesn't have
+        to be found then.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a state that the substrate cannot reach. By default, skip it
         if ``states`` or ``subsets`` is ``"all"``, and otherwise raise
@@ -981,24 +953,25 @@ def plan_ces(
 
     Notes
     -----
-    With ``compute="distinctions"`` and ``congruent=True``,
-    :meth:`.Campaign.collect` finds the specified state itself, which takes time of
-    the order of 4ⁿ for *n* units. If that state is tied, the distinctions are
-    returned without selecting the congruent ones.
+    With ``compute="distinctions"``, :meth:`.Campaign.collect` finds the specified
+    state itself, which takes time of the order of 4ⁿ for *n* units. If that state is
+    tied, all distinctions are returned.
     """
     from pyphi.system import System
 
-    if compute not in ("ces", "distinctions"):
+    if compute not in ("ces", "distinctions", "all_distinctions"):
         raise ValueError(
-            f"compute must be 'ces' or 'distinctions' to divide it; got {compute!r}"
+            "compute must be 'ces', 'distinctions' or 'all_distinctions'; "
+            f"got {compute!r}"
         )
-    congruent = _validate_congruent(congruent, compute)
-    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
+    _check_options(compute, scope)
     if sia is not None and resolution_state is not None:
         raise ValueError("pass either sia or resolution_state, not both")
-    if not congruent and (sia is not None or resolution_state is not None):
+    if compute == "all_distinctions" and (
+        sia is not None or resolution_state is not None
+    ):
         raise ValueError(
-            "sia and resolution_state cannot be combined with congruent=False"
+            "sia and resolution_state cannot be combined with compute='all_distinctions'"
         )
     check_packing(None, units_per_job)
     budget = math.inf if units_per_job is None else float(units_per_job)
@@ -1006,6 +979,7 @@ def plan_ces(
     formalisms_ = _normalize_formalisms(formalisms)
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
+    skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
     labeled = _normalize_substrates(substrates)
@@ -1013,11 +987,6 @@ def plan_ces(
     raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not raw_cells:
         raise ValueError("the given axes enumerate no cells")
-
-    if on_unreachable_mode is None:
-        skip_uncomputable = _enumerates(states_) or _enumerates(subsets_)
-    else:
-        skip_uncomputable = on_unreachable_mode == "skip"
 
     cells, skipped_cells = _split_computable_cells(
         raw_cells, substrate_map, skip_uncomputable=skip_uncomputable
@@ -1036,9 +1005,7 @@ def plan_ces(
             "differ"
         )
 
-    needs_sia_tasks = (
-        compute == "ces" and congruent and sia is None and resolution_states is None
-    )
+    needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
     group_keys: list[tuple[Any, str | None, tuple[int, ...]]] = []
     group_data: dict[tuple[Any, str | None, tuple[int, ...]], dict[str, Any]] = {}
     notices: list[str] = []
@@ -1048,7 +1015,7 @@ def plan_ces(
         if key in group_data:
             continue
         group_keys.append(key)
-        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+        with config.override(**formalism_preset(formalism_), progress_bars=False):
             system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
             resolved = resolve_scope(user_scope, system.unit_labels)
@@ -1185,7 +1152,7 @@ def plan_ces(
 
     if sia is not None:
         sia_mode = "precomputed"
-    elif not congruent or resolution_states is not None:
+    elif compute == "all_distinctions" or resolution_states is not None:
         sia_mode = "none"
     elif has_divided_sia:
         sia_mode = "shards"
@@ -1239,7 +1206,6 @@ def plan_ces(
         _units_per_job=None if units_per_job is None else budget,
         _cells=canonical_cells,
         _skipped_cells=canonical_skipped,
-        _congruent=congruent,
         _scope=user_scope,
         _skip_uncomputable=skip_uncomputable,
         _ces_compute=compute,

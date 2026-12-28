@@ -66,8 +66,6 @@ from pyphi import numerics
 from pyphi._workflow import WeightAxis as _WeightAxis
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
-from pyphi._workflow import materialize_state
-from pyphi._workflow import materialize_subset
 from pyphi._workflow import same_mapping as _same_dict
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
@@ -414,8 +412,8 @@ def landscape_section(
         resolved_config = config.snapshot()
         result = sweep(
             [builder(theta) for theta in thetas],
-            states=[materialize_state(state)],
-            subsets=None if subset is None else [materialize_subset(subset)],
+            states=[state],
+            subsets=None if subset is None else [subset],
             on_unreachable=check_on_unreachable(on_unreachable),
             parallel=parallel,
             progress=progress,

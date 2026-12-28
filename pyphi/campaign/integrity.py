@@ -24,11 +24,11 @@ import msgspec
 import numpy as np
 
 from pyphi import serialize
-from pyphi.analysis import _check_compute
+from pyphi._workflow import formalism_preset
+from pyphi.analysis import _check_options
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import TaskRecord
 from pyphi.conf import config
-from pyphi.sweeps import _formalism_preset
 
 __all__ = [
     "FULL_COMPUTE",
@@ -143,7 +143,7 @@ def execution_overrides(
     dict
         The options.
     """
-    return {**overrides, **_formalism_preset(formalism)}
+    return {**overrides, **formalism_preset(formalism)}
 
 
 def _digest(value: Any) -> str:
@@ -343,7 +343,7 @@ def compute_spec(compute: Any) -> tuple[str | None, str | None]:
     tuple of (str or None, str or None)
         The name and the reference. One of them is None.
     """
-    _check_compute(compute)
+    _check_options(compute)
     if compute is None:
         return FULL_COMPUTE, None
     if isinstance(compute, str):

@@ -152,13 +152,11 @@ len(ces.distinctions), ces.big_phi
 :::{dropdown} If PyPhi can't find the specified state
 The search for the specified state works well for rings, chains and narrow strips, and for
 square grids of up to about 8 × 8 units. In larger networks with many loops it can become too
-large. You can still compute the distinctions, without requiring that they are congruent
-with the specified state:
+large. You can still compute all distinctions, including those that aren't {term}`congruent`
+with the specified state and therefore don't belong to the structure:
 
 ```python
-pyphi.analyze(
-    network, state, compute="distinctions", scope=scope, congruent=False
-)
+pyphi.analyze(network, state, compute="all_distinctions", scope=scope)
 ```
 :::
 

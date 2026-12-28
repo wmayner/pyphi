@@ -37,9 +37,9 @@ A saved result is used only if the system, its state, the settings and the versi
 all the same. To delete the saved results, delete the folder.
 
 This works for {func}`pyphi.analyze` and {func}`pyphi.sweep`. It has no effect on
-{meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` or on
-`compute="distinctions"`. If you work on PyPhi itself, nothing is saved while your copy of the
-code has uncommitted changes.
+{meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` or if you compute only the
+distinctions. If you work on PyPhi itself, nothing is saved while your copy of the code has
+uncommitted changes.
 
 The folder is only a cache. To keep a result that matters to you, {doc}`save it <save-load>`.
 

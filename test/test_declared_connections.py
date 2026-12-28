@@ -228,8 +228,7 @@ def test_a_scope_gives_the_best_of_the_purviews_it_allows(limits):
             found, expected = (
                 {
                     d.mechanism: (d.phi, d.cause.purview, d.effect.purview)
-                    for d in system.distinctions(
-                        congruent=False,
+                    for d in system.all_distinctions(
                         scope=CESScope(
                             cause_purviews=purviews, effect_purviews=purviews
                         ),

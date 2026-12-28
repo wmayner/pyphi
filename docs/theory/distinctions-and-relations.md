@@ -65,7 +65,9 @@ There is one more condition. The cause and effect of a distinction have to agree
 the cause and effect state that the system as a whole specifies (Eq. 48). A mechanism
 that picks out a different state isn't part of the system's structure. Distinctions that
 meet the condition are called *congruent*. All three are congruent here, because the
-system specifies A ON and B OFF in both directions.
+system specifies A ON and B OFF in both directions. To see the distinctions of a system
+before this condition is applied, use
+{meth}`System.all_distinctions <pyphi.system.System.all_distinctions>`.
 
 ## Relations
 

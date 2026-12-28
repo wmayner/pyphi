@@ -474,8 +474,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     state_space_size : int
         The number of states of the system, which is the size of its repertoires.
     compute : str or None
-        The analysis that was counted: ``"sia"``, ``"ces"``, ``"distinctions"`` or,
-        for the full analysis, ``None``.
+        The analysis that was counted, such as ``"sia"``, or ``None`` for the full
+        analysis.
     system_partitions : int or None
         The number of partitions of the system to compare. ``None`` also for the
         heuristic search over more than 64 units.
@@ -565,7 +565,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         them. This takes the distinctions and relations of the system, even for
         ``compute="sia"``. Ties depend on the state, which is not part of the estimate,
         so this is ``True`` whenever φₛ is computed under IIT 4.0. To see how much work
-        it could be, estimate ``compute="distinctions"`` with ``congruent=False``.
+        it could be, estimate ``compute="all_distinctions"``.
         """
         return self.system_solver not in (None, "iit3")
 
@@ -752,7 +752,6 @@ def estimate_analysis(
     subset: Any = None,
     formalism: str | None = None,
     compute: Product | None = None,
-    congruent: bool = True,
     grains: Any = None,
     limit: int = 1_000_000,
     scope: Any | None = None,
@@ -768,20 +767,16 @@ def estimate_analysis(
     substrate : Substrate
         The substrate to analyze.
     state : sequence, optional
-        The state. The counts do not depend on it, and only its length is checked.
+        The state. It is checked, but the counts do not depend on it.
     subset : sequence of int or str, optional
         The units of the system, as indices or labels. By default, the whole
         substrate.
     formalism : str, optional
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
-    compute : {"sia", "ces", "distinctions", "full"} or None, optional
-        The analysis to estimate. ``None`` and ``"full"`` stand for the full
-        analysis. A function cannot be estimated.
-    congruent : bool, optional
-        Whether ``compute="distinctions"`` keeps only the distinctions congruent
-        with the system's specified state (the default). If ``False``, the search
-        for the specified state is left out.
+    compute : {"sia", "ces", "distinctions", "all_distinctions", "full"}, optional
+        The analysis to estimate, as in :func:`pyphi.analyze`. By default, the full
+        analysis (``None`` or ``"full"``). A function cannot be estimated.
     grains : bool or SearchBounds, optional
         ``True`` or a :class:`~pyphi.macro.SearchBounds` to estimate the search over
         grains instead of the analysis of one system. It cannot be combined with
@@ -791,7 +786,8 @@ def estimate_analysis(
         a few seconds. If a system needs more, counting stops, and the result has
         ``walk_capped`` set and is too low. Without a ``scope``, only sparsely
         connected systems of more than about 12 units need more. With one, every
-        mechanism and purview in the scope takes a step.
+        mechanism and purview in the scope takes a step. With ``grains``, it has
+        no effect.
     scope : CESScope, optional
         The mechanisms and purviews to evaluate. By default, all of them.
 
@@ -831,60 +827,16 @@ def estimate_analysis(
     False
     """
     from pyphi.analysis import AnalysisRequest
-    from pyphi.substrate import Substrate as _Substrate
-    from pyphi.system import System as _System
 
-    if not isinstance(substrate, _Substrate):
-        hint = (
-            "to estimate a System, pass its parts: pyphi.estimate_analysis("
-            "system.substrate, system.state, subset=system.unit_indices)"
-            if isinstance(substrate, _System)
-            else "build one with pyphi.Substrate(tpm, cm=cm)"
-        )
-        raise TypeError(f"expected a Substrate, got {type(substrate).__name__}; {hint}")
-    if callable(compute):
-        raise ValueError(
-            "estimate_analysis cannot price a callable compute, since its cost "
-            "is whatever the callable does; estimate the computation it runs "
-            "('sia', 'ces' or 'distinctions') instead"
-        )
-    request = AnalysisRequest.resolve(
-        compute, scope=scope, congruent=congruent, grains=grains, subset=subset
-    )
-    if request.bounds is not None:
-        from pyphi.macro.estimate import estimate_search
-
-        bounds = request.bounds
-        if state is not None:
-            if bounds.max_micro_grain == 1:
-                if len(state) != substrate.size:
-                    raise ValueError(
-                        f"state {state!r} has {len(state)} entries but the substrate "
-                        f"has {substrate.size} units"
-                    )
-            else:
-                valid_history = len(state) == bounds.max_micro_grain and all(
-                    hasattr(entry, "__len__") and len(entry) == substrate.size
-                    for entry in state
-                )
-                if not valid_history:
-                    raise ValueError(
-                        f"state must be a sequence of {bounds.max_micro_grain} micro "
-                        f"states of length {substrate.size} for bounds with "
-                        f"max_micro_grain={bounds.max_micro_grain}"
-                    )
-        return estimate_search(substrate, bounds=bounds, formalism=formalism)
-
-    if state is not None and len(state) != substrate.size:
-        raise ValueError(
-            f"state {state!r} has {len(state)} entries but the substrate has "
-            f"{substrate.size} units; to estimate a candidate system, pass "
-            "its units as subset="
-        )
-    from pyphi.conf import presets
-
-    with presets.use(formalism):
-        return _estimate_analysis(substrate, subset, request, limit)
+    return AnalysisRequest(
+        substrate,
+        state,
+        subset=subset,
+        formalism=formalism,
+        compute=compute,
+        scope=scope,
+        grains=grains,
+    ).estimate(limit)
 
 
 def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
@@ -1116,30 +1068,20 @@ def _count_distinctions(
     )
 
 
-def _estimate_analysis(
-    substrate: Substrate,
-    subset: Any,
-    request: AnalysisRequest,
-    limit: int,
-) -> AnalysisEstimate:
+def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
 
-    indices = (
-        substrate.unit_indices
-        if subset is None
-        else substrate.unit_labels.coerce_to_indices(subset)
-    )
+    substrate, indices = request.substrate, request.subset
     m = len(indices)
     alphabet = substrate.factored_tpm.alphabet_sizes
     state_space_size = 1
     for i in indices:
         state_space_size *= int(alphabet[i])
-    compute, congruent = request.compute, request.congruent
+    compute = request.compute
     assert not callable(compute)
     unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
-    scope = "full" if compute is None else compute
     version = config.formalism.iit.version
 
     counts_system_partitions = request.needs_system_search
@@ -1159,9 +1101,9 @@ def _estimate_analysis(
             "fast" if config_uses_fast_mechanism_kernel() else "enumerated"
         )
 
-    # Congruence needs the system state even without a partition search.
-    # The distinctions path can use elimination independently of mip_search.
-    if version.startswith("IIT_4_0") and congruent:
+    # The distinctions of a structure need the system state even without a partition
+    # search. That path can use elimination independently of mip_search.
+    if version.startswith("IIT_4_0") and compute != "all_distinctions":
         if not counts_system_partitions:
             from pyphi.formalism.iit4 import _requires_factored_specification
             from pyphi.formalism.iit4._upper_bound_mip import (
@@ -1222,8 +1164,8 @@ def _estimate_analysis(
     if version.startswith("IIT_4_0") and counts_distinctions:
         from pyphi.formalism.iit4 import bounds
 
-        # A ``"distinctions"`` analysis stops before relations.
-        unfolds_relations = scope != "distinctions"
+        # An analysis of the distinctions alone stops before relations.
+        unfolds_relations = compute in (None, "ces")
         if unfolds_relations:
             relations_closed_form = (
                 config.formalism.iit.relation_computation == "ANALYTICAL"

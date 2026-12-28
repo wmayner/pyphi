@@ -42,7 +42,8 @@ from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.parallel import map_reduce
 from pyphi.provenance import _pyphi_version
-from pyphi.sweeps import _run_cell
+from pyphi.sweeps import _requests
+from pyphi.sweeps import _run_request
 from pyphi.sweeps import _Skipped
 
 __all__ = [
@@ -124,15 +125,9 @@ def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[Cell
     )
 
     def run_cell(cell: tuple[Any, ...]) -> Any:
-        label, formalism, subset, state = cell
-        with config.override(**execution_overrides(task.config_overrides, formalism)):
-            return _run_cell(
-                (substrates[label], subset, state),
-                compute=compute,
-                skip=task.skip_uncomputable,
-                scope=task.scope,
-                congruent=task.congruent,
-            )
+        with config.override(**execution_overrides(task.config_overrides, None)):
+            (request,) = _requests(substrates, [cell], compute=compute, scope=task.scope)
+            return _run_request(request, skip=task.skip_uncomputable)
 
     return _outcomes(run_cell, task.cells)
 

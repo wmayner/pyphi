@@ -742,7 +742,7 @@ class TestCertifiedBoundsAgainstPipeline:
             system = data.draw(small_system(min_size=2, max_size=3))
             n = len(system.unit_indices)
             sum_phi_d = 0.0
-            for distinction in system.distinctions():
+            for distinction in system.all_distinctions():
                 phi = float(distinction.phi)
                 sum_phi_d += phi
                 for side in (distinction.cause, distinction.effect):
@@ -930,7 +930,7 @@ class TestConjectureProbes:
             try:
                 with config.override(validate_system_states=False):
                     system = System(substrate, state=state, subset=(0, 1, 2))
-                    return sum(float(d.phi) for d in system.distinctions())
+                    return sum(float(d.phi) for d in system.all_distinctions())
             except StateUnreachableError:
                 continue
         return None
@@ -1009,7 +1009,7 @@ class TestConstructionParity:
         bound_iii = float(bounds.sum_phi_distinctions_upper_bound(n, bound="III"))
         achieved = 0.0
         with config.override(validate_system_states=False):
-            for distinction in system.distinctions():
+            for distinction in system.all_distinctions():
                 achieved += float(distinction.effect.phi)
         assert achieved <= bound_iii + 1e-9
 

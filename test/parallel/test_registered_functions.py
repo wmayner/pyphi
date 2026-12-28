@@ -136,5 +136,5 @@ def test_distinctions_with_a_registered_partition_scheme(monkeypatch):
         ),
         config.override({"iit.mechanism_partition_scheme": "COMPLETE_ONLY"}),
     ):
-        expected = examples.basic_system().distinctions(parallel=False)
-        assert examples.basic_system().distinctions(parallel=True) == expected
+        expected = examples.basic_system().all_distinctions(parallel=False)
+        assert examples.basic_system().all_distinctions(parallel=True) == expected
