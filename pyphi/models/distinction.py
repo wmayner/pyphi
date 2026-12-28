@@ -35,6 +35,8 @@ from .mice import MaximallyIrreducibleCauseOrEffect
 from .mice import MaximallyIrreducibleEffect
 from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
+from .pandas import plain_record
+from .pandas import unit_names
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -379,24 +381,16 @@ class Distinction(
         )
 
     def _pandas_record(self):
-        # Structured data for analysis: node sets as plain label tuples and
-        # every state as its own column. Display formatting (state casing) is
-        # the card's job, not the DataFrame's.
-        labels = self.unit_labels
-
-        def units(indices):
-            return tuple(indices if labels is None else labels.coerce_to_labels(indices))
-
         def state(mice):
-            specified = mice.specified_state
-            return None if specified is None else tuple(specified.state)
+            return None if mice.specified_state is None else mice.specified_state.state
 
-        return {
-            "phi": self.phi,
-            "mechanism": units(self.mechanism),
-            "mechanism_state": self.mechanism_state,
-            "cause_purview": units(self.cause_purview),
-            "cause_state": state(self.cause),
-            "effect_purview": units(self.effect_purview),
-            "effect_state": state(self.effect),
-        }
+        labels = self.unit_labels
+        return plain_record(
+            phi=self.phi,
+            mechanism=unit_names(self.mechanism, labels),
+            mechanism_state=self.mechanism_state,
+            cause_purview=unit_names(self.cause_purview, labels),
+            cause_state=state(self.cause),
+            effect_purview=unit_names(self.effect_purview, labels),
+            effect_state=state(self.effect),
+        )

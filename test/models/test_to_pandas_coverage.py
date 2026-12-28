@@ -63,16 +63,44 @@ def test_ces_to_pandas_dataframe_of_distinctions():
 
 
 def test_relations_to_pandas_dataframe():
-    # A per-relation dataframe requires enumerating the relation set.
-    substrate = examples.basic_substrate()
-    state = examples.basic_state()
-    with config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
-        ces = substrate.ces(state)
-    relations = ces.relations
-    df = relations.to_pandas()
-    assert isinstance(df, pd.DataFrame)
-    assert set(df.columns) >= {"phi", "degree"}
-    assert len(df) == relations.num_relations()
+    # B and C both specify A in state 0, and are not related in any other way.
+    with config.override(**presets.iit4_2023):
+        relations = examples.basic_system().ces().relations.materialize()
+    purview = {"purview": ("A",), "specified_state": (0,)}
+    row = {"relata": (("B",), ("C",)), "phi": 0.125, "degree": 2, **purview}
+    assert relations.to_pandas().to_dict("records") == [row]
+    (relation,) = relations
+    (face,) = relation.faces
+    row = {**purview, "phi": 0.125, "degree": 2}
+    assert face.to_pandas().to_dict("records") == [row]
+
+
+def test_tables_have_values_of_built_in_types():
+    # A Parquet file, for example, cannot store a type of PyPhi's own.
+    from pyphi import actual
+
+    with config.override(**presets.iit4_2023):
+        system = examples.basic_system()
+        ces = system.ces()
+        complexes = system.substrate.complexes(system.state)
+        account = actual.account(_or_gate_transition())
+    relations = ces.relations.materialize()
+    relation = next(iter(relations))
+    face = next(iter(relation.faces))
+    distinction = ces.distinctions[0]
+
+    def values(cell):
+        if not isinstance(cell, tuple):
+            return [cell]
+        return [value for part in cell for value in values(part)]
+
+    for result in (
+        *(ces.sia, ces, distinction, distinction.cause, relations, relation, face),
+        *(complexes, complexes[0], account, account[0]),
+    ):
+        rows = result.to_pandas().to_dict("records")
+        types = {type(v) for row in rows for cell in row.values() for v in values(cell)}
+        assert types <= {str, bool, int, float, type(None)}, type(result).__name__
 
 
 def _or_gate_transition():

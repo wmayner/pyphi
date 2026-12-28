@@ -35,7 +35,6 @@ from pyphi.cache.disk import maybe_disk_cached
 from pyphi.conf import config
 from pyphi.conf import reject_unknown_kwargs
 from pyphi.conf._analysis import analysis_context
-from pyphi.conf._helpers import PARALLEL_KWARGS
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
@@ -92,15 +91,6 @@ def _check_substrate(substrate: Any) -> None:
             else "build one with pyphi.Substrate(tpm, cm=cm)"
         )
         raise TypeError(f"expected a Substrate, got {type(substrate).__name__}; {hint}")
-
-
-# The options the mechanism-level MIP queries accept, besides the parallel options.
-_MIP_OPTIONS = ("partitions", "state", "mechanism_measure", "specification_measure")
-
-
-def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
-    """Raise an error for an option that the method does not have."""
-    reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *PARALLEL_KWARGS])
 
 
 def _resolve_measure(argument: str, measure: Any, resolve: Any) -> Any:
@@ -1621,7 +1611,19 @@ class System(Displayable, ToPandasMixin, Serializable):
             return compute_distinctions(self, scope=scope)
 
     def find_mip(
-        self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
+        self,
+        direction: Any,
+        mechanism: Any,
+        purview: Any,
+        *,
+        partitions: Any = None,
+        state: Any = None,
+        mechanism_measure: Any = None,
+        specification_measure: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+        chunksize: int | None = None,
+        sequential_threshold: int | None = None,
     ) -> Any:
         """Find the minimum partition of a mechanism and a purview, and φ.
 
@@ -1635,14 +1637,26 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        **kwargs : Any
-            ``partitions``: the partitions to evaluate, instead of all of them.
-            ``state``: the :class:`~pyphi.models.state_specification.StateSpecification`
-            of the purview to evaluate, instead of the state that the mechanism
-            specifies. ``mechanism_measure`` and ``specification_measure``: measures to
-            use instead of the configured ones. ``parallel``, ``progress``,
-            ``chunksize`` and ``sequential_threshold``: how to divide the work among
-            processes. IIT 3.0 has no ``state`` and no ``specification_measure``.
+        partitions : Iterable of JointPartition, optional
+            The partitions to evaluate. By default, all of them.
+        state : StateSpecification, optional
+            The state of the purview to evaluate, such as the ``specified_state`` of
+            another result. By default, the state that the mechanism specifies.
+        mechanism_measure : str or measure, optional
+            The measure of φ. By default, the configured one.
+        specification_measure : str or measure, optional
+            The measure that determines the state that the mechanism specifies. By
+            default, the configured one.
+        parallel : bool, optional
+            Whether to evaluate partitions in several processes. By default, the
+            configuration decides.
+        progress : bool, optional
+            Whether to show a progress bar. By default, the configuration decides.
+        chunksize : int, optional
+            The largest number of partitions that a process gets at a time.
+        sequential_threshold : int, optional
+            With fewer partitions than this, one process does everything (see
+            :doc:`/howto/parallel`).
 
         Returns
         -------
@@ -1652,23 +1666,34 @@ class System(Displayable, ToPandasMixin, Serializable):
         Raises
         ------
         TypeError
-            If an option is unknown, or ``state`` has the wrong type.
+            If ``state`` or a measure has the wrong type.
         ValueError
-            If ``direction`` is neither cause nor effect, a measure is unknown, or IIT
-            3.0 does not have an option.
+            If ``direction`` is neither cause nor effect, if a measure is unknown, or if
+            ``state`` or ``specification_measure`` is given under IIT 3.0, which has no
+            specified states.
         ~pyphi.formalism.base.MeasureNotCompatibleError
             If the version of IIT that is used does not define a measure.
         """
         from pyphi.formalism._queries import find_mip
 
-        _reject_unknown("find_mip", kwargs, *_MIP_OPTIONS)
-        direction = validate._coerce_direction(direction)
-        for name in ("mechanism_measure", "specification_measure"):
-            if name in kwargs:
-                kwargs[name] = _resolve_measure(
-                    name, kwargs[name], resolve_mechanism_measure
-                )
-        return find_mip(self, direction, mechanism, purview, **kwargs)
+        return find_mip(
+            self,
+            validate._coerce_direction(direction),
+            mechanism,
+            purview,
+            partitions=partitions,
+            state=state,
+            mechanism_measure=_resolve_measure(
+                "mechanism_measure", mechanism_measure, resolve_mechanism_measure
+            ),
+            specification_measure=_resolve_measure(
+                "specification_measure", specification_measure, resolve_mechanism_measure
+            ),
+            parallel=parallel,
+            progress=progress,
+            chunksize=chunksize,
+            sequential_threshold=sequential_threshold,
+        )
 
     def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
         """Return the sorted indices of units of the system given by index or label.
@@ -1728,7 +1753,17 @@ class System(Displayable, ToPandasMixin, Serializable):
                 ordered.append(indices)
         return (units, *ordered)
 
-    def find_mice(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
+    def find_mice(
+        self,
+        direction: Any,
+        mechanism: Any,
+        *,
+        purviews: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+        chunksize: int | None = None,
+        sequential_threshold: int | None = None,
+    ) -> Any:
         """Find the cause or effect of a mechanism: the purview with the largest φ.
 
         The settings determine the version of IIT (see :class:`System`).
@@ -1740,8 +1775,18 @@ class System(Displayable, ToPandasMixin, Serializable):
             :meth:`mie`.
         mechanism : Sequence of int or str
             The units of the mechanism.
-        **kwargs : Any
-            ``purviews``: the purviews to consider. By default, all of them.
+        purviews : Sequence of Sequence of int or str, optional
+            The purviews to consider, as for :meth:`mic`. By default, all of them.
+        parallel : bool, optional
+            Whether to evaluate purviews in several processes. By default, the
+            configuration decides.
+        progress : bool, optional
+            Whether to show a progress bar. By default, the configuration decides.
+        chunksize : int, optional
+            The largest number of purviews that a process gets at a time.
+        sequential_threshold : int, optional
+            With fewer purviews than this, one process does everything (see
+            :doc:`/howto/parallel`).
 
         Returns
         -------
@@ -1750,9 +1795,16 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.formalism._queries import find_mice
 
-        _reject_unknown("find_mice", kwargs, "purviews")
-        direction = validate._coerce_direction(direction)
-        return find_mice(self, direction, mechanism, **kwargs)
+        return find_mice(
+            self,
+            validate._coerce_direction(direction),
+            mechanism,
+            purviews=purviews,
+            parallel=parallel,
+            progress=progress,
+            chunksize=chunksize,
+            sequential_threshold=sequential_threshold,
+        )
 
     def mic(self, mechanism: Any, *, purviews: Any = None) -> Any:
         """Find the cause of a mechanism: the purview with the largest cause φ.

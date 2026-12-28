@@ -48,14 +48,6 @@ if TYPE_CHECKING:
     from pyphi.substrate import Substrate
 
 
-def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
-    """Return the unit indices of the system that an analysis describes, or None."""
-    system = getattr(sia, "system", None)
-    if system is not None:
-        return system.unit_indices
-    return getattr(sia, "unit_indices", None)
-
-
 def composition_score(ces: Any) -> Score:
     """Return the Φ of a cause-effect structure, for comparison with others.
 

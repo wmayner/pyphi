@@ -40,6 +40,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from functools import cached_property
 from numbers import Integral
 from typing import TYPE_CHECKING
@@ -63,9 +64,12 @@ from .display.numbers import format_value
 from .models import cmp
 from .models import fmt
 from .models.distinctions import ResolvedDistinctions
+from .models.distinctions import UnresolvedDistinctions
 from .models.distinctions import _concept_sort_key
 from .models.pandas import ToPandasMixin
+from .models.pandas import plain_record
 from .models.pandas import records_to_frame
+from .models.pandas import unit_names
 from .parallel import map_reduce
 from .registry import Registry
 from .serializable import Serializable
@@ -86,6 +90,13 @@ def _overlap_label(purview, relata) -> str:
     units = sorted(purview)
     labels = next((relatum.unit_labels for relatum in relata), None)
     return fmt.fmt_units([u.index for u in units], labels, [u.state for u in units])
+
+
+def _purview_columns(purview: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
+    """Return the units and their states that a relation or a face is about."""
+    units = sorted(purview)
+    names = (unit.index if unit.label is None else unit.label for unit in units)
+    return {"purview": tuple(names), "specified_state": tuple(u.state for u in units)}
 
 
 class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
@@ -179,11 +190,9 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return bool(self.congruent_overlap)
 
     def _pandas_record(self):
-        return {
-            "purview": tuple(sorted(self.purview)),
-            "phi": float(self.phi),
-            "degree": len(self),
-        }
+        return plain_record(
+            **_purview_columns(self.purview), phi=self.phi, degree=len(self)
+        )
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
@@ -265,22 +274,14 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         """
         return tuple(d.mechanism_label for d in self._ordered_relata)
 
-    def _relatum_labels(self, distinction):
-        unit_labels = getattr(distinction, "unit_labels", None)
-        mechanism = distinction.mechanism
-        if unit_labels is None:
-            return tuple(mechanism)
-        return tuple(unit_labels.coerce_to_labels(mechanism))
-
     def _pandas_record(self):
-        # Structured data for analysis: each relatum is a plain label tuple,
-        # not a display string. Cards show the relations with ``_listing``.
-        return {
-            "relata": tuple(self._relatum_labels(d) for d in self._ordered_relata),
-            "phi": float(self.phi),
-            "degree": len(self),
-            "purview": tuple(sorted(self.purview)),
-        }
+        relata = [unit_names(d.mechanism, d.unit_labels) for d in self._ordered_relata]
+        return plain_record(
+            relata=relata,
+            phi=self.phi,
+            degree=len(self),
+            **_purview_columns(self.purview),
+        )
 
     def _faces(self):
         """Yield the faces of the relation.
@@ -457,7 +458,16 @@ def _passes(relation, max_degree, min_phi):
     return True
 
 
-def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
+def all_relations(
+    distinctions: Sequence[Distinction],
+    min_degree: int = 2,
+    max_degree: int | None = None,
+    *,
+    parallel: bool | None = None,
+    progress: bool | None = None,
+    chunksize: int | None = None,
+    sequential_threshold: int | None = None,
+) -> Iterator[Relation]:
     """Yield every relation among a set of distinctions.
 
     Self-relations come first. Usually ``ces.relations`` or :func:`relations` is
@@ -474,8 +484,8 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
     max_degree : int, optional
         Leave out relations among more distinctions than this. If None, there is
         no limit.
-    **kwargs
-        Parallelization options that override
+    parallel, progress, chunksize, sequential_threshold : optional
+        How to divide the work among processes, in place of the values in
         ``config.infrastructure.parallel_relation_evaluation``.
 
     Yields
@@ -501,15 +511,18 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
     def worker(combination):
         return Relation(distinctions[i] for i in combination)
 
-    pkwargs = conf.parallel_kwargs(
-        config.infrastructure.parallel_relation_evaluation, **kwargs
-    )
     result = map_reduce(
         worker,
         combinations,
         desc="Evaluating relations",
         size_func=_relation_size_func([d.purview_union for d in distinctions]),
-        **pkwargs,
+        **conf.parallel_kwargs(
+            config.infrastructure.parallel_relation_evaluation,
+            parallel=parallel,
+            progress=progress,
+            chunksize=chunksize,
+            sequential_threshold=sequential_threshold,
+        ),
     )
     if result is not None:
         yield from result
@@ -741,7 +754,8 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             r._pandas_record()
             for r in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         ]
-        return records_to_frame(rows, columns=["relata", "phi", "degree", "purview"])
+        columns = ["relata", "phi", "degree", "purview", "specified_state"]
+        return records_to_frame(rows, columns=columns)
 
     def sum_phi(self):
         """Return Σφ_r, the sum of φ_r over all relations, including self-relations.
@@ -774,7 +788,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         finite.
         """
         if self._sum_phi_scaled_cached is None:
-            self._sum_phi_scaled_cached = self._sum_phi_scaled()
+            self._sum_phi_scaled_cached = self._sum_phi_moment_scaled(1)
         return self._sum_phi_scaled_cached
 
     def log2_sum_phi(self) -> float:
@@ -786,12 +800,8 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """
         return combinatorics.scaled_log2(*self.sum_phi_scaled())
 
-    def _sum_phi_scaled(self) -> tuple[float, int]:
-        total = combinatorics.ScaledSum()
-        total.add([float(relation.phi) for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
-        return total.result()
-
     def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
+        """Return the sum of φ_r to the power ``k``, as a mantissa and an exponent."""
         total = combinatorics.ScaledSum()
         total.add([float(relation.phi) ** k for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         return total.result()
@@ -827,11 +837,16 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         ------
         ValueError
             If ``k`` is not a positive integer.
+
+        Notes
+        -----
+        For :class:`AnalyticalRelations`, the cost grows as the ``k``-th power of the
+        number of units that the distinctions specify, counting a unit once for each of
+        its states.
         """
         if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
             raise ValueError(f"moment order must be a positive integer: {k}")
-        power = int(k)
-        return math.fsum(float(relation.phi) ** power for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
+        return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(int(k)))
 
     def phi_mean_std(self) -> tuple[float, float]:
         """Return the mean and the standard deviation of φ_r over all relations.
@@ -1837,81 +1852,22 @@ class AnalyticalRelations(Relations):
             ),
         )
 
-    def sum_phi_moment(self, k: int = 2) -> float:
-        """Return the sum of φ_r raised to a power, over all relations.
-
-        Self-relations are included.
-
-        Parameters
-        ----------
-        k : int, optional
-            The power. The default is the sum of squares.
-
-        Raises
-        ------
-        ValueError
-            If ``k`` is not a positive integer.
-
-        Notes
-        -----
-        The cost grows as the ``k``-th power of the number of units that the
-        distinctions specify, counting a unit once for each of its states.
-        """
-        return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(k))
-
     def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
-        if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
-            raise ValueError(f"moment order must be a positive integer: {k}")
-        power = int(k)
-        index = self._atom_index
-        atoms = sorted(index)
+        # φ_r is the smallest density of the distinctions times the number of units in
+        # the overlap. Its k-th power is therefore a sum over all k-tuples of these
+        # units. Tuples that differ only in their order contribute the same.
+        groups = {unit: set(group) for unit, group in self._atom_index.items()}
         total = combinatorics.ScaledSum()
-        if power == 1:
-            for group in index.values():
-                if len(group) >= 2:
-                    combinatorics.accumulate_minimum_among_subsets(
-                        total, *self._group_values(group, power=1)
-                    )
-        elif power == 2:
-            atom_sets = [set(index[a]) for a in atoms]
-            m = len(atoms)
-            for i in range(m):
-                gi = index[atoms[i]]
-                if len(gi) < 2:
-                    continue
+        for units in itertools.combinations_with_replacement(groups, k):
+            group = set.intersection(*(groups[unit] for unit in units))
+            if len(group) >= 2:
+                repeats = map(math.factorial, Counter(units).values())
                 combinatorics.accumulate_minimum_among_subsets(
-                    total, *self._group_values(gi, power=2)
+                    total,
+                    *self._group_values(group, power=k),
+                    multiplicity=math.factorial(k) // math.prod(repeats),
                 )
-                si = atom_sets[i]
-                for j in range(i + 1, m):
-                    group = [d for d in index[atoms[j]] if d in si]
-                    if len(group) >= 2:
-                        combinatorics.accumulate_minimum_among_subsets(
-                            total, *self._group_values(group, power=2), multiplicity=2
-                        )
-        else:
-            atom_sets = [set(index[a]) for a in atoms]
-            fact_k = math.factorial(power)
-            for combo in itertools.combinations_with_replacement(
-                range(len(atoms)), power
-            ):
-                counts = Counter(combo)
-                distinct = tuple(counts)
-                group_set = set(atom_sets[distinct[0]])
-                for idx in distinct[1:]:
-                    group_set &= atom_sets[idx]
-                    if len(group_set) < 2:
-                        break
-                if len(group_set) >= 2:
-                    mult = fact_k // math.prod(
-                        math.factorial(c) for c in counts.values()
-                    )
-                    combinatorics.accumulate_minimum_among_subsets(
-                        total,
-                        *self._group_values(list(group_set), power=power),
-                        multiplicity=mult,
-                    )
-        total.add([float(relation.phi) ** power for relation in self.self_relations])
+        total.add([float(relation.phi) ** k for relation in self.self_relations])
         return total.result()
 
     @cached_property
@@ -2208,17 +2164,6 @@ class AnalyticalRelations(Relations):
     def _sum_phi(self):
         return combinatorics.scaled_to_float(*self.sum_phi_scaled())
 
-    def _sum_phi_scaled(self) -> tuple[float, int]:
-        total = combinatorics.ScaledSum()
-        # Sum of phi excluding self-relations
-        for group in self._atom_index.values():
-            combinatorics.accumulate_minimum_among_subsets(
-                total, *self._group_values(group)
-            )
-        # Self-relations
-        total.add([float(relation.phi) for relation in self.self_relations])
-        return total.result()
-
     def _apportioned_sum_phi(self):
         total = combinatorics.ScaledSum()
         # Apportioned sum (Σ φ_r / |r|) excluding self-relations
@@ -2388,10 +2333,10 @@ def relations(
     ----------
     distinctions : ResolvedDistinctions
         The distinctions to relate, each with a single cause and effect. Those of
-        a cause-effect structure can be used directly.
-        ``system.all_distinctions()`` keeps tied causes and effects, so call
-        :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` on its
-        result first; otherwise the relations can include some that the
+        a cause-effect structure can be used directly. For the result of
+        ``system.all_distinctions()``, call
+        :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` first,
+        because it can have tied causes and effects, and distinctions that the
         cause-effect structure does not have.
     relation_computation : str, optional
         ``"ANALYTICAL"`` for totals without a list of relations, ``"CONCRETE"``
@@ -2413,8 +2358,17 @@ def relations(
     KeyError
         If ``relation_computation`` is not registered.
     TypeError
-        If options are given for ``"ANALYTICAL"``.
+        If the distinctions are an
+        :class:`~pyphi.models.distinctions.UnresolvedDistinctions`, or if options are
+        given for ``"ANALYTICAL"``.
     """
+    if isinstance(distinctions, UnresolvedDistinctions):
+        raise TypeError(
+            "these distinctions have not been compared with the state that the system "
+            "specifies, so some of them may not belong to its cause-effect structure. "
+            "Use those of system.ces(), or call "
+            "distinctions.resolve_congruence(system.sia().system_state) first"
+        )
     return relation_computations[
         fallback(relation_computation, config.formalism.iit.relation_computation)
     ](distinctions, **kwargs)
@@ -2454,7 +2408,7 @@ relation_computations = RelationComputationsRegistry()
 
 @relation_computations.register("CONCRETE")
 def concrete_relations(
-    distinctions: Iterable[Distinction], **kwargs: Any
+    distinctions: Sequence[Distinction], **kwargs: Any
 ) -> ConcreteRelations:
     """List the relations among a set of distinctions.
 
@@ -2462,7 +2416,7 @@ def concrete_relations(
 
     Parameters
     ----------
-    distinctions : Iterable[Distinction]
+    distinctions : Sequence[Distinction]
         The distinctions to relate.
     **kwargs
         Options for :func:`all_relations`, such as ``max_degree``.

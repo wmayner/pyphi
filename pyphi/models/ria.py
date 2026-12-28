@@ -52,6 +52,8 @@ from .diff import _purview_changes
 from .frozen import set_fields
 from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
+from .pandas import plain_record
+from .pandas import unit_names
 from .state_specification import StateSpecification
 from .state_specification import UnitState
 
@@ -584,39 +586,22 @@ class RepertoireIrreducibilityAnalysis(
         return Section(label="Repertoire", body=(table,))
 
     def _pandas_record(self):
-        labels = self.unit_labels
-        spec = self.specified_state
-
-        def labelled(nodes):
-            if labels is None:
-                return tuple(nodes)
-            return tuple(labels.coerce_to_labels(nodes))
-
-        return {
-            "phi": float(self.phi),
-            "direction": str(self.direction),
-            "mechanism": labelled(self.mechanism),
-            "purview": labelled(self.purview),
-            "mechanism_state": (
-                None if self.mechanism_state is None else tuple(self.mechanism_state)
+        specified = self.specified_state
+        return plain_record(
+            phi=self.phi,
+            direction=self.direction,
+            mechanism=unit_names(self.mechanism, self.unit_labels),
+            purview=unit_names(self.purview, self.unit_labels),
+            mechanism_state=self.mechanism_state,
+            current_state=self.current_state,
+            specified_state=None if specified is None else specified.state,
+            intrinsic_specification=(
+                None if specified is None else specified.intrinsic_specification
             ),
-            "current_state": (
-                None if self.current_state is None else tuple(self.current_state)
-            ),
-            "specified_state": (
-                None if spec is None else tuple(int(x) for x in spec.state)
-            ),
-            "intrinsic_specification": (
-                None if spec is None else float(spec.intrinsic_specification)
-            ),
-            "partition_margin": (
-                None if self.partition_margin is None else float(self.partition_margin)
-            ),
-            "state_margin": (
-                None if self.state_margin is None else float(self.state_margin)
-            ),
-            "effectively_tied": self.effectively_tied,
-        }
+            partition_margin=self.partition_margin,
+            state_margin=self.state_margin,
+            effectively_tied=self.effectively_tied,
+        )
 
 
 def _null_ria(

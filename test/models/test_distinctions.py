@@ -7,6 +7,7 @@ from pyphi import examples
 from pyphi.direction import Direction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.relations import relations
 from pyphi.substrate import Substrate
 from pyphi.system import System
 from pyphi.utils import powerset
@@ -59,6 +60,20 @@ def test_reducible_distinctions_are_not_part_of_a_structure():
         assert structure.distinctions.mechanisms == ((0,), (1,))
         assert structure.relations.num_relations() == 3
         assert structure == system.ces()
+
+
+def test_relations_need_distinctions_that_are_congruent_with_the_system():
+    with IIT_4_CONFIG:
+        system = examples.rule110_system()
+        # Several states tie for the one that the system specifies, so its distinctions
+        # are not compared with one of them.
+        distinctions = system.distinctions()
+        assert type(distinctions) is UnresolvedDistinctions
+        with pytest.raises(TypeError, match="resolve_congruence"):
+            relations(distinctions)
+        resolved = distinctions.resolve_congruence(system.sia().system_state)
+        number = relations(resolved).num_relations()
+        assert number == system.ces().relations.num_relations() == 11
 
 
 def test_a_mechanism_without_effect_can_be_given_with_the_others():

@@ -16,6 +16,7 @@ To use networks and results in other programs, convert them to tables or graphs:
 | To export | Call | You get |
 | --- | --- | --- |
 | The distinctions of a structure | `analysis.ces.to_pandas()` | A table with one row per distinction |
+| The relations of a structure | `analysis.relations.materialize().to_pandas()` | A table with one row per relation |
 | The main values of an analysis | `analysis.to_pandas()` | A table with one row |
 | A {doc}`sweep <sweep>` or trajectory | `result.to_pandas()` | A table with one row per system |
 | The transition probabilities | `substrate.tpm.to_pandas()`, `.to_xarray()` | A table, or an array with named axes |

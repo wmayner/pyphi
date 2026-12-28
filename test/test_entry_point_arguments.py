@@ -10,6 +10,8 @@ from pyphi import examples
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
+from pyphi.relations import all_relations
+from pyphi.relations import relations
 
 
 def test_substrate_sia_takes_subset_like_analyze():
@@ -94,6 +96,17 @@ def test_iit4_rejects_options_for_a_partition_that_only_iit3_has():
                 state=mip.specified_state,
                 partitioned_repertoire_kwargs={"mechanism_state": (0,)},
             )
+
+
+def test_functions_for_relations_reject_unknown_options():
+    with pyphi.config.override(**pyphi.iit4_2023):
+        distinctions = examples.rule110_system().ces().distinctions
+    pairs = relations(distinctions, "CONCRETE", max_degree=2)
+    assert (pairs.num_relations(), relations(distinctions).num_relations()) == (6, 11)
+    with pytest.raises(TypeError, match="max_degre"):
+        relations(distinctions, "CONCRETE", max_degre=2)
+    with pytest.raises(TypeError, match="max_degre"):
+        all_relations(distinctions, max_degre=2)
 
 
 def test_complexes_honors_formalism():

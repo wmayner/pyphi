@@ -29,6 +29,7 @@ from . import fmt
 from .explanation import Explanation
 from .explanation import Finding
 from .pandas import ToPandasMixin
+from .pandas import plain_record
 from .pandas import records_to_frame
 
 if TYPE_CHECKING:
@@ -75,10 +76,7 @@ class ExcludedCandidate(Displayable, cmp.EqualByFields, ToPandasMixin):
         return self.phi is None
 
     def _pandas_record(self) -> dict[str, Any]:
-        record: dict[str, Any] = {
-            "unit_indices": self.unit_indices,
-            "phi": float(self.phi) if self.phi is not None else None,
-        }
+        record = plain_record(unit_indices=self.unit_indices, phi=self.phi)
         if self.ii_ceiling is not None:
             record["ii_ceiling"] = self.ii_ceiling
         if self.gated:

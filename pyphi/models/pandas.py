@@ -12,8 +12,12 @@ from typing import ClassVar
 
 import numpy as np
 
+from pyphi.direction import Direction
+
 if TYPE_CHECKING:
     import pandas as pd
+
+    from pyphi.labels import UnitLabels
 
 
 def try_to_dict(obj: object) -> dict[str, Any] | object:
@@ -43,6 +47,39 @@ class ToDictMixin:
             name: try_to_dict(getattr(self, name))
             for name in (*names, *self._dict_properties)
         }
+
+
+def unit_names(
+    units: Iterable[int], unit_labels: UnitLabels | None
+) -> tuple[int | str, ...]:
+    """Return the labels of some units, or their indices if they have no labels."""
+    return tuple(units) if unit_labels is None else unit_labels.coerce_to_labels(units)
+
+
+_BUILT_IN = frozenset({str, bool, int, float, type(None)})
+
+
+def _plain(value: Any) -> Any:
+    if type(value) in _BUILT_IN:
+        return value
+    if isinstance(value, Direction):
+        return str(value)
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, float):
+        return float(value)
+    if isinstance(value, (tuple, list, np.ndarray)):
+        return tuple(map(_plain, value))
+    return value
+
+
+def plain_record(**values: Any) -> dict[str, Any]:
+    """Return a row of a table with values of built-in types, so that it can be saved.
+
+    φ values and NumPy's numbers become Python numbers, directions become strings, and
+    lists and arrays become tuples.
+    """
+    return {name: _plain(value) for name, value in values.items()}
 
 
 _DISTRIBUTION_COLUMNS = ["direction", "kind", "purview", "state", "probability"]
@@ -149,16 +186,13 @@ def distribution_rows(
     flat = distribution.flatten(repertoire)
     assert flat is not None
     states = list(all_states(alphabet)) if alphabet else [()]
-    if unit_labels is None:
-        purview_labels: tuple[Any, ...] = tuple(purview)
-    else:
-        purview_labels = tuple(unit_labels.coerce_to_labels(purview))
+    names = unit_names(purview, unit_labels)
     direction_label = str(direction)
     return [
         {
             "direction": direction_label,
             "kind": kind,
-            "purview": purview_labels,
+            "purview": names,
             "state": tuple(state),
             "probability": float(prob),
         }

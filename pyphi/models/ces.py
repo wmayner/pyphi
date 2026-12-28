@@ -754,15 +754,9 @@ class CauseEffectStructure(
         Their combination contains only the distinctions that agree in purviews,
         φ and repertoires. The configurations are not compared.
         """
-        from pyphi.condensation import _sia_unit_indices
-
-        mine = (
-            _sia_unit_indices(self.sia),
-            getattr(self.sia, "current_state", None),
-        )
-        theirs = (
-            _sia_unit_indices(other.sia),
-            getattr(other.sia, "current_state", None),
+        mine, theirs = (
+            tuple(getattr(sia, name, None) for name in ("unit_indices", "current_state"))
+            for sia in (self.sia, other.sia)
         )
         if mine != theirs:
             raise ValueError(
