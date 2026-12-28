@@ -278,10 +278,12 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
             ("ces", None),
             ("ces", CESScope.up_to_order(1)),
         ):
-            weights, capped = _cell_weights(cells, {"xor": sub}, compute, scope, True)
+            weights, capped, uncounted = _cell_weights(
+                cells, {"xor": sub}, compute, scope, True
+            )
             requested = estimate_analysis(sub, compute=compute, scope=scope)
             expected = requested.total_units + base.system_partition_units
             if compute == "sia" or scope is not None:
                 expected += full.distinction_units
             assert weights == [expected]
-            assert capped == [False]
+            assert capped == uncounted == [False]

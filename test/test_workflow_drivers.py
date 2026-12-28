@@ -16,7 +16,6 @@ import pytest
 import pyphi
 from pyphi import CoverageReport
 from pyphi import PhiPosterior
-from pyphi import Substrate
 from pyphi import SubstratePosterior
 from pyphi import analyze
 from pyphi import analyze_trajectory
@@ -604,14 +603,6 @@ def test_edge_probability_binary_fast_path_matches_general_tv():
 # ---- Dynamics validation, fast sampling, streaming & parallel mean_dynamics -
 
 
-@pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])
-def test_state_by_node_simulate_rejects_invalid_probabilities(bad):
-    tpm = np.full((2, 2, 2), 0.5)
-    tpm[0, 1, 0] = bad
-    with pytest.raises(ValueError, match="state-by-unit TPM"):
-        dynamics.simulate(tpm, (0, 0), timesteps=5, seed=0)
-
-
 def test_settle_and_most_probable_reject_dataframe_and_bad_args():
     labels = pd.Index([(0,), (1,)])
     df = pd.DataFrame([[0.5, 0.5], [0.5, 0.5]], index=labels, columns=labels)
@@ -622,8 +613,6 @@ def test_settle_and_most_probable_reject_dataframe_and_bad_args():
     tpm = np.ones((2, 2, 2))
     with pytest.raises(ValueError, match="non-negative"):
         dynamics.settle(tpm, (1, 1), max_steps=-1)
-    with pytest.raises(ValueError, match="length equal to the number of units"):
-        dynamics.most_probable_next_state(tpm, (0, 0, 0))
 
 
 def test_mean_dynamics_edge_cases_and_parallel_parity():
@@ -654,42 +643,3 @@ def test_mean_dynamics_edge_cases_and_parallel_parity():
             dynamics.mean_dynamics(sub, repetitions=2, initial_state=(0, 0, 0))
         with pytest.raises(TypeError, match="unexpected keyword argument"):
             dynamics.mean_dynamics(sub, repetitions=2, bogus=1)
-
-
-def test_sample_row_never_enters_zero_mass_trailing_states():
-    """Mixed-alphabet and trailing-zero rows never sample zero-mass states."""
-    from pyphi.dynamics import _sample_row
-
-    class _EdgeRng:
-        def __init__(self, values):
-            self._it = iter(values)
-
-        def random(self):
-            return next(self._it)
-
-    # Unit 0 binary with p1=0, Unit 1 ternary with trailing zero [0.3, 0.0, 0.0],
-    # Unit 2 ternary with middle and trailing zeros [0.0, 0.7, 0.0].
-    dists = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.3, 0.0, 0.0],
-            [0.0, 0.7, 0.0],
-        ]
-    )
-    for draw in (0.0, 0.5, np.nextafter(1.0, 0.0), 1.0):
-        out = _sample_row(dists, (2, 3, 3), _EdgeRng([draw, draw, draw]))
-        assert out == (0, 0, 1)
-
-
-def test_sample_row_matches_reference_ternary_draws():
-    """Fast _sample_row matches exact cumulative-distribution sampling on mixed alphabets."""
-    sub = Substrate(
-        marginals=[
-            np.full((3, 2, 3), [0.1, 0.6, 0.3]),
-            np.full((3, 2, 2), [0.3, 0.7]),
-        ],
-        alphabet=(3, 2),
-    )
-    from_sub = dynamics.simulate(sub, (0, 0), timesteps=200, seed=123)
-    from_joint = dynamics.simulate(sub.joint_tpm(), (0, 0), timesteps=200, seed=123)
-    assert from_sub == from_joint

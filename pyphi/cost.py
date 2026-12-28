@@ -588,9 +588,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     -----
     If ``walk_capped`` is ``True``, the work for mechanisms includes only the
     mechanisms of one unit, and the mechanism of all units over the purview of all
-    units. With a ``scope`` or a custom partition scheme, it is 0. A small
-    ``total_units`` or ``estimated_seconds`` then does not mean that the analysis is
-    feasible. Estimate again with a larger ``limit``.
+    units. With a ``scope`` or a custom partition scheme, it is what was counted
+    before the limit. A small ``total_units`` or ``estimated_seconds`` then does not
+    mean that the analysis is feasible. Estimate again with a larger ``limit``.
 
     IIT 3.0 has no specified state of the system and no relations, so the counts
     for them are ``None``, as are ``possible_distinctions`` and
@@ -1161,8 +1161,10 @@ def _count_scoped_distinctions(
     counter: _Counter,
     *,
     fast_mech: bool,
-) -> tuple[int, int, int, int]:
-    """Count ``(mechanisms, purview_evaluations, sweeps, work_units)`` under a scope."""
+) -> tuple[int, int, int, int, bool]:
+    """Count ``(mechanisms, purview_evaluations, sweeps, work_units, walk_capped)``
+    under a scope.
+    """
     from pyphi.direction import Direction
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
@@ -1171,35 +1173,38 @@ def _count_scoped_distinctions(
     purview_evaluations = 0
     sweeps = 0
     work_units = 0
-    for direction in (Direction.CAUSE, Direction.EFFECT):
-        for mechanism in enumerate_scoped_mechanisms_from_cm(
-            substrate.cm,
-            indices,
-            unit_scope,
-            directions=(direction,),
-            only_positive_phi=True,
-            on_step=lambda: counter.charge(1),
-        ):
-            for purview in _purviews(
-                substrate,
+    try:
+        for direction in (Direction.CAUSE, Direction.EFFECT):
+            for mechanism in enumerate_scoped_mechanisms_from_cm(
+                substrate.cm,
                 indices,
-                direction,
-                mechanism,
                 unit_scope,
-                counter,
-                cm_masks=cm_masks,
+                directions=(direction,),
+                only_positive_phi=True,
+                on_step=lambda: counter.charge(1),
             ):
-                purview_evaluations += 1
-                raw = _pair_count(scheme, formula, mechanism, purview, counter)
-                sweeps += raw
-                work_units += pair_work_units(
-                    len(mechanism),
-                    len(purview),
+                for purview in _purviews(
+                    substrate,
+                    indices,
                     direction,
-                    raw_sweeps=raw,
-                    fast_kernel_enabled=fast_mech,
-                )
-    return mechanisms, purview_evaluations, sweeps, work_units
+                    mechanism,
+                    unit_scope,
+                    counter,
+                    cm_masks=cm_masks,
+                ):
+                    purview_evaluations += 1
+                    raw = _pair_count(scheme, formula, mechanism, purview, counter)
+                    sweeps += raw
+                    work_units += pair_work_units(
+                        len(mechanism),
+                        len(purview),
+                        direction,
+                        raw_sweeps=raw,
+                        fast_kernel_enabled=fast_mech,
+                    )
+    except _LimitReached:
+        return mechanisms, purview_evaluations, sweeps, work_units, True
+    return mechanisms, purview_evaluations, sweeps, work_units, False
 
 
 def _count_unscoped_distinctions(
@@ -1327,34 +1332,35 @@ def _count_unscoped_distinctions(
                 )
         return nsets, purview_evaluations, sweeps, work_units, walk_capped
 
-    mechanisms = 0
     purview_evaluations = 0
     sweeps = 0
     work_units = 0
     cm_masks = connectivity._cm_masks(substrate.cm)
-    for mechanism in _axis_candidates(indices, None, counter):
-        mechanisms += 1
-        for direction in (Direction.CAUSE, Direction.EFFECT):
-            for purview in _purviews(
-                substrate,
-                indices,
-                direction,
-                mechanism,
-                None,
-                counter,
-                cm_masks=cm_masks,
-            ):
-                purview_evaluations += 1
-                raw = _pair_count(scheme, formula, mechanism, purview, counter)
-                sweeps += raw
-                work_units += pair_work_units(
-                    len(mechanism),
-                    len(purview),
+    try:
+        for mechanism in _axis_candidates(indices, None, counter):
+            for direction in (Direction.CAUSE, Direction.EFFECT):
+                for purview in _purviews(
+                    substrate,
+                    indices,
                     direction,
-                    raw_sweeps=raw,
-                    fast_kernel_enabled=fast_mech,
-                )
-    return mechanisms, purview_evaluations, sweeps, work_units, False
+                    mechanism,
+                    None,
+                    counter,
+                    cm_masks=cm_masks,
+                ):
+                    purview_evaluations += 1
+                    raw = _pair_count(scheme, formula, mechanism, purview, counter)
+                    sweeps += raw
+                    work_units += pair_work_units(
+                        len(mechanism),
+                        len(purview),
+                        direction,
+                        raw_sweeps=raw,
+                        fast_kernel_enabled=fast_mech,
+                    )
+    except _LimitReached:
+        return nsets, purview_evaluations, sweeps, work_units, True
+    return nsets, purview_evaluations, sweeps, work_units, False
 
 
 def _estimate_analysis(
@@ -1442,7 +1448,6 @@ def _estimate_analysis(
         ):
             system_partition_count = _system_partition_count(m, counter, indices)
         if counts_distinctions:
-            mechanisms = purview_evaluations = sweeps = distinction_work_units = 0
             scheme = _mechanism_scheme()
             formula = _mechanism_formula(scheme)
             if unit_scope is not None:
@@ -1451,6 +1456,7 @@ def _estimate_analysis(
                     purview_evaluations,
                     sweeps,
                     distinction_work_units,
+                    walk_capped,
                 ) = _count_scoped_distinctions(
                     substrate,
                     indices,
@@ -1480,9 +1486,9 @@ def _estimate_analysis(
             # scoped structure (or just the SIA) was requested.
             if counts_distinctions and unit_scope is None:
                 iit3_per_cut_units = distinction_work_units
-            else:
+            elif not walk_capped:
                 scheme = _mechanism_scheme()
-                _, _, _, iit3_per_cut_units, capped_cuts = _count_unscoped_distinctions(
+                _, _, _, iit3_per_cut_units, walk_capped = _count_unscoped_distinctions(
                     substrate,
                     indices,
                     scheme,
@@ -1490,7 +1496,6 @@ def _estimate_analysis(
                     counter,
                     fast_mech=False,
                 )
-                walk_capped |= capped_cuts
     except _LimitReached as reached:
         walk_capped = True
         if counts_system_partitions and system_partition_count is None:

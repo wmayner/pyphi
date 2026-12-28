@@ -15,9 +15,6 @@ kernelspec:
 subsystems in a single call, and collects every result into
 one long-format DataFrame. It saves you from writing the nested loops,
 building each `System` by hand, and stitching the results back together.
-(To vary the substrate's *parameters* — its connection weights — rather than
-its state or the candidate system, see
-{doc}`Explore substrate parameter landscapes <landscape>`.)
 
 ```{code-cell} python
 import pyphi
@@ -121,6 +118,29 @@ vary, they stay ordinary columns. To index the table by one of them, call
 ```{code-cell} python
 result.df.set_index("state")["phi"].round(6)
 ```
+
+## Comparing substrates
+
+The first argument can also be a list of substrates, or a mapping. The keys of
+a mapping label the rows. They can be names, or numbers such as the values of a
+parameter. Here is the mean φ_s over all states of the same network with
+different amounts of noise:
+
+```{code-cell} python
+import numpy as np
+
+p_on = np.asarray(substrate.tpm)
+noisy = {
+    noise: pyphi.Substrate((1 - noise) * p_on + noise / 2, cm=substrate.cm)
+    for noise in (0.0, 0.1, 0.2)
+}
+noise_sweep = pyphi.sweep(noisy, states="all")
+noise_sweep.df.groupby("substrate")["phi"].mean().round(6)
+```
+
+To follow one state over a range of a parameter, and to see where another
+partition or specified state is selected, see {doc}`Explore substrate parameter
+landscapes <landscape>`.
 
 ## Choosing what to compute
 

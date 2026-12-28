@@ -101,8 +101,44 @@ def test_admission_control_warns_and_strict_raises(tmp_path):
         )
 
 
+def test_a_cell_whose_work_cannot_be_counted_is_reported(monkeypatch):
+    """A partial count says nothing about whether the cell is feasible."""
+    from pyphi.campaign import plan as planning
+    from pyphi.campaign.campaign import Campaign
+    from pyphi.scope import CESScope
+    from test.golden.perf_fixtures import noisy_ring
+
+    count = planning.estimate_analysis
+    monkeypatch.setattr(
+        planning,
+        "estimate_analysis",
+        lambda *args, **kwargs: count(*args, **{**kwargs, "limit": 1_000}),
+    )
+    request = {
+        "states": [(0,) * 7, (1,) * 7],
+        "formalisms": "IIT_4_0_2026",
+        "compute": "ces",
+        "scope": CESScope.up_to_order(3),
+    }
+    ring = noisy_ring(7, seed=0)
+    with pytest.warns(PyPhiWarning, match="could not be counted"):
+        plan = Campaign.sweep(ring, **request)
+    assert len(plan.warnings) == 2
+    assert plan.total_units > 10_000
+    with pytest.raises(ValueError, match="could not be counted"):
+        Campaign.sweep(ring, strict=True, **request)
+
+
 def _double_phi(system):
     return 2.0
+
+
+@pytest.mark.parametrize("label", ["T=0.3", 0.3, "a/b"])
+def test_labels_must_fit_in_file_names(label):
+    substrates = {label: examples.basic_substrate()}
+    for plan in (Campaign.sweep, Campaign.ces):
+        with pytest.raises(ValueError, match="file names"):
+            plan(substrates, states=(1, 0, 0))
 
 
 def test_callable_compute_recorded_by_reference(tmp_path):

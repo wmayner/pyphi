@@ -17,6 +17,7 @@ from pyphi.dynamics import most_probable_next_state
 from pyphi.dynamics import number_of_units
 from pyphi.dynamics import settle
 from pyphi.dynamics import simulate
+from pyphi.exceptions import InvalidTPM
 from pyphi.exceptions import NonConvergenceError
 
 
@@ -70,10 +71,12 @@ def test_simulate_deterministic_tpm():
     assert path == [(0, 0), (1, 1), (1, 1)]
 
 
-def test_simulate_rejects_wrong_length_initial_state():
+@pytest.mark.parametrize("state", [(0,), (0, 0, 0)])
+def test_a_state_needs_one_entry_per_unit(state):
     tpm = np.ones((2, 2, 2))
-    with pytest.raises(ValueError, match="initial_state"):
-        simulate(tpm, initial_state=(0, 0, 0), timesteps=2, seed=0)
+    for call in (simulate, settle, most_probable_next_state):
+        with pytest.raises(ValueError, match="one entry per unit"):
+            call(tpm, state)
 
 
 def test_mean_dynamics_deterministic():
@@ -145,15 +148,9 @@ def test_settle_raises_when_settling_time_exceeds_max_steps():
     assert settle(tpm, (0, 0), max_steps=2) == [(0, 0), (1, 0), (1, 1)]
 
 
-def test_simulate_timesteps_none_with_mapping_clamp_raises():
-    tpm = np.full((2, 2, 2), 0.5)
-    with pytest.raises(ValueError, match="timesteps=None"):
-        simulate(
-            tpm,
-            timesteps=None,
-            initial_state=(0, 0),
-            rng=np.random.default_rng(0),
-        )
+def test_simulate_needs_a_length_unless_the_clamps_give_it():
+    with pytest.raises(TypeError, match="timesteps must be an integer"):
+        simulate(np.full((2, 2, 2), 0.5), (0, 0), timesteps=None, seed=0)
 
 
 def test_simulate_seed_reproducible():
@@ -227,11 +224,6 @@ def test_settle_explicit_alphabet():
     joint[..., 1, 2] = 1.0
     assert settle(joint, (0, 0)) == [(0, 0), (2, 2)]
     assert settle(joint, (2, 2)) == [(2, 2)]
-
-
-def test_settle_rejects_wrong_length_initial_state():
-    with pytest.raises(ValueError, match="initial_state"):
-        settle(_ternary_cycle_joint(), (0, 0, 0))
 
 
 def test_mean_dynamics_explicit_alphabet():
@@ -346,6 +338,74 @@ def test_state_by_node_form_accepts_any_state_sequence(state):
         settle(tpm, state)
 
 
+def _in_every_form(state_by_unit):
+    """The same dynamics in every form that a simulation accepts."""
+    substrate = pyphi.Substrate(state_by_unit)
+    states = pd.Index(list(utils.all_states(substrate.size)), tupleize_cols=False)
+    joint = convert.state_by_unit2state_by_state(state_by_unit)
+    return {
+        "Substrate": substrate,
+        "FactoredTPM": substrate.tpm,
+        "state-by-unit": state_by_unit,
+        "state-by-state": joint,
+        "explicit": np.asarray(substrate.joint_tpm()),
+        "DataFrame": pd.DataFrame(joint, index=states, columns=states),
+    }
+
+
+FORMS = [
+    "Substrate",
+    "FactoredTPM",
+    "state-by-unit",
+    "state-by-state",
+    "explicit",
+    "DataFrame",
+]
+
+
+def test_a_seed_gives_the_same_trajectory_in_every_form_but_a_dataframe():
+    forms = _in_every_form(_noisy_three_unit_tpm_2d())
+    assert list(forms) == FORMS
+    del forms["DataFrame"]
+    paths = [simulate(tpm, timesteps=50, seed=3) for tpm in forms.values()]
+    assert all(path == paths[0] for path in paths)
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("state", [(-1, 0, 0), (2, 0, 0), (0.7, 0, 0)])
+def test_a_state_that_a_unit_does_not_have_is_rejected(form, state):
+    tpm = _in_every_form(_noisy_three_unit_tpm_2d())[form]
+    with pytest.raises(ValueError, match="state"):
+        simulate(tpm, state, timesteps=3, seed=0)
+    if form != "DataFrame":
+        with pytest.raises(ValueError, match="state"):
+            settle(tpm, state)
+        with pytest.raises(ValueError, match="state"):
+            most_probable_next_state(tpm, state)
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("clamp", [{0: -1}, {0: 5}, {0: 0.5}, {-1: 1}, {7: 1}])
+def test_a_clamp_of_a_unit_or_state_that_does_not_exist_is_rejected(form, clamp):
+    tpm = _in_every_form(_noisy_three_unit_tpm_2d())[form]
+    for clamps in (clamp, [{}, clamp]):
+        with pytest.raises(ValueError, match=r"unit|state"):
+            simulate(tpm, (0, 0, 0), timesteps=3, clamp=clamps, seed=0)
+    if form != "DataFrame":
+        with pytest.raises(ValueError, match=r"unit|state"):
+            settle(tpm, (0, 0, 0), clamp=clamp)
+        with pytest.raises(ValueError, match=r"unit|state"):
+            mean_dynamics(tpm, repetitions=1, timesteps=3, clamp=clamp, seed=0)
+
+
+def test_a_transition_to_a_state_without_a_row_is_an_error():
+    states = pd.Index([(0,), (1,)], tupleize_cols=False)
+    tpm = pd.DataFrame([[0.0, 1.0]], index=states[:1], columns=states)
+    assert simulate(tpm, (0,), timesteps=2, seed=0) == [(0,), (1,)]
+    with pytest.raises(ValueError, match=r"no row for state \(1,\)"):
+        simulate(tpm, (0,), timesteps=3, seed=0)
+
+
 # -- State-by-state rows ----------------------------------------------------------
 
 
@@ -372,13 +432,13 @@ def test_state_by_state_row_total_above_one_reaches_every_positive_state():
 
 
 class _FixedDraw:
-    """Stand-in generator whose uniform draw is a fixed value."""
+    """Stand-in generator whose uniform draws are a fixed value."""
 
     def __init__(self, value):
         self.value = value
 
-    def random(self):
-        return self.value
+    def random(self, size=None):
+        return self.value if size is None else np.full(size, self.value)
 
 
 @pytest.mark.parametrize("draw", [0.999999464, np.nextafter(1.0, 0.0)])
@@ -386,8 +446,6 @@ def test_state_by_state_single_precision_rows_never_sample_zero_probability(draw
     """Rows normalized in single precision have a cumulative total slightly
     below 1. A uniform draw in that gap must land on a state with positive
     probability, not on the last column."""
-    from pyphi.dynamics import _state_by_state_stepper
-
     n_states = 4096
     row = np.random.default_rng(0).random(n_states).astype(np.float32)
     row[-1] = 0.0
@@ -395,18 +453,16 @@ def test_state_by_state_single_precision_rows_never_sample_zero_probability(draw
     assert float(np.cumsum(row.astype(float))[-1]) != 1.0
     columns = pd.Index([(k,) for k in range(n_states)])
     tpm = pd.DataFrame(row[np.newaxis, :], index=pd.Index([(0,)]), columns=columns)
-    step = _state_by_state_stepper(tpm, _FixedDraw(draw))
-    (nxt,) = step((0,))
+    _, (nxt,) = simulate(tpm, (0,), timesteps=2, rng=_FixedDraw(draw))
     assert row[nxt] > 0
 
 
-@pytest.mark.parametrize("layout", ["state-by-state", "explicit"])
 @pytest.mark.parametrize(
     "scale",
     [np.finfo(float).max, np.nextafter(0.0, 1.0)],
     ids=["largest-finite", "smallest-positive"],
 )
-def test_common_row_scale_keeps_the_seeded_sample_path(layout, scale):
+def test_common_row_scale_keeps_the_seeded_sample_path(scale):
     """Equal weights stay equiprobable even when their sum would overflow."""
     normal = np.tile([1.0, 1.0, 0.0], (3, 1))
     weights = normal.copy()
@@ -414,21 +470,25 @@ def test_common_row_scale_keeps_the_seeded_sample_path(layout, scale):
     original = weights.copy()
 
     def simulate_rows(rows):
-        model = _ternary_frame(rows) if layout == "state-by-state" else rows[:, None, :]
-        return simulate(model, (0,), timesteps=256, seed=8)
+        return simulate(_ternary_frame(rows), (0,), timesteps=256, seed=8)
 
     with np.errstate(over="raise", invalid="raise"):
         np.testing.assert_array_equal(simulate_rows(weights), simulate_rows(normal))
     np.testing.assert_array_equal(weights, original)
 
 
-@pytest.mark.parametrize("draw,expected", [(0.0, 0), (0.5, 2), (1.0, 2)])
-def test_joint_sampler_skips_empty_intervals_and_trailing_zeros(draw, expected):
-    from pyphi.dynamics import _state_by_state_stepper
-
+@pytest.mark.parametrize("draw", [0.0, 0.25, 0.5, np.nextafter(1.0, 0.0)])
+@pytest.mark.parametrize(
+    "row", [[1.0, 0.0, 1.0, 0.0], [0.0, 0.5, 0.0, 0.0], [0.0, 0.0, 0.3, 0.7]]
+)
+def test_a_state_with_probability_zero_is_never_drawn(row, draw):
     states = pd.Index([(0,), (1,), (2,), (3,)])
-    frame = pd.DataFrame([[1.0, 0.0, 1.0, 0.0]], index=states[:1], columns=states)
-    assert _state_by_state_stepper(frame, _FixedDraw(draw))((0,)) == (expected,)
+    frame = pd.DataFrame([row] * 4, index=states, columns=states)
+    explicit = np.tile(row, (4, 1))[:, None, :] / np.sum(row)
+    expected = (int(np.searchsorted(np.cumsum(row) / np.sum(row), draw, "right")),)
+    assert row[expected[0]] > 0
+    for tpm in (frame, explicit):
+        assert simulate(tpm, (0,), timesteps=2, rng=_FixedDraw(draw))[1] == expected
 
 
 @pytest.mark.parametrize(
@@ -446,20 +506,30 @@ def test_state_by_state_rejects_rows_that_cannot_be_sampled(rows):
         simulate(_ternary_frame(rows), (0,), timesteps=5, seed=0)
 
 
-def test_explicit_alphabet_rejects_all_zero_distribution():
-    joint = np.zeros((3, 1, 3))
-    joint[0, 0, 1] = 1.0
-    joint[1, 0, 1] = 1.0  # unit state 2 has an all-zero next-state distribution
-    with pytest.raises(ValueError, match="explicit-alphabet TPM"):
-        simulate(joint, (0,), timesteps=3, seed=0)
+def test_units_with_different_numbers_of_states_are_drawn_from_their_distributions():
+    # Two states for A, three for B, which is more often in the state 2 if A is ON.
+    b_next = np.array([[0.5, 0.25, 0.25], [0.2, 0.2, 0.6]])
+    substrate = pyphi.Substrate.from_factors(
+        [np.array([0.3, 0.7]), b_next], parents=[(), (0,)], alphabet=(2, 3)
+    )
+    path = simulate(substrate, (0, 0), timesteps=40_000, seed=0)
+    assert np.mean([a for a, _ in path]) == pytest.approx(0.7, abs=0.01)
+    for a in (0, 1):
+        after = [new[1] for old, new in itertools.pairwise(path) if old[0] == a]
+        shares = np.bincount(after, minlength=3) / len(after)
+        np.testing.assert_allclose(shares, b_next[a], atol=0.015)
 
 
-def test_explicit_alphabet_unnormalized_distribution_sampled_proportionally():
-    joint = np.zeros((3, 1, 3))
-    joint[..., 0, :] = [1.0, 0.5, 0.5]  # total 2
-    path = simulate(joint, (0,), timesteps=20_000, seed=0)
-    shares = [path.count((k,)) / len(path) for k in range(3)]
-    assert np.allclose(shares, [0.5, 0.25, 0.25], atol=0.02)
+@pytest.mark.parametrize("bad", [-0.1, 1.1, np.nan, np.inf])
+def test_arrays_must_hold_probabilities(bad):
+    state_by_unit = np.full((2, 2, 2), 0.5)
+    state_by_unit[0, 1, 0] = bad
+    explicit = np.stack([1 - state_by_unit, state_by_unit], axis=-1)
+    for tpm in (state_by_unit, explicit):
+        with pytest.raises(InvalidTPM):
+            simulate(tpm, (0, 0), timesteps=5, seed=0)
+        with pytest.raises(InvalidTPM):
+            mean_dynamics(tpm, repetitions=1, timesteps=5, seed=0)
 
 
 # -- mean_dynamics clamps ---------------------------------------------------------
@@ -522,11 +592,11 @@ def test_dynamics_accepts_substrate_and_factored_tpm():
 def test_explicit_index_states_keep_their_positions_in_dynamics(index):
     sub = pyphi.Substrate(np.array([[0.0], [1.0]]), state_space=(1, 2))
     state = sub.state_from_indices((index,))
-    for initial in (state, (index + 1,)):
-        path = sub.simulate(initial, timesteps=2, seed=1)
+    for tpm, initial in itertools.product((sub, sub.tpm), (state, (index + 1,))):
+        path = simulate(tpm, initial, timesteps=2, seed=1)
         assert path == [(index,), (index,)]
-        step = most_probable_next_state(sub, initial)
-        settled = settle(sub, initial)
+        step = most_probable_next_state(tpm, initial)
+        settled = settle(tpm, initial)
         assert step == (index,)
         assert settled == [(index,)]
         for generated in (*path, step, *settled):

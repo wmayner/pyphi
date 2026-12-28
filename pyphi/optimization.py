@@ -18,6 +18,7 @@ import contextlib
 import functools
 import math
 import time
+import warnings
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -58,10 +59,11 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
+from pyphi.warnings import PyPhiWarning
 
-# Rank-based DE selection only needs unreachable to compare worse than any real
-# candidate; a fixed large sentinel (internal minimization convention) suffices.
-_UNREACHABLE_PENALTY = 1e18
+# Infinite, because scipy takes candidates with the same finite score for a
+# converged population and stops.
+_UNREACHABLE_SCORE = math.inf
 
 # For the clamped objectives the caller controls the early stop.
 _CLAMPED_QUANTITIES = frozenset({"phi", "normalized_phi"})
@@ -432,6 +434,28 @@ def _eval_batch(
     )
 
 
+def _without_repeats(
+    objective: Callable[[NDArray[Any]], NDArray[Any]],
+) -> Callable[[NDArray[Any]], NDArray[Any]]:
+    """Answer a repeated request for a population from memory.
+
+    scipy asks for the scores of a population a second time if none of them was
+    finite.
+    """
+    last: tuple[NDArray[Any], NDArray[Any]] | None = None
+
+    def scores_of(population: NDArray[Any]) -> NDArray[Any]:
+        nonlocal last
+        if last is not None and np.array_equal(population, last[0]):
+            scores, last = last[1], None
+            return scores
+        scores = objective(population)
+        last = (population.copy(), scores) if np.all(np.isinf(scores)) else None
+        return scores
+
+    return scores_of
+
+
 def _validate_bounds(
     bounds: Sequence[tuple[float, float]],
 ) -> list[tuple[float, float]]:
@@ -571,7 +595,8 @@ def optimize(
     OptimizationResult
         The best parameters (``best_params``), the value reached
         (``best_objective``), the substrate and its analysis (``best_substrate``,
-        ``best_sia``), and the table of all candidates (``trajectory``).
+        ``best_sia``), and the table of all candidates (``trajectory``). If no
+        candidate was reachable, there is a warning, and the value is ``NaN``.
 
     Raises
     ------
@@ -707,7 +732,7 @@ def optimize(
             use_parallel,
             skip=skip_unreachable,
         )
-        scores = np.empty(len(evaluated))
+        scores = np.full(len(evaluated), _UNREACHABLE_SCORE)
         for member, (theta, row) in enumerate(zip(thetas, evaluated, strict=True)):
             record = {
                 "eval": len(rows),
@@ -724,21 +749,13 @@ def optimize(
             }
             rows.append(record)
             value = record["objective"]
-            is_valid_value = value is not None and not math.isnan(float(value))
-            if is_valid_value:
-                improved = (
-                    float(value) > best_value
-                    if goal == "maximize"
-                    else float(value) < best_value
-                )
-                if best_index is None or improved:
-                    best_index = len(rows) - 1
-                    best_value = float(value)
-                    best_sia_seen = row["_sia"]
-            if row["reachable"] and is_valid_value:
-                scores[member] = sign * float(value)
-            else:
-                scores[member] = _UNREACHABLE_PENALTY
+            if value is None or math.isnan(float(value)):
+                continue
+            scores[member] = sign * float(value)
+            if best_index is None or scores[member] < sign * best_value:
+                best_index = len(rows) - 1
+                best_value = float(value)
+                best_sia_seen = row["_sia"]
         generation += 1
         bar.update(1)
         return scores
@@ -756,7 +773,7 @@ def optimize(
 
     try:
         outcome = differential_evolution(
-            checked_objective,
+            _without_repeats(checked_objective),
             box,
             rng=np.random.default_rng(seed),
             maxiter=maxiter,
@@ -776,6 +793,7 @@ def optimize(
         bar.close()
 
     trajectory = pd.DataFrame(rows)
+    n_unreachable = int(np.count_nonzero(~trajectory["reachable"].to_numpy()))
     # Derive the best from the logged evaluations (not `outcome`) so
     # best_params / best_sia / best_objective stay mutually consistent and
     # match the table. The running best skips NaN (unreachable) rows and
@@ -788,7 +806,13 @@ def optimize(
         best_params = trajectory.iloc[best_row][param_cols].to_numpy(dtype=float)
         best_sia = best_sia_seen
     else:
-        # Every candidate was dynamically unreachable — no meaningful optimum.
+        warnings.warn(
+            f"no candidate has a value, so there is no best one: state {state_arg} "
+            f"was unreachable for {n_unreachable} of the {len(trajectory)} candidates. "
+            "Try other bounds or a larger popsize",
+            PyPhiWarning,
+            stacklevel=2,
+        )
         best_objective = math.nan
         best_params = np.asarray(outcome.x, dtype=float)
         best_sia = None
@@ -840,7 +864,7 @@ def optimize(
         },
         config_snapshot=config_snapshot,
         n_evaluations=len(trajectory),
-        n_unreachable=int(np.count_nonzero(~trajectory["reachable"].to_numpy())),
+        n_unreachable=n_unreachable,
         config=resolved_config,
         provenance=Provenance.capture(
             wall_time=time.perf_counter() - start,

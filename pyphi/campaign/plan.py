@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import math
+import re
 import warnings
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -90,6 +91,9 @@ __all__ = [
 
 _ORDERINGS = (None, "bottleneck_first")
 
+_COUNT_LIMIT = 10_000_000
+"""Steps to spend counting the work of one cell, which can take about a minute."""
+
 
 def _axis_as_json(axis: Any, name: str) -> Any:
     """Return a sweep axis as its mode string or as a list of lists."""
@@ -112,28 +116,54 @@ def _pack(
     return [sorted(b) for b in bins]
 
 
+def _labeled_substrates(substrates: Any) -> list[tuple[Any, Any]]:
+    """Return labeled substrates, whose labels can be part of a file name."""
+    labeled = _normalize_substrates(substrates)
+    for label, _ in labeled:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(label)):
+            raise ValueError(
+                f"substrate label {label!r} must match [A-Za-z0-9_-]+, since a "
+                "campaign uses the labels in file names"
+            )
+    return labeled
+
+
 def _cell_weights(
     cells: list[tuple[Any, str | None, tuple[int, ...], tuple[int, ...]]],
     substrate_map: dict[Any, Any],
     compute_name: str | None,
     scope: CESScope | None,
     congruent: bool,
-) -> tuple[list[float], list[bool]]:
-    """Estimate the work of each cell, and whether each estimate is partial.
+) -> tuple[list[float], list[bool], list[bool]]:
+    """Estimate the work of each cell.
 
-    The work that is the same for every state is counted once for each
-    substrate, version and subset. A check for each state then adds the work of
-    extra partition searches, and of an unrestricted distinction search, when
-    its intrinsic specification is tied.
+    Also return whether each estimate leaves out work that may be needed, and
+    whether that is because counting stopped at :data:`_COUNT_LIMIT`.
+
+    The work that is the same for every state is counted once for each version,
+    subset and network of connections, since it doesn't depend on the
+    probabilities. A check for each state then adds the work of extra partition
+    searches, and of an unrestricted distinction search, when its intrinsic
+    specification is tied.
     """
     from pyphi.system import System
 
     if compute_name is None:
-        return [1.0] * len(cells), [False] * len(cells)
+        none = [False] * len(cells)
+        return [1.0] * len(cells), none, none
+    networks = {
+        label: (
+            substrate.cm.tobytes(),
+            substrate.factored_tpm.alphabet_sizes,
+            tuple(map(substrate.factored_tpm.parents, substrate.unit_indices)),
+            tuple(substrate.unit_labels),
+        )
+        for label, substrate in substrate_map.items()
+    }
     memo = {}
-    weights, capped = [], []
+    weights, capped, uncounted = [], [], []
     for label, formalism, subset, state in cells:
-        key = (label, formalism, subset)
+        key = (networks[label], formalism, subset)
         with config.override(**_formalism_preset(formalism), progress_bars=False):
             if key not in memo:
                 memo[key] = estimate_analysis(
@@ -142,9 +172,11 @@ def _cell_weights(
                     compute=compute_arg(compute_name),
                     scope=scope,
                     congruent=congruent,
+                    limit=_COUNT_LIMIT,
                 )
             est = memo[key]
             weight, was_capped = est.total_units, est.capped
+            uncounted.append(bool(est.walk_capped))
             if est.conditional_composition:
                 try:
                     system = System.from_indices(
@@ -161,7 +193,7 @@ def _cell_weights(
                     was_capped |= reserve.capped
             weights.append(float(weight or est.mechanisms or 1))
             capped.append(was_capped)
-    return weights, capped
+    return weights, capped, uncounted
 
 
 def _split_computable_cells(
@@ -640,7 +672,7 @@ def plan_sweep(
 
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
-    labeled = _normalize_substrates(substrates)
+    labeled = _labeled_substrates(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
@@ -652,19 +684,29 @@ def plan_sweep(
     else:
         skip_uncomputable = on_unreachable_mode == "skip"
 
-    weights, capped = _cell_weights(cells, substrate_map, compute_name, scope, congruent)
+    weights, capped, uncounted = _cell_weights(
+        cells, substrate_map, compute_name, scope, congruent
+    )
     notices: list[str] = []
-    for cell, weight in zip(cells, weights, strict=True):
-        if weight > infeasible_threshold:
+    for cell, weight, partial in zip(cells, weights, uncounted, strict=True):
+        if partial:
+            message = (
+                f"the work of cell {cell!r} could not be counted in "
+                f"{_COUNT_LIMIT:,} steps; it is at least {weight:.3g} work units "
+                "and can be far more. Consider a scope or fewer units"
+            )
+        elif weight > infeasible_threshold:
             message = (
                 f"cell {cell!r} estimate {weight:.3g} exceeds "
                 f"infeasible_threshold {infeasible_threshold:.3g}; consider "
                 "narrowing the axes or raising the threshold"
             )
-            if strict:
-                raise ValueError(message)
-            notices.append(message)
-            warnings.warn(message, PyPhiWarning, stacklevel=2)
+        else:
+            continue
+        if strict:
+            raise ValueError(message)
+        notices.append(message)
+        warnings.warn(message, PyPhiWarning, stacklevel=2)
 
     bins = _pack(weights, jobs, units_per_job)
     overrides = wire_overrides()
@@ -854,7 +896,7 @@ def plan_ces(
     subsets_ = _axis_values(subsets, "subsets")
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
-    labeled = _normalize_substrates(substrates)
+    labeled = _labeled_substrates(substrates)
     substrate_map = dict(labeled)
     raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not raw_cells:
