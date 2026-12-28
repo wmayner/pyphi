@@ -175,8 +175,10 @@ of these arguments applies:
 The last argument shows that such a purview can't win, but its $\varphi$ can be positive and
 even equal to the best one. PyPhi leaves out purviews with unconnected units before it
 compares the others, so they don't count as ties, and `purview_margin` doesn't take them into
-account ({ref}`missing-margins`). It finds the connections in the probabilities, so
-{ref}`whether you declare them <substrate-connections>` makes no difference.
+account ({ref}`missing-margins`). In a system that isn't strongly connected, one of these
+purviews could give a larger $\Phi$, although `ces.reading_status` is `"unique"`. PyPhi finds
+the connections in the probabilities, so {ref}`whether you declare them
+<substrate-connections>` makes no difference.
 
 (tie-early-stop)=
 ## When a partition counts as zero
