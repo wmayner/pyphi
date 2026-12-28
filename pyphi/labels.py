@@ -174,13 +174,13 @@ class UnitLabels(Sequence[str]):
 
     def coerce_to_indices(
         self,
-        nodes: Iterable[int | str | np.integer] | None,
+        units: Iterable[int | str | np.integer] | None,
     ) -> tuple[int, ...]:
         """Return the indices of units given by index or by label, in ascending order.
 
         Parameters
         ----------
-        nodes : Iterable[int or str] or None
+        units : Iterable[int or str] or None
             The units, each given by its index or its label. ``None`` stands for
             all the units.
 
@@ -192,46 +192,46 @@ class UnitLabels(Sequence[str]):
         Raises
         ------
         TypeError
-            If ``nodes`` is a single index, a string or an iterator, which can be read
+            If ``units`` is a single index, a string or an iterator, which can be read
             only once. Write one unit as ``("A",)`` or ``(0,)``.
         ValueError
             If an index or label is unknown, if a unit is given twice, or if an
             element is neither an integer nor a string.
         """
-        return tuple(sorted(self._ordered_indices(nodes)))
+        return tuple(sorted(self._ordered_indices(units)))
 
-    def _ordered_indices(self, nodes: Iterable[object] | None) -> tuple[int, ...]:
+    def _ordered_indices(self, units: Iterable[object] | None) -> tuple[int, ...]:
         """Return the indices of units given by index or label, in the order given."""
-        if nodes is None:
+        if units is None:
             return self.unit_indices
-        if not isinstance(nodes, Iterable) or isinstance(nodes, (str, Iterator)):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise not_units(nodes)
+        if not isinstance(units, Iterable) or isinstance(units, (str, Iterator)):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise not_units(units)
 
         indices: list[int] = []
-        for node in nodes:
-            if isinstance(node, str):
-                if node not in self._l2i:
+        for unit in units:
+            if isinstance(unit, str):
+                if unit not in self._l2i:
                     raise ValueError(
-                        f"unknown unit labels {[node]}; "
+                        f"unknown unit labels {[unit]}; "
                         f"the labels are {list(self.labels)}"
                     )
-                indices.append(self._l2i[node])
-            elif isinstance(node, (bool, np.bool_)):
+                indices.append(self._l2i[unit])
+            elif isinstance(unit, (bool, np.bool_)):
                 raise ValueError("give unit indices or labels, not a boolean mask")
-            elif isinstance(node, (int, np.integer)):
-                index = node.__index__()
+            elif isinstance(unit, (int, np.integer)):
+                index = unit.__index__()
                 if index not in self._i2l:
                     raise ValueError(
                         f"unit index {index} out of range for units {self.unit_indices}"
                     )
                 indices.append(index)
-            elif is_sequence(node):
+            elif is_sequence(unit):
                 raise ValueError(
-                    f"nested sequence {node!r}; give one flat sequence of units"
+                    f"nested sequence {unit!r}; give one flat sequence of units"
                 )
             else:
                 raise ValueError(
-                    f"non-integer unit index {node!r}; give an integer index or a label"
+                    f"non-integer unit index {unit!r}; give an integer index or a label"
                 )
         if len(set(indices)) != len(indices):
             raise ValueError(f"units {indices!r} name a unit more than once")
@@ -239,13 +239,13 @@ class UnitLabels(Sequence[str]):
 
     def coerce_to_labels(
         self,
-        nodes: Iterable[int | str | np.integer] | None,
+        units: Iterable[int | str | np.integer] | None,
     ) -> tuple[str, ...]:
         """Return the labels of units given by index or by label, in the same order.
 
         Parameters
         ----------
-        nodes : Iterable[int or str] or None
+        units : Iterable[int or str] or None
             The units, each given by its index or its label. ``None`` stands for
             all the units.
 
@@ -259,7 +259,7 @@ class UnitLabels(Sequence[str]):
         TypeError, ValueError
             As for :meth:`coerce_to_indices`.
         """
-        return tuple(self._i2l[index] for index in self._ordered_indices(nodes))
+        return tuple(self._i2l[index] for index in self._ordered_indices(units))
 
     @cached_property
     def _are_single_letters(self) -> bool:
@@ -280,7 +280,7 @@ class UnitLabels(Sequence[str]):
 
     def label_string(
         self,
-        nodes: Iterable[int | str | np.integer] | None,
+        units: Iterable[int | str | np.integer] | None,
         state: Sequence[int] | None = None,
         sep: str | None = None,
     ) -> str:
@@ -293,7 +293,7 @@ class UnitLabels(Sequence[str]):
 
         Parameters
         ----------
-        nodes : Iterable[int or str] or None
+        units : Iterable[int or str] or None
             The units, each given by its index or its label. ``None`` stands for
             all the units.
         state : Sequence[int], optional
@@ -310,7 +310,7 @@ class UnitLabels(Sequence[str]):
         Raises
         ------
         ValueError
-            If ``nodes`` and ``state`` differ in length, or a unit is unknown.
+            If ``units`` and ``state`` differ in length, or a unit is unknown.
 
         Examples
         --------
@@ -319,8 +319,10 @@ class UnitLabels(Sequence[str]):
         >>> UnitLabels(["Ret", "V1"], (0, 1)).label_string((0, 1))
         'Ret,V1'
         """
-        labels = self.coerce_to_labels(nodes)
+        labels = self.coerce_to_labels(units)
         if state is not None:
-            units = zip(labels, state, strict=True)
-            labels = [label_with_state(label, value) for label, value in units]
+            labels = [
+                label_with_state(label, value)
+                for label, value in zip(labels, state, strict=True)
+            ]
         return (self.separator if sep is None else sep).join(labels) or EMPTY_SET

@@ -1,0 +1,1 @@
+The parameter `nodes` is now called `units` in `connectivity.is_strong` and `is_weak`, in `utils.state_of` and `substate`, and in the methods `coerce_to_indices`, `coerce_to_labels` and `label_string` of unit labels. The parameter `node_subset` of `utils.substate` is called `subset`.

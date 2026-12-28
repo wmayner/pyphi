@@ -17,38 +17,38 @@ import numpy as np
 
 
 def substate(
-    nodes: tuple[int, ...], state: tuple[int, ...], node_subset: tuple[int, ...]
+    units: tuple[int, ...], state: tuple[int, ...], subset: tuple[int, ...]
 ) -> tuple[int, ...]:
     """Return the states of some units, from the states of a larger group of units.
 
     Parameters
     ----------
-    nodes : tuple of int
+    units : tuple of int
         The units that ``state`` describes.
     state : tuple of int
-        The state of each unit in ``nodes``, in the same order.
-    node_subset : tuple of int
-        The units to look up, which must all be in ``nodes``.
+        The state of each unit in ``units``, in the same order.
+    subset : tuple of int
+        The units to look up, which must all be in ``units``.
 
     Returns
     -------
     tuple of int
-        The state of each unit in ``node_subset``, in the same order.
+        The state of each unit in ``subset``, in the same order.
     """
-    if len(node_subset) > 4:
-        index_of = {node: i for i, node in enumerate(nodes)}
-        return tuple(state[index_of[n]] for n in node_subset)
-    return tuple(state[nodes.index(n)] for n in node_subset)
+    if len(subset) > 4:
+        index_of = {unit: i for i, unit in enumerate(units)}
+        return tuple(state[index_of[n]] for n in subset)
+    return tuple(state[units.index(n)] for n in subset)
 
 
 def state_of(
-    nodes: tuple[int, ...], substrate_state: tuple[int, ...]
+    units: tuple[int, ...], substrate_state: tuple[int, ...]
 ) -> tuple[int, ...]:
     """Return the states of some units, from the state of the whole substrate.
 
     Parameters
     ----------
-    nodes : tuple of int
+    units : tuple of int
         The indices of the units.
     substrate_state : tuple of int
         The state of every unit of the substrate.
@@ -56,9 +56,9 @@ def state_of(
     Returns
     -------
     tuple of int
-        The state of each unit in ``nodes``, in the same order.
+        The state of each unit in ``units``, in the same order.
     """
-    return tuple(substrate_state[n] for n in nodes) if nodes else ()
+    return tuple(substrate_state[n] for n in units) if units else ()
 
 
 def all_states(
