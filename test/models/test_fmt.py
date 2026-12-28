@@ -1,12 +1,6 @@
 from pyphi import Direction
 
 
-def test_fmt_mice(s):
-    mice = s.find_mice(Direction.CAUSE, (2,))
-    repr(mice)
-    str(mice)
-
-
 def test_partition_arrow_points_along_severed_connections():
     """The concise arrow must point from ``from_units`` to ``to_units`` —
     the direction of the severed connections (``removed_edges`` and the

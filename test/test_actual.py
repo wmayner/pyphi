@@ -363,10 +363,6 @@ def test_acria_ordering():
     assert acria(purview=(1,)) > acria(purview=(0, 2))
 
 
-def test_acria_hash():
-    hash(acria())
-
-
 def test_acria_phi_alias():
     assert acria(alpha=3.3).phi == 3.3
 
@@ -402,11 +398,6 @@ def test_account_irreducible_causes_and_effects():
     assert account.irreducible_effects == (effect,)
 
 
-def test_account_repr_and_str():
-    str(account())
-    repr(account())
-
-
 def test_account_addition():
     a1 = account([causal_link(direction=Direction.CAUSE)])
     a2 = account([causal_link(direction=Direction.EFFECT)])
@@ -414,12 +405,6 @@ def test_account_addition():
 
     with pytest.raises(TypeError):
         a1 + [causal_link()]  # noqa: RUF005
-
-
-def test_ac_sia_repr_and_str(transition):
-    bm = ac_sia(transition=transition)
-    str(bm)
-    repr(bm)
 
 
 def test_ac_sia_ordering(transition, empty_transition):

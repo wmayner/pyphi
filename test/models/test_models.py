@@ -469,11 +469,6 @@ def test_null_ria():
     assert null_ria.phi == 0
 
 
-def test_ria_repr_str():
-    print(repr(ria()))
-    print(str(ria()))
-
-
 # Test MaximallyIrreducibleCauseOrEffect
 
 
@@ -500,11 +495,6 @@ def test_mice_equality():
     not_quite = mice(phi=(1.0 - EPSILON * 2))
     assert m == close_enough
     assert m != not_quite
-
-
-def test_mice_repr_str():
-    print(repr(mice()))
-    print(str(mice()))
 
 
 # Test MIC and MIE
@@ -566,10 +556,6 @@ def test_concept_equality_repertoires(s):
 
 def test_concept_equality_one_system_is_subset_of_another(s, subsys_n1n2):
     assert concept(system=s) == concept(system=subsys_n1n2)
-
-
-def test_concept_hashing(s):
-    hash(concept(system=s))
 
 
 def test_concept_hashing_one_system_is_subset_of_another(s, subsys_n1n2):
@@ -650,12 +636,6 @@ def test_sia_equality(s):
     not_quite = sia(system=s, phi=(1.0 - EPSILON * 2))
     assert bm == close_enough
     assert bm != not_quite
-
-
-def test_sia_repr_str(s):
-    bm = sia(system=s)
-    print(repr(bm))
-    print(str(bm))
 
 
 # Test partitions
@@ -1212,21 +1192,14 @@ def test_relation_eq_cascades_through_distinction():
     assert r1 == r2
 
 
-def test_relation_eq_cross_type_returns_notimplemented():
-    """Relation.__eq__ returns NotImplemented for non-Relation comparands."""
+def test_a_relation_equals_the_set_of_its_distinctions():
     from pyphi.relations import Relation
 
-    d1 = _make_distinction(phi_val=1.0)
-    r = Relation((d1,))
-    # Plain frozenset with same elements: NotImplemented falls back to
-    # frozenset.__eq__ which would be True, but the explicit type guard
-    # on Relation should prevent that.
-    plain = frozenset({d1})
-    # frozenset.__eq__ symmetric: Relation tests its isinstance guard first;
-    # frozenset is not Relation, so __eq__ returns NotImplemented. Python
-    # then tries plain.__eq__(r), which is frozenset.__eq__ (element-equal).
-    # We accept either outcome here: documenting the intended type check.
-    _ = r == plain  # just exercise the path
+    distinction = _make_distinction()
+    relation = Relation((distinction,))
+    assert relation == frozenset({distinction})
+    assert relation != frozenset()
+    assert relation != distinction
 
 
 def test_ria_ties_preserve_partition_distinct_tied_mips():

@@ -68,5 +68,5 @@ def test_subtpm_drops_fixed_units():
 
 def test_subtpm_all_fixed_leaves_no_free_units():
     f = _random(2, 2, seed=3)
-    with pytest.raises((ValueError, Exception)):
-        f.subtpm((0, 1), (0, 0))  # no free unit is not a valid TPM
+    with pytest.raises(ValueError, match="at least one free unit"):
+        f.subtpm((0, 1), (0, 0))
