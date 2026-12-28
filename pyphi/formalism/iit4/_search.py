@@ -726,8 +726,8 @@ class _StopError(Exception):
 class _Evaluator:
     """Computes normalized φ, and keeps the least values with a partition for each.
 
-    A value that is close to zero, or that could tie with the least one, is computed
-    from exact fractions.
+    A value that could be the least one so far, or tie with it, is computed from exact
+    fractions.
 
     Attributes
     ----------
@@ -767,7 +767,6 @@ class _Evaluator:
         least = min(self.least, float(normalized[k]))
         rounding = values.rounding * (1 / most + 1 / most[k])
         near = normalized <= least + rounding + self.tie_width(least)
-        near |= phi <= values.uncertain_below
         near &= phi >= -values.rounding
         if near.any():
             normalized[near] = values.exact_phi(rows[near]) / most[near]

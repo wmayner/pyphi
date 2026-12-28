@@ -218,6 +218,25 @@ def test_agrees_with_exact_values(data, rules):
     _assert_ranks(PartitionPhi(directions, weight), rows, exact, rules)
 
 
+@pytest.mark.parametrize("rules", RULES)
+def test_ties_that_differ_by_more_than_rounding(rules):
+    """The error of small probabilities is larger than that of a sum of terms."""
+    partitions, rows = CASES[12]
+    weight = _weight(partitions.full.bit_length())
+    shape = partitions.n_targets, len(weight)
+    n_wide = 0
+    for seed in range(20):
+        # Every severed connection costs the same, but for about the width of a tie.
+        change = 1e-9 * np.random.default_rng(seed).uniform(-1, 1, shape)
+        phi = PartitionPhi([_terms(1e-5 * 2.0 ** (-weight * (1 + change)))], weight)
+        exact = phi.exact_phi(rows)
+        _assert_ranks(phi, rows, exact, rules)
+        values = exact / phi.maximum(rows)
+        tied = values[ties(values, values.min(), phi.storage_error)]
+        n_wide += np.ptp(tied) > 100 * phi.rounding
+    assert n_wide > 10
+
+
 @pytest.mark.parametrize("scale", [1.0, 1e-7, 1e-12, 1e-15])
 def test_values_that_rounding_would_reorder(scale):
     """Values that differ by less than the rounding of their sums are recomputed."""
