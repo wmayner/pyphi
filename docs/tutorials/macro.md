@@ -794,7 +794,7 @@ covers systems with larger units.
 
 A and B do the same job: both receive the output of the other half, and C turns ON if either of
 them was ON. That is why they make a good unit, and so do E and F. PyPhi's own search finds this
-system too. With the default limits, it compares 15,171 systems, which takes more than a minute on
+system too. With the default limits, it compares 15,171 systems, which takes almost a minute on
 one core, so this page doesn't run it. Some of them have a higher $\varphi_s$, up to 0.34, but they tie with each other, as
 in the network with two pairs.
 
