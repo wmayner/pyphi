@@ -190,8 +190,9 @@ Even with this option there is no margin if $\varphi_s$ is zero whatever the par
 when the system isn't {ref}`connected as a whole, or has no cause or no effect
 <zero-system-phi>`. PyPhi then doesn't compare any partitions.
 
-The option applies to mechanisms as well. If a mechanism has no cause or no effect, PyPhi
-also doesn't look for the other one, unless you set `shortcircuit_distinctions=False`. The
+The option gives you the margins of mechanisms as well, though not always the partition with
+the lowest value ({ref}`tie-early-stop`). If a mechanism has no cause or no effect, PyPhi also
+doesn't look for the other one, unless you set `shortcircuit_distinctions=False`. The
 faster search for very large systems, `mip_search="UPPER_BOUND"`, gives no margin for the
 partitions of the system.
 

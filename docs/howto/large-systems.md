@@ -158,7 +158,8 @@ sia.phi
 
 ```{warning}
 This search can miss the minimum partition, and it doesn't tell you when it does. Report
-such a value as an approximation.
+such a value as an approximation. A positive value doesn't prove that the system is
+integrated, because $\varphi_s$ could be zero over a partition that the search missed.
 ```
 
 We compared it with the exact search on random systems of 8 to 16 units with
