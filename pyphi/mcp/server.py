@@ -635,7 +635,9 @@ def analyze(
 
     # Parallelism never changes a result, so it is no part of what identifies
     # one; the effective formalism and numerics settings in force are.
-    with pyphi.config.override(**formalism_overrides):
+    with pyphi.config.override(
+        **formalism_overrides, **_parallel_overrides(parallel, workers)
+    ):
         key = (
             "analyze",
             handle,
@@ -703,7 +705,6 @@ def analyze(
 
             try:
                 with (
-                    pyphi.config.override(**_parallel_overrides(parallel, workers)),
                     _system_mip.fallback_limit(fallback_rows),
                     _work.using(budget),
                     _escalation.guard(None if confirm_large else check_composition),
@@ -755,8 +756,7 @@ def analyze(
         "summary": dict(entry.info["summary"]),
     }
     if detail == "full":
-        target = getattr(result, "ces", result)
-        out["serialized"] = serialize.dumps(target).decode("utf-8")
+        out["serialized"] = serialize.dumps(result).decode("utf-8")
     return out
 
 

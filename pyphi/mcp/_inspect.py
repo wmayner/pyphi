@@ -82,8 +82,19 @@ def resolve_path(obj: Any, path: str) -> Any:
     PathError
         If the path does not have the right form, names an attribute that does not exist
         or that is a method, a class or a module, or has an index that is out of range or
-        follows something that is not a sequence.
+        follows something that is not a sequence. Also if reading the part raises an
+        error.
     """
+    try:
+        return _follow_path(obj, path)
+    except PathError:
+        raise
+    except Exception as error:
+        reason = str(error) or type(error).__name__
+        raise PathError(f"cannot read {path!r}: {reason}") from None
+
+
+def _follow_path(obj: Any, path: str) -> Any:
     where = ""
     for name, indices in parse_path(path):
         if name is not None:

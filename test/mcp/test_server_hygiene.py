@@ -22,6 +22,7 @@ import pyphi
 pytest.importorskip("mcp")
 
 from pyphi import examples
+from pyphi.mcp import _inspect
 from pyphi.mcp import server as srv
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
@@ -422,6 +423,20 @@ def test_inspect_passes_on_what_an_attribute_says_about_itself(basic_handle):
     message = str(excinfo.value)
     assert message.startswith("cannot read 'ces.big_phi': ")
     assert "IIT 3.0" in message
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "system.null_distinction.purview_union",
+        "system.effect_marginal[0]",
+        "ces.distinctions[0].cause.repertoire[0][0][0][0]",
+        f"ces.distinctions[{'9' * 5000}]",
+    ],
+)
+def test_inspect_names_the_path_that_gives_an_error(full_ref, path):
+    with pytest.raises(_inspect.PathError, match=r"^cannot read '\w+\."):
+        srv.inspect(full_ref, path)
 
 
 def test_inspect_caps_the_repr_as_it_caps_the_serialization(full_ref, monkeypatch):

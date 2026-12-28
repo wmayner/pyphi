@@ -108,10 +108,12 @@ def test_inspect_serializes_sia(basic_handle):
     assert detail["serialized"] is not None
 
 
-def test_detail_full_embeds_serialization(basic_handle):
-    result = srv.analyze(basic_handle, BASIC_STATE, detail="full")
-    assert result["serialized"] is not None
-    assert len(result["serialized"]) > 0
+def test_detail_full_returns_the_complete_analysis(basic_handle):
+    out = srv.analyze(basic_handle, BASIC_STATE, detail="full")
+    loaded = pyphi.serialize.loads(out["serialized"].encode())
+    expected = pyphi.analyze(pyphi.examples.basic_substrate(), BASIC_STATE)
+    assert loaded == expected
+    assert loaded.sia == expected.sia
 
 
 def test_build_substrate_from_tpm():
@@ -252,9 +254,14 @@ def test_analyze_parallel_matches_sequential(basic_handle, forced_dispatch):
     assert result["summary"]["big_phi"] == pytest.approx(BASIC_BIG_PHI)
 
 
-def test_analyze_parallel_unknown_level_errors(basic_handle):
+@pytest.mark.parametrize("reused", [False, True])
+def test_analyze_checks_the_parallel_arguments(basic_handle, reused):
+    if reused:
+        srv.analyze(basic_handle, BASIC_STATE)
     with pytest.raises(ValueError, match="Unknown parallel level"):
         srv.analyze(basic_handle, BASIC_STATE, parallel=["bogus"])
+    with pytest.raises(ValueError, match="parallel_workers must not be 0"):
+        srv.analyze(basic_handle, BASIC_STATE, workers=0)
 
 
 def _call_tool(name, arguments):
