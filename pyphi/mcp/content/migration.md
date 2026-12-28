@@ -137,7 +137,7 @@ lists the registered scheme names.
 | `PARTITION_TYPE = "BI"` / `"TRI"` / `"ALL"` | `mechanism_partition_scheme = "JOINT_BIPARTITION"` / `"WEDGE_TRIPARTITION"` / `"JOINT_PARTITION_ALL"` |
 | `PICK_SMALLEST_PURVIEW = False` (the 1.x default) | `purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]`, which keeps the largest tied purview |
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
-| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names; the values are 1.44 times as large, because the logarithm now has base 2 |
+| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names; the values are 1.44 times as large, because the logarithm now has base 2. With `"PSQ2"`, the Φ of IIT 3.0 also differs because two concepts are now compared over all the units of the system, not only over their purviews |
 | `MEASURE = "KLM"`, `"BLD"` | not available for IIT 3.0 |
 | `PARALLEL_CUT_EVALUATION = False` and the like | delete the line; PyPhi uses one core unless asked for more |
 | `PARALLEL_*_EVALUATION = True` (a boolean) | `pyphi.config.parallel = True` (the five recommended levels already default to `{"parallel": True}`; set `parallel_*_evaluation = {"parallel": False}` only to opt a level out or tune its other keys) |
@@ -521,7 +521,7 @@ read this section before anything else.
 | rc3 | 2.0.0 |
 | --- | --- |
 | `System.from_substrate(s, st, nodes)` | `System(s, st, subset=nodes)` |
-| `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `TransitionSystem(...)`, same arguments |
+| `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `cause_system` / `effect_system` of `Transition(substrate, before_state, after_state, cause_indices, effect_indices, partition=...)`; both are `System` objects |
 | `MacroSystem.from_substrate(...)` (always raised `TypeError`) | `MacroSystem.from_micro(...)` |
 | `node_indices` on `System` and `indices` on `Substrate.sia` / `ces`, positional or by keyword | `subset=`, keyword-only |
 | `MacroSystem(substrate, state, node_indices, ...)` | `MacroSystem(substrate, state, macro_units=..., ...)` with `subset=` keyword-only; `MacroSystem.from_micro` is preferred |
@@ -543,10 +543,10 @@ read this section before anything else.
 | IIT 3.0 `analysis.ces` as `ResolvedDistinctions` | always `CauseEffectStructure`; use `analysis.ces.distinctions` |
 | unprefixed 2014 examples (`fig4_substrate()`, `fig4_system()`, ...) | `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, ... |
 | `models.Concept`, `System.null_concept`, short `convert` names (kept as aliases in rc3) | removed; see the first table |
-| `apply_cut` on `System`, `TransitionSystem` and `Transition` (rc3's only name for it) | `apply_partition`; the `AttributeError` gives the new name |
+| `apply_cut` on `System` and `Transition` (rc3's only name for it) | `apply_partition`; the `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; keyword-only, positional raises `TypeError` |
 | `DecompositionVerdict(constituents, background_apportionment, verdict)` | new required `micro_grain` field (update grain τ) before `verdict`; `intrinsic_units(...).verdicts` has one verdict per decomposition and update grain (rc3: one per decomposition) |
-| `from pyphi import *` bound `TransitionSystem` and internal modules (`cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable`, `utils`) | binds public names only; import those directly (`from pyphi.actual import TransitionSystem`) |
+| `from pyphi import *` bound internal modules (`cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable`, `utils`) | binds public names only; import those directly (`from pyphi import utils`) |
 | `AnalysisEstimate.compute == "full"` | `None` |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` |
 | Matplotlib helpers with mixed return types | all return `(fig, ax)` |
