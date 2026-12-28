@@ -5,6 +5,7 @@ is at which place, under which name.
 """
 
 import dataclasses
+import math
 from collections import defaultdict
 
 import numpy as np
@@ -18,10 +19,15 @@ from pyphi.estimate import CoverageReport
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
 from pyphi.macro.search import EvaluationRecord
+from pyphi.matching import Differentiation
+from pyphi.matching import Perception
 from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.matching._structures import hierarchy_substrate
+from test.matching._structures import triggered_perceptions
+from test.matching._structures import with_concrete_relations
 
 pytest.importorskip("plotly")
 
@@ -748,3 +754,54 @@ def test_diff_without_parts_shows_the_total(analyses):
     ((label, _, x, _),) = bars_in(a.diff(b).plot())
     assert (label, x) == ("φ<sub>s</sub>", b.phi - a.phi)
     assert a.diff(a).plot().layout.annotations[0].text == "No φ changed"
+
+
+# ---- matching ----
+
+
+@pytest.fixture(scope="module")
+def perceptions():
+    """Structures that share distinctions, with bounds on D_p that differ."""
+    return triggered_perceptions(*hierarchy_substrate(15), fixed_background=True)
+
+
+def test_differentiation_shows_each_structure_even_if_a_stimulus_is_repeated(
+    perceptions,
+):
+    stimuli = [(0, 0), (1, 0), (0, 0)]
+    structures = Differentiation(tuple(perceptions[x] for x in stimuli))
+    fig = structures.plot()
+    bars = fig.data[0]
+    assert len(set(bars.x)) == len(stimuli)
+    assert list(bars.y) == [perceptions[x].richness for x in stimuli]
+    assert list(fig.layout.xaxis.ticktext) == ["00", "10", "00"]
+    np.testing.assert_allclose(fig.data[1].y, structures.perceptual_differentiation)
+    assert f"D = {structures.differentiation:.3g}" in fig.layout.title.text
+
+
+def test_differentiation_shows_bounds_as_a_band(perceptions):
+    structures = Differentiation(tuple(perceptions.values()))
+    low, high = structures.perceptual_differentiation_bounds
+    assert high - low > 0.01
+    _, band = structures.plot().data
+    assert band.fill == "toself"
+    assert (min(band.y), max(band.y)) == (low, high)
+
+
+def test_differentiation_counts_only_the_relations_of_the_structures(perceptions):
+    structure = with_concrete_relations(perceptions[0, 1])
+    ces = structure.ces
+    pairs = type(ces.relations)(r for r in ces.relations if len(r) <= 2)
+    smaller = dataclasses.replace(
+        structure, ces=type(ces)(ces.sia, ces.distinctions, pairs)
+    )
+    assert isinstance(smaller, Perception)
+    total = math.fsum(ces.distinctions.phis) + math.fsum(r.phi for r in pairs)
+    fig = Differentiation((smaller,)).plot()
+    assert f"D = {total:.3g}" in fig.layout.title.text
+
+
+def test_differentiation_of_no_structures():
+    fig = Differentiation(()).plot()
+    assert not fig.data
+    assert fig.layout.annotations[0].text == "There are no structures"

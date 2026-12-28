@@ -24,15 +24,18 @@ from pyphi.visualize._deps import require_plotly_colors
 from pyphi.visualize._deps import require_plotly_subplots
 from pyphi.visualize._labels import count
 from pyphi.visualize._labels import hover_text
+from pyphi.visualize._labels import number
 from pyphi.visualize._labels import quantity_label
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._labels import system_phi_of
 from pyphi.visualize._labels import unit_labels_of
 from pyphi.visualize._plotly import NAMES
 from pyphi.visualize._plotly import finish
+from pyphi.visualize._plotly import fit_to_numbers
 from pyphi.visualize._plotly import line
 from pyphi.visualize._plotly import marks
 from pyphi.visualize._plotly import name_rows
+from pyphi.visualize._plotly import named_positions
 from pyphi.visualize._plotly import panels
 from pyphi.visualize._plotly import series_colors
 from pyphi.visualize._plotly import show_zero
@@ -1214,9 +1217,7 @@ def plot_diff(
             orientation="h",
             # The line makes a bar of length 0 visible.
             marker={"color": color, "line": {"color": color, "width": 2}},
-            text=[
-                f"{x:+.3g}".replace("-", "−") if x else f"same {symbol}" for x in deltas
-            ],
+            text=[number(x, "+") if x else f"same {symbol}" for x in deltas],
             textposition="outside",
             textangle=0,
             cliponaxis=False,
@@ -1226,13 +1227,7 @@ def plot_diff(
         )
         figure.add_trace(trace)
     if rows and fig is None:
-        # Leave room for the numbers at the ends of the bars.
-        deltas = [row[2] for row in rows]
-        low, high = min(0, *deltas), max(0, *deltas)
-        width = high - low or 1
-        left = low - (0.15 if low < 0 else 0.03) * width
-        right = high + (0.15 if max(deltas) >= 0 else 0.03) * width
-        figure.update_xaxes(range=[left, right])
+        fit_to_numbers(figure, [row[2] for row in rows])
     figure.update_xaxes(title_text=f"change in {subscripts(symbol)}")
     name_rows(figure, [subscripts(row[1]) for row in rows])
 
@@ -1522,16 +1517,19 @@ def plot_perception(
 def plot_differentiation(
     differentiation: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot the perceptual richness of each structure, and the differentiation of all.
+    """Plot the perceptual richness of each structure, and what they have in all.
 
     Each bar shows the perceptual richness P of the structure that one stimulus
-    triggered. The solid line shows the perceptual differentiation D_p of all the
-    structures together, and the dotted line their differentiation D. To avoid
-    enumerating relations, the plot can use bounds on D_p instead of its value. The line
-    is then midway between them, and its label gives both.
+    triggered, in the order of the stimuli. The line shows the perceptual differentiation
+    D_p of all the structures together: it is as high as the highest bar if the others
+    add nothing to that structure, and as high as all bars together if the structures
+    have nothing in common. The title gives D_p and the differentiation D.
+
+    By default, relations are not enumerated, and D_p may then only be known to lie
+    between two bounds. The figure shows them as a band.
 
     Parameters
     ----------
@@ -1548,59 +1546,40 @@ def plot_differentiation(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-    df = differentiation.to_pandas(by="structure")
-    if not len(df):
-        _empty_annotation(figure, "No perceptual structures", theme)
-        _apply_base_layout(figure, theme, title="Differentiation (empty)")
-        return figure
-
-    labels = [
-        f"stimulus {stim}" if stim is not None else f"structure {idx}"
-        for idx, stim in zip(df["index"], df["stimulus"], strict=True)
-    ]
-    richness = df["richness"].to_numpy(dtype=float)
-    figure.add_trace(
-        go.Bar(
-            x=labels,
-            y=richness,
-            name="richness P_i",
-            marker={"color": theme.effect_color},
-            hovertemplate="%{x}<br>P = %{y:.4g}<extra></extra>",
-        )
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    perceptions = differentiation.perceptions
+    title = f"Differentiation of {count(len(perceptions), 'structure')}"
+    if not perceptions:
+        return finish(figure, theme, title, empty="There are no structures")
+    stimuli = state_labels(perception.stimulus for perception in perceptions)
+    trace = go.Bar(
+        x=list(range(len(perceptions))),
+        y=[perception.richness for perception in perceptions],
+        name="P of each structure",
+        marker={"color": theme.effect_color},
+        customdata=stimuli,
+        hovertemplate="stimulus %{customdata}<br>P = %{y:.4g}<extra></extra>",
     )
+    figure.add_trace(trace)
 
-    d_val = differentiation.differentiation
-    lo, hi = differentiation.perceptual_differentiation_bounds
-    dp_val = 0.5 * (lo + hi)
-    dp_label = (
-        f"D_p = {lo:.4g}"
-        if math.isclose(lo, hi, rel_tol=1e-9, abs_tol=1e-12)
-        else f"D_p ∈ [{lo:.4g}, {hi:.4g}]"
-    )
-
-    if math.isfinite(dp_val):
-        figure.add_hline(
-            y=dp_val,
-            line_dash="solid",
-            line_color=theme.cause_color,
-            annotation_text=dp_label,
-            annotation_position="top left",
+    low, high = differentiation.perceptual_differentiation_bounds
+    exact = numerics.eq(low, high)
+    value = f"= {number(low)}" if exact else f"between {number(low)} and {number(high)}"
+    if math.isfinite(high):
+        left, right = -0.5, len(perceptions) - 0.5
+        trace = line(
+            [left, right, right, left],
+            [low, low, high, high],
+            "D<sub>p</sub> of all together",
+            theme.cause_color,
+            theme,
+            mode="lines",
+            fill="none" if exact else "toself",
+            hoverinfo="skip",
         )
-    if math.isfinite(d_val):
-        figure.add_hline(
-            y=d_val,
-            line_dash="dot",
-            line_color="#2f6fdb",
-            annotation_text=f"D = {d_val:.4g}",
-            annotation_position="top right",
-        )
-
-    figure.update_xaxes(title_text="triggered structure")
-    figure.update_yaxes(title_text="perceptual richness / differentiation")
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Differentiation ({len(df)} structures, {dp_label})",
-    )
-    return figure
+        figure.add_trace(trace)
+    figure.update_xaxes(title_text="stimulus", **named_positions(stimuli))
+    figure.update_yaxes(title_text="perceptual richness P")
+    details = f"D<sub>p</sub> {value}, D = {number(differentiation.differentiation)}"
+    return finish(figure, theme, title, details=details)

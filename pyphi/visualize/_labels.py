@@ -78,6 +78,14 @@ def count(n: int, noun: str, plural: str | None = None) -> str:
     return f"{n:,} {noun if n == 1 else plural or noun + 's'}"
 
 
+def number(value: float, sign: str = "-") -> str:
+    """Return a number with three significant figures, such as ``"−0.0188"``.
+
+    With ``sign="+"``, a positive number has a plus sign.
+    """
+    return f"{value:{sign}.3g}".replace("-", "−")
+
+
 def state_labels(states: Iterable[Sequence[int]]) -> list[str]:
     """Return states as text for an axis, such as ``"011"``, with the first unit first.
 
