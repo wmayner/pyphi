@@ -98,7 +98,6 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import repertoire_distance as _repertoire_distance
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import Distinction
 from pyphi.models import MaximallyIrreducibleCause
@@ -556,9 +555,7 @@ def partitioned_repertoire(
     direction: Direction,
     partition: Any,
     *,
-    mechanism_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    mechanism_measure: DistributionMeasure | CompositeMeasure,
     **kwargs: Any,
 ) -> Any:
     """Return the repertoire of a mechanism and purview that are partitioned.
@@ -889,7 +886,6 @@ def cause_info(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     repertoire_distance: Any,
-    **kwargs: Any,
 ) -> float:
     """Return the cause information of a mechanism over a purview, from IIT 3.0.
 
@@ -901,7 +897,6 @@ def cause_info(
         unconstrained_cause_repertoire(cs, purview),
         Direction.CAUSE,
         repertoire_distance,
-        **kwargs,
     )
 
 
@@ -910,7 +905,6 @@ def effect_info(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     repertoire_distance: Any,
-    **kwargs: Any,
 ) -> float:
     """Return the effect information of a mechanism over a purview, from IIT 3.0.
 
@@ -922,20 +916,22 @@ def effect_info(
         unconstrained_effect_repertoire(cs, purview),
         Direction.EFFECT,
         repertoire_distance,
-        **kwargs,
     )
 
 
 def cause_effect_info(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire_distance: Any,
 ) -> float:
     """Return the smaller of the cause and effect information, from IIT 3.0.
 
     See :meth:`System.cause_effect_info <pyphi.system.System.cause_effect_info>`.
     """
     return min(
-        cause_info(cs, mechanism, purview, **kwargs),
-        effect_info(cs, mechanism, purview, **kwargs),
+        cause_info(cs, mechanism, purview, repertoire_distance),
+        effect_info(cs, mechanism, purview, repertoire_distance),
     )
 
 
@@ -1102,9 +1098,7 @@ def intrinsic_specification(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     *,
-    specification_measure: (
-        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
-    ),
+    specification_measure: DistributionMeasure | CompositeMeasure,
     states: Any | None = None,
 ) -> Any:
     """Return the state that a mechanism specifies over a purview.
@@ -1112,8 +1106,8 @@ def intrinsic_specification(
     See :meth:`System.intrinsic_specification
     <pyphi.system.System.intrinsic_specification>`. Here the measure is required, and
     can't be given by its name. A composite measure, as in IIT 4.0, compares the forward
-    repertoire with the unconstrained forward repertoire. Any other measure compares the
-    repertoire with the unconstrained one.
+    repertoire with the unconstrained forward repertoire in each state. Any other measure
+    compares the whole repertoire with the unconstrained one, so all states are tied.
     """
     full_state_space = states is None
 
@@ -1133,25 +1127,19 @@ def intrinsic_specification(
                 unconstrained_rep,
                 specification_measure=composite,
             )
-        dist = _composite_specification_values(
+        values = _composite_specification_values(
             direction, selectivity_repertoire, rep, unconstrained_rep, composite
         )
-        assert not isinstance(dist, (int, float)), (
+        assert not isinstance(values, (int, float)), (
             "Distance measures should return array when state is None"
         )
-        dist = dist.squeeze()
-
-        def evaluate_state(state: Any) -> float:
-            return float(dist[state])
+        values = values.squeeze()
     else:
-        measure = cast(StatefulDistributionMeasure, specification_measure)
         rep = repertoire(cs, direction, mechanism, purview)
         unconstrained_rep = unconstrained_repertoire(cs, direction, purview)
-
-        def evaluate_state(state: Any) -> float:
-            return _repertoire_distance(
-                rep, unconstrained_rep, direction, measure, state=state
-            )
+        measure = cast(DistributionMeasure, specification_measure)
+        distance = _repertoire_distance(rep, unconstrained_rep, direction, measure)
+        values = np.full(rep.squeeze().shape, distance)
 
     if states is None:
         alphabet_sizes = cs.substrate.tpm.alphabet_sizes
@@ -1162,7 +1150,7 @@ def intrinsic_specification(
         # otherwise select rows or masks and can also be unhashable.
         states = (tuple(map(_state_index, state)) for state in states)
 
-    state_to_information = {state: evaluate_state(state) for state in states}
+    state_to_information = {state: float(values[state]) for state in states}
     # The raw maximum anchors the tie cluster; membership is tolerance-based,
     # so states whose values differ from the maximum only by float-path noise
     # still join the family. The winner is the first tied state in enumeration

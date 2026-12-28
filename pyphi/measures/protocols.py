@@ -4,8 +4,6 @@
 A measure is an ordinary function, and its parameters determine its kind:
 
 - :class:`DistributionMeasure` takes ``(p, q)`` and compares two distributions.
-- :class:`StatefulDistributionMeasure` takes ``(p, q, state)`` and compares two
-  distributions at one state.
 - :class:`CompositeMeasure` takes the forward, partitioned and selectivity
   repertoires, and optionally a state. IIT 4.0 defines φ and intrinsic information
   with these.
@@ -89,26 +87,6 @@ class CompositeMeasure(Protocol):
     ) -> Any: ...
 
 
-@runtime_checkable
-class StatefulDistributionMeasure(Protocol):
-    """A measure of the difference between two distributions at one of their states.
-
-    Attributes
-    ----------
-    name : str
-        The name it is registered under.
-    """
-
-    name: str
-
-    def __call__(
-        self,
-        p: ArrayLike,
-        q: ArrayLike,
-        state: object,
-    ) -> float | DistanceResult: ...
-
-
 # ---------------------------------------------------------------------------
 # Structural classification helpers
 # ---------------------------------------------------------------------------
@@ -152,12 +130,6 @@ def satisfies_composite_measure(func: Callable[..., object]) -> bool:
     ``selectivity_repertoire``.
     """
     return _required_params(func) == list(COMPOSITE_PARAMETERS)
-
-
-@cache()
-def satisfies_stateful_distribution_measure(func: Callable[..., object]) -> bool:
-    """Return whether a function's required parameters are ``p``, ``q`` and ``state``."""
-    return _required_params(func) == ["p", "q", "state"]
 
 
 class MeasureRegistry(Registry[Any]):

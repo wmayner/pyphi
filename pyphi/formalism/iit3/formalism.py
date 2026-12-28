@@ -11,7 +11,6 @@ from typing import Any
 from typing import ClassVar
 from typing import Literal
 
-from pyphi import validate
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.formalism import iit3
@@ -19,9 +18,7 @@ from pyphi.formalism._queries import find_mip_by_enumeration
 from pyphi.formalism.iit3 import sia as _sia
 from pyphi.measures.distribution import repertoire_distance
 from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.measures.protocols import satisfies_stateful_distribution_measure
 from pyphi.models import RepertoireIrreducibilityAnalysis
-from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import normalization_factor
 from pyphi.utils import state_of
 
@@ -123,7 +120,6 @@ class IIT3Formalism:
         purview: Any,
         partition: Any,
         *,
-        state: Any = None,
         mechanism_measure: Any = None,
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
@@ -146,9 +142,6 @@ class IIT3Formalism:
             The unit indices of the purview, in ascending order.
         partition : JointPartition
             The partition of the mechanism and the purview.
-        state : StateSpecification or tuple[int, ...], optional
-            The state of the purview at which a measure is evaluated that needs one.
-            Other measures ignore it. The analysis keeps a StateSpecification.
         mechanism_measure : callable, optional
             The measure, as a function. Defaults to the one that
             ``config.formalism.iit.mechanism_phi_measure`` names.
@@ -189,19 +182,8 @@ class IIT3Formalism:
                 mechanism_measure=mechanism_measure,
                 **partitioned_repertoire_kwargs,
             )
-        # IIT 3.0 passes a state to a stateful distance as an array index.
-        # Keep the caller's specification on the analysis when supplied.
-        at_state: dict[str, Any] = {}
-        if state is not None and satisfies_stateful_distribution_measure(
-            mechanism_measure
-        ):
-            at_state["state"] = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
-                state.state if isinstance(state, StateSpecification) else state,
-                system.substrate.state_space,
-                purview,
-            )
         phi = repertoire_distance(
-            repertoire, partitioned_repertoire, direction, mechanism_measure, **at_state
+            repertoire, partitioned_repertoire, direction, mechanism_measure
         )
         return RepertoireIrreducibilityAnalysis(
             signed_phi=phi,
@@ -214,8 +196,6 @@ class IIT3Formalism:
             partitioned_repertoire=partitioned_repertoire,
             mechanism_state=state_of(mechanism, system.state),
             current_state=state_of(purview, system.state),
-            # The distance's index is not a specified state in IIT 3.0.
-            specified_state=state if isinstance(state, StateSpecification) else None,
             unit_labels=system.unit_labels,
         )
 

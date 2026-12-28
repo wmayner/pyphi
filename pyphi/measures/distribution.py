@@ -82,9 +82,7 @@ from pyphi.measures.protocols import COMPOSITE_PARAMETERS
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import MeasureRegistry
-from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_distribution_measure
-from pyphi.measures.protocols import satisfies_stateful_distribution_measure
 from pyphi.models import fmt
 from pyphi.types import Repertoire
 from pyphi.types import State
@@ -347,11 +345,6 @@ probabilities when one state is. The function also takes an optional ``state``: 
 given, the function returns the value at that state as a :class:`DistanceResult`. See
 :func:`generalized_intrinsic_difference` for an example.
 """
-
-stateful_distribution_measures = MeasureRegistry(
-    "measures of two distributions at one state", ("p", "q", "state")
-)
-"""The registered measures that compare two distributions at one state."""
 
 actual_causation_measures = MeasureRegistry("measures of causal strength")
 """The registered measures of causal strength for actual causation.
@@ -1111,14 +1104,14 @@ def _resolve(name: str, kind: str, *registries: MeasureRegistry) -> Any:
 
 def resolve_mechanism_measure(
     name: str,
-) -> DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure:
+) -> DistributionMeasure | CompositeMeasure:
     """Return the measure registered under a name in any of the registries for IIT.
 
     Parameters
     ----------
     name : str
-        The name of a measure in :data:`distribution_measures`,
-        :data:`stateful_distribution_measures` or :data:`composite_measures`.
+        The name of a measure in :data:`distribution_measures` or
+        :data:`composite_measures`.
 
     Returns
     -------
@@ -1130,13 +1123,7 @@ def resolve_mechanism_measure(
     ValueError
         If no measure has that name.
     """
-    return _resolve(
-        name,
-        "mechanism",
-        distribution_measures,
-        stateful_distribution_measures,
-        composite_measures,
-    )
+    return _resolve(name, "mechanism", distribution_measures, composite_measures)
 
 
 def resolve_system_measure(name: str) -> CompositeMeasure:
@@ -1182,17 +1169,16 @@ def resolve_distribution_measure(name: str) -> DistributionMeasure:
 
 
 @cache()
-def _distribution_measure_params(func: Callable[..., object]) -> frozenset[str]:
-    """Return the names of a measure's parameters."""
-    return frozenset(inspect.signature(func).parameters)
+def _takes_direction(func: Callable[..., object]) -> bool:
+    """Return whether a measure has a parameter for the causal direction."""
+    return "direction" in inspect.signature(func).parameters
 
 
 def repertoire_distance(
     r1: ArrayLike,
     r2: ArrayLike,
     direction: Direction | None,
-    measure: DistributionMeasure | StatefulDistributionMeasure,
-    **kwargs: Any,
+    measure: DistributionMeasure,
 ) -> float:
     """Return the difference between two repertoires according to a given measure.
 
@@ -1205,10 +1191,7 @@ def repertoire_distance(
         as :func:`emd`.
     measure : callable
         The measure itself, not its name: a function from
-        :data:`distribution_measures` or :data:`stateful_distribution_measures`.
-    **kwargs
-        Further arguments for the measure. A measure at one state needs
-        ``state``. Arguments that the measure does not take are ignored.
+        :data:`distribution_measures`.
 
     Returns
     -------
@@ -1218,8 +1201,7 @@ def repertoire_distance(
     Raises
     ------
     TypeError
-        If the measure needs a ``state`` and none is given, or does not compare two
-        distributions.
+        If the measure does not compare two distributions.
 
     Examples
     --------
@@ -1228,15 +1210,11 @@ def repertoire_distance(
     >>> repertoire_distance([0.5, 0.5], [0.0, 1.0], Direction.CAUSE, emd)
     0.5
     """
-    if satisfies_stateful_distribution_measure(measure):
-        if kwargs.get("state") is None:
-            raise TypeError(f"{measure!r} compares a single state. Give it as `state`.")
-    elif not satisfies_distribution_measure(measure):
+    if not satisfies_distribution_measure(measure):
         parameters = ", ".join(inspect.signature(measure).parameters)
         raise TypeError(
             f"{measure!r} does not compare two distributions. Such a measure requires "
-            f"the arguments (p, q) or (p, q, state), not ({parameters})."
+            f"the arguments (p, q), not ({parameters})."
         )
-    taken = _distribution_measure_params(measure)
-    options = {"direction": direction, **kwargs}
-    return float(measure(r1, r2, **{k: v for k, v in options.items() if k in taken}))
+    options = {"direction": direction} if _takes_direction(measure) else {}
+    return float(measure(r1, r2, **options))

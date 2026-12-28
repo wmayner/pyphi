@@ -37,7 +37,6 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import normalization_factor
 from pyphi.parallel import map_reduce
@@ -391,11 +390,8 @@ class _IIT4Formalism:
         mechanism: Any,
         purview: Any,
         *,
-        mechanism_measure: CompositeMeasure | StatefulDistributionMeasure | None = None,
-        specification_measure: CompositeMeasure
-        | StatefulDistributionMeasure
-        | DistributionMeasure
-        | None = None,
+        mechanism_measure: CompositeMeasure | None = None,
+        specification_measure: CompositeMeasure | DistributionMeasure | None = None,
         **kwargs: Any,
     ) -> Any:
         """Find the minimum partition of a mechanism over a nonempty purview.
@@ -428,7 +424,7 @@ class _IIT4Formalism:
         partition: Any,
         *,
         state: Any,
-        mechanism_measure: CompositeMeasure | StatefulDistributionMeasure | None = None,
+        mechanism_measure: CompositeMeasure | None = None,
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
         system_partition: bool = False,
@@ -492,10 +488,7 @@ class _IIT4Formalism:
         system: Any,
         *,
         system_measure: CompositeMeasure | None = None,
-        specification_measure: CompositeMeasure
-        | StatefulDistributionMeasure
-        | DistributionMeasure
-        | None = None,
+        specification_measure: CompositeMeasure | DistributionMeasure | None = None,
         **kwargs: Any,
     ) -> Any:
         """Compute φₛ, the system integrated information, and the minimum partition.
@@ -537,10 +530,7 @@ class _IIT4Formalism:
         system: Any,
         *,
         system_measure: CompositeMeasure | None = None,
-        specification_measure: CompositeMeasure
-        | StatefulDistributionMeasure
-        | DistributionMeasure
-        | None = None,
+        specification_measure: CompositeMeasure | DistributionMeasure | None = None,
         **kwargs: Any,
     ) -> Any:
         """Compute the cause-effect structure of a system.
