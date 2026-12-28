@@ -343,8 +343,8 @@ class TestScopedAnalyzeAPI:
             assert summary[field] == row[field]
         assert row["scope"] == scope.summary()
         assert row["big_phi_is_lower_bound"]
-        assert summary["big_phi"] == result.structure_phi
-        assert summary["system_phi"] == result.system_phi
+        assert summary["big_phi"] == result.big_phi
+        assert summary["system_phi"] == result.phi
         pytest.importorskip("plotly")
         labels = " ".join(a.text for a in result.ces.plot().layout.annotations)
         assert scope.summary() in labels and "Φ lower bound" in labels

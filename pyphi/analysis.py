@@ -95,19 +95,6 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         return float(self.sia.phi)
 
     @property
-    def system_phi(self) -> float:
-        """The same value as :attr:`phi`, under a name that cannot be confused with Φ."""
-        return self.phi
-
-    @property
-    def structure_phi(self) -> float | None:
-        """Φ, the structure integrated information, or None under IIT 3.0.
-
-        The same value as :attr:`big_phi`, which raises an error under IIT 3.0.
-        """
-        return None if self.formalism == "IIT_3_0" else self.big_phi
-
-    @property
     def config(self) -> ConfigSnapshot | None:
         """The settings that the analysis was computed with.
 
