@@ -15,8 +15,8 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
-from urllib.parse import quote
 
 import msgspec
 
@@ -30,6 +30,7 @@ from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
+from pyphi.campaign.models import Label
 from pyphi.campaign.models import TaskRecord
 
 __all__ = [
@@ -59,12 +60,13 @@ def task_filename(task_id: int) -> str:
     return f"task-{task_id:04d}.json.gz"
 
 
-def substrate_filename(label: str | float) -> str:
+def substrate_filename(label: Label) -> str:
     """Return the file name of a substrate in ``substrates/``.
 
-    Characters such as ``/`` and spaces are written as in a URL.
+    It has a checksum of the label, which may be too long for a file name, or differ
+    from another only in upper and lower case.
     """
-    return f"substrate-{quote(str(label), safe='')}.msgpack.gz"
+    return f"substrate-{sha256(str(label).encode()).hexdigest()[:16]}.msgpack.gz"
 
 
 def resolution_state_filename(cell_index: int) -> str:

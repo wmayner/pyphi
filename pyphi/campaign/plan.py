@@ -46,6 +46,7 @@ from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import Cell
 from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import CESShardTask
+from pyphi.campaign.models import Label
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import SweepTask
@@ -88,6 +89,7 @@ from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
+    from pyphi.substrate import Substrate
 
 __all__ = [
     "CampaignPlan",
@@ -190,6 +192,20 @@ def _cell_times(
             times.append(max(seconds, _LEAST_CELL_SECONDS))
             capped.append(was_capped)
     return times, capped, uncounted
+
+
+def _labeled(substrates: Any) -> list[tuple[Label, Substrate]]:
+    """Return ``(label, substrate)`` pairs, with labels that the manifest can store."""
+    labeled = _normalize_substrates(substrates)
+    for label, _ in labeled:
+        if not isinstance(label, (str, int)) and not (
+            isinstance(label, float) and math.isfinite(label)
+        ):
+            raise ValueError(
+                f"the label {label!r} of a substrate can't be stored in a campaign. "
+                "Use text or a finite number instead"
+            )
+    return labeled
 
 
 def _split_computable_cells(
@@ -582,7 +598,7 @@ def plan_sweep(
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
     skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
-    labeled = _normalize_substrates(substrates)
+    labeled = _labeled(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
@@ -860,7 +876,7 @@ def plan_ces(
     skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
-    labeled = _normalize_substrates(substrates)
+    labeled = _labeled(substrates)
     substrate_map = dict(labeled)
     raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not raw_cells:

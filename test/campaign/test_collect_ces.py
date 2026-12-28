@@ -9,6 +9,7 @@ from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import CESGroupRecord
 from pyphi.campaign.runner import run_task
+from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.formalism import _queries
@@ -518,8 +519,8 @@ def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
         formalisms="IIT_4_0_2026",
         seconds_per_job=3600,
     ).write(directory)
-    assert (directory / "substrates" / "substrate-a.msgpack.gz").exists()
-    assert (directory / "substrates" / "substrate-b.msgpack.gz").exists()
+    assert (directory / "substrates" / substrate_filename("a")).exists()
+    assert (directory / "substrates" / substrate_filename("b")).exists()
     _run_all(directory)
     result = Campaign.open(directory).collect()
     assert isinstance(result, SweepResult)

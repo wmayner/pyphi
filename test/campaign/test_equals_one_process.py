@@ -26,6 +26,7 @@ from pyphi.campaign import DaskBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main
+from pyphi.campaign.store import substrate_filename
 from pyphi.conf import presets
 from pyphi.cost import MechanismWorkload
 from pyphi.warnings import PyPhiWarning
@@ -493,7 +494,7 @@ def test_dask_detects_replaced_sweep_inputs(tmp_path, monkeypatch, artifact):
     name = (
         "tasks/task-0000.json.gz"
         if artifact == "task"
-        else "substrates/substrate-0.msgpack.gz"
+        else f"substrates/{substrate_filename(0)}"
     )
     shutil.copyfile(other.directory / name, camp.directory / name)
     assert camp.run(DaskBackend(InlineClient(), progress=False)).failed == (0,)

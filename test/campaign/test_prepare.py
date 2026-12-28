@@ -1,5 +1,8 @@
 import json
+import math
 import os
+import re
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -9,6 +12,7 @@ from pyphi import Substrate
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import SlurmBackend
+from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config
 from pyphi.exceptions import ConfigurationError
 from pyphi.partition import directed_bipartitions
@@ -34,7 +38,7 @@ def test_prepare_writes_campaign_directory(tmp_path):
     assert sorted(i for task in manifest["tasks"] for i in task["cell_indices"]) == list(
         range(8)
     )
-    assert (directory / "substrates" / "substrate-0.msgpack.gz").exists()
+    assert (directory / "substrates" / substrate_filename(0)).exists()
     task = load(directory / "tasks" / "task-0000.json.gz")
     assert task.kind == "sweep_cells"
     assert task.skip_uncomputable is True
@@ -75,6 +79,13 @@ def test_a_failed_write_can_be_repeated(tmp_path, backend, error):
     with pytest.raises(error):
         plan.write(tmp_path / "camp", backend=backend)
     assert plan.write(tmp_path / "camp", backend="slurm").status().pending == (0, 1)
+
+
+@pytest.mark.parametrize("label", [math.inf, Fraction(1, 3)])
+@pytest.mark.parametrize("plan", [Campaign.sweep, Campaign.ces])
+def test_labels_that_a_campaign_cannot_store_are_refused(plan, label):
+    with pytest.raises(ValueError, match=re.escape(f"the label {label!r}")):
+        plan({label: examples.basic_substrate()}, states=(1, 0, 0))
 
 
 def test_a_campaign_stays_in_its_folder(tmp_path, monkeypatch):
@@ -167,7 +178,11 @@ def _double_phi(system):
     return 2.0
 
 
-@pytest.mark.parametrize("labels", [("T = 0.3, a/b", "T=0.3"), (0.3, 1)])
+@pytest.mark.parametrize(
+    "labels",
+    [("T = 0.3, a/b", "T=0.3"), (0.3, 1), (True, False), ("x" * 300, "X" * 300)],
+    ids=["text", "numbers", "booleans", "long names"],
+)
 @pytest.mark.parametrize("compute", ["sia", "ces"])
 def test_campaigns_accept_the_labels_of_a_sweep(tmp_path, labels, compute):
     substrates = dict(

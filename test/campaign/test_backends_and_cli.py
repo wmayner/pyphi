@@ -20,6 +20,7 @@ from pyphi.campaign import DaskBackend
 from pyphi.campaign import HTCondorBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign.__main__ import main as cli_main
+from pyphi.campaign.store import substrate_filename
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
@@ -183,10 +184,10 @@ def test_htcondor_backend_per_task_inputs_directives_and_code_files(tmp_path):
     ).write(tmp_path / "multi-sub", backend="htcondor")
     rem_lines = (multi.directory / "remaining.txt").read_text().splitlines()
     assert len(rem_lines) == 2
-    assert "substrates/substrate-a.msgpack.gz" in rem_lines[0]
-    assert "substrates/substrate-b.msgpack.gz" not in rem_lines[0]
-    assert "substrates/substrate-b.msgpack.gz" in rem_lines[1]
-    assert "substrates/substrate-a.msgpack.gz" not in rem_lines[1]
+    assert f"substrates/{substrate_filename('a')}" in rem_lines[0]
+    assert f"substrates/{substrate_filename('b')}" not in rem_lines[0]
+    assert f"substrates/{substrate_filename('b')}" in rem_lines[1]
+    assert f"substrates/{substrate_filename('a')}" not in rem_lines[1]
 
 
 def test_htcondor_submit_mocked_and_empty_shortcircuit(tmp_path, monkeypatch):
