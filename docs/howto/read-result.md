@@ -71,9 +71,11 @@ even if the network doesn't have it.
   ({doc}`large-systems`).
 - **Pre-specificity φₛ**: the value before it was set to zero because the
   system does not specify a unique state ({ref}`specificity-zero`).
-- **System state** "tied at φₛ = 0": several cause or effect states are equally
-  good, and $\varphi_s$ is zero for each of them. Nothing decides between them
-  then, and Φ belongs to the one that PyPhi uses ({ref}`what-to-report`).
+- **Why φₛ = 0**: the reason, if it isn't that the MIP makes no difference
+  ({ref}`zero-system-phi`).
+- **System state**, such as "2 states tie at φₛ = 0": several cause or effect states
+  are equally good, and $\varphi_s$ is zero for each of them. Nothing decides between
+  them then, and Φ belongs to the one that PyPhi uses ({ref}`what-to-report`).
   `explain()` shows this as **Diagnostic Φ**.
 
 A table with more than 50 rows is shortened. To see more, set
@@ -175,10 +177,11 @@ sia
 | Row | What it tells you |
 | --- | --- |
 | **Normalized φₛ** | $\varphi_s$ divided by the {ref}`capacity of the minimum partition <partition-capacity>`. Partitions are compared by a normalized score; systems are compared by $\varphi_s$ itself. |
+| **ii(s)**, **Requirement binds**, **Why φₛ = 0** | The same as on the card of the analysis. |
 | **Intrinsic specification** | How strongly and selectively the system picks out its specified state. |
 | **Intrinsic differentiation** | How much of an alternative the system had to that state. Zero for a deterministic effect. |
 | **Partition** and grid | The parts, and the connections (✕) that the partition cuts. |
-| **Tied MIPs** | Whether states that tie with the specified one have other minimum partitions. It doesn't count partitions that tie for the same state. For those, see the margin of the MIP below. |
+| **Tied specified states**, **Tied MIPs** | Shown if there are any: how many other states tie with the specified one, and how many other minimum partitions those states have. Partitions that tie for the same state aren't counted. For them, see the margin of the MIP below. |
 :::
 
 `explain()` says which term decided, and how close the choice of the partition and the

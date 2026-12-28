@@ -20,6 +20,8 @@ from pyphi.display.render.html import _DARK
 from pyphi.display.render.html import _LIGHT
 from pyphi.display.render.html import render as render_html
 from pyphi.formalism.iit4 import NullCauseEffectStructure
+from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.models.explanation import NullResultReason
 from test.conftest import IIT_4_CONFIG
 
 
@@ -298,7 +300,7 @@ def test_partition_nullcut_card_and_concise():
     out = repr(cut)
     assert out.startswith("╭─ NullCut")  # rich card now
     assert "Connections cut" in out
-    assert concise_partition(cut) == "NullCut(2,3)"  # concise embedding form
+    assert concise_partition(cut) == "none"  # in the card of a result
     assert 'class="pyphi-card"' in cut._repr_html_()
 
 
@@ -422,7 +424,95 @@ def test_mice_describe_structure():
     assert d.title.startswith("MaximallyIrreducible")
     labels = [r.label for sec in d.sections for r in sec.rows]
     assert "φ" in labels
-    assert "Purview ties" in labels
+
+
+def _card(result):
+    """Return the rows of a card at full detail, by section."""
+    sections = result._describe(3).sections
+    return {s.label: {row.label: row.value for row in s.rows} for s in sections}
+
+
+def _two_copies():
+    """Two units that each copy themselves, so they are not strongly connected."""
+    tpm = [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]
+    return pyphi.Substrate(tpm, unit_labels=("A", "B"))
+
+
+def test_a_card_says_why_nothing_was_compared():
+    system = pyphi.System(_two_copies(), (1, 0))
+    no_search = (
+        "connectivity alone makes every purview reducible, so no purview was evaluated"
+    )
+    card = _card(system.mic((0, 1)))
+    assert card[None]["Why φ = 0"] == no_search
+    assert card["MIP"] == {"Partition": "none"}
+    assert "Ties" not in card
+    distinction = _card(system.distinction((0, 1)))
+    assert distinction["Effect"]["Why φ = 0"] == no_search
+    assert distinction["Cause"]["Why φ = 0"] == (
+        "the other direction is reducible, so this one was not evaluated"
+    )
+    for preset, symbol in ((pyphi.iit4_2026, "φ_s"), (pyphi.iit3, "Φ")):
+        with pyphi.config.override(**preset):
+            card = _card(pyphi.System(_two_copies(), (1, 0)).sia())
+        assert card[None][f"Why {symbol} = 0"] == "not strongly connected"
+        assert card["MIP"] == {"Partition": "none"}
+
+
+def test_a_card_says_why_phi_is_unknown():
+    reason = NullResultReason.NOT_COMPUTED
+    sia = NullSystemIrreducibilityAnalysis((0, 1), phi=float("nan"), reasons=[reason])
+    assert _card(sia)[None]["Why φ_s was not computed"] == reason.description
+
+
+def test_cards_of_actual_causation_say_why_nothing_was_compared():
+    transition = pyphi.Transition(_two_copies(), (1, 0), (1, 0), (0, 1), (0, 1))
+    assert _card(pyphi.actual.sia(transition))[None]["Partition"] == "none"
+    assert _card(pyphi.actual.sia(transition))[None]["Why 𝒜 = 0"] == "not connected"
+    link = transition.find_causal_link(pyphi.Direction.CAUSE, (0, 1))
+    assert _card(link.ria)[None] == {
+        "α": 0.0,
+        "Why α = 0": "no candidate purview is available",
+        "Direction": "CAUSE",
+        "Mechanism": "AB",
+        "Purview": "∅",
+        "State": "(1, 0)",
+        "Partition": "none",
+    }
+
+
+def test_the_cards_of_a_network_without_causes_and_effects():
+    noise = pyphi.Substrate([[0.5, 0.5]] * 4)
+    # A search without a result returns a complex without units. Neither its card nor
+    # its explanation calls it the maximal complex.
+    no_complex = noise.maximal_complex((1, 0))
+    assert _card(no_complex)[None] == {
+        "φ_s": 0.0,
+        "Units": "∅",
+        "Excluded candidates": 0,
+    }
+    assert "is_maximal" not in {f.kind for f in no_complex.explain().findings}
+    transition = pyphi.Transition(noise, (1, 0), (1, 0), (0, 1), (0, 1))
+    account = pyphi.actual.account(transition)
+    assert _card(account) == {None: {"Causal links": 0, "Σα": 0.0}}
+
+
+def test_a_card_counts_ties_only_if_there_are_any():
+    """A 0 could be wrong. If φ is 0, for example, other purviews with φ = 0 are not
+    recorded."""
+    basic = pyphi.examples.basic_substrate()
+    reducible = pyphi.System(basic, (0, 0, 1)).mie((1, 2))
+    assert not reducible
+    assert _card(reducible)["Ties"] == {"Purview margin": 0.0, "Effectively tied": True}
+    tied = pyphi.System(basic, (1, 0, 0)).mie((2,))
+    assert _card(tied)["Ties"] == {
+        "Purview ties": 1,
+        "Purview margin": 0.0,
+        "Effectively tied": True,
+    }
+    unique = pyphi.System(basic, (0, 0, 1)).mie((1,))
+    assert _card(unique)["Ties"] == {"Purview margin": 0.25, "Effectively tied": False}
+    assert "Ties" not in str(unique)
 
 
 def test_mice_repr_is_card():
@@ -929,7 +1019,6 @@ _GOLDEN_IIT4_SIA = """\
 │ Intrinsic differentiation   0.0                       │
 ├─ MIP ─────────────────────────────────────────────────┤
 │ Partition                   2 parts: A | BC; cut BC→A │
-│ Tied MIPs                   0                         │
 │     A   B   C                                         │
 │ A   ·   ·   ·                                         │
 │ B   ✕   ·   ·                                         │
@@ -1312,7 +1401,6 @@ def test_ria_card_groups_sections():
     ria = _basic_ria()
     out = repr(ria)
     assert "├─ MIP" in out
-    assert "├─ Ties" in out
     assert "├─ Repertoire" in out
 
 
@@ -1322,12 +1410,6 @@ def test_ria_cut_grid_only_at_full_verbosity():
         assert "✕" not in repr(ria)  # concise partition only
     with pyphi.config.override(repr_verbosity=3):  # FULL
         assert "✕" in repr(ria)  # cut-matrix grid shown
-
-
-def test_mice_purview_ties_in_ties_section():
-    out = repr(_basic_mic())
-    ties_at = out.index("Ties")
-    assert "Purview ties" in out[ties_at:]  # grouped with the other tie counts
 
 
 def test_repertoire_table_distribution_rows():

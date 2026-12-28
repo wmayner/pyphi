@@ -168,14 +168,13 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
         )
         return [*super()._margins(), purview]
 
-    def _ties_rows(self, verbosity: int) -> tuple[Row, ...]:
-        rows = [
-            *super()._ties_rows(verbosity),
-            Row("Purview ties", self.num_purview_ties),
-        ]
+    def _ties_rows(self, verbosity: int) -> list[Row]:
+        rows = super()._ties_rows(verbosity)
+        if self.num_purview_ties:
+            rows.append(Row("Purview ties", self.num_purview_ties))
         if verbosity >= FULL and self.purview_margin is not None:
             rows.append(Row("Purview margin", self.purview_margin))
-        return tuple(rows)
+        return rows
 
     def _pandas_record(self):
         return {**super()._pandas_record(), "purview_margin": self.purview_margin}

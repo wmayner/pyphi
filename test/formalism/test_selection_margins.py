@@ -411,24 +411,31 @@ def test_iit3_runner_up_none_when_sweep_shortcircuits():
     assert sia.runner_up is None
 
 
-def _mip_rows(sia):
+def _tie_counts(sia):
     from pyphi.display.mixin import HIGH
 
-    description = sia._describe(HIGH)
-    (section,) = [s for s in description.sections if s.label == "MIP"]
-    return {row.label: row.value for row in section.rows}
+    rows = [row for section in sia._describe(HIGH).sections for row in section.rows]
+    return {row.label: row.value for row in rows if row.label.startswith("Tied")}
 
 
-def test_card_counts_state_ties_apart_from_partition_ties():
-    """The two tied readings of basic (1, 1, 0) share the partition and differ
-    only in the specified cause state, so no partition is tied."""
+def test_card_counts_tied_states_and_their_minimum_partitions():
     with pyphi.config.override(**pyphi.iit4_2026):
-        sia = pyphi.analyze(examples.basic_substrate(), (1, 1, 0), compute="sia")
-    assert len(sia.ties) == 2
-    assert all(t.partition == sia.partition for t in sia.ties)
-    rows = _mip_rows(sia)
-    assert rows["Tied MIPs"] == 0
-    assert rows["Tied specified states"] == 1
+        one_partition = examples.basic_substrate(), (1, 1, 0)
+        three_partitions = examples.rule110_substrate(), (1, 1, 1)
+        one_state = examples.grid3_substrate(), (0, 0, 0)
+        one_partition, three_partitions, one_state = (
+            pyphi.analyze(substrate, state, compute="sia")
+            for substrate, state in (one_partition, three_partitions, one_state)
+        )
+    assert _tie_counts(one_partition) == {"Tied specified states": 1}
+    assert _tie_counts(three_partitions) == {
+        "Tied MIPs": 2,
+        "Tied specified states": 2,
+    }
+    # Another partition has the same φ, but a rule chose between the two, so
+    # ``ties`` doesn't list it. The card must not say that there is none.
+    assert one_state.partition_margin == 0
+    assert _tie_counts(one_state) == {}
 
 
 def test_partitions_that_differ_by_less_than_rounding_are_ranked():

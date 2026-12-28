@@ -147,7 +147,8 @@ def test_serializable_explain_and_filter_on_models(tmp_path):
         filtered_rels = analysis.relations.filter(lambda r: len(r) == 1)
         assert all(len(r) == 1 for r in filtered_rels)
 
-        cx = sub.maximal_complex((1, 0, 0))
+        cx = examples.grid3_substrate().maximal_complex((1, 0, 0))
+        assert cx
         cx_expl = cx.explain()
         kinds = {f.kind for f in cx_expl.findings}
         assert {"is_maximal", "n_excluded"} <= kinds

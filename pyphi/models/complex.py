@@ -229,14 +229,16 @@ class Complex(
         -------
         Explanation
             The explanation of ``sia``, followed by whether this is the
-            maximal complex, the number of systems it excluded and
-            :attr:`exclusion_margin`.
+            maximal complex (unless it has no units), the number of systems it
+            excluded and :attr:`exclusion_margin`.
         """
         base = self.sia.explain()
-        extra = [
-            Finding("is_maximal", "Maximal complex", self.is_maximal),
-            Finding("n_excluded", "Excluded overlapping rivals", len(self.excluded)),
-        ]
+        extra = []
+        if self.unit_indices:
+            extra.append(Finding("is_maximal", "Maximal complex", self.is_maximal))
+        extra.append(
+            Finding("n_excluded", "Excluded overlapping rivals", len(self.excluded))
+        )
         margin = self.exclusion_margin
         if margin is not None:
             extra.append(Finding("exclusion_margin", "Exclusion margin", margin))
@@ -272,9 +274,12 @@ class Complex(
         rows = [
             Row(phi_label, self.phi),
             Row("Units", self._units()),
-            Row("Maximal complex", self.is_maximal),
-            Row("Excluded candidates", len(self.excluded) - num_gated),
         ]
+        if self.macro_units is not None:
+            rows.append(Row("Macro units", len(self.macro_units)))
+        if self.unit_indices:
+            rows.append(Row("Maximal complex", self.is_maximal))
+        rows.append(Row("Excluded candidates", len(self.excluded) - num_gated))
         if num_gated:
             # Listed apart from the others, because some may have φₛ = 0.
             rows.append(Row("Ruled out by a bound on φ_s", num_gated))
@@ -282,8 +287,6 @@ class Complex(
         if margin is not None:
             rows.append(Row("Selection margin", margin))
             rows.append(Row("Effectively tied", self.effectively_tied))
-        if self.macro_units is not None:
-            rows.insert(2, Row("Macro units", len(self.macro_units)))
         return Description(
             title=cls,
             sections=(Section(rows=tuple(rows)),),

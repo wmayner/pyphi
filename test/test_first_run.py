@@ -147,15 +147,20 @@ def test_uppercase_1x_option_names_work_with_a_warning():
         assert pyphi.config.precision == 6
 
 
-def test_the_card_says_why_a_deterministic_system_has_zero_system_phi():
-    with pyphi.config.override(**pyphi.iit4_2026):
+@pytest.mark.parametrize("verbosity", [2, 3])
+def test_the_card_says_why_a_deterministic_system_has_zero_system_phi(verbosity):
+    with pyphi.config.override(**pyphi.iit4_2026, repr_verbosity=verbosity):
         deterministic = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
         probabilistic = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1)
         )
-    assert deterministic.phi == 0
-    assert "no repertoire of alternatives" in str(deterministic)
-    assert "Why" not in str(probabilistic)
+        assert deterministic.phi == 0
+        for result in (deterministic, deterministic.sia):
+            assert "differentiation (CAUSE)" in str(result)
+            assert "no repertoire of alternatives" in str(result)
+        for result in (probabilistic, probabilistic.sia):
+            assert "ii(s)" in str(result)
+            assert "Why" not in str(result)
 
 
 def test_progress_bars_wait_before_drawing():

@@ -130,20 +130,23 @@ def _partition_description(partition: _PartitionBase, concise: str) -> Descripti
     return Description(title=title, sections=tuple(sections), compact=concise, tone=tone)
 
 
-def concise_partition(partition: _PartitionBase) -> str:
+def concise_partition(partition: _PartitionBase | None) -> str:
     """Return a one-line description of a partition.
 
     Parameters
     ----------
-    partition : JointPartition, DirectedSetPartition or other partition
+    partition : JointPartition, DirectedSetPartition or other partition, or None
         An instance of any partition class in this module.
 
     Returns
     -------
     str
         For example ``"A/∅ × ∅/B"`` for a partition of the mechanism A and the
-        purview B.
+        purview B. ``"none"`` if there is no partition, as in a result that needed
+        none.
     """
+    if not partition or partition.is_null:
+        return "none"
     return partition._concise()
 
 

@@ -37,7 +37,7 @@ from pyphi.display.numbers import format_value
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
-from pyphi.models.explanation import _display_value
+from pyphi.models.explanation import reason_rows
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import _cut_grid
@@ -513,6 +513,7 @@ class RepertoireIrreducibilityAnalysis(
         summary: list[Row] = [
             Row(fmt.SMALL_PHI, self.phi),
             Row(f"Normalized {fmt.SMALL_PHI}", self.normalized_phi),
+            *reason_rows(fmt.SMALL_PHI, self.phi, self.reasons),
             Row(
                 "Direction",
                 self.direction.name if self.direction is not None else None,
@@ -536,15 +537,9 @@ class RepertoireIrreducibilityAnalysis(
             sections.append(self._repertoire_section())
 
         # MIP: the concise partition headline, plus its cut grid at FULL.
-        partition_str = concise_partition(self.partition) if self.partition else "empty"
-        mip_rows = [Row("Partition", partition_str)]
-        if self.reasons is not None:
-            mip_rows.append(Row("Reasons", ", ".join(map(_display_value, self.reasons))))
-        if verbosity >= FULL:
-            if self.partition_margin is not None:
-                mip_rows.append(Row("Selection margin", self.partition_margin))
-            if self.partition_margin is not None or self.state_margin is not None:
-                mip_rows.append(Row("Effectively tied", self.effectively_tied))
+        mip_rows = [Row("Partition", concise_partition(self.partition))]
+        if verbosity >= FULL and self.partition_margin is not None:
+            mip_rows.append(Row("Selection margin", self.partition_margin))
         mip_body = (
             (_cut_grid(self.partition),)
             if verbosity >= FULL
@@ -554,15 +549,22 @@ class RepertoireIrreducibilityAnalysis(
         )
         sections.append(Section(label="MIP", rows=tuple(mip_rows), body=mip_body))
 
-        sections.append(Section(label="Ties", rows=self._ties_rows(verbosity)))
+        ties_rows = self._ties_rows(verbosity)
+        if verbosity >= FULL and any(m.value is not None for m in self._margins()):
+            ties_rows.append(Row("Effectively tied", self.effectively_tied))
+        if ties_rows:
+            sections.append(Section(label="Ties", rows=tuple(ties_rows)))
 
         return Description(title=cls, sections=tuple(sections), compact=compact)
 
-    def _ties_rows(self, verbosity: int) -> tuple[Row, ...]:  # noqa: ARG002
-        return (
-            Row("State ties", self.num_state_ties),
-            Row("Partition ties", self.num_partition_ties),
-        )
+    def _ties_rows(self, verbosity: int) -> list[Row]:  # noqa: ARG002
+        counts = {
+            "State ties": self.num_state_ties,
+            "Partition ties": self.num_partition_ties,
+        }
+        # A 0 would not mean that nothing ties: a rule may have decided, and if φ is
+        # 0, other partitions and purviews with φ = 0 are not recorded.
+        return [Row(label, count) for label, count in counts.items() if count]
 
     def _repertoire_section(self) -> Section:
         repertoire = self.repertoire

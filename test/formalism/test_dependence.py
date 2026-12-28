@@ -826,8 +826,8 @@ def test_diagnostic_big_phi_flagged_when_phi_s_zero_and_states_tie():
     assert float(analysis.phi) == 0.0
     assert analysis.sia.state_tie is not None
     assert analysis.sia.state_tie.status == "inapplicable"
-    assert "tied at φ_s = 0 (2 states; diagnostic Φ)" in str(analysis)
-    assert "tied at φ_s = 0 (2 states; diagnostic Φ)" in str(analysis.ces)
+    assert "2 states tie at φₛ = 0; Φ is for one of them" in str(analysis)
+    assert "2 states tie at φₛ = 0; Φ is for one of them" in str(analysis.ces)
     by_kind = {f.kind: f for f in analysis.explain().findings}
     assert "diagnostic_big_phi" in by_kind
     assert dict(by_kind["diagnostic_big_phi"].detail) == {

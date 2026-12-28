@@ -31,6 +31,7 @@ from pyphi.display.numbers import format_value
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.explanation import reason_rows
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
@@ -317,29 +318,23 @@ class AcRepertoireIrreducibilityAnalysis(
         cls = type(self).__name__
         mechanism_str = self.mechanism_label
         purview_str = self.purview_label
-        partition_str = (
-            concise_partition(self.partition) if self.partition is not None else None
-        )
+        rows = [
+            Row("α", self.alpha),
+            *reason_rows("α", self.alpha, self.reasons),
+            Row("Direction", str(self.direction), tone=tone_of(self.direction)),
+            Row("Mechanism", mechanism_str),
+            Row("Purview", purview_str),
+            Row("State", str(self.state)),
+            Row("Partition", concise_partition(self.partition)),
+        ]
+        if self.probability is not None:
+            rows += [
+                Row("Probability", self.probability),
+                Row("Partitioned probability", self.partitioned_probability),
+            ]
         return Description(
             title=cls,
-            sections=(
-                Section(
-                    rows=(
-                        Row("α", self.alpha),
-                        Row(
-                            "Direction",
-                            str(self.direction),
-                            tone=tone_of(self.direction),
-                        ),
-                        Row("Mechanism", mechanism_str),
-                        Row("Purview", purview_str),
-                        Row("State", str(self.state)),
-                        Row("Partition", partition_str),
-                        Row("Probability", self.probability),
-                        Row("Partitioned probability", self.partitioned_probability),
-                    ),
-                ),
-            ),
+            sections=(Section(rows=tuple(rows)),),
             compact=(
                 f"{cls}(α={format_value(self.alpha)}, "
                 f"{self.direction}, {mechanism_str}→{purview_str})"
@@ -855,30 +850,25 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         num_links = len(self.causal_links)
-        headers = ("Direction", "Mechanism", "Purview", "α")
-        table = capped_table(
-            headers,
-            self.causal_links,
-            lambda link: (
-                str(link.direction),
-                link.mechanism_label,
-                link.purview_label,
-                link.alpha,
-            ),
-            total=num_links,
-            cell_tones=lambda link: (tone_of(link.direction), None, None, None),
-        )
+        rows = (Row("Causal links", num_links), Row("Σα", self._sum_alpha))
+        sections = [Section(rows=rows)]
+        if num_links:
+            table = capped_table(
+                ("Direction", "Mechanism", "Purview", "α"),
+                self.causal_links,
+                lambda link: (
+                    str(link.direction),
+                    link.mechanism_label,
+                    link.purview_label,
+                    link.alpha,
+                ),
+                total=num_links,
+                cell_tones=lambda link: (tone_of(link.direction), None, None, None),
+            )
+            sections.append(Section(label="Causal links", body=(table,)))
         return Description(
             title=cls,
-            sections=(
-                Section(
-                    rows=(
-                        Row("Causal links", num_links),
-                        Row("Σα", self._sum_alpha),
-                    ),
-                ),
-                Section(label="Causal links", body=(table,)),
-            ),
+            sections=tuple(sections),
             compact=(f"{cls}({num_links} links, Σα={format_value(self._sum_alpha)})"),
         )
 
@@ -1169,13 +1159,11 @@ class AcSystemIrreducibilityAnalysis(
         account = self.account
         num_links = len(account) if account is not None else None
         sum_alpha = account._sum_alpha if account is not None else None
-        partition_str = (
-            concise_partition(self.partition) if self.partition is not None else None
-        )
         sections = [
             Section(
                 rows=(
                     Row("𝒜", self.alpha),
+                    *reason_rows("𝒜", self.alpha, self.reasons),
                     Row(
                         "Direction",
                         str(self.direction) if self.direction is not None else None,
@@ -1184,7 +1172,7 @@ class AcSystemIrreducibilityAnalysis(
                     Row("System", self._system_label()),
                     Row("Before state", self.before_state),
                     Row("After state", self.after_state),
-                    Row("Partition", partition_str),
+                    Row("Partition", concise_partition(self.partition)),
                     Row("Causal links", num_links),
                     Row("Σα", sum_alpha),
                 ),

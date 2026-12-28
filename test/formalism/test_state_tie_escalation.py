@@ -219,7 +219,7 @@ def test_eq23_flips_selected_cause_from_unequal_2023_scores():
         assert tuple(sia.system_state.effect.state) == (0, 0)
         assert isclose(float(sia.phi), expected_phi, rel_tol=0.0, abs_tol=1e-13)
         assert (sia.state_tie and sia.state_tie.status) == expected_status
-        assert "tied at φ_s = 0" not in str(analysis.ces)
+        assert "tie at φₛ = 0" not in str(analysis.ces)
 
 
 def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
