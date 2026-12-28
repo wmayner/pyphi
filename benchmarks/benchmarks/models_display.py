@@ -7,7 +7,6 @@ import numpy as np
 import pyphi
 from pyphi import examples
 from pyphi.condensation import Candidate
-from pyphi.condensation import _excluded_by
 from pyphi.condensation import _overlapping_groups
 from pyphi.condensation import exclusion_cascade
 from pyphi.direction import Direction
@@ -21,7 +20,7 @@ from pyphi.models.state_specification import StateSpecification
 
 
 class Condensation:
-    """Finding overlapping candidates, the complexes, and what they exclude."""
+    """Finding overlapping candidates, and the complexes among them."""
 
     def setup(self) -> None:
         self.cands200 = [
@@ -34,34 +33,12 @@ class Condensation:
             )
             for i in range(200)
         ]
-        self.acc10 = [
-            Candidate(
-                frozenset({i * 3, i * 3 + 1, i * 3 + 2}),
-                1.0,
-                lambda: None,
-                lambda: None,
-            )
-            for i in range(10)
-        ]
-        self.pool300 = [
-            Candidate(
-                frozenset({i % 30, (i + 2) % 30}),
-                0.3,
-                lambda: None,
-                lambda: None,
-            )
-            for i in range(300)
-        ]
 
     def time_overlapping_groups_200(self) -> None:
         _overlapping_groups(self.cands200)
 
     def time_exclusion_cascade_200(self) -> None:
         exclusion_cascade(self.cands200)
-
-    def time_excluded_by_10x300(self) -> None:
-        for accepted in self.acc10:
-            _excluded_by(accepted, self.pool300)
 
 
 class Partitions:
