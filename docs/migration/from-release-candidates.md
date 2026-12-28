@@ -169,12 +169,16 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.core.tpm.marginalization.effect_marginal(tpm, background)` | `tpm.condition(background)` |
 | `pyphi.convert.nodes2indices(system.nodes)`, `nodes2state(system.nodes)` | `system.unit_indices`, `system.proper_state` |
 | `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
+| `pyphi.connectivity.is_full(cm, a, b)` | `block = cm[np.ix_(a, b)]`, then `block.any(axis=0).all() and block.any(axis=1).all()`, if neither `a` nor `b` is empty |
 | `with pyphi.core.repertoire_algebra.transient_repertoires():` | `with pyphi.config.override(cache_repertoires=False):`, which doesn't use stored repertoires either |
 | `pyphi.distribution.unflatten(repertoire, purview, n)` | `repertoire.reshape(pyphi.distribution.repertoire_shape(range(n), purview), order="F")` |
 | the measures `"KLM"` and `"BLD"` | `"AID"`, the same measure |
 | the measures `"IIT_4.0_SMALL_PHI"`, `"IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"` and `"APMI"`; `pyphi.measures.distribution.approximate_specified_state` | removed. No version of IIT uses them |
 | the measure `"INTRINSIC_DIFFERENTIATION"`, its registry `pyphi.measures.distribution.state_aware_measures`, and `pyphi.measures.protocols.StateAwareMeasure` | `pyphi.measures.distribution.intrinsic_differentiation(p, state)`. No version of IIT accepted it as a measure |
 | `may_yield_non_disconnecting_cuts`, an attribute of a function that yields partitions of a system | not needed. Partitions that leave the system strongly connected are never considered |
+| `pyphi.partition.complete_joint_partition(mechanism, purview)` | `JointPartition(Part((), purview), Part(mechanism, ()))`, with both names from `pyphi.models.partitions` |
+| `pyphi.partition.atomic_joint_partition(units)` | `JointPartition(*(Part((unit,), (unit,)) for unit in units))` |
+| `pyphi.substrate_generator.utils.weighted_inputs(...)` | `weights, states = pyphi.substrate_generator.utils.inputs(...)`, then `weights * states` |
 
 ### Results and tables
 

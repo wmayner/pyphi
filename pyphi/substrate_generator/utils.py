@@ -18,26 +18,6 @@ def _number_for_one_state(function):
     return wrapper
 
 
-def weighted_inputs(element, weights, state):
-    """Return the state of each of the unit's inputs, multiplied by its weight.
-
-    The inputs are on the last axis, in the order of :func:`inputs`.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit.
-    weights : numpy.ndarray
-        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
-        ``j``.
-    state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
-    """
-    weights, state = inputs(element, weights, state)
-    return weights * state
-
-
 def inputs(element, weights, state):
     """Return the weights and the states of the unit's inputs.
 

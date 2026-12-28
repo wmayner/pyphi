@@ -1132,26 +1132,6 @@ def stirling_second(n: int, k: int) -> int:
     return stirling_second_row(n)[k]
 
 
-def bell_number(n: int) -> int:
-    """Return the number of ways to divide ``n`` elements into nonempty parts.
-
-    This is the Bell number of ``n``.
-
-    Parameters
-    ----------
-    n : int
-        The number of elements.
-
-    Returns
-    -------
-    int
-        The number of ways, which is 0 if ``n`` is negative.
-    """
-    if n < 0:
-        return 0
-    return sum(stirling_second_row(n))
-
-
 @cache(maxsize=512)
 def joint_partition_count(m: int, p: int) -> int:
     """Return the number of partitions of a mechanism and its purview into any parts.

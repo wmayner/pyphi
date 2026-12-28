@@ -790,62 +790,6 @@ def _joint_assignments(
                 yield assignment
 
 
-class CompleteJointPartition(JointPartition):
-    """The partition that severs a mechanism from its whole purview."""
-
-
-def complete_joint_partition(mechanism, purview):
-    """Return the partition that severs a mechanism from its whole purview.
-
-    Parameters
-    ----------
-    mechanism : tuple[int, ...]
-        The unit indices of the mechanism.
-    purview : tuple[int, ...]
-        The unit indices of the purview.
-
-    Returns
-    -------
-    CompleteJointPartition
-        The partition. Empty parts are added if the partitions of the configured
-        scheme have more than two.
-
-    Raises
-    ------
-    ValueError
-        If the configured scheme has no partition of this mechanism and purview.
-    """
-    first = next(iter(mechanism_partitions(mechanism, purview)), None)
-    if first is None:
-        raise ValueError(
-            "no mechanism partitions exist for "
-            f"mechanism={mechanism!r}, purview={purview!r}"
-        )
-    n_parts = len(first)
-    parts = [Part((), ())] * (n_parts - 2) + [Part((), purview), Part(mechanism, ())]
-    return CompleteJointPartition(*parts)
-
-
-class AtomicJointPartition(JointPartition):
-    """The partition that severs every connection between different units."""
-
-
-def atomic_joint_partition(elements):
-    """Return the partition that severs every connection between different units.
-
-    Parameters
-    ----------
-    elements : Iterable[int]
-        The unit indices of both the mechanism and the purview.
-
-    Returns
-    -------
-    AtomicJointPartition
-        The partition, in which each part has one unit as mechanism and purview.
-    """
-    return AtomicJointPartition(*[Part((elt,), (elt,)) for elt in elements])
-
-
 # System partitions
 # ~~~~~~~~~~~~~~~~~
 

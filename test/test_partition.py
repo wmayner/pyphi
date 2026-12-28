@@ -653,23 +653,6 @@ def test_asymmetric_cut_matrices_complete_and_unique():
         assert all((m.diagonal() == 0).all() for m in mats)
 
 
-def test_complete_joint_partition_handles_empty_and_list_schemes(monkeypatch):
-    from pyphi.partition import complete_joint_partition
-
-    with pytest.raises(ValueError, match="no mechanism partitions exist"):
-        complete_joint_partition((), (0,))
-
-    monkeypatch.setattr(partition_types, "store", partition_types.store.copy())
-
-    @partition_types.register("LIST_SCHEME")
-    def list_scheme(m, p, unit_labels=None):
-        return [JointBipartition(Part(m, ()), Part((), p), unit_labels=unit_labels)]
-
-    with config.override({"iit.mechanism_partition_scheme": "LIST_SCHEME"}):
-        part = complete_joint_partition((0,), (1,))
-        assert part.mechanism == (0,) and part.purview == (1,)
-
-
 def test_key_of_a_partition_into_k_parts_gives_its_place():
     for n in range(1, 9):
         for k in range(1, n + 1):
