@@ -62,6 +62,7 @@ from .display import Displayable
 from .display import Row
 from .display import Section
 from .display import capped_table
+from .display.numbers import format_count
 from .display.numbers import format_value
 from .models import cmp
 from .models import fmt
@@ -1217,7 +1218,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
-        num_r = self.num_relations()
+        num_r = format_count(self.num_relations())
         sum_phi_r = self.sum_phi()
         return Description(
             title=cls,

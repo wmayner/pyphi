@@ -25,6 +25,8 @@ from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4.bounds import number_of_possible_relations
 from pyphi.models.explanation import NullResultReason
+from pyphi.relations import AnalyticalFoldRelations
+from pyphi.relations import AnalyticalRelations
 from test.conftest import IIT_4_CONFIG
 
 
@@ -818,6 +820,20 @@ def test_concrete_relations_is_card():
     assert out.startswith("╭")
     assert "Relations" in out
     assert "Σφ_r" in out
+
+
+def test_a_number_of_relations_with_thousands_of_digits_is_rounded(monkeypatch):
+    # Python refuses to write out an integer with more than 4,300 digits.
+    monkeypatch.setattr(AnalyticalRelations, "num_relations", lambda _: 10**5000)
+    monkeypatch.setattr(AnalyticalFoldRelations, "num_relations", lambda _: 10**5000)
+    with pyphi.config.override(relation_computation="ANALYTICAL"):
+        ces = pyphi.examples.xor_system().ces()
+    assert "│ Relations   ~1.00e+5000" in repr(ces.relations)
+    with pyphi.config.override(repr_verbosity=0):
+        assert "(~1.00e+5000 relations" in repr(ces.relations)
+    assert re.search(r"│ Relations +~1\.00e\+5000 ", repr(ces))
+    fold = ces.fold([ces.distinctions[0]])
+    assert re.search(r"│ Incident relations +~1\.00e\+5000 ", repr(fold))
 
 
 def test_concrete_relations_html_is_card():
