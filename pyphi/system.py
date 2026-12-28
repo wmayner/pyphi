@@ -87,7 +87,7 @@ def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
     reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *_PARALLEL_OPTIONS])
 
 
-def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+def _mip_options(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Check the options of a search for a mechanism's minimum partition.
 
     The names of measures are replaced by the measures. A measure that the active
@@ -102,22 +102,13 @@ def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     from pyphi.models.state_specification import StateSpecification
 
     formalism = FORMALISM_REGISTRY[_config.formalism.iit.version]
-    alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
-    for name, resolve, check in (
-        (
-            "mechanism_measure",
-            lambda m: resolve_mechanism_measure(m, alphabet_sizes),
-            check_measure_compatible,
-        ),
-        (
-            "specification_measure",
-            resolve_mechanism_measure,
-            check_specification_measure_compatible,
-        ),
+    for name, check in (
+        ("mechanism_measure", check_measure_compatible),
+        ("specification_measure", check_specification_measure_compatible),
     ):
         if kwargs.get(name) is None:
             continue
-        measure = _resolve_measure(name, kwargs[name], resolve)
+        measure = _resolve_measure(name, kwargs[name], resolve_mechanism_measure)
         measure_name = getattr(measure, "name", None)
         if measure_name is not None:
             check(formalism, measure_name)
@@ -1689,12 +1680,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         reject_unknown_kwargs(
             f"System.{caller}", kwargs, ["repertoire_distance", "state"]
         )
-        alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
         if kwargs.get("repertoire_distance") is not None:
             kwargs["repertoire_distance"] = _resolve_measure(
                 "repertoire_distance",
                 kwargs["repertoire_distance"],
-                lambda name: resolve_mechanism_measure(name, alphabet_sizes),
+                resolve_mechanism_measure,
             )
             return kwargs
         version = _config.formalism.iit.version
@@ -1711,7 +1701,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 "System.sia().intrinsic_specification."
             )
         kwargs["repertoire_distance"] = resolve_mechanism_measure(
-            _config.formalism.iit.mechanism_phi_measure, alphabet_sizes
+            _config.formalism.iit.mechanism_phi_measure
         )
         return kwargs
 
@@ -2222,14 +2212,11 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         _reject_unknown(caller, kwargs, *_MIP_OPTIONS)
         direction = validate._coerce_direction(direction)
-        kwargs = _mip_options(self, kwargs)
+        kwargs = _mip_options(kwargs)
         if _config.formalism.iit.version != "IIT_3_0":
-            alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
             kwargs.setdefault(
                 "mechanism_measure",
-                resolve_mechanism_measure(
-                    _config.formalism.iit.mechanism_phi_measure, alphabet_sizes
-                ),
+                resolve_mechanism_measure(_config.formalism.iit.mechanism_phi_measure),
             )
             kwargs.setdefault(
                 "specification_measure",

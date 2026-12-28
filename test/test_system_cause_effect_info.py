@@ -84,7 +84,7 @@ def test_info_queries_take_an_explicit_measure_under_iit4(s, query):
     from pyphi.measures.distribution import resolve_mechanism_measure
 
     with pyphi.config.override(**pyphi.iit4_2026):
-        kld = resolve_mechanism_measure("KLD", s.substrate.factored_tpm.alphabet_sizes)
+        kld = resolve_mechanism_measure("KLD")
         by_name = getattr(s, query)((0, 1), (0, 2), repertoire_distance="KLD")
         by_measure = getattr(s, query)((0, 1), (0, 2), repertoire_distance=kld)
         direct = getattr(ra, query)(s, (0, 1), (0, 2), repertoire_distance=kld)

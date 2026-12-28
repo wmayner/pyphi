@@ -13,11 +13,18 @@ from pyphi import examples
 from pyphi import formalism
 from pyphi import serialize
 from pyphi.formalism.iit4 import _upper_bound_mip
-from pyphi.measures.distribution import iit_4_small_phi
+from pyphi.measures.distribution import absolute_information_density
+from pyphi.measures.protocols import MeasureRegistry
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+
+
+@MeasureRegistry("measures at one state", ("p", "q", "state")).register("DENSITY_AT")
+def _density_at(p, q, state):
+    """A measure of two repertoires at one state."""
+    return absolute_information_density(p, q).squeeze()[state]
 
 
 def _independent_units():
@@ -72,7 +79,7 @@ def test_stateful_distance_follows_supplied_order(name):
 
         def info(units, state):
             return getattr(system, name)(
-                units, units, state=state, repertoire_distance=iit_4_small_phi
+                units, units, state=state, repertoire_distance=_density_at
             )
 
         expected = info((0, 2), (1, 0))
@@ -128,11 +135,9 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
             units,
             part,
             state=(1, 0),
-            repertoire_distance=iit_4_small_phi,
+            repertoire_distance=_density_at,
         )
-        expected = iit_4_small_phi(
-            direct.repertoire, direct.partitioned_repertoire, (1, 0)
-        )
+        expected = _density_at(direct.repertoire, direct.partitioned_repertoire, (1, 0))
         assert direct.phi == pytest.approx(float(expected), abs=1e-6)
         assert direct.specified_state is None
         ordered = system.evaluate_partition(
@@ -141,7 +146,7 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
             ("C", "A"),
             part,
             state=[False, np.bool_(True)],
-            repertoire_distance=iit_4_small_phi,
+            repertoire_distance=_density_at,
         )
         assert ordered.phi == direct.phi
         for result in (direct, ordered):
@@ -161,7 +166,7 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
                 units,
                 part,
                 state=(-1, 0),
-                repertoire_distance=iit_4_small_phi,
+                repertoire_distance=_density_at,
             )
 
 

@@ -123,12 +123,6 @@ def iit4_structures():
     return a, b
 
 
-def test_sum_small_phi_is_registered_as_asymmetric():
-    from pyphi.measures.ces import measures
-
-    assert measures.asymmetric() == ["SUM_SMALL_PHI"]
-
-
 def test_ces_distance_accepts_cause_effect_structures(iit4_structures):
     a, b = iit4_structures
     assert isinstance(a, models.CauseEffectStructure)
@@ -202,34 +196,9 @@ def test_emd_is_symmetric_and_accepts_structures(s):
         assert ces_distance(ces, ces, system=s) == 0
 
 
-def test_ces_registry_asymmetric_copy_and_dedupe():
-    from pyphi.measures.ces import CESMeasureRegistry
-
-    reg = CESMeasureRegistry()
-
-    @reg.register("CUSTOM", asymmetric=True)
-    def f1(a, b, system=None):
-        return 0.0
-
-    @reg.register("CUSTOM", asymmetric=True)
-    def f2(a, b, system=None):
-        return 0.0
-
-    asym = reg.asymmetric()
-    assert asym == ["CUSTOM"]
-    asym.append("MUTATED")
-    assert reg.asymmetric() == ["CUSTOM"]
-
-    @reg.register("CUSTOM", asymmetric=False)
-    def f3(a, b, system=None):
-        return 0.0
-
-    assert reg.asymmetric() == []
-
-
 @pytest.mark.parametrize(
     "measure_name",
-    ["KLD", "IIT_4.0_SMALL_PHI", "GENERALIZED_INTRINSIC_DIFFERENCE", "NONEXISTENT"],
+    ["KLD", "GENERALIZED_INTRINSIC_DIFFERENCE", "NONEXISTENT"],
 )
 def test_emd_ground_distance_rejects_asymmetric_and_unknown(measure_name):
     a = np.ones((2, 2)) / 4

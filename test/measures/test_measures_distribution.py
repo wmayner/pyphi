@@ -810,26 +810,3 @@ def test_measure_caches_registered_and_clearable():
     assert pyphi.cache.info()["measures.hamming_matrices"].currsize >= 1
     pyphi.cache.clear_all()
     assert pyphi.cache.info()["measures.hamming_matrices"].currsize == 0
-
-
-def test_actual_causation_registry_asymmetric_copy_and_dedupe():
-    reg = distribution.ActualCausationMeasureRegistry()
-
-    @reg.register("M1", asymmetric=True)
-    def m1(p, q):
-        return 0.0
-
-    @reg.register("M1", asymmetric=True)
-    def m1_again(p, q):
-        return 0.0
-
-    asym = reg.asymmetric()
-    assert asym == ["M1"]
-    asym.append("MUTATED")
-    assert reg.asymmetric() == ["M1"]
-
-    @reg.register("M1", asymmetric=False)
-    def m1_sym(p, q):
-        return 0.0
-
-    assert reg.asymmetric() == []

@@ -9,18 +9,11 @@ from pyphi.measures.distribution import distribution_measures
 from pyphi.measures.distribution import resolve_distribution_measure
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
-from pyphi.measures.distribution import state_aware_measures
-from pyphi.measures.distribution import stateful_distribution_measures
 
 
-def test_resolve_mechanism_measure_accepts_state_aware() -> None:
-    metric = resolve_mechanism_measure("INTRINSIC_DIFFERENTIATION")
-    assert metric is state_aware_measures["INTRINSIC_DIFFERENTIATION"]
-
-
-def test_resolve_mechanism_measure_accepts_stateful_distribution() -> None:
-    metric = resolve_mechanism_measure("IIT_4.0_SMALL_PHI")
-    assert metric is stateful_distribution_measures["IIT_4.0_SMALL_PHI"]
+def test_resolve_mechanism_measure_accepts_a_distribution_measure() -> None:
+    metric = resolve_mechanism_measure("EMD")
+    assert metric is distribution_measures["EMD"]
 
 
 def test_resolve_mechanism_measure_accepts_composite() -> None:
@@ -33,9 +26,9 @@ def test_resolve_system_measure_returns_composite() -> None:
     assert metric is composite_measures["INTRINSIC_INFORMATION"]
 
 
-def test_resolve_system_measure_rejects_state_aware() -> None:
+def test_resolve_system_measure_rejects_a_distribution_measure() -> None:
     with pytest.raises(ValueError, match="Unknown system measure"):
-        resolve_system_measure("INTRINSIC_DIFFERENTIATION")
+        resolve_system_measure("EMD")
 
 
 def test_resolve_distribution_measure_returns_distribution_metric() -> None:
