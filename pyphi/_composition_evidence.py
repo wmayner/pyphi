@@ -152,7 +152,7 @@ class StateTieEvidence:
 
         - ``"resolved"``: one pair gives the largest Φ.
         - ``"extrinsic"``: several do, and their structures differ only in the
-          names of the units.
+          names of the units and of their states.
         - ``"nonunique"``: several do, and their structures differ in other ways.
           The system then does not specify one definite state, and φₛ is set to 0.
         - ``"inapplicable"``: Φ was not compared, for example because φₛ is 0.

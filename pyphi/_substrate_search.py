@@ -378,9 +378,9 @@ def complexes(
 
     Returns
     -------
-    tuple[Complex, ...]
-        The complexes, from the highest φₛ to the lowest. It is empty if no
-        candidate has φₛ > 0. The ``excluded`` attribute of each lists the
+    Complexes
+        A tuple of the complexes, from the highest φₛ to the lowest. It is empty if
+        no candidate has φₛ > 0. The ``excluded`` attribute of each complex lists the
         candidates that overlap it.
 
     Examples
