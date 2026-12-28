@@ -178,6 +178,7 @@ sia
 | --- | --- |
 | **Normalized φₛ** | $\varphi_s$ divided by the {ref}`capacity of the minimum partition <partition-capacity>`. Partitions are compared by a normalized score; systems are compared by $\varphi_s$ itself. |
 | **ii(s)**, **Requirement binds**, **Why φₛ = 0** | The same as on the card of the analysis. |
+| **φ_c**, **φ_e** | The integration of the cause and of the effect ({ref}`above <what-determines-phi-s>`). |
 | **Intrinsic specification** | How strongly and selectively the system picks out its specified state. |
 | **Intrinsic differentiation** | How much of an alternative the system had to that state. Zero for a deterministic effect. |
 | **Partition** and grid | The parts, and the connections (✕) that the partition cuts. They go from the unit of the row to the unit of the column. |

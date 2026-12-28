@@ -852,6 +852,10 @@ class SystemIrreducibilityAnalysis(
                 Row("Specified state", state.state),
                 Row("Intrinsic specification", state.intrinsic_specification),
             ]
+            side = self[direction]
+            if side is not None:
+                symbol = "φ_c" if direction is Direction.CAUSE else "φ_e"
+                rows.insert(0, Row(symbol, side.phi))
             if self.intrinsic_differentiation:
                 differentiation = self.intrinsic_differentiation[direction]
                 rows.append(Row("Intrinsic differentiation", differentiation))
