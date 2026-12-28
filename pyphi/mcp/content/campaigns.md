@@ -79,6 +79,7 @@ When you explain a part of a structure, read the `scope_report` first:
 ## What often goes wrong
 
 - **Different versions of PyPhi.** The jobs need the version that planned the campaign.
+  Collect the results with that version too.
 - **Functions that the jobs can't import.** `Campaign.map` needs a function from a module, not
   from a notebook. Send your own file along with `code_files=["my_analysis.py"]`.
 - **A job that leaves no output**, for example because it was stopped. `camp.errors()` doesn't

@@ -48,6 +48,7 @@ from pyphi.campaign.store import task_filename
 from pyphi.conf import config
 from pyphi.cost import SECONDS_PER_UNIT
 from pyphi.models.explanation import NullResultReason
+from pyphi.provenance import _pyphi_version
 from pyphi.scope import AxisScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import SweepResult
@@ -567,6 +568,14 @@ def _collect_ces(
         raise ValueError(
             "sia and resolution_state cannot be combined with compute='all_distinctions'"
         )
+    if manifest.pyphi_version != _pyphi_version():
+        warnings.warn(
+            f"the tasks of this campaign ran with PyPhi {manifest.pyphi_version}, but "
+            f"PyPhi {_pyphi_version()} combines their results. Collect with the version "
+            "of the tasks to compute everything with one version",
+            PyPhiWarning,
+            stacklevel=4,
+        )
     with config.override(**execution_overrides(manifest.config_overrides, None)):
         resolution_states = normalize_resolution_states(resolution_state_override, cells)
     given = {resolution_state_filename(i): cell for i, cell in enumerate(cells)}
@@ -640,6 +649,7 @@ def _collect_ces(
             note = json.dumps(
                 {
                     "campaign": str(directory),
+                    "pyphi_version": manifest.pyphi_version,
                     "cell": [label, formalism_, list(subset), list(state)],
                     "scope_report": dataclasses.asdict(report),
                 }

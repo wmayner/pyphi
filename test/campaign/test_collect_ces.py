@@ -640,3 +640,15 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
     for fmt in ("json", "msgpack"):
         saved = pyphi.serialize.dumps(result, format=fmt)
         assert pyphi.serialize.loads(saved, format=fmt).scope == scope
+
+
+def test_collecting_with_another_version_gives_a_warning(tmp_path, monkeypatch):
+    """This version then computes the relations, but not the distinctions."""
+    camp = Campaign.open(_campaign(tmp_path, "IIT_4_0_2026"))
+    prepared = camp.manifest.pyphi_version
+    monkeypatch.setattr("pyphi.campaign.collector._pyphi_version", lambda: "99.0")
+    with pytest.warns(PyPhiWarning, match="99.0") as caught:
+        structure = camp.collect_one()
+    (warning,) = caught
+    assert prepared in str(warning.message)
+    assert json.loads(structure.provenance.note)["pyphi_version"] == prepared
