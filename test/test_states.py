@@ -147,7 +147,7 @@ def test_stateful_distance_follows_supplied_order(name):
 
         expected = info((0, 2), (1, 0))
         assert expected != info((0, 2), (0, 1))
-        assert info(iter(("C", "A")), [False, np.bool_(True)]) == expected
+        assert info(("C", "A"), [False, np.bool_(True)]) == expected
         with pytest.raises(ValueError, match="Invalid state"):
             info((0, 2), (1, -2))
 

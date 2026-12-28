@@ -354,7 +354,7 @@ def test_a_malformed_state_says_what_a_state_is(state, error, message):
 @pytest.mark.parametrize(
     ("subset", "error", "message"),
     [
-        (0, TypeError, "sequence"),
+        (0, TypeError, "list or tuple of unit indices"),
         ((0, "A"), ValueError, "more than once"),
         ((0, 0, 1), ValueError, "more than once"),
     ],

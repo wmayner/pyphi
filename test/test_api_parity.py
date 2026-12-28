@@ -77,25 +77,8 @@ class TestTransitionLabelParity:
             transition.effect_ratio((0,), (1, 2))
         )
 
-    def test_one_shot_iterators_match_tuples(self, transition):
-        assert transition.probability(
-            Direction.CAUSE, iter(("C",)), iter(("A", "B"))
-        ) == pytest.approx(0.5)
-        assert transition.probability(
-            Direction.EFFECT, iter(("A",)), iter(("B", "C"))
-        ) == pytest.approx(transition.probability(Direction.EFFECT, (0,), (1, 2)))
-        assert transition.unconstrained_probability(
-            Direction.CAUSE, iter(("A", "B"))
-        ) == pytest.approx(transition.unconstrained_probability(Direction.CAUSE, (0, 1)))
-        assert transition.cause_ratio(iter(("C",)), iter(("A", "B"))) == pytest.approx(
-            transition.cause_ratio((2,), (0, 1))
-        )
-        assert transition.effect_ratio(iter(("A",)), iter(("B", "C"))) == pytest.approx(
-            transition.effect_ratio((0,), (1, 2))
-        )
-
     @pytest.mark.parametrize("index", [-1, 99])
-    @pytest.mark.parametrize("as_units", [tuple, list, iter])
+    @pytest.mark.parametrize("as_units", [tuple, list])
     def test_state_probability_rejects_invalid_units(self, transition, index, as_units):
         rep = transition.cause_repertoire((2,), (0, 1))
         with pytest.raises(ValueError, match="out of range"):

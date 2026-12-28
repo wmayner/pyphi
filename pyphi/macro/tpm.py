@@ -32,11 +32,11 @@ import numpy as np
 from pyphi import exceptions
 from pyphi import utils
 from pyphi import validate
+from pyphi._units import is_sequence
 from pyphi.cache.content import ContentCache
 from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm._support import require_predecessor
 from pyphi.core.tpm.factored import FactoredTPM
-from pyphi.labels import _is_sequence
 from pyphi.macro.units import MacroUnit
 
 if TYPE_CHECKING:
@@ -1034,14 +1034,14 @@ def _normalized_history(substrate, micro_history, required: int):
 
     A bare state is accepted when ``required == 1``.
     """
-    if isinstance(micro_history, (bytes, Mapping)) or not _is_sequence(micro_history):
+    if isinstance(micro_history, (bytes, Mapping)) or not is_sequence(micro_history):
         # The message for a state that is not a sequence, as analyze gives.
         validate.state_length(micro_history, substrate.size)  # pyright: ignore[reportArgumentType]
         raise ValueError("micro_history must be a state or a sequence of states")
     history: tuple[Any, ...] = (
         micro_history if isinstance(micro_history, tuple) else tuple(micro_history)
     )
-    if history and not _is_sequence(history[0]):
+    if history and not is_sequence(history[0]):
         if required != 1:
             raise ValueError(
                 f"micro_history must be a sequence of {required} universe "
@@ -1057,9 +1057,9 @@ def _normalized_history(substrate, micro_history, required: int):
     states: list[tuple[int, ...]] = []
     for entry in history:
         if (
-            not _is_sequence(entry)
+            not is_sequence(entry)
             or len(entry) != n
-            or any(_is_sequence(v) for v in entry)
+            or any(is_sequence(v) for v in entry)
         ):
             raise ValueError(
                 f"each history entry must be a binary universe state of "

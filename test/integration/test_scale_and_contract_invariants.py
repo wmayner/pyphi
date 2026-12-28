@@ -7,9 +7,9 @@ Codifies the recurring bug classes caught during the 2.0 hardening pass:
    small-N unit tests.
 2. Axis-count and bit-width boundary cliffs (N in {33, 63, 64, 100}), crossing
    uint32 partition masks (32 -> 33) and NumPy's 64-axis limit (63 -> 64).
-3. Adversarial-but-valid inputs across public entry points: non-positional
-   integer state labels, one-shot iterators, NumPy scalars, duplicate/unsorted
-   explicit scopes, and serialization/campaign round-trips.
+3. Adversarial-but-valid inputs across public entry points: named states, NumPy
+   scalars, duplicate/unsorted explicit scopes, and serialization/campaign
+   round-trips.
 4. Zero-tolerance bound ordering and certificate soundness (outward rounding,
    pre-cap partition_score bounds, lower-bound qualification, certificate
    persistence, with both certified and uncertified fixtures).
@@ -37,7 +37,6 @@ from pyphi import campaign
 from pyphi import config
 from pyphi import dynamics
 from pyphi import examples
-from pyphi import formalism
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
 from pyphi.macro import coarse_grain
@@ -46,8 +45,6 @@ from pyphi.macro.units import micro_unit
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
-from test.conftest import IIT_3_CONFIG
-from test.conftest import IIT_4_CONFIG
 from test.example_substrates import noisy_copy_ring
 from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_units
@@ -266,56 +263,6 @@ def test_named_states_match_positions_in_the_full_pipeline(tmp_path: Path) -> No
             np.testing.assert_allclose(
                 got_tpm.factor(0), ref_tpm.factor(0), rtol=0, atol=1e-14
             )
-
-
-@pytest.mark.parametrize(
-    ("preset", "mech", "purv"),
-    [
-        (IIT_4_CONFIG, (1,), (0, 2)),
-        (IIT_3_CONFIG, (2,), (0, 1)),
-    ],
-)
-def test_one_shot_iterators_match_tuples_across_public_queries(
-    preset, mech: tuple[int, ...], purv: tuple[int, ...]
-) -> None:
-    """One-shot iterators give bit-identical results to tuples everywhere."""
-    labels = ("A", "B", "C")
-    mech_lbls = tuple(labels[i] for i in mech)
-    purv_lbls = tuple(labels[i] for i in reversed(purv))
-    with preset, config.override(parallel=False, progress_bars=False):
-        sys_basic = System(examples.basic_substrate(), (1, 1, 0))
-
-        # Paired formalism queries and System methods.
-        expected_phi = formalism.phi(sys_basic, mech, purv)
-        assert expected_phi > 0
-        assert formalism.phi(sys_basic, iter(mech), iter(purv)) == expected_phi
-        for direction in Direction.both():
-            expected_mip = sys_basic.find_mip(direction, mech, purv)
-            one_shot = (iter(mech_lbls), iter(purv_lbls))
-            assert sys_basic.find_mip(direction, *one_shot) == expected_mip
-
-        expected_max = formalism.phi_max(sys_basic, mech)
-        assert expected_max > 0
-        assert formalism.phi_max(sys_basic, iter(mech)) == expected_max
-        assert sys_basic.distinction(iter(mech_lbls)).phi == expected_max
-
-        # Shared iterator passed as both mechanism and purview.
-        expected_shared = formalism.phi(sys_basic, (0, 1, 2), (0, 1, 2))
-        shared = iter((0, 1, 2))
-        assert formalism.phi(sys_basic, shared, shared) == expected_shared
-
-        # Direction iterator in IIT 4.0 sia() and purview iterator in distinction().
-        if preset is IIT_4_CONFIG:
-            expected_sia = sys_basic.sia(directions=(Direction.CAUSE, Direction.EFFECT))
-            iter_sia = sys_basic.sia(
-                directions=iter((Direction.CAUSE, Direction.EFFECT))
-            )
-            assert iter_sia.phi == expected_sia.phi
-
-        purviews = ((0,), (1,), purv)
-        expected_d = formalism.distinction(sys_basic, mech, purviews=purviews)
-        iter_d = formalism.distinction(sys_basic, mech, purviews=iter(purviews))
-        assert iter_d.phi == expected_d.phi
 
 
 def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(

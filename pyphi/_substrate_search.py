@@ -15,11 +15,11 @@ from typing import Any
 
 from . import utils
 from . import validate
+from ._units import is_sequence
 from .condensation import Candidate
 from .condensation import _sia_unit_indices  # pyright: ignore[reportPrivateUsage]
 from .condensation import composition_score
 from .condensation import find_complexes
-from .labels import _is_sequence  # pyright: ignore[reportPrivateUsage]
 from .types import UnitIndices
 
 if TYPE_CHECKING:
@@ -154,7 +154,7 @@ def _candidate_systems(
         )
     candidate_list: list[Any] = list(candidates)
     if candidate_list and not any(
-        isinstance(c, System) or _is_sequence(c) for c in candidate_list
+        isinstance(c, System) or is_sequence(c) for c in candidate_list
     ):
         candidate_list = [candidate_list]
     coerced = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]

@@ -29,7 +29,7 @@ from pyphi import connectivity
 from pyphi import utils
 from pyphi import validate
 from pyphi._units import coerce_units
-from pyphi._units import unit_pair
+from pyphi._units import unit_groups
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.display import HIGH
@@ -1890,10 +1890,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         given.
         """
         if not states:
-            return unit_pair(self._coerce_units, mechanism, purview)
-        if mechanism is purview:
-            units, *ordered = self._coerce_with_states(mechanism, *states)
-            return units, units, *ordered
+            return self._coerce_units(mechanism), self._coerce_units(purview)
         mechanism, state = self._coerce_with_states(mechanism, states[0])
         if len(states) == 1:
             return mechanism, self._coerce_units(purview), state
@@ -1902,8 +1899,6 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     def _coerce_with_states(self, nodes: Any, *states: Any) -> tuple[Any, ...]:
         """Return the sorted indices of some units, and their states in that order."""
-        if nodes is not None and not isinstance(nodes, (tuple, list, np.ndarray, str)):
-            nodes = tuple(nodes)  # an iterator would be consumed below
         units = self._coerce_units(nodes)
         if all(state is None for state in states):
             return (units, *states)
@@ -1911,7 +1906,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             given = units
             order = None
         else:
-            given = tuple(self._coerce_units((node,))[0] for node in nodes)
+            given = self.substrate.unit_labels._ordered_indices(nodes)
             order = sorted(range(len(given)), key=given.__getitem__)
         ordered = []
         for state in states:
@@ -1961,7 +1956,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         ----------
         mechanism : Sequence of int or str
             The units of the mechanism.
-        purviews : Iterable of Sequence of int or str, optional
+        purviews : Sequence of Sequence of int or str, optional
             The purviews to consider. By default, all sets of the system's units. In
             either case, only :meth:`potential_purviews` are evaluated.
 
@@ -1989,7 +1984,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         ----------
         mechanism : Sequence of int or str
             The units of the mechanism.
-        purviews : Iterable of Sequence of int or str, optional
+        purviews : Sequence of Sequence of int or str, optional
             The purviews to consider. By default, all sets of the system's units. In
             either case, only :meth:`potential_purviews` are evaluated.
 
@@ -2024,11 +2019,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         ----------
         mechanism : Sequence of int or str
             The units of the mechanism.
-        purviews : Iterable of Sequence of int or str, optional
+        purviews : Sequence of Sequence of int or str, optional
             The purviews to consider for the cause and for the effect. By default, all
             sets of the system's units. In either case, only :meth:`potential_purviews`
             are evaluated.
-        cause_purviews, effect_purviews : Iterable of Sequence of int or str, optional
+        cause_purviews, effect_purviews : Sequence of Sequence of int or str, optional
             The purviews to consider for the cause or for the effect, in place of
             ``purviews``.
 
@@ -2126,14 +2121,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core import repertoire_algebra as ra
 
-        if kwargs.get("purviews") is None:
-            mechanism = self._coerce_units(mechanism)
-        else:
-            from pyphi.formalism.queries import _mechanism_and_purviews
-
-            mechanism, kwargs["purviews"] = _mechanism_and_purviews(
-                self, mechanism, kwargs["purviews"]
-            )
+        mechanism = self._coerce_units(mechanism)
+        if kwargs.get("purviews") is not None:
+            kwargs["purviews"] = unit_groups(self._coerce_units, kwargs["purviews"])
         return ra.potential_purviews(self, direction, mechanism, **kwargs)
 
     def indices2units(self, indices: Any) -> Any:

@@ -11,6 +11,8 @@ from typing import overload
 import numpy as np
 
 from . import validate
+from ._units import is_sequence
+from ._units import not_units
 from .conf import config
 from .models import cmp
 from .models.fmt import EMPTY_SET
@@ -56,11 +58,6 @@ def label_with_state(label: str | int, state: int) -> str:
     if state == 1:
         return text.upper()
     return text.upper() + subscript(state)
-
-
-def _is_sequence(x: object) -> bool:
-    """Return whether ``x`` is a sequence of values, not one index or label."""
-    return isinstance(x, Iterable) and not isinstance(x, str)
 
 
 def default_label(index: int) -> str:
@@ -244,8 +241,8 @@ class UnitLabels(Sequence[str]):
         Raises
         ------
         TypeError
-            If ``nodes`` is a single index or a string. Write one unit as
-            ``("A",)`` or ``(0,)``.
+            If ``nodes`` is a single index, a string or an iterator, which can be read
+            only once. Write one unit as ``("A",)`` or ``(0,)``.
         ValueError
             If an index or label is unknown, if a unit is given twice, or if an
             element is neither an integer nor a string.
@@ -256,11 +253,8 @@ class UnitLabels(Sequence[str]):
         """Return the indices of units given by index or label, in the order given."""
         if nodes is None:
             return self.unit_indices
-        if not isinstance(nodes, Iterable) or isinstance(nodes, str):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise TypeError(
-                "expected a sequence of node indices or labels, such as (0, 1) "
-                f"or ('A', 'B'); got {nodes!r}"
-            )
+        if not isinstance(nodes, Iterable) or isinstance(nodes, (str, Iterator)):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise not_units(nodes)
 
         indices: list[int] = []
         for node in nodes:
@@ -280,7 +274,7 @@ class UnitLabels(Sequence[str]):
                         f"unit index {index} out of range for units {self.unit_indices}"
                     )
                 indices.append(index)
-            elif _is_sequence(node):
+            elif is_sequence(node):
                 raise ValueError(
                     f"nested sequence {node!r}; give one flat sequence of units"
                 )

@@ -282,7 +282,7 @@ def test_a_string_of_candidates_is_rejected(candidates):
 
 def test_a_string_subset_is_rejected():
     substrate = examples.iit4_2023_fig1a_substrate()
-    with pytest.raises(TypeError, match="sequence of node indices or labels"):
+    with pytest.raises(TypeError, match="list or tuple of unit indices or labels"):
         pyphi.analyze(substrate, (1, 0, 0), subset="AB", compute="sia")
 
 

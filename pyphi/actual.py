@@ -56,11 +56,8 @@ from . import resolve_ties
 from . import utils
 from . import validate
 from ._units import NonemptySubsets
-from ._units import Seen
 from ._units import coerce_units
-from ._units import read_once
 from ._units import unit_groups
-from ._units import unit_pair
 from .conf import config
 from .core import repertoire_algebra
 from .direction import Direction
@@ -181,11 +178,8 @@ class Transition(Serializable):
         after = validate._coerce_state(self.after_state, self.substrate.state_space)
         object.__setattr__(self, "before_state", before)
         object.__setattr__(self, "after_state", after)
-        cause, effect = unit_pair(
-            self.substrate.unit_labels.coerce_to_indices,
-            self.cause_indices,
-            self.effect_indices,
-        )
+        coerce = self.substrate.unit_labels.coerce_to_indices
+        cause, effect = coerce(self.cause_indices), coerce(self.effect_indices)
         object.__setattr__(self, "cause_indices", cause)
         object.__setattr__(self, "effect_indices", effect)
         if unpartitioned:
@@ -441,7 +435,7 @@ class Transition(Serializable):
     def _repertoire_inputs(self, direction, mechanism, purview):
         """Normalize and check both domains for a distribution or a single state."""
         direction = validate._coerce_direction(direction)
-        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         if not set(purview).issubset(self.purview_indices(direction)):
             raise ValueError(
                 f"{fmt.fmt_units(purview, self.unit_labels)} is not one of the "
@@ -627,7 +621,7 @@ class Transition(Serializable):
         from pyphi.formalism.actual_causation._probability import for_ratio
         from pyphi.formalism.actual_causation.compute import probability_distance
 
-        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         return probability_distance(
             for_ratio(self.probability, direction, mechanism, purview),
             for_ratio(self.unconstrained_probability, direction, purview),
@@ -780,11 +774,9 @@ class Transition(Serializable):
         return coerce_units(self.substrate, nodes)
 
     def _link_inputs(self, mechanism, purviews):
-        if purviews is None:
-            return self._coerce_units(mechanism), None
-        seen: Seen = {}
-        return self._coerce_units(read_once(mechanism, seen)), unit_groups(
-            self._coerce_units, purviews, seen
+        return (
+            self._coerce_units(mechanism),
+            unit_groups(self._coerce_units, purviews),
         )
 
     def find_mip(self, direction, mechanism, purview, *, allow_neg=False):
@@ -815,7 +807,7 @@ class Transition(Serializable):
             probabilities compared; by default they are ``None`` when α is 0.
         """
         direction = validate._coerce_direction(direction)
-        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         return _active_ac_formalism().evaluate_mechanism(
             self, direction, mechanism, purview, allow_neg=allow_neg
         )
@@ -1105,12 +1097,11 @@ def account(
     EFFECT (1,) (1,) 0.415
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
-    seen: Seen = {}
     return _active_ac_formalism().evaluate_account(
         transition,
         direction,
-        mechanisms=unit_groups(transition._coerce_units, mechanisms, seen),
-        purviews=unit_groups(transition._coerce_units, purviews, seen),
+        mechanisms=unit_groups(transition._coerce_units, mechanisms),
+        purviews=unit_groups(transition._coerce_units, purviews),
         allow_neg=allow_neg,
         parallel=parallel,
         progress=progress,
@@ -1344,10 +1335,9 @@ def events(
         If ``current_state`` is impossible given ``previous_state``, or
         ``next_state`` is impossible given ``current_state``.
     """
-    seen: Seen = {}
     coerce = substrate.unit_labels.coerce_to_indices
-    nodes = coerce(read_once(subset, seen))
-    mechanisms = unit_groups(coerce, mechanisms, seen)
+    nodes = coerce(subset)
+    mechanisms = unit_groups(coerce, mechanisms)
     previous_state = validate._coerce_state(previous_state, substrate.state_space)
     current_state = validate._coerce_state(current_state, substrate.state_space)
     next_state = validate._coerce_state(next_state, substrate.state_space)

@@ -1475,7 +1475,7 @@ def test_bidirectional_account_accepts_labeled_restrictions(
     indexed = {key: [(0,)] for key in keys}
     cause = actual.directed_account(transition, Direction.CAUSE, **indexed)
     effect = actual.directed_account(transition, Direction.EFFECT, **indexed)
-    labeled = {key: iter(["OR"]) for key in keys}
+    labeled = {key: ["OR"] for key in keys}
 
     account = actual.account(transition, **labeled)
 
