@@ -1,14 +1,17 @@
-"""Unit tests for the exclusion cascade over Candidate records."""
+"""Unit tests for recursive exclusion among candidate systems."""
+
+import random
+from types import SimpleNamespace
 
 import pytest
 
 from pyphi import config
 from pyphi import numerics
 from pyphi.condensation import Candidate
-from pyphi.condensation import PendingCandidate
+from pyphi.condensation import _overlapping_groups
 from pyphi.condensation import exclusion_cascade
-from pyphi.condensation import exclusion_records
-from pyphi.condensation import gated_exclusion_cascade
+from pyphi.condensation import find_complexes
+from pyphi.conf import presets
 
 
 class _StubSystem:
@@ -35,13 +38,23 @@ def _candidate(footprint, phi, big_phi=0.0, fingerprint=None):
     return Candidate(
         footprint=frozenset(footprint),
         phi=phi,
-        sia_provider=lambda: None,
+        sia_provider=lambda: SimpleNamespace(phi=phi),
         system_provider=lambda: system,
     )
 
 
+def _footprint(candidate):
+    return tuple(sorted(candidate.footprint))
+
+
 def _footprints(outcome):
-    return [tuple(sorted(c.footprint)) for c in outcome.accepted]
+    return [_footprint(c) for c in outcome.accepted]
+
+
+def _excluded(candidates, *args):
+    """The excluded candidates of each complex, and their φₛ."""
+    found, _ = find_complexes(None, candidates, *args)
+    return {c.unit_indices: [(e.unit_indices, e.phi) for e in c.excluded] for c in found}
 
 
 def test_chain_recursion_accepts_disjoint_lower_candidate():
@@ -57,10 +70,10 @@ def test_chain_recursion_accepts_disjoint_lower_candidate():
     ]
     outcome = exclusion_cascade(candidates)
     assert _footprints(outcome) == [(0, 1), (2, 3)]
-    assert outcome.failed_cliques == ()
+    assert outcome.ties == ()
 
 
-def test_tied_clique_escalates_to_big_phi():
+def test_overlapping_candidates_with_tied_phi_are_decided_by_big_phi():
     """phi-tied overlapping candidates resolve by big Φ."""
     winner = _candidate({0, 1}, 1.0, big_phi=5.0)
     loser = _candidate({1, 2}, 1.0, big_phi=3.0)
@@ -68,21 +81,21 @@ def test_tied_clique_escalates_to_big_phi():
     assert _footprints(outcome) == [(0, 1)]
 
 
-def test_phi_tied_clique_fails_exclusion_and_units_stay_available():
-    """A Φ-tied clique is removed; its units remain available below."""
+def test_units_of_candidates_with_tied_big_phi_stay_available():
+    """Neither is a complex, but one of their units can belong to one below."""
     a = _candidate({0, 1}, 1.0, big_phi=2.0)
     b = _candidate({1, 2}, 1.0, big_phi=2.0)
     lower = _candidate({0}, 0.5)
     outcome = exclusion_cascade([a, b, lower])
     assert _footprints(outcome) == [(0,)]
-    assert len(outcome.failed_cliques) == 1
-    assert {tuple(sorted(c.footprint)) for c in outcome.failed_cliques[0]} == {
+    assert len(outcome.ties) == 1
+    assert {tuple(sorted(c.footprint)) for c in outcome.ties[0]} == {
         (0, 1),
         (1, 2),
     }
 
 
-def test_single_fingerprint_clique_skips_escalation():
+def test_big_phi_is_not_computed_if_all_fingerprints_are_equal():
     """Identical kernel fingerprints ⇒ Φ ties by bit-identity: no ces() runs."""
     _StubSystem.calls = 0
     fp = b"same-digest"
@@ -90,11 +103,11 @@ def test_single_fingerprint_clique_skips_escalation():
     b = _candidate({1, 2}, 1.0, big_phi=2.0, fingerprint=fp)
     outcome = exclusion_cascade([a, b])
     assert outcome.accepted == ()
-    assert len(outcome.failed_cliques) == 1
+    assert len(outcome.ties) == 1
     assert _StubSystem.calls == 0
 
 
-def test_mixed_fingerprint_clique_computes_big_phi_once_per_fingerprint():
+def test_big_phi_is_computed_once_per_fingerprint():
     _StubSystem.calls = 0
     fp = b"shared"
     a = _candidate({0, 1}, 1.0, big_phi=2.0, fingerprint=fp)
@@ -105,15 +118,21 @@ def test_mixed_fingerprint_clique_computes_big_phi_once_per_fingerprint():
     assert _StubSystem.calls == 2  # one per distinct fingerprint, not per member
 
 
-def test_exclusion_records_key_on_footprints():
-    top = _candidate({0, 1}, 3.0)
-    beaten = _candidate({1, 2}, 2.0)
-    disjoint = _candidate({2, 3}, 1.0)
-    candidates = [top, beaten, disjoint]
-    outcome = exclusion_cascade(candidates)
-    records = exclusion_records(outcome.accepted, candidates)
-    assert {r.unit_indices for r in records[(0, 1)]} == {(1, 2)}
-    assert {r.unit_indices for r in records[(2, 3)]} == {(1, 2)}
+def test_excluded_candidates_are_listed_for_each_complex_in_input_order():
+    candidates = [
+        _candidate({0, 1}, 3.0),
+        _candidate({1, 2}, 2.0),  # overlaps both complexes
+        _candidate({0, 2}, 0.0),  # has no φₛ, so nothing excludes it
+        _candidate({0}, 0.4),
+        _candidate({2, 3}, 1.0),
+        _candidate({3}, 0.3),
+    ]
+    assert _excluded(candidates) == {
+        (0, 1): [((1, 2), 2.0), ((0,), 0.4)],
+        (2, 3): [((1, 2), 2.0), ((3,), 0.3)],
+    }
+    found, _ = find_complexes(None, candidates)
+    assert [c.is_maximal for c in found] == [True, False]
 
 
 def test_noise_level_big_phi_difference_ties_at_precision():
@@ -122,20 +141,13 @@ def test_noise_level_big_phi_difference_ties_at_precision():
     b = _candidate({1, 2}, 1.0, big_phi=0.9726647808729809, fingerprint=b"y")
     outcome = exclusion_cascade([a, b])
     assert outcome.accepted == ()
-    assert len(outcome.failed_cliques) == 1
+    assert len(outcome.ties) == 1
 
 
-def test_exclusion_records_include_same_footprint_rivals():
-    """A losing candidate on the winner's exact footprint is a genuinely
-    excluded rival (macro door: a rival grain over the same micro units)
-    and must appear in the winner's records."""
-    winner = _candidate({0, 1}, 2.0)
-    rival_grain = _candidate({0, 1}, 1.0)
-    candidates = [winner, rival_grain]
-    outcome = exclusion_cascade(candidates)
-    assert _footprints(outcome) == [(0, 1)]
-    records = exclusion_records(outcome.accepted, candidates)
-    assert [(r.unit_indices, r.phi) for r in records[(0, 1)]] == [((0, 1), 1.0)]
+def test_a_candidate_with_the_same_micro_units_can_be_excluded():
+    """In a grain search, several systems consist of the same micro units."""
+    candidates = [_candidate({0, 1}, 2.0), _candidate({0, 1}, 1.0)]
+    assert _excluded(candidates) == {(0, 1): [((0, 1), 1.0)]}
 
 
 def test_tied_chain_accepts_disjoint_end_beaten_only_by_excluded_rival():
@@ -149,7 +161,7 @@ def test_tied_chain_accepts_disjoint_end_beaten_only_by_excluded_rival():
     ]
     outcome = exclusion_cascade(candidates)
     assert _footprints(outcome) == [(0, 1), (2, 3)]
-    assert outcome.failed_cliques == ()
+    assert outcome.ties == ()
 
 
 def test_tied_chain_reuses_composition_scores_across_rounds():
@@ -170,7 +182,7 @@ def test_tied_chain_middle_winner_excludes_both_ends():
     ]
     outcome = exclusion_cascade(candidates)
     assert _footprints(outcome) == [(1, 2)]
-    assert outcome.failed_cliques == ()
+    assert outcome.ties == ()
 
 
 def test_tied_chain_disjoint_phi_max_pair_both_accepted():
@@ -183,7 +195,7 @@ def test_tied_chain_disjoint_phi_max_pair_both_accepted():
     ]
     outcome = exclusion_cascade(candidates)
     assert _footprints(outcome) == [(0, 1), (2, 3)]
-    assert outcome.failed_cliques == ()
+    assert outcome.ties == ()
 
 
 def test_tied_isolated_candidates_never_escalate_to_big_phi():
@@ -213,221 +225,173 @@ def test_tied_isolated_candidates_never_escalate_to_big_phi():
     ]
     outcome = exclusion_cascade(candidates)
     assert _footprints(outcome) == [(0, 1), (2, 3)]
-    assert outcome.failed_cliques == ()
+    assert outcome.ties == ()
 
 
-def _lazy(candidates, ceilings):
-    """(pending, evaluate_batch, calls): each pending resolves to its
-    candidate; calls records each forced band's footprints."""
-    by_id = {}
-    pending = []
-    for cand, ceiling in zip(candidates, ceilings, strict=True):
-        p = PendingCandidate(footprint=cand.footprint, ceiling=ceiling, payload=cand)
-        by_id[id(p)] = cand
-        pending.append(p)
+def _positions(candidates, outcome):
+    """Where the complexes and the tied candidates are in the list of candidates."""
+    return [candidates.index(c) for c in outcome.accepted], [
+        [candidates.index(c) for c in tied] for tied in outcome.ties
+    ]
+
+
+def _on_demand(candidates, ceilings):
+    """The same candidates without φₛ, a function that computes it, and its calls."""
+    waiting = [
+        Candidate(
+            footprint=c.footprint,
+            phi=None,
+            sia_provider=c.sia_provider,
+            system_provider=c.system_provider,
+            ceiling=ceiling,
+        )
+        for c, ceiling in zip(candidates, ceilings, strict=True)
+    ]
+    phi = dict(zip(waiting, (c.phi for c in candidates), strict=True))
     calls = []
 
-    def evaluate_batch(band):
-        calls.append([tuple(sorted(p.footprint)) for p in band])
-        return [by_id[id(p)] for p in band]
+    def evaluate(batch):
+        calls.extend(map(_footprint, batch))
+        return [phi[c] for c in batch]
 
-    return pending, evaluate_batch, calls
+    return waiting, evaluate, calls
 
 
-class TestGatedExclusionCascade:
-    def test_covered_candidate_cannot_phantom_anchor_later_tier(self):
-        """An already-excluded candidate cannot split or merge a later tier.
+class TestComputingPhiOnDemand:
+    @pytest.mark.parametrize("preset", ["iit4_2023", "iit3"])
+    def test_result_is_the_same_as_with_phi_in_advance(self, preset):
+        rng = random.Random(0)
+        num_skipped = num_ties = 0
+        for _ in range(500):
+            candidates = [
+                _candidate(
+                    rng.sample(range(6), rng.randint(1, 4)),
+                    rng.choice([0.0, 1e-15, 0.1, 0.1 + 1e-14, 0.2, 0.5]),
+                    big_phi=rng.choice([1.0, 2.0, 2.0 + 1e-14, 3.0]),
+                )
+                for _ in range(rng.randint(1, 10))
+            ]
+            waiting, evaluate, calls = _on_demand(
+                candidates, [c.phi + rng.choice([0.0, 0.05, 0.4]) for c in candidates]
+            )
+            with config.override(**getattr(presets, preset)):
+                expected = exclusion_cascade(candidates)
+                outcome = exclusion_cascade(waiting, evaluate)
+            assert _positions(waiting, outcome) == _positions(candidates, expected)
+            assert len(calls) == sum(c.phi is not None for c in waiting)
+            num_skipped += len(candidates) - len(calls)
+            num_ties += len(outcome.ties)
+        assert num_skipped > 50
+        assert num_ties > 50
 
-        After {0} wins, {0,1} is immediately excluded before forming the
-        next tier in both eager and gated cascades. The remaining uncovered
-        candidates {2,3} and {3,4} tie within tolerance, escalate to Φ, and
-        {3,4} wins on both paths while {0,1} is certified-gated.
+    def test_phi_is_computed_only_if_it_can_matter(self):
+        candidates = [
+            _candidate({0, 1}, 1.0),
+            _candidate({1, 2}, 0.5),  # overlaps the first, whose φₛ is above its bound
+            _candidate({3}, 0.25),  # overlaps neither
+        ]
+        waiting, evaluate, calls = _on_demand(candidates, [1.0, 0.6, 0.3])
+        outcome = exclusion_cascade(waiting, evaluate)
+        assert _footprints(outcome) == [(0, 1), (3,)]
+        assert calls == [(0, 1), (3,)]
+        assert waiting[1].phi is None
+
+    def test_an_excluded_candidate_cannot_connect_two_others(self):
+        """φₛ ties within the precision with the middle candidate, but not with the last.
+
+        If {0, 1} were still there, it and {2, 3} would tie for the highest φₛ, and
+        {2, 3} would be a complex without a comparison of its Φ to that of {3, 4}.
         """
-        epsilon = 10.0**-config.numerics.precision
-        winner = _candidate({0}, 0.5)
-        covered_rival = _candidate({0, 1}, 0.4 + 1.5 * epsilon)
-        middle = _candidate({2, 3}, 0.4 + 0.75 * epsilon, big_phi=1.0)
-        last = _candidate({3, 4}, 0.4, big_phi=2.0)
-        assert numerics.eq(covered_rival.phi, middle.phi)
-        assert numerics.eq(middle.phi, last.phi)
-        assert not numerics.eq(covered_rival.phi, last.phi)
-        candidates = [winner, covered_rival, middle, last]
-        pending, evaluate_batch, calls = _lazy(candidates, [c.phi for c in candidates])
-
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        eager = exclusion_cascade(candidates)
-
-        assert outcome == eager
-        assert outcome.accepted == (winner, last)
-        assert [tuple(sorted(p.footprint)) for p in gated] == [(0, 1)]
-        forced = [fp for band in calls for fp in band]
-        assert (0, 1) not in forced
-
-    def test_matches_eager_cascade_when_everything_forced(self):
-        # Loose ceilings put every candidate in the first forced band, so
-        # nothing is gated and the outcome must match the eager cascade
-        # exactly (accepted: {0,1} then {3}; {1,2} and {2,3} drop by
-        # coverage).
+        epsilon = numerics.tolerance()
         candidates = [
+            _candidate({0}, 0.5),
+            _candidate({0, 1}, 0.4 + 1.5 * epsilon),
+            _candidate({2, 3}, 0.4 + 0.75 * epsilon, big_phi=1.0),
+            _candidate({3, 4}, 0.4, big_phi=2.0),
+        ]
+        phis = [c.phi for c in candidates]
+        assert numerics.eq(phis[1], phis[2])
+        assert numerics.eq(phis[2], phis[3])
+        assert not numerics.eq(phis[1], phis[3])
+        waiting, evaluate, calls = _on_demand(candidates, phis)
+        for outcome in (
+            exclusion_cascade(candidates),
+            exclusion_cascade(waiting, evaluate),
+        ):
+            assert _footprints(outcome) == [(0,), (3, 4)]
+        assert (0, 1) not in calls
+
+    def test_the_closest_rival_of_a_complex_is_computed(self):
+        """It sets the margin of the complex. Rivals with a higher φₛ do not count."""
+        candidates = [
+            _candidate({2, 3}, 3.0),
+            _candidate({1, 2}, 2.0),
             _candidate({0, 1}, 1.0),
-            _candidate({1, 2}, 0.5),
-            _candidate({3}, 0.25),
-            _candidate({2, 3}, 0.1),
+            _candidate({0}, 0.3),
+            _candidate({1}, 0.5),
+            _candidate({0}, 0.2),
         ]
-        eager = exclusion_cascade(candidates)
-        pending, evaluate_batch, _ = _lazy(candidates, [1.0] * 4)
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        assert outcome.accepted == eager.accepted
-        assert outcome.failed_cliques == eager.failed_cliques
-        assert [tuple(sorted(c.footprint)) for c in outcome.accepted] == [
-            (0, 1),
-            (3,),
-        ]
-        assert gated == ()
+        waiting, evaluate, calls = _on_demand(candidates, [3.0, 3.0, 1.0, 0.7, 0.6, 0.4])
+        assert _excluded(waiting, evaluate) == {
+            (2, 3): [((1, 2), 2.0)],
+            (0, 1): [((1, 2), 2.0), ((0,), 0.3), ((1,), 0.5), ((0,), None)],
+        }
+        assert calls == [(2, 3), (1, 2), (0, 1), (0,), (1,)]
 
-    def test_tight_ceilings_gate_coverage_dropped_candidates(self):
-        # Once {0,1} wins, {1,2} is immediately gated without evaluation;
-        # then {3} wins and {2,3} is immediately gated without evaluation.
+    def test_phi_above_its_bound_is_an_error(self):
+        waiting, evaluate, _ = _on_demand([_candidate({0, 1}, 1.0)], [0.5])
+        with pytest.raises(RuntimeError, match="upper bound"):
+            exclusion_cascade(waiting, evaluate)
+
+    def test_a_function_that_computes_phi_is_needed(self):
+        waiting, _, _ = _on_demand([_candidate({0, 1}, 1.0)], [1.0])
+        with pytest.raises(ValueError, match="evaluate"):
+            exclusion_cascade(waiting)
+
+
+@pytest.mark.parametrize(("preset", "num_complexes"), [("iit4_2023", 1), ("iit3", 0)])
+def test_only_candidates_with_positive_phi_are_complexes(preset, num_complexes):
+    """Under IIT 4.0 every value above 0 is positive, however small."""
+    candidates = [_candidate({0, 1}, 0.0), _candidate({2}, 1e-16)]
+    with config.override(**getattr(presets, preset)):
+        outcome = exclusion_cascade(candidates)
+    assert outcome.accepted == tuple(candidates[1:])[:num_complexes]
+    assert outcome.ties == ()
+
+
+class TestIIT3:
+    """Overlapping systems with the same Φ are not complexes, whatever else they are."""
+
+    @pytest.fixture(autouse=True)
+    def _iit3(self):
+        with config.override(**presets.iit3):
+            yield
+
+    def test_overlapping_candidates_with_the_same_phi_are_not_complexes(self):
         candidates = [
+            _candidate({0, 2}, 2.0, big_phi=5.0),
+            _candidate({1, 2}, 2.0, big_phi=3.0),
             _candidate({0, 1}, 1.0),
-            _candidate({1, 2}, 0.5),
-            _candidate({3}, 0.25),
-            _candidate({2, 3}, 0.1),
         ]
-        eager = exclusion_cascade(candidates)
-        pending, evaluate_batch, calls = _lazy(candidates, [c.phi for c in candidates])
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        assert outcome.accepted == eager.accepted
-        assert outcome.failed_cliques == eager.failed_cliques
-        assert [tuple(sorted(p.footprint)) for p in gated] == [(1, 2), (2, 3)]
-        forced = [fp for band in calls for fp in band]
-        assert (1, 2) not in forced
-        assert (2, 3) not in forced
+        outcome = exclusion_cascade(candidates)
+        assert _footprints(outcome) == [(0, 1)]
+        assert outcome.ties == (tuple(candidates[:2]),)
 
-    def test_gates_overlapping_candidate_below_ceiling(self):
-        candidates = [
-            _candidate({0, 1}, 1.0),
-            _candidate({1, 2}, 0.5),  # overlaps winner, ceiling below
-            _candidate({3}, 0.25),  # disjoint: must still be evaluated
-        ]
-        pending, evaluate_batch, calls = _lazy(candidates, [1.0, 0.6, 0.3])
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        assert [tuple(sorted(c.footprint)) for c in outcome.accepted] == [
-            (0, 1),
-            (3,),
-        ]
-        assert [tuple(sorted(p.footprint)) for p in gated] == [(1, 2)]
-        forced = [fp for band in calls for fp in band]
-        assert (1, 2) not in forced
-        assert (3,) in forced
-
-    def test_disjoint_low_candidate_never_gated_by_global_max(self):
-        candidates = [
-            _candidate({0, 1}, 1.0),
-            _candidate({2, 3}, 0.01),
-        ]
-        pending, evaluate_batch, _ = _lazy(candidates, [1.0, 0.02])
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        assert len(outcome.accepted) == 2
-        assert gated == ()
-
-    def test_tolerance_tied_pending_is_forced_not_gated(self):
-        # Overlapping candidates whose ceilings tie the winner at precision
-        # must be evaluated so the tie machinery sees them.
-        shared = object()
-        candidates = [
-            _candidate({0, 1}, 1.0, fingerprint=shared),
-            _candidate({1, 2}, 1.0, fingerprint=shared),
-        ]
-        eager = exclusion_cascade(candidates)
-        pending, evaluate_batch, _ = _lazy(candidates, [1.0, 1.0])
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        assert gated == ()
-        # Same-fingerprint overlapping tie: both fail exclusion.
-        assert outcome.accepted == eager.accepted == ()
-        assert len(outcome.failed_cliques) == len(eager.failed_cliques) == 1
-
-    def test_ceiling_violation_raises(self):
-        candidates = [_candidate({0, 1}, 1.0)]
-        pending, evaluate_batch, _ = _lazy(candidates, [0.5])  # phi > ceiling
-        with pytest.raises(RuntimeError, match="ceiling"):
-            gated_exclusion_cascade(pending, evaluate_batch)
-
-    def test_empty_pending(self):
-        outcome, gated = gated_exclusion_cascade([], lambda _band: [])
-        assert outcome.accepted == ()
-        assert outcome.failed_cliques == ()
-        assert gated == ()
+    def test_disjoint_candidates_with_the_same_phi_are_complexes(self):
+        candidates = [_candidate({0, 1}, 1.0), _candidate({2, 3}, 1.0)]
+        assert exclusion_cascade(candidates).accepted == tuple(candidates)
 
 
-class TestReducibleCandidates:
-    """A complex requires φₛ > 0: reducible candidates never enter a cascade."""
-
-    def test_eager_cascades_drop_reducible_candidates(self):
-        from pyphi.condensation import iit3_exclusion_cascade
-
-        candidates = [_candidate({0, 1}, 0.0), _candidate({2}, 1e-16)]
-        assert exclusion_cascade(candidates).accepted == (candidates[1],)
-        assert exclusion_cascade(candidates).failed_cliques == ()
-        assert iit3_exclusion_cascade(candidates).accepted == ()
-
-    def test_reducible_candidate_is_not_an_excluded_rival(self):
-        winner = _candidate({0, 1}, 1.0)
-        rival = _candidate({1, 2}, 0.5)
-        reducible = _candidate({0}, 0.0)
-        outcome = exclusion_cascade([winner, rival, reducible])
-        assert outcome.accepted == (winner,)
-        records = exclusion_records(outcome.accepted, [winner, rival, reducible])
-        assert [r.unit_indices for r in records[(0, 1)]] == [(1, 2)]
-
-    def test_gated_cascade_drops_reducible_candidates(self):
-        # Every candidate is forced and found reducible: no complex, and
-        # the walk ends instead of resolving an empty tier.
-        candidates = [_candidate({0, 1}, 0.0), _candidate({2}, 0.0)]
-        pending, evaluate_batch, calls = _lazy(candidates, [0.5, 0.25])
-        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
-        assert outcome.accepted == ()
-        assert outcome.failed_cliques == ()
-        assert gated == ()
-        assert len(calls) == 2
-
-    def test_gated_cascade_matches_eager_with_reducible_candidates(self):
-        candidates = [
-            _candidate({0, 1}, 0.0),
-            _candidate({1, 2}, 0.5),
-            _candidate({3}, 0.0),
-        ]
-        eager = exclusion_cascade(candidates)
-        pending, evaluate_batch, _ = _lazy(candidates, [1.0, 1.0, 1.0])
-        outcome, _ = gated_exclusion_cascade(pending, evaluate_batch)
-        assert outcome.accepted == eager.accepted == (candidates[1],)
-
-
-class TestOverlapCliquesAndExclusionRecords:
-    """Linear union-find cliques and inverted-index exclusion records."""
-
-    def test_find_overlap_cliques_transitive_and_edge_cases(self):
-        from pyphi.condensation import _find_overlap_cliques
-
-        assert _find_overlap_cliques([]) == []
-        single = _candidate({0, 1}, 1.0)
-        assert _find_overlap_cliques([single]) == [[single]]
-
-        c0 = _candidate({0, 1}, 1.0)
-        c1 = _candidate({4, 5}, 1.0)
-        c2 = _candidate({1, 2}, 1.0)
-        c3 = _candidate(set(), 1.0)
-        c4 = _candidate({2, 3}, 1.0)
-        cliques = _find_overlap_cliques([c0, c1, c2, c3, c4])
-        assert cliques == [[c0, c2, c4], [c1], [c3]]
-
-    def test_exclusion_records_shared_rival_preserves_order(self):
-        a0 = _candidate({0, 1}, 1.0)
-        a1 = _candidate({2, 3}, 1.0)
-        r0 = _candidate({1, 2}, 0.6)  # overlaps both accepted complexes
-        r1 = _candidate({0}, 0.4)
-        r2 = _candidate({3}, 0.3)
-        zero = _candidate({0, 2}, 0.0)
-        records = exclusion_records([a0, a1], [a0, r0, zero, r1, a1, r2])
-        assert [r.unit_indices for r in records[(0, 1)]] == [(1, 2), (0,)]
-        assert [r.unit_indices for r in records[(2, 3)]] == [(1, 2), (3,)]
+def test_overlapping_groups_connect_candidates_through_others():
+    assert _overlapping_groups([]) == []
+    first = _candidate({0, 1}, 1.0)
+    assert _overlapping_groups([first]) == [[first]]
+    apart = _candidate({4, 5}, 1.0)
+    link = _candidate({1, 2}, 1.0)
+    empty = _candidate(set(), 1.0)
+    last = _candidate({2, 3}, 1.0)
+    assert _overlapping_groups([first, apart, link, empty, last]) == [
+        [first, link, last],
+        [apart],
+        [empty],
+    ]

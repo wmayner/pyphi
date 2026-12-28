@@ -71,6 +71,7 @@ def test_state_tie_budget():
         sia = _timed(7, lambda: System(substrate, (0, 1)).sia())
     assert sia.phi == 0.0
     assert {spec.state for spec in sia.system_state.cause.ties} == {(1, 0), (0, 1)}
+    assert sia.system_state.cause.state == (1, 0)
     assert sia.system_state.effect.state == (0, 1)
 
 

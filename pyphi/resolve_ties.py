@@ -163,8 +163,8 @@ class CascadeOutcome[U]:
     ----------
     resolved : object or None
         The chosen candidate, or None if the tie remains.
-        :func:`resolve_ac_causal_link_tie` and :func:`resolve_iit3_complex_tie`
-        give one of the tied candidates as a representative instead of None.
+        :func:`resolve_ac_causal_link_tie` gives one of the tied candidates as a
+        representative instead of None.
     tied_set : tuple
         If the tie remains, the candidates still tied. If not, the candidates that
         the deciding comparison chose from or, for the partitions and transitions
@@ -852,79 +852,6 @@ def resolve_ac_nexus_tie[V: _AcSIALike](
         ],
         context=context,
         on_unresolved=on_unresolved,
-    )
-
-
-class _IIT3SiaLike(Protocol):
-    """An IIT 3.0 analysis of a system, with its unit indices."""
-
-    @property
-    def unit_indices(self) -> Sequence[int]: ...
-
-
-def resolve_iit3_complex_tie[V: _IIT3SiaLike](
-    sias: "Iterable[V]",
-    *,
-    context: ResolutionContext,  # noqa: ARG001
-    on_unresolved: OnUnresolved = "defer",
-) -> CascadeOutcome[V]:
-    """Report a tie between overlapping IIT 3.0 systems with the same Φ.
-
-    Oizumi et al. (2014) give no rule for choosing between them, so none of them
-    is a complex. ``tied_set`` holds them all, ``outcome`` is
-    ``"UNRESOLVED_WITHIN_BUDGET"``, and ``resolved`` is the one whose unit indices
-    come first, as a representative.
-
-    Parameters
-    ----------
-    sias : Iterable
-        The analyses of the systems, each with its ``unit_indices``.
-    context : ResolutionContext
-        Not used. It is accepted so that all these functions can be called in the
-        same way.
-    on_unresolved : {"defer", "fail", "warn"}, optional
-        What to do about the tie, as in :func:`cascade`.
-
-    Raises
-    ------
-    ValueError
-        If there are no analyses.
-    NotAComplex
-        If there is more than one and ``on_unresolved`` is ``"fail"``.
-    """
-    survivors = tuple(sias)
-    if not survivors:
-        raise ValueError("resolve_iit3_complex_tie requires at least one SIA")
-    if len(survivors) == 1:
-        return CascadeOutcome(
-            resolved=survivors[0],
-            tied_set=survivors,
-            cascade_level="Exclusion",
-            outcome="RESOLVED",
-        )
-    representative = min(survivors, key=lambda s: tuple(sorted(s.unit_indices)))
-    if on_unresolved == "fail":
-        raise NotAComplex(
-            tied_set=survivors,
-            cascade_level="Exclusion",
-            failure_reason=(
-                f"IIT 3.0 cross-subsystem complex tie with {len(survivors)} candidates; "
-                "no paper-canonical escalation available"
-            ),
-        )
-    if on_unresolved == "warn":
-        import warnings
-
-        warnings.warn(
-            f"IIT 3.0 cross-subsystem complex tie with {len(survivors)} candidates; "
-            "no paper-canonical escalation available",
-            stacklevel=2,
-        )
-    return CascadeOutcome(
-        resolved=representative,
-        tied_set=survivors,
-        cascade_level="Exclusion",
-        outcome="UNRESOLVED_WITHIN_BUDGET",
     )
 
 

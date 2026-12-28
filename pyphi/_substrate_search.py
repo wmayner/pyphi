@@ -16,12 +16,9 @@ from typing import Any
 from . import utils
 from . import validate
 from .condensation import Candidate
-from .condensation import _config_iit_version  # pyright: ignore[reportPrivateUsage]
 from .condensation import _sia_unit_indices  # pyright: ignore[reportPrivateUsage]
 from .condensation import composition_score
-from .condensation import exclusion_cascade
-from .condensation import exclusion_records
-from .condensation import iit3_exclusion_cascade
+from .condensation import find_complexes
 from .labels import _is_sequence  # pyright: ignore[reportPrivateUsage]
 from .types import UnitIndices
 
@@ -405,7 +402,6 @@ def complexes(
     fewer. The result then depends on which candidates you give.
     """
     from pyphi.conf import presets
-    from pyphi.models.complex import Complex
     from pyphi.models.complex import Complexes
     from pyphi.models.complex import ExcludedCandidate
     from pyphi.system import System
@@ -439,46 +435,18 @@ def complexes(
                 ),
             )
 
-        cascade_candidates = [_as_candidate(sia) for sia in analyses if sia]
+        irreducible = [_as_candidate(sia) for sia in analyses if sia]
         # Release reducible systems and SIAs before building any structures.
         del analyses
         explicit.clear()
-        if not cascade_candidates:
-            return Complexes()
-        cascade = (
-            iit3_exclusion_cascade
-            if _config_iit_version() == "IIT_3_0"
-            else exclusion_cascade
-        )
-        outcome = cascade(cascade_candidates)
-        ties = tuple(
-            tuple(
-                ExcludedCandidate(
-                    unit_indices=tuple(sorted(cand.footprint)),
-                    phi=cand.phi,
-                )
-                for cand in sorted(clique, key=lambda c: tuple(sorted(c.footprint)))
-            )
-            for clique in outcome.failed_cliques
-        )
-        if not outcome.accepted:
-            return Complexes((), ties=ties)
-
-        records = exclusion_records(outcome.accepted, cascade_candidates)
-        result = Complexes(
-            (
-                Complex(
-                    sia=cand.sia_provider(),
-                    substrate=substrate,
-                    is_maximal=(i == 0),
-                    excluded=records[tuple(sorted(cand.footprint))],
-                )
-                for i, cand in enumerate(outcome.accepted)
+        found, ties = find_complexes(substrate, irreducible)
+        return Complexes(
+            found,
+            ties=(
+                [ExcludedCandidate(sorted(c.footprint), c.phi) for c in tied]
+                for tied in ties
             ),
-            ties=ties,
         )
-        validate.non_overlapping(result)
-        return result
 
 
 def maximal_complex(
