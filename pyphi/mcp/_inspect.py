@@ -4,41 +4,26 @@
 from __future__ import annotations
 
 import difflib
+import json
 import re
 import types
+from collections.abc import Iterator
+from collections.abc import Sized
 from typing import Any
 
-from pyphi import serialize
-from pyphi.models.distinctions import Distinctions
+from pyphi.display import Displayable
 
 from ._state import call_text
 from ._state import get_result
 from ._state import results
 from ._summaries import diff_summary
-from ._summaries import json_scalar
 from ._summaries import json_value
-from ._summaries import result_summary
 
-#: Paths ``inspect`` lists for a result, where the result has them.
-INSPECT_PATHS = (
-    "sia",
-    "sia.cause",
-    "sia.effect",
-    "sia.partition",
-    "ces",
-    "ces.relations",
-    "cause",
-    "effect",
-    "partition",
-    "relations",
-)
+_LONGEST_VALUE = 50_000
+"""The most characters that ``inspect`` returns for a value."""
 
-#: Sequences ``inspect`` lists with their lengths, to be indexed as ``path[i]``.
-INSPECT_SEQUENCES = ("ces.distinctions", "distinctions", "results", "changes")
-
-#: The ``repr`` and the serialization in an ``inspect`` reply are each held
-#: to this many characters.
-INSPECT_MAX_CHARS = 50_000
+_LONGEST_PART = 200
+"""The most characters that ``inspect`` shows of each part of an object."""
 
 #: One dot-separated step of an ``inspect`` path: an attribute name, integer
 #: indices in brackets, or both.
@@ -117,8 +102,8 @@ def _follow_path(obj: Any, path: str) -> Any:
                 close = difflib.get_close_matches(name, public, n=3)
                 hint = f" Did you mean {' or '.join(map(repr, close))}?" if close else ""
                 raise PathError(
-                    f"{holder} has no attribute {name!r}.{hint} Call inspect "
-                    "with an empty path to list what can be inspected."
+                    f"{holder} has no attribute {name!r}.{hint} inspect with "
+                    f"path={where!r} lists its parts."
                 ) from None
             if callable(value) or isinstance(value, types.ModuleType):
                 raise PathError(
@@ -143,34 +128,31 @@ def _follow_path(obj: Any, path: str) -> Any:
     return obj
 
 
-def inspectable(result: Any) -> tuple[list[str], dict[str, int]]:
-    """Return the paths that ``inspect`` can read in a result, and its sequences.
+def _brief(value: Any) -> Any:
+    """Return a value as JSON if that is short, and otherwise only what it is."""
+    plain = json_value(value)
+    if len(json.dumps(plain)) <= _LONGEST_PART:
+        return plain
+    kind = type(value).__name__
+    return f"{kind} of {len(value):,} items" if isinstance(value, Sized) else kind
 
-    Returns
-    -------
-    tuple of list and dict
-        The paths, and the length of each sequence by its path.
-    """
 
-    def resolves(path: str) -> bool:
-        try:
-            return resolve_path(result, path) is not None
-        except PathError:
-            return False
-
-    paths = [path for path in INSPECT_PATHS if resolves(path)]
-    indexed = {
-        path: len(resolve_path(result, path))
-        for path in INSPECT_SEQUENCES
-        if resolves(path)
-    }
-    if isinstance(result, Distinctions):
-        indexed[""] = len(result)
-    return paths, indexed
+def _parts(obj: Any) -> dict[str, Any]:
+    """Return the public attributes of an object that have a value, except methods."""
+    parts: dict[str, Any] = {}
+    for name in dir(obj):
+        if name[0].islower():
+            try:
+                value = resolve_path(obj, name)
+            except PathError:
+                continue
+            if value is not None and not isinstance(value, Iterator):
+                parts[name] = _brief(value)
+    return parts
 
 
 def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
-    """Read one part of a stored result, or list the parts that it has.
+    """Read a stored result or one part of it.
 
     Parameters
     ----------
@@ -180,59 +162,30 @@ def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
     path : str
         The part to read, as names of attributes joined by dots, with positions in
         brackets: ``"sia"``, ``"ces.relations"`` or ``"ces.distinctions[0].cause"``. It
-        cannot name a method or a private attribute. Leave it empty to list the parts.
+        cannot name a method or a private attribute. Leave it empty for the whole result.
 
     Returns
     -------
     dict
-        Without a path: ``summary``, as returned by ``analyze``; ``paths``, the parts
-        that can be read; and ``indexed``, the length of each sequence by its path, which
-        is empty if the result itself is a sequence. Read an item of a sequence as
-        ``"<path>[i]"``.
-
-        With a path: ``repr``, the part in a short form, and ``serialized``, the complete
-        part as JSON, or null if that would be longer than 50,000 characters. ``repr`` is
-        cut at that length.
+        ``type``, and one of two things. For numbers, text, arrays, lists and tables, it
+        is ``value``. The call fails if that would be longer than 50,000 characters. For
+        anything else, it is ``card``, a summary as text, and ``parts``, with the parts
+        by name. A part that is long is only named by its type there. Add its name to the
+        path to read it.
     """
-    entry = results.entry(result_ref)
-    obj = resolve_path(entry.value, path)
-    out: dict[str, Any] = {"path": path or "(root)", "type": type(obj).__name__}
-    notes: list[str] = []
-    compact = getattr(obj, "_compact_repr", None)
-    text = str(compact()) if callable(compact) else repr(obj)
-    if len(text) > INSPECT_MAX_CHARS:
-        out["repr"] = text[:INSPECT_MAX_CHARS]
-        out["repr_truncated"] = True
-        notes.append(
-            f"The repr is {len(text):,} characters; the first "
-            f"{INSPECT_MAX_CHARS:,} are returned. Inspect a narrower path."
+    obj = resolve_path(get_result(result_ref), path)
+    reply: dict[str, Any] = {"path": path or "(root)", "type": type(obj).__name__}
+    if isinstance(obj, Displayable):
+        return {**reply, "card": str(obj), "parts": _parts(obj)}
+    value = json_value(obj)
+    length = len(json.dumps(value, ensure_ascii=False))
+    if length > _LONGEST_VALUE:
+        raise ValueError(
+            f"{path!r} is too long to return: {length:,} characters, and the limit is "
+            f"{_LONGEST_VALUE:,}. Read its items one by one, as in '{path}[0]', or "
+            "compute the result in a script."
         )
-    else:
-        out["repr"] = text
-    if not path:
-        out["summary"] = entry.info.get("summary") or result_summary(obj)
-        out["paths"], out["indexed"] = inspectable(obj)
-        if notes:
-            out["note"] = " ".join(notes)
-        return out
-    try:
-        serialized = serialize.dumps(obj).decode("utf-8")
-    except (TypeError, NotImplementedError):
-        out["serialized"] = None
-        notes.append("This object has no full serialization; see 'repr'.")
-    else:
-        if len(serialized) > INSPECT_MAX_CHARS:
-            out["serialized"] = None
-            notes.append(
-                f"The serialization is {len(serialized):,} characters, too "
-                "large to return. Inspect a narrower path, or call analyze "
-                "with detail='full' for the whole result."
-            )
-        else:
-            out["serialized"] = serialized
-    if notes:
-        out["note"] = " ".join(notes)
-    return out
+    return {**reply, "value": value}
 
 
 def explain(result_ref: str, path: str = "") -> dict[str, Any]:
@@ -267,23 +220,20 @@ def explain(result_ref: str, path: str = "") -> dict[str, Any]:
             "CauseEffectStructure, Distinction, or MICE."
         )
     explanation: Any = explain_fn()
-    findings: list[dict[str, Any]] = []
-    for finding in explanation.findings:
-        item: dict[str, Any] = {
-            "kind": str(finding.kind),
-            "label": str(finding.label),
-            "value": json_value(finding.value),
-            "detail": {str(k): json_value(v) for k, v in finding.detail},
-        }
-        if finding.tone is not None:
-            item["tone"] = str(finding.tone)
-        findings.append(item)
     return {
         "path": path or "(root)",
         "type": type(obj).__name__,
-        "subject": str(explanation.subject),
-        "level": str(explanation.level),
-        "findings": findings,
+        "subject": explanation.subject,
+        "level": explanation.level,
+        "findings": [
+            {
+                "kind": finding.kind,
+                "label": finding.label,
+                "value": finding.value,
+                "detail": dict(finding.detail),
+            }
+            for finding in explanation.findings
+        ],
         "card": str(explanation),
     }
 
@@ -330,34 +280,27 @@ def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
         origin = call_text("diff_results", ref_a=ref_a, ref_b=ref_b, path=path or None)
         ref = results.add(delta, origin, key, summary=diff_summary(delta))
     delta: Any = get_result(ref)
-    changes: list[dict[str, Any]] = []
-    for change in delta.changes:
-        item: dict[str, Any] = {
-            "kind": str(change.kind),
-            "key": json_value(change.key),
-            "a_value": json_value(change.a_value),
-            "b_value": json_value(change.b_value),
-        }
-        if change.tone is not None:
-            item["tone"] = str(change.tone)
-        changes.append(item)
-    settings: dict[str, Any] = delta.config_diff or {}
-    config_diff = {
-        name: [json_value(a), json_value(b)] for name, (a, b) in settings.items()
-    }
     return {
         "result_ref": ref,
         "reused": reused,
         "path": path or "(root)",
-        "subject": str(delta.subject),
-        "level": str(delta.level),
-        "delta_phi": json_scalar(delta.delta_phi),
-        "delta_phi_symbol": str(delta.delta_phi_symbol),
-        "delta_big_phi": json_scalar(delta.delta_big_phi),
-        "mip_changed": bool(delta.mip_changed),
+        "subject": delta.subject,
+        "level": delta.level,
+        "delta_phi": delta.delta_phi,
+        "delta_phi_symbol": delta.delta_phi_symbol,
+        "delta_big_phi": delta.delta_big_phi,
+        "mip_changed": delta.mip_changed,
         "binding_direction_changed": delta.binding_direction_changed,
         "substrate_note": delta.substrate_note,
-        "changes": changes,
-        "config_diff": config_diff,
+        "changes": [
+            {
+                "kind": change.kind,
+                "key": change.key,
+                "a_value": change.a_value,
+                "b_value": change.b_value,
+            }
+            for change in delta.changes
+        ],
+        "config_diff": delta.config_diff or {},
         "card": str(delta),
     }

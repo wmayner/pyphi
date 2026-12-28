@@ -105,6 +105,9 @@ parameters, and estimating a network from data.
   estimate.
 - **Several analyses.** The server runs up to four at the same time, each in a process of its
   own. The other tools work meanwhile. If you cancel a request, its analysis ends.
+- **Short answers.** The assistant sees counts from 10¹⁵ on as rounded numbers, and the
+  probabilities of a network only if it has at most 64 states. For exact numbers and long
+  tables, ask it to write a script.
 - **Memory.** The server keeps the 64 results and 128 networks that were used last. The
   environment variables `PYPHI_MCP_MAX_RESULTS` and `PYPHI_MCP_MAX_SUBSTRATES` change these
   numbers. Everything is lost when the server stops.

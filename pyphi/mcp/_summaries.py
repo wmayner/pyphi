@@ -1,123 +1,134 @@
 # pyright: strict
-"""Summaries of substrates and results, in a form that can be sent as JSON."""
+"""Descriptions of substrates and results, and their conversion to JSON."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
+from collections.abc import Set
+from dataclasses import fields
+from dataclasses import is_dataclass
+from enum import Enum
 from typing import Any
 from typing import cast
 
 import numpy as np
 
 import pyphi
+from pyphi.display import Displayable
+from pyphi.display.numbers import format_count
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import ResultDiff
 from pyphi.models.distinctions import Distinctions
+from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.models.explanation import NullResultReason
+from pyphi.models.partitions import concise_partition
 from pyphi.models.quality import reading_quality
 from pyphi.models.quality import structure_quality
 from pyphi.models.quality import system_quality
 from pyphi.relations import NullRelations
 
-#: Largest state count for which a substrate summary carries its TPM as text.
-TPM_MAX_STATES = 256
+_LISTED_CONNECTIONS = 1000
+"""The largest number of connections for which the inputs of each unit are listed."""
 
-#: Largest state count whose state-by-state TPM ``plot(kind="tpm")`` draws:
-#: 4,096 states (12 binary units) is a 16.8-million-cell image. Equal to
-#: ``pyphi.visualize.connectivity.MAX_TPM_STATES``, and held here as well so
-#: that a substrate summary can name it without the ``visualize`` extra.
-TPM_PLOT_MAX_STATES = 4096
+_LISTED_STATES = 64
+"""The largest number of states for which the transition probabilities are listed."""
 
-#: The summary keys that Σφ_r enters, which leave float range when it does.
-SATURATING_KEYS = ("sum_phi_relations", "big_phi")
-
-
-def num_substrate_states(substrate: Any) -> int:
-    """Return the exact number of states of a substrate, however large."""
-    return math.prod(int(k) for k in substrate.factored_tpm.alphabet_sizes)
+_EXACT_INTEGERS = 10**15
+"""From this number on, integers are rounded. Many programs that read JSON store numbers
+as 64-bit floats, which hold every integer up to about 9 × 10¹⁵.
+"""
 
 
-def tpm_rows(substrate: Any) -> dict[str, Any]:
-    """Return the TPM of a substrate as a row for each current state.
+def json_value(value: Any) -> Any:
+    """Return a value in a form that JSON has, converting everything that it contains.
 
-    The rows are in little-endian order: the state of the first unit changes fastest. If
-    all units are binary, a row has ``p_on``, the probability that each unit is ON at the
-    next step. Otherwise it has ``p_next``, the probability of each state of each unit.
-    If there are more than ``TPM_MAX_STATES`` states, there is a note instead of the
-    rows.
+    Infinities and NaN become text, and so do integers from 10¹⁵ on, such as
+    ``"~1.07e+301"``. An object that has a card is described in one line. Another
+    dataclass becomes an object with its fields, and a table one with its ``columns`` and
+    ``data``.
     """
-    factored = substrate.factored_tpm
-    sizes = tuple(int(k) for k in factored.alphabet_sizes)
-    num_states = math.prod(sizes)
-    if num_states > TPM_MAX_STATES:
-        if num_states <= TPM_PLOT_MAX_STATES:
-            instead = (
-                "plot(kind='tpm') draws the state-by-state matrix, and a "
-                "script can read the substrate's TPM directly."
-            )
-        else:
-            instead = (
-                "that is also more than the "
-                f"{TPM_PLOT_MAX_STATES:,} states plot(kind='tpm') draws, so "
-                "read the connectivity matrix here and work with the TPM in "
-                "a script."
-            )
-        return {
-            "omitted": (
-                f"{num_states:,} states exceeds the {TPM_MAX_STATES}-state "
-                f"limit for listing the TPM as text; {instead}"
-            )
+    plain: Any
+    if value is None or isinstance(value, (bool, str)):
+        plain = value
+    elif isinstance(value, NullResultReason):
+        plain = value.description
+    elif isinstance(value, Enum):
+        plain = str(value)
+    elif isinstance(value, np.bool_):
+        plain = bool(cast(Any, value))
+    elif isinstance(value, (int, np.integer)):
+        number = int(cast(Any, value))
+        plain = number if abs(number) < _EXACT_INTEGERS else format_count(number)
+    elif isinstance(value, (float, np.floating)):
+        number = float(cast(Any, value))
+        plain = number if math.isfinite(number) else str(number)
+    elif isinstance(value, np.ndarray):
+        plain = json_value(value.tolist())
+    elif isinstance(value, Displayable):
+        plain = value._compact_repr()  # pyright: ignore[reportPrivateUsage]
+    elif isinstance(value, Mapping):
+        items = cast(Mapping[Any, Any], value).items()
+        plain = {str(key): json_value(item) for key, item in items}
+    elif isinstance(value, (Sequence, Set)):
+        plain = [json_value(item) for item in cast(Iterable[Any], value)]
+    elif is_dataclass(value):
+        plain = {
+            field.name: json_value(getattr(value, field.name)) for field in fields(value)
         }
-    binary = all(k == 2 for k in sizes)
-    joint: Any = factored.to_joint()
-    flat = cast(
-        Any,
-        np.round(joint.reshape((-1, len(sizes), joint.shape[-1]), order="F"), 6),
-    )
-    states = pyphi.utils.all_states(sizes)
-    if binary:
-        p_on_rows = cast(list[list[float]], flat[:, :, 1].tolist())
-        rows: list[dict[str, Any]] = [
-            {"state": list(state), "p_on": p_on}
-            for state, p_on in zip(states, p_on_rows, strict=True)
-        ]
+    elif hasattr(value, "to_dict"):
+        plain = json_value(value.to_dict(orient="split", index=False))
     else:
-        rows = [
-            {
-                "state": list(state),
-                "p_next": [
-                    cast(list[float], flat[r, i, :k].tolist())
-                    for i, k in enumerate(sizes)
-                ],
-            }
-            for r, state in enumerate(states)
-        ]
-    return {
-        "form": "state-by-unit",
-        "units": list(map(str, substrate.unit_labels)),
-        "alphabet_sizes": list(sizes),
-        "rows": rows,
-        "note": (
-            "Each row is a current state (little-endian: the first unit varies "
-            "fastest) and, per unit, "
-            + (
-                "the probability that the unit is on at the next step."
-                if binary
-                else "the distribution over that unit's next state."
-            )
-        ),
-    }
+        plain = str(value)
+    return plain
 
 
 def substrate_summary(substrate: Any) -> dict[str, Any]:
-    """Return the units, number of states, connectivity matrix and TPM of a substrate."""
-    return {
-        "num_units": substrate.size,
-        "unit_labels": list(map(str, substrate.unit_labels)),
-        "num_states": num_substrate_states(substrate),
-        "connectivity_matrix": np.asarray(substrate.cm).astype(int).tolist(),
-        "tpm": tpm_rows(substrate),
+    """Return the units of a substrate, their inputs and the transition probabilities.
+
+    The inputs of a unit are those on which its probabilities depend. For each state,
+    there is the probability of each unit to be ON next or, if a unit has more than two
+    states, that of each of its next states. What would be long is not listed.
+    """
+    labels = [str(label) for label in substrate.unit_labels]
+    alphabet = [int(size) for size in substrate.factored_tpm.alphabet_sizes]
+    binary = set(alphabet) == {2}
+    num_states = math.prod(alphabet)
+    summary: dict[str, Any] = {
+        "num_units": len(labels),
+        "unit_labels": labels,
+        "num_states": num_states,
     }
+    if not binary:
+        summary["alphabet"] = alphabet
+
+    connected = np.asarray(substrate._effective_cm)
+    connections = np.count_nonzero(connected)
+    if connections <= _LISTED_CONNECTIONS:
+        summary["inputs"] = {
+            label: [labels[i] for i in np.flatnonzero(column)]
+            for label, column in zip(labels, connected.T, strict=True)
+        }
+    else:
+        summary["inputs"] = f"not listed: there are {connections:,} connections"
+
+    if num_states <= _LISTED_STATES:
+        table = np.round(np.asarray(substrate.joint_tpm()), 6)
+        separator = "" if max(alphabet) <= 10 else ","
+        summary["tpm"] = {
+            separator.join(map(str, state)): (
+                table[state][:, 1] if binary else table[state]
+            ).tolist()
+            for state in pyphi.utils.all_states(alphabet)
+        }
+    else:
+        summary["tpm"] = (
+            f"not listed: there are {format_count(num_states)} states. "
+            "plot(kind='tpm') draws it if there are not too many."
+        )
+    return summary
 
 
 def requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None:
@@ -144,79 +155,6 @@ def requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None:
     }
 
 
-def json_scalar(value: Any) -> float | int | str | None:
-    """Return a number in a form that JSON has, with infinities and NaN as text."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, (int, np.integer)):
-        return int(cast(Any, value))
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return str(value)
-    if math.isnan(f):
-        return "nan"
-    return ("inf" if f > 0 else "-inf") if math.isinf(f) else f
-
-
-def json_value(value: Any) -> Any:
-    """Return a value in a form that JSON has, converting everything that it contains."""
-    if value is None or isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, (int, float, np.integer, np.floating)):
-        return json_scalar(value)
-    if isinstance(value, np.ndarray):
-        return json_value(value.tolist())
-    if isinstance(value, Mapping):
-        mapping = cast(Mapping[Any, Any], value)
-        return {str(k): json_value(v) for k, v in mapping.items()}
-    if isinstance(value, (list, tuple)):
-        seq = cast(list[Any] | tuple[Any, ...], value)
-        return [json_value(item) for item in seq]
-    from pyphi.models.explanation import NullResultReason
-    from pyphi.models.partitions import (
-        _PartitionBase,  # pyright: ignore[reportPrivateUsage]
-    )
-    from pyphi.models.partitions import concise_partition
-
-    if isinstance(value, NullResultReason):
-        rendered: Any = value.description
-    elif isinstance(value, _PartitionBase):
-        rendered = concise_partition(value)
-    else:
-        rendered = str(value)
-    return rendered
-
-
-def report_saturation(summary: dict[str, Any], relations: Any) -> None:
-    """Add the logarithm of Σφ_r to a summary if Σφ_r is too large for a float.
-
-    Σφ_r grows doubly exponentially with the number of units. Beyond the largest 64-bit
-    float, ``relations.sum_phi()`` returns infinity, and so does Φ. JSON has no infinity,
-    and it would not say how large the sum is. The entry is therefore set to ``"inf"``,
-    and ``log2_sum_phi_relations`` is added with log₂ Σφ_r, which is finite.
-    """
-    saturated = [
-        key
-        for key in SATURATING_KEYS
-        if isinstance(summary.get(key), float) and math.isinf(summary[key])
-    ]
-    if not saturated:
-        return
-    for key in saturated:
-        summary[key] = "inf"
-    summary["log2_sum_phi_relations"] = float(relations.log2_sum_phi())
-    summary["saturated"] = (
-        "Σφ_r exceeds the largest 64-bit float (about 1.8e308), so "
-        f"{' and '.join(saturated)} are reported as 'inf'. "
-        "log2_sum_phi_relations is log₂ Σφ_r, from relations.log2_sum_phi(); "
-        "relations.sum_phi_scaled() gives the sum itself as a mantissa and a "
-        "base-2 exponent."
-    )
-
-
 def distinctions_summary(
     distinctions: Any, formalism: str | None = None
 ) -> dict[str, Any]:
@@ -225,8 +163,6 @@ def distinctions_summary(
     If they have not been compared with the state that the system specifies, the number
     and the sum are only upper bounds, and a note says why.
     """
-    from pyphi.models.distinctions import UnresolvedDistinctions
-
     count = len(distinctions)
     total = float(distinctions.sum_phi())
     if formalism == "IIT_3_0":
@@ -267,13 +203,13 @@ def diff_summary(delta: ResultDiff) -> dict[str, Any]:
     out: dict[str, Any] = {
         "type": "ResultDiff",
         "subject": delta.subject,
-        "delta_phi": json_scalar(delta.delta_phi),
+        "delta_phi": delta.delta_phi,
         "delta_phi_symbol": delta.delta_phi_symbol,
         "mip_changed": bool(delta.mip_changed),
         "num_changes": len(delta.changes),
     }
     if delta.delta_big_phi is not None:
-        out["delta_big_phi"] = json_scalar(delta.delta_big_phi)
+        out["delta_big_phi"] = delta.delta_big_phi
     return out
 
 
@@ -296,29 +232,22 @@ def result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]:
             summary[key] = float(value)
 
     sia = getattr(result, "sia", result)
-    version = getattr(
-        getattr(getattr(sia, "config", None), "formalism", None), "iit", None
-    )
-    if version is not None:
-        summary["formalism"] = version.version
-        if version.mip_search == "UPPER_BOUND":
-            summary["mip_search"] = version.mip_search
-            summary["specified_state_certified"] = sia.specified_state_certified
-            add_float("partition_score", sia, "partition_score")
-            if sia.partition_score is not None:
-                summary["bound_target"] = (
-                    "smallest normalized φ of any partition for the reported s*, "
-                    "before the ii(s) requirement"
-                )
+    config = getattr(sia, "config", None)
+    if config is not None:
+        summary["formalism"] = config.formalism.iit.version
     summary.update(
         {key: value for key, value in system_quality(sia).items() if value is not None}
     )
+    if summary.get("mip_search") == "UPPER_BOUND" and sia.partition_score is not None:
+        summary["partition_score"] = float(sia.partition_score)
+        summary["bound_target"] = (
+            "smallest normalized φ of any partition for the reported s*, "
+            "before the ii(s) requirement"
+        )
     add_float("system_phi", sia, "phi")
     add_float("cause_phi", getattr(sia, "cause", None), "phi")
     add_float("effect_phi", getattr(sia, "effect", None), "phi")
     if getattr(sia, "partition", None) is not None:
-        from pyphi.models.partitions import concise_partition
-
         summary["mip"] = concise_partition(sia.partition)
     reasons = getattr(sia, "reasons", None)
     if reasons:
@@ -348,39 +277,26 @@ def result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]:
             add_float("big_phi", ces, "big_phi")
             add_float("sum_phi_relations", ces, "sum_phi_relations")
             summary["num_relations"] = ces.relations.num_relations()
-            report_saturation(summary, ces.relations)
+            if math.isinf(summary["sum_phi_relations"]):
+                summary["log2_sum_phi_relations"] = float(ces.relations.log2_sum_phi())
     return summary
 
 
 def one_line(summary: dict[str, Any] | None) -> str:
     """Return the summary of a stored result as one line, for ``list_results``."""
-    if not summary:
-        return ""
-    if summary.get("type") == "ResultDiff":
-        parts = [str(summary.get("subject", "ResultDiff"))]
-        if summary.get("delta_big_phi") is not None:
-            val = summary["delta_big_phi"]
-            formatted = f"{val:+.6g}" if isinstance(val, float) else str(val)
-            parts.append(f"ΔΦ = {formatted}")
-        count = summary.get("num_changes", 0)
-        parts.append(f"{count} {'change' if count == 1 else 'changes'}")
-        return ", ".join(parts)
-
-    parts: list[str] = []
-    if summary.get("formalism"):
-        parts.append(str(summary["formalism"]))
-    for key, symbol in (("system_phi", "φₛ"), ("big_phi", "Φ")):
-        value = summary.get(key)
-        if isinstance(value, float):
-            parts.append(f"{symbol} = {value:.6g}")
-        elif value is not None:
-            parts.append(f"{symbol} = {value}")
+    known = summary or {}
+    parts = [str(known[key]) for key in ("subject", "formalism") if known.get(key)]
+    system_phi = known.get("system_phi_symbol", "φₛ")
+    for key, symbol in (("system_phi", system_phi), ("big_phi", "Φ")):
+        if known.get(key) is not None:
+            parts.append(f"{symbol} = {known[key]:.6g}")
     for key, singular, plural in (
         ("num_distinctions", "distinction", "distinctions"),
         ("num_distinctions_upper_bound", "distinction at most", "distinctions at most"),
         ("num_relations", "relation", "relations"),
+        ("num_changes", "change", "changes"),
     ):
-        count = summary.get(key)
+        count = known.get(key)
         if count is not None:
-            parts.append(f"{count} {singular if count == 1 else plural}")
+            parts.append(f"{format_count(count)} {singular if count == 1 else plural}")
     return ", ".join(parts)

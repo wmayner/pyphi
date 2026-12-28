@@ -40,6 +40,11 @@ def worker_processes(process):
     return found
 
 
+def content(answer):
+    """Return what an assistant can read in the answer of a tool."""
+    return json.loads(answer.content[0].text)
+
+
 def wait_until(condition, seconds=30):
     end = time.monotonic() + seconds
     while not condition():
@@ -85,7 +90,7 @@ def test_an_analysis_does_not_block_the_server_and_ends_when_it_is_cancelled(
         made = await client.call_tool(
             "generate_substrate", {"unit_functions": "sigmoid", "weights": WEIGHTS}
         )
-        handle = made.structuredContent["handle"]
+        handle = content(made)["handle"]
         errors = []
 
         async def analyze():
@@ -99,7 +104,7 @@ def test_an_analysis_does_not_block_the_server_and_ends_when_it_is_cancelled(
             await anyio.to_thread.run_sync(wait_until, workers)
             request = client._request_id - 1
             held = await client.call_tool("list_results", {})
-            assert held.structuredContent["results"] == []
+            assert content(held)["results"] == []
             assert not errors
             await client.send_notification(
                 types.ClientNotification(
@@ -124,7 +129,7 @@ def test_the_settings_of_a_call_and_its_errors_pass_between_the_processes(
         answer = await client.call_tool(
             "analyze", {**arguments, "state": [1, 0, 0], "formalism": "IIT_3_0"}
         )
-        assert answer.structuredContent["summary"]["system_phi"] == 2.3125
+        assert content(answer)["summary"]["system_phi"] == 2.3125
         assert workers()
         answer = await client.call_tool("analyze", {**arguments, "state": [0, 1, 1]})
         assert answer.isError

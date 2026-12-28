@@ -7,6 +7,7 @@ the messages for the commonest bad arguments.
 """
 
 import importlib.util
+import json
 import math
 import os
 import subprocess
@@ -15,7 +16,9 @@ import tempfile
 import time
 from pathlib import Path
 
+import anyio
 import numpy as np
+import pandas as pd
 import pytest
 
 import pyphi
@@ -29,6 +32,8 @@ from pyphi.mcp import _plot
 from pyphi.mcp import _state
 from pyphi.mcp import _summaries
 from pyphi.mcp import server as srv
+from pyphi.models.explanation import NullResultReason
+from pyphi.models.explanation import RunnerUp
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -96,14 +101,6 @@ def test_a_repeated_analysis_is_reused_without_recomputing(basic_handle, count_a
     assert again[0]["card"] == first["card"]
 
 
-def test_a_reused_analysis_still_serializes_on_request(basic_handle):
-    summary_only = srv.analyze(basic_handle, BASIC_STATE, compute="ces")
-    full = srv.analyze(basic_handle, BASIC_STATE, compute="ces", detail="full")
-    assert "serialized" not in summary_only
-    assert full["reused"] is True
-    assert len(full["serialized"]) > 1000
-
-
 def test_a_different_analysis_is_not_reused(basic_handle, count_analyses):
     refs = {
         srv.analyze(basic_handle, BASIC_STATE)["result_ref"],
@@ -135,14 +132,6 @@ def test_an_analysis_under_another_configuration_is_not_reused(
     sequential = srv.analyze(basic_handle, BASIC_STATE, compute="sia", parallel=False)
     assert sequential["reused"] is True
     assert len(count_analyses) == 2
-
-
-def test_a_summary_handed_out_cannot_corrupt_the_stored_one(basic_handle):
-    out = srv.analyze(basic_handle, BASIC_STATE, compute="sia")
-    out["summary"]["system_phi"] = "tampered"
-    again = srv.analyze(basic_handle, BASIC_STATE, compute="sia")
-    assert isinstance(again["summary"]["system_phi"], float)
-    assert isinstance(srv.inspect(out["result_ref"])["summary"]["system_phi"], float)
 
 
 # --- The registries are bounded, and say how to recover -------------------
@@ -291,8 +280,6 @@ def test_list_results_and_forget(basic_handle):
         {
             "handle": basic_handle,
             "from": "load_example(name='basic') (3 units: A, B, C)",
-            "num_units": 3,
-            "unit_labels": ["A", "B", "C"],
         }
     ]
     full = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
@@ -397,7 +384,7 @@ def test_inspect_suggests_a_close_attribute_name(full_ref):
         "'ces' (CauseEffectStructure) has no attribute 'distinction'."
     )
     assert "'distinctions'" in message
-    assert "empty path" in message
+    assert message.endswith("inspect with path='ces' lists its parts.")
     with pytest.raises(ValueError, match="the result has no attribute 'nothing'"):
         srv.inspect(full_ref, "nothing")
 
@@ -407,14 +394,14 @@ def test_inspect_follows_repeated_indices_and_nested_attributes(full_ref):
     assert first["type"] == "Distinction"
     distinction = _state.get_result(full_ref).ces.distinctions[0]
     mechanism = srv.inspect(full_ref, "ces.distinctions[0].mechanism")
-    assert mechanism["repr"] == repr(distinction.mechanism)
+    assert mechanism["value"] == list(distinction.mechanism)
     unit = srv.inspect(full_ref, "ces.distinctions[0].mechanism[0]")
-    assert unit["repr"] == repr(distinction.mechanism[0])
+    assert unit["value"] == distinction.mechanism[0]
     last = srv.inspect(full_ref, "ces.distinctions[-1]")
-    assert last["repr"] == srv.inspect(full_ref, "ces.distinctions[2]")["repr"]
-    assert srv.inspect(full_ref, "sia.phi")["repr"] == repr(
-        _state.get_result(full_ref).sia.phi
-    )
+    third = srv.inspect(full_ref, "ces.distinctions[2]")
+    assert last["parts"] == third["parts"]
+    phi = _state.get_result(full_ref).sia.phi
+    assert srv.inspect(full_ref, "sia.phi")["value"] == phi
 
 
 def test_inspect_passes_on_what_an_attribute_says_about_itself(basic_handle):
@@ -443,39 +430,92 @@ def test_inspect_names_the_path_that_gives_an_error(full_ref, path):
         srv.inspect(full_ref, path)
 
 
-def test_inspect_caps_the_repr_as_it_caps_the_serialization(full_ref, monkeypatch):
-    whole = srv.inspect(full_ref, "ces")
-    assert "repr_truncated" not in whole
-    assert "note" not in whole
-    assert len(whole["repr"]) > 5
-    monkeypatch.setattr(_inspect, "INSPECT_MAX_CHARS", 5)
-    cut = srv.inspect(full_ref, "ces")
-    assert cut["repr"] == whole["repr"][:5]
-    assert cut["repr_truncated"] is True
-    assert cut["serialized"] is None
-    assert f"The repr is {len(whole['repr']):,} characters" in cut["note"]
-    assert "the first 5 are returned" in cut["note"]
-    assert "The serialization is" in cut["note"]
-    root = srv.inspect(full_ref)
-    assert len(root["repr"]) == 5
-    assert root["repr_truncated"] is True
-    assert "paths" in root
-
-
-def test_inspect_still_lists_and_reads_every_documented_path(full_ref):
-    root = srv.inspect(full_ref)
-    assert root["paths"] == [
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
         "sia",
-        "sia.cause",
-        "sia.effect",
         "sia.partition",
         "ces",
+        "ces.distinctions",
+        "ces.distinctions[0]",
+        "ces.distinctions[0].cause",
         "ces.relations",
-        "relations",
-    ]
-    assert root["indexed"] == {"ces.distinctions": 3, "distinctions": 3}
-    for path in root["paths"]:
-        assert srv.inspect(full_ref, path)["path"] == path
+        "system",
+    ],
+)
+def test_inspect_lists_the_parts_that_it_can_read(full_ref, path):
+    reply = srv.inspect(full_ref, path)
+    assert reply["card"]
+    assert reply["parts"]
+    assert len(json.dumps(reply["parts"])) < 5000
+    for name, shown in reply["parts"].items():
+        part = srv.inspect(full_ref, f"{path}.{name}" if path else name)
+        if not isinstance(shown, str):
+            assert part["value"] == shown
+
+
+def test_inspect_names_a_long_part_by_its_type(full_ref):
+    assert srv.inspect(full_ref, "sia")["parts"]["config"] == "ConfigSnapshot"
+    config = srv.inspect(full_ref, "sia.config")["value"]
+    assert config["formalism"]["iit"]["version"] == "IIT_4_0_2023"
+
+
+def test_inspect_refuses_a_value_that_is_too_long(full_ref, monkeypatch):
+    monkeypatch.setattr(_inspect, "_LONGEST_VALUE", 20)
+    assert srv.inspect(full_ref, "ces.distinctions[0].mechanism")["value"]
+    with pytest.raises(ValueError, match=r"'ces\.distinctions\.phis' is too long"):
+        srv.inspect(full_ref, "ces.distinctions.phis")
+
+
+# --- Answers as JSON ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(3), 3),
+        (np.True_, True),
+        (np.float64(0.5), 0.5),
+        (math.inf, "inf"),
+        (np.float64("nan"), "nan"),
+        (10**15 - 1, 10**15 - 1),
+        (10**15, "~1.00e+15"),
+        (np.array([[0.5, 0.5]]), [[0.5, 0.5]]),
+        (np.array(0.5), 0.5),
+        ({(0, 1): (1, 2)}, {"(0, 1)": [1, 2]}),
+        (frozenset({1}), [1]),
+        (pyphi.Direction.CAUSE, "CAUSE"),
+        (NullResultReason.NO_CAUSE, NullResultReason.NO_CAUSE.description),
+        (RunnerUp("P", np.float64(1)), {"partition": "P", "phi": 1.0}),
+        (
+            pd.DataFrame({"a": [1], "b": [2.5]}),
+            {"columns": ["a", "b"], "data": [[1, 2.5]]},
+        ),
+        (examples.basic_substrate(), "Substrate(ABC, edges=5)"),
+    ],
+    ids=str,
+)
+def test_values_as_json(value, expected):
+    plain = _summaries.json_value(value)
+    if isinstance(value, RunnerUp):
+        plain = {key: item for key, item in plain.items() if item is not None}
+    assert plain == expected
+    assert type(plain) is type(expected)
+    assert json.loads(json.dumps(plain, allow_nan=False)) == expected
+
+
+def test_an_estimate_with_huge_counts_is_short():
+    """24 units have about 10^5050444 possible relations. In full, that is a number of
+    five million digits."""
+    n = 24
+    ring = [[float((j - i) % n in (1, 2)) for j in range(n)] for i in range(n)]
+    handle = srv.generate_substrate("ising", ring)["handle"]
+    (answer,) = anyio.run(srv.mcp.call_tool, "estimate_cost", {"handle": handle})
+    assert len(answer.text) < 3000
+    estimate = json.loads(answer.text)["estimate"]
+    assert estimate["possible_relations"] == "~9.09e+5050444"
+    assert estimate["mechanisms"] == 2**24 - 1
 
 
 # --- The plot tool --------------------------------------------------------
@@ -492,24 +532,9 @@ def _register(substrate):
 
 
 @needs_viz
-def test_the_plot_limit_is_the_library_limit():
-    from pyphi.visualize.connectivity import MAX_TPM_STATES
-
-    assert _summaries.TPM_PLOT_MAX_STATES == MAX_TPM_STATES == 4096
+def test_plot_passes_on_the_librarys_limit_for_a_tpm():
     with pytest.raises(ValueError, match="8,192 states"):
         srv.plot(_register(_independent_substrate(13)), kind="tpm")
-
-
-def test_describe_substrate_does_not_send_a_large_substrate_to_the_plot():
-    listed = srv.describe_substrate(srv.load_example("basic")["handle"])["tpm"]
-    assert "rows" in listed
-    drawable = srv.describe_substrate(_register(_independent_substrate(9)))["tpm"]
-    assert drawable["omitted"].startswith("512 states exceeds the 256-state limit")
-    assert "plot(kind='tpm') draws the state-by-state matrix" in drawable["omitted"]
-    too_large = srv.describe_substrate(_register(_independent_substrate(13)))["tpm"]
-    assert too_large["omitted"].startswith("8,192 states exceeds")
-    assert "more than the 4,096 states plot(kind='tpm') draws" in too_large["omitted"]
-    assert "plot(kind='tpm') draws the state" not in too_large["omitted"]
 
 
 @needs_viz
@@ -684,25 +709,18 @@ def test_summary_records_joint_reading_selection(method, basic_handle, monkeypat
 # --- Σφ_r beyond float range ----------------------------------------------
 
 
-def test_a_saturated_sum_is_reported_by_its_logarithm(basic_handle, monkeypatch):
+def test_a_sum_beyond_the_largest_float_has_its_logarithm(basic_handle, monkeypatch):
     out = srv.analyze(basic_handle, BASIC_STATE)
     assert "log2_sum_phi_relations" not in out["summary"]
-    assert "saturated" not in out["summary"]
     result = _state.get_result(out["result_ref"])
     relations = type(result.ces.relations)
     monkeypatch.setattr(relations, "sum_phi", lambda _self: math.inf)
     monkeypatch.setattr(relations, "log2_sum_phi", lambda _self: 2048.25)
     assert math.isinf(result.ces.big_phi)
     summary = srv.result_summary(result)
-    assert summary["sum_phi_relations"] == "inf"
-    assert summary["big_phi"] == "inf"
     assert summary["log2_sum_phi_relations"] == 2048.25
-    assert "sum_phi_relations and big_phi are reported as 'inf'" in summary["saturated"]
-    assert "relations.log2_sum_phi()" in summary["saturated"]
-    # Nothing infinite is left for the JSON encoder.
-    import json
-
-    json.dumps(summary, allow_nan=False)
+    plain = _summaries.json_value(summary)
+    assert plain["sum_phi_relations"] == plain["big_phi"] == "inf"
     assert srv.one_line(summary).startswith("IIT_4_0_2023, φₛ = 0.207519, Φ = inf")
 
 
@@ -711,6 +729,12 @@ def test_one_line_summary_counts_one_item_in_the_singular():
     assert srv.one_line(summary) == "IIT_4_0_2026, 1 distinction, 1 relation"
     summary = {"num_distinctions_upper_bound": 1, "num_relations": 0}
     assert srv.one_line(summary) == "1 distinction at most, 0 relations"
+
+
+@pytest.mark.skipif(not HAS_EMD, reason="IIT 3.0 needs the emd extra")
+def test_the_one_line_summary_of_iit_3_calls_its_quantity_big_phi(basic_handle):
+    summary = srv.analyze(basic_handle, [1, 0, 0], formalism="IIT_3_0")["summary"]
+    assert srv.one_line(summary).startswith("IIT_3_0, Φ = 2.3125, ")
 
 
 def test_log2_sum_phi_agrees_with_the_finite_sum(basic_handle):

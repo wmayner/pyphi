@@ -16,6 +16,7 @@ handle then says which call creates it again.
 from __future__ import annotations
 
 import functools
+import json
 from collections.abc import Callable
 from dataclasses import asdict
 from dataclasses import fields
@@ -31,7 +32,6 @@ from pydantic import Field
 
 import pyphi
 from pyphi import examples
-from pyphi import serialize
 from pyphi.analysis import AnalysisRequest
 from pyphi.conf._helpers import ANALYSIS_PARALLEL_LEVELS
 from pyphi.conf._helpers import DEFAULT_PARALLEL_LEVELS
@@ -62,6 +62,7 @@ from ._state import rectangular
 from ._state import results
 from ._state import scope_from_json
 from ._state import substrates
+from ._summaries import json_value
 from ._summaries import one_line
 from ._summaries import result_summary
 from ._summaries import substrate_summary
@@ -101,7 +102,8 @@ def _describe(substrate: Any, call: str) -> dict[str, Any]:
     handle = substrates.find(key)
     reused = handle is not None
     if handle is None:
-        origin = f"{call} ({substrate.size} units: {', '.join(labels)})"
+        names = ", ".join(labels[:10]) + (", …" if len(labels) > 10 else "")
+        origin = f"{call} ({len(labels)} units: {names})"
         # The call that computes a stored result again needs its substrate.
         needed = {
             entry.info["substrate"]
@@ -123,12 +125,12 @@ def load_example(name: str) -> dict[str, Any]:
     Returns
     -------
     dict
-        ``handle``, which the other tools take, with the substrate's units, connectivity
-        matrix and TPM. ``state`` is the state in which PyPhi defines the example, or
-        null if it defines none. Then choose a state to which another state can lead.
-        ``subset`` is present if the example's system is only a part of the substrate.
-        Pass both to ``analyze``. ``reused`` is true if the server already had the
-        substrate.
+        ``handle``, which the other tools take, and the description that
+        ``describe_substrate`` returns. ``state`` is the state in which PyPhi defines the
+        example, or null if it defines none. Then choose a state to which another state
+        can lead. ``subset`` is present if the example's system is only a part of the
+        substrate. Pass both to ``analyze``. ``reused`` is true if the server already had
+        the substrate.
     """
     info = examples.example_info(name)
     substrate = info.factory()
@@ -179,8 +181,9 @@ def build_substrate(
     Returns
     -------
     dict
-        ``handle``, which the other tools take, with the substrate's units, connectivity
-        matrix and TPM. ``reused`` is true if the server already had the substrate.
+        ``handle``, which the other tools take, and the description that
+        ``describe_substrate`` returns. ``reused`` is true if the server already had the
+        substrate.
     """
     substrate = pyphi.Substrate(
         rectangular(tpm, "TPM"),
@@ -221,8 +224,7 @@ def build_sparse_substrate(
     Returns
     -------
     dict
-        As for ``build_substrate``. The TPM is left out if there are more than 256
-        states.
+        As for ``build_substrate``.
     """
     substrate = pyphi.Substrate.from_factors(
         [rectangular(table, f"table of unit {i}") for i, table in enumerate(factors)],
@@ -268,8 +270,7 @@ def generate_substrate(
     Returns
     -------
     dict
-        As for ``build_substrate``. The TPM is left out if there are more than 256
-        states.
+        As for ``build_substrate``.
     """
     weight_array = rectangular(weights, "weight matrix")
     entries = sum(1 << int(k) for k in np.count_nonzero(weight_array, axis=0))
@@ -291,7 +292,7 @@ def generate_substrate(
 
 
 def describe_substrate(handle: str) -> dict[str, Any]:
-    """Return the units, the connectivity matrix and the TPM of a substrate.
+    """Return the units of a substrate, their inputs and the transition probabilities.
 
     Parameters
     ----------
@@ -301,27 +302,18 @@ def describe_substrate(handle: str) -> dict[str, Any]:
     Returns
     -------
     dict
-        The unit labels, the number of states, the connectivity matrix, and the TPM with
-        a row for each state, which is left out if there are more than 256.
-        ``pyphi_version`` is the version of PyPhi that the server uses.
+        ``unit_labels``, ``num_states``, ``inputs`` and ``tpm``. ``inputs`` has, for each
+        unit, the units on whose states its probabilities depend. ``tpm`` has, for each
+        state of the substrate, the probability of each unit to be ON at the next step.
+        In the state ``"100"``, only the first of three units is ON. If a unit has more
+        than two states, ``alphabet`` has the number of states of each unit, and ``tpm``
+        has the probability of each of them. More than 1,000 connections or 64 states are
+        not listed. ``pyphi_version`` is the version of PyPhi that the server uses.
     """
-    substrate = get_substrate(handle)
-    labels = list(map(str, substrate.unit_labels))
-    example = (1,) + (0,) * (len(labels) - 1)
-    binary = all(int(k) == 2 for k in substrate.factored_tpm.alphabet_sizes)
-    reading = ", ".join(
-        f"{label} {('off', 'on')[value]}" if binary else f"{label} = {value}"
-        for label, value in zip(labels, example, strict=True)
-    )
     return {
         "handle": handle,
         "pyphi_version": metadata.version("pyphi"),
-        **substrate_summary(substrate),
-        "state_convention": (
-            "States are little-endian: the first unit is the "
-            "least-significant bit. A state is a tuple of unit states in unit "
-            f"order, e.g. {example} means {reading}."
-        ),
+        **substrate_summary(get_substrate(handle)),
     }
 
 
@@ -336,7 +328,6 @@ def analyze(
     compute: str = "full",
     scope: dict[str, Any] | None = None,
     mip_search: str | None = None,
-    detail: str = "summary",
     confirm_large: bool = False,
     parallel: bool | list[str] | None = None,
     workers: int | None = None,
@@ -381,9 +372,6 @@ def analyze(
         ``"EXACT"``, the default, or ``"UPPER_BOUND"``, a heuristic search for IIT 4.0
         systems that are too large for the exact one. It can miss the minimum partition,
         and its φₛ is not a bound in either direction.
-    detail : str
-        ``"summary"``, the default, or ``"full"``, which adds the complete result as
-        JSON. That can be megabytes. ``inspect`` reads a part of it.
     confirm_large : bool
         Whether to run an analysis that is estimated to take more than five minutes on
         one core. Otherwise it is refused. If all units are connected, this begins at 9
@@ -415,8 +403,6 @@ def analyze(
         ``sum_phi_relations`` and ``big_phi`` are ``"inf"``, and
         ``log2_sum_phi_relations`` is the base-2 logarithm of the sum.
     """
-    if detail not in ("summary", "full"):
-        raise ValueError(f"unknown detail: {detail!r}; expected 'summary' or 'full'")
     substrate = get_substrate(handle)
     request = AnalysisRequest(
         substrate,
@@ -460,15 +446,12 @@ def analyze(
             )
             ref = results.add(result, origin, key, substrate=handle, summary=summary)
     entry = results.entry(ref)
-    out: dict[str, Any] = {
+    return {
         "result_ref": ref,
         "reused": reused,
         "card": str(entry.value),
-        "summary": dict(entry.info["summary"]),
+        "summary": entry.info["summary"],
     }
-    if detail == "full":
-        out["serialized"] = serialize.dumps(entry.value).decode("utf-8")
-    return out
 
 
 def estimate_cost(
@@ -628,11 +611,12 @@ def list_results() -> dict[str, Any]:
     -------
     dict
         ``results`` and ``substrates``, the most recently used first, each with its
-        handle, the call that created it (``from``) and a short description; and
-        ``limits``, the largest number of each. When a limit is reached, the one that was
-        used least recently is dropped. If you use its handle, the error gives the call
-        that creates it again. The environment variables ``PYPHI_MCP_MAX_RESULTS`` and
-        ``PYPHI_MCP_MAX_SUBSTRATES`` set the limits when the server starts.
+        handle and the call that created it (``from``); and ``limits``, the largest
+        number of each. ``summary`` describes a result in one line. When a limit is
+        reached, the one that was used least recently is dropped. If you use its handle,
+        the error gives the call that creates it again. The environment variables
+        ``PYPHI_MCP_MAX_RESULTS`` and ``PYPHI_MCP_MAX_SUBSTRATES`` set the limits when
+        the server starts.
     """
     return {
         "results": [
@@ -648,8 +632,6 @@ def list_results() -> dict[str, Any]:
             {
                 "handle": handle,
                 "from": entry.origin,
-                "num_units": entry.value.size,
-                "unit_labels": list(map(str, entry.value.unit_labels)),
             }
             for handle, entry in substrates.items()
         ],
@@ -751,17 +733,24 @@ TOOLS: tuple[Callable[..., Any], ...] = (
 
 
 def _in_thread(function: Callable[..., Any]) -> Callable[..., Any]:
-    """Return a tool that calls the function in a thread.
+    """Return a tool that calls the function in a thread and gives its answer as text.
 
     FastMCP would call it on its event loop. The server could then not answer any other
-    request, or cancel this one, before the function returns.
+    request, or cancel this one, before the function returns. An answer that is not text
+    becomes JSON on one line. FastMCP would write each number of a list on its own line,
+    and integers with all their digits.
     """
 
     @functools.wraps(function)
-    async def call(**arguments: Any) -> Any:
-        return await anyio.to_thread.run_sync(
-            functools.partial(function, **arguments), abandon_on_cancel=True
+    async def call(**arguments: Any) -> str:
+        answer = json_value(
+            await anyio.to_thread.run_sync(
+                functools.partial(function, **arguments), abandon_on_cancel=True
+            )
         )
+        if isinstance(answer, str):
+            return answer
+        return json.dumps(answer, ensure_ascii=False)
 
     return call
 
@@ -773,7 +762,8 @@ def _tool(function: Callable[..., Any]) -> Tool:
     ``subset``, would then use the default value and return a wrong result.
     """
     # Matplotlib can't draw in several threads at a time.
-    tool = Tool.from_function(function if function is plot else _in_thread(function))
+    call = function if function is plot else _in_thread(function)
+    tool = Tool.from_function(call, structured_output=False)
     model = tool.fn_metadata.arg_model
     model.model_config["extra"] = "forbid"
     model.model_rebuild(force=True)
