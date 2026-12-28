@@ -257,7 +257,7 @@ def _state_reserve(
         subset=system.unit_indices,
         compute="all_distinctions",
     )
-    return _StateReserve(pairs, full.distinction_seconds or 0.0, full.capped)
+    return _StateReserve(pairs, full.distinction_seconds or 0.0, full.walk_capped)
 
 
 def _reserve_shards(
