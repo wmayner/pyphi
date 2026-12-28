@@ -2217,7 +2217,9 @@ def _resolve_pair_sias(
     ctx = resolve_ties.ResolutionContext(max_escalation_level="Integration")
     outcome = resolve_ties.resolve_state_tie(per_pair_sias, context=ctx)
     chosen_key = outcome.resolved
-    tied_keys: list = list(outcome.tied_set or ())
+    # If φₛ alone decides, nothing is tied. The outcome then lists every pair
+    # that was compared.
+    tied_keys: list = [] if chosen_key is not None else list(outcome.tied_set)
     alternatives: tuple[StatePair, ...] = tuple(tied_keys)
     information_violation = False
     winners: list = []
