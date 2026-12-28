@@ -215,19 +215,21 @@ class MaximallyIrreducibleCauseOrEffect(
     def purview_margin(self):
         """How far the nearest competing purview was from being chosen instead.
 
-        The difference between φ here and the largest φ of any other purview. If
+        The difference between φ here and the largest φ of any other candidate. If
         it is small, a slight change in the transition probabilities could change
         the purview, and with it the relations, while φ hardly changes.
 
-        It is 0 when another purview has the same φ, even if a further rule then
+        It is 0 when another candidate has the same φ, even if a further rule then
         decided between them, as under IIT 3.0, which prefers the larger purview.
-        ``None`` when there was no other purview, or when
+        ``None`` when there was no other candidate, or when
         ``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``. The margin is
         ignored when comparing objects for equality.
 
-        Purviews with a unit that has no connection with the mechanism are not
-        compared. If the substrate was given a connectivity matrix, the margin can
-        therefore be too large, or ``None`` although there was another purview.
+        By default, a purview with a unit that has no connection with the mechanism
+        is not a candidate, because φ is at least as large without this unit. Its φ
+        can still be larger than that of the nearest competing candidate.
+        :meth:`System.find_mip() <pyphi.system.System.find_mip>` computes φ for any
+        purview.
         """
         return self._purview_margin
 
