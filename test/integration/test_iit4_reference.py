@@ -131,6 +131,33 @@ NETWORKS = {
         ),
         (1, 1),
     ),
+    # The same on paper, but 0.75 · 0.1 is rounded to a slightly larger number than 0.3 · 0.25.
+    "no cause, rounded": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("3/10", "1/4"),
+                (1, 0): ("1/2", "3/20"),
+                (0, 1): ("3/20", "1/2"),
+                (1, 1): ("3/4", "1/10"),
+            }[u][i],
+        ),
+        (1, 1),
+    ),
+    # The present state changes the probability of no next state. Rounding makes it look as if
+    # it did.
+    "no effect, rounded": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("1/10", "3/20"),
+                (1, 0): ("3/10", "3/20"),
+                (0, 1): ("1/5", "3/10"),
+                (1, 1): ("1/5", "1/5"),
+            }[u][i],
+        ),
+        (1, 1),
+    ),
     # Here the limit would lead to another partition if it were applied to each of them.
     "limit and partition": (
         network(

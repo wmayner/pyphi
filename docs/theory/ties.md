@@ -241,6 +241,11 @@ purviews, $\Phi$ and overlapping systems. There are two exceptions:
   explain, whatever `precision` is. {ref}`Algorithms <exact-comparison>` gives the exact rule
   and an example.
 
+A system has no cause if its current state is equally probable after every past state, and
+no effect if it leaves the probability of every next state as it is by chance. Here too,
+equal probabilities can be rounded differently, so PyPhi counts them as equal up to a relative
+difference of $10^{-15}$ for each unit.
+
 A difference that is just large enough to count can matter as much as a tie, if the
 probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to find out
 how close each choice was.
