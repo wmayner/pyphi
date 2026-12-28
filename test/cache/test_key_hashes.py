@@ -41,6 +41,7 @@ from pyphi.conf import presets
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
 from pyphi.labels import UnitLabels
+from pyphi.macro import MacroUnit
 from pyphi.macro.tpm import macro_tpms
 from pyphi.relations import Relation
 from pyphi.relations import RelationFace
@@ -87,6 +88,12 @@ KEY_TYPES: dict[type, Callable[[], Sequence[object]]] = {
     Direction: lambda: list(Direction),
     Substrate: lambda: [
         Substrate(np.array([[p], [1 - p]])) for p in np.linspace(0, 0.49, 64)
+    ],
+    MacroUnit: lambda: [
+        MacroUnit(constituents, 1, mapping)
+        for constituents in ((0, 1), (1, 0), (0, 2))
+        for mapping in itertools.product((0, 1), repeat=4)
+        if 0 < sum(mapping) < 4
     ],
 }
 

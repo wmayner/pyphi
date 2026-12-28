@@ -18,6 +18,7 @@ from pyphi import exceptions
 from pyphi import numerics
 from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
+from pyphi.connectivity import is_strong
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.criteria import unit_integration
@@ -1377,6 +1378,22 @@ class TestCertifiedComplexes:
         num_gated = sum(e.gated for e in excluded)
         assert rows["Ruled out by a bound on φ_s"] == num_gated
         assert rows["Excluded candidates"] == len(excluded) - num_gated
+
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_candidates_that_are_not_strongly_connected_have_zero_phi(self, preset):
+        """An upper bound on their φₛ would tell less, and take longer to compute."""
+        # In this ring, each unit counts the active ones among itself and its neighbors.
+        states = (np.arange(16)[:, None] >> np.arange(4)) & 1
+        active = states + np.roll(states, 1, axis=1) + np.roll(states, -1, axis=1)
+        substrate = Substrate(0.1 + 0.25 * active)
+        with config.override(**preset):
+            result = complexes(substrate, (0, 0, 0, 0), prune="certified")
+        phis = [
+            record.phi
+            for record in result.records
+            if not is_strong(record.system.cm, record.system.unit_indices)
+        ]
+        assert phis == [0.0] * 34
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_gated_record_invariants(self, preset):

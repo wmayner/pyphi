@@ -803,23 +803,25 @@ def work_exact_matching(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def work_macro_sequences(params: dict[str, Any]) -> dict[str, Any]:
-    """Distribution of a macro unit's micro-state sequences."""
+    """Cause and effect TPMs of one macro unit in a dense random substrate."""
     import tracemalloc
 
     import numpy as np
 
+    import pyphi
     from pyphi.macro import MacroUnit
-    from pyphi.macro import tpm as macro_tpm
+    from pyphi.macro.tpm import macro_tpms
 
     n, constituents, tau = params["n"], tuple(params["constituents"]), params["tau"]
     rng = np.random.default_rng(params["seed"])
-    transition = rng.random((2**n, 2**n))
-    transition /= transition.sum(axis=1, keepdims=True)
+    substrate = pyphi.Substrate(rng.random((2**n, n)))
     mapping = (*([0] * (2 ** (len(constituents) * tau) - 1)), 1)
     unit = MacroUnit(constituents, tau, mapping)
+    history = ((0,) * n,) * tau
 
     def run() -> Any:
-        return macro_tpm._unit_sequence_distributions(transition, unit)
+        with pyphi.config.override(cache_macro_construction=False):
+            return macro_tpms(substrate, (unit,), history)
 
     timings = _repeat(run, params["repeats"])
     tracemalloc.start()
@@ -833,8 +835,7 @@ def work_macro_sequences(params: dict[str, Any]) -> dict[str, Any]:
             "constituents": list(constituents),
             "micro_grain": tau,
             "peak_mib": peak / 2**20,
-            "output_shape": list(out.shape),
-            "output_sum": float(out.sum()),
+            "probabilities_of_on": [tpm.factor(0)[:, 1].tolist() for tpm in out],
         },
     }
 
@@ -1358,9 +1359,9 @@ WORKLOADS: list[dict[str, Any]] = [
         "id": "macro_sequences",
         "worker": "macro_sequences",
         "category": "extensions",
-        "title": "Macro unit sequence distribution, 10 micro units",
+        "title": "TPMs of a macro unit, 10 micro units",
         "detail": "5 constituents updated over 2 micro steps",
-        "api": "pyphi.macro (macro TPM construction)",
+        "api": "pyphi.macro.macro_tpms(substrate, units, micro_history)",
         "candidate": {
             "n": 10,
             "constituents": [0, 1, 2, 3, 4],
@@ -1376,11 +1377,10 @@ WORKLOADS: list[dict[str, Any]] = [
             "repeats": 0,
         },
         "why_exact": (
-            "The distribution over a macro unit's sequences of micro "
-            "states is contracted one micro step at a time, keeping only "
-            "the states that the next step reads. The same sums are taken "
-            "in a different order, so results agree to rounding (largest "
-            "difference seen in the test suite: 5.3e-16)."
+            "The probabilities of a macro unit's sequences of micro states "
+            "are added up one micro step at a time, so the sequences are "
+            "never listed. The sums use exact integers, and each "
+            "probability is rounded once at the end."
         ),
     },
     {

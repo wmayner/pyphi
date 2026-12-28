@@ -20,6 +20,7 @@ from pyphi.macro.units import micro_unit
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from pyphi.utils import all_states
 from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import CG_TPM
 from test.macro.test_macro_tpm import _asymmetric_substrate
@@ -153,6 +154,18 @@ class TestProtocolSurface:
         for tpm in (system.cause_marginal, system.effect_marginal):
             for k in range(2):
                 assert tpm.factor(k).shape == (2, 2, 2)
+
+    def test_both_tpms_have_the_labels_of_the_units(self):
+        system = _cg_macro_system()
+        given = MacroSystem.from_micro(
+            system.micro_substrate,
+            system.macro_units,
+            system.micro_history,
+            unit_labels=["X", "Y"],
+        )
+        for macro, labels in ((system, ("AB", "CD")), (given, ("X", "Y"))):
+            assert macro.cause_marginal.unit_labels == labels
+            assert macro.effect_marginal.unit_labels == labels
 
     def test_proper_tpms_equal_tpms(self):
         system = _cg_macro_system()
@@ -502,3 +515,29 @@ def test_macro_system_apply_partition_preserves_macro_fields_and_hash():
         assert cut_ms.cause_marginal is ms.cause_marginal
         assert cut_ms != ms
         assert hash(cut_ms) != h1
+
+
+@pytest.mark.parametrize(
+    ("preset", "phi"),
+    [(presets.iit4_2023, 0.0840385604), (presets.iit4_2026, 0.0582926913)],
+)
+def test_tied_partitions_count_the_same_for_micro_and_macro_units(preset, phi):
+    """Two units in the middle of a chain have minimum partitions with different φ.
+
+    φ is 0.042 if one of their two connections is cut, and 0.084 if both are, so it is
+    the same per connection. The higher φ counts. In the 2026 version, the intrinsic
+    information of the state limits it. The probabilities of the two systems are
+    computed in different ways, and can differ in their last bits.
+    """
+    end, middle = (0.1, 0.7), (0.3, 0.98, 0.9)
+    tpm = [
+        [end[b], middle[a + c], middle[b + d], end[c]] for a, b, c, d in all_states(4)
+    ]
+    substrate, state = Substrate(tpm), (0, 1, 1, 0)
+    with config.override(**preset):
+        micro = System(substrate, state, subset=(1, 2)).sia()
+        macro = MacroSystem.from_micro(
+            substrate, [micro_unit(1), micro_unit(2)], state
+        ).sia()
+    assert micro.phi == pytest.approx(phi, abs=1e-10)
+    assert macro.phi == pytest.approx(micro.phi, abs=1e-13)

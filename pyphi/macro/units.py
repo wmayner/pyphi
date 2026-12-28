@@ -10,7 +10,13 @@ from __future__ import annotations
 import operator
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import chain
+from itertools import product
 
+import numpy as np
+from numpy.typing import NDArray
+
+from pyphi.core.tpm import marginalization
 from pyphi.serializable import Serializable
 
 
@@ -276,55 +282,58 @@ class MacroUnit(Serializable):
         return self.mapping[_mixed_radix_index(tuple(digits), radices)]
 
     @cached_property
-    def _step_classes(self) -> tuple[int, ...] | None:
-        """Joint constituent letter of each micro state when it shortens a history.
+    def _nested_units(self) -> tuple[MacroUnit, ...]:
+        """All macro units inside this one, each after those inside it, then this one."""
+        inner = (c._nested_units for c in self.constituents if isinstance(c, MacroUnit))
+        return (*chain(*inner), self)
 
-        Each constituent must read just one frame. The letter uses the
-        supplied constituent order even when their micro indices interleave.
+    def _state_tables(self, n: int) -> list[tuple[NDArray[np.int64], tuple[int, ...]]]:
+        """Return tables that give the unit's state for each sequence of micro states.
+
+        There is one table for the unit's mapping, and one for that of each nested unit
+        at each update that matters. An entry is 1 if the mapping leads from the states
+        of the constituents to the state on the last axis, and 0 otherwise. States that
+        make no difference have no axis.
+
+        Parameters
+        ----------
+        n : int
+            The number of micro units in the substrate.
+
+        Returns
+        -------
+        list of tuple
+            Each table with the labels of its axes, in ascending order. After ``t`` micro
+            updates, the state of micro unit ``i`` has the label ``t * m + i``, and that
+            of the k-th nested unit has the label ``t * m + n + k``, where ``m`` is ``n``
+            plus the number of nested units. The unit itself comes last.
         """
-        if (
-            self.update_grain == 1
-            or self.constituent_micro_grain != 1
-            or len(self.constituents) == len(self.micro_constituents)
-            or self._final_mapping is not None
-        ):
-            return None
-        return self._constituent_letters()
+        nested = self._nested_units
+        stride = n + len(nested)
+        tables = []
 
-    @cached_property
-    def _final_mapping(self) -> tuple[int, ...] | None:
-        """Output by final micro state if this whole hierarchy reads only that frame."""
-        if self.micro_grain == 1:
-            return self.micro_mapping
-        # All older digits vary faster than the final constituent letter.
-        width = len(self.mapping) // (1 << len(self.constituents))
-        final = self.mapping[::width]
-        if any(v != final[i // width] for i, v in enumerate(self.mapping)):
-            return None
-        if self.constituents == self.micro_constituents:
-            return final
-        letters = self._constituent_letters()
-        if letters is None:
-            return None
-        return tuple(final[a] for a in letters)
+        def add(unit: MacroUnit, time: int) -> int:
+            """Add the tables for the state of ``unit`` after ``time`` micro updates."""
+            grain = unit.constituent_micro_grain
+            times = range(time - unit.micro_grain + grain, time + 1, grain)
+            shape = (2,) * (len(unit.constituents) * unit.update_grain)
+            on = np.reshape(unit.mapping, shape, order="F")
+            labels = []
+            for axis, (t, c) in enumerate(product(times, unit.constituents)):
+                first = on.take([0], axis)
+                if np.array_equal(first, on.take([1], axis)):
+                    on = first  # The state makes no difference.
+                elif isinstance(c, MacroUnit):
+                    labels.append(add(c, t))
+                else:
+                    labels.append(t * stride + c)
+            on = on.squeeze().transpose(np.argsort(labels))
+            label = time * stride + n + nested.index(unit)
+            tables.append((np.stack([1 - on, on], axis=-1), (*sorted(labels), label)))
+            return label
 
-    def _constituent_letters(self) -> tuple[int, ...] | None:
-        """Compose the constituents' final-state maps in local digit order."""
-        positions = {u: i for i, u in enumerate(self.micro_constituents)}
-        letters = [0] * (1 << len(positions))
-        for j, child in enumerate(self.constituents):
-            if isinstance(child, MacroUnit):
-                indices = tuple(positions[u] for u in child.micro_constituents)
-                values = child._final_mapping
-                if values is None:
-                    return None
-            else:
-                indices = (positions[child],)
-                values = (0, 1)
-            for state in range(len(letters)):
-                local = sum(((state >> u) & 1) << k for k, u in enumerate(indices))
-                letters[state] |= int(values[local]) << j
-        return tuple(letters)
+        add(self, self.micro_grain)
+        return tables
 
     @cached_property
     def micro_mapping(self) -> tuple[int, ...]:
@@ -347,23 +356,26 @@ class MacroUnit(Serializable):
         return tuple(table)
 
     @cached_property
-    def _micro_terms(self) -> tuple[tuple[int, ...], int, tuple[int, ...]]:
+    def _micro_terms(self) -> tuple[tuple[int, ...], int, tuple, tuple[int, ...]]:
         """(Uᴶ, τ_J, g_J): the unit in terms of its micro units and their updates.
 
         The TPMs of a system depend on its units only through these and their background
         apportionment (Marshall et al. 2026, Eqs. 26-40). They are the same for a unit
         however it is divided into constituents, and whichever of its states is called 1.
 
-        If only the last micro update matters, g_J is given for that one alone. It then
-        has 2ⁿ entries, for n micro units, and not 2^(n·τ_J).
+        g_J is given as the micro states that make a difference to it, each as an update
+        and a micro unit, and its values for them.
         """
-        table = self._final_mapping or self.micro_mapping
-        # The states at the earlier updates vary fastest.
-        width = len(table) >> len(self.micro_constituents)
-        last = table[::width]
-        if all(entry == last[i // width] for i, entry in enumerate(table)):
-            table = last
-        return self.micro_constituents, self.micro_grain, _canonical_table(table)
+        n = self.micro_constituents[-1] + 1
+        tables = self._state_tables(n)
+        stride = n + len(self._nested_units)
+        micro = {u for _, labels in tables for u in labels if u % stride < n}
+        table, (*labels, _) = marginalization._multiply(
+            marginalization._eliminate(tables, {*micro, tables[-1][1][-1]})
+        )
+        sites = tuple(divmod(u, stride) for u in labels)
+        values = _canonical_table(tuple(table[..., 1].ravel().tolist()))
+        return self.micro_constituents, self.micro_grain, sites, values
 
 
 def micro_unit(index: int, background_apportionment=()) -> MacroUnit:

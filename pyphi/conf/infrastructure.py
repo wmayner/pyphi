@@ -248,8 +248,8 @@ class InfrastructureConfig:
     can be used again (default ``True``). ``False`` saves memory, but each
     repertoire is then computed every time it is needed."""
     cache_macro_construction: bool = True
-    """Whether to keep intermediate results when macro units are constructed, so
-    that candidates with the same micro units and grain can share them (default
+    """Whether to keep intermediate results when the TPMs of macro systems are
+    computed, so that systems with a macro unit in common can share them (default
     ``True``). ``False`` saves memory in a grain search, but takes longer."""
     clear_system_caches_after_computing_sia: bool = False
     """Whether to empty the caches of a system once its φₛ is computed (default

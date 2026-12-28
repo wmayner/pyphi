@@ -676,8 +676,8 @@ several units, each of them can have its own number of steps.
 - **Start with the finest grain that you can describe:** the smallest units and the shortest time
   step. PyPhi can join units and steps, but it can't split them.
 - **Count the systems before you search** ({ref}`how to <cost-of-a-grain-search>`). Their number grows
-  extremely fast with the size of the network. With the default limits, a search takes about a second
-  for four units and several minutes for some networks of eight.
+  extremely fast with the size of the network. With the default limits, a search takes less than a
+  second for four units and more than a minute for some networks of eight.
 - **Let PyPhi make both comparisons** with `grains=True`. By default, the search considers groups of
   up to four units, and no longer time steps than those of the network.
   {class}`~pyphi.macro.SearchBounds` allows larger groups, longer steps and more mappings.
@@ -795,7 +795,7 @@ covers systems with larger units.
 
 A and B do the same job: both receive the output of the other half, and C turns ON if either of
 them was ON. That is why they make a good unit, and so do E and F. PyPhi's own search finds this
-system too. With the default limits, it compares 15,171 systems, which takes about seven minutes on
+system too. With the default limits, it compares 15,171 systems, which takes more than a minute on
 one core, so this page doesn't run it. Some of them have a higher $\varphi_s$, up to 0.34, but they tie with each other, as
 in the network with two pairs.
 

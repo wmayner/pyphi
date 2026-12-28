@@ -1,7 +1,6 @@
 """Shared inputs and measured calls for large-system checks and ASV."""
 
 from functools import partial
-from unittest.mock import patch
 
 import numpy as np
 
@@ -67,16 +66,6 @@ def pair_units(n):
     )
 
 
-def one_step_tpms(substrate, units, history):
-    """Guard against allocating a 32 GiB transition matrix at 16 units."""
-
-    def forbid_dense(*_args, **_kwargs):
-        raise AssertionError("one micro update must bypass the dense transition matrix")
-
-    with patch("pyphi.macro.tpm._full_transition_matrix", forbid_dense):
-        return macro_tpms(substrate, units, history)
-
-
 SCALE_CASES = ("macro_pairs", "compact_scope", "near_tie", "composition")
 
 
@@ -84,7 +73,7 @@ def scale_case(name):
     """Build a fresh workload, leaving substrate construction outside the timer."""
     if name == "macro_pairs":
         compute = partial(
-            one_step_tpms, pair_ring_substrate(16), pair_units(16), ((0,) * 16,)
+            macro_tpms, pair_ring_substrate(16), pair_units(16), ((0,) * 16,)
         )
     elif name == "compact_scope":
         compute = partial(

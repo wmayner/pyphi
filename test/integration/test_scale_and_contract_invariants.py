@@ -50,7 +50,6 @@ from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
 from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
-from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_units
 from test.golden.scale import scale_case
 from test.golden.scale import sparse_ring
@@ -112,14 +111,14 @@ def test_large_n_marginalizers_and_macro_stay_normalized(n: int) -> None:
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
-        tc1, te1 = one_step_tpms(sub, (micro_unit(0),), (state,))
+        tc1, te1 = macro_tpms(sub, (micro_unit(0),), (state,))
         for tpm in (tc1, te1):
             np.testing.assert_allclose(
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
         pairs = pair_units(n)
-        tcp, tep = one_step_tpms(sub, pairs, (state,))
+        tcp, tep = macro_tpms(sub, pairs, (state,))
         for tpm in (tcp, tep):
             for k in range(n // 2):
                 np.testing.assert_allclose(

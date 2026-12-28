@@ -12,7 +12,9 @@ from pyphi.core.tpm import marginalization
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import CauseMarginals
 from pyphi.core.tpm.marginalization import cause_marginal
-from pyphi.macro.tpm import _background_weights_cause
+from pyphi.macro import macro_tpms
+from pyphi.macro import micro_unit
+from pyphi.substrate import Substrate
 
 from .inversion_oracle import dense_cause_marginal_reference as _dense_factors
 
@@ -211,11 +213,8 @@ def test_mixed_grid_predecessor_at_union_limit(monkeypatch, limit):
     marginals = cause_marginal(tpm, state, system)
     for i in system:
         np.testing.assert_array_equal(marginals.compact_factor(i), tpm.compact_factor(i))
-    np.testing.assert_array_equal(_background_weights_cause(tpm, system, state), [1.0])
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
         cause_marginal(tpm, impossible, system)
-    with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        _background_weights_cause(tpm, system, impossible)
 
 
 def test_constant_predecessor_must_be_shared():
@@ -225,8 +224,9 @@ def test_constant_predecessor_must_be_shared():
     assert not validate._state_in_image(tpm, state)
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
         cause_marginal(tpm, state, (0, 1))
+    units = [micro_unit(0), micro_unit(1)]
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        _background_weights_cause(tpm, (0, 1), state)
+        macro_tpms(Substrate.from_factored(tpm), units, state)
 
 
 def test_mixed_predecessor_without_background_parents():
@@ -242,24 +242,17 @@ def test_mixed_predecessor_without_background_parents():
 
 
 @pytest.mark.parametrize("bit", [0, 1])
-def test_high_rank_macro_background_witness(monkeypatch, bit):
-    # A flat iterator can fail above 32 axes. The joint likelihood rounds
-    # to zero, but the input with every bit equal to bit is a witness.
+def test_a_state_with_a_probability_below_the_smallest_float_is_reachable(bit):
+    # Only the past state in which every unit is ``bit`` leads to the current one. The
+    # probability that it does, 2⁻²¹⁶⁰⁰, rounds to zero.
     n = 36
     t = 2.0**-600
     table = np.array([[t, 1.0], [0.0, 1.0]])
     if bit:
         table = table[::-1]
     tpm = FactoredTPM.from_factors([table] * n, parents=[(i,) for i in range(n)])
-    state = (0,) * n
-
-    def no_dense_likelihood(*args, **kwargs):
-        pytest.fail("attempted to construct a dense likelihood")
-
-    with monkeypatch.context() as guard:
-        guard.setattr(np, "ones", no_dense_likelihood)
-        weights = _background_weights_cause(tpm, tuple(range(n)), state)
-    np.testing.assert_array_equal(weights, [1.0])
+    cause, _ = macro_tpms(Substrate.from_factored(tpm), [micro_unit(0)], (0,) * n)
+    np.testing.assert_array_equal(cause.factor(0), table)
 
 
 def test_intractable_contraction_raises(monkeypatch):
