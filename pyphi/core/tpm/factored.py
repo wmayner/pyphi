@@ -1781,30 +1781,24 @@ class FactoredTPM(Displayable, ToPandasMixin):
         MemoryError
             If the dataset, which holds every unit's factor over every current
             state of the substrate, would not fit in the available memory.
+        ValueError
+            If a unit has the name of a dimension, as ``A_now`` does next to ``A``.
         ImportError
             If ``xarray`` is not installed.
         """
         xr = _display.require_xarray()
-        n = self.n_units
-        state_space = self.state_space
-        _require_dense((*self._alphabet_sizes, n, max(self._alphabet_sizes)), "dataset")
+        sizes = self._alphabet_sizes
+        _require_dense((*sizes, self.n_units, max(sizes)), "dataset")
         labels = self.unit_labels_for_display()
-        in_dims = tuple(f"{label}_now" for label in labels)
-        in_coords = {in_dims[j]: list(state_space[j]) for j in range(n)}
-        data_vars = {}
-        for i, label in enumerate(labels):
-            out_dim = f"{label}_next"
-            # Broadcast size-1 (non-input) axes to full extent so the dims
-            # match the coordinate lengths.
-            full = np.broadcast_to(
-                self.factor(i), (*self._alphabet_sizes, len(state_space[i]))
-            )
-            data_vars[label] = xr.DataArray(
-                full,
-                dims=(*in_dims, out_dim),
-                coords={**in_coords, out_dim: list(state_space[i])},
-            )
-        return xr.Dataset(data_vars)
+        now = [f"{label}_now" for label in labels]
+        after = [f"{label}_next" for label in labels]
+        tables = {
+            # An axis that is not an input has size 1. Repeat it for every state.
+            label: ((*now, axis), np.broadcast_to(self.factor(i), (*sizes, sizes[i])))
+            for i, (label, axis) in enumerate(zip(labels, after, strict=True))
+        }
+        states = map(list, self.state_space * 2)
+        return xr.Dataset(tables, coords=dict(zip(now + after, states, strict=True)))
 
     def __reduce__(self) -> tuple:
         return (
