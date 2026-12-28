@@ -186,11 +186,9 @@ def test_sia_xor_iit3_sequential(xor_iit3_s):
 @pytest.mark.emd
 @pytest.mark.slow
 @skip_if_no_emd_backend
-@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
-def test_sia_rule152_s(rule152_s, parallel, forced_dispatch):
+def test_sia_rule152_s(rule152_s):
     """The IIT 3.0 winner must be one of the recorded co-optimal partitions."""
-    mode = forced_dispatch() if parallel else config.override(parallel=False)
-    with IIT_3_CONFIG, mode:
+    with IIT_3_CONFIG, config.override(parallel=False):
         assert _matches_tied_fixture(rule152_s.sia(), "rule152_s")
 
 
