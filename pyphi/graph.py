@@ -3,16 +3,17 @@
 
 In the graph each unit is a node and each connection is an edge. Some functions convert
 the graph to other formats: a `NetworkX <https://networkx.org>`_ graph, a GraphML file
-or a pandas table. Others answer questions about it, such as whether it is strongly
-connected. :func:`substrate_to_dbn` also exports the transition probabilities, as a
-dynamic Bayesian network.
+or a pandas table. Others tell whether it is strongly connected, and which parts of it
+are. For any other question, such as which cycles it has, use the functions of NetworkX.
+:func:`substrate_to_dbn` also exports the transition probabilities, as a dynamic
+Bayesian network.
 
 There is an edge from unit ``i`` to unit ``j`` if the probabilities of unit ``j``'s next
 state depend on the state of unit ``i``, as in :attr:`Substrate.cm
 <pyphi.substrate.Substrate.cm>`.
 
-The functions that convert to or from NetworkX, :func:`to_graphml` and
-:func:`simple_cycles` need NetworkX, which ``pip install "pyphi[visualize]"`` installs.
+The functions that convert to or from NetworkX and :func:`to_graphml` need NetworkX,
+which ``pip install "pyphi[visualize]"`` installs.
 :class:`~pyphi.substrate.Substrate` has methods for the conversions, such as
 :meth:`~pyphi.substrate.Substrate.to_networkx`.
 """
@@ -227,80 +228,6 @@ def strongly_connected_components(substrate: Substrate) -> list[tuple[int, ...]]
         connections to.
     """
     return _components(substrate.cm, "strong")
-
-
-def is_dag(substrate: Substrate) -> bool:
-    """Return whether a substrate has no cycles, so that no unit can affect itself.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-
-    Returns
-    -------
-    bool
-        ``True`` if no path of connections leads from a unit back to itself. A
-        connection from a unit to itself is such a path.
-    """
-    matrix = substrate.cm
-    # Any longer cycle joins its units in one strongly connected component.
-    return not matrix.diagonal().any() and (
-        len(_components(matrix, "strong")) == len(matrix)
-    )
-
-
-def simple_cycles(substrate: Substrate) -> list[list[int]]:
-    """Return every cycle of connections that contains no unit twice.
-
-    There can be exponentially many.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-
-    Returns
-    -------
-    list of list of int
-        The unit indices of each cycle, in the order of its connections.
-    """
-    g = _digraph(substrate, range(substrate.size))
-    return [list(cycle) for cycle in nx.simple_cycles(g)]
-
-
-def in_degree(substrate: Substrate) -> dict[int, int]:
-    """Return the number of connections that each unit receives.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-
-    Returns
-    -------
-    dict of int to int
-        The number for each unit index. A unit's connection to itself counts.
-    """
-    matrix = substrate.cm
-    return {i: int(d) for i, d in enumerate(matrix.sum(axis=0))}
-
-
-def out_degree(substrate: Substrate) -> dict[int, int]:
-    """Return the number of connections that each unit sends.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-
-    Returns
-    -------
-    dict of int to int
-        The number for each unit index. A unit's connection to itself counts.
-    """
-    matrix = substrate.cm
-    return {i: int(d) for i, d in enumerate(matrix.sum(axis=1))}
 
 
 def _dbn_factors(

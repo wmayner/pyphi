@@ -33,10 +33,9 @@ from scipy.optimize import differential_evolution
 from pyphi._progress import tqdm
 from pyphi._units import as_integer
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
+from pyphi._workflow import ComparedByValue
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
-from pyphi._workflow import same_value as _same
-from pyphi._workflow import scientific_config
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf import presets
@@ -211,7 +210,9 @@ def _evaluate(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class OptimizationResult(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """The best parameters that a search found, and every candidate it tried.
 
     Returned by :func:`optimize`.
@@ -278,37 +279,6 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
     n_unreachable: int
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
-
-    # Mutable arrays and DataFrames make optimization results unhashable.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        # The generated dataclass __eq__ would compare ``best_params`` and
-        # ``trajectory`` with ``==``, which yields elementwise results whose
-        # truth values raise. ``provenance`` is metadata and excluded.
-        if not isinstance(other, OptimizationResult):
-            return NotImplemented
-        return (
-            np.array_equal(self.best_params, other.best_params)
-            and self.trajectory.equals(other.trajectory)
-            # NaN when no candidate was reachable; such results are equal.
-            and _same(self.best_objective, other.best_objective)
-            and self.best_substrate == other.best_substrate
-            and self.best_sia == other.best_sia
-            and self.bounds == other.bounds
-            and self.seed == other.seed
-            and self.goal == other.goal
-            and self.quantity_name == other.quantity_name
-            and self.settings == other.settings
-            and self.n_evaluations == other.n_evaluations
-            and self.n_unreachable == other.n_unreachable
-            and scientific_config(self.config) == scientific_config(other.config)
-        )
-
-    @property
-    def df(self) -> pd.DataFrame:
-        """The table of candidates. The same table as ``trajectory``."""
-        return self.trajectory
 
     def _to_pandas(self) -> pd.DataFrame:
         return self.trajectory.copy()

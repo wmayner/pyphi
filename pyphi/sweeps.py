@@ -30,11 +30,9 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._units import is_sequence
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
+from pyphi._workflow import ComparedByValue
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
-from pyphi._workflow import same_table
-from pyphi._workflow import same_value
-from pyphi._workflow import scientific_config
 from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _structure_record
 from pyphi.conf import config
@@ -73,7 +71,9 @@ _MAX_COMBINATIONS = 10_000_000
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class SweepResult(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """The table and the full results returned by :func:`pyphi.sweep`.
 
     Indexing, iterating and ``len()`` apply to ``results``, so ``result[i]`` is
@@ -193,20 +193,6 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     skipped: list[tuple[Any, str, tuple, tuple]]
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
-
-    # A DataFrame and lists are mutable, so a sweep result has no hash.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        # ``provenance`` records when and where the sweep ran, so it is left out.
-        if not isinstance(other, SweepResult):
-            return NotImplemented
-        return (
-            same_table(self.df, other.df)
-            and same_value(self.results, other.results)
-            and self.skipped == other.skipped
-            and scientific_config(self.config) == scientific_config(other.config)
-        )
 
     def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()

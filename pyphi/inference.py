@@ -34,9 +34,8 @@ from . import numerics
 from . import validate
 from ._substrate_search import maximal_complex
 from ._units import as_integer
+from ._workflow import ComparedByValue
 from ._workflow import run_batch
-from ._workflow import same_value
-from ._workflow import scientific_config
 from .conf import config
 from .conf import presets
 from .conf._helpers import check_on_unreachable
@@ -76,15 +75,6 @@ def _selection_margins(sia: Any) -> dict[str, float | None]:
         name: record.get(f"{name}_margin")
         for name in ("partition", "cause_state", "effect_state")
     }
-
-
-def _labels(labels: Sequence[str] | None) -> tuple[str, ...] | None:
-    return None if labels is None else tuple(labels)
-
-
-def _as_integer(name: str, value: Any, minimum: int) -> int:
-    """Return ``value`` as a Python ``int``, checked against ``minimum``."""
-    return as_integer(name, value, minimum=minimum)
 
 
 def _as_threshold(name: str, value: Any, upper: float = math.inf) -> float:
@@ -220,7 +210,7 @@ def _total_variation(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class CoverageReport(Displayable, ToPandasMixin, Serializable):
+class CoverageReport(Displayable, ToPandasMixin, Serializable, ComparedByValue):
     """How often each current state was observed.
 
     This is the ``coverage`` of a :class:`SubstratePosterior`. If a state was never
@@ -255,17 +245,6 @@ class CoverageReport(Displayable, ToPandasMixin, Serializable):
                 f"units with alphabet {alphabet} have {self.n_states} states, "
                 f"but counts has shape {shape}"
             )
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, CoverageReport):
-            return NotImplemented
-        return (
-            self.n_units == other.n_units
-            and self.alphabet == other.alphabet
-            and np.array_equal(self.counts, other.counts)
-        )
-
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     @property
     def n_states(self) -> int:
@@ -359,7 +338,9 @@ class CoverageReport(Displayable, ToPandasMixin, Serializable):
 
 
 @dataclass(frozen=True, eq=False, kw_only=True, repr=False)
-class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class SubstratePosterior(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """The probability distribution of a substrate, given observed transitions.
 
     Returned by :func:`estimate_substrate`. Use :func:`phi_posterior` to compute φₛ from
@@ -420,25 +401,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
                 f"{[unit.shape[0] for unit in parameters]} rows"
             )
         object.__setattr__(self, "alpha", parameters)
-
-    def __eq__(self, other: object) -> bool:
-        # ``provenance`` records when and where the estimate ran, so it is
-        # left out.
-        if not isinstance(other, SubstratePosterior):
-            return NotImplemented
-        return (
-            self.alphabet == other.alphabet
-            and all(
-                np.array_equal(mine, theirs)
-                for mine, theirs in zip(self.alpha, other.alpha, strict=True)
-            )
-            and self.regime == other.regime
-            and self.prior == other.prior
-            and self.coverage == other.coverage
-            and _labels(self.unit_labels) == _labels(other.unit_labels)
-        )
-
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
+        if self.unit_labels is not None:
+            object.__setattr__(self, "unit_labels", tuple(self.unit_labels))
 
     @property
     def alphabet(self) -> tuple[int, ...]:
@@ -693,8 +657,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
           of them is enough. The number of differences doubles with each binary unit, so
           larger substrates need more observations per state or a higher threshold.
         """
-        n_samples = _as_integer("n_samples", n_samples, 1)
-        seed = _as_integer("seed", seed, 0)
+        n_samples = as_integer("n_samples", n_samples, minimum=1)
+        seed = as_integer("seed", seed, minimum=0)
         threshold = _as_threshold("threshold", threshold, upper=1.0)
         if not self.coverage.is_complete:
             unobserved = len(self.coverage.uncovered_states)
@@ -769,7 +733,9 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
+class PhiPosterior(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
     """φₛ of a system in many substrates that are compatible with the data.
 
     Returned by :func:`phi_posterior`. :meth:`quantiles` gives an interval for φₛ, and
@@ -828,34 +794,6 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     mean_margins: dict[str, float | None] | None = None
     unit_labels: tuple[str, ...] | None = None
     config: ConfigSnapshot | None = None
-
-    # The sample array is mutable, so a posterior has no hash.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        # Two posteriors are equal when they hold the same draws from the same
-        # inputs under the same formalism and precision; ``provenance``
-        # records when and where they ran, so it is left out, as are the
-        # infrastructure settings of ``config``.
-        if not isinstance(other, PhiPosterior):
-            return NotImplemented
-        return (
-            same_value(self.samples, other.samples)
-            and self.complex_samples == other.complex_samples
-            and same_value(self.complex_phi_samples, other.complex_phi_samples)
-            and self.state == other.state
-            and self.subset == other.subset
-            and self.seed == other.seed
-            and self.regime == other.regime
-            and self.coverage == other.coverage
-            and self.mean_margins == other.mean_margins
-            and self.unit_labels == other.unit_labels
-            and self._formalism_and_numerics() == other._formalism_and_numerics()
-        )
-
-    def _formalism_and_numerics(self) -> tuple[Any, Any] | None:
-        """The layers of ``config`` that determine the values computed."""
-        return scientific_config(self.config)
 
     def _tolerance(self) -> float:
         """The tolerance below which a φₛ value counts as zero.
@@ -1333,8 +1271,8 @@ def phi_posterior(
             "posterior must be a SubstratePosterior, from estimate_substrate; "
             f"got {type(posterior).__name__}"
         )
-    n_samples = _as_integer("n_samples", n_samples, 1)
-    seed = _as_integer("seed", seed, 0)
+    n_samples = as_integer("n_samples", n_samples, minimum=1)
+    seed = as_integer("seed", seed, minimum=0)
     state = validate._coerce_state(state, [range(k) for k in posterior.alphabet])
     skip = check_on_unreachable(on_unreachable) != "raise"
     parallel = check_parallel_flag(parallel)

@@ -6,6 +6,8 @@ reuse of system analyses in posterior calculations.
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import math
 
 import numpy as np
@@ -187,6 +189,26 @@ def test_with_provenance_updates_note_without_affecting_equality():
         assert first == second
         with config.override(repr_verbosity=4):
             assert "audit-tag" in repr(first)
+
+
+def test_results_are_equal_if_all_values_but_the_provenance_are(workflow_results):
+    with config.override(precision=6):
+        other_settings = config.snapshot()
+    with config.override(progress_bars=not config.progress_bars):
+        same_settings = config.snapshot()
+    for key, result in workflow_results.items():
+        if key == "analysis":
+            continue
+        for field in dataclasses.fields(result):
+            other = copy.copy(result)
+            changed = other_settings if field.name == "config" else ["another value"]
+            object.__setattr__(other, field.name, changed)
+            assert (result == other) is (field.name == "provenance"), (key, field.name)
+    current = copy.copy(workflow_results["perturbation"])
+    object.__setattr__(current, "config", config.snapshot())
+    other = copy.copy(current)
+    object.__setattr__(other, "config", same_settings)
+    assert current == other
 
 
 def test_single_config_workflow_results_record_config_snapshot(workflow_results):
@@ -592,21 +614,8 @@ def test_batch_results_are_sequences_of_their_items():
 
         sec = pyphi.landscape_section(lambda _theta: sub, s0, [0.0, 0.5], parallel=False)
         assert len(sec) == 2
-        assert sec.results is sec.sias
         assert list(sec) == sec.sias
         assert sec[0] == sec.sias[0]
-
-        opt = pyphi.optimize(
-            lambda _theta: sub,
-            s0,
-            [(0.0, 1.0)],
-            seed=0,
-            popsize=2,
-            maxiter=1,
-            parallel=False,
-        )
-        assert opt.df is opt.trajectory
-        assert opt.df.equals(opt.to_pandas())
 
         fig1a = examples.iit4_2023_fig1a_substrate()
         macro_res = macro.complexes(fig1a, [s0, (0, 0, 0)], parallel=False)

@@ -27,7 +27,7 @@ from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.parallel import map_reduce
 
 if TYPE_CHECKING:
-    import pandas as pd
+    pass
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
 # φ cannot be computed; these are the errors that signal unreachability.
@@ -125,6 +125,8 @@ def same_value(a: Any, b: Any) -> bool:
     The values in arrays, lists, tuples, mappings and tables are compared in the same
     way.
     """
+    if all(isinstance(x, np.ndarray) and x.dtype.kind in "biuf" for x in (a, b)):
+        return bool(np.array_equal(a, b, equal_nan=True))
     a, b = (x.tolist() if isinstance(x, np.ndarray) else x for x in (a, b))
     if isinstance(a, Mapping) and isinstance(b, Mapping):
         return a.keys() == b.keys() and all(same_value(a[k], b[k]) for k in a)
@@ -132,19 +134,15 @@ def same_value(a: Any, b: Any) -> bool:
         return len(a) == len(b) and all(map(same_value, a, b))
     if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
         return True
-    equals = getattr(a, "equals", None)  # of a table or a series
-    return bool(a == b if equals is None else equals(b))
+    return _same_table(a, b) if hasattr(a, "equals") else bool(a == b)
 
 
-def same_table(a: pd.DataFrame, b: pd.DataFrame) -> bool:
-    """Return whether two tables are equal, where missing values are equal.
-
-    The types of the columns count only if there are rows. They carry no data in a table
-    without rows, and saving such a table doesn't keep them.
-    """
-    if len(a) or len(b):
-        return a.equals(b)
-    return list(a.columns) == list(b.columns)
+def _same_table(a: Any, b: Any) -> bool:
+    """Return whether two tables or series are equal, where missing values are equal."""
+    if type(a) is type(b) and not (len(a) or len(b)):
+        # Saving a table without rows doesn't keep the types of its columns.
+        return list(getattr(a, "columns", ())) == list(getattr(b, "columns", ()))
+    return a.equals(b)
 
 
 def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None:
@@ -165,3 +163,26 @@ def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None
     if snapshot is None:
         return None
     return (snapshot.formalism, snapshot.numerics)
+
+
+class ComparedByValue:
+    """Makes two results of a class equal if their attributes have the same values.
+
+    This is for dataclasses. NaN is equal to NaN. ``provenance`` is left out, because it
+    records when and where a result was computed. The settings in ``config`` count only
+    if they affect computed values.
+    """
+
+    # The arrays, lists and tables in a result can be changed, so it has no hash.
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        for name in self.__dataclass_fields__:  # pyright: ignore[reportAttributeAccessIssue]
+            mine, theirs = getattr(self, name), getattr(other, name)
+            if name == "config":
+                mine, theirs = scientific_config(mine), scientific_config(theirs)
+            if name != "provenance" and not same_value(mine, theirs):
+                return False
+        return True

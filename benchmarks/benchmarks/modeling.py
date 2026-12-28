@@ -114,9 +114,6 @@ class TopologyAndTimescale:
     def time_graph_topology_pure_20u(self) -> None:
         graph.is_strongly_connected(self.sub20_ring)
         graph.strongly_connected_components(self.sub20_ring)
-        graph.is_dag(self.sub20_ring)
-        graph.in_degree(self.sub20_ring)
-        graph.out_degree(self.sub20_ring)
 
     def time_graph_dbn_dict_grid3(self) -> None:
         graph.substrate_to_dbn_dict(self.grid3)
