@@ -48,19 +48,23 @@ the specified states and the structures piece by piece:
 
 | Change | What it means |
 | --- | --- |
-| `specified_state_changed` | The system specifies another cause state (`CAUSE`) or effect state (`EFFECT`). |
-| `distinction_gained`, `distinction_lost` | A mechanism specifies a distinction in only one of the two results. |
-| `distinction_changed` | The mechanism specifies one in both, with a different φ, purview or state. |
-| `relation_count`, `relation_sum_phi` | How many relations there are, and the sum of their φ. |
-| `relation_degree` | The same two numbers, `(count, sum)`, for relations among that many distinctions. |
+| specified state changed | The system specifies another cause state or effect state. |
+| distinction gained, distinction lost | A mechanism specifies a distinction in only one of the two results. |
+| distinction changed | The mechanism specifies one in both, with a different φ, purview or state. |
+| number of relations, Σφ{sub}`r` | How many relations there are, and the sum of their φ. |
+| relations of degree | The same two numbers for relations among that many distinctions. |
+
+For a distinction, the columns `a` and `b` give its φ. `delta.plot()` draws its change
+as a bar, with one bar for each distinction.
 
 You can also compare two distinctions, causes or effects. The changes are then
-`purview_changed`, `specified_state_changed` (another state of the same purview)
-or `repertoire_changed` (other probabilities for the same purview and state).
+"purview changed", "specified state changed" (another state of the same purview)
+or "repertoire changed" (other probabilities for the same purview and state).
 
-Mechanisms are matched by unit index. For the values in code, use
-`delta.delta_phi` ($\varphi_s$), `delta.delta_big_phi` ($\Phi$), and
-`delta.to_pandas()` for the whole list.
+Mechanisms are matched by unit index, and shown by their labels if these are the same in
+both results. For the values in code, use `delta.delta_phi` ($\varphi_s$),
+`delta.delta_big_phi` ($\Phi$), and `delta.to_pandas()` for the whole list. In code, the
+changes are called `distinction_lost` and so on, and mechanisms have their unit indices.
 
 ## Change the network
 

@@ -48,11 +48,11 @@ current state. The units that its cause or its effect is about are the *purview*
 | **Requirement binds** | Shown when ii(s) is what limits $\varphi_s$. It says which part of ii(s) is the lowest: the *differentiation* (the alternatives) or the *specification* (how strongly the states are picked out), of the cause or of the effect. `analysis.explain()` |
 ```
 
-Letters show states. Uppercase is a unit that is ON, lowercase is OFF, and a
-unit with more than two states has its state as a subscript (`A₂`). A cause
-purview `b` therefore means that the mechanism specifies unit B having been
-OFF. The mechanism's current state points to this cause. It isn't a record of what
-happened, and B may really have been ON.
+Letters show states. Uppercase is a unit that is ON and lowercase is OFF. The state is a
+subscript if a unit has more than two states (`A₂`) or a label without letters (`7₀`). Labels
+of several letters are separated by commas (`Ret,V1`). A cause purview `b` therefore means
+that the mechanism specifies unit B having been OFF. The mechanism's current state points to
+this cause. It isn't a record of what happened, and B may really have been ON.
 
 The MIP cuts connections in one direction or in both. For example, `cut C→AB` stands for
 those from C to A and from C to B. PyPhi lists every connection from one part to the other,
