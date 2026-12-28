@@ -28,10 +28,8 @@ equivalent orders can grow as the factorial of their number.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import warnings
-from collections import Counter
 from collections.abc import Sequence
 from functools import cache
 from functools import lru_cache
@@ -121,24 +119,6 @@ def _essential_factors(
     return tuple(ess_parents), tuple(reduced)
 
 
-def _unit_behavior_signature(reduced_table: np.ndarray, alphabet_size: int) -> bytes:
-    """Return a hash of a unit's transition probabilities that ignores input order.
-
-    It depends on each distinct row of the table and the fraction of rows equal to it.
-    """
-    rows = reduced_table.reshape(-1, alphabet_size)
-    total = int(rows.shape[0])
-    counts = Counter(row.tobytes() for row in rows)
-    digest = hashlib.blake2b(digest_size=16)
-    for row_bytes in sorted(counts):
-        c = counts[row_bytes]
-        g = math.gcd(c, total)
-        digest.update(row_bytes)
-        digest.update((c // g).to_bytes(8, "little"))
-        digest.update((total // g).to_bytes(8, "little"))
-    return digest.digest()
-
-
 def _refine_colors(cm: np.ndarray, initial_keys: Sequence[Any]) -> list[int]:
     """Divide units into classes by the classes of the units they connect to.
 
@@ -177,20 +157,20 @@ def _behavior_colors(
     The arguments ``ess_parents`` and ``reduced_tables`` come from
     :func:`_essential_factors`. See :func:`_refine_colors` for the return value.
     """
-    n = len(alphabet)
     in_deg = cm.sum(axis=0)
     out_deg = cm.sum(axis=1)
     init = [
         (
-            int(alphabet[u]),
-            int(in_deg[u]),
+            alphabet[u],
+            int(in_deg[u] + out_deg[u]),
             int(out_deg[u]),
             int(cm[u, u]),
             len(ess_parents[u]),
-            int(u in ess_parents[u]),
-            _unit_behavior_signature(reduced_tables[u], int(alphabet[u])),
+            u in ess_parents[u],
+            # The rows of the table, in an order that does not depend on the parents'.
+            tuple(sorted(map(tuple, table.reshape(-1, alphabet[u]).tolist()))),
         )
-        for u in range(n)
+        for u, table in enumerate(reduced_tables)
     ]
     return _refine_colors(cm, init)
 

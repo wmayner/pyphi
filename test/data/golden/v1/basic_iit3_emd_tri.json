@@ -1,7 +1,7 @@
 {
   "fixture_name": "basic_iit3_emd_tri",
   "schema_version": 1,
-  "generated_from_commit": "d53af436042997dfde43f7e073707c64ade689df",
+  "generated_from_commit": "3a357325e2f3ca8b1d5cbc7004f7c32fc3898814",
   "description": "Evaluate the basic substrate under IIT 3.0 with Earth Mover's Distance and wedge tripartitions.",
   "config_overrides": {
     "actual_causation": {
@@ -2402,15 +2402,15 @@
           [
             0
           ],
-          []
+          [
+            2
+          ]
         ],
         [
           [
             1
           ],
-          [
-            2
-          ]
+          []
         ]
       ],
       "specified_states": [],
@@ -2555,15 +2555,16 @@
           [
             0
           ],
-          []
+          [
+            2
+          ]
         ],
         [
           [
             1
           ],
           [
-            0,
-            2
+            0
           ]
         ]
       ],
@@ -2632,16 +2633,16 @@
           [
             0
           ],
-          []
+          [
+            1,
+            2
+          ]
         ],
         [
           [
             1
           ],
-          [
-            1,
-            2
-          ]
+          []
         ]
       ],
       "specified_states": [],
@@ -2672,6 +2673,7 @@
             0
           ],
           [
+            0,
             1
           ]
         ],
@@ -2680,7 +2682,6 @@
             1
           ],
           [
-            0,
             2
           ]
         ]
@@ -2712,16 +2713,17 @@
           [
             0
           ],
-          []
+          [
+            1,
+            2
+          ]
         ],
         [
           [
             1
           ],
           [
-            0,
-            1,
-            2
+            0
           ]
         ]
       ],
@@ -4313,19 +4315,20 @@
         ],
         [
           [
-            0
-          ],
-          []
-        ],
-        [
-          [
-            1,
-            2
+            0,
+            1
           ],
           [
             0,
-            1,
             2
+          ]
+        ],
+        [
+          [
+            2
+          ],
+          [
+            1
           ]
         ]
       ],

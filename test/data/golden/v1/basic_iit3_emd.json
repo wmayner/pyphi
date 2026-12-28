@@ -1,7 +1,7 @@
 {
   "fixture_name": "basic_iit3_emd",
   "schema_version": 1,
-  "generated_from_commit": "d53af436042997dfde43f7e073707c64ade689df",
+  "generated_from_commit": "3a357325e2f3ca8b1d5cbc7004f7c32fc3898814",
   "description": "Basic 3-node substrate (Marshall et al. 2023 Fig. 1 reference). IIT 3.0 (Oizumi et al. 2014) + EMD + BI partitions.",
   "config_overrides": {
     "iit": {
@@ -1815,7 +1815,7 @@
         [
           [],
           [
-            0
+            1
           ]
         ],
         [
@@ -1823,7 +1823,7 @@
             2
           ],
           [
-            1
+            0
           ]
         ]
       ],
@@ -2234,15 +2234,15 @@
           [
             0
           ],
-          []
+          [
+            2
+          ]
         ],
         [
           [
             1
           ],
-          [
-            2
-          ]
+          []
         ]
       ],
       "specified_states": [],
@@ -3230,19 +3230,18 @@
       "signed_normalized_phi": 0.5,
       "partition": [
         [
+          [],
           [
             1
-          ],
-          [
-            0
           ]
         ],
         [
           [
+            1,
             2
           ],
           [
-            1
+            0
           ]
         ]
       ],
@@ -3934,20 +3933,20 @@
       "signed_normalized_phi": 0.5,
       "partition": [
         [
+          [],
           [
-            0
-          ],
-          []
+            2
+          ]
         ],
         [
           [
+            0,
             1,
             2
           ],
           [
             0,
-            1,
-            2
+            1
           ]
         ]
       ],
