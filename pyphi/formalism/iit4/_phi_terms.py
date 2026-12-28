@@ -166,10 +166,9 @@ def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float
     """
     if numerator == denominator:
         return 0.0
-    phi = selectivity * log2_ratio(numerator, denominator)
-    if numerator > denominator:
-        return max(phi, numerics.SMALLEST_NORMAL)
-    return min(phi, -numerics.SMALLEST_NORMAL)
+    size = selectivity * abs(log2_ratio(numerator, denominator))
+    size = max(size, numerics.SMALLEST_NORMAL)
+    return size if numerator > denominator else -size
 
 
 def exact_phi(

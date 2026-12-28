@@ -128,23 +128,16 @@ def subset_table(
         whose bits are set in ``kept`` are in their states. The others are averaged over,
         in the same way as by :func:`marginalize_out`.
     """
-    table = np.asarray(array, dtype=np.float64)
-    for axis, state in enumerate(states):
-        if table.shape[axis] == 2:
-            # Keep the axis, so that the sum is an array and can be halved in place.
-            pair = table.swapaxes(0, axis)
-            table = np.empty_like(table)
-            result = table.swapaxes(0, axis)
-            np.add(pair[:1], pair[1:], out=result[:1])
-            result[:1] *= 0.5
-            result[1] = pair[state]
+    # The first axis has an entry for every subset of the inputs so far.
+    table = np.ascontiguousarray(array, dtype=np.float64)[np.newaxis]
+    for state in states:
+        if table.shape[1] == 2:
+            averaged = table[:, 0] + table[:, 1]
+            averaged *= 0.5
         else:
-            averaged = marginalize_out(table, (axis,))
-            table = np.concatenate((averaged, table.take([state], axis=axis)), axis=axis)
-    # Reverse the inputs, so that the first one is the least significant bit.
-    n = len(states)
-    order = (*reversed(range(n)), *range(n, table.ndim))
-    return np.ascontiguousarray(table.transpose(order).reshape(2**n, *table.shape[n:]))
+            averaged = marginalize_out(table, (1,))[:, 0]
+        table = np.concatenate((averaged, table[:, state]))
+    return table
 
 
 def resolve_unit_index(

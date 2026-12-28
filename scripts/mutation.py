@@ -55,13 +55,13 @@ SEARCH = "formalism/iit4/_search.py"
 UPPER_BOUND = "formalism/iit4/_upper_bound_mip.py"
 TERNARY = (
     "test/formalism/test_upper_bound_mip.py::"
-    "test_two_ternary_units_find_the_exhaustive_cut_and_use_trits"
+    "test_a_unit_with_three_states_counts_log2_of_3_bits"
 )
 FAULTS = {
     "normalize ternary cuts as bits": Fault(
         UPPER_BOUND,
-        "self.is_binary: bool = all(size == 2 for size in sizes)",
-        "self.is_binary: bool = all(size != 2 for size in sizes)",
+        "tuple(math.log2(size) for size in sizes)",
+        "tuple(1.0 for size in sizes)",
         TERNARY,
     ),
     "multiply the precision exponent by ten": Fault(
@@ -103,8 +103,8 @@ FAULTS = {
     ),
     "round a very small φ to zero": Fault(
         PHI_TERMS,
-        "return max(phi, numerics.SMALLEST_NORMAL)",
-        "return phi",
+        "size = max(size, numerics.SMALLEST_NORMAL)",
+        "pass",
         "test/formalism/test_ranking.py::test_tiny_phi_is_not_zero",
     ),
     "exclude a float tie at integer zero": Fault(

@@ -161,29 +161,22 @@ def test_system_sia_upper_bound_soundness(formalism_preset, sub_fn, state):
             )
 
 
-def test_two_ternary_units_find_the_exhaustive_cut_and_use_trits():
-    # For two units the seeds include every directed split. The winner
-    # severs one ternary source, whose capacity is log2(3) bits.
-    sub = _mixed_alphabet_substrate((3, 3), seed=0)
-    state = (0, 0)
-    with config.override(
-        **presets.iit4_2023,
-        system_partition_include_total=True,
-        shortcircuit_sia=False,
-        progress_bars=False,
-    ):
-        exact = pyphi.analyze(sub, state, compute="sia")
+def test_a_unit_with_three_states_counts_log2_of_3_bits():
+    """The minimum partition cuts the ternary unit's output.
+
+    φ over it is larger than over the partition that cuts the output of the binary unit.
+    It is smaller only relative to its largest possible value.
+    """
+    sub = _mixed_alphabet_substrate((3, 2), seed=4)
+    with config.override(**presets.iit4_2023, progress_bars=False):
+        exact = pyphi.System(sub, (0, 0)).sia()
         with config.override(mip_search="UPPER_BOUND"):
-            measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-            result = _upper_bound_mip.factored_sia(
-                pyphi.System(sub, state),
-                specification_measure=measure.partition_measure or measure,
-                directions=Direction.both(),
-            )
-    assert result is not None and result.phi > 0
+            result = pyphi.System(sub, (0, 0)).sia()
+    assert result.mip_search == "UPPER_BOUND"
     assert result.partition == exact.partition
-    assert result.normalized_phi == pytest.approx(exact.normalized_phi, abs=1e-13)
+    assert result.partition.removed_edges() == {(0, 1)}
     assert result.normalized_phi == pytest.approx(result.phi / math.log2(3), abs=1e-13)
+    assert exact.runner_up.phi < exact.phi
 
 
 def test_system_sia_upper_bound_kary_and_include_total():
