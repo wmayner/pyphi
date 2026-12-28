@@ -103,7 +103,8 @@ def _likelihoods(
 ) -> list[NDArray[np.object_]]:
     """Return the likelihood of each state of a target in integers.
 
-    A cause has only the current state. The integers have one axis for each input.
+    A cause has only the current state. The integers have one axis for each input, with a
+    single entry if the likelihood doesn't change along it.
     """
     effect = direction == Direction.EFFECT
     inputs = (tables.effect_inputs if effect else tables.cause_inputs)[unit]
@@ -111,6 +112,8 @@ def _likelihoods(
     for state in range(tables.alphabet_sizes[unit]) if effect else [None]:
         cells, _ = _kernels.exact_likelihood(system, direction, unit, state)
         if cells.dtype != object:
+            varies = [np.any(cells != cells.take([0], i)) for i in range(cells.ndim)]
+            cells = cells[tuple(slice(None if varied else 1) for varied in varies)]
             cells, _ = _dyadic.integers(cells)
         others = tuple(range(len(inputs), cells.ndim))
         laws.append(np.asarray(cells.sum(axis=others), dtype=object))
