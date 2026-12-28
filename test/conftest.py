@@ -1,3 +1,4 @@
+import importlib.util
 import socket
 from concurrent.futures import wait
 from contextlib import contextmanager
@@ -207,12 +208,7 @@ def pytest_assertrepr_compare(op, left, right):
 # Check if the EMD backend (POT) is available
 # =============================================================================
 
-try:
-    import ot  # noqa: F401
-
-    EMD_BACKEND_AVAILABLE = True
-except ImportError:
-    EMD_BACKEND_AVAILABLE = False
+EMD_BACKEND_AVAILABLE = importlib.util.find_spec("ot") is not None
 
 # Skip decorator for EMD tests
 skip_if_no_emd_backend = pytest.mark.skipif(
