@@ -53,6 +53,8 @@ from pyphi.substrate import Substrate
 from pyphi.warnings import StateTieFallbackWarning
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
     from pyphi.system import System
 
@@ -700,16 +702,19 @@ def _canonical_frame_perms(
     mechanism: tuple[int, ...] | None = None,
     purview: tuple[int, ...] | None = None,
     specified_state: Any = None,
-) -> tuple[tuple[int, ...], ...] | None:
-    """Return the unit orders that bring a system to its canonical form.
+) -> NDArray[np.intp] | None:
+    """Return the unit orders that bring a system to its canonical form, one in each row.
 
     There are several if the system has symmetries. The specified states, mechanism,
     purview and state of a query narrow them down. Returns ``None`` if
     :func:`_effect_perms` does.
     """
     perms = _effect_perms(system)
-    if perms is None or len(perms) == 1:
-        return perms
+    if perms is None:
+        return None
+    orders = np.array(perms, dtype=np.intp)
+    if len(orders) == 1:
+        return orders
 
     units = tuple(system.unit_indices)
     # The states of each unit, and whether it is in the mechanism and in the purview.
@@ -727,27 +732,34 @@ def _canonical_frame_perms(
         by_unit = dict(zip(purview, state, strict=True))
         columns.append([by_unit.get(u, -1) for u in units])
     roles = list(zip(*columns, strict=True))
+    distinct = sorted(set(roles))
+    ranks = np.array([distinct.index(role) for role in roles], dtype=np.uint8)
     # These are quick to compare, and often leave one order.
-    perms = _first(perms, [[roles[u] for u in perm] for perm in perms])
-    if len(perms) == 1:
-        return perms
-    factors = _essential_factors(system.proper_cause_marginal, config.numerics.precision)
-    cm = system.proper_cm
-    return _first(
-        perms,
-        [
-            (_factored_essential_key(*factors, perm), cm[np.ix_(perm, perm)].tobytes())
-            for perm in perms
-        ],
-    )
+    orders = _first(orders, _rows(ranks[orders]))
+    cause = system.proper_cause_marginal
+    # All these orders give the same effect TPM.
+    if len(orders) > 1 and cause != system.proper_effect_marginal:
+        factors = _essential_factors(cause, config.numerics.precision)
+        keys = [_factored_essential_key(*factors, order) for order in orders.tolist()]
+        orders = _first(orders, keys)
+    return _first(orders, _rows(system.proper_cm.ravel()[_flat_positions(orders)]))
 
 
-def _first(
-    perms: tuple[tuple[int, ...], ...], keys: Sequence[Any]
-) -> tuple[tuple[int, ...], ...]:
+def _flat_positions(orders: NDArray[np.intp]) -> NDArray[np.intp]:
+    """Return which entries of a flattened matrix each order of the units takes."""
+    n = orders.shape[1]
+    return (orders[:, :, None] * n + orders[:, None, :]).reshape(len(orders), n * n)
+
+
+def _rows(values: NDArray[Any]) -> list[bytes]:
+    """Return the rows of a matrix in a form that is quick to compare."""
+    return [row.tobytes() for row in values]
+
+
+def _first(orders: NDArray[np.intp], keys: Sequence[Any]) -> NDArray[np.intp]:
     """Return the orders whose key is the smallest."""
     least = min(keys)
-    return tuple(perm for perm, key in zip(perms, keys, strict=True) if key == least)
+    return orders[[key == least for key in keys]]
 
 
 class CanonicalPartitionKey:
@@ -765,20 +777,16 @@ class CanonicalPartitionKey:
     def __init__(
         self,
         units: tuple[int, ...],
-        find_perms: Callable[[], tuple[tuple[int, ...], ...] | None],
+        find_perms: Callable[[], NDArray[np.intp] | None],
     ) -> None:
         self._units = units
         self._find_perms = find_perms
 
     @cached_property
-    def _flat_idx(self) -> tuple[np.ndarray, ...] | None:
+    def _flat_idx(self) -> NDArray[np.intp] | None:
         """For each canonical order, where the connections are in a flattened matrix."""
-        perms = self._find_perms()
-        if perms is None:
-            return None
-        orders = [np.asarray(perm, dtype=np.intp) for perm in perms]
-        n = len(self._units)
-        return tuple((order[:, None] * n + order).ravel() for order in orders)
+        orders = self._find_perms()
+        return None if orders is None else _flat_positions(orders)
 
     def __getstate__(self) -> dict[str, Any]:
         # A worker process gets the orders and not the system.
@@ -806,12 +814,7 @@ class CanonicalPartitionKey:
                 if si is not None and di is not None:
                     mat[si, di] = 1
             flat = mat.ravel()
-        canon = (
-            flat[self._flat_idx[0]].tobytes()
-            if len(self._flat_idx) == 1
-            else min(flat[idx].tobytes() for idx in self._flat_idx)
-        )
-        return (canon, raw)
+        return (min(_rows(flat[self._flat_idx])), raw)
 
 
 def canonical_partition_key_fn(
