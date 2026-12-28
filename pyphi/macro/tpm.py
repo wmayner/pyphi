@@ -175,10 +175,11 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
 
         fingerprint = substrate._fingerprint
         _CONSTRUCTION_CACHE.observe(substrate, fingerprint)
+        # The result has an axis of extent two for each input in the units' tables. Equal
+        # substrates can have tables with and without an axis that has no effect.
+        inputs = tuple(factored.parents(i) for i in unit.micro_constituents)
         return _CONSTRUCTION_CACHE.get_or_compute(
-            fingerprint,
-            ("sequence", unit.micro_constituents, 1, ()),
-            compute_tau1,
+            fingerprint, ("sequence", unit.micro_constituents, 1, inputs), compute_tau1
         )
 
     def compute_transition():

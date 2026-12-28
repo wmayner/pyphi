@@ -1,0 +1,1 @@
+An analysis of macro units no longer stops with "non-broadcastable output operand" if the same session has already analyzed an equal substrate that was given in another form, such as one from `Substrate.from_factors` and one from a full array with `cm=`.
