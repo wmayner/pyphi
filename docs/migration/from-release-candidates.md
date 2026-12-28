@@ -107,7 +107,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
 | `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias`, and on the same functions in `pyphi.substrate` | keyword-only; it also accepts subsets of units, and the module-level functions take `formalism=` |
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
-| `System.apply_cut`, `TransitionSystem.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
+| `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
 
 ### Results and tables
@@ -153,7 +153,7 @@ different structures have the same Φ, and the one you get is only a representat
 
 | Release candidates | 2.0 |
 | --- | --- |
-| `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `TransitionSystem(...)` with the same arguments |
+| `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `cause_system` or `effect_system` of a `Transition(substrate, before_state, after_state, cause_indices, effect_indices, partition=...)`. Both are `System` objects |
 | `pyphi.actual.events(..., nodes)`, and `indices=` on `true_events` and `extrinsic_events` | `subset=` on all three, keyword-only |
 | `major_complex=` on `true_events` and `extrinsic_events` | `maximal_complex=` |
 | `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=` and `sensory_indices=` are keyword-only |
@@ -167,7 +167,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (rc1–rc4) | removed (flat kwargs dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
 | Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 | `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on |
-| `from pyphi import *` bound `TransitionSystem` and the internal modules `cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi.actual import TransitionSystem`, `from pyphi import utils`) |
+| `from pyphi import *` bound the internal modules `cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) |
 
 ## Files
 

@@ -279,7 +279,7 @@ These values changed as well:
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
 | `PARALLEL_COMPLEX_EVALUATION = True` | `pyphi.config.parallel = True` turns on every recommended level. {doc}`/howto/parallel` explains how to set them one by one |
 | `PARALLEL_CUT_EVALUATION = False` and the like | delete the line. PyPhi uses one core unless you ask for more |
-| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names, but the values are 1.44 times as large, because the logarithm now has base 2 |
+| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names, but the values are 1.44 times as large, because the logarithm now has base 2. With `"PSQ2"`, the Φ of IIT 3.0 differs for a second reason: PyPhi now compares two concepts over all the units of the system, as the 2014 paper does, and not only over their purviews |
 | `MEASURE = "KLM"`, `"BLD"` | not available for IIT 3.0 |
 
 ## Saved results
