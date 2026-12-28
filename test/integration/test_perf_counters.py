@@ -126,6 +126,9 @@ def _total_calls(key):
 def test_total_pyphi_calls(key, caplog, monkeypatch):
     # Formatting an INFO record can traverse an entire System.
     caplog.set_level("WARNING", logger="pyphi.formalism.iit3")
+    # Some work happens only once in a process, such as importing a module when it
+    # is first needed. Leave it out, so that the order of the tests does not matter.
+    _total_calls(key)
     pyphi.cache.clear_all()
     # The 50 ms memory poll visits every live cache. Account for it once
     # outside the profile, then hold only the cache sampler's clock fixed.
