@@ -2,9 +2,9 @@
 
 For a given specified state, the minimum partition is the disintegrating partition of
 the mechanism and the purview (Albantakis et al. 2023, Eq. 38) with the least normalized
-φ (Eq. 43). The general search in :mod:`pyphi.formalism.queries` evaluates the partitions
-one at a time, each on a partitioned system. This module finds the same φ from tables of
-probabilities, for a pair of any size up to :data:`MAX_SOURCES`:
+φ (Eq. 43). The general search in :mod:`pyphi.formalism._queries` evaluates the
+partitions one at a time, each on a partitioned system. This module finds the same φ from
+tables of probabilities, for a pair of any size up to :data:`MAX_SOURCES`:
 
 - The partitions of a small pair are all evaluated together, from a table of the
   partitions (:func:`joint_partition_table`).
@@ -41,7 +41,7 @@ from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.formalism.queries import evaluate_partition
+from pyphi.formalism._queries import evaluate_partition
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
@@ -508,8 +508,8 @@ def find_mip(
 ) -> Any | None:
     """Find the minimum partition for one specified state, and evaluate it.
 
-    The counterpart of :func:`pyphi.formalism.queries._find_mip_single_state` for a pair
-    for which :func:`applicable` holds.
+    The counterpart of :func:`pyphi.formalism._queries.find_mip_by_enumeration` for a
+    pair for which :func:`applicable` holds.
 
     Parameters
     ----------

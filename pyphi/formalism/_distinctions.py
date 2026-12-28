@@ -120,13 +120,13 @@ def compute_distinctions(
             total = len(mechanisms)  # pyright: ignore[reportArgumentType]
 
     if purviews is not None or cause_purviews is not None or effect_purviews is not None:
-        from pyphi.formalism.queries import _directional_purviews
+        from pyphi.formalism._queries import directional_purviews
 
-        cause_purviews, effect_purviews = _directional_purviews(
+        cause_purviews, effect_purviews = directional_purviews(
             system, purviews, cause_purviews, effect_purviews
         )
 
-    from pyphi.formalism.queries import distinction
+    from pyphi.formalism._queries import distinction
 
     def compute_concept(mechanism: Mechanism, **kw: Any) -> Any:
         p_scope = kw.pop("purview_scope", None)

@@ -128,7 +128,7 @@ def _run_ces_shard(
     task: CESShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
     from pyphi.direction import Direction
-    from pyphi.formalism import queries
+    from pyphi.formalism import _queries
     from pyphi.formalism._partition_ranges import evaluate_range
     from pyphi.system import System
 
@@ -141,7 +141,9 @@ def _run_ces_shard(
                 if partitions is None:
                     return system.sia()
                 # `System.sia` could save the incomplete result in the disk cache.
-                return evaluate_range(partial(queries.sia, system), "system", partitions)
+                return evaluate_range(
+                    partial(_queries.sia, system), "system", partitions
+                )
 
             return _outcomes(search, [spec.partitions])
         if isinstance(spec, MechanismsShardSpec):
@@ -153,7 +155,7 @@ def _run_ces_shard(
                     )
                     for direction in Direction.both()
                 )
-                return queries.distinction(
+                return _queries.distinction(
                     system,
                     mechanism,
                     cause_purviews=cause_purviews,
@@ -162,7 +164,7 @@ def _run_ces_shard(
 
             return _outcomes(run_mechanism, spec.mechanisms)
         find_mip = partial(
-            queries.find_mip, system, Direction[spec.direction], spec.mechanism
+            _queries.find_mip, system, Direction[spec.direction], spec.mechanism
         )
         if isinstance(spec, PurviewRangeShardSpec):
             return _outcomes(find_mip, spec.purviews)

@@ -6,7 +6,6 @@ import numpy as np
 
 import pyphi
 from pyphi import actual
-from pyphi.formalism.queries import sia
 
 
 def _k3_two_node_substrate(seed: int = 2026) -> pyphi.Substrate:
@@ -25,7 +24,7 @@ def test_kary_sia_end_to_end() -> None:
     """Construct a k=3 substrate; run SIA; receive a phi value."""
     sub = _k3_two_node_substrate()
     sys = pyphi.System(sub, state=(0, 0))
-    result = sia(sys)
+    result = sys.sia()
     assert result.phi >= 0
     assert result.partition is not None
 
@@ -34,7 +33,7 @@ def test_kary_state_as_labels_resolves() -> None:
     """SIA works when state is passed as labels."""
     sub = _k3_two_node_substrate()
     sys = pyphi.System(sub, state=("LOW", "LOW"))
-    result = sia(sys)
+    result = sys.sia()
     assert result.phi >= 0
 
 
@@ -50,7 +49,7 @@ def test_heterogeneous_alphabet_sia() -> None:
         state_space=(("OFF", "ON"), ("LOW", "MID", "HIGH")),
     )
     sys = pyphi.System(sub, state=(0, 0))
-    result = sia(sys)
+    result = sys.sia()
     assert result.phi >= 0
 
 

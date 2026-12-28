@@ -31,8 +31,8 @@ from pyphi._selection import purview_selection_fold
 from pyphi._selection import state_selection_fold
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.formalism import _queries
 from pyphi.formalism import iit4
-from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models import IIT3SystemIrreducibilityAnalysis
@@ -570,7 +570,7 @@ def test_search_keeps_only_the_best_partitions(kind, monkeypatch) -> None:
     if kind == "mechanism":
         schemes, name, number = partition.partition_types, "JOINT_PARTITION_ALL", 451
         search = partial(
-            queries.find_mip, system, Direction.CAUSE, (0, 1, 2), (0, 1, 2, 3)
+            _queries.find_mip, system, Direction.CAUSE, (0, 1, 2), (0, 1, 2, 3)
         )
     else:
         schemes = partition.system_partition_types

@@ -15,7 +15,7 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import mechanism_workloads
 from pyphi.direction import Direction
-from pyphi.formalism.queries import find_mip
+from pyphi.formalism import _queries
 from pyphi.scope import CESScope
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
@@ -301,7 +301,6 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
 
 
 def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
-    from pyphi.formalism import queries
     from pyphi.formalism.iit4 import bounds
 
     called_mech = []
@@ -318,11 +317,10 @@ def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
     ):
         system = System(examples.basic_substrate(), (1, 0, 0))
         purviews = list(system.potential_purviews(Direction.EFFECT, (0, 1)))
-        rias = [find_mip(system, Direction.EFFECT, (0, 1), p) for p in purviews]
+        pair = Direction.EFFECT, (0, 1)
+        analyses = {p: system.find_mip(*pair, p) for p in purviews}
         called_mech.clear()
-        queries.finalize_mice(
-            Direction.EFFECT, rias, purviews, system=system, mechanism=(0, 1)
-        )
+        _queries.find_mice(system, *pair, purviews=purviews, analyses=analyses)
     assert called_mech
 
 

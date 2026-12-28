@@ -231,14 +231,9 @@ class FactorTables:
             tuple[tuple[int, ...], tuple[int, ...], bool], NDArray[np.intp]
         ] = {}
         # Filled by pyphi.formalism.iit4._dependence: the sources that each
-        # unit depends on for every retained subset of its inputs, and the
-        # candidate purviews of the last mechanism asked about.
+        # unit depends on for every retained subset of its inputs.
         self.dependence: dict[
             tuple[Direction, int], tuple[tuple[int, ...], NDArray[np.int64] | None]
-        ] = {}
-        self.candidates: dict[
-            Direction,
-            tuple[tuple[int, ...], tuple[tuple[tuple[int, ...], ...], bool]],
         ] = {}
         from pyphi.core import repertoire_algebra as ra
 

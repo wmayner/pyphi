@@ -267,7 +267,7 @@ def _merge_distinctions(
         the mechanisms that were not completely evaluated.
     """
     from pyphi.direction import Direction
-    from pyphi.formalism import queries
+    from pyphi.formalism import _queries
     from pyphi.formalism._partition_ranges import combine_ranges
     from pyphi.models import Distinction
 
@@ -295,7 +295,7 @@ def _merge_distinctions(
     for (mechanism, direction, purview), outcomes in ranges.items():
         if mechanism not in missing:
             query = partial(
-                queries.find_mip, system, Direction[direction], mechanism, purview
+                _queries.find_mip, system, Direction[direction], mechanism, purview
             )
             mip = combine_ranges(query, "mechanism", outcomes)
             rias.setdefault((mechanism, direction), {})[purview] = mip
@@ -310,12 +310,13 @@ def _merge_distinctions(
             if purviews:
                 evaluated = rias[mechanism, direction.name]
                 maxima.append(
-                    queries.finalize_mice(
+                    _queries.find_mice(
+                        system,
                         direction,
-                        [evaluated[purview] for purview in purviews],
-                        purviews,
-                        system=system,
-                        mechanism=mechanism,
+                        mechanism,
+                        purviews=purviews,
+                        analyses=evaluated,
+                        progress=False,
                     )
                 )
         computed[mechanism] = (
@@ -345,7 +346,7 @@ def _merge_cell(
     resolution_state_override: Any,
 ) -> tuple[Any, ScopeReport, float]:
     """Combine one cell's outputs into its structure or distinctions, with a report."""
-    from pyphi.formalism import queries
+    from pyphi.formalism import _queries
     from pyphi.formalism._partition_ranges import combine_ranges
     from pyphi.models.distinctions import UnresolvedDistinctions
 
@@ -393,7 +394,7 @@ def _merge_cell(
         elif len(found) == 1:
             sia = found[0]
         else:
-            sia = combine_ranges(partial(queries.sia, system), "system", found)
+            sia = combine_ranges(partial(_queries.sia, system), "system", found)
 
     effective_scope = scope
     if missing_groups:

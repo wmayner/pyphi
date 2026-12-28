@@ -9,7 +9,6 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.display import FULL
-from pyphi.formalism import queries
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.partition import mechanism_partitions
@@ -240,7 +239,7 @@ def basic_mice_effect():
     """The MIE of mechanism (2,) in basic_system — a known purview tie at
     φ = 1 between purviews (1,) and (0, 1)."""
     with pyphi.config.override(progress_bars=False):
-        return queries.find_mice(examples.basic_system(), Direction.EFFECT, (2,))
+        return examples.basic_system().find_mice(Direction.EFFECT, (2,))
 
 
 @pytest.fixture(scope="module")
@@ -249,7 +248,7 @@ def basic_mice_cause():
     over its purview (0, 1) and a competing purview, so both the partition
     and purview margins are finite and positive."""
     with pyphi.config.override(progress_bars=False):
-        return queries.find_mice(examples.basic_system(), Direction.CAUSE, (0, 2))
+        return examples.basic_system().find_mice(Direction.CAUSE, (0, 2))
 
 
 def test_ria_partition_margin_none_without_competitor(basic_mice_effect):
@@ -335,7 +334,7 @@ def test_purview_margin_survives_congruence_resolution():
     # choice and must propagate to the selected peer.
     with pyphi.config.override(progress_bars=False):
         system = examples.pqr_system()
-        direct = queries.find_mice(system, Direction.CAUSE, (2,))
+        direct = system.find_mice(Direction.CAUSE, (2,))
         ces = system.ces()
     resolved = {tuple(d.mechanism): d for d in ces.distinctions}[(2,)].cause
     assert direct.num_state_ties >= 1

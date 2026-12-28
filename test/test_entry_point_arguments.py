@@ -7,6 +7,8 @@ import pytest
 import pyphi
 from pyphi import actual
 from pyphi import examples
+from pyphi.formalism import FORMALISM_REGISTRY
+from pyphi.formalism import iit3
 from pyphi.formalism import iit4
 
 
@@ -43,11 +45,9 @@ def test_unknown_keywords_raise(call):
         call(examples.iit4_2023_fig1a_substrate())
 
 
-def test_formalism_sia_rejects_unknown_keywords():
+def test_iit4_sia_rejects_unknown_keywords():
     with pyphi.config.override(**pyphi.iit4_2026):
         system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
-        with pytest.raises(TypeError, match="bogus"):
-            pyphi.formalism.sia(system, bogus=1)
         with pytest.raises(TypeError, match="bogus"):
             iit4.sia(
                 system,
@@ -63,6 +63,37 @@ def test_iit3_sia_rejects_options_it_does_not_use():
         pyphi.System(s, (1, 0, 0)).sia(
             formalism="IIT_3_0", partition_scheme="DIRECTED_BIPARTITION"
         )
+
+
+def test_iit3_concept_rejects_unknown_keywords():
+    with pyphi.config.override(**pyphi.iit3):
+        system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+        with pytest.raises(TypeError, match="purview"):
+            iit3.concept(system, (0,), purview=[(1,)])
+
+
+@pytest.mark.parametrize("version", ["IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"])
+def test_versions_of_iit_reject_unknown_options_for_a_partition(version):
+    system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+    query = system, pyphi.Direction.CAUSE, (0,), (2,), None
+    with pytest.raises(TypeError, match="partitioned_repertiore"):
+        FORMALISM_REGISTRY[version].evaluate_mechanism_partition(
+            *query, state=None, partitioned_repertiore=0.5
+        )
+
+
+def test_iit4_rejects_options_for_a_partition_that_only_iit3_has():
+    with pyphi.config.override(**pyphi.iit4_2026):
+        system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+        query = pyphi.Direction.CAUSE, (0,), (2,)
+        mip = system.find_mip(*query)
+        with pytest.raises(TypeError, match="partitioned_repertoire_kwargs"):
+            system.evaluate_partition(
+                *query,
+                mip.partition,
+                state=mip.specified_state,
+                partitioned_repertoire_kwargs={"mechanism_state": (0,)},
+            )
 
 
 def test_complexes_honors_formalism():
@@ -155,31 +186,14 @@ def test_misspelt_and_old_keywords_name_the_called_method(call, message):
     [
         lambda s: s.find_mice(pyphi.Direction.CAUSE, (0,), bogus=1),
         lambda s: s.find_mip(pyphi.Direction.CAUSE, (0,), (0,), bogus=1),
+        lambda s: s.evaluate_partition(pyphi.Direction.CAUSE, (0,), (0,), None, bogus=1),
+        lambda s: s.distinction((0,), bogus=1),
     ],
 )
 def test_system_mechanism_queries_reject_unknown_keywords(call):
     system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))
     with pytest.raises(TypeError, match="bogus"):
         call(system)
-
-
-@pytest.mark.parametrize(
-    "options", [{"mechanisms": ()}, {"purviews": ()}, {"scpoe": None}]
-)
-def test_all_distinctions_rejects_silent_filters(options):
-    from pyphi.formalism import all_distinctions
-
-    system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
-    with pytest.raises(TypeError, match=next(iter(options))):
-        all_distinctions(system, **options)
-
-
-def test_all_distinctions_rejects_unknown_options_with_a_scope():
-    from pyphi.formalism import all_distinctions
-
-    system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
-    with pytest.raises(TypeError, match="directionz"):
-        all_distinctions(system, scope=pyphi.CESScope.up_to_order(1), directionz=())
 
 
 def test_system_mechanism_queries_keep_their_options():

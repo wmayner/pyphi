@@ -17,7 +17,6 @@ from pyphi import iit4_2026
 from pyphi import serialize
 from pyphi.conf import ConfigurationError
 from pyphi.formalism import FORMALISM_REGISTRY
-from pyphi.formalism import all_distinctions
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
 from pyphi.measures.distribution import resolve_mechanism_measure
@@ -149,8 +148,6 @@ def test_pinned_background_is_recorded_and_replayable(system):
 def test_direct_distinction_queries_apply_pins_and_measure_to_all_stages(system):
     pinned = replace(system, background_conditioning="CONDITION_CURRENT_STATE")
     before = config.snapshot()
-    raw = all_distinctions(pinned)
-    assert raw.config == pinned.all_distinctions().config
     resolved = iit4.congruent_distinctions(
         pinned, specification_measure=resolve_mechanism_measure(II)
     )
@@ -495,7 +492,6 @@ def test_candidate_and_direct_iit3_calls_check_the_pin(system):
             iit3.sia,
             iit3.ces,
             FORMALISM_REGISTRY["IIT_3_0"].build_ces,
-            all_distinctions,
         ):
             with pytest.raises(ConfigurationError, match="background_conditioning"):
                 call(pinned)

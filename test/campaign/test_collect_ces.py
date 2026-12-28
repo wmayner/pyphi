@@ -10,7 +10,7 @@ from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.models.explanation import NullResultReason
 from pyphi.relabel import relabel_sia
 from pyphi.scope import AxisScope
@@ -347,12 +347,9 @@ def test_purviews_are_compared_as_in_an_undivided_search(tmp_path):
         system = System(examples.basic_substrate(), BASIC_STATE)
         direction, mechanism = Direction.EFFECT, (0, 1)
         purviews = list(system.potential_purviews(direction, mechanism))
-        found = queries.finalize_mice(
-            direction,
-            [system.find_mip(direction, mechanism, purview) for purview in purviews],
-            purviews,
-            system=system,
-            mechanism=mechanism,
+        analyses = {p: system.find_mip(direction, mechanism, p) for p in purviews}
+        found = _queries.find_mice(
+            system, direction, mechanism, purviews=purviews, analyses=analyses
         )
         expected = system.find_mice(direction, mechanism)
     assert found.phi == expected.phi
@@ -362,9 +359,7 @@ def test_purviews_are_compared_as_in_an_undivided_search(tmp_path):
 
 def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkeypatch):
     """One mechanism that fails doesn't stop the others of its task."""
-    from pyphi.formalism import queries
-
-    distinction = queries.distinction
+    distinction = _queries.distinction
 
     def fail_for_one(system, mechanism, **kwargs):
         if mechanism == (1,):
@@ -379,7 +374,7 @@ def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkey
     )
     camp = plan.write(tmp_path / "camp")
     with monkeypatch.context() as patch:
-        patch.setattr(queries, "distinction", fail_for_one)
+        patch.setattr(_queries, "distinction", fail_for_one)
         (failed,) = camp.run(mode="sequential", progress=False).failed
     (error,) = camp.errors()
     assert error.task_id == failed

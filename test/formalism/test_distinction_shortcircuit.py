@@ -9,7 +9,7 @@ from pyphi import examples
 from pyphi import numerics
 from pyphi.conf.formalism import IITConfig
 from pyphi.direction import Direction
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import _null_ria
 from pyphi.models.explanation import NullResultReason
@@ -68,21 +68,21 @@ def sink_system():
 
 
 def _recording_find_mice(monkeypatch):
-    """Wrap queries.find_mice to record the directions it is called with."""
+    """Wrap _queries.find_mice to record the directions it is called with."""
     calls = []
-    real = queries.find_mice
+    real = _queries.find_mice
 
     def recording(cs, direction, mechanism, **kwargs):
         calls.append(direction)
         return real(cs, direction, mechanism, **kwargs)
 
-    monkeypatch.setattr(queries, "find_mice", recording)
+    monkeypatch.setattr(_queries, "find_mice", recording)
     return calls
 
 
 def test_cause_search_skipped_when_effect_trivially_reducible(sink_system, monkeypatch):
     calls = _recording_find_mice(monkeypatch)
-    d = queries.distinction(sink_system, (2,))
+    d = sink_system.distinction((2,))
     assert Direction.CAUSE not in calls
     assert not numerics.is_positive(d.phi)
     assert tuple(d.effect.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
@@ -91,7 +91,7 @@ def test_cause_search_skipped_when_effect_trivially_reducible(sink_system, monke
 
 def test_effect_search_skipped_when_cause_phi_zero(monkeypatch):
     calls = []
-    real = queries.find_mice
+    real = _queries.find_mice
 
     def zero_cause(cs, direction, mechanism, **kwargs):
         calls.append(direction)
@@ -106,10 +106,10 @@ def test_effect_search_skipped_when_cause_phi_zero(monkeypatch):
             )
         return real(cs, direction, mechanism, **kwargs)
 
-    monkeypatch.setattr(queries, "find_mice", zero_cause)
+    monkeypatch.setattr(_queries, "find_mice", zero_cause)
     # Unit 1 has candidate effect purviews, so the cause is searched first.
     system = examples.basic_system()
-    d = queries.distinction(system, (1,))
+    d = system.distinction((1,))
     assert calls == [Direction.CAUSE]
     assert not numerics.is_positive(d.phi)
     assert tuple(d.effect.reasons) == (NullResultReason.OTHER_DIRECTION_REDUCIBLE,)
@@ -118,7 +118,7 @@ def test_effect_search_skipped_when_cause_phi_zero(monkeypatch):
 def test_flag_off_evaluates_both_directions(sink_system, monkeypatch):
     calls = _recording_find_mice(monkeypatch)
     with pyphi.config.override(shortcircuit_distinctions=False):
-        d = queries.distinction(sink_system, (2,))
+        d = sink_system.distinction((2,))
     assert Direction.CAUSE in calls
     assert Direction.EFFECT in calls
     assert NullResultReason.OTHER_DIRECTION_REDUCIBLE not in (d.cause.reasons or ())
@@ -156,22 +156,6 @@ def test_iit3_sia_unchanged_by_shortcircuit():
             sia_off = system.sia()
     assert numerics.eq(sia_on.phi, sia_off.phi)
     assert sia_on.partition == sia_off.partition
-
-
-def test_phi_skips_effect_mip_when_cause_phi_zero(sink_system, monkeypatch):
-    calls = []
-    real = queries.phi_effect_mip
-
-    def recording(cs, mechanism, purview, **kwargs):
-        calls.append((mechanism, purview))
-        return real(cs, mechanism, purview, **kwargs)
-
-    monkeypatch.setattr(queries, "phi_effect_mip", recording)
-    # Purview (0,) is not a potential cause purview of mechanism (2,)
-    # (A receives no edge from C), so the cause MIP is null with φ = 0.
-    result = queries.phi(sink_system, (2,), (0,))
-    assert result == 0
-    assert calls == []
 
 
 class TestNullMiceCarrySystemContext:

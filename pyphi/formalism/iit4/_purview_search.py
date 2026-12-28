@@ -474,7 +474,7 @@ class _Search:
 
     def _general(self, purview: tuple[int, ...]) -> Any:
         """Evaluate a purview with the general search."""
-        from pyphi.formalism.queries import find_mip
+        from pyphi.formalism._queries import find_mip
 
         return find_mip(self.system, self.direction, self.mechanism, purview)
 

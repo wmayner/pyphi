@@ -12,7 +12,7 @@ from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.formalism._partition_ranges import combine_ranges
 from pyphi.formalism._partition_ranges import evaluate_range
 from pyphi.formalism.iit4 import _kernels
@@ -55,7 +55,7 @@ def test_mechanism(
     settings = {**PIN, "shortcircuit_sia": shortcircuit}
     with config.override(**presets.by_name[version], **settings), _kernels.disabled():
         query = partial(
-            queries.find_mip, _example(name, state), direction, mechanism, purview
+            _queries.find_mip, _example(name, state), direction, mechanism, purview
         )
         found = divided(query, "mechanism", *starts)
         assert_same_mip(found, query())
@@ -82,7 +82,7 @@ def test_system(name, state, scheme, starts, shortcircuit):
         ),
         _kernels.disabled(),
     ):
-        query = partial(queries.sia, _example(name, state))
+        query = partial(_queries.sia, _example(name, state))
         found, expected = divided(query, "system", *starts), query()
         assert_same_sia(found, expected)
         assert found.system_state == expected.system_state
@@ -106,11 +106,11 @@ def test_generated_systems(data, version, ties, shortcircuit):
         starts = data.draw(st.lists(st.integers(0, 25), max_size=4))
         mechanism, purview = data.draw(mechanism_purview_pair(system))
         direction = data.draw(st.sampled_from(Direction.both()))
-        query = partial(queries.find_mip, system, direction, mechanism, purview)
+        query = partial(_queries.find_mip, system, direction, mechanism, purview)
         found = divided(query, "mechanism", 0, *sorted(starts))
         assert_same_mip(found, query())
         if version != "IIT_3_0":
-            query = partial(queries.sia, system)
+            query = partial(_queries.sia, system)
             found = divided(query, "system", 0, *sorted(starts))
             assert_same_sia(found, query())
 
@@ -123,7 +123,7 @@ def test_tied_partitions_keep_their_order():
     ):
         system = _example("basic", (1, 0, 0))
         units = (0, 1, 2)
-        query = partial(queries.find_mip, system, Direction.EFFECT, units, units)
+        query = partial(_queries.find_mip, system, Direction.EFFECT, units, units)
         expected = query()
         partitions = list(mechanism_partitions(units, units, system.unit_labels))
         ties = [partitions.index(tie.partition) for tie in expected.partition_ties]
@@ -141,7 +141,7 @@ def test_search_that_ends_where_a_range_ends():
     ):
         system = _example("basic", (0, 0, 0))
         mechanism, purview = (0, 1, 2), (1, 2)
-        query = partial(queries.find_mip, system, Direction.EFFECT, mechanism, purview)
+        query = partial(_queries.find_mip, system, Direction.EFFECT, mechanism, purview)
         expected = query()
         partitions = list(mechanism_partitions(mechanism, purview, system.unit_labels))
         zeros = [
@@ -173,17 +173,17 @@ def test_few_partitions_are_evaluated_twice(monkeypatch):
     ):
         units = (0, 1, 2)
         system = _example("basic", (1, 0, 0))
-        query = partial(queries.find_mip, system, Direction.EFFECT, units, units)
+        query = partial(_queries.find_mip, system, Direction.EFFECT, units, units)
         count = len(list(mechanism_partitions(units, units)))
         outcomes = [
             evaluate_range(query, "mechanism", bounds)
             for bounds in ((0, count // 2), (count // 2, None))
         ]
         evaluated = []
-        evaluate = queries._eval_mechanism_partition
+        evaluate = _queries.evaluate_partition
         monkeypatch.setattr(
-            queries,
-            "_eval_mechanism_partition",
+            _queries,
+            "evaluate_partition",
             lambda *args, **kwargs: evaluated.append(args) or evaluate(*args, **kwargs),
         )
         combine_ranges(query, "mechanism", outcomes)
@@ -209,7 +209,7 @@ def test_tied_states_are_searched_in_the_same_process():
     ):
         units = (0, 1, 2)
         query = partial(
-            queries.find_mip, _example("xor", (0, 0, 0)), Direction.CAUSE, units, units
+            _queries.find_mip, _example("xor", (0, 0, 0)), Direction.CAUSE, units, units
         )
         assert len(query().state_ties) == 2
         assert len(evaluate_range(query, "mechanism", (0, 5))) == 2
@@ -231,13 +231,13 @@ def test_only_the_edge_cuts_in_the_range_are_checked(monkeypatch):
         shortcircuit_sia=False,
     ):
         system = _example("basic", (1, 0, 0))
-        evaluate_range(partial(queries.sia, system), "system", (20, 30))
+        evaluate_range(partial(_queries.sia, system), "system", (20, 30))
     # The first check is for the system without a cut.
     assert len(checked) == 1 + 10
 
 
 def test_search_by_a_faster_method_is_not_divided():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        query = partial(queries.sia, _example("basic", (1, 0, 0)))
+        query = partial(_queries.sia, _example("basic", (1, 0, 0)))
         assert evaluate_range(query, "system", (0, 5)) == []
         assert_same_sia(divided(query, "system", 0, 5), query())

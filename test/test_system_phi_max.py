@@ -6,11 +6,6 @@ from pyphi import Direction
 from pyphi import System
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.formalism import find_mice
-from pyphi.formalism import find_mip
-from pyphi.formalism import mic
-from pyphi.formalism import mie
-from pyphi.formalism import phi_max
 from pyphi.models import DirectedBipartition
 from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
@@ -91,7 +86,7 @@ def computed():
         mips = {
             cut: {
                 direction: {
-                    mechanism: find_mip(system[cut], direction, mechanism, purview)
+                    mechanism: system[cut].find_mip(direction, mechanism, purview)
                     for mechanism, purview in expected_purview_indices[cut][
                         direction
                     ].items()
@@ -132,7 +127,7 @@ mice_parameter_string = "cut,direction,mechanism"
 def test_find_mice(computed, cut, direction, mechanism):
     expected = computed.mice[cut][direction][mechanism]
     with _pin():
-        result = find_mice(computed.system[cut], direction, mechanism)
+        result = computed.system[cut].find_mice(direction, mechanism)
     print("Expected:\n", expected)
     print("Result:\n", result)
     assert result == expected
@@ -147,13 +142,13 @@ def test_find_mice_empty(s):
     ]
     with _pin():
         assert all(
-            find_mice(s, mice.direction, mice.mechanism) == mice for mice in expected
+            s.find_mice(mice.direction, mice.mechanism) == mice for mice in expected
         )
 
 
 # }}}
-# `phi_max` tests {{{
-# ===================
+# Causes, effects and distinctions {{{
+# ====================================
 
 
 @pytest.mark.parametrize(mice_parameter_string, mice_scenarios)
@@ -161,27 +156,27 @@ def test_mic_or_mie(computed, cut, direction, mechanism):
     expected = computed.mice[cut][direction][mechanism]
     with _pin():
         if direction == Direction.CAUSE:
-            result = mic(computed.system[cut], mechanism)
+            result = computed.system[cut].mic(mechanism)
         else:
-            result = mie(computed.system[cut], mechanism)
+            result = computed.system[cut].mie(mechanism)
     assert result == expected
 
 
-phi_max_scenarios = [
+distinction_scenarios = [
     (cut, mechanism)
     for cut in cuts
     for mechanism in expected_purview_indices[cut][Direction.CAUSE]
 ]
 
 
-@pytest.mark.parametrize("cut,mechanism", phi_max_scenarios)
-def test_phi_max(computed, cut, mechanism):
-    expected_phi_max = min(
+@pytest.mark.parametrize("cut,mechanism", distinction_scenarios)
+def test_phi_of_a_distinction_is_the_smaller_one(computed, cut, mechanism):
+    expected = min(
         computed.mice[cut][Direction.CAUSE][mechanism].phi,
         computed.mice[cut][Direction.EFFECT][mechanism].phi,
     )
     with _pin():
-        assert eq(phi_max(computed.system[cut], mechanism), expected_phi_max)
+        assert eq(computed.system[cut].distinction(mechanism).phi, expected)
 
 
 # }}}
@@ -209,27 +204,12 @@ def test_explicit_purviews_skip_the_powerset(s, direction, monkeypatch):
     assert result == expected
 
 
-def test_phi_evaluates_the_given_partitions_in_both_directions():
-    from pyphi import examples
-    from pyphi.formalism import phi
-    from pyphi.partition import mechanism_partitions
-    from test.conftest import IIT_4_CONFIG
-
-    with IIT_4_CONFIG:
-        system = System(examples.basic_substrate(), (1, 1, 0))
-        expected = phi(system, (1,), (0, 2))
-        assert expected > 0
-        partitions = mechanism_partitions((1,), (0, 2))
-        assert phi(system, (1,), (0, 2), partitions=partitions) == expected
-
-
 def test_distinction_considers_only_the_named_purviews():
     from pyphi import examples
-    from pyphi.formalism import distinction
     from test.conftest import IIT_4_CONFIG
 
     with IIT_4_CONFIG:
         system = System(examples.basic_substrate(), (1, 1, 0))
-        found = distinction(system, (1,), purviews=(("C",), ("A",)))
+        found = system.distinction((1,), purviews=(("C",), ("A",)))
         assert found.cause.purview == (2,)
         assert found.effect.purview == (0,)

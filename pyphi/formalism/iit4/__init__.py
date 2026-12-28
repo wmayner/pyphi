@@ -1241,7 +1241,7 @@ def _integration_value_for_state(
         partitioned_repertoire = cut_system.repertoire(
             direction, system.unit_indices, system.unit_indices
         )
-    from pyphi.formalism.queries import evaluate_partition
+    from pyphi.formalism._queries import evaluate_partition
 
     return evaluate_partition(
         system,

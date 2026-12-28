@@ -31,9 +31,9 @@ from pyphi.conf import config
 from pyphi.conf.constraints import incompatibility
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism._queries import distinction
 from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.base import FORMALISM_REGISTRY
-from pyphi.formalism.queries import distinction
 from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
@@ -122,7 +122,7 @@ def concept(
     **kwargs
         ``parallel``, ``progress`` and the other keys of
         ``config.infrastructure.parallel_purview_evaluation`` override that
-        option. Other names are ignored.
+        option. Any other name raises a TypeError.
 
     Returns
     -------

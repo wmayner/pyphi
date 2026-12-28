@@ -341,20 +341,20 @@ def test_the_order_of_the_results_does_not_change_which_purview_is_chosen(monkey
     """The purviews are not evaluated in their order, and here two of them tie."""
     from pyphi import examples
     from pyphi.direction import Direction
-    from pyphi.formalism import queries
+    from pyphi.formalism import _queries
 
-    def in_reverse(fn, items, *, folder, map_kwargs, **_):
+    def in_reverse(fn, items, *, folder, **_):
         accumulator = folder.create()
         for index, item in reversed(list(enumerate(items))):
-            accumulator.add(fn(item, **map_kwargs), index)
+            accumulator.add(fn(item), index)
         return accumulator.finish(complete=True, evaluated=len(items))
 
     system = examples.iit4_2023_fig6a_system()
     with config.override(**presets.iit4_2026):
-        expected = queries.find_mice(system, Direction.CAUSE, (0,), parallel=False)
-        monkeypatch.setattr(queries, "map_fold", in_reverse)
-        actual = queries.find_mice(
-            system, Direction.CAUSE, (0,), parallel=True, sequential_threshold=1
+        expected = system.find_mice(Direction.CAUSE, (0,), parallel=False)
+        monkeypatch.setattr(_queries, "map_fold", in_reverse)
+        actual = system.find_mice(
+            Direction.CAUSE, (0,), parallel=True, sequential_threshold=1
         )
     assert len(expected.purview_ties) >= 2
     assert actual.purview == expected.purview

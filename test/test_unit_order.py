@@ -11,7 +11,6 @@ import pyphi
 from pyphi import actual
 from pyphi import automorphism
 from pyphi import examples
-from pyphi import formalism as F
 from pyphi.campaign.collector import _assemble_without_sia
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -34,32 +33,26 @@ def _fig1a_system():
 
 
 @pytest.mark.parametrize("formalism", FORMALISMS_4)
-def test_free_functions_do_not_depend_on_mechanism_order(formalism):
+def test_queries_do_not_depend_on_mechanism_order(formalism):
     with config.override(**presets.by_name[formalism]):
         system = _fig1a_system()
-        assert F.distinction(system, (0, 1)).phi > 0
+        assert system.distinction((0, 1)).phi > 0
         for mechanism in [(0, 1), (0, 2), (1, 2), (0, 1, 2)]:
             for shuffled in itertools.permutations(mechanism):
-                assert F.distinction(system, shuffled).phi == pytest.approx(
-                    F.distinction(system, mechanism).phi
-                )
-                mic, ref = F.mic(system, shuffled), F.mic(system, mechanism)
-                assert (mic.purview, mic.phi) == (ref.purview, pytest.approx(ref.phi))
+                assert system.distinction(shuffled) == system.distinction(mechanism)
+                assert system.mic(shuffled) == system.mic(mechanism)
+                expected = system.find_mip(Direction.CAUSE, mechanism, (0, 1, 2))
                 for purview in [(0, 1, 2), (2, 1, 0)]:
-                    assert F.find_mip(
-                        system, Direction.CAUSE, shuffled, purview
-                    ).phi == pytest.approx(
-                        F.find_mip(system, Direction.CAUSE, mechanism, (0, 1, 2)).phi
-                    )
+                    mip = system.find_mip(Direction.CAUSE, shuffled, purview)
+                    assert mip == expected
 
 
 def test_unsorted_mechanism_on_a_kary_substrate():
     with config.override(**presets.iit4_2026):
         system = pyphi.System(examples.gomez_p53_mdm2_substrate(), (2, 0, 1))
         for direction in Direction.both():
-            assert F.find_mip(system, direction, (1, 0), (0,)).phi == pytest.approx(
-                F.find_mip(system, direction, (0, 1), (0,)).phi
-            )
+            mip = system.find_mip(direction, (1, 0), (0,))
+            assert mip == system.find_mip(direction, (0, 1), (0,))
 
 
 def test_forward_cause_probability_follows_the_given_order():
@@ -163,7 +156,6 @@ def test_a_named_purview_is_given_in_any_order_by_label(formalism, direction):
         for query in (
             system.mic if direction == Direction.CAUSE else system.mie,
             lambda m, **kw: system.find_mice(direction, m, **kw),
-            lambda m, **kw: F.find_mice(system, direction, m, **kw),
             lambda m, **kw: system.potential_purviews(direction, m, **kw),
         ):
             expected = query(units, purviews=[units])
@@ -174,10 +166,10 @@ def test_distinction_accepts_separate_purviews_in_any_order():
     with config.override(**presets.iit4_2026, parallel=False):
         system = _fig1a_system()
         units = (0, 2)
-        expected = F.distinction(system, units, purviews=[units])
+        expected = system.distinction(units, purviews=[units])
         for given in (np.array([2, 0]), ("C", "A")):
-            got = F.distinction(
-                system, given, cause_purviews=[given], effect_purviews=(given,)
+            got = system.distinction(
+                given, cause_purviews=[given], effect_purviews=(given,)
             )
             assert got == expected
             assert got.cause.purview == expected.cause.purview

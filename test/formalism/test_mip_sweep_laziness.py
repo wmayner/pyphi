@@ -18,7 +18,7 @@ from pyphi import examples
 from pyphi.conf import presets
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _kernels
 
 
@@ -34,14 +34,14 @@ def _iit4():
 def _counting_partitions(monkeypatch):
     """Patch the sweep's partition source to count what it actually consumes."""
     consumed = []
-    original = queries.mechanism_partitions
+    original = _queries.mechanism_partitions
 
     def counting(mechanism, purview, unit_labels=None):
         for partition in original(mechanism, purview, unit_labels):
             consumed.append(1)
             yield partition
 
-    monkeypatch.setattr(queries, "mechanism_partitions", counting)
+    monkeypatch.setattr(_queries, "mechanism_partitions", counting)
     return consumed
 
 
@@ -112,5 +112,5 @@ def test_the_partition_count_matches_the_scheme(_iit4):
     lazily consumed sweep recognise completeness without materializing.
     """
     for mechanism, purview in (((0,), (0, 1)), ((0, 1), (0, 1, 2)), ((0, 1, 2), (2,))):
-        enumerated = sum(1 for _ in queries.mechanism_partitions(mechanism, purview))
+        enumerated = sum(1 for _ in _queries.mechanism_partitions(mechanism, purview))
         assert enumerated == partition_sweep_count(len(mechanism), len(purview))

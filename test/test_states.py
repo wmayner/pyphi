@@ -10,7 +10,6 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import config
 from pyphi import examples
-from pyphi import formalism
 from pyphi import serialize
 from pyphi.actual import Transition
 from pyphi.core.tpm.factored import FactoredTPM
@@ -162,9 +161,7 @@ def test_partition_and_mip_validate_a_supplied_position(direction):
         with pytest.raises(ValueError, match="Invalid state"):
             system.find_mip(direction, units, units, state=bad)
         with pytest.raises(ValueError, match="Invalid state"):
-            formalism.evaluate_partition(
-                system, direction, units, units, mip.partition, state=bad
-            )
+            system.evaluate_partition(direction, units, units, mip.partition, state=bad)
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
@@ -233,11 +230,10 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
             for fmt in ("json", "msgpack"):
                 raw = serialize.dumps(result, format=fmt)
                 assert serialize.loads(raw, format=fmt) == result
-        with pytest.raises(ValueError, match=r"not supported with IIT 3\.0"):
-            formalism.find_mip(system, direction, units, (), state=(1, 0))
+        with pytest.raises(ValueError, match=r"IIT 3\.0 has no specified states"):
+            system.find_mip(direction, units, (), state=(1, 0))
         with pytest.raises(ValueError, match="Invalid state"):
-            formalism.evaluate_partition(
-                system,
+            system.evaluate_partition(
                 direction,
                 units,
                 units,
@@ -347,7 +343,7 @@ def test_wrong_pin_type_identifies_the_expected_specification():
         with pytest.raises(TypeError, match="StateSpecification"):
             system.evaluate_partition(*args, part, state=(0,))
         with pytest.raises(TypeError, match="StateSpecification"):
-            formalism.find_mip(system, *args, state=(0,))
+            system.find_mip(*args, state=(0,))
         with pytest.raises(TypeError, match="SystemStateSpecification"):
             system.sia(system_state=(0, 0, 0))
 

@@ -1,7 +1,7 @@
 """Divide the search for a minimum partition among several tasks.
 
 A campaign does this if evaluating every partition takes too long for one task. Each
-task makes the same query, for example :func:`pyphi.formalism.queries.find_mip`, but
+task makes the same query, for example :func:`pyphi.formalism._queries.find_mip`, but
 evaluates only a range of the partitions (:func:`evaluate_range`). It returns the few
 partitions that can still affect the result. :func:`combine_ranges` makes the query
 once more and evaluates only those of all the ranges. This gives the result of the

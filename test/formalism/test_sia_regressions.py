@@ -37,7 +37,7 @@ def test_monad_sia_under_cut_one_scheme_is_zero():
         pyphi.config.override(**presets.iit4_2026),
         pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"),
     ):
-        sia = pyphi.formalism.sia(pyphi.System(substrate, (1,), subset=(0,)))
+        sia = pyphi.System(substrate, (1,), subset=(0,)).sia()
     assert float(sia.phi) == 0.0
 
 
@@ -203,37 +203,29 @@ def test_sia_ties_keep_genuinely_tied_readings():
 def test_mechanism_mip_deterministic_without_shortcircuit():
     """With ``shortcircuit_sia=False`` and parallel partition evaluation, the
     reported mechanism MIP must match the sequential result on every run."""
-    from pyphi.formalism import queries
-    from pyphi.measures.distribution import resolve_mechanism_measure
+    from pyphi.partition import mechanism_partitions
 
+    units = (0, 1, 2)
     with pyphi.config.override(**presets.iit4_2026):
         system = examples.xor_system()
-        mechanism_measure = resolve_mechanism_measure(
-            pyphi.config.formalism.iit.mechanism_phi_measure
-        )
-        specification_measure = resolve_mechanism_measure(
-            pyphi.config.formalism.iit.specification_measure
-        )
 
-        def run_mice(**overrides):
+        def run_mip(**overrides):
             with pyphi.config.override(
                 progress_bars=False, shortcircuit_sia=False, **overrides
             ):
-                return queries.find_mice(
-                    system,
-                    Direction.CAUSE,
-                    (0, 1, 2),
-                    mechanism_measure=mechanism_measure,
-                    specification_measure=specification_measure,
+                # Partitions that are given are evaluated one by one.
+                partitions = list(mechanism_partitions(units, units))
+                return system.find_mip(
+                    Direction.CAUSE, units, units, partitions=partitions
                 )
 
-        sequential = run_mice(parallel=False)
+        sequential = run_mip(parallel=False)
         forced = dict(
             pyphi.config.infrastructure.parallel_mechanism_partition_evaluation
         )
         forced.update(parallel=True, sequential_threshold=1, chunksize=1, progress=False)
         for _ in range(5):
-            parallel_result = run_mice(
+            parallel_result = run_mip(
                 parallel=True,
                 parallel_backend="thread",
                 parallel_mechanism_partition_evaluation=forced,

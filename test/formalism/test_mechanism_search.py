@@ -21,7 +21,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi.direction import Direction
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4._mechanism_mip import BelowCutoff
@@ -248,7 +248,7 @@ def test_general_search_warns_before_the_first_partition(monkeypatch):
         raise Reached
 
     monkeypatch.setattr(_mechanism_mip, "find_mip", lambda *_a, **_kw: None)
-    monkeypatch.setattr(queries, "_find_mip_single_state", general)
+    monkeypatch.setattr(_queries, "find_mip_by_enumeration", general)
     n = 11
     large, small = tuple(range(n)), tuple(range(4))
     with IIT_4_CONFIG, config.override(**QUIET):
@@ -486,8 +486,8 @@ def test_connections_with_equal_and_nearly_equal_strength(nearly, direction, sto
         system = System(Substrate(on), (0,) * n_sources)
         found = system.find_mip(direction, *pair)
         with _kernels.disabled():
-            direct = queries.evaluate_partition(
-                system, direction, *pair, found.partition, state=found.specified_state
+            direct = system.evaluate_partition(
+                direction, *pair, found.partition, state=found.specified_state
             )
     assert len(found.partition_ties) == len(found.state_ties) == 1
     assert found.specified_state.state == (0,) * len(pair[1])
@@ -670,8 +670,8 @@ def test_one_partition_shows_that_a_large_pair_is_reducible(
         assert found.phi == found.signed_phi == 0
         assert found.partition_ties == (found,)
         assert found.partition_margin == (None if stop else 0)
-        direct = queries.evaluate_partition(
-            system, direction, mechanism, purview, found.partition, state=specified
+        direct = system.evaluate_partition(
+            direction, mechanism, purview, found.partition, state=specified
         )
     assert direct.phi == 0
 

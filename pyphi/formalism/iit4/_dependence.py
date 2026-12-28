@@ -364,14 +364,7 @@ def candidate_purviews(
         return _named_purviews(system, direction, mechanism, purviews)
     if not mechanism:
         return (), False
-    # A distinction asks for the effect candidates before its cause search
-    # and again for the effect search.
-    recent = _kernels.factor_tables(system).candidates
-    found = recent.get(direction)
-    if found is None or found[0] != mechanism:
-        found = mechanism, _all_candidates(system, direction, mechanism)
-        recent[direction] = found
-    return found[1]
+    return _all_candidates(system, direction, mechanism)
 
 
 def _all_candidates(

@@ -7,7 +7,6 @@ import pytest
 
 from pyphi import cache
 from pyphi import examples
-from pyphi.formalism.queries import sia
 from pyphi.system import System
 
 
@@ -26,7 +25,7 @@ def test_sia_run_populates_kernel_and_combinatorial_caches():
         state=(1, 0, 0),
         subset=(0, 1, 2),
     )
-    _ = sia(cs)
+    _ = cs.sia()
 
     info = cache.info()
 
@@ -54,7 +53,7 @@ def test_clear_all_empties_every_registered_cache():
         state=(1, 0, 0),
         subset=(0, 1, 2),
     )
-    _ = sia(cs)
+    _ = cs.sia()
     assert any(v.currsize > 0 for v in cache.info().values())
 
     cache.clear_all()

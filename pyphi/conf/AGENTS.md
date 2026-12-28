@@ -28,7 +28,7 @@ examples consistent with any new options.
 - **Computations rely on these checks** and do not repeat them. What a version
   of IIT accepts is listed once, in the `compatible_*` attributes of its class.
   Only values that come from elsewhere are checked where they are used, with
-  `constraints.incompatibility`: measures given to a call (`queries.find_mip`)
+  `constraints.incompatibility`: measures given to a call (`formalism._queries.find_mip`)
   and the `background_conditioning` given to a system
   (`iit3._check_active_version`). `validate_config=False` turns these off too.
 - **Errors.** `ConfigurationError` (a `ValueError`) naming the option's dotted

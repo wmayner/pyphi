@@ -22,7 +22,6 @@ from pyphi import analyze
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
-from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
@@ -63,13 +62,13 @@ def evaluate_every_purview(patch):
 
 def assert_finds_the_best(monkeypatch, build_system, *side, purviews=None):
     """Compare the search with evaluations of every purview, and return the result."""
-    found = queries.find_mice(build_system(), *side, purviews=purviews)
+    found = build_system().find_mice(*side, purviews=purviews)
     with monkeypatch.context() as patch:
         evaluate_every_purview(patch)
-        expected = queries.find_mice(build_system(), *side, purviews=purviews)
+        expected = build_system().find_mice(*side, purviews=purviews)
     assert_same_mice(found, expected)
     with _kernels.disabled():
-        expected = queries.find_mice(build_system(), *side, purviews=purviews)
+        expected = build_system().find_mice(*side, purviews=purviews)
     assert_same_mice(found, expected, same_zero=False)
     return found
 
@@ -338,11 +337,11 @@ def test_purviews_with_unlinked_units_are_left_out(
     with IIT_4_CONFIG, config.override(**QUIET):
         with monkeypatch.context() as patch:
             patch.setattr(_mechanism_mip, "minimum_partition", record)
-            found = queries.find_mice(ring(), direction, mechanism)
+            found = ring().find_mice(direction, mechanism)
         assert max(map(len, evaluated)) <= largest
         with monkeypatch.context() as patch:
             evaluate_every_purview(patch)
-            expected = queries.find_mice(ring(), direction, mechanism)
+            expected = ring().find_mice(direction, mechanism)
     assert_same_mice(found, expected)
 
 

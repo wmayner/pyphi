@@ -90,7 +90,7 @@ class IIT3Formalism:
     ) -> Any:
         """Return the irreducibility analysis of a mechanism over a purview.
 
-        The same as :func:`pyphi.formalism.queries.find_mip`.
+        The same as :func:`pyphi.formalism._queries.find_mip`.
 
         Parameters
         ----------
@@ -103,7 +103,7 @@ class IIT3Formalism:
         purview : tuple[int, ...]
             The unit indices of the purview.
         **kwargs
-            Further options of :func:`~pyphi.formalism.queries.find_mip`. ``state``
+            Further options of :func:`~pyphi.formalism._queries.find_mip`. ``state``
             raises a ValueError, because mechanisms do not specify states in IIT 3.0.
 
         Returns
@@ -117,7 +117,7 @@ class IIT3Formalism:
             If IIT 3.0 is not the selected version.
         """
         from pyphi.formalism import iit3
-        from pyphi.formalism.queries import find_mip
+        from pyphi.formalism._queries import find_mip
 
         iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         return find_mip(system, direction, mechanism, purview, **kwargs)
@@ -128,37 +128,25 @@ class IIT3Formalism:
         direction: Any,
         mechanism: Any,
         purview: Any,
-        repertoire: Any = None,
-        partitions: Any = None,
-        state: Any = None,
-        parallel_kwargs: Any = None,
-        **kwargs: Any,
+        **options: Any,
     ) -> Any:
-        """Return the irreducibility analysis of a mechanism over a purview.
+        """Return the irreducibility analysis of a mechanism over a nonempty purview.
 
-        :func:`pyphi.formalism.queries.find_mip` calls this after it has dealt with empty
-        purviews and unreachable states. Partitions that tie for the smallest φ are
-        resolved by :mod:`pyphi.resolve_ties`. Raises a ``ValueError`` if ``state`` is
-        given, because mechanisms do not specify states in IIT 3.0.
+        :func:`pyphi.formalism._queries.find_mip` calls this once it has excluded the
+        cases that need no search. ``options`` are those of
+        :func:`~pyphi.formalism._queries.find_mip_by_enumeration`.
         """
         from pyphi.formalism import iit3
-        from pyphi.formalism.queries import (
-            _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
-        )
+        from pyphi.formalism._queries import find_mip_by_enumeration
 
         iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
-        if state is not None:
-            raise ValueError("passing `state` is not supported with IIT 3.0")
-        return _find_mip_single_state(
+        return find_mip_by_enumeration(
             system,
             None,
-            direction,
-            mechanism,
-            purview,
-            repertoire,
-            partitions,
-            parallel_kwargs,
-            **kwargs,
+            direction=direction,
+            mechanism=mechanism,
+            purview=purview,
+            **options,
         )
 
     def evaluate_mechanism_partition(
@@ -168,11 +156,12 @@ class IIT3Formalism:
         mechanism: Any,
         purview: Any,
         partition: Any,
+        *,
+        state: Any = None,
+        mechanism_measure: Any = None,
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
-        mechanism_measure: Any = None,
         partitioned_repertoire_kwargs: Any = None,
-        **kwargs: Any,
     ) -> Any:
         """Return the irreducibility analysis of a mechanism for one partition.
 
@@ -191,17 +180,18 @@ class IIT3Formalism:
             The unit indices of the purview, in ascending order.
         partition : JointPartition
             The partition of the mechanism and the purview.
+        state : StateSpecification or tuple[int, ...], optional
+            The state of the purview at which a measure is evaluated that needs one.
+            Other measures ignore it. The analysis keeps a StateSpecification.
+        mechanism_measure : callable, optional
+            The measure, as a function. Defaults to the one that
+            ``config.formalism.iit.mechanism_phi_measure`` names.
         repertoire : numpy.ndarray, optional
             The repertoire of the mechanism over the purview, if already computed.
         partitioned_repertoire : numpy.ndarray, optional
             The repertoire after the partition, if already computed.
-        mechanism_measure : callable, optional
-            The measure, as a function. Defaults to the one that
-            ``config.formalism.iit.mechanism_phi_measure`` names.
         partitioned_repertoire_kwargs : dict, optional
             Options for computing the partitioned repertoire.
-        **kwargs
-            Further arguments for the measure. Those that it does not take are ignored.
 
         Returns
         -------
@@ -248,11 +238,11 @@ class IIT3Formalism:
             )
         # IIT 3.0 passes a state to a stateful distance as an array index.
         # Keep the caller's specification on the analysis when supplied.
-        state = kwargs.get("state")
+        at_state: dict[str, Any] = {}
         if state is not None and satisfies_stateful_distribution_measure(
             mechanism_measure
         ):
-            kwargs["state"] = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
+            at_state["state"] = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
                 state.state if isinstance(state, StateSpecification) else state,
                 system.substrate.state_space,
                 purview,
@@ -262,7 +252,7 @@ class IIT3Formalism:
             partitioned_repertoire,
             direction=direction,
             repertoire_distance=mechanism_measure,
-            **kwargs,
+            **at_state,
         )
         return RepertoireIrreducibilityAnalysis(
             signed_phi=phi,

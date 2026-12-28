@@ -408,7 +408,7 @@ class TestScopedAnalyzeAPI:
             pyphi.analyze(sub, state, compute=lambda s: s.sia(), scope=scope)
 
     def test_scope_applies_explicit_purviews_to_each_requested_direction(self):
-        from pyphi.formalism import all_distinctions
+        from pyphi.formalism._distinctions import compute_distinctions
         from test.conftest import IIT_4_CONFIG
 
         axis = AxisScope(explicit=(("C",), (2,)))
@@ -422,10 +422,9 @@ class TestScopedAnalyzeAPI:
             expected = system.all_distinctions(scope=scope)
             assert expected.mechanisms == ((0, 1),)
             assert all(side.purview == (2,) for side in expected.flat)
-            assert (
-                all_distinctions(system, scope=scope, directions=iter(Direction.both()))
-                == expected
-            )
+            directions = iter(Direction.both())
+            found = compute_distinctions(system, scope=scope, directions=directions)
+            assert found == expected
 
     def test_mcp_analyze_with_scope(self):
         pytest.importorskip("mcp")

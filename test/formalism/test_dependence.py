@@ -27,7 +27,7 @@ from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as ra
 from pyphi.core.tpm import _dyadic
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _purview_search
@@ -387,11 +387,11 @@ def assert_filter_changes_no_positive_result(build, monkeypatch, choose=None, **
     chosen = [m for m in mechanisms(filtered) if choose is None or choose(m)]
     seen = Counter()
     for direction, mechanism in itertools.product(Direction.both(), chosen):
-        found = queries.find_mice(filtered, direction, mechanism, **kwargs)
+        found = _queries.find_mice(filtered, direction, mechanism, **kwargs)
         kept, left_out = _dependence.candidate_purviews(filtered, direction, mechanism)
         with monkeypatch.context() as patch:
             patch.setattr(_dependence, "applies", lambda _: False)
-            expected = queries.find_mice(plain, direction, mechanism, **kwargs)
+            expected = _queries.find_mice(plain, direction, mechanism, **kwargs)
         assert bool(found) == bool(expected)
         seen["zero" if not expected else "positive"] += 1
         seen["skipped"] += left_out
@@ -679,10 +679,9 @@ def test_filter_is_off_for_other_settings(options):
         assert _dependence.applies(system)
         with config.override(**options):
             assert not _dependence.applies(system)
-            assert queries._candidate_purviews(system, EFFECT, (0, 1), None) == (
-                ra.potential_purviews(system, EFFECT, (0, 1)),
-                False,
-            )
+            found = _queries._candidate_purviews(system, EFFECT, (0, 1))
+            assert found.purviews == ra.potential_purviews(system, EFFECT, (0, 1))
+            assert not found.skipped_zeros
 
 
 def test_filter_is_off_outside_the_factor_tables():
@@ -690,16 +689,12 @@ def test_filter_is_off_outside_the_factor_tables():
         system = System(xor_ring(3, dense=False), (0, 0, 0))
         every = ra.potential_purviews(system, EFFECT, (0,)), False
         assert every[0]
-        assert queries._candidate_purviews(system, EFFECT, (0,), None) == ((), True)
+        assert _queries._candidate_purviews(system, EFFECT, (0,))[:2] == ((), True)
         with _kernels.disabled():
             assert not _dependence.applies(system)
-        for option in ("partitions", "state", "mechanism_measure"):
-            found = queries._candidate_purviews(
-                system, EFFECT, (0,), None, {option: None}
-            )
-            assert found == every
+            assert _queries._candidate_purviews(system, EFFECT, (0,))[:2] == every
         with IIT_3_CONFIG:
-            assert queries._candidate_purviews(system, EFFECT, (0,), None) == every
+            assert _queries._candidate_purviews(system, EFFECT, (0,))[:2] == every
 
 
 @pytest.mark.parametrize(("n", "applies"), [(62, True), (63, False)])
@@ -710,10 +705,10 @@ def test_largest_system_that_fits_a_mask(n, applies, monkeypatch):
         system, plain = System(substrate, state), System(substrate, state)
         assert _dependence.applies(system) is applies
         for direction in Direction.both():
-            found = queries.find_mice(system, direction, (n - 2, n - 1))
+            found = _queries.find_mice(system, direction, (n - 2, n - 1))
             with monkeypatch.context() as patch:
                 patch.setattr(_dependence, "applies", lambda _: False)
-                expected = queries.find_mice(plain, direction, (n - 2, n - 1))
+                expected = _queries.find_mice(plain, direction, (n - 2, n - 1))
             assert expected.phi > 0
             assert_same_report(found, expected)
 
@@ -759,7 +754,7 @@ def test_inputs_without_an_effect_are_left_out_of_the_exact_arithmetic(monkeypat
     with IIT_4_CONFIG, config.override(**QUIET):
         system = System(xor_ring(8, dense=True), (0,) * 8)
         for direction in Direction.both():
-            queries._candidate_purviews(system, direction, (0, 1), None)
+            _queries._candidate_purviews(system, direction, (0, 1))
     assert max(sizes) == 2**3
 
 
@@ -789,10 +784,10 @@ def test_reducible_mechanism_needs_no_search(direction, monkeypatch):
         system = System(all_xor, (0,) * (n + 1), subset=tuple(range(n)))
         _kernels.factor_tables(system)
         monkeypatch.setattr(_purview_search, "find_mice", unexpected)
-        monkeypatch.setattr(queries, "map_fold", unexpected)
+        monkeypatch.setattr(_queries, "map_fold", unexpected)
         tracemalloc.start()
         try:
-            mice = queries.find_mice(system, direction, (0, 3))
+            mice = _queries.find_mice(system, direction, (0, 3))
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()

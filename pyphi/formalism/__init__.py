@@ -12,10 +12,6 @@ Choose a version of IIT with the ``formalism=`` argument of
 measures and partitions that the version needs; see
 :doc:`/howto/earlier-versions`. To add a version, see
 :class:`~pyphi.formalism.base.FormalismRegistry`.
-
-The functions :func:`find_mice`, :func:`distinction`, :func:`sia` and others are
-also methods of :class:`~pyphi.system.System`, which is the usual way to call
-them.
 """
 
 from . import actual_causation as actual_causation
@@ -28,20 +24,6 @@ from .base import PhiFormalism
 from .iit3.formalism import IIT3Formalism
 from .iit4.formalism import IIT4_2023Formalism
 from .iit4.formalism import IIT4_2026Formalism
-from .queries import all_distinctions
-from .queries import cause_mip
-from .queries import distinction
-from .queries import effect_mip
-from .queries import evaluate_partition
-from .queries import find_mice
-from .queries import find_mip
-from .queries import mic
-from .queries import mie
-from .queries import phi
-from .queries import phi_cause_mip
-from .queries import phi_effect_mip
-from .queries import phi_max
-from .queries import sia
 
 # Register the concrete formalisms. The string keys match the values
 # ``config.formalism.iit.version`` holds at runtime.
@@ -59,18 +41,4 @@ __all__ = [
     "IIT4_2026Formalism",
     "MeasureNotCompatibleError",
     "PhiFormalism",
-    "all_distinctions",
-    "cause_mip",
-    "distinction",
-    "effect_mip",
-    "evaluate_partition",
-    "find_mice",
-    "find_mip",
-    "mic",
-    "mie",
-    "phi",
-    "phi_cause_mip",
-    "phi_effect_mip",
-    "phi_max",
-    "sia",
 ]

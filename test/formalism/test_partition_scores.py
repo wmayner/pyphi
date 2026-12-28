@@ -19,7 +19,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import iit4_2023
 from pyphi import iit4_2026
-from pyphi.formalism import queries
+from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.formalism.iit4 import _system_mip
@@ -128,7 +128,7 @@ def test_cycle_minimum_agrees_across_searches(monkeypatch, precision):
         table = system.sia()
         with _kernels.disabled():
             scalar = System(sub, now).sia()
-            in_ranges = divided(partial(queries.sia, system), "system", 0, 7, 14)
+            in_ranges = divided(partial(_queries.sia, system), "system", 0, 7, 14)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 2)
         dp = System(sub, now).sia()
         for result in (table, scalar, dp, in_ranges):
@@ -170,7 +170,7 @@ def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
         assert r.partition == cuts[witness]
         assert r.signed_phi < 0
         with _kernels.disabled():
-            query = partial(queries.find_mip, system, direction, m, z)
+            query = partial(_queries.find_mip, system, direction, m, z)
             in_ranges = divided(query, "mechanism", 0, len(cuts) // 2)
         assert in_ranges.partition == r.partition
         assert in_ranges.signed_phi == r.signed_phi
@@ -398,7 +398,7 @@ def test_decimal_copy_pair_ties_across_searches_and_presets(
             tabulated = system.sia()
             with _kernels.disabled():
                 scalar = System(sub, state).sia()
-                in_ranges = divided(partial(queries.sia, system), "system", 0, 3)
+                in_ranges = divided(partial(_queries.sia, system), "system", 0, 3)
             monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
             dp = System(sub, state).sia()
             monkeypatch.undo()
@@ -440,7 +440,7 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
             tabulated = system.sia()
             with _kernels.disabled():
                 scalar = System(sub, (1, 1)).sia()
-                in_ranges = divided(partial(queries.sia, system), "system", 0, 3)
+                in_ranges = divided(partial(_queries.sia, system), "system", 0, 3)
             monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
             dp = System(sub, (1, 1)).sia()
             monkeypatch.undo()
@@ -479,7 +479,7 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
         tabulated = system.find_mip(direction, m, z)
         with _kernels.disabled():
             scalar = System(Substrate(tpm), state).find_mip(direction, m, z)
-            query = partial(queries.find_mip, system, direction, m, z)
+            query = partial(_queries.find_mip, system, direction, m, z)
             in_ranges = divided(query, "mechanism", 0, 5)
 
         for result in (tabulated, scalar, in_ranges):

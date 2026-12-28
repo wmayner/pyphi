@@ -61,11 +61,11 @@ def _evaluate_partition_iit4(
     purview: Any,
     partition: Any,
     *,
+    state: Any,
     mechanism_measure: Any,
     repertoire: Any = None,
     partitioned_repertoire: Any = None,
     system_partition: bool = False,
-    **kwargs: Any,
 ) -> Any:
     """Return φ over one partition for one specified state, in one direction.
 
@@ -96,7 +96,7 @@ def _evaluate_partition_iit4(
 
     assert not isinstance(repertoire, (int, float)), "GID requires full repertoire"
 
-    specified_state = kwargs["state"].state
+    specified_state = state.state
     selectivity = float(repertoire.squeeze()[specified_state])
     forward = (
         ra.forward_probability if system_partition else ra.checked_forward_probability
@@ -176,7 +176,7 @@ def _evaluate_partition_iit4(
         partitioned_repertoire=np.asarray(partitioned_pr),
         mechanism_state=state_of(mechanism, system.state),
         current_state=state_of(purview, system.state),
-        specified_state=kwargs.get("state"),
+        specified_state=state,
         unit_labels=system.unit_labels,
         selectivity=selectivity,
     )
@@ -245,7 +245,7 @@ def _find_mip_single_state_from_tables(
     of :mod:`~pyphi.formalism.iit4._mechanism_mip`.
 
     If that search gives no answer, evaluates every partition with
-    :func:`pyphi.formalism.queries._find_mip_single_state`, whose keyword arguments
+    :func:`pyphi.formalism._queries.find_mip_by_enumeration`, whose keyword arguments
     this function takes. A ``MechanismFallbackWarning`` says so if there are many.
     ``known`` keeps results to share among tied states.
     """
@@ -262,9 +262,7 @@ def _find_mip_single_state_from_tables(
         known=known,
     )
     if mip is None:
-        from pyphi.formalism.queries import (
-            _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
-        )
+        from pyphi.formalism._queries import find_mip_by_enumeration
 
         if _mechanism_mip.solver(len(mechanism), len(purview), direction) == "searched":
             count = joint_partition_count(len(mechanism), len(purview))
@@ -276,7 +274,7 @@ def _find_mip_single_state_from_tables(
                 MechanismFallbackWarning,
                 stacklevel=2,
             )
-        mip = _find_mip_single_state(system, specified_state, **kwargs)
+        mip = find_mip_by_enumeration(system, specified_state, **kwargs)
     return mip
 
 
@@ -292,7 +290,6 @@ def _find_mip_iit4(
     partitions: Any,
     state: Any,
     parallel_kwargs: Any,
-    **kwargs: Any,  # noqa: ARG001
 ) -> Any:
     """Find the minimum partition of a mechanism over a purview.
 
@@ -321,15 +318,13 @@ def _find_mip_iit4(
 
     from functools import partial
 
-    from pyphi.formalism.queries import (
-        _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
-    )
+    from pyphi.formalism._queries import find_mip_by_enumeration
 
     # The scheme's own partitions over a pair that the factor tables cover
     # are searched from the tables; any other search evaluates one partition
     # at a time. The choice is made here, before the map, so that it holds
     # for states dispatched to workers.
-    find_single_state: Any = _find_mip_single_state
+    find_single_state: Any = find_mip_by_enumeration
     if partitions is None and _mechanism_mip.applicable(
         system, direction, mechanism, purview, mechanism_measure
     ):
@@ -410,8 +405,8 @@ class _IIT4Formalism:
     ) -> Any:
         """Find the minimum partition of a mechanism over a purview.
 
-        The same as :func:`pyphi.formalism.queries.find_mip`, which also handles an empty
-        purview and an unreachable state.
+        The same as :func:`pyphi.formalism._queries.find_mip`, which also handles an
+        empty purview and an unreachable state.
 
         Parameters
         ----------
@@ -429,7 +424,7 @@ class _IIT4Formalism:
         RepertoireIrreducibilityAnalysis
             The analysis over the minimum partition.
         """
-        from pyphi.formalism.queries import find_mip
+        from pyphi.formalism._queries import find_mip
 
         return find_mip(system, direction, mechanism, purview, **kwargs)
 
@@ -453,7 +448,7 @@ class _IIT4Formalism:
     ) -> Any:
         """Find the minimum partition of a mechanism over a nonempty purview.
 
-        :func:`pyphi.formalism.queries.find_mip` calls this once it has excluded the
+        :func:`pyphi.formalism._queries.find_mip` calls this once it has excluded the
         cases that need no search. See :func:`_find_mip_iit4`. The measures default to
         ``config.formalism.iit.mechanism_phi_measure`` and
         ``config.formalism.iit.specification_measure``.
@@ -480,11 +475,14 @@ class _IIT4Formalism:
         purview: Any,
         partition: Any,
         *,
+        state: Any,
         mechanism_measure: CompositeMeasure
         | StateAwareMeasure
         | StatefulDistributionMeasure
         | None = None,
-        **kwargs: Any,
+        repertoire: Any = None,
+        partitioned_repertoire: Any = None,
+        system_partition: bool = False,
     ) -> Any:
         """Return φ of a mechanism over a purview for one given partition.
 
@@ -500,13 +498,19 @@ class _IIT4Formalism:
             The mechanism and the purview.
         partition : JointPartition
             The partition to evaluate.
+        state : StateSpecification
+            The specified state of the purview.
         mechanism_measure : callable, optional
             The measure of φ. Defaults to
             ``config.formalism.iit.mechanism_phi_measure``.
-        **kwargs
-            ``state``, the specified state of the purview, which is required, and
-            optionally the ``repertoire`` and ``partitioned_repertoire`` if already
+        repertoire : numpy.ndarray, optional
+            The repertoire of the mechanism over the purview, if already computed.
+        partitioned_repertoire : float, optional
+            The probability of the specified state after the partition, if already
             computed.
+        system_partition : bool, optional
+            Whether the partition is one of the whole system, which is then both the
+            mechanism and the purview (Eqs. 19 and 20).
 
         Returns
         -------
@@ -520,10 +524,13 @@ class _IIT4Formalism:
             mechanism,
             purview,
             partition,
+            state=state,
             mechanism_measure=_given_or_configured(
                 mechanism_measure, "mechanism_phi_measure"
             ),
-            **kwargs,
+            repertoire=repertoire,
+            partitioned_repertoire=partitioned_repertoire,
+            system_partition=system_partition,
         )
 
     def evaluate_system(

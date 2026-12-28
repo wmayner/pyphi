@@ -1393,7 +1393,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             If no previous state can lead to the system's state under the version of IIT
             that is used.
         """
-        from pyphi.formalism import sia
+        from pyphi.formalism._queries import sia
 
         system_measure = _resolve_measure(
             "system_measure", system_measure, resolve_system_measure
@@ -1603,11 +1603,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             those of the cause-effect structure. The structure can be much smaller, or
             even empty although every mechanism has a cause and an effect.
         """
-        from pyphi.formalism import all_distinctions
+        from pyphi.formalism._distinctions import compute_distinctions
 
         scope = self._normalize_scope(scope)
         with self._analysis_context(formalism, parallel=parallel, progress=progress):
-            return all_distinctions(self, scope=scope)
+            return compute_distinctions(self, scope=scope)
 
     def find_mip(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
@@ -1648,7 +1648,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         ~pyphi.formalism.base.MeasureNotCompatibleError
             If the version of IIT that is used does not define a measure.
         """
-        from pyphi.formalism import find_mip as _find_mip
+        from pyphi.formalism._queries import find_mip
 
         _reject_unknown("find_mip", kwargs, *_MIP_OPTIONS)
         direction = validate._coerce_direction(direction)
@@ -1657,7 +1657,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 kwargs[name] = _resolve_measure(
                     name, kwargs[name], resolve_mechanism_measure
                 )
-        return _find_mip(self, direction, mechanism, purview, **kwargs)
+        return find_mip(self, direction, mechanism, purview, **kwargs)
 
     def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
         """Return the sorted indices of units given by index or label.
@@ -1728,11 +1728,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         MaximallyIrreducibleCause or MaximallyIrreducibleEffect
             The cause or effect.
         """
-        from pyphi.formalism import find_mice as _find_mice
+        from pyphi.formalism._queries import find_mice
 
         _reject_unknown("find_mice", kwargs, "purviews")
         direction = validate._coerce_direction(direction)
-        return _find_mice(self, direction, mechanism, **kwargs)
+        return find_mice(self, direction, mechanism, **kwargs)
 
     def mic(self, mechanism: Any, *, purviews: Any = None) -> Any:
         """Find the cause of a mechanism: the purview with the largest cause φ.
@@ -1758,9 +1758,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         ValueError
             If a unit does not exist or is given twice.
         """
-        from pyphi.formalism import mic as _mic
-
-        return _mic(self, mechanism, purviews=purviews)
+        return self.find_mice(Direction.CAUSE, mechanism, purviews=purviews)
 
     def mie(self, mechanism: Any, *, purviews: Any = None) -> Any:
         """Find the effect of a mechanism: the purview with the largest effect φ.
@@ -1786,9 +1784,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         ValueError
             If a unit does not exist or is given twice.
         """
-        from pyphi.formalism import mie as _mie
-
-        return _mie(self, mechanism, purviews=purviews)
+        return self.find_mice(Direction.EFFECT, mechanism, purviews=purviews)
 
     def distinction(
         self,
@@ -1820,9 +1816,9 @@ class System(Displayable, ToPandasMixin, Serializable):
             The cause, the effect and φ_d, which is the smaller of their two values. If
             φ_d is 0, the mechanism does not contribute to the system's structure.
         """
-        from pyphi.formalism import distinction as _distinction
+        from pyphi.formalism._queries import distinction
 
-        return _distinction(
+        return distinction(
             self,
             mechanism,
             purviews=purviews,
@@ -1879,13 +1875,14 @@ class System(Displayable, ToPandasMixin, Serializable):
         Raises
         ------
         TypeError
-            If ``state`` is not a specified state under IIT 4.0.
+            If ``state`` is not a specified state under IIT 4.0, or an option is only
+            for IIT 3.0.
         ValueError
             If ``direction`` is neither cause nor effect, or a measure is unknown.
         ~pyphi.formalism.base.MeasureNotCompatibleError
             If the version of IIT 4.0 that is used does not define the measure.
         """
-        from pyphi.formalism import queries
+        from pyphi.formalism import _queries
 
         direction = validate._coerce_direction(direction)
         if isinstance(state, (tuple, list, np.ndarray)):
@@ -1894,19 +1891,23 @@ class System(Displayable, ToPandasMixin, Serializable):
             )
         else:
             mechanism, purview = self._coerce_pair(mechanism, purview)
+        mechanism_measure = _resolve_measure(
+            "mechanism_measure", mechanism_measure, resolve_mechanism_measure
+        )
+        if config.formalism.iit.version != "IIT_3_0":
+            # Under IIT 3.0, any measure of two repertoires can be used here.
+            _queries.check_measure(
+                "mechanism_measure", mechanism_measure, "mechanism_phi_measure"
+            )
+            _queries.check_state(self, purview, state)
         options = _given(
             state=state,
-            mechanism_measure=_resolve_measure(
-                "mechanism_measure", mechanism_measure, resolve_mechanism_measure
-            ),
+            mechanism_measure=mechanism_measure,
             repertoire=repertoire,
             partitioned_repertoire=partitioned_repertoire,
             partitioned_repertoire_kwargs=partitioned_repertoire_kwargs,
         )
-        if config.formalism.iit.version != "IIT_3_0":
-            # Under IIT 3.0, any measure of two repertoires can be used here.
-            queries._check_measures(options)
-        return queries.evaluate_partition(
+        return _queries.evaluate_partition(
             self, direction, mechanism, purview, partition, **options
         )
 

@@ -1756,7 +1756,7 @@ def potential_purviews(
     """
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason
-    # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
+    # attached to a null MICE (``pyphi.formalism._queries._candidate_purviews``)
     # depends on this. Purviews that the transition probabilities rule out
     # are left out later, by ``pyphi.formalism.iit4._dependence``.
     _validate.direction(direction)
