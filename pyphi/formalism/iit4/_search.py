@@ -445,6 +445,15 @@ class SystemPartitions:
         self.sets = np.arange(self.full + 1)
         self.unit = 1 << np.arange(n_units)
         self.finest = np.zeros_like(self.unit) if include_total else self.unit
+        # The partitions that sever everything between units except for one pair of units,
+        # in one direction, in the other, and in both.
+        one, other = np.triu_indices(n_units, 1)
+        both, pair = self.unit[one] | self.unit[other], np.arange(len(one))
+        spares = np.tile(self.unit, (3, len(both), 1))
+        spares[0, pair, one] = spares[1, pair, other] = both
+        spares[2, pair, one] = spares[2, pair, other] = both
+        # Two units that keep each other are the whole system if there are no others.
+        self._almost_finest = np.concatenate(spares[: 3 if n_units > 2 else 2])
 
     def simple(
         self, terms: PhiTerms, threshold: Threshold, count: int = 16
@@ -453,7 +462,10 @@ class SystemPartitions:
 
         The ``count`` best are returned of the partitions that sever two parts one
         way, of those that sever them both ways, and of those in which each unit is a
-        part and keeps its inputs from a set of units or loses all but its own.
+        part and keeps its inputs from a set of units or loses all but its own. If the
+        partition that severs every connection between units is the minimum, the
+        runner-up often spares one connection or one pair of units, so all of these are
+        returned too.
         """
         table, weight = terms.table, threshold.weight
         part, full = self.sets[1:-1], self.full
@@ -481,6 +493,7 @@ class SystemPartitions:
             top = 1 + np.argsort(unit_phi[1:] / unit_most[1:], kind="stable")[:count]
             inside = (top[:, None] & self.unit) != 0
             rows.append(np.where(inside, self.unit, top[:, None] | self.unit))
+            rows.append(self._almost_finest)
         return np.concatenate(rows)
 
     def below(self, terms: PhiTerms, threshold: Threshold) -> Iterator[NDArray[np.intp]]:
