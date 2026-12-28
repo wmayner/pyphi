@@ -134,6 +134,57 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 });
 
+// The preview of a link is created when the reader points at the link, so MathJax
+// hasn't seen its formulas. Typeset them then. A page without formulas of its own
+// loads MathJax only for the first preview that needs it.
+(() => {
+  const source = document.currentScript.dataset.mathjax;
+  const load = () => new Promise((resolve, reject) => {
+    window.MathJax = { startup: { typeset: false } };
+    const script = document.createElement("script");
+    script.src = source;
+    script.onload = () => resolve(window.MathJax.startup.promise);
+    script.onerror = reject;
+    document.head.append(script);
+  });
+  let ready;
+  const typeset = async (preview) => {
+    const formulas = Array.from(preview.popper.querySelectorAll(".math"))
+      .filter((formula) => !formula.querySelector("mjx-container"));
+    if (!formulas.length) return;
+    const show = (visibility) => formulas.forEach((formula) => { formula.style.visibility = visibility; });
+    show("hidden");
+    try {
+      await (ready ??= window.MathJax?.startup?.promise ?? load());
+      await window.MathJax.typesetPromise(formulas);
+      preview.popperInstance?.update();
+    } catch {
+      // Without MathJax, for example offline, the source of the formula stays.
+    }
+    show("");
+  };
+  document.addEventListener("DOMContentLoaded", () => window.tippy?.setDefaultProps({ onShow: typeset }));
+})();
+
+// The search results quote pages as plain text. Write the symbols in formulas as
+// characters there, and leave out the formulas that need more than that.
+document.addEventListener("DOMContentLoaded", () => {
+  if (typeof Search === "undefined") return;
+  const symbols = { varphi: "φ", Phi: "Φ", theta: "θ", tau: "τ", times: "×", ge: "≥", le: "≤" };
+  const plain = (formula) => {
+    const text = formula.slice(2, -2)
+      .replace(/\\mathcal\{A\}/g, "𝒜")
+      .replace(/\\math(?:it|rm)\{(\w+)\}/g, "$1")
+      .replace(/\\([A-Za-z]+)/g, (command, name) => symbols[name] ?? command)
+      .replace(/φ_s/g, "φₛ");
+    return /[\\{]/.test(text) ? "…" : text;
+  };
+  const { htmlToText } = Search;
+  Search.htmlToText = (page, anchor) => htmlToText(page
+    .replace(/<span class="math[^>]*>([^<]*)<\/span>/g, (_, formula) => plain(formula))
+    .replace(/<div class="math[^]*?<\/div>/g, "…"), anchor);
+});
+
 // Colab opens in its own tab; the notebook page stays where the reader was.
 document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('a[href*="colab.research.google.com"]').forEach((link) => {
