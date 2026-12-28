@@ -49,10 +49,7 @@ def test_plot_conveniences_forward_objects_and_options(monkeypatch):
         state_space=(("lo", "mid", "hi"), (-1, 1)),
     )
     assert sub.plot(cmap="gray") is plots.plot_tpm.return_value
-    args, kwargs = plots.plot_tpm.call_args
-    np.testing.assert_array_equal(args[0], np.eye(6))
-    assert kwargs["cmap"] == "gray"
-    assert kwargs["states"][1] == str(("mid", -1))
+    plots.plot_tpm.assert_called_once_with(sub, cmap="gray")
 
 
 def test_trajectory_evaluates_each_unique_indexed_state_once():

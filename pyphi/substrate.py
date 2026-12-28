@@ -1187,18 +1187,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             fastest.
         """
         from pyphi.visualize import plot_tpm
-        from pyphi.visualize.connectivity import MAX_TPM_STATES
-        from pyphi.visualize.connectivity import state_by_state
 
-        max_states = kwargs.get("max_states", MAX_TPM_STATES)
-        matrix = state_by_state(self, max_states=max_states)
-        sizes = tuple(int(k) for k in self.tpm.alphabet_sizes)
-        if "states" not in kwargs:
-            kwargs["states"] = [
-                str(tuple(self.state_space[i][value] for i, value in enumerate(state)))
-                for state in utils.all_states(sizes)
-            ]
-        return plot_tpm(matrix, **kwargs)
+        return plot_tpm(self, **kwargs)
 
     def inactivate(self, fixed: Mapping[int | str, Any]) -> Substrate:
         """Return a copy in which some units are fixed in one state.

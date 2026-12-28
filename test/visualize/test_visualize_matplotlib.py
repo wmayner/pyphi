@@ -1,4 +1,8 @@
-"""Tests for the auxiliary visualize modules (matplotlib-based)."""
+"""The Matplotlib plots: networks, transition probabilities, distributions, dynamics.
+
+Most tests read the data back from the picture and compare it with an independent
+calculation.
+"""
 
 from dataclasses import replace
 
@@ -6,8 +10,6 @@ import matplotlib
 
 matplotlib.use("Agg", force=True)
 
-import matplotlib.axes
-import matplotlib.figure
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
@@ -18,6 +20,10 @@ from pyphi import examples
 from pyphi import utils
 from pyphi import visualize
 from pyphi.direction import Direction
+from pyphi.substrate_generator.utils import binary2spin
+from pyphi.visualize import ising
+from pyphi.visualize.connectivity import MAX_TPM_STATES
+from pyphi.visualize.connectivity import state_by_state
 
 
 @pytest.fixture(autouse=True)
@@ -51,399 +57,146 @@ def random_substrate(alphabet, seed, **kwargs):
     )
 
 
-@pytest.fixture(scope="module")
-def xor_system():
-    from pyphi import examples
+# --- new figures and given axes --------------------------------------------
 
-    return examples.xor_system()
-
-
-def test_plot_dynamics_returns_figure_without_showing():
-    from pyphi.visualize.dynamics import plot_dynamics
-
-    data = np.array([[0, 1, 0], [1, 0, 1]])  # (timesteps=2, units=3)
-    fig, ax = plot_dynamics(data, unit_labels=["A", "B", "C"], title="t")
-    assert isinstance(ax, matplotlib.axes.Axes)
-    # Time runs horizontally: image is (units, timesteps).
-    image = ax.get_images()[0].get_array()
-    assert image is not None
-    assert image.shape == (3, 2)
-    assert np.array_equal(image, data.T)
-    assert ax.get_title() == "t"
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["A", "B", "C"]
-    plt.close(fig)
+CALLS = {
+    "plot_system": lambda **k: visualize.plot_system(examples.xor_system(), **k),
+    "plot_graph": lambda **k: visualize.plot_graph(np.eye(3)[::-1], **k),
+    "plot_tpm": lambda **k: visualize.plot_tpm(np.eye(4), **k),
+    "plot_dynamics": lambda **k: visualize.plot_dynamics([[0, 1], [1, 0]], **k),
+    "plot_distribution": lambda **k: visualize.plot_distribution([0.5, 0.5], **k),
+    "ising.plot": lambda **k: ising.plot(np.ones((2, 2)), temperature=1, field=0, **k),
+    "ising.plot_sigmoid": lambda **k: ising.plot_sigmoid([-1.0, 1.0], **k),
+}
 
 
-def test_system_graph_exact(xor_system):
-    from pyphi.visualize.connectivity import _system_graph
-
-    g, colors = _system_graph(xor_system)
-    assert sorted(g.nodes) == ["A", "B", "C"]
-    # xor connectivity: all off-diagonal edges.
-    assert len(g.edges) == 6
-    assert ("A", "A") not in g.edges
-    # All units are in the system, state (0, 0, 0).
-    assert colors == ["lightblue"] * 3
-
-
-def test_plot_system_draws_and_returns_figure_and_axes(xor_system):
-    from pyphi.visualize.connectivity import plot_system
-
-    fig, ax = plt.subplots()
-    assert plot_system(xor_system, ax=ax) == (fig, ax)
-    labels = sorted(t.get_text() for t in ax.texts)
-    assert labels == ["A", "B", "C"]
-    plt.close(fig)
+@pytest.mark.parametrize("draw", CALLS.values(), ids=CALLS)
+def test_a_plot_does_not_draw_over_another_one(draw):
+    before, _ = plt.subplots()
+    figure, axes = draw()
+    assert figure is not before
+    assert axes.figure is figure
+    again, _ = draw()
+    assert again is not figure
+    assert not before.axes[0].has_data()
 
 
-def test_matplotlib_helpers_return_figure_and_axes():
-    import networkx as nx
-
-    from pyphi.visualize import ising
-    from pyphi.visualize import plot_graph
-
-    results = [
-        plot_graph(nx.DiGraph([(0, 1)]), ax=plt.figure().gca()),
-        ising.plot(np.array([[0.0, 1.0], [1.0, 0.0]]), temperature=1.0, field=0.0),
-        ising.plot_sigmoid(np.linspace(-1, 1, 5), ax=plt.figure().gca()),
-    ]
-    for fig, ax in results:
-        assert isinstance(fig, matplotlib.figure.Figure)
-        assert ax.figure is fig
-        plt.close(fig)
+@pytest.mark.parametrize("draw", CALLS.values(), ids=CALLS)
+def test_a_plot_goes_into_the_axes_it_is_given(draw):
+    figure, (left, right) = plt.subplots(1, 2)
+    assert draw(ax=right) == (figure, right)
+    assert plt.get_fignums() == [figure.number]
+    assert not left.has_data()
 
 
-def test_plot_tpm_exported_and_labeled():
-    from pyphi.visualize import plot_tpm
-
-    tpm = np.eye(4)
-    fig, ax = plot_tpm(tpm)
-    image = ax.get_images()[0].get_array()
-    assert image is not None
-    assert np.array_equal(image, tpm)
-    # 2-bit state labels on both axes (little-endian: first unit varies
-    # fastest, per pyphi.utils.all_states).
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["00", "10", "01", "11"]
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["00", "10", "01", "11"]
-    plt.close(fig)
+@pytest.mark.parametrize("draw", CALLS.values(), ids=CALLS)
+def test_figsize_and_the_background_of_a_theme_reach_the_figure(draw):
+    # Colors of a theme are written as in CSS.
+    theme = visualize.Theme(background="rgba(255, 0, 51, 0.5)", cause_color="rgb(0,0,0)")
+    figure, axes = draw(figsize=(4, 3), theme=theme)
+    assert tuple(figure.get_size_inches()) == (4, 3)
+    assert figure.get_facecolor() == axes.get_facecolor() == (1, 0, 0.2, 0.5)
 
 
-def test_ising_state_energies_exact():
-    from pyphi.visualize.ising import _state_energies
-
-    w = np.array([[0.0, 1.0], [1.0, 0.0]])
-    data = _state_energies(w, temperature=1.0, field=0.0)
-    assert list(data["state"]) == ["00", "10", "01", "11"]
-    assert list(data["energy"]) == [-1.0, -1.0, 1.0, 1.0]
-    on = pytest.approx(0.731059, abs=1e-5)
-    off = pytest.approx(0.268941, abs=1e-5)
-    assert list(data["probability"]) == [off, off, on, on]
+@pytest.mark.parametrize("name", ["plot_tpm", "plot_dynamics"])
+def test_the_color_scale_of_a_theme_reaches_the_figure(name):
+    _, axes = CALLS[name](theme=visualize.Theme(colorscale="Plasma"))
+    assert axes.get_images()[0].cmap.name == "plasma"
 
 
-def test_ising_plot_smoke():
-    from pyphi.visualize.ising import plot
-
-    w = np.array([[0.0, 1.0], [1.0, 0.0]])
-    fig, ax = plot(w, temperature=1.0, field=0.0)
-    assert ax.figure is fig
-    plt.close(fig)
+# --- networks ---------------------------------------------------------------
 
 
-def _k3_system():
-    """A two-unit ternary system in state (2, 0) — both units in the system."""
-    import pyphi
+def positions(axes):
+    """Return the position of each named node of a drawn network."""
+    return {text.get_text(): text.get_position() for text in axes.texts}
 
-    rng = np.random.default_rng(2026)
 
-    def marginal():
-        m = rng.uniform(size=(3, 3, 3))
-        return m / m.sum(axis=-1, keepdims=True)
+def arrows(axes):
+    """Return the pairs of nodes that are connected by an arrow."""
+    where = positions(axes)
 
+    def name(point):
+        return min(where, key=lambda node: np.hypot(*np.subtract(where[node], point)))
+
+    return {tuple(map(name, patch._posA_posB)) for patch in axes.patches}
+
+
+def test_arrows_are_the_connections_that_matter():
+    # A copies B and B copies C. The connectivity matrix also has the connection from
+    # A to C, on which no probability depends.
+    following = [(b, c, 0) for a, b, c in utils.all_states(3)]
+    cm = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]])
     substrate = pyphi.Substrate(
-        marginals=[marginal(), marginal()], state_space=(0, 1, 2)
+        np.array(following, dtype=float), cm=cm, unit_labels=("A", "B", "C")
     )
-    return pyphi.System(substrate, state=(2, 0))
+    expected = {("B", "A"), ("C", "B")}
+    for drawn in (substrate, pyphi.System(substrate, (0, 0, 0))):
+        _, axes = visualize.plot_system(drawn)
+        assert arrows(axes) == expected
 
 
-def test_system_graph_kary_colors():
-    from matplotlib.colors import to_rgb
-
-    from pyphi.visualize.connectivity import _system_graph
-
-    _g, colors = _system_graph(_k3_system())
-    assert len(colors) == 2
-    # In-system units interpolate lightblue -> darkblue by state intensity:
-    # state 2 of 3 is the dark end, state 0 the light end.
-    assert np.allclose(colors[0], to_rgb("darkblue"))
-    assert np.allclose(colors[1], to_rgb("lightblue"))
+def test_connections_that_are_cut_are_not_drawn():
+    system = examples.xor_system()
+    partition = system.sia().partition
+    _, axes = visualize.plot_system(system.apply_partition(partition))
+    cut = partition.apply_cut(system.substrate.cm)
+    labels = system.unit_labels
+    expected = {(labels[i], labels[j]) for i, j in zip(*np.nonzero(cut), strict=True)}
+    assert arrows(axes) == expected != arrows(visualize.plot_system(system)[1])
 
 
-def test_plot_system_kary_draws():
-    from pyphi.visualize.connectivity import plot_system
-
-    fig, ax = plt.subplots()
-    plot_system(_k3_system(), ax=ax)
-    assert len(ax.texts) == 2
-    plt.close(fig)
-
-
-def test_plot_tpm_kary_integer_labels():
-    from pyphi.visualize import plot_tpm
-
-    tpm = np.full((3, 3), 1 / 3)
-    fig, ax = plot_tpm(tpm)
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["0", "1", "2"]
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["0", "1", "2"]
-    plt.close(fig)
+def test_units_are_on_a_circle_clockwise_from_the_left():
+    state = np.random.get_state()[1].copy()
+    _, axes = visualize.plot_graph(np.ones((4, 4)))
+    expected = {"0": (-1, 0), "1": (0, 1), "2": (1, 0), "3": (0, -1)}
+    where = positions(axes)
+    assert set(where) == set(expected)
+    for node, point in expected.items():
+        np.testing.assert_allclose(where[node], point, atol=1e-9)
+    # The caller's random numbers stay as they were.
+    np.testing.assert_array_equal(np.random.get_state()[1], state)
 
 
-def test_plot_tpm_nonsquare_uses_integer_labels():
-    from pyphi.visualize import plot_tpm
-
-    # A 16x4 array is not a state-by-state TPM; bit-string labels would be
-    # wrong on both axes, so integer state indices are used.
-    tpm = np.full((16, 4), 0.25)
-    fig, ax = plot_tpm(tpm)
-    assert [t.get_text() for t in ax.get_xticklabels()] == [str(i) for i in range(4)]
-    assert [t.get_text() for t in ax.get_yticklabels()] == [str(i) for i in range(16)]
-    plt.close(fig)
+def test_a_network_can_have_positions_of_its_own():
+    where = {"A": (0, 0), "B": (3, 1), "C": (5, -2)}
+    _, axes = visualize.plot_system(examples.xor_substrate(), pos=where)
+    assert positions(axes) == where
 
 
-def test_plot_tpm_explicit_states():
-    from pyphi.visualize import plot_tpm
-
-    tpm = np.full((3, 3), 1 / 3)
-    fig, ax = plot_tpm(tpm, states=["L", "M", "H"])
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["L", "M", "H"]
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["L", "M", "H"]
-    plt.close(fig)
-
-
-# --- plot_dynamics: one color per state -----------------------------------
-
-
-def test_plot_dynamics_gives_every_state_of_a_kary_unit_its_own_color():
-    """A fixed 0-to-1 color range draws the states 1 and 2 of a ternary
-    unit in the same color."""
-    from pyphi.visualize.dynamics import plot_dynamics
-
-    data = np.array([[0, 1, 2], [2, 2, 0]])
-    fig, ax = plot_dynamics(data)
-    image = ax.get_images()[0]
-    assert image.get_clim() == (-0.5, 2.5)
-    assert image.cmap.N == 3
-    colors = {state: tuple(image.cmap(image.norm(state))) for state in (0, 1, 2)}
-    assert len(set(colors.values())) == 3
-    plt.close(fig)
+@pytest.mark.parametrize("n_units", [1, 2])
+def test_self_connections_of_small_networks_can_be_seen(n_units):
+    figure, axes = visualize.plot_graph(np.ones((n_units, n_units)))
+    figure.canvas.draw()
+    loops = [p for p in axes.patches if np.allclose(*p._posA_posB)]
+    assert len(loops) == n_units
+    for loop in loops:
+        box = loop.get_window_extent()
+        # Larger than the circle of the node, and inside the frame.
+        assert box.height > np.sqrt(700) * figure.dpi / 72
+        assert axes.bbox.y0 <= box.y0 < box.y1 <= axes.bbox.y1
 
 
-def test_plot_dynamics_binary_colors_are_the_ends_of_the_colormap():
-    from pyphi.visualize.dynamics import plot_dynamics
-
-    fig, ax = plot_dynamics(np.array([[0, 1], [1, 0]]))
-    image = ax.get_images()[0]
-    base = plt.get_cmap(plt.rcParams["image.cmap"])
-    assert np.allclose(image.cmap(image.norm(0)), base(0.0))
-    assert np.allclose(image.cmap(image.norm(1)), base(1.0))
-    # An all-zero trajectory keeps the two-state scale.
-    fig2, ax2 = plot_dynamics(np.zeros((3, 2), dtype=int))
-    assert ax2.get_images()[0].get_clim() == (-0.5, 1.5)
-    plt.close(fig)
-    plt.close(fig2)
+def test_colors_show_which_units_belong_to_the_system_and_their_states():
+    substrate = random_substrate((3, 3, 2, 2), seed=1, unit_labels=("A", "B", "C", "D"))
+    _, axes = visualize.plot_system(pyphi.System(substrate, (2, 0, 1, 0), subset=(0, 1)))
+    nodes = axes.collections[0].get_facecolor()[:, :3]
+    expected = ["steelblue", "lightblue", "darkgrey", "lightgrey"]
+    np.testing.assert_allclose(nodes, [to_rgb(color) for color in expected])
+    # A state between the lowest and the highest has a color between theirs.
+    _, axes = visualize.plot_system(pyphi.System(substrate, (1, 0, 1, 0), subset=(0, 1)))
+    middle = axes.collections[0].get_facecolor()[0, :3]
+    ends = [to_rgb("lightblue"), to_rgb("steelblue")]
+    np.testing.assert_allclose(middle, np.mean(ends, axis=0))
 
 
-def test_plot_dynamics_num_states_fixes_the_scale():
-    from pyphi.visualize.dynamics import plot_dynamics
-
-    fig, ax = plot_dynamics(np.array([[0, 1], [1, 0]]), num_states=4)
-    assert ax.get_images()[0].get_clim() == (-0.5, 3.5)
-    plt.close(fig)
-    with pytest.raises(ValueError, match="holds the state 2, but num_states is 2"):
-        plot_dynamics(np.array([[0, 2]]), num_states=2)
-    with pytest.raises(ValueError, match="non-negative"):
-        plot_dynamics(np.array([[0, -1]]))
-    plt.close("all")
-
-
-def test_plot_dynamics_redrawing_into_axes_keeps_one_colorbar():
-    """A second call into the same axes replaces the first colorbar."""
-    from pyphi.visualize.dynamics import plot_dynamics
-
-    fig, ax = plt.subplots()
-    plot_dynamics(np.array([[0, 1], [1, 0]]), ax=ax)
-    assert len(fig.axes) == 2
-    returned = plot_dynamics(np.array([[0, 2], [1, 0]]), ax=ax)
-    assert returned == (fig, ax)
-    assert len(fig.axes) == 2
-    assert [t.get_text() for t in fig.axes[1].get_yticklabels()] == ["0", "1", "2"]
-    plt.close(fig)
-
-
-# --- state_by_state and plot_tpm on substrates ----------------------------
-
-
-def _reference_state_by_state(substrate):
-    """The matrix entry by entry: the product over units of each unit's
-    next-state probability, read from the joint conditional array."""
-    from pyphi import utils
-
-    factored = substrate.factored_tpm
-    sizes = factored.alphabet_sizes
-    states = list(utils.all_states(sizes))
-    joint = factored.to_joint()
-    matrix = np.zeros((len(states), len(states)))
-    for i, current in enumerate(states):
-        for j, following in enumerate(states):
-            matrix[i, j] = np.prod(
-                [joint[current][unit, following[unit]] for unit in range(len(sizes))]
-            )
-    return matrix
-
-
-@pytest.mark.parametrize(
-    "alphabet", [(2,), (2, 2), (2, 2, 2), (3, 3), (3, 2), (2, 3, 4), (4, 2, 3, 2)]
-)
-def test_state_by_state_matches_the_entrywise_product(alphabet):
-    from pyphi.visualize.connectivity import state_by_state
-
-    substrate = random_substrate(alphabet, seed=2026)
-    found = state_by_state(substrate)
-    num_states = int(np.prod(alphabet))
-    assert found.shape == (num_states, num_states)
-    np.testing.assert_allclose(found, _reference_state_by_state(substrate), atol=1e-14)
-    np.testing.assert_allclose(found.sum(axis=1), 1.0)
-    # The TPM object gives the same matrix as the substrate that holds it.
-    assert np.array_equal(state_by_state(substrate.factored_tpm), found)
-
-
-def test_state_by_state_of_a_deterministic_example_is_little_endian():
-    """Row and column order is that of ``utils.all_states``: the first unit
-    varies fastest."""
-    from pyphi import examples
-    from pyphi import utils
-    from pyphi.visualize.connectivity import state_by_state
-
-    substrate = examples.basic_substrate()
-    matrix = state_by_state(substrate)
-    states = list(utils.all_states(3))
-    system_state = (1, 0, 0)
-    row = matrix[states.index(system_state)]
-    assert sorted(row) == [0.0] * 7 + [1.0]
-    # OR, COPY, XOR of the basic example: (1, 0, 0) is followed by (0, 0, 1).
-    assert states[int(row.argmax())] == (0, 0, 1)
-
-
-def test_plot_tpm_draws_a_substrate_with_its_own_state_labels():
-    from pyphi import examples
-    from pyphi.visualize import plot_tpm
-    from pyphi.visualize.connectivity import state_by_state
-
-    substrate = examples.basic_substrate()
-    for argument in (substrate, substrate.factored_tpm):
-        fig, ax = plot_tpm(argument)
-        image = ax.get_images()[0].get_array()
-        assert np.array_equal(image, state_by_state(substrate))
-        expected = ["000", "100", "010", "110", "001", "101", "011", "111"]
-        assert [t.get_text() for t in ax.get_xticklabels()] == expected
-        assert [t.get_text() for t in ax.get_yticklabels()] == expected
-        plt.close(fig)
-
-
-def test_plot_tpm_labels_a_mixed_alphabet_substrate_by_state():
-    """Nine states of two ternary units are not labeled as integer indices
-    or as bit strings: each label gives the two units' states."""
-    from pyphi.visualize import plot_tpm
-
-    fig, ax = plot_tpm(random_substrate((3, 3), seed=1))
-    expected = ["00", "10", "20", "01", "11", "21", "02", "12", "22"]
-    assert [t.get_text() for t in ax.get_xticklabels()] == expected
-    plt.close(fig)
-    # A bare 4 × 4 array is read as two binary units. A substrate of one
-    # four-state unit is labeled with that unit's four states.
-    fig, ax = plot_tpm(random_substrate((4,), seed=1))
-    assert [t.get_text() for t in ax.get_xticklabels()] == ["0", "1", "2", "3"]
-    plt.close(fig)
-    fig, ax = plot_tpm(random_substrate((3, 2), seed=1))
-    assert [t.get_text() for t in ax.get_yticklabels()] == [
-        "00",
-        "10",
-        "20",
-        "01",
-        "11",
-        "21",
-    ]
-    plt.close(fig)
-
-
-def test_plot_tpm_refuses_a_state_space_too_large_to_draw():
-    """Thirteen binary units are 8,192 states and 67 million cells; the
-    refusal comes before the matrix is built."""
-    import pyphi
-    from pyphi.visualize import plot_tpm
-    from pyphi.visualize.connectivity import MAX_TPM_STATES
-    from pyphi.visualize.connectivity import state_by_state
-
-    n = 13
-    # Every unit has no inputs and is ON with probability one half.
-    marginals = [np.full((*((1,) * n), 2), 0.5) for _ in range(n)]
-    substrate = pyphi.Substrate(marginals=marginals, cm=np.zeros((n, n), dtype=int))
-    assert 2**n > MAX_TPM_STATES
-    for function in (plot_tpm, state_by_state):
-        with pytest.raises(ValueError, match="8,192 states") as excinfo:
-            function(substrate)
-        assert "max_states=None" in str(excinfo.value)
-    with pytest.raises(ValueError, match="more than the 4 states"):
-        state_by_state(random_substrate((2, 2, 2), seed=0), max_states=4)
-    assert state_by_state(random_substrate((2, 2), seed=0), max_states=4).shape == (
-        4,
-        4,
-    )
-    # A bare array is held to the same limit.
-    with pytest.raises(ValueError, match="5,000 states"):
-        plot_tpm(np.zeros((5000, 2)))
-    assert not plt.get_fignums()
-
-
-def test_plot_tpm_explains_what_it_cannot_draw():
-    from pyphi import examples
-    from pyphi.visualize import plot_tpm
-
-    with pytest.raises(TypeError, match=r"not a System; pass system\.substrate"):
-        plot_tpm(examples.basic_system())
-    with pytest.raises(TypeError, match="does not hold numbers"):
-        plot_tpm(np.array([["a", "b"], ["c", "d"]], dtype=object))
-    with pytest.raises(ValueError, match=r"2-D array, but got one of shape \(2, 2, 2\)"):
-        plot_tpm(np.zeros((2, 2, 2)))
-    assert not plt.get_fignums()
-
-
-# --- plot_system and plot_graph -------------------------------------------
-
-
-def test_plot_system_draws_a_substrate():
-    from pyphi import examples
-    from pyphi.visualize.connectivity import plot_system
-
-    substrate = examples.basic_substrate()
-    fig, ax = plt.subplots()
-    assert plot_system(substrate, ax=ax) == (fig, ax)
-    assert sorted(t.get_text() for t in ax.texts) == ["A", "B", "C"]
-    plt.close(fig)
+def test_what_is_not_a_network_is_refused():
     with pytest.raises(TypeError, match="a System or a Substrate, not a int"):
-        plot_system(3)
-
-
-def test_plot_graph_reads_a_connectivity_matrix():
-    from pyphi.visualize import plot_graph
-
-    cm = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]])
-    fig, ax = plt.subplots()
-    assert plot_graph(cm, ax=ax) == (fig, ax)
-    assert sorted(t.get_text() for t in ax.texts) == ["0", "1", "2"]
-    plt.close(fig)
+        visualize.plot_system(3)
     for wrong in (np.zeros((2, 3)), np.zeros(4), object()):
         with pytest.raises(TypeError, match="square connectivity matrix"):
-            plot_graph(wrong)
+            visualize.plot_graph(wrong)
+    assert not plt.get_fignums()
 
 
 # --- distributions ----------------------------------------------------------
@@ -619,3 +372,200 @@ def test_repertoires_of_an_analysis():
     assert sum(heights(effect.containers[0])) == pytest.approx(1)
     with pytest.raises(ValueError, match="not this system's state"):
         visualize.plot_repertoires(examples.basic_system(), analysis)
+
+
+# --- Ising units ------------------------------------------------------------
+
+
+def test_each_state_is_marked_on_the_curve_of_an_ising_unit():
+    weights = np.array([[0.0, 1.0, -0.5], [1.0, 0.0, 0.5], [0.3, 0.2, 0.0]])
+    _, axes = ising.plot(weights, temperature=0.7, field=0.2, spin=1)
+
+    def probability(x):
+        return 1 / (1 + np.exp(-(np.asarray(x) - 0.2) / 0.7))
+
+    curve = axes.lines[-1]
+    np.testing.assert_allclose(curve.get_ydata(), probability(curve.get_xdata()))
+    marks = axes.collections[0].get_offsets()
+    np.testing.assert_allclose(marks[:, 1], probability(marks[:, 0]))
+    # The state of B does not matter to B, so there are two states at each point.
+    shown = {}
+    for text in axes.texts:
+        for state in text.get_text().split("\n"):
+            shown[state] = text.xy[0]
+    expected = {
+        "".join(map(str, state)): binary2spin(state) @ weights[:, 1]
+        for state in utils.all_states(3)
+    }
+    assert shown == pytest.approx(expected)
+
+
+def test_the_curve_of_an_ising_unit():
+    _, axes = ising.plot_sigmoid([-1, 2, 5], temperature=2, field=2)
+    curve = axes.lines[-1]
+    np.testing.assert_allclose(
+        curve.get_ydata(), [1 / (1 + np.exp(1.5)), 0.5, 0.8175745]
+    )
+
+
+# --- dynamics ---------------------------------------------------------------
+
+
+def test_dynamics_show_the_state_of_each_unit_over_time():
+    data = np.array([[0, 1, 0], [1, 0, 2]])
+    _, axes = visualize.plot_dynamics(data, unit_labels=["A", "B", "C"], title="run 1")
+    image = axes.get_images()[0]
+    np.testing.assert_array_equal(image.get_array(), data.T)
+    assert names(axes.yaxis) == ["A", "B", "C"]
+    assert (axes.get_xlabel(), axes.get_ylabel()) == ("time step", "unit")
+    assert axes.get_title() == "run 1"
+    # Each state has a color of its own.
+    assert image.get_clim() == (-0.5, 2.5)
+    assert len({tuple(image.cmap(image.norm(state))) for state in (0, 1, 2)}) == 3
+
+
+def test_binary_states_have_the_colors_at_the_ends_of_the_scale():
+    for data in ([[0, 1], [1, 0]], np.zeros((3, 2), dtype=int)):
+        _, axes = visualize.plot_dynamics(data)
+        image = axes.get_images()[0]
+        scale = plt.get_cmap(plt.rcParams["image.cmap"])
+        assert np.allclose(image.cmap(image.norm(0)), scale(0.0))
+        assert np.allclose(image.cmap(image.norm(1)), scale(1.0))
+
+
+def test_the_number_of_states_fixes_the_colors_of_dynamics():
+    _, axes = visualize.plot_dynamics([[0, 1], [1, 0]], num_states=4)
+    assert axes.get_images()[0].get_clim() == (-0.5, 3.5)
+    with pytest.raises(ValueError, match="holds the state 2, but num_states is 2"):
+        visualize.plot_dynamics([[0, 2]], num_states=2)
+    with pytest.raises(ValueError, match="non-negative"):
+        visualize.plot_dynamics([[0, -1]])
+
+
+def test_dynamics_drawn_again_into_the_same_axes_keep_one_color_bar():
+    figure, axes = plt.subplots()
+    visualize.plot_dynamics([[0, 1], [1, 0]], ax=axes)
+    assert len(figure.axes) == 2
+    visualize.plot_dynamics([[0, 2], [1, 0]], ax=axes)
+    assert len(figure.axes) == 2
+    assert names(figure.axes[1].yaxis) == ["0", "1", "2"]
+
+
+# --- transition probabilities -----------------------------------------------
+
+
+def entrywise_product(substrate):
+    """Return the state-by-state matrix, computed entry by entry.
+
+    Each entry is the product over units of the unit's next-state probability, read
+    from the joint conditional array.
+    """
+    factored = substrate.factored_tpm
+    sizes = factored.alphabet_sizes
+    states = list(utils.all_states(sizes))
+    joint = factored.to_joint()
+    matrix = np.zeros((len(states), len(states)))
+    for i, current in enumerate(states):
+        for j, following in enumerate(states):
+            matrix[i, j] = np.prod(
+                [joint[current][unit, following[unit]] for unit in range(len(sizes))]
+            )
+    return matrix
+
+
+@pytest.mark.parametrize(
+    "alphabet", [(2,), (2, 2), (2, 2, 2), (3, 3), (3, 2), (2, 3, 4), (4, 2, 3, 2)]
+)
+def test_state_by_state_matches_the_entrywise_product(alphabet):
+    substrate = random_substrate(alphabet, seed=2026)
+    found = state_by_state(substrate)
+    num_states = int(np.prod(alphabet))
+    assert found.shape == (num_states, num_states)
+    np.testing.assert_allclose(found, entrywise_product(substrate), atol=1e-14)
+    np.testing.assert_allclose(found.sum(axis=1), 1.0)
+    # The TPM object gives the same matrix as the substrate that holds it.
+    assert np.array_equal(state_by_state(substrate.factored_tpm), found)
+
+
+def test_state_by_state_of_a_deterministic_example_is_little_endian():
+    """Rows and columns are in the order of ``utils.all_states``: the first unit
+    varies fastest."""
+    matrix = state_by_state(examples.basic_substrate())
+    states = list(utils.all_states(3))
+    row = matrix[states.index((1, 0, 0))]
+    assert sorted(row) == [0.0] * 7 + [1.0]
+    # OR, COPY, XOR of the basic example: (1, 0, 0) is followed by (0, 0, 1).
+    assert states[int(row.argmax())] == (0, 0, 1)
+
+
+def test_a_tpm_is_drawn_with_the_states_of_its_substrate():
+    substrate = examples.basic_substrate()
+    states = ["000", "100", "010", "110", "001", "101", "011", "111"]
+    for argument in (substrate, substrate.factored_tpm):
+        figure, axes = visualize.plot_tpm(argument)
+        image = axes.get_images()[0]
+        np.testing.assert_array_equal(image.get_array(), state_by_state(substrate))
+        assert names(axes.xaxis) == names(axes.yaxis) == states
+        titles = (axes.get_xlabel(), axes.get_ylabel(), figure.axes[1].get_ylabel())
+        assert titles == ("next state", "current state", "probability")
+    _, axes = substrate.plot(xticks_top=False)
+    assert names(axes.xaxis) == states
+    assert axes.xaxis.get_label_position() == "bottom"
+
+
+def test_a_state_is_written_with_the_names_of_the_states_of_the_units():
+    marginals = random_substrate((3, 2), seed=1).factored_tpm.factors
+    space = (("low", "mid", "high"), (0, 1))
+    substrate = pyphi.Substrate(marginals=marginals, state_space=space)
+    _, axes = visualize.plot_tpm(substrate)
+    expected = ["low,0", "mid,0", "high,0", "low,1", "mid,1", "high,1"]
+    assert names(axes.xaxis) == names(axes.yaxis) == expected
+
+
+def test_the_states_of_an_array_are_binary_or_numbered():
+    _, axes = visualize.plot_tpm(np.eye(4))
+    assert names(axes.xaxis) == names(axes.yaxis) == ["00", "10", "01", "11"]
+    # One unit with four states, and not two units with two.
+    _, axes = visualize.plot_tpm(random_substrate((4,), seed=1))
+    assert names(axes.xaxis) == ["0", "1", "2", "3"]
+    _, axes = visualize.plot_tpm(np.full((3, 3), 1 / 3))
+    assert names(axes.xaxis) == names(axes.yaxis) == ["0", "1", "2"]
+    _, axes = visualize.plot_tpm(np.full((3, 3), 1 / 3), states=["L", "M", "H"])
+    assert names(axes.xaxis) == names(axes.yaxis) == ["L", "M", "H"]
+    # A 16 × 4 array is not a state-by-state TPM.
+    _, axes = visualize.plot_tpm(np.full((16, 4), 0.25))
+    assert names(axes.xaxis) == [str(i) for i in range(4)]
+    assert names(axes.yaxis) == [str(i) for i in range(16)]
+    with pytest.raises(ValueError, match="3 labels for a matrix of shape"):
+        visualize.plot_tpm(np.eye(4), states=["L", "M", "H"])
+
+
+def test_a_state_space_too_large_to_draw_is_refused():
+    """Thirteen binary units are 8,192 states and 67 million cells; the refusal comes
+    before the matrix is built."""
+    n = 13
+    # Every unit has no inputs and is ON with probability one half.
+    marginals = [np.full((*((1,) * n), 2), 0.5) for _ in range(n)]
+    substrate = pyphi.Substrate(marginals=marginals, cm=np.zeros((n, n), dtype=int))
+    assert 2**n > MAX_TPM_STATES
+    for function in (visualize.plot_tpm, state_by_state):
+        with pytest.raises(ValueError, match=r"8,192 states.*max_states=None"):
+            function(substrate)
+    with pytest.raises(ValueError, match="more than the 4 states"):
+        state_by_state(random_substrate((2, 2, 2), seed=0), max_states=4)
+    small = random_substrate((2, 2), seed=0)
+    assert state_by_state(small, max_states=4).shape == (4, 4)
+    # A bare array is held to the same limit.
+    with pytest.raises(ValueError, match="5,000 states"):
+        visualize.plot_tpm(np.zeros((5000, 2)))
+    assert not plt.get_fignums()
+
+
+def test_what_is_not_a_tpm_is_refused():
+    with pytest.raises(TypeError, match=r"not a System; pass system\.substrate"):
+        visualize.plot_tpm(examples.basic_system())
+    with pytest.raises(TypeError, match="does not hold numbers"):
+        visualize.plot_tpm(np.array([["a", "b"], ["c", "d"]], dtype=object))
+    with pytest.raises(ValueError, match=r"2-D array, but got one of shape \(2, 2, 2\)"):
+        visualize.plot_tpm(np.zeros((2, 2, 2)))
+    assert not plt.get_fignums()

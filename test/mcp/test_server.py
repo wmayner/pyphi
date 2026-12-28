@@ -1460,21 +1460,9 @@ def test_ces_views_match_library_views():
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
 def test_plot_closes_matplotlib_figures_on_errors(basic_handle, monkeypatch):
     import matplotlib.pyplot as plt
-
-    from pyphi import visualize
+    from matplotlib.figure import Figure
 
     before = plt.get_fignums()
-
-    def boom(*_args, **_kwargs):
-        raise RuntimeError("plot_graph exploded")
-
-    monkeypatch.setattr(visualize, "plot_graph", boom)
-    with pytest.raises(RuntimeError, match="plot_graph exploded"):
-        srv.plot(basic_handle, kind="connectivity")
-    assert plt.get_fignums() == before
-
-    # Savefig failure inside _render_figure also closes the figure.
-    from matplotlib.figure import Figure
 
     def bad_save(self, *_args, **_kwargs):
         raise OSError("disk full")

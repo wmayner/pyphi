@@ -12,7 +12,6 @@ import matplotlib
 
 matplotlib.use("Agg", force=True)
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
@@ -305,82 +304,3 @@ def test_scoped_and_kary_ces_render_all_five_views():
         for view in ("lattice", "hypergraph", "scatter", "matrix", "spectrum"):
             fig = plot_ces(k3_ces, view=view)
             assert fig is not None
-
-
-# ---------------------------------------------------------------------------
-# 4. Matplotlib modernization, Theme support, OO purity, Substrate.plot
-# ---------------------------------------------------------------------------
-
-
-def test_matplotlib_theme_applies_consistently_across_helpers():
-    from pyphi.visualize import ising
-    from pyphi.visualize import plot_distribution
-    from pyphi.visualize import plot_dynamics
-    from pyphi.visualize import plot_graph
-    from pyphi.visualize import plot_system
-    from pyphi.visualize import plot_tpm
-
-    dark = dataclasses.replace(DEFAULT_THEME, background="#111111", colorscale="Plasma")
-    sys_xor = examples.xor_system()
-
-    fig, ax = plot_tpm(examples.basic_substrate(), theme=dark)
-    assert ax.get_images()[0].cmap.name == "plasma"
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_dynamics(np.array([[0, 1], [1, 0]]), theme=dark)
-    assert ax.get_images()[0].cmap.name == "plasma"
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_system(sys_xor, ax=plt.subplots()[1], theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_graph(np.array([[0, 1], [1, 0]]), ax=plt.subplots()[1], theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_distribution(np.array([0.25, 0.75]), theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = ising.plot(
-        np.array([[0.0, 1.0], [1.0, 0.0]]), temperature=1.0, field=0.0, theme=dark
-    )
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-
-def test_plot_distribution_and_plot_tpm_respect_explicit_ax_without_gcf_leak():
-    from pyphi.visualize import plot_distribution
-    from pyphi.visualize import plot_tpm
-
-    fig_target, ax_target = plt.subplots()
-    fig_other, _ = plt.subplots()  # now plt.gcf() is fig_other!
-    assert plt.gcf() is fig_other
-
-    ret_fig, ret_ax = plot_distribution(np.array([0.5, 0.5]), ax=ax_target)
-    assert ret_fig is fig_target and ret_ax is ax_target
-
-    fig_tpm_target, ax_tpm_target = plt.subplots()
-    fig_tpm_other, _ = plt.subplots()
-    assert plt.gcf() is fig_tpm_other
-    ret_fig2, ret_ax2 = plot_tpm(np.eye(2), ax=ax_tpm_target)
-    assert ret_fig2 is fig_tpm_target and ret_ax2 is ax_tpm_target
-    plt.close("all")
-
-
-def test_substrate_plot_vectorized_matches_state_by_state():
-    from pyphi.visualize import state_by_state
-
-    rng = np.random.default_rng(7)
-    marginals = [
-        (m := rng.uniform(size=(3, 2, k))) / m.sum(axis=-1, keepdims=True)
-        for k in (3, 2)
-    ]
-    sub = pyphi.Substrate(marginals=marginals, state_space=(("a", "b", "c"), (0, 1)))
-    fig, ax = sub.plot()
-    img = ax.get_images()[0].get_array()
-    np.testing.assert_allclose(img, state_by_state(sub), atol=1e-14)
-    plt.close(fig)

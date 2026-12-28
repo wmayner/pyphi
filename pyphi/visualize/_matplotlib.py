@@ -10,6 +10,19 @@ from typing import Any
 from pyphi.visualize._deps import require_matplotlib
 from pyphi.visualize.theme import Theme
 
+# The color scales of Plotly that have another name in Matplotlib.
+_COLORMAPS = {
+    "greys": "Greys",
+    "blues": "Blues",
+    "greens": "Greens",
+    "oranges": "Oranges",
+    "purples": "Purples",
+    "reds": "Reds",
+    "rdbu": "RdBu",
+    "picnic": "coolwarm",
+    "portland": "turbo",
+}
+
 # Width of a digit and height of a line of text, relative to the size of the font.
 _DIGIT = 0.6
 _LINE = 1.2
@@ -24,6 +37,14 @@ def new_axes(ax: Any, figsize: tuple[float, float] | None, rows: int = 1) -> Any
         return ax
     plt = require_matplotlib()
     return plt.subplots(rows, figsize=figsize, layout="constrained")[1]
+
+
+def colormap(theme: Theme | None, default: str) -> str:
+    """Return the name of the colormap of a theme, or ``default`` without a theme."""
+    if theme is None:
+        return default
+    name = theme.colorscale.lower()
+    return _COLORMAPS.get(name, name)
 
 
 def css_color(color: str) -> Any:
