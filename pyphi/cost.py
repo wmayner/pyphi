@@ -35,6 +35,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.graph import _components
 from pyphi.models.pandas import ToPandasMixin
 
 if TYPE_CHECKING:
@@ -1094,32 +1095,6 @@ def _classify_system_solver(
     return "enumerated", None
 
 
-def _weakly_connected_components(cm: np.ndarray) -> list[tuple[int, ...]]:
-    """Partition ``range(len(cm))`` into weakly connected components."""
-    n = cm.shape[0]
-    cm_bool = np.asarray(cm, dtype=bool)
-    undirected = cm_bool | cm_bool.T
-    visited = [False] * n
-    components: list[tuple[int, ...]] = []
-    for start in range(n):
-        if visited[start]:
-            continue
-        stack = [start]
-        visited[start] = True
-        comp: list[int] = []
-        while stack:
-            u = stack.pop()
-            comp.append(u)
-            for v in np.flatnonzero(undirected[u]):
-                vi = int(v)
-                if not visited[vi]:
-                    visited[vi] = True
-                    stack.append(vi)
-        comp.sort()
-        components.append(tuple(comp))
-    return components
-
-
 def _dense_pair_totals(size: int, formula: Any, fast_mech: bool) -> tuple[int, int, int]:
     """Return ``(purview_evaluations, sweeps, work_units)`` for a dense component."""
     from pyphi.direction import Direction
@@ -1231,7 +1206,7 @@ def _count_unscoped_distinctions(
         # Irreducible (mechanism, purview) pairs lie within a single weakly
         # connected component of ``cm``. Modular or disconnected substrates can
         # therefore be counted exactly even when ``2^m`` exceeds ``limit``.
-        components = _weakly_connected_components(cm)
+        components = _components(cm, "weak")
         sparse_work = 0
         dense_flags: list[bool] = []
         for comp in components:

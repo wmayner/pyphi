@@ -202,6 +202,28 @@ def test_topology_helpers_dag_detection():
     assert graph.out_degree(sub) == {0: 0, 1: 1}
 
 
+def test_components_and_cycles_agree_with_networkx():
+    import networkx as nx
+
+    rng = np.random.default_rng(0)
+    acyclic = 0
+    for density in np.repeat([0.05, 0.1, 0.2, 0.3], 15):
+        cm = (rng.random((6, 6)) < density).astype(int)
+        sub = Substrate(np.full((64, 6), 0.5), cm=cm)
+        network = nx.from_numpy_array(cm, create_using=nx.DiGraph)
+        groups = graph.strongly_connected_components(sub, "declared")
+        assert {frozenset(group) for group in groups} == {
+            frozenset(group) for group in nx.strongly_connected_components(network)
+        }
+        # A group comes after all groups that it has connections to.
+        position = {unit: i for i, group in enumerate(groups) for unit in group}
+        assert all(position[a] >= position[b] for a, b in network.edges)
+        is_dag = graph.is_dag(sub, "declared")
+        assert is_dag is nx.is_directed_acyclic_graph(network)
+        acyclic += is_dag
+    assert 0 < acyclic < 60
+
+
 # --- DBN export ---------------------------------------------------------------
 
 
