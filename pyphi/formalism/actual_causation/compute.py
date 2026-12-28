@@ -35,6 +35,7 @@ from pyphi.models import AcSystemIrreducibilityAnalysis
 from pyphi.models import CausalLink
 from pyphi.models import DirectedAccount
 from pyphi.models import DirectedJointPartition
+from pyphi.models import NullCut
 from pyphi.models import NullResultReason
 from pyphi.models import _null_ac_ria
 from pyphi.models import _null_ac_sia
@@ -559,7 +560,18 @@ def _sia(transition, direction, **options):
     -------
     AcSystemIrreducibilityAnalysis
         The analysis for the minimum information partition.
+
+    Raises
+    ------
+    ValueError
+        If the transition is already partitioned.
     """
+    if not isinstance(transition.partition, NullCut):
+        raise ValueError(
+            "𝒜 compares a transition with each of its partitions, so it isn't defined "
+            "for a transition that is already partitioned; "
+            "`transition.apply_partition(None)` restores its connections"
+        )
     log.info("Calculating big-alpha for %s...", transition)
 
     if not transition:

@@ -1562,6 +1562,20 @@ def test_sia_of_an_unconnected_transition_has_its_account():
     assert sia.partitioned_account == account
 
 
+def test_sia_of_a_partitioned_transition_is_refused():
+    """𝒜 compares the intact transition with its partitions."""
+    transition = actual.Transition(
+        examples.actual_causation_substrate(), (1, 0), (1, 0), (0, 1), (0, 1)
+    )
+    # OR has no effect.
+    partition = ac_cut(Direction.EFFECT, Part((0,), ()), Part((1,), (0, 1)))
+    partitioned = transition.apply_partition(partition)
+    with pytest.raises(ValueError, match="already partitioned"):
+        actual.sia(partitioned)
+    with IIT_4_CONFIG:
+        assert actual.sia(partitioned.apply_partition(None)) == actual.sia(transition)
+
+
 def test_signed_account_excludes_zero_alpha():
     substrate = Substrate([[0.5], [0.5]], cm=[[1]])
     transition = actual.Transition(substrate, (0,), (1,), (0,), (0,))

@@ -1063,6 +1063,11 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
         separates only the units whose causes or effects are sought, so an
         unconnected unit among the candidates for a cause or effect changes nothing.
 
+    Raises
+    ------
+    ValueError
+        If the transition is already partitioned.
+
     Notes
     -----
     The search stops at the first partition with 𝒜 = 0. To compare all the
