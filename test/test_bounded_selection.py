@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import gc
-import tracemalloc
 import weakref
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +20,7 @@ from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import numerics
+from pyphi import partition
 from pyphi import resolve_ties
 from pyphi._selection import ExactSelectionFold
 from pyphi._selection import ReplaySpec
@@ -32,7 +33,6 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.formalism import iit4
 from pyphi.formalism import queries
-from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models import IIT3SystemIrreducibilityAnalysis
@@ -551,103 +551,64 @@ def test_custom_tie_strategy_disables_worker_combine_and_matches_reference() -> 
 
 
 # ---------------------------------------------------------------------------
-# 4. End-to-end bounded memory regression tests on exact fallbacks
+# 4. What the general search keeps
 # ---------------------------------------------------------------------------
 
 
-def test_mechanism_exact_fallback_memory_stays_bounded() -> None:
-    """Mechanism fallback memory stays flat across ~9x more partitions."""
-    rng = np.random.default_rng(42)
-    tpm = rng.uniform(0.05, 0.95, size=(2**5, 5))
-    sys = System(Substrate(tpm), (0,) * 5)
+@pytest.mark.parametrize("kind", ["mechanism", "system"])
+def test_search_keeps_only_the_best_partitions(kind, monkeypatch) -> None:
+    """The general search holds few results at a time, however many it computes.
 
+    Every result refers to its partition. A weak reference to the partition shows
+    whether the search still holds either of them.
+    """
+    tpm = np.random.default_rng(25).uniform(0.05, 0.95, size=(2**4, 4))
+    system = System(Substrate(tpm), (0,) * 4)
+    if kind == "mechanism":
+        schemes, name, number = partition.partition_types, "JOINT_PARTITION_ALL", 451
+        search = partial(
+            queries.find_mip, system, Direction.CAUSE, (0, 1, 2), (0, 1, 2, 3)
+        )
+    else:
+        schemes = partition.system_partition_types
+        name, number = "DIRECTED_SET_PARTITION", 150
+        search = system.sia
+
+    partitions = schemes[name]
+    references: list[weakref.ref] = []
+    alive: list[int] = []
+
+    def watched(*args, **kwargs):
+        for theta in partitions(*args, **kwargs):
+            references.append(weakref.ref(theta))
+            yield theta
+            del theta
+            alive.append(sum(ref() is not None for ref in references))
+
+    monkeypatch.setitem(schemes.store, "WATCHED", watched)
+    level = {"parallel": True, "sequential_threshold": 1, "chunksize": 16}
     with (
+        config.override(**presets.iit4_2026, parallel=False, progress_bars=False),
         config.override(
-            **presets.iit4_2026,
-            cache_repertoires=False,
-            parallel=False,
-            progress_bars=False,
-            shortcircuit_sia=False,
+            {f"iit.{kind}_partition_scheme": "WATCHED"}, shortcircuit_sia=False
         ),
-        _kernels.disabled(),
     ):
-        # Warm up one-time imports and caches.
-        queries.find_mip(sys, Direction.CAUSE, (0, 1, 2), (0, 1, 2))
-
-        peaks: list[int] = []
-        retained: list[int] = []
-        results = []
-        for purview in ((0, 1, 2, 3), (0, 1, 2, 3, 4)):
-            gc.collect()
-            tracemalloc.start()
-            ria = queries.find_mip(sys, Direction.CAUSE, (0, 1, 2, 3), purview)
-            _, peak = tracemalloc.get_traced_memory()
-            results.append((ria.phi, ria.partition_margin, ria.num_partition_ties))
-            del ria
-            gc.collect()
-            cur_after, _ = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            peaks.append(peak)
-            retained.append(cur_after)
-
-        # 4x5 has ~8.7x as many partitions as 4x4 (9,195 vs 1,055), yet peak
-        # memory stays nearly identical and post-sweep retained memory is tiny.
-        assert peaks[1] < peaks[0] * 1.5 + 256 * 1024
-        assert retained[1] < 256 * 1024
-
-        # Verify parallel thread fallback matches sequential exact values.
+        result = search()
+        assert result.phi > 0
+        assert len(alive) >= number
+        # The best partition, the next best and the one that is evaluated.
+        assert max(alive) <= 3
         with config.override(
             parallel=True,
-            parallel_mechanism_partition_evaluation={"parallel": True},
             parallel_backend="thread",
             parallel_workers=2,
+            parallel_partition_evaluation=level,
+            parallel_mechanism_partition_evaluation=level,
         ):
-            ria_par = queries.find_mip(sys, Direction.CAUSE, (0, 1, 2, 3), (0, 1, 2, 3))
-        assert (
-            ria_par.phi,
-            ria_par.partition_margin,
-            ria_par.num_partition_ties,
-        ) == results[0]
+            in_threads = search()
+    assert in_threads == result
+    assert in_threads.partition_margin == result.partition_margin
 
-
-def test_system_exact_fallback_memory_stays_bounded() -> None:
-    """System SIA exact fallback stays bounded across n=4 -> n=5."""
-    rng = np.random.default_rng(7)
-    s3 = System(Substrate(rng.uniform(0.05, 0.95, size=(8, 3))), (0, 0, 0))
-    s4 = System(Substrate(rng.uniform(0.05, 0.95, size=(16, 4))), (0, 0, 0, 0))
-    s5 = System(Substrate(rng.uniform(0.05, 0.95, size=(32, 5))), (0, 0, 0, 0, 0))
-
-    with (
-        config.override(
-            **presets.iit4_2026,
-            cache_repertoires=False,
-            parallel=False,
-            progress_bars=False,
-            shortcircuit_sia=False,
-        ),
-        _kernels.disabled(),
-    ):
-        s3.sia()
-        gc.collect()
-        tracemalloc.start()
-        res5 = s5.sia()
-        _, peak5 = tracemalloc.get_traced_memory()
-        sig5 = (res5.phi, res5.partition_margin, res5.runner_up)
-        del res5
-        gc.collect()
-        after5, _ = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-
-        assert peak5 < 4 * 1024 * 1024
-        assert after5 < 256 * 1024
-
-        # Confirm exact parity with parallel thread fallback and n=4 warm run.
-        _ = s4.sia()
-        with config.override(
-            parallel=True,
-            parallel_partition_evaluation={"parallel": True},
-            parallel_backend="thread",
-            parallel_workers=2,
-        ):
-            res5_par = s5.sia()
-        assert (res5_par.phi, res5_par.partition_margin, res5_par.runner_up) == sig5
+    del result, in_threads
+    gc.collect()
+    assert not any(ref() for ref in references)

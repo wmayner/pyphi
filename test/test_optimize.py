@@ -355,13 +355,18 @@ def test_optimize_takes_quantity_not_objective():
 def test_every_trajectory_row_matches_a_direct_analysis(formalism):
     """Each evaluated point's objective equals φ_s of the substrate at that
     point computed directly, and the best row is the reported optimum."""
+    # The two weights have different roles, so exchanging them would change φ_s.
     axis = weight_axes(
-        [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1), (1, 0)], temperature=0.25
+        [ising.probability] * 2,
+        FIG1A_WEIGHTS[:2, :2],
+        [(0, 1), (1, 1)],
+        temperature=0.25,
     )
+    state = STATE[:2]
     with pyphi.config.override(**pyphi.conf.presets.by_name[formalism]):
         result = optimize(
             axis,
-            STATE,
+            state,
             [(0.1, 1.3), (0.1, 1.3)],
             seed=11,
             popsize=3,
@@ -372,10 +377,10 @@ def test_every_trajectory_row_matches_a_direct_analysis(formalism):
         )
         df = result.to_pandas()
         direct = [
-            pyphi.analyze(axis(np.array([row["p0"], row["p1"]])), STATE, compute="sia")
+            pyphi.analyze(axis(np.array([row["p0"], row["p1"]])), state, compute="sia")
             for _, row in df.iterrows()
         ]
-        best = pyphi.analyze(axis(np.asarray(result.best_params)), STATE, compute="sia")
+        best = pyphi.analyze(axis(np.asarray(result.best_params)), state, compute="sia")
     assert any(sia.phi > 0 for sia in direct)
     for (_, row), sia in zip(df.iterrows(), direct, strict=True):
         assert row["objective"] == pytest.approx(float(sia.phi), rel=1e-10, abs=1e-10)

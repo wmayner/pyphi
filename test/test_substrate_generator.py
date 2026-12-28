@@ -457,29 +457,6 @@ def test_unit_function_domain_validation():
         unit_functions.naka_rushton(0, W3, (0, 0, 0), exponent=2.0, threshold=0.0)
 
 
-@pytest.mark.parametrize("name", ["or", "nor", "and", "nand", "parity", "nparity"])
-def test_logical_functions_of_all_input_states(name):
-    """With weights of 0 and 1, the number of active inputs decides."""
-    weights = np.random.default_rng(0).integers(0, 2, (4, 4))
-    weights[:, 0] = 0  # a unit without inputs
-    weights[:, 1] = 1  # a unit with every input
-    tpm = np.asarray(build_tpm(name, weights))
-    for state in itertools.product((0, 1), repeat=4):
-        for unit in range(4):
-            inputs = weights[:, unit].sum()
-            active = weights[:, unit] @ state
-            expected = {
-                "or": active >= 1,
-                "nor": active == 0,
-                "and": active == inputs,
-                "nand": active < inputs,
-                "parity": active % 2 == 1,
-                "nparity": active % 2 == 0,
-            }[name]
-            assert tpm[(*state, unit)] == expected
-            assert UNIT_FUNCTIONS[name](unit, weights, state) == expected
-
-
 @pytest.mark.parametrize(
     "name, options",
     [

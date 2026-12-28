@@ -1,9 +1,9 @@
 """Non-isomorphic substrates can specify identical cause-effect structures.
 
 The two-unit reducible examples share a CES down to the repertoires and
-relations under relabeling. Among 134 reachable deterministic two-unit
+relations under relabeling. Among 136 reachable deterministic two-unit
 cases with positive φₛ under IIT 4.0 (2023), four have empty structures
-and the other 130 have no collisions across isomorphism classes.
+and the other 132 have no collisions across isomorphism classes.
 
 Even sole complexes can share a structure. The three-unit witnesses
 include a reversible pair under the 2023 preset and a strictly positive
@@ -73,15 +73,14 @@ def _tie_states(specified_state):
     return {t.state for t in specified_state.ties} or {specified_state.state}
 
 
+def _system(tpm, state):
+    connectivity = np.ones((len(state),) * 2, dtype=int)
+    return System(Substrate(np.asarray(tpm, dtype=float), cm=connectivity), state)
+
+
 def _fingerprint_and_phi(tpm, state):
     """Compute the CES once and return its canonical fingerprint and system φ."""
-    system = System(
-        Substrate(
-            np.asarray(tpm, dtype=float), cm=np.ones((len(state),) * 2, dtype=int)
-        ),
-        state,
-    )
-    ces = system.ces()
+    ces = _system(tpm, state).ces()
     dists = [
         {
             "mech": tuple(d.mechanism),
@@ -221,32 +220,28 @@ def test_fingerprint_isomorphism_sanity():
 
 
 def test_exhaustive_n2_irreducible_systems_appear_complete():
-    """Compare all nonempty structures and their irreducible subset in one pass."""
-    irreducible = {}
-    all_systems = {}
+    """No two systems with φₛ > 0 have the same structure unless they are isomorphic."""
+    irreducible = nonempty = 0
+    classes = {}
     for flat in itertools.product((0.0, 1.0), repeat=8):
         tpm = np.array(flat, dtype=float).reshape(4, 2)
         # For a deterministic TPM the distinct rows are exactly the reachable
         # states. This visits 4 * (4**4 - 3**4) = 700 substrate-state pairs.
         for state in sorted(set(map(tuple, tpm.astype(int)))):
-            fp, phi = _fingerprint_and_phi(tpm, state)
+            if _system(tpm, state).sia().phi <= 1e-9:
+                continue
+            irreducible += 1
+            fp, _ = _fingerprint_and_phi(tpm, state)
             if not fp[0]:  # No distinctions.
                 continue
+            nonempty += 1
             iso_key = min(
                 (np.round(_relabel_tpm(tpm, p), 12).tobytes(), _relabel_state(state, p))
                 for p in itertools.permutations(range(2))
             )
-            all_systems.setdefault(fp, set()).add(iso_key)
-            if phi > 1e-9:
-                irreducible.setdefault(fp, set()).add(iso_key)
-    assert irreducible
-    irreducible_cex = [fp for fp, iso in irreducible.items() if len(iso) > 1]
-    assert irreducible_cex == [], (
-        f"unexpected counterexample among irreducible n=2 systems: {irreducible_cex}"
-    )
-
-    all_cex = [fp for fp, iso in all_systems.items() if len(iso) > 1]
-    assert all_cex, "expected CES counterexamples among reducible n=2 systems"
+            classes.setdefault(fp, set()).add(iso_key)
+    assert (irreducible, nonempty) == (136, 132)
+    assert [fp for fp, iso in classes.items() if len(iso) > 1] == []
 
 
 def _reversible_3bit_tpm(images: tuple[int, ...]) -> np.ndarray:
