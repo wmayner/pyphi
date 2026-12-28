@@ -81,6 +81,17 @@ After `import pyphi`, everything in this table is available without further impo
    pyphi.optimization
 ```
 
+These classes are part of {mod}`pyphi.campaign` too:
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+
+   pyphi.campaign.Campaign
+   pyphi.campaign.CampaignPlan
+   pyphi.campaign.CampaignBackend
+```
+
 These functions and classes are part of {mod}`pyphi.matching` too:
 
 ```{eval-rst}

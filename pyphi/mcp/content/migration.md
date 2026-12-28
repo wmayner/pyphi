@@ -486,7 +486,7 @@ read this section before anything else.
   `config.override`) cannot analyze (rc3 returned Φ = 0); the complex
   functions check a `System` given in `candidates=` the same way. A system
   built with `validate_system_states` off is not checked. `System.ces(sia=, distinctions=)` and
-  `prepare_ces(sia=)` raise `ValueError` for results of another system.
+  `Campaign.ces(sia=)` raise `ValueError` for results of another system.
 - `MacroSystem.from_micro` without `unit_labels` (and every grain-search
   complex) labels units by their micro constituents (`"C"`, `"AB"`), not
   `n0`, `n1`.
@@ -536,7 +536,9 @@ read this section before anything else.
 | `reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
 | positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives (also the `pyphi.substrate` functions, which now take `formalism=`); positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
-| `seed=` on `sweep`, `campaign.prepare`, `campaign.prepare_ces` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
+| `seed=` on `sweep` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
+| `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`; `container_image=` and `request_disk=` belong to `HTCondorBackend`; no `seed=` or `ordering=` |
+| `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods of `Campaign.open(d)` |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
 | `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; saved results load; `best_objective` and the trajectory `objective` column keep their names |
 | `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None, limit=1_000_000)`; `limit` keyword-only on both |

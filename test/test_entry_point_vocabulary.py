@@ -11,6 +11,7 @@ import pyphi
 from pyphi import examples
 from pyphi import macro
 from pyphi.actual import Transition
+from pyphi.campaign import Campaign
 from pyphi.conf import config
 from test.conftest import skip_if_no_emd_backend
 
@@ -66,9 +67,7 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
 
 
 def test_campaigns_take_no_provenance_only_seed():
-    from pyphi import campaign
-
-    for f in (campaign.prepare, campaign.prepare_ces):
+    for f in (Campaign.sweep, Campaign.ces):
         assert "seed" not in inspect.signature(f).parameters, f
 
 

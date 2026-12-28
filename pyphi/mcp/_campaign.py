@@ -59,7 +59,7 @@ def run_prepare_ces_campaign(
     limit: int | None = None,
 ) -> dict[str, Any]:
     """Implementation of the ``prepare_ces_campaign`` tool."""
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
 
     substrate = get_substrate(handle)
     coerced_state = coerce_state(state)
@@ -67,18 +67,18 @@ def run_prepare_ces_campaign(
     if limit is not None:
         kwargs["limit"] = limit
     indices = subset_indices(substrate, subset)
-    camp = campaign.prepare_ces(
+    path = campaign_directory(directory)
+    plan = Campaign.ces(
         substrate,
         states=tuple(coerced_state),
         subsets="full" if indices is None else [indices],
         scope=scope_from_json(scope, substrate),
-        directory=campaign_directory(directory),
         units_per_job=units_per_job,
         formalisms=formalism,
         sia=None if sia_ref is None else get_result(sia_ref),
         **kwargs,
     )
-    st = camp.status()
+    st = plan.write(path, backend="htcondor").status()
     return {"card": str(st), "status": asdict(st)}
 
 
@@ -93,38 +93,37 @@ def run_prepare_campaign(
     units_per_job: float | None = None,
 ) -> dict[str, Any]:
     """Implementation of the ``prepare_campaign`` tool."""
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
 
     substrates = {handle: get_substrate(handle) for handle in handles}
-    camp = campaign.prepare(
+    path = campaign_directory(directory)
+    plan = Campaign.sweep(
         substrates,
         states=states,
         subsets=subsets,
         formalisms=formalisms,
         compute=compute_arg(compute),
-        directory=campaign_directory(directory),
         jobs=jobs,
         units_per_job=units_per_job,
     )
-    st = camp.status()
+    st = plan.write(path, backend="htcondor").status()
     return {"card": str(st), "status": asdict(st)}
 
 
 def run_campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     """Implementation of the ``campaign_status`` tool."""
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
 
-    path = campaign_directory(directory, existing=True)
-    result = campaign.sync(path) if sync else campaign.status(path)
+    camp = Campaign.open(campaign_directory(directory, existing=True))
+    result = camp.sync() if sync else camp.status()
     return {"card": str(result), "status": asdict(result)}
 
 
 def run_campaign_errors(directory: str) -> dict[str, Any]:
     """Implementation of the ``campaign_errors`` tool."""
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
 
-    path = campaign_directory(directory, existing=True)
-    errs = campaign.errors(path)
+    errs = Campaign.open(campaign_directory(directory, existing=True)).errors()
     return {
         "n_errors": len(errs),
         "errors": [{**asdict(err), "summary": err.summary_line} for err in errs],
@@ -133,10 +132,9 @@ def run_campaign_errors(directory: str) -> dict[str, Any]:
 
 def run_campaign_metrics(directory: str) -> dict[str, Any]:
     """Implementation of the ``campaign_metrics`` tool."""
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
 
-    path = campaign_directory(directory, existing=True)
-    camp = campaign.open(path)
+    camp = Campaign.open(campaign_directory(directory, existing=True))
     df: Any = camp.metrics()
     try:
         cal: dict[str, Any] | None = asdict(camp.calibrate())
@@ -151,11 +149,11 @@ def run_campaign_metrics(directory: str) -> dict[str, Any]:
 
 def run_collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
     """Implementation of the ``collect_campaign`` tool."""
-    from pyphi import campaign
+    from pyphi.campaign import Campaign
     from pyphi.sweeps import SweepResult
 
     directory = campaign_directory(directory, existing=True)
-    camp = campaign.open(directory)
+    camp = Campaign.open(directory)
     if camp.kind == "ces" and camp.n_cells == 1:
         result: Any = camp.collect_one(partial=partial)
     else:

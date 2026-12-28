@@ -228,10 +228,12 @@ def runtime_seconds(units: float) -> float:
 def units_for_runtime(seconds: float) -> float:
     """Convert CPU seconds on the reference processor to work units.
 
-    Use the result as ``units_per_job`` in :func:`pyphi.campaign.prepare_ces` to
-    get tasks of about this length. When some tasks have run, the method of the
-    same name on the result of :meth:`Campaign.calibrate
-    <pyphi.campaign.Campaign.calibrate>` converts for the machine that ran them.
+    Use the result as ``units_per_job`` in :meth:`Campaign.sweep
+    <pyphi.campaign.Campaign.sweep>` or :meth:`Campaign.ces
+    <pyphi.campaign.Campaign.ces>` to get tasks of about this length. When some
+    tasks have run, the method of the same name on the result of
+    :meth:`Campaign.calibrate <pyphi.campaign.Campaign.calibrate>` converts for the
+    machine that ran them.
 
     Parameters
     ----------

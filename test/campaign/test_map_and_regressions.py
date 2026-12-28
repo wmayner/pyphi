@@ -10,8 +10,6 @@ import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
-from pyphi.campaign import prepare_ces
-from pyphi.campaign import prepare_map
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -80,14 +78,13 @@ def test_campaign_map_rich_types_shared_and_weights(tmp_path):
         {"x": 2, "vec": np.array([3.0, 4.0]), "blob": b"de", "special": float("inf")},
         {"x": 3, "vec": np.array([5.0, 6.0]), "blob": b"", "special": float("-inf")},
     ]
-    camp = prepare_map(
+    camp = Campaign.map(
         _map_worker,
         items,
         shared={"bias": 0.5, "ref_substrate": examples.basic_substrate()},
         weights=[10.0, 2.0, 1.0],
         jobs=2,
-        directory=tmp_path / "map-camp",
-    )
+    ).write(tmp_path / "map-camp")
     assert camp.kind == "map"
     assert camp.n_tasks == 2
     assert camp.n_cells == 3
@@ -277,13 +274,9 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
 ):
     sub = examples.basic_substrate()
     state = (1, 0, 0)
-    camp = prepare_ces(
-        sub,
-        states=state,
-        formalisms="IIT_4_0_2026",
-        directory=tmp_path / "camp",
-        units_per_job=1e9,
-    )
+    camp = Campaign.ces(
+        sub, states=state, formalisms="IIT_4_0_2026", units_per_job=1e9
+    ).write(tmp_path / "camp")
     # Run ONLY the CES shards, leaving SIA shard(s) pending!
     ces_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "ces_shard"]
     sia_ids = [r.task_id for r in camp.manifest.tasks if r.kind == "sia_shard"]

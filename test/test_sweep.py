@@ -11,6 +11,7 @@ import pyphi
 from pyphi import System
 from pyphi import examples
 from pyphi import sweep
+from pyphi.campaign import Campaign
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
@@ -413,14 +414,9 @@ def test_repeated_states_give_one_row_each():
 
 
 def test_campaign_merges_subset_spellings_and_keeps_repeated_states(tmp_path):
-    from pyphi.campaign import prepare
-
-    campaign = prepare(
-        _fig1a(),
-        states=[(1, 0, 0), (1, 0, 0)],
-        subsets=[(0, 1), ("A", "B"), (1, 0)],
-        directory=tmp_path / "campaign",
-    )
+    campaign = Campaign.sweep(
+        _fig1a(), states=[(1, 0, 0), (1, 0, 0)], subsets=[(0, 1), ("A", "B"), (1, 0)]
+    ).write(tmp_path / "campaign")
     assert campaign.n_cells == 2
 
 
@@ -549,7 +545,6 @@ def test_explicit_index_states_remain_positional_in_sweeps_and_campaigns(
     import numpy as np
 
     import pyphi
-    from pyphi import campaign
     from test.campaign.helpers import _run_all
 
     sub = pyphi.Substrate(np.array([[0.2], [0.65]]), state_space=(1, 2))
@@ -562,9 +557,9 @@ def test_explicit_index_states_remain_positional_in_sweeps_and_campaigns(
         assert all(r == direct for r in many.results)
 
         directory = tmp_path / "plan"
-        campaign.prepare(sub, states=[state], directory=directory, jobs=1)
+        Campaign.sweep(sub, states=[state], jobs=1).write(directory)
         _run_all(directory)
-        collected = campaign.collect(directory)
+        collected = Campaign.open(directory).collect()
         assert list(collected.df.state) == [(index,)]
         assert pyphi.System(sub, collected.df.state.iloc[0]).state == state
         assert collected.results[0] == direct

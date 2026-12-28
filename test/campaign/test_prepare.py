@@ -6,7 +6,6 @@ import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
-from pyphi.campaign import prepare
 from pyphi.serialize import load
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
@@ -16,8 +15,8 @@ AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
 
 def test_prepare_writes_campaign_directory(tmp_path):
     directory = tmp_path / "camp"
-    camp = prepare(
-        examples.basic_substrate(), **AXES, directory=directory, units_per_job=50.0
+    camp = Campaign.sweep(examples.basic_substrate(), **AXES, units_per_job=50.0).write(
+        directory, backend="htcondor"
     )
     assert isinstance(camp, Campaign)
     cs = camp.status()
@@ -54,29 +53,25 @@ def test_prepare_refuses_existing_directory(tmp_path):
     directory = tmp_path / "camp"
     directory.mkdir()
     with pytest.raises(FileExistsError):
-        prepare(examples.basic_substrate(), **AXES, directory=directory)
+        Campaign.sweep(examples.basic_substrate(), **AXES).write(directory)
 
 
 def test_default_packing_is_one_cell_per_task(tmp_path):
-    prepare(examples.basic_substrate(), **AXES, directory=tmp_path / "c")
+    Campaign.sweep(examples.basic_substrate(), **AXES).write(tmp_path / "c")
     manifest = json.loads((tmp_path / "c" / "manifest.json").read_text())
     assert all(len(task["cell_indices"]) == 1 for task in manifest["tasks"])
 
 
 def test_jobs_and_units_per_job_are_exclusive(tmp_path):
     with pytest.raises(ValueError, match=r"jobs.*units_per_job|units_per_job.*jobs"):
-        prepare(
-            examples.basic_substrate(),
-            **AXES,
-            directory=tmp_path / "c",
-            jobs=2,
-            units_per_job=10.0,
-        )
+        Campaign.sweep(
+            examples.basic_substrate(), **AXES, jobs=2, units_per_job=10.0
+        ).write(tmp_path / "c")
 
 
 def test_jobs_packing_is_cost_balanced_and_deterministic(tmp_path):
-    prepare(examples.basic_substrate(), **AXES, directory=tmp_path / "a", jobs=3)
-    prepare(examples.basic_substrate(), **AXES, directory=tmp_path / "b", jobs=3)
+    Campaign.sweep(examples.basic_substrate(), **AXES, jobs=3).write(tmp_path / "a")
+    Campaign.sweep(examples.basic_substrate(), **AXES, jobs=3).write(tmp_path / "b")
     ma = json.loads((tmp_path / "a" / "manifest.json").read_text())
     mb = json.loads((tmp_path / "b" / "manifest.json").read_text())
     assert [t["cell_indices"] for t in ma["tasks"]] == [
@@ -87,20 +82,13 @@ def test_jobs_packing_is_cost_balanced_and_deterministic(tmp_path):
 
 def test_admission_control_warns_and_strict_raises(tmp_path):
     with pytest.warns(PyPhiWarning, match="exceeds"):
-        prepare(
-            examples.basic_substrate(),
-            **AXES,
-            directory=tmp_path / "warn",
-            infeasible_threshold=1.0,
-        )
+        Campaign.sweep(
+            examples.basic_substrate(), **AXES, infeasible_threshold=1.0
+        ).write(tmp_path / "warn")
     with pytest.raises(ValueError, match="exceeds"):
-        prepare(
-            examples.basic_substrate(),
-            **AXES,
-            directory=tmp_path / "strict",
-            infeasible_threshold=1.0,
-            strict=True,
-        )
+        Campaign.sweep(
+            examples.basic_substrate(), **AXES, infeasible_threshold=1.0, strict=True
+        ).write(tmp_path / "strict")
 
 
 def test_a_cell_whose_work_cannot_be_counted_is_reported(monkeypatch):
@@ -152,14 +140,12 @@ def test_campaigns_accept_the_labels_of_a_sweep(tmp_path, labels, compute):
 
 
 def test_callable_compute_recorded_by_reference(tmp_path):
-    with pytest.warns(PyPhiWarning, match="not in code_files"):
-        prepare(
-            examples.basic_substrate(),
-            states=[(1, 0, 0)],
-            formalisms=["IIT_4_0_2026"],
-            compute=_double_phi,
-            directory=tmp_path / "c",
-        )
+    Campaign.sweep(
+        examples.basic_substrate(),
+        states=[(1, 0, 0)],
+        formalisms=["IIT_4_0_2026"],
+        compute=_double_phi,
+    ).write(tmp_path / "c")
     task = load(tmp_path / "c" / "tasks" / "task-0000.json.gz")
     assert task.compute is None
     assert task.compute_ref == "test.campaign.test_prepare:_double_phi"
@@ -167,22 +153,18 @@ def test_callable_compute_recorded_by_reference(tmp_path):
 
 def test_lambda_compute_rejected(tmp_path):
     with pytest.raises(ValueError, match="importable"):
-        prepare(
+        Campaign.sweep(
             examples.basic_substrate(),
             states=[(1, 0, 0)],
             formalisms=["IIT_4_0_2026"],
             compute=lambda _s: 0.0,
-            directory=tmp_path / "c",
-        )
+        ).write(tmp_path / "c")
 
 
 def test_sweep_scaffold_writes_uniform_memory_column(tmp_path):
     directory = tmp_path / "camp"
-    prepare(
-        examples.basic_substrate(),
-        **AXES,
-        directory=directory,
-        request_memory="2GB",
+    Campaign.sweep(examples.basic_substrate(), **AXES, request_memory="2GB").write(
+        directory, backend="htcondor"
     )
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["request_memory"] == "2GB"
@@ -195,22 +177,18 @@ def test_sweep_scaffold_writes_uniform_memory_column(tmp_path):
 def test_iterator_states_survive_several_formalisms(tmp_path):
     import itertools
 
-    camp = prepare(
+    camp = Campaign.sweep(
         examples.basic_substrate(),
         states=itertools.product([0, 1], repeat=3),
         formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
-        directory=tmp_path / "camp",
-    )
+    ).write(tmp_path / "camp")
     assert camp.n_cells == 2 * 8
 
 
 def test_subsets_are_recorded_as_resolved_indices(tmp_path):
-    prepare(
-        examples.basic_substrate(),
-        states=[(1, 0, 0)],
-        subsets=[("A", "B"), (1, 0)],
-        directory=tmp_path / "camp",
-    )
+    Campaign.sweep(
+        examples.basic_substrate(), states=[(1, 0, 0)], subsets=[("A", "B"), (1, 0)]
+    ).write(tmp_path / "camp")
     manifest = json.loads((tmp_path / "camp" / "manifest.json").read_text())
     assert [cell[2] for cell in manifest["cells"]] == [[0, 1]]
 
@@ -228,10 +206,7 @@ def test_subsets_are_recorded_as_resolved_indices(tmp_path):
 )
 def test_packing_options_are_range_checked(tmp_path, packing, match):
     with pytest.raises(ValueError, match=match):
-        prepare(
-            examples.basic_substrate(),
-            states=(1, 0, 0),
-            directory=tmp_path / "camp",
-            **packing,
+        Campaign.sweep(examples.basic_substrate(), states=(1, 0, 0), **packing).write(
+            tmp_path / "camp"
         )
     assert not (tmp_path / "camp").exists()

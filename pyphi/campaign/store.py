@@ -269,29 +269,14 @@ def read_outputs(
 
 
 def inspect_status(
-    directory: Path | str,
-    *,
-    manifest: CampaignManifest | None = None,
+    directory: Path,
+    manifest: CampaignManifest,
     outputs: Iterable[tuple[TaskRecord, CampaignTaskOutput | None]] | None = None,
 ) -> CampaignStatus:
     """Return the state of a campaign's tasks without changing any file.
 
-    Parameters
-    ----------
-    directory : Path or str
-        The campaign directory.
-    manifest : CampaignManifest, optional
-        The manifest, if it is already loaded.
-    outputs : iterable, optional
-        What :func:`read_outputs` yields, if it is already loaded.
-
-    Returns
-    -------
-    CampaignStatus
-        The task numbers in each state.
+    ``outputs`` is what :func:`read_outputs` yields, if it is already loaded.
     """
-    directory = Path(directory)
-    manifest = manifest if manifest is not None else load_manifest(directory)
     done: list[int] = []
     failed: list[int] = []
     pending: list[int] = []
@@ -312,28 +297,16 @@ def inspect_status(
 
 
 def sync_directory(
-    directory: Path | str,
-    *,
-    manifest: CampaignManifest | None = None,
+    directory: Path,
+    manifest: CampaignManifest,
     outputs: Iterable[tuple[TaskRecord, CampaignTaskOutput | None]] | None = None,
 ) -> CampaignStatus:
     """Return the state of a campaign's tasks and update ``remaining.txt``.
 
-    The file is written only in a directory that already has it or a job file.
-
-    Parameters
-    ----------
-    directory, manifest, outputs : optional
-        As in :func:`inspect_status`.
-
-    Returns
-    -------
-    CampaignStatus
-        The task numbers in each state.
+    The file is written only in a directory that already has it or a job file. The
+    arguments are those of :func:`inspect_status`.
     """
-    directory = Path(directory)
-    manifest = manifest if manifest is not None else load_manifest(directory)
-    status = inspect_status(directory, manifest=manifest, outputs=outputs)
+    status = inspect_status(directory, manifest, outputs)
     if any(
         (directory / name).exists()
         for name in ("remaining.txt", "pyphi.sub", "pyphi.sbatch")

@@ -13,9 +13,9 @@ import pytest
 
 from pyphi import Substrate
 from pyphi import System
-from pyphi import campaign
 from pyphi import serialize
 from pyphi import sweep
+from pyphi.campaign import Campaign
 from pyphi.core.tpm.factored import FactoredTPM
 
 
@@ -73,22 +73,21 @@ def test_campaign_preserves_reversed_integer_alphabet_state(tmp_path) -> None:
     expected = System.from_indices(sub, (0, 0)).sia(formalism="IIT_4_0_2026")
     # Pass the label (1, 1) which resolves to positional index (0, 0).
     campaign_dir = tmp_path / "rev_alpha"
-    campaign.prepare(
+    Campaign.sweep(
         sub,
         states=[(1, 1)],
         subsets="full",
         formalisms=["IIT_4_0_2026"],
         compute="sia",
-        directory=campaign_dir,
         units_per_job=100,
-    )
+    ).write(campaign_dir)
     for task_file in sorted((campaign_dir / "tasks").glob("task-*.json.gz")):
         run_task(
             task_file,
             substrates_dir=campaign_dir / "substrates",
             outputs_dir=campaign_dir / "outputs",
         )
-    collected = campaign.collect(campaign_dir)
+    collected = Campaign.open(campaign_dir).collect()
     assert len(collected.results) == 1
     assert collected.df.iloc[0]["state"] == (0, 0)
     assert collected.results[0].phi == pytest.approx(expected.phi)

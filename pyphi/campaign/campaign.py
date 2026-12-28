@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -14,18 +12,15 @@ import pandas as pd
 from pyphi.campaign.backends import CampaignBackend
 from pyphi.campaign.backends import resolve_backend
 from pyphi.campaign.collector import calibrate_metrics
-from pyphi.campaign.collector import collect as _collect
 from pyphi.campaign.collector import collect_errors
 from pyphi.campaign.collector import collect_metrics
-from pyphi.campaign.collector import collect_one as _collect_one
-from pyphi.campaign.collector import scope_report as _scope_report
-from pyphi.campaign.collector import scope_reports as _scope_reports
+from pyphi.campaign.collector import collect_results
+from pyphi.campaign.collector import load_scope_reports
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import ScopeReport
 from pyphi.campaign.models import TaskError
-from pyphi.campaign.plan import CampaignPlan
 from pyphi.campaign.plan import plan_ces
 from pyphi.campaign.plan import plan_map
 from pyphi.campaign.plan import plan_sweep
@@ -37,7 +32,6 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
-from pyphi.scope import CESScope
 from pyphi.sweeps import SweepResult
 
 __all__ = ["Campaign"]
@@ -126,322 +120,9 @@ class Campaign(Displayable, ToPandasMixin):
         """
         return cls(directory)
 
-    @classmethod
-    def sweep(
-        cls,
-        substrates: Any,
-        *,
-        states: Any,
-        subsets: Any = "full",
-        formalisms: Any = None,
-        compute: Any = "sia",
-        scope: CESScope | None = None,
-        congruent: bool = True,
-        on_unreachable: str | None = None,
-        jobs: int | None = None,
-        units_per_job: float | None = None,
-        infeasible_threshold: float = 1e9,
-        strict: bool = False,
-        request_memory: str = "4GB",
-    ) -> CampaignPlan:
-        """Plan a campaign that computes one result for each cell of a sweep.
-
-        A cell is a combination of a substrate, a version of IIT, a candidate
-        system and a state. Each task computes one or more cells, and
-        :meth:`collect` returns the same table and results as
-        :func:`pyphi.sweep`. To divide the analysis of a single large system
-        into several tasks, use :meth:`ces`.
-
-        Parameters
-        ----------
-        substrates : Substrate, sequence, or mapping
-            One substrate, a sequence of them (labeled by position), or a
-            mapping from label to substrate. The labels are all strings or all
-            numbers, such as the values of a parameter.
-        states : tuple, iterable of tuples, or "all"
-            One state, several states, or every state of each substrate. States
-            given explicitly apply to every substrate.
-        subsets : "full", "all", tuple, or iterable of tuples, optional
-            The candidate systems, as unit indices or labels. ``"full"`` (the
-            default) is the whole substrate and ``"all"`` is every nonempty
-            subset of its units.
-        formalisms : iterable of str, optional
-            Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its
-            complete preset. By default, the active configuration is used as it
-            is.
-        compute : {"sia", "ces", "distinctions"}, None, or callable, optional
-            What to compute in each cell, as in :func:`pyphi.sweep`. The
-            default, ``"sia"``, finds φₛ. None gives the full
-            :class:`~pyphi.analysis.Analysis`. A callable takes a
-            :class:`~pyphi.system.System` and must be defined at the top level
-            of a module that the workers can import.
-        scope : CESScope, optional
-            Limits on the mechanisms and purviews to evaluate. Not available
-            with ``compute="sia"`` or a callable.
-        congruent : bool, optional
-            With ``compute="distinctions"``, False keeps the distinctions that
-            are not congruent with the system's specified state. Default True.
-        on_unreachable : {"skip", "raise"}, optional
-            What to do with a cell whose state the substrate cannot reach. By
-            default, skip it if ``states`` or ``subsets`` is ``"all"``, and
-            otherwise treat it as an error. The check happens when the task
-            runs, so the error is reported by :meth:`errors`.
-        jobs : int, optional
-            Group the cells into at most this many tasks of similar estimated
-            cost.
-        units_per_job : float, optional
-            Group the cells into tasks of about this many work units.
-            :func:`pyphi.cost.units_for_runtime` gives the number for a running
-            time. Pass this or ``jobs``, not both. By default, each cell is one
-            task.
-        infeasible_threshold : float, optional
-            Warn about each cell whose estimated cost is above this many work
-            units, or could not be counted completely. Default ``1e9``.
-        strict : bool, optional
-            If True, such a cell is an error instead of a warning. Default
-            False.
-        request_memory : str, optional
-            The memory to request for each cluster job, in MB or GB. Default
-            ``"4GB"``.
-
-        Returns
-        -------
-        CampaignPlan
-            The tasks and their estimated costs. Nothing is written to disk
-            until you call its ``write`` method.
-
-        Raises
-        ------
-        ValueError
-            If an argument is invalid, no cells result from the axes, or
-            ``strict`` is True and a cell is above ``infeasible_threshold`` or
-            could not be counted.
-        """
-        return plan_sweep(
-            substrates,
-            states=states,
-            subsets=subsets,
-            formalisms=formalisms,
-            compute=compute,
-            scope=scope,
-            congruent=congruent,
-            on_unreachable=on_unreachable,
-            jobs=jobs,
-            units_per_job=units_per_job,
-            infeasible_threshold=infeasible_threshold,
-            strict=strict,
-            request_memory=request_memory,
-        )
-
-    @classmethod
-    def ces(
-        cls,
-        substrates: Any,
-        *,
-        states: Any,
-        subsets: Any = "full",
-        formalisms: Any = None,
-        scope: CESScope | None = None,
-        compute: Literal["ces", "distinctions"] = "ces",
-        congruent: bool = True,
-        on_unreachable: str | None = None,
-        units_per_job: float | None = None,
-        limit: int = 100_000_000,
-        workloads: dict[tuple[int, ...], Any] | None = None,
-        sia: Any = None,
-        resolution_state: Any = None,
-        infeasible_threshold: float = 1e9,
-        strict: bool = False,
-        request_memory: str = "4GB",
-    ) -> CampaignPlan:
-        """Plan a campaign that divides cause-effect analyses into several tasks.
-
-        Use this when the cause-effect structure of one system in one state is
-        too much work for one job. Each task evaluates some of the mechanisms,
-        purviews or partitions, and :meth:`collect` combines them into the
-        structure, with the same ties as an undivided analysis. For many small
-        analyses, use :meth:`sweep`.
-
-        Parameters
-        ----------
-        substrates : Substrate, sequence, or mapping
-            One substrate, a sequence of them (labeled by position), or a
-            mapping from label to substrate. The labels are all strings or all
-            numbers, such as the values of a parameter.
-        states : tuple, iterable of tuples, or "all"
-            One state, several states, or every state of each substrate.
-        subsets : "full", "all", tuple, or iterable of tuples, optional
-            The candidate systems, as unit indices or labels. ``"full"`` (the
-            default) is the whole substrate and ``"all"`` is every nonempty
-            subset of its units.
-        formalisms : iterable of str, optional
-            Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its
-            complete preset. By default, the active configuration is used as it
-            is.
-        scope : CESScope, optional
-            Limits on the mechanisms and purviews to evaluate. By default, all
-            of them are.
-        compute : {"ces", "distinctions"}, optional
-            ``"ces"`` (the default) gives the cause-effect structure.
-            ``"distinctions"`` gives the distinctions alone, without the
-            partition search for φₛ and without relations.
-        congruent : bool, optional
-            With ``compute="distinctions"``, False keeps the distinctions that
-            are not congruent with the system's specified state, which then
-            doesn't have to be found. Default True.
-        on_unreachable : {"skip", "raise"}, optional
-            What to do with a state that the substrate cannot reach. By default,
-            skip it if ``states`` or ``subsets`` is ``"all"``, and otherwise
-            raise :class:`~pyphi.exceptions.StateUnreachableError`.
-        units_per_job : float, optional
-            The most work, in work units, that one task should do.
-            :func:`pyphi.cost.units_for_runtime` gives the number for a running
-            time. By default nothing is divided: the distinctions of a cell are
-            one task (or one for each memory size) and its search for φₛ is
-            another.
-        limit : int, optional
-            The most steps to spend on counting the work of each system. Raise
-            it if planning fails because the limit was exceeded. Default 10⁸.
-        workloads : dict, optional
-            The mechanisms to evaluate and their costs, as returned by
-            :func:`pyphi.cost.mechanism_workloads`, to avoid counting them
-            again. Leaving out mechanisms narrows the scope of the result. Only
-            for a single substrate, version and candidate system.
-        sia : optional
-            The system irreducibility analysis, if you have it already. The
-            search for φₛ is then left out. Only for a single cell.
-        resolution_state : optional
-            The specified state with which distinctions must be congruent, as
-            returned by
-            :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is
-            then not computed, so it is NaN. For several cells, pass a mapping
-            from state to specification, a mapping from
-            ``(label, formalism, subset, state)`` to specification, or a
-            callable that takes that tuple. Pass this or ``sia``, not both.
-        infeasible_threshold : float, optional
-            Warn about each task whose estimated cost is above this many work
-            units. Default ``1e9``.
-        strict : bool, optional
-            If True, such a task is an error instead of a warning. Default
-            False.
-        request_memory : str, optional
-            The least memory to request for a cluster job, in MB or GB. Tasks
-            with larger purviews request more. Default ``"4GB"``.
-
-        Returns
-        -------
-        CampaignPlan
-            The tasks and their estimated costs. Nothing is written to disk
-            until you call its ``write`` method.
-
-        Raises
-        ------
-        ValueError
-            If an argument is invalid, the scope admits no mechanisms, no state
-            is reachable, or a task is above ``infeasible_threshold`` and
-            ``strict`` is True.
-
-        Notes
-        -----
-        With ``compute="distinctions"`` and ``congruent=True``, :meth:`collect`
-        finds the specified state itself, which takes time of the order of 4ⁿ
-        for *n* units. If that state is tied, the distinctions are returned
-        without selecting the congruent ones.
-        """
-        return plan_ces(
-            substrates,
-            states=states,
-            subsets=subsets,
-            formalisms=formalisms,
-            scope=scope,
-            compute=compute,
-            congruent=congruent,
-            on_unreachable=on_unreachable,
-            units_per_job=units_per_job,
-            limit=limit,
-            workloads=workloads,
-            sia=sia,
-            resolution_state=resolution_state,
-            infeasible_threshold=infeasible_threshold,
-            strict=strict,
-            request_memory=request_memory,
-        )
-
-    @classmethod
-    def map(
-        cls,
-        fn: Any,
-        items: Iterable[Any],
-        *,
-        shared: Mapping[str, Any] | None = None,
-        weights: Iterable[float] | None = None,
-        jobs: int | None = None,
-        units_per_job: float | None = None,
-        infeasible_threshold: float = 1e9,
-        strict: bool = False,
-        request_memory: str = "4GB",
-    ) -> CampaignPlan:
-        """Plan a campaign that calls a function on each of a list of items.
-
-        Use this for computations that are not a sweep, such as a function of
-        your own that analyzes one perturbed substrate. :meth:`collect` returns
-        the values in the order of the items.
-
-        Parameters
-        ----------
-        fn : callable
-            The function to call with each item. It must be defined at the top
-            level of a module that the workers can import, not in a notebook or
-            ``__main__``.
-        items : iterable
-            The items. An item can be a PyPhi object, number, string, NumPy
-            array, pandas DataFrame, or a nested list, tuple or dict of these.
-            So can the value that ``fn`` returns.
-        shared : mapping, optional
-            Keyword arguments that are the same in every call, as in
-            ``fn(item, **shared)``. They are saved once.
-        weights : iterable of float, optional
-            The relative cost of each item, used to balance the tasks. By
-            default, each item counts 1.
-        jobs : int, optional
-            Group the items into at most this many tasks of similar cost.
-        units_per_job : float, optional
-            Group the items into tasks whose weights add up to about this much.
-            Pass this or ``jobs``, not both. By default, each item is one task.
-        infeasible_threshold : float, optional
-            Warn about each item whose weight is above this. Default ``1e9``.
-        strict : bool, optional
-            If True, such an item is an error instead of a warning. Default
-            False.
-        request_memory : str, optional
-            The memory to request for each cluster job, in MB or GB. Default
-            ``"4GB"``.
-
-        Returns
-        -------
-        CampaignPlan
-            The tasks. Nothing is written to disk until you call its ``write``
-            method.
-
-        Raises
-        ------
-        ValueError
-            If an argument is invalid, ``items`` is empty, or ``fn`` cannot be
-            imported by name.
-        TypeError
-            If ``fn`` is not callable, or an item cannot be saved.
-        """
-        return plan_map(
-            fn,
-            items,
-            shared=shared,
-            weights=weights,
-            jobs=jobs,
-            units_per_job=units_per_job,
-            infeasible_threshold=infeasible_threshold,
-            strict=strict,
-            request_memory=request_memory,
-        )
+    sweep = staticmethod(plan_sweep)
+    ces = staticmethod(plan_ces)
+    map = staticmethod(plan_map)
 
     # ---- properties ----
 
@@ -468,13 +149,8 @@ class Campaign(Displayable, ToPandasMixin):
     @property
     def n_cells(self) -> int:
         """The number of cells, or of items if the campaign is a map."""
-        if self._manifest.kind == "map":
-            return self._manifest.n_items
-        return (
-            len(self._manifest.cells)
-            if self._manifest.cells
-            else len(self._manifest.tasks)
-        )
+        manifest = self._manifest
+        return manifest.n_items if manifest.kind == "map" else len(manifest.cells)
 
     # ---- lifecycle methods ----
 
@@ -488,7 +164,7 @@ class Campaign(Displayable, ToPandasMixin):
         CampaignStatus
             The task numbers in each state.
         """
-        return inspect_status(self._directory, manifest=self._manifest)
+        return inspect_status(self._directory, self._manifest)
 
     def sync(self) -> CampaignStatus:
         """Report the state of each task, and list those that are left for new jobs.
@@ -505,7 +181,7 @@ class Campaign(Displayable, ToPandasMixin):
         CampaignStatus
             The task numbers in each state.
         """
-        return sync_directory(self._directory, manifest=self._manifest)
+        return sync_directory(self._directory, self._manifest)
 
     def stage(self, backend: CampaignBackend | str) -> list[Path]:
         """Write the job files for running the remaining tasks on a cluster.
@@ -647,7 +323,7 @@ class Campaign(Displayable, ToPandasMixin):
             failed as a whole, in the order of the tasks. Empty if nothing has
             failed so far.
         """
-        return collect_errors(self._directory)
+        return collect_errors(self._directory, self._manifest)
 
     def metrics(self) -> pd.DataFrame:
         """Return the running time, estimated cost and cache use of each task.
@@ -662,7 +338,7 @@ class Campaign(Displayable, ToPandasMixin):
             for tasks that ran in threads, which share their caches. They and the
             CPU time are missing for tasks that used several processes.
         """
-        return collect_metrics(self._directory)
+        return collect_metrics(self._directory, self._manifest)
 
     def calibrate(self) -> CalibrationResult:
         """Measure how much CPU time a work unit takes on the machine that ran the tasks.
@@ -680,7 +356,7 @@ class Campaign(Displayable, ToPandasMixin):
         ValueError
             If no task has been completed.
         """
-        return calibrate_metrics(self._directory)
+        return calibrate_metrics(self.metrics())
 
     def collect(
         self,
@@ -729,8 +405,9 @@ class Campaign(Displayable, ToPandasMixin):
         its :meth:`scope_report` lists what is missing. If that includes the
         analysis of the system, φₛ is NaN.
         """
-        return _collect(
+        return collect_results(
             self._directory,
+            self._manifest,
             partial=partial,
             sia=sia,
             resolution_state=resolution_state,
@@ -767,12 +444,19 @@ class Campaign(Displayable, ToPandasMixin):
         RuntimeError
             As in :meth:`collect`.
         """
-        return _collect_one(
-            self._directory,
-            partial=partial,
-            sia=sia,
-            resolution_state=resolution_state,
+        if self.n_cells != 1:
+            raise ValueError(
+                f"collect_one requires exactly 1 planned result; got {self.n_cells}"
+            )
+        collected = self.collect(
+            partial=partial, sia=sia, resolution_state=resolution_state
         )
+        items = collected.results if isinstance(collected, SweepResult) else collected
+        if len(items) != 1:
+            raise ValueError(
+                f"collect_one requires exactly 1 collected result; got {len(items)}"
+            )
+        return items[0]
 
     def scope_reports(self) -> dict[tuple[Any, ...], ScopeReport]:
         """Return what each cell of a collected ``ces`` campaign covered.
@@ -788,7 +472,7 @@ class Campaign(Displayable, ToPandasMixin):
         FileNotFoundError
             If the campaign has not been collected.
         """
-        return _scope_reports(self._directory)
+        return load_scope_reports(self._directory)
 
     def scope_report(self) -> ScopeReport:
         """Return what a collected ``ces`` campaign with a single cell covered.
@@ -805,7 +489,13 @@ class Campaign(Displayable, ToPandasMixin):
         ValueError
             If the campaign has several cells. Use :meth:`scope_reports`.
         """
-        return _scope_report(self._directory)
+        reports = self.scope_reports()
+        if len(reports) != 1:
+            raise ValueError(
+                f"scope_report requires a single-cell campaign (got {len(reports)} "
+                "cells); use scope_reports() for multi-cell campaigns"
+            )
+        return next(iter(reports.values()))
 
     def _pandas_record(self) -> dict[str, Any]:
         return {"kind": self.kind, **self.status()._pandas_record()}
