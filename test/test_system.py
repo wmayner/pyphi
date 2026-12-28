@@ -197,7 +197,7 @@ def test_specify_elements_with_labels(standard):
     assert system.unit_indices == (1, 2)
     assert tuple(unit.label for unit in system.units) == ("B", "C")
     with config.override(repr_verbosity=0):
-        assert str(system) == "System(B, C)"
+        assert str(system) == "System(BC)"
 
 
 def test_null_concept(s):

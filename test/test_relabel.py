@@ -377,7 +377,7 @@ def test_relabel_requires_labels_for_the_new_indices(grid3_ces):
         relabel_sia(grid3_ces.sia, {0: 0, 1: 1, 2: 5})
     labels = UnitLabels("XYZ", (5, 6, 7))
     moved = grid3_ces.relabel({0: 5, 1: 6, 2: 7}, unit_labels=labels)
-    assert "X,Y,Z" in str(moved.sia)
+    assert "XYZ" in str(moved.sia)
 
 
 def test_relabel_rejects_unresolved_distinctions():

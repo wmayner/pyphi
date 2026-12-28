@@ -452,7 +452,7 @@ def test_null_cut():
 
 def test_null_cut_str():
     cut = models.NullCut((2, 3))
-    assert concise_partition(cut) == "NullCut((2, 3))"
+    assert concise_partition(cut) == "NullCut(2,3)"
 
 
 def test_null_cut_equality():
@@ -747,7 +747,7 @@ def test_bipartition_properties(bipartition):
 
 
 def test_bipartition_str(bipartition):
-    assert concise_partition(bipartition) == "A/A,E × ∅/B"
+    assert concise_partition(bipartition) == "A/AE × ∅/B"
 
 
 @pytest.fixture
@@ -766,7 +766,7 @@ def test_tripartion_properties(tripartition):
 
 
 def test_tripartion_str(tripartition):
-    assert concise_partition(tripartition) == "A/A,E × ∅/B × C/C"
+    assert concise_partition(tripartition) == "A/AE × ∅/B × C/C"
 
 
 def k_partition(unit_labels=None):

@@ -60,6 +60,7 @@ from pyphi.macro.units import _canonical_table
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
+from pyphi.models import fmt
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.provenance import _recorded_formalism
@@ -1693,7 +1694,7 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
                             ("Footprint", "Grain", "Mapping"),
                             self.units,
                             lambda u: (
-                                "{" + ",".join(map(str, u.micro_constituents)) + "}",
+                                fmt.fmt_units(u.micro_constituents),
                                 u.micro_grain,
                                 "".join(map(str, u.mapping)),
                             ),
@@ -2014,8 +2015,8 @@ def _complex_row(complex_) -> tuple[str, str, str, str]:
     units, grains = _complex_units(complex_)
     return (
         format_value(complex_.phi),
-        str(complex_.unit_indices),
-        " ".join("{" + ",".join(map(str, unit)) + "}" for unit in units),
+        complex_._units(),
+        fmt.fmt_groups(units, getattr(complex_.substrate, "unit_labels", None)),
         " ".join(map(str, grains)),
     )
 

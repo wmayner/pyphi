@@ -183,7 +183,7 @@ class TestInfrastructureConfig:
         assert cfg.progress_bars is True
         assert cfg.repr_verbosity == 2
         assert cfg.print_fractions is True
-        assert cfg.label_separator == ""
+        assert cfg.label_separator is None
         assert cfg.welcome_off is False
         assert cfg.validate_system_states is True
         assert cfg.validate_conditional_independence is True

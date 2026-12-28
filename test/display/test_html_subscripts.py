@@ -176,7 +176,7 @@ def test_cards_leave_underscores_in_node_labels(underscore_cards, verbosity):
 def test_substrate_card_shows_underscore_labels_verbatim():
     out = _underscore_labelled_substrate()._repr_html_()
     assert "<sub>" not in out
-    assert "n_1, pre_synaptic, x_y_z" in out
+    assert "n_1,pre_synaptic,x_y_z" in out
 
 
 def _subscripted_texts(description):

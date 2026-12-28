@@ -521,7 +521,7 @@ def test_each_view_computes_only_the_relation_data_it_draws(view, reads, monkeyp
     """The lattice and spectrum views draw no relation, and the scatter and
     matrix views draw totals: none of them selects the strongest relations
     or builds a relation face."""
-    from pyphi import visualize
+    from pyphi.visualize import ces as plots
     from pyphi.visualize.projection import project_ces as real_project_ces
 
     seen = []
@@ -531,9 +531,8 @@ def test_each_view_computes_only_the_relation_data_it_draws(view, reads, monkeyp
         seen.append(projection)
         return projection
 
-    monkeypatch.setattr(visualize, "project_ces", recording_project_ces)
-    ces = _example_ces("xor")
-    visualize.plot_ces(ces, view=view, max_relations=5)
+    monkeypatch.setattr(plots, "project_ces", recording_project_ces)
+    plots.plot_ces(_example_ces("xor"), view=view, max_relations=5)
     (projection,) = seen
     computed = {
         name

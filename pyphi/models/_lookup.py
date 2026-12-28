@@ -113,5 +113,5 @@ def format_missing_mechanism(
         return f"mechanism {mechanism!r} not in this {container_name}: {error}"
     shown = str(mechanism)
     if unit_labels is not None:
-        shown += " (" + ", ".join(unit_labels.coerce_to_labels(mechanism)) + ")"
+        shown += f" ({unit_labels.label_string(mechanism)})"
     return f"mechanism {shown} not in this {container_name}: {absent_reason}"

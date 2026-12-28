@@ -17,6 +17,6 @@ def test_partition_arrow_points_along_severed_connections():
     for direction in (Direction.CAUSE, Direction.EFFECT):
         cut = DirectedBipartition(direction, (0,), (1,))
         concise = cut._concise()
-        assert "[0] ━━/ /━━▶ [1]" in concise
+        assert "0 ━━/ /━━▶ 1" in concise
         assert f"({direction.name.lower()})" in concise
         assert cut.removed_edges() == frozenset({(0, 1)})

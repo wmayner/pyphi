@@ -1,6 +1,8 @@
 import pytest
 
+from pyphi import config
 from pyphi.labels import UnitLabels
+from pyphi.labels import label_with_state
 
 
 @pytest.fixture
@@ -102,3 +104,37 @@ def test_mixed_units_resolve_in_sparse_label_frame():
     assert labels.coerce_to_labels(None) == ("X", "Y")
     with pytest.raises(ValueError, match="out of range"):
         labels.coerce_to_indices((0,))
+
+
+@pytest.mark.parametrize("label", ["7", "神", "+"])
+def test_labels_without_letter_case_still_show_the_state(label):
+    shown = [label_with_state(label, state) for state in (0, 1, 2)]
+    assert shown == [f"{label}₀", f"{label}₁", f"{label}₂"]
+
+
+def test_labels_with_letters_show_states_0_and_1_by_case():
+    assert [label_with_state("V1", state) for state in (0, 1, 2)] == ["v1", "V1", "V1₂"]
+
+
+def test_a_set_of_units_is_written_without_ambiguity():
+    """Single letters are joined; a comma separates longer labels and numbers."""
+    letters = UnitLabels("ABC", (0, 1, 2))
+    assert letters.label_string((0, 2)) == "AC"
+    assert letters.label_string((0, 2), (0, 1)) == "aC"
+    # {1, 12} and {11, 2} would both be 112.
+    numbers = UnitLabels(("1", "2", "11", "12"), (0, 1, 2, 3))
+    assert numbers.label_string((0, 3)) == "1,12"
+    assert numbers.label_string((1, 2)) == "2,11"
+    names = UnitLabels(("A", "V1", "MT"), (0, 1, 2))
+    assert names.label_string(None) == "A,V1,MT"
+    assert names.label_string(("MT", "A"), (0, 1)) == "mt,A"
+    assert names.label_string(()) == "∅"
+
+
+def test_the_label_separator_can_be_chosen():
+    labels = UnitLabels(("A", "V1"), (0, 1))
+    with config.override(label_separator="·"):
+        assert labels.label_string((0, 1)) == "A·V1"
+    with config.override(label_separator=""):
+        assert labels.label_string((0, 1)) == "AV1"
+    assert labels.label_string((0, 1), sep=" ") == "A V1"

@@ -5,14 +5,15 @@
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from functools import cached_property
 from typing import overload
 
 import numpy as np
 
 from . import validate
 from .conf import config
-from .conf import fallback
 from .models import cmp
+from .models.fmt import EMPTY_SET
 
 _SUBSCRIPT_DIGITS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 
@@ -37,14 +38,19 @@ def label_with_state(label: str | int, state: int) -> str:
     str
         The label in lower case for state 0 and in upper case for state 1. For
         higher states, the label in upper case followed by the state as a
-        subscript.
+        subscript. A label without letters that have a case, such as ``"7"``, is
+        followed by the state in every case.
 
     Examples
     --------
     >>> [label_with_state("A", state) for state in (0, 1, 2)]
     ['a', 'A', 'A₂']
+    >>> [label_with_state("7", state) for state in (0, 1, 2)]
+    ['7₀', '7₁', '7₂']
     """
     text = str(label)
+    if text.lower() == text.upper():
+        return text + subscript(state)
     if state == 0:
         return text.lower()
     if state == 1:
@@ -310,33 +316,51 @@ class UnitLabels(Sequence[str]):
         """
         return self.indices2labels(self._ordered_indices(nodes))
 
+    @cached_property
+    def _are_single_letters(self) -> bool:
+        return all(len(label) == 1 and label.isalpha() for label in self.labels)
+
+    @property
+    def separator(self) -> str:
+        """The text between the labels of a set of units.
+
+        This is ``config.infrastructure.label_separator``. If that is ``None``, as
+        by default, it is empty if every label is a single letter, as in ``AB``,
+        and otherwise a comma, as in ``V1,MT``.
+        """
+        configured = config.infrastructure.label_separator
+        if configured is not None:
+            return configured
+        return "" if self._are_single_letters else ","
+
     def label_string(
         self,
         nodes: Iterable[int | str | np.integer] | None,
-        state: Sequence[int],
+        state: Sequence[int] | None = None,
         sep: str | None = None,
     ) -> str:
-        """Return the labels of several units as one string that shows their state.
+        """Return the labels of several units as one string.
 
-        A label is in lower case if the unit's state is 0 (OFF) and in upper case
-        if it is 1 (ON). For higher states it is in upper case, with the state as
-        a subscript.
+        If ``state`` is given, the string also shows the state of each unit. A
+        label is in lower case if the unit's state is 0 (OFF) and in upper case if
+        it is 1 (ON). For higher states, and for a label without letters, the
+        state follows as a subscript.
 
         Parameters
         ----------
         nodes : Iterable[int or str] or None
             The units, each given by its index or its label. ``None`` stands for
             all the units.
-        state : Sequence[int]
-            The state of each of those units, in the same order.
+        state : Sequence[int], optional
+            The state of each of those units, in the same order. By default the
+            labels are written as they are.
         sep : str, optional
-            The text to put between labels. By default,
-            ``config.infrastructure.label_separator``, which is empty by default.
+            The text to put between labels. The default is :attr:`separator`.
 
         Returns
         -------
         str
-            The labels.
+            The labels, or ``"∅"`` if there are no units.
 
         Raises
         ------
@@ -347,15 +371,13 @@ class UnitLabels(Sequence[str]):
         --------
         >>> UnitLabels("ABC", (0, 1, 2)).label_string((0, 1), (1, 0))
         'Ab'
+        >>> UnitLabels(["Ret", "V1"], (0, 1)).label_string((0, 1))
+        'Ret,V1'
         """
-        separator = fallback(
-            sep,
-            config.infrastructure.label_separator,
-        )
-        assert separator is not None, "LABEL_SEPARATOR must be set in config"
-        return separator.join(
-            self.set_case_by_state(self.coerce_to_labels(nodes), state)
-        )
+        labels: Sequence[str] = self.coerce_to_labels(nodes)
+        if state is not None:
+            labels = self.set_case_by_state(labels, state)
+        return (self.separator if sep is None else sep).join(labels) or EMPTY_SET
 
     def set_case_by_state(
         self,

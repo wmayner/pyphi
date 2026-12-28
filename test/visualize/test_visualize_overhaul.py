@@ -495,7 +495,7 @@ def test_optimization_plot(workflow_results):
 
 
 def test_probability_heatmap_encodes_binary_edges_as_numbers():
-    from pyphi.visualize.render.workflows import plot_edge_probability
+    from pyphi.visualize import plot_edge_probability
 
     fig = plot_edge_probability([[False, True], [True, False]])
     values = np.asarray(fig.data[0].z)
