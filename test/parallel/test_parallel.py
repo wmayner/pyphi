@@ -43,7 +43,7 @@ def _pair(x, y):
     first=st.lists(anything_pickleable_and_hashable(), max_size=40),
     second=st.lists(st.integers(-3, 3), max_size=40),
     generators=st.booleans(),
-    backend=st.sampled_from(["process", "thread"]),
+    backend=st.sampled_from(["local", "thread"]),
     parallel=st.booleans(),
     chunksize=st.none() | st.integers(1, 20),
     sequential_threshold=st.integers(0, 30),
@@ -97,7 +97,7 @@ def test_the_backend_of_a_call_takes_precedence():
     here = os.getpid()
     with config.override(parallel_backend="thread"):
         assert map_reduce(_process, [1, 2]) == [here, here]
-        assert here not in map_reduce(_process, [1, 2], backend="process")
+        assert here not in map_reduce(_process, [1, 2], backend="local")
         if getattr(sys, "_is_gil_enabled", lambda: True)():
             assert here not in map_reduce(_process, [1, 2], backend="auto")
 
@@ -212,7 +212,7 @@ class _Bar:
     [
         pytest.param({"parallel": False}, id="serial"),
         pytest.param({"backend": "thread"}, id="thread"),
-        pytest.param({"backend": "process"}, id="process"),
+        pytest.param({"backend": "local"}, id="local"),
     ],
 )
 @pytest.mark.parametrize("known", [True, False])
@@ -240,7 +240,7 @@ def _fail_or_wait(x):
     return x
 
 
-@pytest.mark.parametrize("backend", ["process", "thread"])
+@pytest.mark.parametrize("backend", ["local", "thread"])
 def test_an_error_stops_the_computation(backend, monkeypatch):
     """The first error in the order of the items is raised, and ends the computation."""
     futures = []
@@ -276,8 +276,8 @@ def _raise(unit, error):
 @pytest.mark.parametrize("error", [_CannotBeLoaded, _CannotBePickled])
 def test_an_error_that_cannot_be_sent_arrives_as_text(error):
     with pytest.raises(RuntimeError, match=rf"{error.__name__}: unit 1: no inputs$"):
-        map_reduce(_raise, [1, 2], map_kwargs={"error": error}, backend="process")
-    assert map_reduce(abs, [-1, 2], backend="process") == [1, 2]
+        map_reduce(_raise, [1, 2], map_kwargs={"error": error}, backend="local")
+    assert map_reduce(abs, [-1, 2], backend="local") == [1, 2]
 
 
 def test_after_an_error_no_other_item_is_evaluated(monkeypatch):

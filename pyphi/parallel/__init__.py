@@ -7,7 +7,7 @@ Many of them also have a ``parallel`` argument. :func:`map_reduce` and
 ``pyphi.config.parallel_workers`` sets the number of workers, and
 ``pyphi.config.parallel_backend`` where they run:
 
-- ``"local"`` (the default) or ``"process"``: processes on this computer.
+- ``"local"`` (the default): processes on this computer.
 - ``"thread"``: threads, which share the memory of this process. They run Python
   code at the same time only if Python is free-threaded.
 - ``"auto"``: threads if Python is free-threaded, and processes otherwise.

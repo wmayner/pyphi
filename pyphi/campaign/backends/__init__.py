@@ -34,8 +34,6 @@ __all__ = [
 _NAMED_BACKENDS: dict[str, type[Any]] = {
     "local": LocalBackend,
     "htcondor": HTCondorBackend,
-    "condor": HTCondorBackend,
-    "chtc": HTCondorBackend,
     "slurm": SlurmBackend,
     "dask": DaskBackend,
 }
@@ -47,9 +45,8 @@ def resolve_backend(backend: Any, **options: Any) -> Any:
     Parameters
     ----------
     backend : CampaignBackend or str
-        ``"local"``, ``"dask"``, ``"slurm"`` or ``"htcondor"`` (also
-        ``"condor"`` or ``"chtc"``), or a backend object, which is returned
-        unchanged.
+        ``"local"``, ``"dask"``, ``"slurm"`` or ``"htcondor"``, or a backend
+        object, which is returned unchanged.
     **options
         Settings for a backend that is given by name. They can't be combined
         with a backend object, which has its own.
