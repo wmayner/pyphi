@@ -23,8 +23,8 @@ class Theme:
         Color scale for φ and other values, by its name in Plotly. Matplotlib figures use
         the colormap of the same name. Default ``"Viridis"``.
     node_size_range : tuple of float, optional
-        Sizes of the smallest and the largest marker for a distinction, cause or effect.
-        Default 10 and 36.
+        Size of the marker of a distinction, cause or effect whose value is 0, and of the
+        one with the highest value. Default 10 and 36.
     edge_color : str, optional
         Color of the lines between distinctions, and between mechanisms and purviews.
     edge_width : float, optional
@@ -44,7 +44,8 @@ class Theme:
     warning_color : str, optional
         Color of what needs attention, such as states that cannot be reached.
     neutral_color : str, optional
-        Color of what is in the background, such as candidates that were not selected.
+        Color of what is in the background, such as candidates that were not selected, or
+        the rest of a structure around a Φ-fold.
     face_opacity : float, optional
         Opacity of relation faces drawn as triangles, from 0 to 1. Default 0.2.
     text_size : int, optional
@@ -58,13 +59,13 @@ class Theme:
     spoke_color : str, optional
         Color of these lines.
     hub_size_range : tuple of float, optional
-        Sizes of the smallest and the largest diamond of a relation face. Default 4 and
-        22.
+        Size of the diamond of a relation face with a φ_r of 0, and of the one with the
+        highest φ_r. Default 4 and 22.
     relation_rgb : tuple of int, optional
         Color of relation faces, as amounts of red, green and blue from 0 to 255.
     relation_alpha_range : tuple of float, optional
-        Opacity of the faces with the lowest and the highest φ_r, from 0 to 1. Default
-        0.06 and 0.95.
+        Opacity of a relation face with a φ_r of 0, and of the one with the highest φ_r,
+        from 0 to 1. Default 0.06 and 0.95.
     """
 
     colorscale: str = "Viridis"

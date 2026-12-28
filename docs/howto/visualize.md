@@ -65,24 +65,24 @@ are units that are ON. Move the mouse over a marker to see its values.
 | `"scatter"` | Which distinctions consist of similar units |
 
 The hypergraph is the view that papers on IIT show. This is the structure of the units A and
-B alone. Drag it to rotate it. Brown labels are causes, green labels are effects, and each
-diamond is a place where some of them overlap:
+B alone. Drag it to rotate it. Brown labels are causes, green labels are effects, and dark
+labels are the mechanisms. Each diamond is a {term}`relation face`: the causes and effects
+that it is connected to overlap. The more units a label has, the higher up it is:
 
 ```{code-cell} python
 system = pyphi.System(substrate, state, subset=("A", "B"))
 structure = system.ces()
 
-structure.plot(view="hypergraph", layout="embedding")
+structure.plot(view="hypergraph")
 ```
 
 With `layout="embedding"`, causes and effects that consist of similar units are close
-together. The default layout sorts them by size instead. With two units, and sometimes with
-more, it puts all points in one plane, and the figure then shows only a gray area.
+together, whatever their size.
 
 The hypergraph draws the 1,000 strongest relations, unless you choose another number with
 `max_relations`. The other views always take all of them into account. To color one
 distinction and its relations and leave the rest gray, plot its fold:
-`structure.fold(["B"]).plot(layout="embedding")` ({doc}`query-relations`).
+`structure.fold(["B"]).plot()` ({doc}`query-relations`).
 
 The matrix is easier to read when there are many distinctions:
 
@@ -167,20 +167,15 @@ figure.savefig("tpm.pdf", bbox_inches="tight")
 All others are Plotly figures. As a web page they stay interactive:
 
 ```python
-figure = structure.plot(view="hypergraph", layout="embedding")
+figure = structure.plot(view="hypergraph")
 figure.write_html("structure.html")
 ```
 
 For an image, for example in a paper, install the package `kaleido` and use
 `figure.write_image("structure.pdf")`
-([Plotly's guide](https://plotly.com/python/static-image-export/)).
-
-Part of a hypergraph can lie outside the frame. On the screen you can zoom out. In a saved
-figure, move the camera further away first:
-
-```python
-figure.update_layout(scene_camera_eye={"x": 1.9, "y": 1.9, "z": 1.9})
-```
+([Plotly's guide](https://plotly.com/python/static-image-export/)). If you choose the size of a
+hypergraph, make it at least one and a half times as wide as high, or parts of it can lie
+outside the picture.
 
 ## Where to go next
 

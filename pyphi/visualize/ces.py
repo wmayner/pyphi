@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import dataclasses
 from html import escape
+from itertools import islice
 from typing import Any
 
 from pyphi.models.ces import CauseEffectStructure
-from pyphi.models.ces import PhiFold
+from pyphi.models.ces import StructureView
+from pyphi.relations import ConcreteRelations
+from pyphi.relations import Relation
+from pyphi.visualize._labels import count
 from pyphi.visualize.projection import project_ces
-from pyphi.visualize.render._hypergraph_layout import _ELEMENTS as ELEMENTS
 from pyphi.visualize.render._hypergraph_layout import LAYOUTS
 from pyphi.visualize.render._hypergraph_layout import HypergraphGeometry
-from pyphi.visualize.render._hypergraph_layout import check_star_min_degree
 from pyphi.visualize.render.common import CHANNEL_TITLES
 from pyphi.visualize.render.common import check_choice
 from pyphi.visualize.render.common import normalize_degrees
 from pyphi.visualize.render.common import normalize_show
+from pyphi.visualize.render.hypergraph import ELEMENTS
 from pyphi.visualize.render.hypergraph import render_hypergraph
 from pyphi.visualize.render.lattice import render_lattice
 from pyphi.visualize.render.matrix import render_matrix
@@ -45,6 +48,27 @@ def _structure_of(obj: Any, function: str) -> CauseEffectStructure:
     )
 
 
+def _hypergraph_options(
+    geometry: Any, show: Any, degrees: Any, star_min_degree: Any
+) -> dict[str, Any]:
+    """Return options of the hypergraph as arguments of its function, once checked."""
+    if geometry is not None and not isinstance(geometry, HypergraphGeometry):
+        raise TypeError(
+            f"geometry must be a HypergraphGeometry, not {type(geometry).__name__}"
+        )
+    if star_min_degree not in (2, 3, 4):
+        raise ValueError(
+            f"star_min_degree must be 2, 3, or 4, not {star_min_degree!r}; relation "
+            "faces of a higher degree are always drawn as diamonds"
+        )
+    return {
+        "geometry": geometry,
+        "show": ELEMENTS if show is None else normalize_show(show, ELEMENTS),
+        "degrees": normalize_degrees(degrees),
+        "star_min_degree": star_min_degree,
+    }
+
+
 def plot_ces(
     ces_: Any,
     *,
@@ -60,7 +84,7 @@ def plot_ces(
     geometry: HypergraphGeometry | None = None,
     show: Any = None,
     degrees: Any = None,
-    star_min_degree: int | None = None,
+    star_min_degree: int = 2,
     max_relations: int | None = None,
 ) -> Any:
     """Plot a cause-effect structure in one of five interactive views.
@@ -191,14 +215,7 @@ def plot_ces(
     check_choice("rank", rank, ("chain", "size"))
     check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
     check_choice("color_by", color_by, (None, *CHANNEL_TITLES, "role"))
-    if show is not None:
-        show = normalize_show(show, ELEMENTS)
-    degrees = normalize_degrees(degrees)
-    check_star_min_degree(star_min_degree)
-    if geometry is not None and not isinstance(geometry, HypergraphGeometry):
-        raise TypeError(
-            f"geometry must be a HypergraphGeometry, not {type(geometry).__name__}"
-        )
+    options = _hypergraph_options(geometry, show, degrees, star_min_degree)
     projection = project_ces(ces_, unit_labels=unit_labels, max_relations=max_relations)
     if view == "lattice":
         figure = render_lattice(
@@ -212,16 +229,7 @@ def plot_ces(
             color_by="phi" if color_by is None else color_by,
         )
     elif view == "hypergraph":
-        kwargs: dict[str, Any] = {}
-        if geometry is not None:
-            kwargs["geometry"] = geometry
-        if show is not None:
-            kwargs["show"] = show
-        if degrees is not None:
-            kwargs["degrees"] = degrees
-        if star_min_degree is not None:
-            kwargs["star_min_degree"] = star_min_degree
-        figure = render_hypergraph(projection, theme, fig=fig, layout=layout, **kwargs)
+        figure = render_hypergraph(projection, theme, fig, layout=layout, **options)
     elif view == "scatter":
         figure = render_scatter(
             projection,
@@ -279,7 +287,7 @@ def highlight_phi_fold(
     show: Any = None,
     layout: str = "barycentric",
     degrees: Any = None,
-    star_min_degree: int | None = None,
+    star_min_degree: int = 2,
     max_relations: int | None = None,
 ) -> Any:
     """Plot a cause-effect structure in gray, with one Φ-fold in color.
@@ -292,21 +300,21 @@ def highlight_phi_fold(
 
     Parameters
     ----------
-    ces_ : PhiFold or CauseEffectStructure or pyphi.Analysis
-        The Φ-fold, which is shown within the structure it was taken from. Alternatively
-        the structure, with the part to highlight as ``phi_fold``.
+    ces_ : PhiFold or InducedSubstructure or CauseEffectStructure or pyphi.Analysis
+        The Φ-fold, which is shown within the structure it was taken from. An
+        :class:`~pyphi.models.ces.InducedSubstructure` has only the relations among its
+        own distinctions, and only these are then in color. Alternatively the structure,
+        with the part to highlight as ``phi_fold``.
     phi_fold : PhiFold or InducedSubstructure, optional
         The part of ``ces_`` to highlight. Its distinctions are found in ``ces_`` by
-        their mechanisms. For an :class:`~pyphi.models.ces.InducedSubstructure`, which
-        has only the relations among its own distinctions, only those are highlighted.
+        their mechanisms.
     theme : Theme, optional
-        Colors, sizes and fonts of the highlighted part.
+        Colors, sizes and fonts. The rest of the structure has the ``neutral_color``.
     unit_labels, fig, geometry, show, layout, degrees, star_min_degree
         As in :func:`plot_ces`.
     max_relations : int, optional
-        How many relations of the structure to draw, as in :func:`plot_ces`. Relations of
-        the Φ-fold that are not among them are missing from the figure; raise the limit
-        to see them.
+        How many relations to draw: the strongest of the Φ-fold, and if it has fewer,
+        the strongest of the others. The default is that of :func:`plot_ces`.
 
     Returns
     -------
@@ -316,10 +324,11 @@ def highlight_phi_fold(
     Raises
     ------
     TypeError
-        If ``phi_fold`` is not given and ``ces_`` is not a Φ-fold, or if ``ces_`` is not
-        a structure or a full analysis.
+        If the part to highlight is neither a Φ-fold nor an induced substructure, or if
+        the structure is neither a structure nor a full analysis.
     ValueError
-        If the structure has no distinctions.
+        If the structure has no distinctions, or not all of those that the Φ-fold was
+        taken from.
 
     Examples
     --------
@@ -328,48 +337,66 @@ def highlight_phi_fold(
     >>> fig = highlight_phi_fold(ces.fold([(0, 1)]))
     """
     if phi_fold is None:
-        if not isinstance(ces_, PhiFold):
-            raise TypeError(
-                "single-argument highlight_phi_fold requires a PhiFold; pass "
-                "(ces, phi_fold) otherwise"
-            )
-        phi_fold = ces_
-        ces_ = phi_fold.parent
-    ces_ = _structure_of(ces_, "highlight_phi_fold")
+        phi_fold, ces_ = ces_, getattr(ces_, "parent", None)
+    if not isinstance(phi_fold, StructureView):
+        raise TypeError(
+            "highlight_phi_fold needs the part to highlight, such as ces.fold(...), "
+            f"not a {type(phi_fold).__name__}"
+        )
+    structure = _structure_of(ces_, "highlight_phi_fold")
+    check_choice("layout", layout, LAYOUTS)
+    options = _hypergraph_options(geometry, show, degrees, star_min_degree)
+    projection = project_ces(
+        structure, unit_labels=unit_labels, max_relations=max_relations
+    )
+    missing = [
+        tuple(d.mechanism)
+        for d in phi_fold.parent.distinctions
+        if structure.get(d.mechanism) is None
+    ]
+    if missing:
+        raise ValueError(
+            f"phi_fold is from another structure: ces_ has no distinction of the "
+            f"mechanism {missing[0]}"
+        )
+    mechanisms = {tuple(d.mechanism) for d in phi_fold.distinctions}
+    source = {tuple(d.mechanism) for d in phi_fold.parent.distinctions}
 
-    projection = project_ces(ces_, unit_labels=unit_labels, max_relations=max_relations)
-    dimmed = dataclasses.replace(
-        theme,
-        colorscale="Greys",
-        cause_color="#999999",
-        effect_color="#999999",
-        edge_color="rgba(150, 150, 150, 0.2)",
-        face_opacity=theme.face_opacity * 0.25,
-        relation_rgb=(170, 170, 170),
-        relation_alpha_range=(0.0, theme.relation_alpha_range[1] * 0.3),
-        spoke_color="rgba(170, 170, 170, 0.15)",
-    )
-    kwargs: dict[str, Any] = {"layout": layout}
-    if geometry is not None:
-        kwargs["geometry"] = geometry
-    if show is not None:
-        kwargs["show"] = show
-    if degrees is not None:
-        kwargs["degrees"] = degrees
-    if star_min_degree is not None:
-        kwargs["star_min_degree"] = star_min_degree
-    figure = render_hypergraph(
-        projection, dimmed, fig=fig, show_colorbars=False, **kwargs
-    )
-    fold_mechanisms = {tuple(d.mechanism) for d in phi_fold.distinctions}
-    fold_ids = {n.id for n in projection.nodes if n.mechanism in fold_mechanisms}
-    return render_hypergraph(
+    def belongs(relation: Relation) -> bool:
+        if phi_fold.relation_closed:
+            return relation.mechanisms <= mechanisms
+        return relation.mechanisms <= source and bool(relation.mechanisms & mechanisms)
+
+    # The strongest relations of the part come first, and others only if there is room.
+    limit = projection.max_relations
+    own = list(phi_fold.relations.strongest(limit))
+    others = (r for r in structure.relations.strongest(limit) if not belongs(r))
+    room = None if limit is None else limit - len(own)
+    drawn = dataclasses.replace(
         projection,
+        relations=ConcreteRelations([*own, *islice(others, room)]),
+        max_relations=None,
+    )
+    total = phi_fold.relations.num_relations()
+    relations = f"{count(total)} of {count(projection.num_relations, 'relation')}"
+    if len(own) < total:
+        relations = f"strongest {len(own):,} of its {count(total, 'relation')}"
+    title = "{}: {} of {}, {}".format(
+        "Substructure" if phi_fold.relation_closed else "Φ-fold",
+        count(len(mechanisms)),
+        count(len(projection.nodes), "distinction"),
+        relations,
+    )
+    ids = {node.mechanism: node.id for node in projection.nodes}
+    return render_hypergraph(
+        drawn,
         theme,
-        fig=figure,
-        only_distinctions=fold_ids,
-        # A fold's relations are those incident to its distinctions; a
-        # relation-closed object's are those contained in it.
-        incident_faces=not getattr(phi_fold, "relation_closed", False),
-        **kwargs,
+        fig,
+        layout=layout,
+        highlight=(
+            {ids[mechanism] for mechanism in mechanisms},
+            {frozenset(ids[m] for m in relation.mechanisms) for relation in own},
+        ),
+        title=title,
+        **options,
     )

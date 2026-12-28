@@ -97,7 +97,7 @@ def test_causes_with_the_same_units_do_not_hide_each_other():
     # Only the purviews count, and all of them are the same.
     geometry = HypergraphGeometry(embed_mechanism_weight=0, embed_direction_weight=0)
     ends, _ = embedding_positions(project_ces(ces), geometry)
-    assert len(set(ends.values())) == 6
+    assert len(np.unique(ends, axis=0)) == 6
 
 
 def test_points_at_the_same_place_are_moved_apart_sideways():

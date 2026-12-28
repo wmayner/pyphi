@@ -14,8 +14,6 @@ import numpy as np
 
 from pyphi.visualize.render.common import spread_coincident
 
-Point = tuple[float, float, float]
-
 # Feature-vector block weights (PCA) and distance-blend weights (MDS). Purview
 # dominates because the relation faces are about purview congruence.
 _PURVIEW_WEIGHT = 1.0
@@ -181,9 +179,7 @@ def _normalize_cloud(coords: np.ndarray, max_radius: float) -> np.ndarray:
     return centered / scale * max_radius
 
 
-def embedding_positions(
-    projection, geometry
-) -> tuple[dict[int, Point], dict[int, Point]]:
+def embedding_positions(projection, geometry) -> tuple[np.ndarray, np.ndarray]:
     """Return the positions of causes and effects, and of mechanisms.
 
     Parameters
@@ -196,37 +192,22 @@ def embedding_positions(
 
     Returns
     -------
-    tuple of dict
-        The position of each cause and effect, by ``EndpointNode.id``, and of each
-        mechanism, by ``DistinctionNode.id``. A mechanism is midway between its cause and
-        its effect.
+    tuple of numpy.ndarray
+        One row of coordinates for each cause and effect, by ``EndpointNode.id``, and one
+        for each mechanism, by ``DistinctionNode.id``. A mechanism is midway between its
+        cause and its effect.
     """
-    method = geometry.embedding_method
     weights = (
         geometry.embed_purview_weight,
         geometry.embed_mechanism_weight,
         geometry.embed_direction_weight,
     )
     n_components = 2 if geometry.embed_planar else 3
-    if method == "pca":
-        coords = pca_embed(_mice_vectors(projection, *weights), n_components)
-    elif method == "mds":
-        coords = mds_embed(_mice_distance(projection, *weights), n_components)
+    if geometry.embedding_method == "pca":
+        found = pca_embed(_mice_vectors(projection, *weights), n_components)
     else:
-        raise ValueError(
-            f"unknown embedding_method {method!r}; expected one of 'mds', 'pca'"
-        )
-    if n_components == 2:
-        coords = np.hstack([coords, np.zeros((len(coords), 1))])
-    coords = _normalize_cloud(coords, geometry.max_radius)
-    coords = spread_coincident(coords, geometry.max_radius * 0.02)
-    endpoint_pos: dict[int, Point] = {
-        e.id: (float(coords[e.id, 0]), float(coords[e.id, 1]), float(coords[e.id, 2]))
-        for e in projection.endpoints
-    }
-    mechanism_pos: dict[int, Point] = {}
-    for node in projection.nodes:
-        cx, cy, cz = endpoint_pos[2 * node.id]
-        ex, ey, ez = endpoint_pos[2 * node.id + 1]
-        mechanism_pos[node.id] = ((cx + ex) / 2, (cy + ey) / 2, (cz + ez) / 2)
-    return endpoint_pos, mechanism_pos
+        found = mds_embed(_mice_distance(projection, *weights), n_components)
+    positions = np.zeros((len(found), 3))
+    positions[:, :n_components] = _normalize_cloud(found, geometry.max_radius)
+    positions = spread_coincident(positions, geometry.max_radius * 0.02)
+    return positions, (positions[::2] + positions[1::2]) / 2

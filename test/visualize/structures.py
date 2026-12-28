@@ -71,7 +71,9 @@ def faces_by_definition(ces):
         side for both in zip(oracle.causes, oracle.effects, strict=True) for side in both
     ]
     return {
-        members: float(oracle.relations[frozenset(i // 2 for i in members)]["phi"])
+        frozenset(members): float(
+            oracle.relations[frozenset(i // 2 for i in members)]["phi"]
+        )
         for size in range(2, len(sides) + 1)
         for members in combinations(range(len(sides)), size)
         if frozenset.intersection(*(sides[i] for i in members))

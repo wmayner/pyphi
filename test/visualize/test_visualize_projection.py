@@ -132,7 +132,7 @@ def test_relations_and_their_faces_are_those_of_the_definition(structure):
         assert edge.phi == pytest.approx(float(relation["phi"]), rel=1e-12)
         assert set(edge.overlap) == {unit for unit, _ in relation["purview"]}
 
-    faces = {face.endpoints: face for face in projection.faces}
+    faces = {frozenset(face.endpoints): face for face in projection.faces}
     expected = faces_by_definition(structure)
     assert len(projection.faces) == len(faces)
     assert faces.keys() == expected.keys()
