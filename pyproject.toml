@@ -333,6 +333,9 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 source = ["pyphi"]
+# Measure the workers of pytest-xdist and PyPhi's own worker processes too. Each process
+# writes a file, and `coverage combine` puts them together.
+patch = ["subprocess"]
 
 [tool.coverage.report]
 exclude_also = [

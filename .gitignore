@@ -8,6 +8,7 @@
 .agignore
 .tox
 .coverage
+.coverage.*
 coverage.json
 coverage.xml
 .pytest_cache

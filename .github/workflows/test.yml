@@ -67,11 +67,15 @@ jobs:
 
       - name: Run tests with coverage
         if: env.COLLECT_COVERAGE == 'true'
-        # Python 3.14 supports branch measurement with sys.monitoring.
+        # Python 3.14 supports branch measurement with sys.monitoring. `pytest --cov`
+        # would start too late: pytest imports PyPhi before it, for a warning filter,
+        # and everything that runs during the import would count as not covered.
         env:
           COVERAGE_CORE: sysmon
         run: |
-          uv run --no-sync pytest --tb=short -v --cov --cov-report=xml
+          uv run --no-sync coverage run -m pytest --tb=short -v
+          uv run --no-sync coverage combine
+          uv run --no-sync coverage xml
           uv run --no-sync python - <<'PY'
           from xml.etree import ElementTree
           report = ElementTree.parse("coverage.xml").getroot()
