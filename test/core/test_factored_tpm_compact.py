@@ -500,13 +500,29 @@ def test_repertoire_computation_on_over_63_unit_substrate_fails_clearly():
     tables, parents = _ring(70, seed=24)
     sub = pyphi.Substrate.from_factors(tables, parents)
     sys_obj = pyphi.System(sub, (0,) * 70, subset=(0, 1, 2))
-    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+    with pytest.raises(ValueError, match=r"at most 63 units.*subtpm"):
         sys_obj.cause_repertoire((0,), (1,))
-    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+    with pytest.raises(ValueError, match=r"at most 63 units.*subtpm"):
         sys_obj.effect_repertoire((0,), (1,))
     # Whole-system exact SIA over >63 units still fails early with the 63-unit
     # guard, while a <=63-unit subset uses compact Eq. 4 factors cleanly.
     full_sys = pyphi.System(sub, (0,) * 70)
-    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+    with pytest.raises(ValueError, match=r"at most 63 units.*subtpm"):
         full_sys.sia()
     assert sys_obj.sia().phi >= 0.0
+
+
+def test_iit3_does_not_change_if_the_background_is_removed_first():
+    """IIT 3.0 holds the units outside a system in their current states."""
+    import pyphi
+
+    rng = np.random.default_rng(5)
+    substrate = pyphi.Substrate(rng.random((2**5, 5)))
+    state = (1, 0, 1, 1, 0)
+    smaller = pyphi.Substrate(substrate.tpm.subtpm((1, 4), (state[1], state[4])))
+    with pyphi.config.override(**pyphi.iit3):
+        system = pyphi.System(substrate, state, subset=(0, 2, 3))
+        alone = pyphi.System(smaller, (1, 1, 1))
+        for mechanism, same in (((0,), (0,)), ((0, 2), (0, 1)), ((0, 2, 3), (0, 1, 2))):
+            assert system.mic(mechanism).phi == alone.mic(same).phi > 0
+            assert system.mie(mechanism).phi == alone.mie(same).phi > 0

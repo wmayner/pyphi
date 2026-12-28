@@ -264,14 +264,11 @@ def require_axes(cs: Any) -> None:
     n = len(cs.substrate.factored_tpm.alphabet_sizes)
     if n > MAX_REPERTOIRE_SUBSTRATE_SIZE:
         raise ValueError(
-            f"repertoire computation requires at most "
-            f"{MAX_REPERTOIRE_SUBSTRATE_SIZE} substrate units (got {n}), "
-            "because repertoires have one NumPy axis per substrate unit "
-            "(NumPy's limit is 64). "
-            "To analyze a smaller subset, condition out fixed units with "
-            "substrate.tpm.subtpm(fixed_units, fixed_state) and build a "
-            "Substrate from the result; use FactoredTPM.row(...) or "
-            "Substrate.simulate(...) to work with the full sparse substrate."
+            "Repertoires have one array axis per unit of the substrate, so it can have "
+            f"at most {MAX_REPERTOIRE_SUBSTRATE_SIZE} units (got {n}). IIT 4.0 can "
+            "analyze a small `subset` of a larger substrate without them. For IIT 3.0, "
+            "which holds the units outside a system in their current states, remove "
+            "those units first: pyphi.Substrate(substrate.tpm.subtpm(units, states))."
         )
 
 
