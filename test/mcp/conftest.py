@@ -26,17 +26,17 @@ def isolated_home(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_agent_commands(monkeypatch):
-    """Keep ``pyphi-mcp install`` from running a real ``claude`` or ``codex``.
+    """Keep ``pyphi-mcp`` from running a real ``claude`` or ``codex``.
 
-    The plugin step runs each agent's own plugin commands, which would change
-    the configuration of whichever agents the developer has installed.
+    It runs each agent's own commands to register the server and to install the plugin,
+    which would change the configuration of whichever agents the developer has installed.
     """
     from pyphi.mcp import agents
 
-    def refuse(command):
+    def refuse(command, _directory=None):
         pytest.fail(f"a test ran a real agent command: {' '.join(command)}")
 
-    monkeypatch.setattr(agents, "_execute", refuse)
+    monkeypatch.setattr(agents, "execute", refuse)
 
 
 @pytest.fixture
