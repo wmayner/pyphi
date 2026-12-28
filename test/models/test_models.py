@@ -1332,7 +1332,7 @@ def test_state_specification_to_pandas_uses_node_labels():
         intrinsic_specification=0.5,
         repertoire=rep,
         unconstrained_repertoire=rep,
-        _unit_labels=labels,
+        unit_labels=labels,
     )
     df = spec.to_pandas()
     assert set(df["purview"]) == {("A", "B")}

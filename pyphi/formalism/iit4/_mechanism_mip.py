@@ -1896,9 +1896,7 @@ class _DeferredCauseStates:
         ties = ra._specification_from_maxima(
             Direction.CAUSE, purview, self.forward, self.unconstrained, self.maxima
         ).ties
-        if labels is not None:
-            for tie in ties:
-                tie.unit_labels = labels
+        ties[0].set_unit_labels(labels)
         return tuple(
             _PreparedState(tie, float(s), float(p))
             for tie, s, p in zip(
@@ -2246,11 +2244,7 @@ def _prepare_purviews(
             )
             continue
 
-        labels = system.unit_labels
-        if labels is not None:
-            for tied in spec_states:
-                if hasattr(tied, "unit_labels") and tied.unit_labels is None:
-                    tied.unit_labels = labels
+        spec_states[0].set_unit_labels(system.unit_labels)
 
         rep_sq = np.asarray(rep).squeeze()
         fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()

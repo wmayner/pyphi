@@ -120,7 +120,7 @@ def relabel_state_specification(spec, mapping, unit_labels=None):
         ),
         runner_up_state=_reorder(spec.runner_up_state, order),
         runner_up_intrinsic_specification=spec.runner_up_intrinsic_specification,
-        _unit_labels=unit_labels,
+        unit_labels=unit_labels,
     )
 
 

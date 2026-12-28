@@ -143,8 +143,8 @@ def test_state_specification_shares_only_the_original_arrays_in_order(fmt):
 def test_selected_state_copy_preserves_the_originals_annotation(fmt):
     original = make_state_spec()
     selected = make_state_spec()
-    original.unit_labels = UnitLabels(("A", "B"), (0, 1))
-    selected.unit_labels = UnitLabels(("X", "Y"), (0, 1))
+    original.set_unit_labels(UnitLabels(("A", "B"), (0, 1)))
+    selected.set_unit_labels(UnitLabels(("X", "Y"), (0, 1)))
     original.set_ties((original,))
     selected.set_ties(original.ties)
     restored = round_trip(selected, fmt)
@@ -212,7 +212,7 @@ def test_state_specification_never_computed_ties_stay_empty(fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_state_specification_preserves_node_labels(fmt):
     obj = make_state_spec()
-    obj.unit_labels = UnitLabels(("A", "B"), (0, 1))
+    obj.set_unit_labels(UnitLabels(("A", "B"), (0, 1)))
     restored = round_trip(obj, fmt)
     assert restored.unit_labels is not None
     assert tuple(restored.unit_labels) == ("A", "B")

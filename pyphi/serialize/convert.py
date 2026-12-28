@@ -502,8 +502,8 @@ def _decode_state_spec(struct: Any, owner: Any = None) -> Any:
                 default=None,
             )
         ),
+        unit_labels=_dec_labels_of(struct),
     )
-    instance.unit_labels = _dec_labels_of(struct)
     if owner is None and struct.tie_peers is not None:
         peers = [_decode_state_spec(t, instance) for t in struct.tie_peers]
         if struct.tie_index is not None:

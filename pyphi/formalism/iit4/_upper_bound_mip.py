@@ -1445,7 +1445,7 @@ def _exact_cause_specification_factored(
         repertoire=rep_scalar,
         unconstrained_repertoire=uc_scalar,
         runner_up_intrinsic_specification=reported_runner_up,
-        _unit_labels=unit_labels,
+        unit_labels=unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1612,7 +1612,7 @@ def _effect_specification_factored(
         unconstrained_repertoire=uc_scalar,
         runner_up_state=runner_state if runner_certified else None,
         runner_up_intrinsic_specification=runner_score if runner_certified else None,
-        _unit_labels=unit_labels,
+        unit_labels=unit_labels,
     )
     if certified:
         spec.set_ties((spec,))

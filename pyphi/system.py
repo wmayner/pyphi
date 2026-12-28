@@ -1826,14 +1826,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             specification_measure=specification_measure,
             **kwargs,
         )
-        # Stamp display labels here, at the labeled layer; the kernel that
-        # builds the specification stays label-free. Cover the tie family so
-        # tied-state cards are labeled too.
-        labels = self.unit_labels
-        if labels is not None and hasattr(spec, "unit_labels"):
-            for tied in {spec, *getattr(spec, "ties", ())}:
-                if tied.unit_labels is None:
-                    tied.unit_labels = labels
+        spec.set_unit_labels(self.unit_labels)
         return spec
 
     # ---- formalism queries ----

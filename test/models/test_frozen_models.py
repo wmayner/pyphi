@@ -303,6 +303,7 @@ def test_state_specification_is_frozen(analysis):
         "intrinsic_specification",
         "repertoire",
         "unconstrained_repertoire",
+        "unit_labels",
         "_ties",
     ):
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -311,27 +312,24 @@ def test_state_specification_is_frozen(analysis):
             delattr(spec, attribute)
     with pytest.raises(dataclasses.FrozenInstanceError):
         spec.not_an_attribute = 1
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        del spec.unit_labels
     assert hash(spec) == before
 
 
-def test_state_specification_labels_are_write_once(analysis):
-    spec = dataclasses.replace(_specification(analysis), _unit_labels=None)
-    assert spec.unit_labels is None
+def test_tied_states_get_labels_together_and_keep_those_they_have(analysis):
+    spec, tied = (
+        dataclasses.replace(_specification(analysis), unit_labels=None) for _ in range(2)
+    )
+    spec.set_ties((spec, tied))
     labels = UnitLabels(("A", "B", "C"), (0, 1, 2))
-    spec.unit_labels = labels
-    assert spec.unit_labels is labels
-    # Attaching the same labels again is a no-op.
-    spec.unit_labels = labels
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        spec.unit_labels = UnitLabels(("X", "Y", "Z"), (0, 1, 2))
-    assert spec.unit_labels is labels
+    spec.set_unit_labels(labels)
+    assert spec.unit_labels is tied.unit_labels is labels
+    spec.set_unit_labels(UnitLabels(("X", "Y", "Z"), (0, 1, 2)))
+    assert spec.unit_labels is tied.unit_labels is labels
 
 
 def test_state_specification_labels_do_not_affect_value(analysis):
     spec = _specification(analysis)
-    bare = dataclasses.replace(spec, _unit_labels=None)
+    bare = dataclasses.replace(spec, unit_labels=None)
     assert bare == spec
     assert hash(bare) == hash(spec)
 
