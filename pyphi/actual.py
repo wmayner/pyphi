@@ -318,9 +318,9 @@ class TransitionSystem(Serializable):
         return not isinstance(self.partition, NullCut)
 
     @cached_property
-    def partitioned_mechanisms(self) -> Any:
+    def partitioned_mechanisms(self) -> tuple[tuple[int, ...], ...]:
         """The sets of units that the partition divides between its parts."""
-        return list(self.partition.all_cut_mechanisms())
+        return tuple(self.partition.all_cut_mechanisms())
 
     def apply_partition(self, partition: DirectedBipartition) -> "TransitionSystem":
         """A copy of this system with a partition applied.

@@ -174,16 +174,17 @@ def test_partition_indices(s, subsys_n1n2):
 
 
 def test_partitioned_mechanisms(s):
-    assert list(s.partitioned_mechanisms) == []
-    assert list(
-        s.apply_partition(
-            DirectedBipartition(Direction.EFFECT, (0, 1), (2,))
-        ).partitioned_mechanisms
-    ) == [
-        (0, 2),
-        (1, 2),
-        (0, 1, 2),
-    ]
+    assert s.partitioned_mechanisms == ()
+    partitioned = s.apply_partition(DirectedBipartition(Direction.EFFECT, (0, 1), (2,)))
+    assert partitioned.partitioned_mechanisms == ((0, 2), (1, 2), (0, 1, 2))
+
+
+@pytest.mark.parametrize("name", ["cm", "proper_cm"])
+def test_connectivity_matrices_are_read_only(s, name):
+    """Repertoires are cached by the contents of a system, so editing its matrix
+    would also change φ of every other system with the same contents."""
+    with pytest.raises(ValueError, match="read-only"):
+        getattr(s, name)[0, 2] = 0
 
 
 def test_partition_node_labels(s):

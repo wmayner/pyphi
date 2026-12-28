@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinctions import Distinctions
     from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.types import Mechanism
     from pyphi.types import UnitIndices
 
 
@@ -988,13 +989,19 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def cm(self) -> Any:
-        """The substrate's connectivity matrix, without the connections that are cut."""
-        return self.partition.apply_cut(self.substrate.cm)
+        """The substrate's connectivity matrix, without the connections that are cut.
+
+        It is read-only.
+        """
+        return utils.np_immutable(self.partition.apply_cut(self.substrate.cm))
 
     @cached_property
     def proper_cm(self) -> Any:
-        """The connections among the system's units, without those that are cut."""
-        return connectivity.subadjacency(self.cm, self.unit_indices)
+        """The connections among the system's units, without those that are cut.
+
+        It is read-only.
+        """
+        return utils.np_immutable(connectivity.subadjacency(self.cm, self.unit_indices))
 
     @cached_property
     def connectivity_matrix(self) -> Any:
@@ -1049,13 +1056,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     @cached_property
-    def partitioned_mechanisms(self) -> Any:
+    def partitioned_mechanisms(self) -> tuple[Mechanism, ...]:
         """The mechanisms that the partition divides.
 
         A mechanism is divided if a connection between two of its units is cut. Every
         subset of the units is checked, so the time taken doubles with each unit.
         """
-        return list(self.partition.all_cut_mechanisms())
+        return tuple(self.partition.all_cut_mechanisms())
 
     @cached_property
     def _index2unit_by_convention(self) -> dict[str, dict[int, _UnitFactors]]:
