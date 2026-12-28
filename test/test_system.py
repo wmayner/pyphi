@@ -987,7 +987,7 @@ def test_named_states_of_the_system_and_the_background():
     assert cells.results == list(cells.df.state) == [(0, 1), (1, 0)]
     assert sub.inactivate({"B": "off"}) == sub.inactivate({1: 0})
     np.testing.assert_allclose(
-        sub.inactivate({"A": "on"}).tpm.row((0, 0)), sub.tpm.row((1, 0))
+        sub.inactivate({"A": "on"}).tpm.row((0, 0))[1], sub.tpm.row((1, 0))[1]
     )
 
 

@@ -7,6 +7,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
+from pyphi.conf import presets
 from pyphi.substrate import Substrate
 from pyphi.substrate import reachable_systems
 
@@ -142,7 +143,6 @@ def test_overlapping_iit3_systems_with_the_same_phi_are_not_complexes():
     lower Φ = 0.1875, is the only complex.
     """
     from pyphi import examples
-    from pyphi.conf import presets
 
     substrate = examples.basic_substrate()
     state = (0, 0, 1)
@@ -213,28 +213,39 @@ def test_conditional_independence_gate_uses_configured_precision():
 
 
 class TestInactivate:
-    def test_matches_manual_conditioning(self):
-        substrate = examples.iit4_2023_fig7_substrate()
-        cm = np.array(substrate.cm)
-        cm[4, :] = 0  # a frozen unit's input axis is constant: no dependence
-        manual = Substrate.from_factored(
-            substrate.factored_tpm.condition({4: 0}),
-            cm=cm,
-            unit_labels=("A", "B", "C", "D", "E"),
-        )
-        assert substrate.inactivate({4: 0}) == manual
-        assert substrate.inactivate({"E": 0}) == manual
+    @pytest.mark.parametrize("seed", range(4))
+    @pytest.mark.parametrize("state", [0, 1])
+    def test_the_others_are_as_without_the_unit(self, seed, state):
+        """Nothing about the inactivated unit C can matter for A and B, not even what
+        its probabilities were or which units it was connected with."""
+        on = np.random.default_rng(seed).uniform(0.1, 0.9, (2, 2, 2, 3))
+        alone = Substrate(on[:, :, state, :2])
+        inactivated = Substrate(on, unit_labels="ABC").inactivate({"C": state})
+        with config.override(**presets.iit4_2023):
+            for now in np.ndindex(2, 2):
+                for units in [(0,), (1,), (0, 1)]:
+                    expected = System(alone, now, subset=units)
+                    actual = System(inactivated, (*now, state), subset=units)
+                    np.testing.assert_allclose(
+                        actual.cause_repertoire(units, units).squeeze(),
+                        expected.cause_repertoire(units, units).squeeze(),
+                        rtol=1e-12,
+                    )
+                    assert actual.sia().phi == pytest.approx(expected.sia().phi)
 
-    def test_labels_preserved(self):
+    def test_the_unit_has_no_connections_and_keeps_its_state(self):
         substrate = examples.iit4_2023_fig7_substrate()
-        assert tuple(substrate.inactivate({"E": 0}).unit_labels) == tuple(
-            substrate.unit_labels
-        )
-
-    def test_frozen_unit_no_longer_inputs_to_others(self):
-        substrate = examples.iit4_2023_fig7_substrate()
-        cm = np.asarray(substrate.inactivate({"E": 0}).cm)
-        assert not cm[4, :4].any()
+        inactivated = substrate.inactivate({"E": 0})
+        assert inactivated == substrate.inactivate({4: 0})
+        assert tuple(inactivated.unit_labels) == tuple(substrate.unit_labels)
+        cm = inactivated.tpm.infer_cm()
+        assert not cm[4].any() and not cm[:, 4].any()
+        assert inactivated.tpm.factor(4).squeeze().tolist() == [1, 0]
+        with (
+            config.override(**presets.iit4_2023),
+            pytest.raises(exceptions.StateUnreachableError),
+        ):
+            System(inactivated, (0, 0, 0, 0, 1))
 
     def test_unknown_unit_and_bad_state_raise(self):
         substrate = examples.iit4_2023_fig7_substrate()
@@ -252,8 +263,6 @@ class TestInactivate:
 
 
 def test_candidates_may_be_subsets_by_index_or_label():
-    from pyphi.conf import presets
-
     substrate = examples.iit4_2023_fig1a_substrate()
     state = (1, 0, 0)
     with config.override(**presets.iit4_2023):
@@ -302,7 +311,6 @@ def test_a_candidate_system_in_another_state_is_rejected():
 def test_candidates_naming_one_system_twice_are_evaluated_once(candidates):
     """Two spellings of one system would tie with each other in the exclusion
     cascade and exclude each other, hiding the true complex."""
-    from pyphi.conf import presets
 
     substrate = examples.basic_substrate()
     state = (1, 0, 0)
@@ -319,7 +327,6 @@ def test_candidates_naming_one_system_twice_are_evaluated_once(candidates):
 def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
     """A System built under IIT 4.0 in a state IIT 3.0 cannot analyze must be
     rejected as the same candidate given as a subset is, not scored 0."""
-    from pyphi.conf import presets
 
     substrate = examples.marshall_2023_fig1_substrate()
     state = (0, 0, 0, 1)
@@ -400,7 +407,6 @@ def test_every_construction_route_gives_the_same_substrate_and_analysis(kwargs, 
     """Marginals, state-by-unit, multidimensional and explicit-alphabet TPMs
     and a FactoredTPM describing the same dynamics build equal substrates,
     and a state-by-state TPM builds one with the same analysis."""
-    from pyphi.conf import presets
     from test.hypothesis_utils import random_substrate
 
     substrate = random_substrate(**kwargs)
@@ -430,7 +436,6 @@ def test_a_kary_explicit_alphabet_tpm_builds_the_marginals_substrate():
     """A padded k-ary TPM with its state space, and marginals with a
     per-unit alphabet, build the substrate the marginals and state space
     build, with the same analysis."""
-    from pyphi.conf import presets
     from test.hypothesis_utils import random_substrate
 
     alphabet = (3, 2, 2)
@@ -462,7 +467,6 @@ def test_inputs_without_an_effect_leave_every_digit_as_it_is(sizes):
     Averaging over an input that makes no difference, or adding up its states in another
     order, can change the last digit. Such inputs are therefore left out from the start.
     """
-    from pyphi.conf import presets
     from pyphi.core.tpm.factored import FactoredTPM
 
     rng = np.random.default_rng(1)

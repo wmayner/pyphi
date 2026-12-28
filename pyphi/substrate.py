@@ -1097,11 +1097,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return plot_tpm(self, **kwargs)
 
     def inactivate(self, fixed: Mapping[int | str, Any]) -> Substrate:
-        """Return a copy in which some units are fixed in one state.
+        """Return a copy in which some units are always in one state and have no effects.
 
-        The other units behave as if an inactivated unit were always in that state, and
-        its outgoing connections are removed. It therefore has no cause-effect power,
-        and cannot be part of a complex.
+        An inactivated unit has no connections. It stays in its state whatever the other
+        units do, and they behave as if it had always been in that state. It therefore
+        has no cause-effect power, and cannot be part of a complex.
 
         Parameters
         ----------
@@ -1118,31 +1118,34 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         ValueError
             If a unit or a state does not exist.
 
+        See Also
+        --------
+        intervene : Fix units in a state, but keep their effects on other units.
+
         Notes
         -----
+        Analyze the changed substrate in a state that contains the fixed one. Any other
+        state is an error, because no state of the network leads to it.
+
         An *inactivated* unit is not the same as an *inactive* one. An inactive unit is
         OFF, but could have been ON, so it can still contribute distinctions and
         relations. Albantakis et al. (2023), Fig. 7, compare the two.
 
-        The inactivated unit keeps its own probabilities and the connections to it.
-        They make no difference to the other units.
-
         Examples
         --------
-        After unit E is inactivated, it has no outputs:
+        After unit E is inactivated, it affects no unit, and no unit affects it:
 
         >>> import pyphi
         >>> substrate = pyphi.examples.iit4_2023_fig7_substrate()
         >>> inactivated = substrate.inactivate({"E": 0})
-        >>> inactivated.cm[4].tolist()
-        [0, 0, 0, 0, 0]
+        >>> inactivated.cm[4].tolist(), inactivated.cm[:, 4].tolist()
+        ([0, 0, 0, 0, 0], [0, 0, 0, 0, 0])
         """
         frozen = self._fixed_indices(fixed)
-        cm = np.array(self.cm, dtype=int)
+        held = self.intervene(fixed)
+        cm = held.cm.copy()
         cm[list(frozen), :] = 0
-        return type(self).from_factored(
-            self.factored_tpm.condition(frozen), cm=cm, unit_labels=self.unit_labels
-        )
+        return type(self)(held.tpm.condition(frozen), cm=cm)
 
     def simulate(
         self,
