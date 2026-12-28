@@ -138,6 +138,14 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     settings, scope and class.
     """
 
+    system_fingerprint: str | None
+    _config: ConfigSnapshot | None
+    _resolution_state: _ResolutionState | None
+    _scope: CESScope | None
+    _distinctions: tuple[Distinction, ...]
+    _sum_phi: float | None
+    _by_mechanism_cache: dict[tuple[int, ...], Distinction] | None
+
     def __init__(
         self,
         distinctions: Iterable = (),
@@ -163,14 +171,13 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
         self._sum_phi = None
-        self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
+        self._by_mechanism_cache = None
 
     @property
     def config(self) -> ConfigSnapshot | None:
         """The settings used to compute these distinctions, or ``None``.
 
-        It is ``None`` for a collection assembled by hand, or loaded from a file
-        that does not record them.
+        It is ``None`` for a collection assembled by hand.
         """
         return self._config
 
@@ -843,6 +850,9 @@ class ResolvedDistinctions(Distinctions):
     scope, config, resolution_state, system_fingerprint : optional
         As for :class:`Distinctions`.
     """
+
+    composition: CompositionEvidence | None
+    _resolution_method: str | None
 
     def __init__(
         self,

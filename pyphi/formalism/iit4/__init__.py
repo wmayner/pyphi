@@ -416,7 +416,7 @@ class SystemIrreducibilityAnalysis(
     _formalism_family = "IIT_4_0"
 
     phi: float | DistanceResult
-    partition: DirectedBipartition | DirectedBipartition | NullCut
+    partition: DirectedBipartition | EdgeCut | NullCut
     normalized_phi: float = 0
     cause: RepertoireIrreducibilityAnalysis | None = None
     effect: RepertoireIrreducibilityAnalysis | None = None
@@ -446,8 +446,7 @@ class SystemIrreducibilityAnalysis(
     It is recorded when the states are too many to compare one by one and are
     searched by variable elimination. ``False`` means that states tie or that the
     search reached its limit first. ``None`` means that nothing was recorded, as
-    for a search that compares every state and for results saved without this
-    field.
+    for a search that compares every state.
     """
     partition_score: float | None = None
     """Normalized φ over the partition, before the intrinsic-information requirement.
@@ -456,7 +455,7 @@ class SystemIrreducibilityAnalysis(
     upper bound on the smallest score, even when the search was not exhaustive
     (``mip_search="UPPER_BOUND"``). The same is not true of ``phi`` and
     ``normalized_phi``, which can be lower than at the true minimum partition.
-    ``None`` for a null analysis and for results saved without this field.
+    ``None`` for a null analysis.
     """
     pre_specificity_phi: float | None = None
     """The φₛ of a system whose specified state is not unique.
@@ -466,8 +465,7 @@ class SystemIrreducibilityAnalysis(
     postulate, so ``phi`` is 0 and ``reasons`` holds
     ``NullResultReason.NONUNIQUE_SYSTEM_STATE``. This field keeps the common φₛ of
     the tied states, which distinguishes such a system from one with no
-    integrated information. ``None`` otherwise, and for results saved without
-    this field.
+    integrated information. ``None`` otherwise.
     """
 
     def __post_init__(self):

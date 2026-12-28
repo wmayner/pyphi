@@ -512,13 +512,13 @@ def _relabel_composition(evidence, mapping):
 def _distinction_indices(distinctions, mapping):
     """Return the indices of the system's units, or of those that are known.
 
-    Distinctions loaded from an older file may not record the system. The units
-    in the distinctions and in ``mapping`` are then used.
+    Distinctions put together by hand may not record the system. The units in the
+    distinctions and in ``mapping`` are then used.
     """
     if distinctions.resolution_state is not None:
         return tuple(i for i, _, _ in distinctions.resolution_state)
-    # Older files can lack a frame. Retain any additional axes supplied
-    # by the caller, since these may occur in full-system repertoires.
+    # Keep any additional units that the caller supplied, since these may occur in
+    # repertoires of the whole system.
     used = set(mapping)
     for d in distinctions:
         used.update(d.mechanism)

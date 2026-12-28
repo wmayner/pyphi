@@ -314,6 +314,9 @@ filterwarnings = [
     # PyPhi's own informational runtime notices. Tests that assert one fires
     # still catch it via `pytest.warns`.
     "ignore::pyphi.warnings.PyPhiWarning",
+    # Except the warning that a value in a saved file has another type than its class
+    # declares. In a file written by PyPhi, the declared type is wrong.
+    "error:In this file, the:pyphi.warnings.PyPhiWarning",
     # loky's ExecutorManagerThread emits this when a worker's idle timeout
     # coincides with pending work. Escalating it to an error kills the manager
     # thread without marking the executor broken, so the reusable executor is

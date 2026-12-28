@@ -1,79 +1,24 @@
-"""Convert pandas DataFrames to the form in which files store them, and back.
+"""Convert pandas DataFrames to parquet, the form in which files store them, and back.
 
-A table is stored as parquet, which needs the ``pyarrow`` package. Parquet has
-no row index and turns tuples into lists, so the names of the index levels and
-of the columns with tuples are stored with it.
+This needs the ``pyarrow`` package. Parquet has no row index and turns tuples into lists,
+so the names of the index levels and of the columns with tuples are stored beside it.
 """
 
 from __future__ import annotations
 
 import io
 from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 
 from pyphi.exceptions import MissingOptionalDependenciesError
 
-from . import schema
-
 if TYPE_CHECKING:
     import pandas as pd
 
 
-def dataframe_to_schema(df: pd.DataFrame) -> schema.DataFrameSchema:
-    """Convert a DataFrame to its stored form.
-
-    Parameters
-    ----------
-    df : pandas.DataFrame
-        The table. Its index must be the default one or have names for all its
-        levels.
-
-    Returns
-    -------
-    DataFrameSchema
-        The table as parquet, with the names of its index levels and tuple
-        columns.
-
-    Raises
-    ------
-    ValueError
-        If part of the index has no name.
-    MissingOptionalDependenciesError
-        If ``pyarrow`` is not installed.
-    """
-    import pandas as pd
-
-    names = list(df.index.names)
-    if names == [None]:
-        if not isinstance(df.index, pd.RangeIndex):
-            raise ValueError(
-                "cannot serialize a DataFrame with an unnamed, non-default index"
-            )
-        reset = df
-        index_columns: tuple[str, ...] = ()
-    else:
-        if any(name is None for name in names):
-            raise ValueError("cannot serialize a DataFrame with unnamed index levels")
-        reset = df.reset_index()
-        index_columns = tuple(str(name) for name in names)
-    tuple_columns = tuple(
-        str(column)
-        for column in reset.columns
-        if reset[column].dtype == object
-        and any(isinstance(value, tuple) for value in reset[column])
-    )
-    require_pyarrow()
-    buffer = io.BytesIO()
-    reset.to_parquet(buffer, engine="pyarrow", index=False)
-    return schema.DataFrameSchema(
-        parquet=buffer.getvalue(),
-        index_columns=index_columns,
-        tuple_columns=tuple_columns,
-    )
-
-
-def require_pyarrow():
+def require_pyarrow() -> Any:
     """Return the ``pyarrow`` module, which reads and writes parquet.
 
     Raises
@@ -90,19 +35,72 @@ def require_pyarrow():
     return pyarrow
 
 
-def _as_tuple(value):
-    if value is None:
-        return None
-    return tuple(x.item() if isinstance(x, np.generic) else x for x in value)
-
-
-def schema_to_dataframe(struct: schema.DataFrameSchema) -> pd.DataFrame:
-    """Convert the stored form of a table back to a DataFrame.
+def table_parts(df: pd.DataFrame) -> dict[str, Any]:
+    """Convert a table to what a file stores.
 
     Parameters
     ----------
-    struct : DataFrameSchema
-        The stored table.
+    df : pandas.DataFrame
+        The table. Its index must be the default one or have names for all its levels.
+
+    Returns
+    -------
+    dict
+        The parameters of :func:`table`.
+
+    Raises
+    ------
+    ValueError
+        If part of the index has no name.
+    MissingOptionalDependenciesError
+        If ``pyarrow`` is not installed.
+    """
+    import pandas as pd
+
+    require_pyarrow()
+    names = list(df.index.names)
+    if names == [None] and isinstance(df.index, pd.RangeIndex):
+        names = []
+    elif None in names:
+        raise ValueError(
+            "a DataFrame can't be saved if its index has no name; use df.reset_index() "
+            "or df.rename_axis(...)"
+        )
+    else:
+        df = df.reset_index()
+    buffer = io.BytesIO()
+    df.to_parquet(buffer, engine="pyarrow", index=False)
+    return {
+        "parquet": buffer.getvalue(),
+        "index_columns": tuple(map(str, names)),
+        "tuple_columns": tuple(
+            str(column)
+            for column in df.columns
+            if df[column].dtype == object
+            and any(isinstance(item, tuple) for item in df[column])
+        ),
+    }
+
+
+def _as_tuple(item: Any) -> tuple[Any, ...] | None:
+    if item is None:
+        return None
+    return tuple(x.item() if isinstance(x, np.generic) else x for x in item)
+
+
+def table(
+    parquet: bytes, index_columns: tuple[str, ...], tuple_columns: tuple[str, ...]
+) -> pd.DataFrame:
+    """Convert what a file stores back to a table.
+
+    Parameters
+    ----------
+    parquet : bytes
+        The table as parquet, without an index.
+    index_columns : tuple[str, ...]
+        The columns that are levels of the index.
+    tuple_columns : tuple[str, ...]
+        The columns that hold tuples.
 
     Returns
     -------
@@ -120,7 +118,7 @@ def schema_to_dataframe(struct: schema.DataFrameSchema) -> pd.DataFrame:
 
     pyarrow = require_pyarrow()
     try:
-        df = pd.read_parquet(io.BytesIO(struct.parquet), engine="pyarrow")
+        df = pd.read_parquet(io.BytesIO(parquet), engine="pyarrow")
     except (
         OSError,
         ValueError,
@@ -129,14 +127,12 @@ def schema_to_dataframe(struct: schema.DataFrameSchema) -> pd.DataFrame:
         pyarrow.ArrowException,
     ) as error:
         raise ValueError(
-            f"a saved table is corrupt ({type(error).__name__}: {error})"
+            f"a table in the file is damaged ({type(error).__name__}: {error})"
         ) from error
-    for column in struct.tuple_columns:
-        df[column] = [_as_tuple(value) for value in df[column]]
-    if struct.index_columns:
-        df = df.set_index(list(struct.index_columns))
-        if len(struct.index_columns) == 1:
-            df.index = pd.Index(
-                df.index, name=struct.index_columns[0], tupleize_cols=False
-            )
+    for column in tuple_columns:
+        df[column] = [_as_tuple(item) for item in df[column]]
+    if index_columns:
+        df = df.set_index(list(index_columns))
+        if len(index_columns) == 1:
+            df.index = pd.Index(df.index, name=index_columns[0], tupleize_cols=False)
     return df

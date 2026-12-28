@@ -289,7 +289,7 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                     f"in mechanism state {tuple(mechanism_state)}, not this "
                     f"system's {expected}"
                 )
-            # Hand-assembled collections and older files lack a snapshot.
+            # Collections put together by hand have no snapshot of the settings.
             # Only irreducible IIT 4.0 distinctions always carry specified states.
             if (
                 source is None

@@ -173,7 +173,7 @@ class Transition(Serializable):
     effect_indices: tuple[int, ...]
     _: KW_ONLY
     # ``None`` is replaced by the null cut in ``__post_init__``.
-    partition: DirectedBipartition = field(default=None)  # pyright: ignore[reportAssignmentType]
+    partition: DirectedBipartition | NullCut = field(default=None)  # pyright: ignore[reportAssignmentType]
     noise_background: bool = False
 
     def __post_init__(self) -> None:

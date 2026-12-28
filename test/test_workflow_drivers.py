@@ -6,7 +6,6 @@ reuse of system analyses in posterior calculations.
 
 from __future__ import annotations
 
-import json
 import math
 
 import numpy as np
@@ -217,23 +216,6 @@ def test_workflow_results_round_trip_provenance_and_config(workflow_results, key
     assert loaded.provenance == obj.provenance
     if key != "sweep":
         assert loaded.config == obj.config
-
-
-@pytest.mark.usefixtures("parquet")
-@pytest.mark.parametrize(
-    "key", ["sweep", "trajectory", "section", "perturbation", "optimization"]
-)
-def test_legacy_payload_without_provenance_or_config_decodes_as_none(
-    workflow_results, key
-):
-    obj = workflow_results[key]
-    doc = json.loads(serialize.dumps(obj, format="json"))
-    doc["payload"].pop("provenance", None)
-    doc["payload"].pop("config", None)
-    loaded = serialize.loads(json.dumps(doc).encode(), format="json")
-    assert loaded.provenance is None
-    if hasattr(loaded, "config"):
-        assert loaded.config is None
 
 
 # ---- Precision-faithful Perturbation.switch_distances -----------------------

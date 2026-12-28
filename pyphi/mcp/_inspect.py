@@ -193,7 +193,7 @@ def inspect_result(
         return out
     try:
         serialized = serialize.dumps(obj).decode("utf-8")
-    except TypeError:
+    except (TypeError, NotImplementedError):
         out["serialized"] = None
         notes.append("This object has no full serialization; see 'repr'.")
     else:

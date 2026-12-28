@@ -11,14 +11,12 @@ import warnings
 from importlib import metadata
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import pyphi
 from pyphi import examples
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.exceptions import InvalidTPM
-from pyphi.exceptions import MissingOptionalDependenciesError
 
 
 def test_version_attribute_matches_the_installed_metadata():
@@ -95,14 +93,6 @@ def test_missing_pot_names_the_emd_extra(monkeypatch):
     )
     with pytest.raises(ModuleNotFoundError, match=r"pyphi\[emd\]"):
         backend.ot  # noqa: B018
-
-
-def test_missing_pyarrow_names_the_parquet_extra(monkeypatch):
-    from pyphi.serialize import frames
-
-    _without(monkeypatch, "pyarrow")
-    with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
-        frames.dataframe_to_schema(pd.DataFrame({"a": [1]}))
 
 
 def test_pyphi_mcp_without_its_dependency_says_how_to_install_it(monkeypatch, capsys):
@@ -448,33 +438,3 @@ def test_importing_pot_does_not_show_its_syntax_warnings(monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         distribution.OptionalEMD().ot  # noqa: B018
-
-
-@pytest.mark.parametrize(
-    ("damage", "message"),
-    [
-        (
-            lambda p: p["config"]["formalism"].__setitem__("iit", [1, 2]),
-            "does not match the format",
-        ),
-        (
-            lambda p: p["partition"]["unit_indices"].pop(0),
-            r"cut_matrix.*shape \(3, 3\).*shape \(2, 2\)",
-        ),
-    ],
-    ids=["config section replaced by a list", "partition index removed"],
-)
-def test_loading_a_damaged_payload_raises_value_error_naming_the_path(
-    tmp_path, damage, message
-):
-    path = tmp_path / "sia.json"
-    with pyphi.config.override(**pyphi.iit4_2026):
-        pyphi.save(
-            pyphi.analyze(examples.basic_substrate(), (1, 0, 0), compute="sia"), path
-        )
-    doc = json.loads(path.read_text())
-    damage(doc["payload"])
-    path.write_text(json.dumps(doc))
-    with pytest.raises(ValueError, match=message) as raised:
-        pyphi.load(path)
-    assert str(path) in "".join(raised.value.__notes__)

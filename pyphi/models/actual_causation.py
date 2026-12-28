@@ -12,6 +12,8 @@ import dataclasses
 import math
 from collections import namedtuple
 from collections.abc import Sequence
+from decimal import Decimal
+from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -28,6 +30,7 @@ from pyphi.display import tone_of
 from pyphi.display.numbers import format_value
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
+from pyphi.models.explanation import NullResultReason
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
@@ -47,7 +50,13 @@ from .frozen import Frozen
 from .frozen import set_fields
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
+from .partitions import DirectedJointPartition
+from .partitions import JointPartition
 from .partitions import concise_partition
+
+if TYPE_CHECKING:
+    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.labels import UnitLabels
 
 
 class AcRepertoireIrreducibilityAnalysis(
@@ -93,6 +102,18 @@ class AcRepertoireIrreducibilityAnalysis(
         Why α is 0, if it was not calculated from the two probabilities.
     """
 
+    alpha: float
+    state: tuple[int, ...]
+    direction: Direction
+    mechanism: tuple[int, ...]
+    purview: tuple[int, ...] | None
+    partition: JointPartition | None
+    probability: float | Decimal | None
+    partitioned_probability: float | Decimal | None
+    unit_labels: UnitLabels | None
+    reasons: list[NullResultReason]
+    _partition_ties: tuple[AcRepertoireIrreducibilityAnalysis, ...] | None
+
     def __init__(
         self,
         alpha,
@@ -116,9 +137,7 @@ class AcRepertoireIrreducibilityAnalysis(
         self.partitioned_probability = partitioned_probability
         self.unit_labels = unit_labels
         self.reasons = reasons or []
-        self._partition_ties: tuple[AcRepertoireIrreducibilityAnalysis, ...] | None = (
-            None
-        )
+        self._partition_ties = None
 
     def _pandas_record(self):
         labels = self.unit_labels
@@ -198,7 +217,7 @@ class AcRepertoireIrreducibilityAnalysis(
             return False
         if self.probability is None or other.probability is None:
             return self.probability is other.probability
-        return numerics.eq(self.probability, other.probability)
+        return numerics.eq(float(self.probability), float(other.probability))
 
     def __bool__(self):
         """Return whether α > 0."""
@@ -386,6 +405,10 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     purview_ties : Sequence[AcRepertoireIrreducibilityAnalysis], optional
         The analyses over those purviews.
     """
+
+    _ria: AcRepertoireIrreducibilityAnalysis
+    _extended_purview: tuple[tuple[int, ...], ...] | None
+    _purview_ties: tuple[AcRepertoireIrreducibilityAnalysis, ...] | None
 
     def __init__(
         self,
@@ -1033,6 +1056,21 @@ class AcSystemIrreducibilityAnalysis(
     """
 
     alpha: float  # Override parent to allow None during init
+    direction: Direction | None
+    account: Account | None
+    partitioned_account: Account | None
+    partition: DirectedJointPartition | None
+    before_state: tuple[int, ...] | None
+    after_state: tuple[int, ...] | None
+    size: int | None
+    unit_indices: tuple[int, ...] | None
+    cause_indices: tuple[int, ...] | None
+    effect_indices: tuple[int, ...] | None
+    unit_labels: UnitLabels | None
+    reasons: list[NullResultReason]
+    config: ConfigSnapshot | None
+    _partition_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None
+    _nexus_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None
 
     def __init__(
         self,
@@ -1067,8 +1105,8 @@ class AcSystemIrreducibilityAnalysis(
         self.unit_labels = unit_labels
         self.reasons = reasons or []
         self.config, self.provenance = _result_metadata(config, provenance)
-        self._partition_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
-        self._nexus_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
+        self._partition_ties = None
+        self._nexus_ties = None
 
     @property
     def partition_ties(self) -> tuple[AcSystemIrreducibilityAnalysis, ...]:

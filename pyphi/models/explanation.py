@@ -108,7 +108,6 @@ class NullResultReason(Enum):
     UNREACHABLE_STATE = auto()
     REDUCIBLE_OVER_PARTITION = auto()
     OTHER_DIRECTION_REDUCIBLE = auto()
-    # Appended so existing auto() values stay stable for any integer payload.
     CONNECTIVITY_REDUCIBLE = auto()
     TPM_REDUCIBLE = auto()
     NOT_COMPUTED = auto()

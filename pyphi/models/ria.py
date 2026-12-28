@@ -9,6 +9,7 @@ and the probabilities that φ is computed from.
 from __future__ import annotations
 
 import functools
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import chain
@@ -37,6 +38,7 @@ from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import _display_value
+from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import _cut_grid
 from pyphi.models.partitions import concise_partition
@@ -117,7 +119,7 @@ class RepertoireIrreducibilityAnalysis(
         The mechanism, as unit indices.
     purview : tuple[int, ...]
         The purview, as unit indices.
-    partition : JointPartition
+    partition : JointPartition or EdgeCut
         The partition that φ is measured over. This is normally the minimum
         partition, the one that makes the least difference: a
         :class:`~pyphi.models.partitions.JointPartition` of the mechanism and
@@ -172,7 +174,7 @@ class RepertoireIrreducibilityAnalysis(
         The same probabilities as ``repertoire``, with the partition applied. Each
         part of the mechanism then acts only on its own part of the purview.
         ``None`` for a null result.
-    reasons : list[NullResultReason] or None
+    reasons : Sequence[NullResultReason] or None
         Why φ is 0 without a full search.
     partition_margin : float or None
         How far the nearest competing partition was from being chosen instead: the
@@ -198,7 +200,7 @@ class RepertoireIrreducibilityAnalysis(
     direction: Direction
     mechanism: tuple[int, ...]
     purview: tuple[int, ...]
-    partition: JointPartition = field(compare=False)
+    partition: JointPartition | EdgeCut = field(compare=False)
     signed_phi: float = field(compare=False)
     signed_normalized_phi: float | None = field(default=None, compare=False)
     phi: float = field(init=False, hash=False)
@@ -211,7 +213,7 @@ class RepertoireIrreducibilityAnalysis(
     partitioned_repertoire: NDArray[np.float64] | None = field(
         default=None, compare=False
     )
-    reasons: list[NullResultReason] | None = field(default=None, compare=False)
+    reasons: Sequence[NullResultReason] | None = field(default=None, compare=False)
     partition_margin: float | None = field(default=None, compare=False)
     precision: int = field(
         default_factory=lambda: config.numerics.precision, compare=False
