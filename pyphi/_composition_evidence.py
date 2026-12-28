@@ -59,8 +59,8 @@ class CompositionEvidence:
         Whether ``maximizers`` lists all of them.
     distinct_witness : tuple[Pair, ...] or None
         One reading for each of ``options`` that also give the largest Φ, but in a
-        structure that differs by more than the names of the units. None if none was
-        found. This does not prove that there is none, because only a few
+        structure that differs by more than the names of units and states. None if
+        none was found. This does not prove that there is none, because only a few
         combinations are examined.
     search_nodes : int or None
         How many steps the search took. Each looks at many combinations together. None

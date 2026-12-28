@@ -396,7 +396,7 @@ class CauseEffectStructure(
         - ``"tied"``: several combinations give the largest Φ. The structure
           shows the first of them in a fixed order.
         - ``"indeterminate"``: several do, and at least two of the resulting
-          structures differ by more than the names of their units.
+          structures differ by more than the names of units and states.
         - ``"unknown"``: the combination shown gives the largest Φ, but PyPhi did
           not establish whether others do too.
         - ``"uncertified"``: the readings were chosen one distinction at a time,

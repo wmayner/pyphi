@@ -30,13 +30,14 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections import Counter
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Sequence
 from functools import cache
 from functools import cached_property
 from functools import partial
 from itertools import permutations
-from itertools import product
 from operator import itemgetter
 from typing import TYPE_CHECKING
 from typing import Any
@@ -52,6 +53,7 @@ from pyphi.substrate import Substrate
 from pyphi.warnings import StateTieFallbackWarning
 
 if TYPE_CHECKING:
+    from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
     from pyphi.system import System
 
 # The most tied relabelings compared when choosing among tied states: every
@@ -851,21 +853,140 @@ def canonical_partition_key_fn(
     return CanonicalPartitionKey(tuple(system.unit_indices), find_perms)
 
 
-def _map_aligned(indices, aligned, mapping, state_mapping=None):
-    """Renumber and sort the units in ``indices``, reordering ``aligned`` with them.
+type _UnitStates = tuple[tuple[int, Any], ...]
 
-    ``state_mapping`` optionally gives the new name of each state of each unit.
+
+def _unit_states(units, state) -> _UnitStates:
+    """Return each unit with its state, which is None if ``state`` is."""
+    return tuple(zip(units, state or (None,) * len(units), strict=True))
+
+
+def _describe(
+    mice: MaximallyIrreducibleCauseOrEffect,
+) -> tuple[Direction, float, _UnitStates, _UnitStates]:
+    """Return the direction and φ of a cause or effect, its mechanism and its purview."""
+    specified = mice.specified_state
+    state = None if specified is None else specified.state
+    mechanism = _unit_states(mice.mechanism, mice.mechanism_state)
+    return mice.direction, float(mice.phi), mechanism, _unit_states(mice.purview, state)
+
+
+def _multiset(items: Iterable[Any]) -> frozenset[Any]:
+    """Return the items with their numbers of occurrences, in a form that has a hash."""
+    return frozenset(Counter(items).items())
+
+
+class _StructureForm:
+    """The causes and effects of a structure, apart from the names of units and states.
+
+    Two are equal if renaming the units, and the states of each unit, turns one into the
+    other. A unit keeps one name for each of its states in its current state, in
+    mechanisms, in causes and in effects. The φ values have to be equal to within
+    ``config.numerics.precision``.
+
+    Parameters
+    ----------
+    causes_and_effects : Iterable[MaximallyIrreducibleCauseOrEffect]
+        The causes and effects, such as ``ces.distinctions.flat``. A mechanism can have
+        several of each.
+    units, current_state : tuple[int, ...], optional
+        The units of the system and their current states.
+
+    Notes
+    -----
+    To compare two, the units of the first are matched with units of the second one at a
+    time, together with their states. After each, both are compared on the units matched
+    so far. A wrong match usually shows at once, so few of the possible orders of the
+    units are tried.
     """
-    if aligned is None:
-        return tuple(sorted(mapping[i] for i in indices)), None
-    if state_mapping is None:
-        pairs = sorted(zip((mapping[i] for i in indices), aligned, strict=True))
-    else:
-        pairs = sorted(
-            (mapping[i], state_mapping[i][s])
-            for i, s in zip(indices, aligned, strict=True)
+
+    def __init__(
+        self,
+        causes_and_effects: Iterable[MaximallyIrreducibleCauseOrEffect],
+        units: tuple[int, ...] = (),
+        current_state: tuple[int, ...] = (),
+    ) -> None:
+        parts = [
+            (None, 0.0, _unit_states(units, current_state), ()),
+            *map(_describe, causes_and_effects),
+        ]
+        # Values that are equal at the precision get the same number.
+        number: dict[float, int] = {}
+        self._phis: list[float] = []
+        previous = None
+        # numerics: exact — the order only brings equal values together.
+        for phi in sorted({phi for _, phi, _, _ in parts}):
+            if previous is None or not numerics.eq(previous, phi):
+                self._phis.append(phi)
+            number[phi] = len(self._phis)
+            previous = phi
+        self._parts = [
+            ((direction, number[phi], len(mechanism), len(purview)), mechanism, purview)
+            for direction, phi, mechanism, purview in parts
+        ]
+        # What each unit takes part in, for each of its states.
+        places: dict[int, dict[Any, list]] = {}
+        for kind, mechanism, purview in self._parts:
+            for own in {*mechanism, *purview}:
+                unit, state = own
+                place = (kind, own in mechanism, own in purview)
+                places.setdefault(unit, {}).setdefault(state, []).append(place)
+        self._roles = {
+            unit: {state: _multiset(roles) for state, roles in states.items()}
+            for unit, states in places.items()
+        }
+        self._summary = _multiset(
+            _multiset(roles.values()) for roles in self._roles.values()
         )
-    return tuple(i for i, _ in pairs), tuple(s for _, s in pairs)
+
+    def _view(self, names: dict[tuple[int, Any], int]) -> frozenset[Any]:
+        """Describe the parts by the unit states with a name, which is a power of two."""
+        return _multiset(
+            (
+                kind,
+                sum(names.get(unit, 0) for unit in mechanism),
+                sum(names.get(unit, 0) for unit in purview),
+            )
+            for kind, mechanism, purview in self._parts
+        )
+
+    def __hash__(self) -> int:
+        return hash(self._summary)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _StructureForm):
+            return NotImplemented
+        if self._summary != other._summary or not _all_close(self._phis, other._phis):
+            return False
+        width = max(map(len, self._roles.values()), default=0)
+
+        def name(position, unit, states):
+            """Name the states of a unit by its position in the order of matching."""
+            return {
+                (unit, state): 1 << (position * width + i)
+                for i, state in enumerate(states)
+            }
+
+        names: dict[tuple[int, Any], int] = {}
+        steps = []
+        for position, (unit, roles) in enumerate(self._roles.items()):
+            names |= name(position, unit, roles)
+            steps.append(([*roles.values()], self._view(names)))
+
+        def can_match(position, names, unmatched) -> bool:
+            if not unmatched:
+                return True
+            roles, view = steps[position]
+            return any(
+                other._view(extended) == view
+                and can_match(position + 1, extended, unmatched - {unit})
+                for unit in unmatched
+                for states in permutations(other._roles[unit])
+                if [other._roles[unit][state] for state in states] == roles
+                for extended in [names | name(position, unit, states)]
+            )
+
+        return can_match(0, {}, other._roles.keys())
 
 
 class StructureSignature:
@@ -878,11 +999,10 @@ class StructureSignature:
     Attributes
     ----------
     records : tuple
-        The mechanism of each distinction, its state, and its cause and effect
-        purviews with their specified states. Then the number of relations.
+        The direction of each cause and effect, and the units in its mechanism and in
+        its purview with their states. Then the number of relations.
     phis : tuple of float
-        The φ of each distinction, of its cause and of its effect, in the same order.
-        Then Σφ_r.
+        The φ of each cause and effect, in the same order. Then Σφ_r.
 
     Notes
     -----
@@ -919,62 +1039,13 @@ def _all_close(values1, values2) -> bool:
     return all(numerics.eq(a, b) for a, b in zip(values1, values2, strict=True))
 
 
-def _distinction_record(distinction, mapping, state_mapping=None):
-    """Return the contents of one distinction, with its units renumbered by ``mapping``.
-
-    Returns its mechanism, state and purviews with their specified states, and
-    separately its φ followed by the φ of its cause and its effect.
-    """
-
-    mechanism, mechanism_state = _map_aligned(
-        distinction.mechanism, distinction.mechanism_state, mapping, state_mapping
-    )
-    record = [mechanism, mechanism_state]
-    phis = [float(distinction.phi)]
-    for direction in Direction.both():
-        mice = distinction.mice(direction)
-        spec = mice.specified_state
-        if spec is None:
-            record.append((tuple(sorted(mapping[i] for i in mice.purview)),))
-        else:
-            purview, state = _map_aligned(
-                spec.purview, spec.state, mapping, state_mapping
-            )
-            record.append((purview, state))
-            phis.append(float(mice.phi))
-    return tuple(record), tuple(phis)
-
-
-def _structure_unit_indices(ces):
-    """Return the indices of the units of the system that specifies a structure."""
-    indices = getattr(ces.sia, "unit_indices", None)
-    if indices is None:
-        raise ValueError("the sia of the structure does not say which units it is for")
-    return indices
-
-
-def _structure_current_states(
-    ces: Any, indices: tuple[int, ...]
-) -> dict[int, Any] | None:
-    """Return the current state of each unit, or ``None`` if it isn't recorded."""
-    current = getattr(getattr(ces, "sia", None), "current_state", None)
-    if current is None or len(current) != len(indices):
-        return None
-    return dict(zip(indices, current, strict=True))
-
-
-def structure_signature(ces, mapping=None, *, state_mapping=None) -> StructureSignature:
+def structure_signature(ces) -> StructureSignature:
     """Return the contents of a cause-effect structure in a form that can be compared.
 
     Parameters
     ----------
     ces : CauseEffectStructure
         The structure.
-    mapping : dict of int to int, optional
-        The new index of each unit of the structure. ``None`` keeps the indices.
-    state_mapping : dict of int to dict, optional
-        For each unit, by its present index, the new name of each of its states.
-        ``None`` keeps the names.
 
     Returns
     -------
@@ -986,201 +1057,22 @@ def structure_signature(ces, mapping=None, *, state_mapping=None) -> StructureSi
     -----
     The relations are not listed, because the distinctions determine them.
     """
-    if mapping is None:
-        mapping = {i: i for i in _structure_unit_indices(ces)}
-    entries = sorted(
-        _distinction_record(d, mapping, state_mapping) for d in ces.distinctions
-    )
+    parts = [_describe(mice) for mice in ces.distinctions.flat]
+    records = [(direction, *units) for direction, _, *units in parts]
+    phis = [phi for _, phi, _, _ in parts]
     relations = ces.relations
-    records = (tuple(record for record, _ in entries), relations.num_relations())
-    phis = [phi for _, entry_phis in entries for phi in entry_phis]
-    phis = (*phis, float(relations.sum_phi()))
-    return StructureSignature(records, phis)
+    return StructureSignature(
+        (*records, relations.num_relations()), (*phis, float(relations.sum_phi()))
+    )
 
 
-def _unit_structure_profiles(
-    ces: Any, indices: tuple[int, ...]
-) -> dict[int, tuple[Any, ...]]:
-    """Return what each unit takes part in, in a structure, without any φ values.
-
-    For each unit, this lists the sizes and states of the mechanisms and purviews that
-    contain it. A renumbering that makes two structures equal can only map a unit to one
-    with the same profile.
-    """
-
-    mech_events: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
-    purv_events: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
-    directions = Direction.both()
-    for d in ces.distinctions:
-        mech = d.mechanism
-        m_state = d.mechanism_state
-        m_len = len(mech)
-        dir_lens = []
-        for direction in directions:
-            mice = d.mice(direction)
-            spec = mice.specified_state
-            purv = mice.purview if spec is None else spec.purview
-            dir_lens.append(len(purv))
-            p_state = None if spec is None else spec.state
-            for pos, u in enumerate(purv):
-                if u in purv_events:
-                    purv_events[u].append(
-                        (
-                            direction.name,
-                            m_len,
-                            len(purv),
-                            () if p_state is None else (p_state[pos],),
-                        )
-                    )
-        dir_lens_t = tuple(dir_lens)
-        for pos, u in enumerate(mech):
-            if u in mech_events:
-                mech_events[u].append(
-                    (m_len, () if m_state is None else (m_state[pos],), dir_lens_t)
-                )
-    return {
-        u: (tuple(sorted(mech_events[u])), tuple(sorted(purv_events[u])))
-        for u in indices
-    }
+def _form(ces) -> _StructureForm:
+    """Return the form of a structure."""
+    sia = ces.sia
+    return _StructureForm(ces.distinctions.flat, sia.unit_indices, sia.current_state)
 
 
-def _unit_state_roles(
-    ces: Any,
-    indices: tuple[int, ...],
-    current_states: dict[int, Any] | None,
-) -> tuple[dict[int, tuple[Any, ...]], dict[int, dict[Any, tuple[Any, ...]]]]:
-    """Return what each unit, and each of its states, takes part in.
-
-    For each state of a unit, its role is the list of mechanisms and purviews in which
-    the unit is in that state, described by their sizes, and whether it is the unit's
-    current state. Renaming the states of a unit keeps these lists, so one state can
-    only take the place of another with the same role. The first result describes each
-    unit without naming its states.
-    """
-
-    untagged: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
-    by_state_lists: dict[int, dict[Any, list[tuple[Any, ...]]]] = {
-        u: {} for u in indices
-    }
-    if current_states is not None:
-        for u in indices:
-            by_state_lists[u].setdefault(current_states[u], []).append(("C",))
-
-    directions = Direction.both()
-    for d in ces.distinctions:
-        mech = d.mechanism
-        m_state = d.mechanism_state
-        m_len = len(mech)
-        dir_lens = []
-        for direction in directions:
-            mice = d.mice(direction)
-            spec = mice.specified_state
-            purv = mice.purview if spec is None else spec.purview
-            dir_lens.append(len(purv))
-            p_state = None if spec is None else spec.state
-            event = ("P", direction.name, m_len, len(purv))
-            for pos, u in enumerate(purv):
-                if u not in untagged:
-                    continue
-                if p_state is None:
-                    untagged[u].append(event)
-                else:
-                    by_state_lists[u].setdefault(p_state[pos], []).append(event)
-        dir_lens_t = tuple(dir_lens)
-        m_event = ("M", m_len, dir_lens_t)
-        for pos, u in enumerate(mech):
-            if u not in untagged:
-                continue
-            if m_state is None:
-                untagged[u].append(m_event)
-            else:
-                by_state_lists[u].setdefault(m_state[pos], []).append(m_event)
-
-    profiles: dict[int, tuple[Any, ...]] = {}
-    roles: dict[int, dict[Any, tuple[Any, ...]]] = {}
-    for u in indices:
-        unit_roles = {s: tuple(sorted(evs)) for s, evs in by_state_lists[u].items()}
-        roles[u] = unit_roles
-        profiles[u] = (tuple(sorted(untagged[u])), tuple(sorted(unit_roles.values())))
-    return profiles, roles
-
-
-def _per_unit_state_bijections(
-    src_roles: dict[Any, tuple[Any, ...]],
-    dst_roles: dict[Any, tuple[Any, ...]],
-) -> list[dict[Any, Any]]:
-    """Return the ways to rename one unit's states that keep the role of each."""
-    if not src_roles:
-        return [{}]
-    src_buckets: dict[tuple[Any, ...], list[Any]] = {}
-    dst_buckets: dict[tuple[Any, ...], list[Any]] = {}
-    for state, role in src_roles.items():
-        src_buckets.setdefault(role, []).append(state)
-    for state, role in dst_roles.items():
-        dst_buckets.setdefault(role, []).append(state)
-    ordered_roles = sorted(src_buckets)
-    src_groups = [src_buckets[r] for r in ordered_roles]
-    dst_perms = [list(permutations(dst_buckets[r])) for r in ordered_roles]
-    return [
-        {
-            s: t
-            for srcs, dsts in zip(src_groups, combo, strict=True)
-            for s, t in zip(srcs, dsts, strict=True)
-        }
-        for combo in product(*dst_perms)
-    ]
-
-
-def _matches_without_state_relabeling(
-    ces1: Any,
-    src_groups: list[list[int]],
-    dst_perms: list[list[tuple[int, ...]]],
-    target: StructureSignature,
-) -> bool:
-    for combo in product(*dst_perms):
-        mapping = {
-            s: d
-            for srcs, dsts in zip(src_groups, combo, strict=True)
-            for s, d in zip(srcs, dsts, strict=True)
-        }
-        if structure_signature(ces1, mapping) == target:
-            return True
-    return False
-
-
-def _matches_with_state_relabeling(
-    ces1: Any,
-    indices1: tuple[int, ...],
-    src_groups: list[list[int]],
-    dst_perms: list[list[tuple[int, ...]]],
-    roles1: dict[int, dict[Any, tuple[Any, ...]]],
-    roles2: dict[int, dict[Any, tuple[Any, ...]]],
-    target: StructureSignature,
-) -> bool:
-    pair_bijections: dict[tuple[int, int], list[dict[Any, Any]]] = {}
-    for combo in product(*dst_perms):
-        mapping = {
-            s: d
-            for srcs, dsts in zip(src_groups, combo, strict=True)
-            for s, d in zip(srcs, dsts, strict=True)
-        }
-        per_unit = []
-        for u in indices1:
-            v = mapping[u]
-            pair = (u, v)
-            bijs = pair_bijections.get(pair)
-            if bijs is None:
-                bijs = _per_unit_state_bijections(roles1[u], roles2[v])
-                pair_bijections[pair] = bijs
-            per_unit.append(bijs)
-        for state_combo in product(*per_unit):
-            state_mapping = dict(zip(indices1, state_combo, strict=True))
-            if structure_signature(ces1, mapping, state_mapping=state_mapping) == target:
-                return True
-    return False
-
-
-def are_structures_isomorphic(ces1, ces2, *, state_relabeling: bool = True) -> bool:
+def are_structures_isomorphic(ces1, ces2) -> bool:
     """Return whether two cause-effect structures have the same form.
 
     They do if they differ only in how the units and the states of each unit are named.
@@ -1189,72 +1081,25 @@ def are_structures_isomorphic(ces1, ces2, *, state_relabeling: bool = True) -> b
     ----------
     ces1, ces2 : CauseEffectStructure
         The structures to compare.
-    state_relabeling : bool, optional
-        Whether the states of a unit may also be named differently. If False, only the
-        units may. Default True.
 
     Returns
     -------
     bool
         True if some renumbering of the units of ``ces1``, together with some renaming
-        of each unit's states, gives the same distinctions and relations as ``ces2``,
-        with φ values equal to within ``config.numerics.precision``.
+        of each unit's states, gives the same distinctions as ``ces2``, and both have as
+        many relations and the same Σφ_r. The φ values have to be equal to within
+        ``config.numerics.precision``.
 
     Notes
     -----
     The states of a unit are renamed in the same way in its current state, in the
     states of mechanisms and in the specified cause and effect states.
 
-    Units are matched only with units that take part in mechanisms and purviews of the
-    same sizes and states. If many units are alike in this way, the number of
-    renumberings to try can grow as the factorial of their number.
+    The relations are not compared one by one, because the distinctions determine them.
     """
-    indices1 = tuple(_structure_unit_indices(ces1))
-    indices2 = tuple(_structure_unit_indices(ces2))
-    if len(indices1) != len(indices2) or len(ces1.distinctions) != len(
-        ces2.distinctions
-    ):
-        return False
-    # The two sorted multisets of distinction φ are compared for equality up
-    # to tolerance, not used to select a winner.
-    # numerics: exact — canonical ordering, not a selection.
-    phis1 = sorted(float(d.phi) for d in ces1.distinctions)
-    # numerics: exact — canonical ordering, not a selection.
-    phis2 = sorted(float(d.phi) for d in ces2.distinctions)
-    if not _all_close(phis1, phis2):
-        return False
-
-    if state_relabeling:
-        current1 = _structure_current_states(ces1, indices1)
-        current2 = _structure_current_states(ces2, indices2)
-        if current1 is None or current2 is None:
-            current1 = current2 = None
-        prof1, roles1 = _unit_state_roles(ces1, indices1, current1)
-        prof2, roles2 = _unit_state_roles(ces2, indices2, current2)
-    else:
-        prof1 = _unit_structure_profiles(ces1, indices1)
-        prof2 = _unit_structure_profiles(ces2, indices2)
-        roles1 = roles2 = None
-
-    buckets1: dict[tuple[Any, ...], list[int]] = {}
-    buckets2: dict[tuple[Any, ...], list[int]] = {}
-    for u in indices1:
-        buckets1.setdefault(prof1[u], []).append(u)
-    for v in indices2:
-        buckets2.setdefault(prof2[v], []).append(v)
-    if buckets1.keys() != buckets2.keys() or any(
-        len(buckets1[k]) != len(buckets2[k]) for k in buckets1
-    ):
-        return False
-
-    ordered_keys = sorted(buckets1, key=lambda k: len(buckets1[k]))
-    src_groups = [buckets1[k] for k in ordered_keys]
-    dst_perms = [list(permutations(buckets2[k])) for k in ordered_keys]
-
-    target = structure_signature(ces2)
-    if not state_relabeling:
-        return _matches_without_state_relabeling(ces1, src_groups, dst_perms, target)
-    assert roles1 is not None and roles2 is not None
-    return _matches_with_state_relabeling(
-        ces1, indices1, src_groups, dst_perms, roles1, roles2, target
+    relations1, relations2 = ces1.relations, ces2.relations
+    return (
+        relations1.num_relations() == relations2.num_relations()
+        and numerics.eq(relations1.sum_phi(), relations2.sum_phi())
+        and _form(ces1) == _form(ces2)
     )
