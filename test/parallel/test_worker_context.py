@@ -245,7 +245,16 @@ def test_joblib_works_after_a_parallel_computation():
         assert joblib.Parallel(n_jobs=2)(jobs) == [1, 2]
 
 
+@pytest.fixture
+def interruptible():
+    """Let SIGINT raise an error, as in a process that isn't started in the background."""
+    handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, handler)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows interrupts processes differently")
+@pytest.mark.usefixtures("interruptible")
 def test_an_interruption_stops_the_workers():
     """The next computation must not wait for work that nobody needs any more."""
     with config.override(parallel_workers=2):
