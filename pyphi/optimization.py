@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 from scipy.optimize import differential_evolution
 
@@ -120,7 +121,7 @@ def weight_axes(
     weights: NDArray[Any],
     indices: Sequence[tuple[int, int]],
     **kwargs: Any,
-) -> Callable[[NDArray[Any]], Any]:
+) -> Callable[[ArrayLike], Any]:
     """Return a builder that varies connection weights of a substrate.
 
     Parameters

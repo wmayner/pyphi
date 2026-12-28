@@ -344,7 +344,8 @@ exclude_also = [
 ]
 
 [tool.pyright]
-include = ["pyphi"]
+# The benchmarks too, because no test notices if one uses a name that is gone.
+include = ["pyphi", "benchmarks/benchmarks"]
 pythonVersion = "3.13"
 # Standard mode for the package as a whole. Modules that already pass strict
 # mode opt in with a `# pyright: strict` first line, so they cannot regress.
