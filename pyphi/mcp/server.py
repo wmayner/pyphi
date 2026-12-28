@@ -124,15 +124,10 @@ def _plot_directory() -> Path:
     )
 
 
-# The gotchas are loaded rather than linked. They are the list of mistakes that
-# produce wrong results — reporting φₛ as Φ, reading a state as big-endian — and
-# an instruction to go read them is skipped exactly when the task feels small
-# enough not to need theory. The remaining topics stay behind
-# ``get_iit_reference``; only this one has to be present before the first tool
-# call. It costs roughly 1,900 tokens.
-_INSTRUCTIONS = f"{content.load('primer')}\n\n{content.load('gotchas')}"
-
-mcp = FastMCP("pyphi", instructions=_INSTRUCTIONS)
+# Claude Code keeps only the first 4,096 characters of these instructions, so they have
+# the common mistakes in one line each. An advice to read about them elsewhere would be
+# skipped when a task looks easy, which is when they are made.
+mcp = FastMCP("pyphi", instructions=content.load("primer"))
 
 
 # --- Substrates -----------------------------------------------------------
@@ -569,11 +564,10 @@ def analyze(
         - ``"sia"``: only φₛ, which is much faster.
         - ``"ces"``: the same quantities as ``"full"``, returned as a cause-effect
           structure.
-        - ``"distinctions"``: only the distinctions. This leaves out the search for the
-          minimum partition of the system. If ``congruence`` in the summary is
-          ``"unresolved"``, they include distinctions that may not be part of the
-          cause-effect structure, so their number and their sum of φ are only upper
-          bounds.
+        - ``"distinctions"``: only the distinctions, without φₛ. If ``congruence`` in
+          the summary is ``"unresolved"``, they include distinctions that may not be
+          part of the cause-effect structure, so their number and their sum of φ are
+          only upper bounds.
     scope : dict, optional
         Limits on the mechanisms and purviews, in the form that ``estimate_cost``
         describes, such as ``{"mechanisms": {"max_order": 2}}``. Φ then covers only a
@@ -581,24 +575,20 @@ def analyze(
         is certain not to exceed the Φ of the complete structure for the same specified
         state. Not for ``compute="sia"``.
     congruent : bool
-        Only for ``compute="distinctions"``. If false, the state that the system
-        specifies is not computed, and distinctions that are not congruent with it are
-        included. Use this if the system is too large for that computation.
+        Only for ``compute="distinctions"``. If false, all distinctions are returned,
+        also those that are not congruent with the state that the system specifies. Use
+        this if the system is too large to compute that state.
     mip_search : str, optional
         ``"EXACT"``, the default, or ``"UPPER_BOUND"``, a heuristic search for IIT 4.0
-        systems that are too large for the exact one. It can miss the minimum partition.
-        ``partition_score`` in the summary is then an upper bound on the smallest
-        normalized φ of any partition, for the reported specified state and before the
-        intrinsic-information requirement. ``system_phi`` is not a bound.
+        systems that are too large for the exact one. It can miss the minimum partition,
+        and its φₛ is not a bound in either direction.
     detail : str
         ``"summary"``, the default, or ``"full"``, which adds the complete result as
-        JSON. That can be megabytes. To read a part of the result, use ``inspect``
-        instead.
+        JSON. That can be megabytes. ``inspect`` reads a part of it.
     confirm_large : bool
-        Whether to run an analysis that is otherwise refused because it needs too much
-        work and could take hours. This applies from about 7 binary units for a full
-        analysis, and from 17 for ``compute="sia"`` (7 under IIT 3.0). Using several
-        cores does not change these limits.
+        Whether to run an analysis that is otherwise refused because it could take
+        hours: from about 7 binary units for a full analysis, and from 17 for
+        ``compute="sia"`` (7 under IIT 3.0), whatever the number of cores.
     parallel : bool or list of str, optional
         Whether this call uses several cores. True divides the work at the levels
         ``"partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the levels.

@@ -1,88 +1,55 @@
-# PyPhi MCP server: primer
+# PyPhi MCP server
 
-This server computes the quantities of Integrated Information Theory (IIT) with PyPhi
-and helps you explain them. The gotchas follow this primer. They are the mistakes that
-lead to wrong results or wrong explanations, however a result was computed.
+This server computes the quantities of Integrated Information Theory (IIT). They are easy to mix
+up, so read `get_iit_reference("interpreting-results")` before you explain a result.
 
-Before you explain a result, read `get_iit_reference("interpreting-results")` and
-`get_iit_reference("theory")`, and don't answer from memory: IIT's quantities are easy
-to mix up. The same texts are available as resources, `pyphi://theory/<topic>`. For
-questions about the theory itself, use the IIT Expert connector (`mcp.learniit.org`) if
-it is connected. It has IIT's primary literature.
+## Common mistakes
 
-## What IIT computes
+Details are in `get_iit_reference("gotchas")`.
 
-A **substrate** is a set of units that influence one another. Its transition probability
-matrix gives the probability of each unit's next state for every current state of the
-units. For a substrate in a given state, IIT answers two questions:
+1. States are little-endian. The first unit changes fastest: of three units, `(1, 0, 0)` is row 1
+   of a matrix and `(0, 0, 1)` is row 4. Another order gives wrong results, but no error.
+2. φₛ = 0 can mean several things: a partition makes no difference, the system isn't strongly
+   connected, it has no alternatives to its state (as in every deterministic network), or two
+   states tie. The summary and `explain` show which.
+3. φₛ and Φ are different quantities. φₛ (`system_phi`) says how much the units exist as one
+   whole. Φ (`big_phi`) is the sum of φ over distinctions and relations. Say which one you report.
+   φₛ > 0 doesn't make the units a complex: a set that overlaps them can have more.
+4. Small, symmetric networks have ties. The purviews and relations that you see can be one choice
+   among several. Say so if the result reports a tie.
+5. Values from different versions of IIT are not comparable. The default is IIT 4.0 as of 2026. To
+   reproduce a published value, use the paper's version.
+6. Units can have more than two states. The number of states isn't always 2ⁿ.
+7. The connectivity matrix must include every real connection. If you don't know them, leave it
+   out.
+8. The probabilities have to come from interventions: what does each unit do when the network is
+   put into each state? A recording doesn't show that.
+9. The network must be able to reach the state. Otherwise it has no cause
+   (`StateUnreachableForwardsError`).
+10. The work grows faster than exponentially. One core needs minutes for φₛ of 16 units, the
+    complete structure of 8, all complexes of 12, or IIT 3.0 with 5.
+11. Actual causation answers a different question, about one transition. Don't compare α with φ.
+12. A result is about the model, not about consciousness.
 
-1. **Which sets of units exist as one whole, and how much?** The measure is φₛ, the
-   **system integrated information**. The set with the highest φₛ is a **complex**. Every
-   set that shares units with it is excluded, and the best of the remaining sets is the
-   next complex.
-2. **What is the structure of such a system?** Its **distinctions** are the causes and
-   effects that its subsets specify, and its **relations** are the overlaps among them.
-   For a complex, they form its **Φ-structure**. The sum of their φ is Φ, the **structure
-   integrated information**.
+## How to work
 
-φₛ and Φ are different quantities. Never report one as the other.
-
-## A typical session
-
-1. `load_example` a network from the literature, or build one and check it with
+1. Load a network from the literature (`list_examples`, `load_example`) or build one
+   (`build_substrate`, `build_sparse_substrate`, `generate_substrate`), and check it with
    `describe_substrate`.
 2. `estimate_cost`, if the system has more than about six units.
-3. `analyze` it in a state. This analyzes the units that you give it. It doesn't look for
-   the complex.
-4. `explain` and `inspect` the result, and `plot` it.
+3. `analyze` it in a state. This doesn't look for the complex. `configure_parallel` makes
+   later calls use several cores.
+4. `explain`, `inspect` and `plot` the result, and compare two with `diff_results`.
+   `list_results` and `forget` manage the results in memory.
 
-## The tools
+`prepare_campaign` and `prepare_ces_campaign` divide a large computation into jobs for a
+cluster. `campaign_status`, `campaign_errors` and `campaign_metrics` follow them, and
+`collect_campaign` combines their results.
 
-Each tool describes its own arguments.
+For complexes, grains, actual causation, sweeps, estimation from data and saving results, write
+Python. Read `get_iit_reference("workflows")` first, and don't guess names: version 2.0 renamed
+the main objects (`get_iit_reference("migration")`). The server forgets everything when it
+stops, so put anything that has to be reproducible in a script.
 
-- Substrates: `list_examples`, `load_example`, `build_substrate` (from a transition
-  probability matrix), `build_sparse_substrate` (from a small table for each unit, for
-  networks of up to hundreds of units), `generate_substrate` (from named rules, such as
-  `"xor"` or `"sigmoid"`, and connection weights), `describe_substrate`.
-- Analyses: `analyze`, `estimate_cost`, `configure_parallel` (use several cores for all
-  later calls).
-- Results: `explain` (which partition won, how close the next one was, what limits φₛ,
-  ties), `inspect` (any part of a result), `diff_results` (what changed between two
-  results), `plot`, `list_results`, `forget`.
-- Campaigns, which divide a large computation into jobs for a cluster:
-  `prepare_campaign` (many states, systems or networks), `prepare_ces_campaign` (one
-  large structure), `campaign_status`, `campaign_errors`, `campaign_metrics`,
-  `collect_campaign`.
-- Reference: `get_iit_reference`. To port code from an older PyPhi, read the topic
-  `migration` first: version 2.0 renamed the main objects, without aliases.
-
-Results stay in memory until the server stops. Only the most recently used ones are kept.
-If one is gone, the error message says which call computes it again. Put anything that has
-to be reproducible in a script.
-
-## What the tools don't cover
-
-For the search for complexes, grains, actual causation, sweeps, estimation from data,
-optimization, matching, and saving and exporting results, write Python. Read
-`get_iit_reference("workflows")`, and look functions up instead of guessing their names:
-in the documentation (`get_iit_reference("documentation")`) or with `help()`.
-
-Run Python in the project's own environment: `uv run python` in a uv project, otherwise
-the `python` of the environment.
-
-## Before a long run
-
-The work grows faster than exponentially with the number of units. On one core, these are
-practical within minutes: φₛ of a system of 16 units, the complete structure of a system
-of 8 units, and all complexes of a network of 12 units. IIT 3.0 takes minutes for 5
-units.
-
-A single analysis can't be resumed after it was stopped. Estimate the cost first, and
-read `get_iit_reference("performance")` before you start anything that could run for more
-than a few minutes. Ask the user before you turn on the disk cache or write files.
-
-## Prompts
-
-The user can start these from the client's menu: `explain_result`,
-`build_system_walkthrough` (from a description of some units to a substrate),
-`migrate_code`, and `campaign_walkthrough`.
+For the theory, read `get_iit_reference("theory")`, or use the IIT Expert connector
+(`mcp.learniit.org`) if it is connected.

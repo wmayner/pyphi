@@ -6,6 +6,7 @@ and reference material.
 """
 
 import importlib.util
+import re
 
 import numpy as np
 import pytest
@@ -621,19 +622,17 @@ class TestCESCampaignTools:
         assert scoped["mechanisms"] < full["mechanisms"]
 
 
-def test_instructions_carry_the_gotchas():
-    """The gotchas load with the primer rather than waiting behind a tool call.
-
-    An instruction to go read them is skipped exactly when the task feels too
-    small to need theory, which is when these mistakes get made.
-    """
-    from pyphi.mcp.server import _INSTRUCTIONS
-
-    assert "φₛ and Φ are different quantities" in _INSTRUCTIONS
-    assert "States are little-endian" in _INSTRUCTIONS
-    assert "StateUnreachableForwardsError" in _INSTRUCTIONS
-    # The primer's own abbreviated version is gone, not duplicated.
-    assert "Two things to keep straight" not in _INSTRUCTIONS
+def test_what_claude_code_keeps_of_the_instructions_has_every_common_mistake():
+    """Claude Code cuts the instructions and descriptions of a server at 4,096
+    characters."""
+    instructions = srv.mcp.instructions
+    assert len(instructions) < 4000
+    mistakes = re.findall(r"^## (\d+\. .+)$", content.load("gotchas"), re.MULTILINE)
+    assert len(mistakes) > 10
+    text = " ".join(instructions.split())
+    assert [mistake for mistake in mistakes if mistake not in text] == []
+    for tool in srv.mcp._tool_manager.list_tools():
+        assert len(tool.description) < 4000, tool.name
 
 
 def test_analyze_distinctions_only(basic_handle):
