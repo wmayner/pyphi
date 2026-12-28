@@ -600,8 +600,9 @@ def test_more_networks(name):
 def test_random_networks(transition):
     """The nightly run draws many more of them."""
     substrate, _, state = transition
-    p = [substrate.factored_tpm.factor(i) for i in range(len(state))]
-    tpm = network([2] * len(state), lambda i, u: str(float(p[i][u][1])))
+    n = len(state)
+    p = [np.broadcast_to(substrate.tpm.factor(i), [2] * (n + 1)) for i in range(n)]
+    tpm = network([2] * n, lambda i, u: str(float(p[i][u][1])))
     expected = iit4.System(tpm, state)
     for version, preset in PRESETS.items():
         with pyphi.config.override(**preset):

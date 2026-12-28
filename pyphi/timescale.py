@@ -68,7 +68,8 @@ def sparse_time(tpm, time_scale):
     numpy.ndarray
         The matrix of the same shape for ``time_scale`` steps.
     """
-    return matrix_power(csc_array(tpm), time_scale).toarray()
+    power = matrix_power(csc_array(tpm), time_scale)
+    return power.toarray()  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def dense_time(tpm, time_scale):
