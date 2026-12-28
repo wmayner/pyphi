@@ -213,8 +213,8 @@ class _DirectionPhi:
     linked : numpy.ndarray
         1 if two units are the same or have a connection in either direction, else 0.
     strength : numpy.ndarray
-        How much the probabilities change if only the connections between two units are
-        cut.
+        How much the probabilities change if only the connection from one unit (row) to
+        another (column) is cut.
     rounding : float
         How far the sum can be off.
     exact : callable
@@ -246,9 +246,8 @@ class _DirectionPhi:
                 self._bit[target, place] = 1 << place
                 self.linked[source, target] = self.linked[target, source] = 1
                 # The entry for all inputs but this one.
-                strength = abs(table[len(table) - 1 - (1 << place)])
-                self.strength[source, target] += strength
-                self.strength[target, source] += strength
+                without = table[len(table) - 1 - (1 << place)]
+                self.strength[source, target] = abs(without)
         # The terms of all units for every bitmask, and where those of each unit begin.
         tables = [table for table, _ in found]
         self._terms = selectivity * np.concatenate(tables)
@@ -316,7 +315,13 @@ def _lost_over_inputs(
 
 def _starts(phi_of: _DirectionPhi) -> _Partitions:
     """Return the partitions from which the search starts."""
-    simple = _in_two(_groups(phi_of.strength))
+    strength = phi_of.strength
+    groups = [
+        _modules(strength + strength.T),
+        _closed_groups(strength),
+        _closed_groups(strength.T),
+    ]
+    simple = _divided(_in_two(np.concatenate(groups)))
     phi, normalized = phi_of(simple)
     simple = simple[np.lexsort((-phi, normalized))[:SIMPLE_STARTS]]
     n_units = len(phi_of.linked)
@@ -330,7 +335,7 @@ def _starts(phi_of: _DirectionPhi) -> _Partitions:
     return _divided(np.concatenate([simple, alone, random]).astype(np.int16))
 
 
-def _groups(strength: NDArray[np.float64]) -> NDArray[np.bool_]:
+def _modules(strength: NDArray[np.float64]) -> NDArray[np.bool_]:
     """Return groups of units that are strongly connected with each other.
 
     This is spectral partitioning. Strongly connected units have similar values in the
@@ -346,6 +351,24 @@ def _groups(strength: NDArray[np.float64]) -> NDArray[np.bool_]:
     return np.concatenate(
         [(place - first) % n_units <= length, rank < np.arange(1, n_units)[:, None]]
     )
+
+
+def _closed_groups(strength: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Return groups of units that no strong connection leaves.
+
+    Strong connections can enter such a group, unlike those of :func:`_modules`. Each
+    consists of the units that one unit reaches over connections of a certain strength.
+    """
+    n_units = len(strength)
+    # How strong the weakest connection is on the best path from one unit to another.
+    width = strength.copy()
+    np.fill_diagonal(width, np.inf)
+    for unit in range(n_units):
+        width = np.maximum(width, np.minimum(width[:, [unit]], width[unit]))
+    reached = width[:, None] >= width[:, :, None]
+    # Each group once. For 100 units, numpy.unique would take half a second for this.
+    different = dict.fromkeys(map(bytes, reached.reshape(-1, n_units)))
+    return np.frombuffer(b"".join(different), dtype=np.bool_).reshape(-1, n_units)
 
 
 def _in_two(groups: NDArray[np.bool_]) -> _Partitions:

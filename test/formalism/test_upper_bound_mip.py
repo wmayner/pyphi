@@ -23,6 +23,7 @@ from pyphi.exceptions import ConfigurationError
 from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import TotalCut
 from pyphi.partition import directed_set_partitions
 from test.example_substrates import majority_ring_substrate
@@ -235,6 +236,51 @@ def test_finds_the_minimum_partition_of_irreducible_systems(sizes, density):
         assert exact.phi > 0
         assert found.phi == pytest.approx(exact.phi, rel=1e-12)
         assert found.normalized_phi == pytest.approx(exact.normalized_phi, rel=1e-12)
+
+
+@pytest.mark.usefixtures("small_systems_too")
+@pytest.mark.parametrize(
+    ("seed", "n_units", "density"),
+    [
+        # Connections in one direction are cut. Those in the other are strong.
+        (96, 10, 0.1),
+        # From every start, two parts have to be joined on the way.
+        (41, 12, 0.05),
+    ],
+)
+def test_finds_a_minimum_partition_that_most_starts_miss(seed, n_units, density):
+    substrate = _follower_substrate(seed, (2,) * n_units, density)
+    exact, found = _search(substrate, (1,) * n_units)
+    assert found.mip_search == "UPPER_BOUND"
+    assert found.normalized_phi == pytest.approx(exact.normalized_phi, rel=1e-12)
+    assert exact.phi > 0
+
+
+def test_cuts_connections_that_are_weak_in_one_direction_only():
+    """One ring of 15 units drives another, which has only a weak influence on it.
+
+    The search has to find a partition at least as good as the one that cuts the weak
+    connections.
+    """
+    n_units, size = 30, 15
+    on = 2 * np.indices((2, 2, 2)) - 1
+    parents, factors = [], []
+    for unit in range(n_units):
+        previous = unit // size * size + (unit - 1) % size
+        parents.append([previous, unit, (unit + size) % n_units])
+        weights = [1, 0.5, 0.2 if unit < size else 1]
+        p_on = 1 / (1 + np.exp(-2 * np.tensordot(weights, on, axes=1)))
+        factors.append(np.stack([1 - p_on, p_on], axis=-1))
+    substrate = Substrate.from_factors(factors, parents)
+    cut = np.zeros((n_units, n_units), dtype=int)
+    cut[size:, :size] = 1
+    rings = [tuple(range(size)), tuple(range(size, n_units))]
+    weak = DirectedSetPartition(tuple(range(n_units)), cut, set_partition=rings)
+    with config.override(**settings("iit4_2023", True, mip_search="UPPER_BOUND")):
+        system = System(substrate, (1,) * n_units)
+        found, expected = system.sia(), system.sia(partitions=[weak])
+    assert expected.partition == weak
+    assert 0 < found.normalized_phi <= expected.normalized_phi * (1 + 1e-12)
 
 
 @pytest.mark.usefixtures("small_systems_too")
