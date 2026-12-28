@@ -440,12 +440,6 @@ def sia_partitions(
     return list(scheme_fn(nodes, unit_labels=unit_labels))
 
 
-def _ces(system: System, **kwargs: Any) -> Distinctions:
-    """Return the concepts of a system, computed in parallel as set for partitions."""
-    kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
-    return _compute_distinctions(system, **kwargs)
-
-
 def _has_zero_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> bool:
     """Return whether Φ is 0 up to rounding error for a partition."""
     return numerics.eq(analysis.phi, 0)
@@ -472,7 +466,8 @@ def _sia_map_reduce(
     unpartitioned_ces : Distinctions
         Its concepts.
     **kwargs
-        Options of :func:`~pyphi.parallel.map_reduce`.
+        Options of :func:`~pyphi.parallel.map_reduce`, which take the place of
+        those in ``config.infrastructure.parallel_partition_evaluation``.
 
     Returns
     -------
@@ -486,8 +481,14 @@ def _sia_map_reduce(
     closer to 0. It does not stop at a negative Φ, which is possible with
     ``ces_measure="SUM_SMALL_PHI"``.
     """
-    kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
-    kwargs.pop("ordered", None)
+    options = conf.parallel_kwargs(
+        config.infrastructure.parallel_partition_evaluation, **kwargs
+    )
+    options.pop("ordered", None)
+    # The concepts are computed again for every partition, so one partition is
+    # enough work for a process, and a few of them are worth distributing.
+    options["chunksize"] = 1
+    options["sequential_threshold"] = min(options["sequential_threshold"], 8)
     null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
     total = len(cuts) if isinstance(cuts, Sequence) else None
     strategy = config.formalism.iit.sia_tie_resolution
@@ -509,12 +510,13 @@ def _sia_map_reduce(
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
+            "parallel": kwargs.get("parallel"),
         },
         ordered=True,
         total=total,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
-        **kwargs,
+        **options,
     )
     if selection.evaluated == 0 or not selection.ties:
         return null
@@ -621,7 +623,9 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
     # =========================================================================
 
     log.debug("Finding unpartitioned Distinctions...")
-    unpartitioned_ces = _ces(system, progress=kwargs.get("progress"))
+    unpartitioned_ces = _compute_distinctions(
+        system, parallel=kwargs.get("parallel"), progress=kwargs.get("progress")
+    )
 
     if not unpartitioned_ces:
         log.info("Empty unpartitioned Distinctions; returning null SIA immediately.")

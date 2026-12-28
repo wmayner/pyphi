@@ -7,12 +7,17 @@ fixtures cannot silently run sequentially or bypass the workers via a table.
 
 from __future__ import annotations
 
+import threading
+
+import numpy as np
 import pytest
 
+from pyphi import Substrate
 from pyphi import System
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.formalism import iit3
 from test.conftest import skip_if_no_emd_backend
 
 _SUBSTRATES = {
@@ -58,3 +63,56 @@ def test_iit4_sia_parallel_equals_sequential(name, backend, request, forced_disp
     with config.override(**presets.iit4_2023), forced_dispatch(backend=backend):
         par = System(factory(), state).sia()
     assert seq == par
+
+
+def _record_threads(monkeypatch, owner, name):
+    """Return the set of threads that call a function from now on."""
+    threads = set()
+    original = getattr(owner, name)
+
+    def recording(*args, **kwargs):
+        threads.add(threading.get_ident())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, recording)
+    return threads
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_iit3_partitions_are_distributed_by_default(monkeypatch):
+    """Each partition of a system takes long, so a few are worth distributing."""
+    ring = np.roll(np.eye(4), 1, axis=1)
+    states = np.array([[i >> unit & 1 for unit in range(4)] for i in range(16)])
+    substrate = Substrate(0.1 + 0.8 * (states @ ring))
+    threads = _record_threads(monkeypatch, iit3, "evaluate_partition")
+    with config.override(
+        **presets.iit3, parallel=True, parallel_backend="thread", parallel_workers=2
+    ):
+        System(substrate, (1, 0, 0, 0)).sia()
+    assert threads
+    assert threading.get_ident() not in threads
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+@pytest.mark.parametrize(
+    ("setting", "argument"),
+    [
+        pytest.param(False, None, id="setting"),
+        pytest.param(True, False, id="argument"),
+    ],
+)
+def test_iit3_runs_serially_when_parallel_is_off(setting, argument, monkeypatch):
+    level = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
+    threads = _record_threads(monkeypatch, System, "find_mice")
+    with config.override(
+        **presets.iit3,
+        parallel=setting,
+        parallel_backend="thread",
+        parallel_workers=2,
+        parallel_partition_evaluation=level,
+        parallel_distinction_evaluation=level,
+    ):
+        examples.basic_system().sia(parallel=argument)
+    assert threads == {threading.get_ident()}

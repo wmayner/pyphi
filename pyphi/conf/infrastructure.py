@@ -191,7 +191,9 @@ class InfrastructureConfig:
         "parallel_partition_evaluation"
     ]
     """Parallel evaluation of the partitions of a system, when φₛ is computed. The
-    keys are those of ``parallel_complex_evaluation``."""
+    keys are those of ``parallel_complex_evaluation``. Under IIT 3.0 a partition
+    takes much longer, so each one is sent to a worker by itself, and
+    ``sequential_threshold`` is at most 8."""
     parallel_distinction_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_distinction_evaluation"
     ]

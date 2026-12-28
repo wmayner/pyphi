@@ -420,7 +420,7 @@ def _partition_orders(n: int) -> list[tuple[int, ...]]:
 
 def _iit3_partition_values(tpm, state):
     system = System(Substrate(np.array(tpm, dtype=float)), state)
-    ces = iit3._ces(system, progress=False)
+    ces = iit3._compute_distinctions(system, progress=False)
     cuts = list(iit3.sia_partitions(system.unit_indices, system.unit_labels))
     values = [float(iit3.evaluate_partition(cut, system, ces).phi) for cut in cuts]
     return system, ces, cuts, values
@@ -474,7 +474,7 @@ def test_iit3_emd_results_are_unchanged_by_the_absolute_value_rule() -> None:
     # smallest |Φ| is the smallest Φ.
     with config.override(**presets.iit3, progress_bars=False):
         system = examples.basic_system()
-        ces = iit3._ces(system, progress=False)
+        ces = iit3._compute_distinctions(system, progress=False)
         cuts = list(iit3.sia_partitions(system.unit_indices, system.unit_labels))
         values = [float(iit3.evaluate_partition(cut, system, ces).phi) for cut in cuts]
         assert min(values) >= 0
