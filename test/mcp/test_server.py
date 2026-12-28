@@ -696,25 +696,17 @@ def test_analyze_distinctions_flags_an_unresolved_count_as_an_upper_bound(
     assert "upper bounds" in summary["note"]
 
 
-def test_analyze_distinctions_congruent_false(basic_handle):
-    # Explicit congruent=False skips system-level specified-state search,
-    # caches separately from congruent=True, and explains why congruence
-    # is unresolved rather than claiming the system state tied.
+def test_analyze_all_distinctions(basic_handle):
     resolved = srv.analyze(basic_handle, [1, 0, 0], compute="distinctions")
-    unfiltered = srv.analyze(
-        basic_handle, [1, 0, 0], compute="distinctions", congruent=False
-    )
+    unfiltered = srv.analyze(basic_handle, [1, 0, 0], compute="all_distinctions")
     assert resolved["result_ref"] != unfiltered["result_ref"]
     summary = unfiltered["summary"]
     assert summary["congruence"] == "unresolved"
-    assert "congruent=False" in summary["note"]
+    assert "all were requested" in summary["note"]
     assert (
         summary["num_distinctions_upper_bound"]
         >= resolved["summary"]["num_distinctions"]
     )
-
-    with pytest.raises(ValueError, match="congruent=False"):
-        srv.analyze(basic_handle, [1, 0, 0], compute="full", congruent=False)
 
 
 def test_analyze_distinctions_under_iit3_reports_the_structure(basic_handle):
@@ -772,23 +764,22 @@ def test_estimate_cost_distinctions_scope(basic_handle):
 
 
 def test_scoped_distinctions_guard_tracks_congruence(monkeypatch, basic_handle):
-    request = {"compute": "distinctions", "scope": {"mechanisms": {"explicit": [[0]]}}}
+    scope = {"mechanisms": {"explicit": [[0]]}}
     monkeypatch.setattr(srv, "_SPECIFIED_STATE_LIMIT", 15)
     with pytest.raises(
-        ValueError, match=r"16 specified-state evaluations.*congruent=False"
+        ValueError, match=r"16 specified-state evaluations.*all_distinctions"
     ):
-        srv.analyze(basic_handle, [1, 0, 0], **request)
+        srv.analyze(basic_handle, [1, 0, 0], compute="distinctions", scope=scope)
 
-    estimate = srv.estimate_cost(basic_handle, **request, congruent=False)["estimate"]
+    request = {"compute": "all_distinctions", "scope": scope}
+    estimate = srv.estimate_cost(basic_handle, **request)["estimate"]
     assert estimate["specified_state_evaluations"] is None
     assert estimate["mechanisms"] == 1
-    result = srv.analyze(basic_handle, [1, 0, 0], **request, congruent=False)
+    result = srv.analyze(basic_handle, [1, 0, 0], **request)
     assert result["summary"]["congruence"] == "unresolved"
 
 
-def test_estimate_cost_validates_scope_and_congruence(basic_handle):
-    with pytest.raises(ValueError, match="congruent=False"):
-        srv.estimate_cost(basic_handle, compute="ces", congruent=False)
+def test_estimate_cost_validates_scope(basic_handle):
     with pytest.raises(ValueError, match="compute='sia'"):
         srv.estimate_cost(
             basic_handle, compute="sia", scope={"mechanisms": {"max_order": 1}}
@@ -842,7 +833,7 @@ def test_the_work_of_the_system_search_is_known_if_counting_stopped(monkeypatch)
 def test_guard_compares_large_state_spaces_without_float_overflow():
     estimate = _estimate(specified_state_evaluations=2**2049)
     with pytest.raises(
-        ValueError, match=r"specified-state evaluations.*congruent=False"
+        ValueError, match=r"specified-state evaluations.*all_distinctions"
     ):
         srv._refuse_if_large(estimate, "ces", 2048)
 

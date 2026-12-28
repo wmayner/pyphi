@@ -596,7 +596,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         if self.resolution_state is not None and self.resolution_state != state:
             raise ValueError(
                 "distinctions were filtered for a different specified system state. "
-                "Pass unfiltered system.distinctions() or omit distinctions."
+                "Pass system.all_distinctions() or omit distinctions."
             )
         if (
             isinstance(self, ResolvedDistinctions)
@@ -822,10 +822,10 @@ def _choose_congruent_readings(
 class UnresolvedDistinctions(Distinctions):
     """Distinctions that have not been compared with the system's specified state.
 
-    :meth:`System.distinctions() <pyphi.system.System.distinctions>` returns one.
-    It holds the distinction of every mechanism that specifies an irreducible
-    cause and an irreducible effect, congruent with the system or not, so it can
-    hold more distinctions than the cause-effect structure.
+    :meth:`System.all_distinctions() <pyphi.system.System.all_distinctions>`
+    returns one. It holds the distinction of every mechanism that specifies an
+    irreducible cause and an irreducible effect, congruent with the system or
+    not, so it can hold more distinctions than the cause-effect structure.
 
     Each distinction shows one cause and one effect. If others tie with them,
     they are in ``purview_ties`` and ``state_ties`` of ``distinction.cause`` and
@@ -842,7 +842,7 @@ class ResolvedDistinctions(Distinctions):
     This is the ``distinctions`` of a
     :class:`~pyphi.models.ces.CauseEffectStructure`. To compute it without the
     relations, call ``pyphi.analyze(substrate, state, compute="distinctions")``
-    or ``System.distinctions(congruent=True)``.
+    or :meth:`System.distinctions() <pyphi.system.System.distinctions>`.
     :meth:`~Distinctions.resolve_congruence` makes one from unresolved
     distinctions, and :func:`pyphi.relations.relations` computes the relations of
     one.

@@ -928,7 +928,6 @@ class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
     ]
     skip_uncomputable: bool
     scope: CESScopeSchema | None = None
-    congruent: bool = True
 
 
 class MapTaskSchema(msgspec.Struct, frozen=True, tag="campaign_map_task"):

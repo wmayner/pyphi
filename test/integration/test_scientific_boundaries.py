@@ -204,7 +204,7 @@ def test_resolution_keeps_the_margin_and_its_input():
     sub = pyphi.Substrate(np.array([[0.9, 0.1], [0.1, 0.9], [0.1, 0.1], [0.5, 0.9]]))
     with IIT_4_CONFIG:
         system = pyphi.System(sub, (0, 0))
-        raw = system.distinctions()
+        raw = system.all_distinctions()
 
         def ties():
             return [

@@ -61,7 +61,7 @@ def test_all_relations(case_name):
     with open(f"test/data/relations/ces_{case_name}.json") as f:
         answer_ces = serialize.load(f)
     system = getattr(examples, f"{case_name}_system")()
-    assert system.distinctions() == answer_ces
+    assert system.all_distinctions() == answer_ces
 
     with open(f"test/data/relations/relations_{case_name}.json") as f:
         answers = serialize.load(f)

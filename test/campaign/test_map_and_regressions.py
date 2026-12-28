@@ -332,18 +332,16 @@ def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
 # ---- Sweep full parity & CES unfiltered distinctions ----
 
 
-def test_sweep_parity_scope_congruent_and_on_unreachable(tmp_path):
+def test_sweep_parity_scope_and_on_unreachable(tmp_path):
     sub = examples.basic_substrate()
     scope = CESScope.up_to_order(1)
 
-    # compute="distinctions", congruent=False, scope=scope
     camp = Campaign.sweep(
         sub,
         states=[(1, 0, 0), (1, 1, 0)],
         formalisms=["IIT_4_0_2026"],
-        compute="distinctions",
+        compute="all_distinctions",
         scope=scope,
-        congruent=False,
     ).write(tmp_path / "sweep-dist")
     camp.run(mode="sequential", progress=False)
     got = camp.collect()
@@ -351,9 +349,8 @@ def test_sweep_parity_scope_congruent_and_on_unreachable(tmp_path):
         sub,
         states=[(1, 0, 0), (1, 1, 0)],
         formalisms=["IIT_4_0_2026"],
-        compute="distinctions",
+        compute="all_distinctions",
         scope=scope,
-        congruent=False,
         parallel=False,
         progress=False,
     )
@@ -382,8 +379,7 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
         states=state,
         formalisms="IIT_4_0_2026",
         scope=scope,
-        compute="distinctions",
-        congruent=False,
+        compute="all_distinctions",
         units_per_job=110.0,
     ).write(tmp_path / "ces-dist")
     assert camp.manifest.sia_mode == "none"
@@ -395,7 +391,7 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
     got = camp.collect_one()
 
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        ref = System(sub, state).distinctions(scope=scope, congruent=False)
+        ref = System(sub, state).all_distinctions(scope=scope)
     assert sorted(
         (d.mechanism, d.cause.purview, d.effect.purview, float(d.phi)) for d in got
     ) == sorted(

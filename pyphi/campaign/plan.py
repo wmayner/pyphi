@@ -109,7 +109,6 @@ def _cell_weights(
     substrate_map: dict[Any, Any],
     compute_name: str | None,
     scope: CESScope | None,
-    congruent: bool,
 ) -> tuple[list[float], list[bool], list[bool]]:
     """Estimate the work of each cell.
 
@@ -147,7 +146,6 @@ def _cell_weights(
                     subset=subset,
                     compute=compute_arg(compute_name),
                     scope=scope,
-                    congruent=congruent,
                     limit=_COUNT_LIMIT,
                 )
             est = memo[key]
@@ -331,7 +329,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
     _skipped_cells: tuple[Cell, ...] = ()
     _compute: str | None = None
     _compute_ref: str | None = None
-    _congruent: bool = True
     _scope: CESScope | None = None
     _skip_uncomputable: bool = False
     _weights: tuple[float, ...] = ()
@@ -581,7 +578,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
             skipped_cells=self._skipped_cells,
             compute=self._compute,
             compute_ref=self._compute_ref,
-            congruent=self._congruent,
             has_scope=self._scope is not None,
             skip_uncomputable=self._skip_uncomputable,
             weights=self._weights,
@@ -614,7 +610,6 @@ def plan_sweep(
     formalisms: Any = None,
     compute: Any = "sia",
     scope: CESScope | None = None,
-    congruent: bool = True,
     on_unreachable: str | None = None,
     jobs: int | None = None,
     units_per_job: float | None = None,
@@ -644,7 +639,7 @@ def plan_sweep(
     formalisms : iterable of str, optional
         Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its complete
         preset. By default, the active configuration is used as it is.
-    compute : {"sia", "ces", "distinctions"}, None, or callable, optional
+    compute : str, None or callable, optional
         What to compute in each cell, as in :func:`pyphi.sweep`. The default,
         ``"sia"``, finds φₛ. None gives the full :class:`~pyphi.analysis.Analysis`.
         A callable takes a :class:`~pyphi.system.System` and must be defined at the
@@ -652,9 +647,6 @@ def plan_sweep(
     scope : CESScope, optional
         Limits on the mechanisms and purviews to evaluate. Not available with
         ``compute="sia"`` or a callable.
-    congruent : bool, optional
-        With ``compute="distinctions"``, False keeps the distinctions that are not
-        congruent with the system's specified state. Default True.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a cell whose state the substrate cannot reach. By default,
         skip it if ``states`` or ``subsets`` is ``"all"``, and otherwise treat it as
@@ -688,7 +680,7 @@ def plan_sweep(
     """
     jobs, units_per_job = check_packing(jobs, units_per_job)
     compute_name, compute_ref = compute_spec(compute)
-    _check_options(compute, scope, congruent)
+    _check_options(compute, scope)
     memory_bytes = parse_memory(request_memory)
 
     states_ = _axis_values(states, "states")
@@ -701,9 +693,7 @@ def plan_sweep(
     if not cells:
         raise ValueError("the given axes enumerate no cells")
 
-    weights, capped, uncounted = _cell_weights(
-        cells, substrate_map, compute_name, scope, congruent
-    )
+    weights, capped, uncounted = _cell_weights(cells, substrate_map, compute_name, scope)
     notices: list[str] = []
     for cell, weight, partial in zip(cells, weights, uncounted, strict=True):
         if partial:
@@ -748,7 +738,6 @@ def plan_sweep(
             cells=task_cells,
             skip_uncomputable=skip_uncomputable,
             scope=scope,
-            congruent=congruent,
         )
         planned_tasks.append(
             _PlannedTask(
@@ -778,7 +767,6 @@ def plan_sweep(
         ),
         _compute=compute_name,
         _compute_ref=compute_ref,
-        _congruent=congruent,
         _scope=scope,
         _skip_uncomputable=skip_uncomputable,
         _weights=tuple(weights),
@@ -871,8 +859,7 @@ def plan_ces(
     subsets: Any = "full",
     formalisms: Any = None,
     scope: CESScope | None = None,
-    compute: Literal["ces", "distinctions"] = "ces",
-    congruent: bool = True,
+    compute: Literal["ces", "distinctions", "all_distinctions"] = "ces",
     on_unreachable: str | None = None,
     units_per_job: float | None = None,
     limit: int = 100_000_000,
@@ -908,14 +895,12 @@ def plan_ces(
     scope : CESScope, optional
         Limits on the mechanisms and purviews to evaluate. By default, all of them
         are.
-    compute : {"ces", "distinctions"}, optional
+    compute : {"ces", "distinctions", "all_distinctions"}, optional
         ``"ces"`` (the default) gives the cause-effect structure. ``"distinctions"``
-        gives the distinctions alone, without the partition search for φₛ and
-        without relations.
-    congruent : bool, optional
-        With ``compute="distinctions"``, False keeps the distinctions that are not
-        congruent with the system's specified state, which then doesn't have to be
-        found. Default True.
+        gives its distinctions alone, without the partition search for φₛ and
+        without relations. ``"all_distinctions"`` also gives those that are not
+        congruent with the state that the system specifies. That state doesn't have
+        to be found then.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a state that the substrate cannot reach. By default, skip it
         if ``states`` or ``subsets`` is ``"all"``, and otherwise raise
@@ -968,23 +953,25 @@ def plan_ces(
 
     Notes
     -----
-    With ``compute="distinctions"`` and ``congruent=True``,
-    :meth:`.Campaign.collect` finds the specified state itself, which takes time of
-    the order of 4ⁿ for *n* units. If that state is tied, the distinctions are
-    returned without selecting the congruent ones.
+    With ``compute="distinctions"``, :meth:`.Campaign.collect` finds the specified
+    state itself, which takes time of the order of 4ⁿ for *n* units. If that state is
+    tied, all distinctions are returned.
     """
     from pyphi.system import System
 
-    if compute not in ("ces", "distinctions"):
+    if compute not in ("ces", "distinctions", "all_distinctions"):
         raise ValueError(
-            f"compute must be 'ces' or 'distinctions' to divide it; got {compute!r}"
+            "compute must be 'ces', 'distinctions' or 'all_distinctions'; "
+            f"got {compute!r}"
         )
-    _check_options(compute, scope, congruent)
+    _check_options(compute, scope)
     if sia is not None and resolution_state is not None:
         raise ValueError("pass either sia or resolution_state, not both")
-    if not congruent and (sia is not None or resolution_state is not None):
+    if compute == "all_distinctions" and (
+        sia is not None or resolution_state is not None
+    ):
         raise ValueError(
-            "sia and resolution_state cannot be combined with congruent=False"
+            "sia and resolution_state cannot be combined with compute='all_distinctions'"
         )
     check_packing(None, units_per_job)
     budget = math.inf if units_per_job is None else float(units_per_job)
@@ -1018,9 +1005,7 @@ def plan_ces(
             "differ"
         )
 
-    needs_sia_tasks = (
-        compute == "ces" and congruent and sia is None and resolution_states is None
-    )
+    needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
     group_keys: list[tuple[Any, str | None, tuple[int, ...]]] = []
     group_data: dict[tuple[Any, str | None, tuple[int, ...]], dict[str, Any]] = {}
     notices: list[str] = []
@@ -1167,7 +1152,7 @@ def plan_ces(
 
     if sia is not None:
         sia_mode = "precomputed"
-    elif not congruent or resolution_states is not None:
+    elif compute == "all_distinctions" or resolution_states is not None:
         sia_mode = "none"
     elif has_divided_sia:
         sia_mode = "shards"
@@ -1221,7 +1206,6 @@ def plan_ces(
         _units_per_job=None if units_per_job is None else budget,
         _cells=canonical_cells,
         _skipped_cells=canonical_skipped,
-        _congruent=congruent,
         _scope=user_scope,
         _skip_uncomputable=skip_uncomputable,
         _ces_compute=compute,

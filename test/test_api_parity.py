@@ -244,10 +244,8 @@ class TestTpmSystemMatchingGeneratorParity:
             ces_sub = sub.ces((1, 0, 0), parallel=False, progress=False)
             assert ces_seq == ces_sub
 
-            d_congruent = sys.distinctions(
-                congruent=True, scope=scope, parallel=False, progress=False
-            )
-            d_all = sys.distinctions(scope=scope, parallel=False, progress=False)
+            d_congruent = sys.distinctions(scope=scope, parallel=False, progress=False)
+            d_all = sys.all_distinctions(scope=scope, parallel=False, progress=False)
             assert len(d_congruent) <= len(d_all)
 
             # Positional new_purview on expand_repertoire
@@ -375,8 +373,8 @@ class TestBatchResultContainersAndScopeForwarding:
             )
             assert sw[0] == ref
 
-    def test_analyze_unfiltered_distinctions_and_high_treewidth_grid(self, monkeypatch):
-        """congruent=False unlocks single-call analyze/sweep/trajectory on >63u grids."""
+    def test_analyze_all_distinctions_of_a_high_treewidth_grid(self, monkeypatch):
+        """All distinctions can be computed where the specified state cannot."""
         from pyphi.formalism import _distinctions
         from pyphi.models.distinctions import UnresolvedDistinctions
 
@@ -420,16 +418,9 @@ class TestBatchResultContainersAndScopeForwarding:
         )
 
         with config.override(**pyphi.iit4_2026, progress_bars=False):
-            # Single-call analyze/sweep/trajectory with congruent=False match System.distinctions.
-            expected = pyphi.System(grid225, state).distinctions(
-                scope=patch_scope, congruent=False
-            )
+            expected = pyphi.System(grid225, state).all_distinctions(scope=patch_scope)
             got = pyphi.analyze(
-                grid225,
-                state,
-                compute="distinctions",
-                scope=patch_scope,
-                congruent=False,
+                grid225, state, compute="all_distinctions", scope=patch_scope
             )
             assert isinstance(got, UnresolvedDistinctions)
             assert got == expected
@@ -438,9 +429,8 @@ class TestBatchResultContainersAndScopeForwarding:
             traj = pyphi.analyze_trajectory(
                 grid225,
                 [state],
-                compute="distinctions",
+                compute="all_distinctions",
                 scope=patch_scope,
-                congruent=False,
                 parallel=False,
             )
             assert traj[0] == expected
@@ -449,15 +439,14 @@ class TestBatchResultContainersAndScopeForwarding:
             sw = pyphi.sweep(
                 grid225,
                 states=[state],
-                compute="distinctions",
+                compute="all_distinctions",
                 scope=patch_scope,
-                congruent=False,
                 parallel=False,
             )
             assert sw[0] == expected
             assert sw.df.loc[0, "congruence"] == "unresolved"
 
-            # Default congruent=True fails fast BEFORE evaluating distinctions.
+            # Those of the structure fail before any distinction is evaluated.
             calls = 0
             orig = _distinctions.compute_distinctions
 
@@ -467,27 +456,6 @@ class TestBatchResultContainersAndScopeForwarding:
                 return orig(*args, **kwargs)
 
             monkeypatch.setattr(_distinctions, "compute_distinctions", spy)
-            with pytest.raises(ValueError, match=r"infeasible.*congruent=False"):
+            with pytest.raises(ValueError, match=r"infeasible.*all_distinctions"):
                 pyphi.analyze(grid225, state, compute="distinctions", scope=patch_scope)
             assert calls == 0
-
-            # Validation errors for congruent=False with non-distinctions compute or non-bool.
-            sub = examples.basic_substrate()
-            for bad_compute in (None, "full", "sia", "ces", lambda s: s.sia()):
-                with pytest.raises(ValueError, match="congruent=False"):
-                    pyphi.analyze(sub, (1, 0, 0), compute=bad_compute, congruent=False)
-            with pytest.raises(ValueError, match="congruent=False"):
-                pyphi.analyze(sub, (1, 0, 0), grains=True, congruent=False)
-            with pytest.raises(ValueError, match="congruent=False"):
-                pyphi.sweep(sub, states=[(1, 0, 0)], compute="sia", congruent=False)
-            with pytest.raises(ValueError, match="congruent=False"):
-                pyphi.analyze_trajectory(
-                    sub, [(1, 0, 0)], compute="ces", congruent=False
-                )
-            with pytest.raises(TypeError, match="bool"):
-                pyphi.analyze(
-                    sub,
-                    (1, 0, 0),
-                    compute="distinctions",
-                    congruent="no",  # type: ignore[arg-type]
-                )

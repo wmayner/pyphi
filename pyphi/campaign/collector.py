@@ -414,13 +414,13 @@ def _merge_cell(
         config=config.snapshot(),
     )
 
-    if manifest.ces_compute == "distinctions":
+    if manifest.ces_compute == "all_distinctions":
+        result: Any = distinctions
+    elif manifest.ces_compute == "distinctions":
         from pyphi.formalism.iit4 import resolve_intrinsic_congruence
         from pyphi.models.distinctions import ResolvedDistinctions
 
-        if not manifest.congruent:
-            result: Any = distinctions
-        elif config.formalism.iit.version == "IIT_3_0":
+        if config.formalism.iit.version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
             result = distinctions.resolve_congruence(resolution_state)
@@ -541,11 +541,11 @@ def _collect_ces(
         raise ValueError("sia applies only to single-cell campaigns")
     if resolution_state_override is not None and sia_override is not None:
         raise ValueError("pass either sia or resolution_state, not both")
-    if not manifest.congruent and (
+    if manifest.ces_compute == "all_distinctions" and (
         resolution_state_override is not None or sia_override is not None
     ):
         raise ValueError(
-            "sia and resolution_state cannot be combined with congruent=False"
+            "sia and resolution_state cannot be combined with compute='all_distinctions'"
         )
     with config.override(**execution_overrides(manifest.config_overrides, None)):
         resolution_states = normalize_resolution_states(resolution_state_override, cells)

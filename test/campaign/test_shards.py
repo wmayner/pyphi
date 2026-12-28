@@ -285,7 +285,7 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
             ("ces", CESScope.up_to_order(1)),
         ):
             weights, capped, uncounted = _cell_weights(
-                cells, {"xor": sub}, compute, scope, True
+                cells, {"xor": sub}, compute, scope
             )
             requested = estimate_analysis(sub, compute=compute, scope=scope)
             expected = requested.total_units + base.system_partition_units
@@ -306,11 +306,9 @@ def test_networks_without_declared_connections_have_their_own_weights():
     networks = {"copies": copies, "dense": dense_substrate(3)}
     cells = [(label, "IIT_4_0_2026", (0, 1, 2), (0, 0, 0)) for label in networks]
     with config.override(**presets.iit4_2026, **PIN):
-        weights, _, _ = _cell_weights(cells, networks, "distinctions", None, False)
+        weights, _, _ = _cell_weights(cells, networks, "all_distinctions", None)
         assert weights == [
-            estimate_analysis(
-                substrate, compute="distinctions", congruent=False
-            ).total_units
+            estimate_analysis(substrate, compute="all_distinctions").total_units
             for substrate in networks.values()
         ]
     assert weights[0] < weights[1]

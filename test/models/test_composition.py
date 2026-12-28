@@ -320,7 +320,7 @@ def test_same_choice_below_and_above_the_enumeration_limit(monkeypatch):
     ):
         system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
         state = system.sia().system_state
-        raw = system.distinctions()
+        raw = system.all_distinctions()
         monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", 1280)
         compared = raw.resolve_congruence(state)
         assert compared.resolution_method == "exhaustive"

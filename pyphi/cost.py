@@ -474,8 +474,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     state_space_size : int
         The number of states of the system, which is the size of its repertoires.
     compute : str or None
-        The analysis that was counted: ``"sia"``, ``"ces"``, ``"distinctions"`` or,
-        for the full analysis, ``None``.
+        The analysis that was counted, such as ``"sia"``, or ``None`` for the full
+        analysis.
     system_partitions : int or None
         The number of partitions of the system to compare. ``None`` also for the
         heuristic search over more than 64 units.
@@ -565,7 +565,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         them. This takes the distinctions and relations of the system, even for
         ``compute="sia"``. Ties depend on the state, which is not part of the estimate,
         so this is ``True`` whenever φₛ is computed under IIT 4.0. To see how much work
-        it could be, estimate ``compute="distinctions"`` with ``congruent=False``.
+        it could be, estimate ``compute="all_distinctions"``.
         """
         return self.system_solver not in (None, "iit3")
 
@@ -752,7 +752,6 @@ def estimate_analysis(
     subset: Any = None,
     formalism: str | None = None,
     compute: Product | None = None,
-    congruent: bool = True,
     grains: Any = None,
     limit: int = 1_000_000,
     scope: Any | None = None,
@@ -775,13 +774,9 @@ def estimate_analysis(
     formalism : str, optional
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
-    compute : {"sia", "ces", "distinctions", "full"} or None, optional
-        The analysis to estimate. ``None`` and ``"full"`` stand for the full
-        analysis. A function cannot be estimated.
-    congruent : bool, optional
-        Whether ``compute="distinctions"`` keeps only the distinctions congruent
-        with the system's specified state (the default). If ``False``, the search
-        for the specified state is left out.
+    compute : {"sia", "ces", "distinctions", "all_distinctions", "full"}, optional
+        The analysis to estimate, as in :func:`pyphi.analyze`. By default, the full
+        analysis (``None`` or ``"full"``). A function cannot be estimated.
     grains : bool or SearchBounds, optional
         ``True`` or a :class:`~pyphi.macro.SearchBounds` to estimate the search over
         grains instead of the analysis of one system. It cannot be combined with
@@ -840,7 +835,6 @@ def estimate_analysis(
         formalism=formalism,
         compute=compute,
         scope=scope,
-        congruent=congruent,
         grains=grains,
     ).estimate(limit)
 
@@ -1085,10 +1079,9 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     state_space_size = 1
     for i in indices:
         state_space_size *= int(alphabet[i])
-    compute, congruent = request.compute, request.congruent
+    compute = request.compute
     assert not callable(compute)
     unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
-    scope = "full" if compute is None else compute
     version = config.formalism.iit.version
 
     counts_system_partitions = request.needs_system_search
@@ -1108,9 +1101,9 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             "fast" if config_uses_fast_mechanism_kernel() else "enumerated"
         )
 
-    # Congruence needs the system state even without a partition search.
-    # The distinctions path can use elimination independently of mip_search.
-    if version.startswith("IIT_4_0") and congruent:
+    # The distinctions of a structure need the system state even without a partition
+    # search. That path can use elimination independently of mip_search.
+    if version.startswith("IIT_4_0") and compute != "all_distinctions":
         if not counts_system_partitions:
             from pyphi.formalism.iit4 import _requires_factored_specification
             from pyphi.formalism.iit4._upper_bound_mip import (
@@ -1171,8 +1164,8 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     if version.startswith("IIT_4_0") and counts_distinctions:
         from pyphi.formalism.iit4 import bounds
 
-        # A ``"distinctions"`` analysis stops before relations.
-        unfolds_relations = scope != "distinctions"
+        # An analysis of the distinctions alone stops before relations.
+        unfolds_relations = compute in (None, "ces")
         if unfolds_relations:
             relations_closed_form = (
                 config.formalism.iit.relation_computation == "ANALYTICAL"

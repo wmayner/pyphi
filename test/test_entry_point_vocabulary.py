@@ -97,7 +97,7 @@ def test_transition_options_are_keyword_only():
 def test_compute_vocabulary_is_shared():
     s = examples.basic_substrate()
     with config.override(**pyphi.iit4_2026, progress_bars=False):
-        for compute in (None, "sia", "ces", "distinctions"):
+        for compute in (None, "sia", "ces", "distinctions", "all_distinctions"):
             pyphi.analyze(s, (1, 0, 0), compute=compute)
             pyphi.sweep(s, states=[(1, 0, 0)], compute=compute, progress=False)
             pyphi.estimate_analysis(s, compute=compute)

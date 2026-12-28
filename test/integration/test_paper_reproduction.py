@@ -303,7 +303,7 @@ def test_iit4_2023_fig6C_copy_ring(_iit4_2023):
     sia = system.sia()
     assert float(sia.phi) == pytest.approx(1.74, abs=0.01)  # phi_s = 1.7467
 
-    distinctions = system.distinctions().resolve_congruence(sia.system_state)
+    distinctions = system.all_distinctions().resolve_congruence(sia.system_state)
     _assert_table(
         distinctions,
         "A F B 0.9563, b a c 0.9563, c b d 0.9563, d c e 0.9563, e d f 0.9563, f e a 0.9563",
@@ -640,7 +640,7 @@ def test_iit4_2023_fig6d_specialized(_iit4_2023):
     sia = system.sia()
     assert float(sia.phi) == pytest.approx(1.05, abs=0.02)
 
-    distinctions = system.distinctions().resolve_congruence(sia.system_state)
+    distinctions = system.all_distinctions().resolve_congruence(sia.system_state)
     assert len(distinctions) == 27
     sum_phi_d = sum(float(d.phi) for d in distinctions)
     sum_phi_r = float(AnalyticalRelations(distinctions).sum_phi())
@@ -698,7 +698,7 @@ def test_iit4_2023_fig7_state_dependence(_iit4_2023, panel):
     sia = system.sia()
     assert float(sia.phi) == pytest.approx(phi_s, abs=0.01)
 
-    distinctions = system.distinctions().resolve_congruence(sia.system_state)
+    distinctions = system.all_distinctions().resolve_congruence(sia.system_state)
     _assert_table(distinctions, table)
     assert concrete_relations(distinctions).num_relations() == n_r
     sum_phi_d = sum(float(d.phi) for d in distinctions)
@@ -727,7 +727,7 @@ def test_iit4_2023_fig7C_inactivated(_iit4_2023):
     sia = system.sia()
     assert float(sia.phi) == pytest.approx(0.11, abs=0.01)
 
-    distinctions = system.distinctions().resolve_congruence(sia.system_state)
+    distinctions = system.all_distinctions().resolve_congruence(sia.system_state)
     _assert_table(distinctions, _FIG7C_TABLE)
     assert concrete_relations(distinctions).num_relations() == 363
     sum_phi_d = sum(float(d.phi) for d in distinctions)

@@ -21,6 +21,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
+from typing import get_args
 
 from pyphi import numerics
 from pyphi import validate
@@ -388,10 +389,7 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
     }
 
 
-_COMPUTE_NAMES = ("sia", "ces", "distinctions", "full")
-
-
-type Product = Literal["sia", "ces", "distinctions", "full"]
+type Product = Literal["sia", "ces", "distinctions", "all_distinctions", "full"]
 type Compute = Product | Callable[[System], Any] | None
 
 
@@ -420,9 +418,6 @@ class AnalysisRequest:
         What to compute. None stands for everything.
     scope : CESScope or None
         The mechanisms and purviews to evaluate. None stands for all of them.
-    congruent : bool
-        Whether ``compute="distinctions"`` leaves out distinctions that do not agree
-        with the state that the system specifies.
     grains : SearchBounds or None
         The limits of a search over grains. None stands for the analysis of one system.
     mip_search : {"EXACT", "UPPER_BOUND"} or None
@@ -454,15 +449,14 @@ class AnalysisRequest:
     _: KW_ONLY
     subset: Any = None
     formalism: str | None = None
-    compute: Compute = None
+    compute: str | Callable[[System], Any] | None = None
     scope: Any = None
-    congruent: bool = True
     grains: Any = None
     mip_search: str | None = None
 
     def __post_init__(self) -> None:
         _check_substrate(self.substrate)
-        _check_options(self.compute, self.scope, self.congruent)
+        _check_options(self.compute, self.scope)
         grains = self._bounds()
         state, subset = self.state, self.subset
         if grains is None:
@@ -508,7 +502,7 @@ class AnalysisRequest:
     @property
     def needs_system_search(self) -> bool:
         """Whether the partitions of the system have to be searched."""
-        return self.compute != "distinctions"
+        return self.compute not in ("distinctions", "all_distinctions")
 
     @property
     def needs_distinctions(self) -> bool:
@@ -559,11 +553,10 @@ class AnalysisRequest:
                 return self.compute(system)
             if self.compute == "sia":
                 return system.sia()
-            if self.compute == "distinctions":
-                return system.distinctions(congruent=self.congruent, scope=self.scope)
+            if self.compute is not None:
+                # "ces", "distinctions" and "all_distinctions" are methods of the system.
+                return getattr(system, self.compute)(scope=self.scope)
             ces = system.ces(scope=self.scope)
-            if self.compute == "ces":
-                return ces
             return Analysis(system=system, sia=ces.sia, ces=ces)
 
     def estimate(self, limit: int = 1_000_000) -> Any:
@@ -590,16 +583,17 @@ class AnalysisRequest:
             return _estimate_analysis(self, limit)
 
 
-def _check_options(compute: Any, scope: Any = None, congruent: Any = True) -> None:
+def _check_options(compute: Any, scope: Any = None) -> None:
     """Raise an error if options are unknown or exclude each other."""
+    names = get_args(Product.__value__)
     if not (
         compute is None
         or callable(compute)
-        or (isinstance(compute, str) and compute in _COMPUTE_NAMES)
+        or (isinstance(compute, str) and compute in names)
     ):
         raise ValueError(
-            f"unknown compute: {compute!r}; expected 'sia', 'ces', 'distinctions', "
-            "'full', a function, or None for the full analysis"
+            f"unknown compute: {compute!r}; expected one of {names}, a function, or "
+            "None for the full analysis"
         )
     if scope is not None:
         if not isinstance(scope, CESScope):
@@ -609,10 +603,6 @@ def _check_options(compute: Any, scope: Any = None, congruent: Any = True) -> No
         if compute == "sia" or callable(compute):
             what = "a function as compute" if callable(compute) else "compute='sia'"
             raise ValueError(f"scope cannot be combined with {what}")
-    if not isinstance(congruent, bool):
-        raise TypeError(f"congruent must be a bool; got {type(congruent).__name__}")
-    if not congruent and compute != "distinctions":
-        raise ValueError("congruent=False can only be used with compute='distinctions'")
 
 
 def analyze(
@@ -623,7 +613,6 @@ def analyze(
     formalism: str | None = None,
     compute: Compute = None,
     scope: Any = None,
-    congruent: bool = True,
     grains: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -645,12 +634,16 @@ def analyze(
         ``"IIT_3_0"``. Its complete preset is applied, which overrides your settings.
         By default, the active configuration is used. See
         :doc:`/howto/earlier-versions`.
-    compute : {"sia", "ces", "distinctions"} or callable, optional
+    compute : {"sia", "ces", "distinctions", "all_distinctions"} or callable, optional
         Compute and return only a part of the analysis:
 
         - ``"sia"``: φₛ and what determines it. This is much faster.
         - ``"ces"``: the cause-effect structure.
-        - ``"distinctions"``: the distinctions, without φₛ or the relations.
+        - ``"distinctions"``: its distinctions, without φₛ or the relations, as from
+          :meth:`System.distinctions() <pyphi.system.System.distinctions>`.
+        - ``"all_distinctions"``: also those that do not agree with the state that the
+          system specifies, and are therefore not part of the structure, as from
+          :meth:`System.all_distinctions() <pyphi.system.System.all_distinctions>`.
         - a function: whatever it returns when called with the
           :class:`~pyphi.system.System`.
 
@@ -658,11 +651,6 @@ def analyze(
     scope : CESScope, optional
         The mechanisms and purviews to evaluate, for networks that are too large for a
         complete structure. By default, all of them. See :doc:`/howto/large-systems`.
-    congruent : bool, optional
-        Only for ``compute="distinctions"``. By default, only the distinctions that
-        agree with the state specified by the system are returned. If ``False``, that
-        state is not computed, and all distinctions are returned, with their ties
-        unresolved.
     grains : bool or SearchBounds, optional
         Search for the grain of the units at which φₛ is highest, instead of analyzing
         one system. ``True`` uses the default limits, and a
@@ -713,7 +701,6 @@ def analyze(
         formalism=formalism,
         compute=compute,
         scope=scope,
-        congruent=congruent,
         grains=grains,
     ).run(parallel=parallel, progress=progress)
 
@@ -846,7 +833,6 @@ def analyze_trajectory(
     formalism: Any = None,
     compute: Compute = "sia",
     scope: Any = None,
-    congruent: bool = True,
     on_unreachable: str = "raise",
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -866,13 +852,11 @@ def analyze_trajectory(
         The units of the system, as indices or labels. By default, all of them.
     formalism : str, optional
         An earlier version of IIT to use, as in :func:`analyze`.
-    compute : {"sia", "ces", "distinctions"}, callable or None, optional
+    compute : str, callable or None, optional
         What to compute for each state, as in :func:`analyze`. By default, only φₛ and
         what determines it (``"sia"``). ``None`` computes everything.
     scope : CESScope, optional
         The mechanisms and purviews to evaluate, as in :func:`analyze`.
-    congruent : bool, optional
-        Only for ``compute="distinctions"``, as in :func:`analyze`.
     on_unreachable : {"raise", "skip"}, optional
         What to do with a state that no previous state leads to. ``"skip"`` keeps its
         row in the table, with ``reachable`` set to ``False`` and no values.
@@ -915,7 +899,6 @@ def analyze_trajectory(
         formalism=formalism,
         compute=compute,
         scope=scope,
-        congruent=congruent,
     )
     path = tuple(
         validate._coerce_state(state, substrate.state_space) for state in states

@@ -13,7 +13,6 @@ from ._state import StateValue
 from ._state import UnitIndex
 from ._state import call_text
 from ._state import coerce_state
-from ._state import compute_arg
 from ._state import get_result
 from ._state import get_substrate
 from ._state import register_result
@@ -102,7 +101,7 @@ def run_prepare_campaign(
         states=states,
         subsets=subsets,
         formalisms=formalisms,
-        compute=compute_arg(compute),
+        compute=compute,
         jobs=jobs,
         units_per_job=units_per_job,
     )

@@ -53,7 +53,6 @@ from ._state import StateValue
 from ._state import UnitIndex
 from ._state import call_text as _call_text
 from ._state import coerce_state as _coerce_state
-from ._state import compute_arg as _compute_arg
 from ._state import generated_substrate_key as _generated_substrate_key
 from ._state import get_result as _get_result
 from ._state import get_substrate as _get_substrate
@@ -566,7 +565,7 @@ def _run_analysis(request: AnalysisRequest, confirm_large: bool) -> Any:
             # selection always compares full candidate structures.
             if request.compute in (None, "ces") and request.scope is None:
                 return  # Already priced, with the same unrestricted sweep.
-            full = replace(request, compute="ces", scope=None, congruent=True)
+            full = replace(request, compute="ces", scope=None)
             work = full.estimate(_GUARD_COUNT_BUDGET)
             if request.scope is not None:
                 # The scoped sweep is independent of the full sweep.
@@ -598,7 +597,6 @@ def analyze(
     formalism: str | None = None,
     compute: str = "full",
     scope: dict[str, Any] | None = None,
-    congruent: bool = True,
     mip_search: str | None = None,
     detail: str = "summary",
     confirm_large: bool = False,
@@ -628,20 +626,19 @@ def analyze(
         - ``"sia"``: only φₛ, which is much faster.
         - ``"ces"``: the same quantities as ``"full"``, returned as a cause-effect
           structure.
-        - ``"distinctions"``: only the distinctions, without φₛ. If ``congruence`` in
-          the summary is ``"unresolved"``, they include distinctions that may not be
-          part of the cause-effect structure, so their number and their sum of φ are
-          only upper bounds.
+        - ``"distinctions"``: only the distinctions of the cause-effect structure,
+          without φₛ. If several states tie for the state that the system specifies,
+          the result is that of ``"all_distinctions"``.
+        - ``"all_distinctions"``: also those that are not congruent with the state that
+          the system specifies, and are therefore not part of the structure. Their
+          number and their sum of φ are only upper bounds. Use this if the system is
+          too large to compute that state.
     scope : dict, optional
         Limits on the mechanisms and purviews, in the form that ``estimate_cost``
         describes, such as ``{"mechanisms": {"max_order": 2}}``. Φ then covers only a
         part of the structure. ``certified_lower_bound`` in the summary tells whether it
         is certain not to exceed the Φ of the complete structure for the same specified
         state. Not for ``compute="sia"``.
-    congruent : bool
-        Only for ``compute="distinctions"``. If false, all distinctions are returned,
-        also those that are not congruent with the state that the system specifies. Use
-        this if the system is too large to compute that state.
     mip_search : str, optional
         ``"EXACT"``, the default, or ``"UPPER_BOUND"``, a heuristic search for IIT 4.0
         systems that are too large for the exact one. It can miss the minimum partition,
@@ -689,9 +686,8 @@ def analyze(
         tuple(coerced_state),
         subset=_subset_indices(substrate, subset),
         formalism=formalism,
-        compute=_compute_arg(compute),
+        compute=compute,
         scope=_guard.scope_from_json(scope, substrate),
-        congruent=congruent,
         mip_search=mip_search,
     )
 
@@ -708,7 +704,6 @@ def analyze(
             request.subset,
             compute,
             request.scope,
-            congruent,
             pyphi.config.formalism,
             pyphi.config.numerics,
         )
@@ -716,9 +711,7 @@ def analyze(
         reused = ref is not None
         if ref is None:
             result = _worker.run(_run_analysis, request, confirm_large)
-            summary = _result_summary(
-                result, pyphi.config.formalism.iit.version, congruent=congruent
-            )
+            summary = _result_summary(result, pyphi.config.formalism.iit.version)
             summary["subset"] = None if subset is None else list(subset)
             if request.scope is not None:
                 summary["scope"] = request.scope.summary()
@@ -730,7 +723,6 @@ def analyze(
                 formalism=request.formalism,
                 compute=None if compute == "full" else compute,
                 scope=scope,
-                congruent=None if congruent else False,
                 mip_search=mip_search,
             )
             ref = _register_result(
@@ -758,7 +750,6 @@ def estimate_cost(
     formalism: str | None = None,
     scope: dict[str, Any] | None = None,
     mip_search: str | None = None,
-    congruent: bool = True,
 ) -> dict[str, Any]:
     """Count the work of an analysis without running it.
 
@@ -769,7 +760,7 @@ def estimate_cost(
     ----------
     handle : str
         The handle of a substrate.
-    subset, compute, formalism, mip_search, congruent : optional
+    subset, compute, formalism, mip_search : optional
         As for ``analyze``.
     scope : dict, optional
         The mechanisms and purviews to count. By default, all of them. The keys
@@ -800,9 +791,8 @@ def estimate_cost(
         substrate,
         subset=_subset_indices(substrate, subset),
         formalism=formalism,
-        compute=_compute_arg(compute),
+        compute=compute,
         scope=_guard.scope_from_json(scope, substrate),
-        congruent=congruent,
         mip_search=mip_search,
     ).estimate()
     return {

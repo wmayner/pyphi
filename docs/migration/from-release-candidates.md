@@ -69,6 +69,10 @@ different structures have the same Φ, and the one you get is only a representat
   sorted unit indices. `subsets=("A", "B")` is one subset with two units. If you give a
   subset or a version twice, it runs once, but a repeated state gives a row each time. The
   result of your own `compute` function is in the column `value`.
+- **`System.distinctions()`** returns only the distinctions that are {term}`congruent` with
+  the state that the system specifies, as in `ces.distinctions`. It used to return all of
+  them, so their number and the sum of their $\varphi$ could be too high for the structure.
+  `System.all_distinctions()` still does.
 - **States.** A purview's label shows the state that the mechanism specifies, where rc3
   showed the current state. Under IIT 3.0, `sia.current_state` is the state of the system,
   where rc3 gave the state of the whole substrate.
@@ -136,8 +140,9 @@ different structures have the same Φ, and the one you get is only a representat
 | `create_substrate(..., labels=)` | `unit_labels=` |
 | the gates `"and_gate"` and `"or_gate"` of `build_substrate` | `"and"` and `"or"`, which take any number of inputs |
 | `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
-| `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
-| `system.all_distinctions()`, `system.phi_max(mechanism)` | `system.distinctions()`, `system.distinction(mechanism).phi` |
+| `system.distinctions(congruent=True)` | `system.distinctions()` |
+| `system.distinctions()`, which returned all distinctions | `system.all_distinctions()` |
+| `system.phi_max(mechanism)` | `system.distinction(mechanism).phi` |
 | `system.cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`, `phi`; `unconstrained_cause_repertoire`, `expand_cause_repertoire`, `forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `find_mip`, `unconstrained_repertoire`, `expand_repertoire`, `forward_repertoire`, `unconstrained_forward_repertoire` and `forward_probability`, with a `Direction` as the first argument. The `AttributeError` gives the replacement |
 | `connectivity_matrix` of a substrate or a system, `system.tpm_size` | `cm`, `substrate.size` |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed, because an integer in a state is always a position |
@@ -184,7 +189,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `sweep(..., seed=)` | removed, because no random numbers are drawn; record a seed with the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `seed=` and `ordering=` are gone |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods: `Campaign.open(d).status()`, `.collect()`, `.scope_report()` |
-| `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` |
+| `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"`, `"all_distinctions"` and `None` (the full analysis), as in `analyze` |
 | `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal`. Saved results load |
 | `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. Saved results load. `best_objective` and the `objective` column of the trajectory keep their names |
 | `optimize(...)` had the default `quantity="signed_normalized_phi"`, the normalized $\varphi_s$ | the default is `quantity="signed_phi"`, so the search maximizes $\varphi_s$ |

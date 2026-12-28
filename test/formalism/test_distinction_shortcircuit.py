@@ -128,9 +128,9 @@ def test_flag_off_evaluates_both_directions(sink_system, monkeypatch):
 def test_ces_identical_with_and_without_shortcircuit():
     system = examples.basic_system()
     with pyphi.config.override(shortcircuit_distinctions=True):
-        on = list(system.distinctions())
+        on = list(system.all_distinctions())
     with pyphi.config.override(shortcircuit_distinctions=False):
-        off = list(system.distinctions())
+        off = list(system.all_distinctions())
     assert on == off
 
 

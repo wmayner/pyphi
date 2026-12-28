@@ -275,8 +275,7 @@ def _state_reserve(
     full = estimate_analysis(
         system.substrate,
         subset=system.unit_indices,
-        compute="distinctions",
-        congruent=False,
+        compute="all_distinctions",
     )
     return _StateReserve(pairs, full.distinction_units or 0, full.capped)
 

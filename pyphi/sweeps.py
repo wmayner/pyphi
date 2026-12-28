@@ -125,11 +125,13 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     - ``sum_phi_d``, ``sum_phi_r``: the sum of φ over the distinctions and over the
       relations. Together they add up to Φ.
 
-    With ``"distinctions"`` they are ``n_distinctions``, ``sum_phi_d`` and:
+    With ``"distinctions"`` and ``"all_distinctions"`` they are ``n_distinctions``,
+    ``sum_phi_d`` and:
 
-    - ``congruence``: ``"resolved"`` if the distinctions are those congruent with
-      the system's specified state. If ``"unresolved"``, they were not filtered,
-      and their number and sum are upper bounds on those of the cause-effect
+    - ``congruence``: ``"resolved"`` if the distinctions are those of the
+      cause-effect structure. If ``"unresolved"``, they have not been compared with
+      the state that the system specifies, because all were requested or because
+      several states tie. Their number and sum are then upper bounds on those of the
       structure.
 
     With a function, there is a ``value`` column if it returns a number or a
@@ -528,7 +530,7 @@ def _columns(compute: Any) -> tuple[str, ...]:
         return _SIA_COLUMNS
     if compute is None or compute == "ces":
         return _STRUCTURE_COLUMNS
-    if compute == "distinctions":
+    if compute in ("distinctions", "all_distinctions"):
         return _DISTINCTIONS_COLUMNS
     return ()
 
@@ -560,7 +562,7 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
         return result._pandas_record()
     if compute is None or compute == "ces":
         return _row_structure(result)
-    if compute == "distinctions":
+    if compute in ("distinctions", "all_distinctions"):
         return _row_distinctions(result)
     to_pandas = getattr(result, "to_pandas", None)
     record = to_pandas() if to_pandas is not None else None
@@ -617,7 +619,6 @@ def sweep(
     formalisms: Any = None,
     compute: Any = "sia",
     scope: Any = None,
-    congruent: bool = True,
     on_unreachable: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -645,20 +646,18 @@ def sweep(
         The versions of IIT to use, such as ``"IIT_4_0_2023"`` or ``"IIT_3_0"``,
         each with its complete preset. By default, the active configuration is
         used as it is. See :doc:`/howto/earlier-versions`.
-    compute : {"sia", "ces", "distinctions", "full"}, callable or None, optional
+    compute : str, callable or None, optional
         What to compute for each combination, as in :func:`pyphi.analyze`: the
         system irreducibility analysis (``"sia"``, the default and the cheapest),
         the cause-effect structure (``"ces"``), only its distinctions
-        (``"distinctions"``), an :class:`~pyphi.analysis.Analysis` that holds
-        everything (``None`` or ``"full"``), or the return value of a function of
-        a :class:`~pyphi.system.System`.
+        (``"distinctions"``), all distinctions (``"all_distinctions"``), an
+        :class:`~pyphi.analysis.Analysis` that holds everything (``None`` or
+        ``"full"``), or the return value of a function of a
+        :class:`~pyphi.system.System`.
     scope : CESScope, optional
         The mechanisms and purviews to evaluate, by default all of them. It
         applies to cause-effect structures and distinctions, and is an error with
         ``"sia"`` or a function.
-    congruent : bool, optional
-        Whether ``compute="distinctions"`` keeps only the distinctions congruent
-        with the system's specified state. ``True`` by default.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a state that cannot be reached from any state: leave it
         out of the table and list it in ``skipped``, or raise an error. By default
@@ -702,9 +701,7 @@ def sweep(
     skip = _skips_unreachable(on_unreachable, states, subsets)
     labeled = _normalize_substrates(substrates)
     cells = _enumerate_cells(labeled, states, subsets, _normalize_formalisms(formalisms))
-    requests = _requests(
-        dict(labeled), cells, compute=compute, scope=scope, congruent=congruent
-    )
+    requests = _requests(dict(labeled), cells, compute=compute, scope=scope)
     results = run_batch(
         partial(_run_request, skip=skip),
         requests,

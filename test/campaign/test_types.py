@@ -36,7 +36,6 @@ def test_campaign_task_roundtrip(tmp_path):
         cells=(("basic", "IIT_4_0_2026", (0, 1, 2), (1, 0, 0)),),
         skip_uncomputable=True,
         scope=CESScope.up_to_order(2),
-        congruent=False,
     )
     path = tmp_path / "task-0003.json.gz"
     save(task, path)

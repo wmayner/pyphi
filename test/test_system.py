@@ -596,7 +596,7 @@ def test_iit3_ces_holds_resolved_distinctions():
     assert len(ces.distinctions) == 4
 
 
-@pytest.mark.parametrize("method", ["sia", "ces", "distinctions"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
 def test_formalism_argument_checks_the_state_under_that_formalism(method):
     """A System built under the default formalism and computed with
     formalism="IIT_3_0" must reject a state IIT 3.0 cannot analyze, as
@@ -613,6 +613,27 @@ def test_formalism_argument_checks_the_state_under_that_formalism(method):
         system = System(substrate, state, subset=(0, 2))
     with pytest.raises(exceptions.StateUnreachableForwardsError):
         getattr(system, method)(formalism="IIT_3_0")
+
+
+@pytest.mark.parametrize("version", ["iit4_2026", "iit4_2023"])
+def test_distinctions_are_those_of_the_structure(version):
+    """A distinction that does not agree with the state that the system specifies is
+    not part of its structure (Albantakis et al. 2023, Eq. 48)."""
+    import pyphi
+    from pyphi import examples
+    from pyphi.conf import presets
+
+    substrate, state = examples.iit4_2023_fig1a_substrate(), (0, 1, 1)
+    with config.override(**getattr(presets, version)):
+        system = System(substrate, state)
+        structure = system.ces()
+        distinctions, every = system.distinctions(), system.all_distinctions()
+        assert distinctions == structure.distinctions
+        assert (len(distinctions), len(every)) == (6, 7)
+        (other,) = (d for d in every if d.mechanism not in distinctions.mechanisms)
+        assert not other.is_congruent(structure.sia.system_state)
+        assert pyphi.analyze(substrate, state, compute="distinctions") == distinctions
+        assert pyphi.analyze(substrate, state, compute="all_distinctions") == every
 
 
 def test_ces_rejects_results_computed_for_another_system():
@@ -833,7 +854,7 @@ def test_a_direction_other_than_cause_or_effect_is_rejected(value):
             system.find_mip(value, (0,), (1,))
 
 
-@pytest.mark.parametrize("method", ["sia", "ces", "distinctions"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
 def test_an_active_override_checks_the_state_under_that_formalism(method):
     """Computing under config.override(**iit3) a System built under IIT 4.0
     must reject a state IIT 3.0 cannot analyze, as formalism= does."""
@@ -930,6 +951,7 @@ def test_ces_from_its_own_precomputed_parts_equals_the_full_computation(
         for parts in (
             {"sia": sia},
             {"distinctions": distinctions},
+            {"distinctions": system.all_distinctions()},
             {"sia": sia, "distinctions": distinctions},
         ):
             assert system.ces(**parts) == full

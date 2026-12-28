@@ -91,9 +91,8 @@ def scale_case(name):
             analyze,
             sparse_ring(64, noise=0.0),
             (0,) * 64,
-            compute="distinctions",
+            compute="all_distinctions",
             scope=CESScope.up_to_order(1),
-            congruent=False,
         )
     elif name == "near_tie":
         substrate, state = noisy_copy_ring(5, 1e-13)
@@ -107,7 +106,7 @@ def scale_case(name):
         ):
             system = System(majority_ring_substrate(5, beta=0.3), (0,) * 5)
             specified = system.sia().system_state
-            raw = system.distinctions()
+            raw = system.all_distinctions()
 
         def compute():
             with config.override(

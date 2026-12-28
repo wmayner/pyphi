@@ -369,8 +369,8 @@ class TestScopedAnalyzeAPI:
             system = pyphi.System(sub, (1, 1, 0))
             direct = system.ces(scope=scope)
             for bag in (
+                system.all_distinctions(scope=scope),
                 system.distinctions(scope=scope),
-                system.distinctions(congruent=True, scope=scope),
                 direct.distinctions,
             ):
                 assert bag.scope == scope
@@ -428,7 +428,7 @@ class TestScopedAnalyzeAPI:
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
             axis = AxisScope(max_order=1)
             scope = CESScope(cause_purviews=axis)
-            bag = system.distinctions(scope=scope)
+            bag = system.all_distinctions(scope=scope)
             assert len(bag) > 1
             assert bag[:].scope == scope
             for part in (bag[:1], bag.filter(lambda d: d == bag[0]), bag[:0]):
@@ -436,7 +436,7 @@ class TestScopedAnalyzeAPI:
                     mechanisms=AxisScope(explicit=part.mechanisms), cause_purviews=axis
                 )
                 assert system.ces(distinctions=part).scope == expected
-            assert system.distinctions(scope=CESScope()).scope is None
+            assert system.all_distinctions(scope=CESScope()).scope is None
 
     def test_view_members_retain_their_selection_on_reuse(self):
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
@@ -505,7 +505,7 @@ class TestScopedAnalyzeAPI:
         )
         with IIT_4_CONFIG:
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
-            expected = system.distinctions(scope=scope)
+            expected = system.all_distinctions(scope=scope)
             assert expected.mechanisms == ((0, 1),)
             assert all(side.purview == (2,) for side in expected.flat)
             assert (
@@ -585,7 +585,7 @@ class TestPast64UnitsPartialPhiStructure:
             parallel=False,
             progress_bars=False,
         ):
-            dists = pyphi.System(sub, state).distinctions(scope=scope)
+            dists = pyphi.System(sub, state).all_distinctions(scope=scope)
         assert len(dists) > len(patch)
         assert all(
             len(d.mechanism) <= 2 and set(d.mechanism) <= set(patch) for d in dists
@@ -604,7 +604,7 @@ class TestPast64UnitsPartialPhiStructure:
             # with parallel=True must still take the compact path cleanly.
             sc = CESScope(mechanisms=AxisScope(explicit=((0,), (0, 1))))
             with pyphi.config.override(parallel=True, parallel_workers=2):
-                dists = sys_obj.distinctions(scope=sc)
+                dists = sys_obj.all_distinctions(scope=sc)
         assert len(dists) == 2
 
     def test_compact_subset_sia_and_ces_past_63_units_matches_small_oracle(self):

@@ -525,7 +525,7 @@ def test_assemble_without_sia_warns_when_resolution_state_missing(monkeypatch):
     monkeypatch.setattr(collect_mod, "_RESOLUTION_STATE_WARN_UNITS", 2)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         system = System(examples.basic_substrate(), (1, 0, 0))
-        distinctions = system.distinctions()
+        distinctions = system.all_distinctions()
         with pytest.warns(PyPhiWarning, match="resolution_state"):
             collect_mod._assemble_without_sia(system, distinctions, None)
 

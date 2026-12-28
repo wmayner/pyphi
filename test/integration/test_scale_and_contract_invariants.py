@@ -158,15 +158,13 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
             assert est_sia.system_partition_units > 0
 
         est_dist = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", scope=scope1, congruent=False
+            sub, state, compute="all_distinctions", scope=scope1
         )
         assert est_dist.mechanisms == n
         assert est_dist.specified_state_evaluations is None
 
         # Compact local repertoires handle N >= 64 without hitting NumPy's axis cap.
-        dist_res = pyphi.analyze(
-            sub, state, compute="distinctions", scope=scope1, congruent=False
-        )
+        dist_res = pyphi.analyze(sub, state, compute="all_distinctions", scope=scope1)
         total_dist_phi = sum(float(d.phi) for d in dist_res)
         assert np.isfinite(total_dist_phi)
         assert total_dist_phi > 0.0
@@ -490,10 +488,10 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
 
     with config.override(**pyphi.iit4_2026, progress_bars=False):
         est_congruent = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", scope=scope1, congruent=True
+            sub, state, compute="distinctions", scope=scope1
         )
         est_noncongruent = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", scope=scope1, congruent=False
+            sub, state, compute="all_distinctions", scope=scope1
         )
         assert est_congruent.specified_state_evaluations is not None
         assert est_congruent.specified_state_evaluations > 0
@@ -501,9 +499,7 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
         assert est_congruent.mechanisms == 10
         assert est_noncongruent.mechanisms == 10
 
-        est_unscoped = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", congruent=False
-        )
+        est_unscoped = pyphi.estimate_analysis(sub, state, compute="all_distinctions")
         assert est_unscoped.mechanisms > est_noncongruent.mechanisms
 
         est_exact = pyphi.estimate_analysis(sub, state, compute="sia")

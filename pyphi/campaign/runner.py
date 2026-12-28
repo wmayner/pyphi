@@ -127,11 +127,9 @@ def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[Cell
         else resolve_callable_ref(task.compute_ref or "")
     )
 
-    options = {"compute": compute, "scope": task.scope, "congruent": task.congruent}
-
     def run_cell(cell: tuple[Any, ...]) -> Any:
         with config.override(**execution_overrides(task.config_overrides, None)):
-            (request,) = _requests(substrates, [cell], **options)
+            (request,) = _requests(substrates, [cell], compute=compute, scope=task.scope)
             return _run_request(request, skip=task.skip_uncomputable)
 
     return _outcomes(run_cell, task.cells)

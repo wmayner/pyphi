@@ -562,7 +562,7 @@ read this section before anything else.
 | `actual.directed_account(transition, direction)`; `Transition.find_mice` | `actual.account(transition, direction)`; `Transition.find_causal_link` |
 | positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives; positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only, on `actual.account` in place of `directed_account` |
 | `pyphi.substrate.complexes(substrate, state)`, `maximal_complex`, `all_sias`, `irreducible_sias` in the same module | the methods: `substrate.complexes(state)`, ... |
-| `system.all_distinctions()`; `system.forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `system.distinctions()`; `forward_repertoire`, `unconstrained_forward_repertoire`, `forward_probability` with a `Direction` first. The `AttributeError` gives the replacement |
+| `system.forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `forward_repertoire`, `unconstrained_forward_repertoire`, `forward_probability` with a `Direction` first. The `AttributeError` gives the replacement |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed: an integer in a state is always a position |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
 | `seed=` on `sweep` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
@@ -586,7 +586,8 @@ read this section before anything else.
 | unprefixed 2014 examples (`fig4_substrate()`, `fig4_system()`, ...) | `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, ... |
 | `models.Concept`, `System.null_concept`, short `convert` names (kept as aliases in rc3) | removed; see the first table |
 | `apply_cut` on `System` and `Transition` (rc3's only name for it) | `apply_partition`; the `AttributeError` gives the new name |
-| `system.distinctions(True)` | `system.distinctions(congruent=True)`; keyword-only, positional raises `TypeError` |
+| `system.distinctions(congruent=True)` | `system.distinctions()` |
+| `system.distinctions()`, which returned all distinctions, congruent or not | `system.all_distinctions()` |
 | `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates, evaluate)`, which follows the configured version of IIT; a `Candidate` whose φₛ isn't known has `phi=None` and can have an upper bound, `ceiling` |
 | `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
 | `pyphi.resolve_ties.resolve_iit3_complex_tie(...)` | removed; it only reported that IIT 3.0 has no rule for ties between systems |
@@ -597,7 +598,7 @@ read this section before anything else.
 | Matplotlib plots with mixed return types and options by position | all return `(fig, ax)` and make a new figure unless given `ax=`; options are keyword-only |
 | `fig=` in `plot_tpm`, `plot_dynamics`, `plot_distribution` | removed; use `ax=` |
 | `plot_distribution(label=, labels=)` | `unit_labels=` (a sequence), `series_labels=` |
-| `sweep(compute=)` of `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (full analysis) |
+| `sweep(compute=)` of `"sia"`, `"ces"` or a callable | also `"distinctions"`, `"all_distinctions"` and `None` (full analysis) |
 | `estimate_analysis`, `phi_posterior` without `formalism=` | both take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate` / `mean_dynamics` with positional `seed` or `rng` (`rng` won when both were given) | `seed=` and `rng=` keyword-only; giving both raises `TypeError` |
 | `ConfigSnapshot.as_kwargs()` / `FormalismConfig.as_kwargs()` (rc1–rc4) | removed; pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |

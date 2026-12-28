@@ -20,8 +20,6 @@ from functools import cached_property
 from functools import wraps
 from typing import TYPE_CHECKING
 from typing import Any
-from typing import Literal
-from typing import overload
 
 import numpy as np
 
@@ -78,6 +76,7 @@ if TYPE_CHECKING:
     from pyphi.core._unit_factors import _UnitFactors
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinctions import Distinctions
+    from pyphi.models.distinctions import UnresolvedDistinctions
     from pyphi.types import Mechanism
     from pyphi.types import UnitIndices
 
@@ -133,7 +132,6 @@ _REPLACEMENTS = {
     "big_phi": "ces().big_phi",
     "concept": "distinction",
     "null_concept": "null_distinction",
-    "all_distinctions": "distinctions()",
     "phi_max": "distinction(...).phi",
     "cause_mip": "find_mip(Direction.CAUSE, ...)",
     "effect_mip": "find_mip(Direction.EFFECT, ...)",
@@ -226,9 +224,9 @@ class System(Displayable, ToPandasMixin, Serializable):
     the same transition probabilities, connections, state, units and partition.
 
     **Version of IIT.** Every method follows the settings, which select IIT 4.0 (2026) by
-    default. :meth:`sia`, :meth:`ces` and :meth:`distinctions` also have an argument for
-    another version, ``formalism``. For the other methods, change the settings, as in the
-    last example.
+    default. :meth:`sia`, :meth:`ces`, :meth:`distinctions` and :meth:`all_distinctions`
+    also have an argument for another version, ``formalism``. For the other methods,
+    change the settings, as in the last example.
 
     Examples
     --------
@@ -1398,8 +1396,9 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     # ---- formalism queries ----
     #
-    # ``sia``, ``ces`` and ``distinctions``, and the queries about one mechanism
-    # (``find_mip``, ``find_mice``, ``distinction``, …), call the active formalism.
+    # ``sia``, ``ces``, ``distinctions`` and ``all_distinctions``, and the queries about
+    # one mechanism (``find_mip``, ``find_mice``, ``distinction``, …), call the active
+    # formalism.
 
     def sia(
         self,
@@ -1522,9 +1521,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         sia : SystemIrreducibilityAnalysis, optional
             The result of :meth:`sia`, if you have it. By default, it is computed first.
         distinctions : Distinctions, optional
-            The result of :meth:`distinctions`, if you have it. By default, they are
-            computed. To compare structures for different states that the system
-            specifies, use those from ``distinctions()`` without ``congruent=True``.
+            The result of :meth:`distinctions` or :meth:`all_distinctions`, if you have
+            it. By default, they are computed.
         allow_unverified : bool, optional
             Accept a ``sia`` or ``distinctions`` for which PyPhi cannot check that they
             belong to this system, such as those from an old file. By default, they are
@@ -1598,47 +1596,25 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         return _normalize_scope(scope, self.unit_labels)
 
-    @overload
     def distinctions(
         self,
         *,
         formalism: Any = None,
-        congruent: Literal[True],
-        scope: Any = None,
-        parallel: bool | None = None,
-        progress: bool | None = None,
-    ) -> ResolvedDistinctions: ...
-
-    @overload
-    def distinctions(
-        self,
-        *,
-        formalism: Any = None,
-        congruent: bool = False,
-        scope: Any = None,
-        parallel: bool | None = None,
-        progress: bool | None = None,
-    ) -> Distinctions: ...
-
-    def distinctions(
-        self,
-        *,
-        formalism: Any = None,
-        congruent: bool = False,
         scope: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> Distinctions:
-        """Compute the distinctions of the system, without its relations or φₛ.
+        """Compute the distinctions of the cause-effect structure.
+
+        A mechanism specifies a distinction if it has an irreducible cause and an
+        irreducible effect. The distinction is part of the structure if both agree with
+        the states that the system specifies (Albantakis et al. 2023, Eq. 48). φₛ and the
+        relations are not computed.
 
         Parameters
         ----------
         formalism : str, optional
             An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
-        congruent : bool, optional
-            Whether to keep only the distinctions that agree with the state specified by
-            the system, as in the cause-effect structure. The default is ``False``,
-            unlike in ``pyphi.analyze(..., compute="distinctions")``.
         scope : CESScope, optional
             The mechanisms and purviews to evaluate. By default, all of them.
         parallel : bool, optional
@@ -1648,37 +1624,57 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Returns
         -------
-        Distinctions
-            The irreducible distinctions. With ``congruent=True``, the same as in
-            :meth:`ces`, unless several states tie for the state that the system
-            specifies. In that case, all distinctions are returned.
-
-        Notes
-        -----
-        Without ``congruent=True``, the number of distinctions and the sum of their φ
-        are upper bounds for those of the cause-effect structure. They can be far from
-        it: a structure can be empty although every mechanism has a cause and an effect.
+        ResolvedDistinctions or UnresolvedDistinctions
+            The same distinctions as in :meth:`ces`. If several states tie for the one
+            that the system specifies, φₛ is needed to choose among them. In that case
+            all distinctions are returned, as by :meth:`all_distinctions`.
         """
-        if not isinstance(congruent, bool):
-            raise TypeError(f"congruent must be a bool; got {type(congruent).__name__}")
-        resolved_scope = self._normalize_scope(scope)
+        scope = self._normalize_scope(scope)
         with self._analysis_context(formalism, parallel=parallel, progress=progress):
-            if congruent and config.formalism.iit.version != "IIT_3_0":
-                from pyphi.formalism.iit4 import congruent_distinctions
+            if config.formalism.iit.version == "IIT_3_0":
+                # Under IIT 3.0, every distinction is part of the structure.
+                return ResolvedDistinctions(self.all_distinctions(scope=scope))
+            from pyphi.formalism.iit4 import congruent_distinctions
 
-                return congruent_distinctions(
-                    self,
-                    specification_measure=resolve_mechanism_measure(
-                        config.formalism.iit.specification_measure
-                    ),
-                    scope=resolved_scope,
-                )
-            from pyphi.formalism import all_distinctions
+            return congruent_distinctions(
+                self,
+                specification_measure=resolve_mechanism_measure(
+                    config.formalism.iit.specification_measure
+                ),
+                scope=scope,
+            )
 
-            distinctions = all_distinctions(self, scope=resolved_scope)
-            if congruent:
-                return ResolvedDistinctions(distinctions)
-            return distinctions
+    def all_distinctions(
+        self,
+        *,
+        formalism: Any = None,
+        scope: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> UnresolvedDistinctions:
+        """Compute all distinctions, also those outside the cause-effect structure.
+
+        They do not have to agree with the states that the system specifies. Those states
+        are not computed, so this is also possible for systems that are too large for
+        :meth:`distinctions`.
+
+        Parameters
+        ----------
+        formalism, scope, parallel, progress : optional
+            As for :meth:`distinctions`.
+
+        Returns
+        -------
+        UnresolvedDistinctions
+            The distinctions. Their number and the sum of their φ are upper bounds for
+            those of the cause-effect structure. The structure can be much smaller, or
+            even empty although every mechanism has a cause and an effect.
+        """
+        from pyphi.formalism import all_distinctions
+
+        scope = self._normalize_scope(scope)
+        with self._analysis_context(formalism, parallel=parallel, progress=progress):
+            return all_distinctions(self, scope=scope)
 
     def find_mip(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any

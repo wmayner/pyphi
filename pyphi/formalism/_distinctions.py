@@ -39,8 +39,8 @@ def compute_distinctions(
 ) -> UnresolvedDistinctions:
     """Return the distinctions of a system, without resolving ties.
 
-    ``system.distinctions()`` is the interface to this. The configuration selects the
-    version of IIT.
+    ``system.all_distinctions()`` is the interface to this. The configuration selects
+    the version of IIT.
 
     Parameters
     ----------

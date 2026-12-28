@@ -32,6 +32,7 @@ def test_substrate_sia_takes_subset_like_analyze():
         lambda s: pyphi.System(s, (0, 1, 1)).sia(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).ces(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).distinctions(bogus=1),
+        lambda s: pyphi.System(s, (0, 1, 1)).all_distinctions(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mic((0,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mie((0,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1), unit_indices=(0, 1)),

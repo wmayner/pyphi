@@ -150,18 +150,18 @@ def test_direct_distinction_queries_apply_pins_and_measure_to_all_stages(system)
     pinned = replace(system, background_conditioning="CONDITION_CURRENT_STATE")
     before = config.snapshot()
     raw = all_distinctions(pinned)
-    assert raw.config == pinned.distinctions().config
+    assert raw.config == pinned.all_distinctions().config
     resolved = iit4.congruent_distinctions(
         pinned, specification_measure=resolve_mechanism_measure(II)
     )
     assert config.snapshot() == before
     with config.override(specification_measure=II):
-        expected = pinned.distinctions(congruent=True)
+        expected = pinned.distinctions()
     assert resolved.config == expected.config
     assert resolved == expected
 
 
-@pytest.mark.parametrize("method", ["sia", "ces", "distinctions"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
 def test_iit3_rejects_incompatible_pin(system, method):
     pinned = replace(system, background_conditioning="CAUSAL_MARGINALIZATION")
     with pytest.raises(ConfigurationError, match="background_conditioning"):
@@ -259,12 +259,11 @@ def test_family_mismatch_is_a_user_error_even_without_snapshots(system):
                 system.ces(distinctions=source.distinctions)
 
 
-def test_distinctions_honor_formalism_and_check_congruent(system):
+@pytest.mark.parametrize("method", ["distinctions", "all_distinctions"])
+def test_distinctions_honor_formalism(system, method):
     with IIT_4_CONFIG:
-        expected = system.distinctions()
-    assert system.distinctions(formalism="iit4_2023") == expected
-    with pytest.raises(TypeError, match="congruent"):
-        system.distinctions(congruent="False")
+        expected = getattr(system, method)()
+    assert getattr(system, method)(formalism="iit4_2023") == expected
 
 
 def test_saved_result_interpretation_uses_recorded_precision(system):
@@ -306,7 +305,7 @@ def test_comparison_of_saved_structures_uses_recorded_precision(system, precisio
 def test_direct_congruence_uses_the_precision_of_the_saved_mechanisms():
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
         system = System(Substrate([[0, 0], [1, 0], [1, 1], [0, 0]]), (0, 0))
-        raw = system.distinctions()
+        raw = system.all_distinctions()
         states = [tie.system_state for tie in system.sia().ties]
         expected = [raw.resolve_congruence(state) for state in states]
         assert any(d.effect_purview == (0, 1) for bag in expected for d in bag)
@@ -336,7 +335,7 @@ def test_resolved_distinctions_cannot_recover_dropped_mechanisms(fmt):
     )
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
         system = System(substrate, (0, 0, 0))
-        raw = system.distinctions()
+        raw = system.all_distinctions()
         first, *peers = (system.ces(sia=tie) for tie in system.sia().ties)
         other = next(
             c
@@ -356,13 +355,13 @@ def test_resolved_distinctions_cannot_recover_dropped_mechanisms(fmt):
             assert saved.config == bag.config
             with pytest.raises(ValueError, match="different specified system state"):
                 system.ces(sia=other.sia, distinctions=saved)
-            with pytest.raises(ValueError, match="unfiltered"):
+            with pytest.raises(ValueError, match="all_distinctions"):
                 saved.resolve_congruence(other.sia.system_state)
 
 
 def test_compatible_mechanisms_can_be_reused_between_iit4_versions(system):
     with IIT_4_CONFIG:
-        raw = system.distinctions()
+        raw = system.all_distinctions()
     expected = system.ces()
     result = system.ces(distinctions=raw)
     assert result == expected
@@ -411,7 +410,7 @@ def test_iit4_versions_can_select_different_tied_states():
     )
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
         system = System(substrate, (0, 0, 0))
-        raw = system.distinctions()
+        raw = system.all_distinctions()
         current = system.ces()
     with IIT_4_CONFIG:
         earlier = system.ces()
@@ -452,7 +451,7 @@ def test_legacy_distinctions_do_not_acquire_live_settings(system):
 
 
 def test_manual_distinctions_have_no_snapshot_and_bad_types_fail_early(system):
-    raw = system.distinctions()
+    raw = system.all_distinctions()
     manual = UnresolvedDistinctions(tuple(raw))
     assert manual.config is None
     with pytest.raises(ValueError, match="unverified"):
