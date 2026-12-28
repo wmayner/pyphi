@@ -16,6 +16,7 @@ from dataclasses import field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyphi._files import write_text
 from pyphi.campaign.backends.base import format_env_pairs
 from pyphi.campaign.backends.base import run_submit_command
 from pyphi.campaign.backends.base import stage_extra_files
@@ -24,7 +25,6 @@ from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import file_digest
 from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
-from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import write_remaining
 from pyphi.parallel._resources import BLAS_ENV
 
@@ -164,7 +164,7 @@ class HTCondorBackend:
         remaining_path = write_remaining(directory, manifest, remaining_ids)
 
         run_task_path = directory / "run_task.sh"
-        atomic_write_text(
+        write_text(
             run_task_path,
             _render_run_task_sh(
                 has_code_dir=bool(code_relpaths),
@@ -238,7 +238,7 @@ class HTCondorBackend:
         lines.append("queue task_id, memory, input_files from remaining.txt")
 
         submit_path = directory / "pyphi.sub"
-        atomic_write_text(submit_path, "\n".join(lines) + "\n")
+        write_text(submit_path, "\n".join(lines) + "\n")
         return [remaining_path, run_task_path, submit_path]
 
     def submit(self, campaign: Campaign) -> str:

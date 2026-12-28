@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING
 from typing import Protocol
 from typing import runtime_checkable
 
+from pyphi._files import write_text
 from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import staged_digest
 from pyphi.campaign.models import CampaignManifest
-from pyphi.campaign.store import atomic_write_text
 from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
@@ -208,7 +208,7 @@ def stage_extra_files(
         if not dst.exists() or staged_digest(dst) != digests[name]:
             raise ValueError(f"staged input digest mismatch for {name}")
     if not record.exists():
-        atomic_write_text(record, json.dumps(digests, sort_keys=True))
+        write_text(record, json.dumps(digests, sort_keys=True))
     return code, extra
 
 

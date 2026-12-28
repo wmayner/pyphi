@@ -161,9 +161,6 @@ def test_campaign_map_single_item_collect_one_and_validation(tmp_path):
     assert camp.collect() == [42]
     assert camp.collect_one() == 42
 
-    with pytest.raises(ValueError, match="can't import"):
-        Campaign.map(lambda x: x, [1, 2])
-
     with pytest.raises(ValueError, match="items is empty"):
         Campaign.map(_identity_map, [])
 

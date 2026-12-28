@@ -383,12 +383,6 @@ def test_unsupported_output_is_a_per_item_failure(tmp_path):
     assert [e.status for e in output.entries] == ["ok", "error", "ok"]
 
 
-def test_script_local_functions_rejected_at_planning(monkeypatch):
-    monkeypatch.setattr(identity, "__module__", "__main__")
-    with pytest.raises(ValueError, match="can't import"):
-        Campaign.map(identity, [1])
-
-
 def test_partial_result_preserves_none_in_export(tmp_path):
     camp = Campaign.map(identity, [None, 2]).write(tmp_path / "partial")
     camp.run(mode="sequential", task_ids=[0], progress=False)

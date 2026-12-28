@@ -16,13 +16,13 @@ from dataclasses import field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyphi._files import write_text
 from pyphi.campaign.backends.base import run_submit_command
 from pyphi.campaign.backends.base import stage_extra_files
 from pyphi.campaign.backends.base import warn_unshipped_callables
 from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import file_digest
 from pyphi.campaign.integrity import parse_memory
-from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import read_remaining_memory
 from pyphi.campaign.store import write_remaining
 from pyphi.parallel._resources import BLAS_ENV
@@ -203,7 +203,7 @@ class SlurmBackend:
             f'"tasks/task-$TASK.json.gz" --workers {self.cpus_per_task}',
         ]
         script_path = directory / "pyphi.sbatch"
-        atomic_write_text(script_path, "\n".join(lines) + "\n")
+        write_text(script_path, "\n".join(lines) + "\n")
         script_path.chmod(
             script_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
         )
