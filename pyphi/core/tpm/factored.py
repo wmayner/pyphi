@@ -1179,12 +1179,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     def _checked_unit(self, unit: Any) -> int:
         """Return the index of a unit that is given by its index or its label."""
-
         return resolve_unit_index(unit, self.n_units, self._unit_labels)
 
     def _checked_fixed(self, fixed: Any) -> dict[int, int]:
         """Return a mapping from units to states, with labels converted to indices."""
-
         return resolve_fixed_map(fixed, self._alphabet_sizes, self._unit_labels)
 
     def _conditioned(

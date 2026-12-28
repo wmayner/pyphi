@@ -185,7 +185,6 @@ def all_sias(
     progress: bool | None = None,
 ) -> list[Any]:
     """See :meth:`~pyphi.substrate.Substrate.all_sias`."""
-
     with presets.use(formalism):
         results, _ = _evaluate_candidates(
             substrate, state, candidates, parallel=parallel, progress=progress
@@ -265,7 +264,6 @@ def irreducible_sias(
     progress: bool | None = None,
 ) -> list[Any]:
     """See :meth:`~pyphi.substrate.Substrate.irreducible_sias`."""
-
     with presets.use(formalism):
         results, _ = _evaluate_candidates(
             substrate,

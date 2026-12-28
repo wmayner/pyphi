@@ -244,7 +244,6 @@ class ResultDiff(Displayable):
             ``kind`` as the category, and each setting that differs, with the
             category ``config``.
         """
-
         rows: list[dict[str, Any]] = [
             {"category": "delta_phi", "key": None, "a": None, "b": self.delta_phi},
             {"category": "mip_changed", "key": None, "a": None, "b": self.mip_changed},

@@ -195,7 +195,6 @@ class CauseEffectStructure(
         with the number of distinctions, so check ``relations.num_relations()``
         first.
         """
-
         yield from self.distinctions
         relations: Any = self.relations
         if isinstance(relations, AnalyticalRelations):
@@ -371,7 +370,6 @@ class CauseEffectStructure(
 
         See :doc:`/howto/tie-breaking`.
         """
-
         return reading_quality(self.distinctions)["reading_status"]
 
     @property
@@ -393,7 +391,6 @@ class CauseEffectStructure(
         A scope that came with precomputed distinctions does not qualify, because
         it cannot be checked against this system.
         """
-
         if not isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
             return False
         if self._scope_inherited:
@@ -527,7 +524,6 @@ class CauseEffectStructure(
         that specifies no distinction in the structure, and for one that
         names an unknown unit.
         """
-
         by_mechanism = self.distinctions._by_mechanism
         members = {}
         for item in items:
@@ -571,7 +567,6 @@ class CauseEffectStructure(
             If a mechanism specifies no distinction in this structure, or if the
             structure was computed under IIT 3.0, which has no relations.
         """
-
         seeds = self._resolve_members(distinctions)
 
         if isinstance(self.relations, NullRelations):
@@ -628,7 +623,6 @@ class CauseEffectStructure(
         because its relations are lost entirely and not only its share of them.
         That value is ``ces.fold([distinction]).big_phi``.
         """
-
         if isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
             shares = self.relations._shares_by_distinction(self.distinctions.mechanisms)
             pairs = [(d, d.phi + shares[d.mechanism]) for d in self.distinctions]
@@ -667,7 +661,6 @@ class CauseEffectStructure(
         ValueError
             If a mechanism specifies no distinction in this structure.
         """
-
         bag = self._resolve_members(distinctions)
         if isinstance(self.relations, NullRelations):
             relations = self.relations
@@ -1071,7 +1064,6 @@ class PhiFold(StructureView):
         times the number of its distinctions in the fold, divided by the number
         of its distinctions.
         """
-
         return self.relations._sum_shares(self.distinctions.mechanisms)
 
     @property

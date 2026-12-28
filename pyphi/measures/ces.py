@@ -182,7 +182,6 @@ def _distinctions_of(
     structure: CauseEffectStructure | Distinctions | Sequence[Distinction],
 ) -> Distinctions | Sequence[Distinction]:
     """Return a structure's distinctions, or the argument itself if it is not one."""
-
     if isinstance(structure, CauseEffectStructure):
         return structure.distinctions
     return structure

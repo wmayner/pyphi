@@ -79,7 +79,6 @@ def applies(system: Any) -> bool:
     compared by the generalized intrinsic difference. The purviews must be ranked by φ or
     normalized φ, so that a purview with φ = 0 never displaces one with positive φ.
     """
-
     from . import _mechanism_mip
     from . import _purview_search
 

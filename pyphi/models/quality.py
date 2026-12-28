@@ -188,7 +188,6 @@ def structure_quality(ces: Any) -> StructureQuality:
     StructureQuality
         A dictionary of the details. A detail that was not recorded is ``None``.
     """
-
     quality = reading_quality(ces.distinctions)
     return {
         **quality,

@@ -470,7 +470,6 @@ def substrate_canonical_form(
     perm : tuple of int
         The order. Unit ``i`` of ``canonical`` is unit ``perm[i]`` of ``substrate``.
     """
-
     _, achievers = _canonical(substrate, config.numerics.precision)
     perm = min(achievers)
     return Substrate(substrate.tpm.permute_units(perm)), perm
@@ -575,7 +574,6 @@ def _effect_perms(system: System) -> tuple[tuple[int, ...], ...] | None:
     Returns ``None`` if there are more than ``_MAX_TIE_RELABELINGS``, or if the TPM is
     too large.
     """
-
     units = system.unit_indices
     sizes = system.substrate.tpm.alphabet_sizes
     if not units or math.prod(sizes[u] for u in units) > (

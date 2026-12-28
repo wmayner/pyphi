@@ -212,7 +212,6 @@ def distribution_rows(
         ``probability``. The list is empty if ``repertoire`` is ``None`` or a
         single number.
     """
-
     if repertoire is None:
         return []
     repertoire = np.asarray(repertoire)

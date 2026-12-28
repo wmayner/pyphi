@@ -484,7 +484,6 @@ class _Search:
 
     def _unreachable(self, purview: tuple[int, ...]) -> Any:
         """Return the result for a purview that can't lead to the mechanism's state."""
-
         return _null_ria(
             self.direction,
             self.mechanism,

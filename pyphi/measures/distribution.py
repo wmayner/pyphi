@@ -196,7 +196,6 @@ class DistanceResult(float):
 
     def __str__(self):
         """Return the number, formatted as in PyPhi's displays."""
-
         return fmt.fmt_number(float(self))
 
     def __copy__(self):

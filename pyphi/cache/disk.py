@@ -269,7 +269,6 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
         cannot be used, for the reasons that the module docstring lists. A
         warning then says why.
     """
-
     if not config.infrastructure.disk_cache_results:
         return compute()
     # Loads msgspec, which an analysis doesn't need otherwise.

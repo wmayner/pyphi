@@ -341,7 +341,6 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
     Under IIT 3.0, which has no relations and no Φ in the sense of IIT 4.0,
     ``sum_phi_r`` and ``big_phi`` are NaN and not 0.
     """
-
     relations = ces.relations
     iit3 = system_phi_label(ces.config, sia) == "Φ"
     return {

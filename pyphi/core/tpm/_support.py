@@ -173,7 +173,6 @@ def require_predecessor(tpm: FactoredTPM, state: Sequence[int]) -> None:
     pyphi.exceptions.StateUnreachableBackwardsError
         If no previous state leads to ``state``.
     """
-
     state_length(state, tpm.n_units)
     if not has_predecessor(tpm, state):
         raise exceptions.StateUnreachableBackwardsError(tuple(state))

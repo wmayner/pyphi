@@ -249,7 +249,6 @@ class Distinctions(
             If it names an unknown unit, or names a unit by label when no
             unit labels are available.
         """
-
         labels = self.unit_labels if unit_labels is _UNSET else unit_labels
         return coerce_mechanism_key(
             mechanism,
@@ -276,7 +275,6 @@ class Distinctions(
         ``mechanism`` is a sorted index tuple, or, with ``error``, the
         argument whose units could not be resolved.
         """
-
         labels = self.unit_labels if unit_labels is _UNSET else unit_labels
         return format_missing_mechanism(
             mechanism,
@@ -893,7 +891,6 @@ class ResolvedDistinctions(Distinctions):
             If the choice was greedy, and either ``selection`` is True or the
             setting is off.
         """
-
         if self.resolution_method == "greedy" and (
             selection or not config.infrastructure.allow_greedy_composition
         ):

@@ -533,7 +533,6 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` is True. The
     ``reasons`` of the analysis say which of these applies.
     """
-
     return record_search(system, _search_sia(system, **kwargs))
 
 

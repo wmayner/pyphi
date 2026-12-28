@@ -195,7 +195,6 @@ def _relabel_partition(partition, mapping, unit_labels=None):
 
     It can be a partition of a mechanism and purview or a partition of a system.
     """
-
     if partition is None:
         return None
     if isinstance(partition, JointPartition):
@@ -389,7 +388,6 @@ def relabel_sia(sia, mapping, unit_labels=None):
         If ``mapping`` leaves out a unit of the system, or gives two units the
         same new index, or a new index has no label.
     """
-
     if not isinstance(sia, SystemIrreducibilityAnalysis):
         raise NotImplementedError(
             "relabel supports IIT 4.0 system irreducibility analyses; got "

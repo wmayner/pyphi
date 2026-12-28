@@ -610,7 +610,6 @@ def _use_recorded_precision(
     a difference that counts as one for either result. If one of them has no
     settings, the current ``precision`` is kept.
     """
-
     precision = _recorded_precision(result)
     if other is not None:
         second = _recorded_precision(other)
@@ -642,7 +641,6 @@ def _result_metadata(
     ``NO_DEFAULT`` stands for the current ones. ``None`` is kept, for a result
     about which they are not known.
     """
-
     if snapshot is NO_DEFAULT:
         snapshot = config.snapshot()
     if provenance is NO_DEFAULT:

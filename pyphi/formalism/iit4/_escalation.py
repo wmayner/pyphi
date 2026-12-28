@@ -54,7 +54,6 @@ def capture(system: Any) -> Iterator[list]:
 
 def distinctions(system: Any) -> Any:
     """Compute the distinctions of every mechanism, to resolve a state tie."""
-
     check = _guard.get()
     if check is not None:
         check()

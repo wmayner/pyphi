@@ -782,7 +782,6 @@ def sia(
 
 def _sia(system: System, **kwargs) -> SystemIrreducibilityAnalysis:
     """Run :func:`_search_sia` and record on the result how the search was restricted."""
-
     restrictions = []
     directions = _resolve_directions(kwargs.get("directions"))
     kwargs["directions"] = directions
@@ -955,7 +954,6 @@ def _check_system_phi_bounds(
       :func:`~pyphi.formalism.iit4.bounds.intrinsic_information_upper_bound`,
       which follows from the cause side alone.
     """
-
     label = f"SIA phi_s (units={tuple(system.unit_indices)})"
     partition = mip_sia.partition
     if partition is None:

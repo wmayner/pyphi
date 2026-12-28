@@ -422,7 +422,6 @@ class Explanation(Displayable):
             The columns are ``level``, ``kind``, ``label`` and ``value``. A
             :class:`NullResultReason` appears by its name.
         """
-
         return records_to_frame(
             (
                 {

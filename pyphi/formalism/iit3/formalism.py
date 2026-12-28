@@ -98,7 +98,6 @@ class IIT3Formalism:
         cases that need no search. ``options`` are those of
         :func:`~pyphi.formalism._queries.find_mip_by_enumeration`.
         """
-
         iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         return find_mip_by_enumeration(
             system,
@@ -220,7 +219,6 @@ class IIT3Formalism:
         ConfigurationError
             If IIT 3.0 is not the selected version.
         """
-
         return _sia(system, **kwargs)
 
     def build_ces(self, system: Any, **kwargs: Any) -> Any:
@@ -245,6 +243,5 @@ class IIT3Formalism:
         ConfigurationError
             If IIT 3.0 is not the selected version.
         """
-
         iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         return iit3._compute_distinctions(system, **kwargs)  # pyright: ignore[reportPrivateUsage]

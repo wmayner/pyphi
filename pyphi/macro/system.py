@@ -217,7 +217,6 @@ class MacroSystem(System):
         unreachable. Uses Boolean variable elimination so small positive factor
         entries never underflow into a false reachability error.
         """
-
         if not validate._state_in_image(self.cause_marginal, self.state):
             raise exceptions.StateUnreachableForwardsError(self.state)
 

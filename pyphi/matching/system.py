@@ -103,7 +103,6 @@ def _unfold_one_perception(
     Module-level and picklable so :meth:`PerceptualSystem.perceptions` can
     dispatch stimuli across worker processes via :func:`pyphi._workflow.run_batch`.
     """
-
     stimulus, triggered_state = item
     state = _full_state(
         sensory_indices,

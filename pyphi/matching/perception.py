@@ -106,7 +106,6 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         first use, at the same cost as computing the structure with the
         concrete backend.
         """
-
         relations = self.ces.relations
         if isinstance(relations, AnalyticalRelations):
             return relations.materialize()
