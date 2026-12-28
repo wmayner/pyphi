@@ -330,26 +330,85 @@ class OptimizationResult(
         )
 
 
-def _without_repeats(
-    objective: Callable[[NDArray[Any]], NDArray[Any]],
-) -> Callable[[NDArray[Any]], NDArray[Any]]:
-    """Answer a repeated request for a population from memory.
+class _Candidates:
+    """The candidates of a search, which scipy evaluates one generation at a time.
 
-    scipy asks for the scores of a population a second time if none of them was
-    finite.
+    Parameters
+    ----------
+    analyze : callable
+        Returns the value and the analysis of each of several candidates. They are NaN
+        and None for a candidate whose state is unreachable.
+    sign : float
+        -1 to look for the largest value and 1 for the smallest.
+    bar : tqdm
+        The progress bar. It advances once for each generation.
+
+    Attributes
+    ----------
+    best : tuple or None
+        The parameters, the value and the analysis of the best candidate, or None as long
+        as no candidate has a value. Only this analysis is kept, since those of all
+        candidates can fill the memory.
+    error : Exception or None
+        What stopped the search. scipy replaces it with an error of its own.
     """
-    last: tuple[NDArray[Any], NDArray[Any]] | None = None
 
-    def scores_of(population: NDArray[Any]) -> NDArray[Any]:
-        nonlocal last
-        if last is not None and np.array_equal(population, last[0]):
-            scores, last = last[1], None
-            return scores
-        scores = objective(population)
-        last = (population.copy(), scores) if np.all(np.isinf(scores)) else None
+    def __init__(self, analyze: Callable[..., Any], sign: float, bar: Any) -> None:
+        self._analyze, self._sign, self._bar = analyze, sign, bar
+        self._rows: list[dict[str, Any]] = []
+        self._records: list[dict[str, Any]] = []
+        self._generation = 0
+        self._without_score: tuple[NDArray[Any], NDArray[Any]] | None = None
+        self.best: tuple[NDArray[Any], float, Any] | None = None
+        self.error: Exception | None = None
+
+    def __call__(self, population: NDArray[Any]) -> NDArray[Any]:
+        """Evaluate a generation and return its scores, of which scipy seeks the lowest.
+
+        Each column of ``population`` has the parameters of a candidate.
+        """
+        # scipy asks a second time for the scores of a generation if none is finite.
+        previous, self._without_score = self._without_score, None
+        if previous is not None and np.array_equal(population, previous[0]):
+            return previous[1]
+        try:
+            thetas = list(population.T)
+            outcomes = zip(thetas, self._analyze(thetas), strict=True)
+            scores = np.array(
+                [self._add(theta, *outcome) for theta, outcome in outcomes]
+            )
+        except Exception as error:
+            self.error = error
+            raise
+        if np.all(np.isinf(scores)):
+            self._without_score = population.copy(), scores
+        self._generation += 1
+        self._bar.update(1)
         return scores
 
-    return scores_of
+    def _add(self, theta: NDArray[Any], value: float, sia: Any) -> float:
+        """Record a candidate and return its score."""
+        self._rows.append(
+            {
+                "eval": len(self._rows),
+                "generation": self._generation,
+                **{f"p{i}": float(parameter) for i, parameter in enumerate(theta)},
+                "objective": value,
+                "reachable": sia is not None,
+            }
+        )
+        self._records.append({} if sia is None else sia._pandas_record())
+        if math.isnan(value):
+            return _UNREACHABLE_SCORE
+        # The first of several equal candidates is kept.
+        if self.best is None or self._sign * value < self._sign * self.best[1]:
+            self.best = np.array(theta), value, sia
+        return self._sign * value
+
+    def to_table(self) -> pd.DataFrame:
+        """Return a table with one row for each candidate, in order of evaluation."""
+        values = _quantity_frame(self._records, "sia")
+        return pd.concat([pd.DataFrame(self._rows), values], axis=1)
 
 
 def _validate_bounds(
@@ -375,6 +434,16 @@ def _validate_bounds(
     if not box:
         raise ValueError("bounds must not be empty")
     return box
+
+
+def _validate_start(x0: Any, size: int) -> NDArray[Any]:
+    """Return the parameters to start with as an array of ``size`` finite numbers."""
+    start = np.asarray(x0, dtype=float)
+    if start.shape != (size,) or not np.all(np.isfinite(start)):
+        raise ValueError(
+            f"x0 must be a finite 1-D vector of length {size}; got shape {start.shape}"
+        )
+    return start
 
 
 def _check_inputs(
@@ -551,92 +620,35 @@ def optimize(
 
     box = _validate_bounds(bounds)
     if x0 is not None:
-        x0_arr = np.asarray(x0, dtype=float)
-        if (
-            x0_arr.ndim != 1
-            or len(x0_arr) != len(box)
-            or not np.all(np.isfinite(x0_arr))
-        ):
-            raise ValueError(
-                f"x0 must be a finite 1-D vector of length {len(box)}; "
-                f"got shape {x0_arr.shape}"
-            )
-        x0 = x0_arr
-
+        x0 = _validate_start(x0, len(box))
     _check_inputs(builder, box, state, subset, formalism)
+
     sign = -1.0 if goal == "maximize" else 1.0  # scipy minimizes
     overrides = {"shortcircuit_sia": False} if _never_stops_early(quantity) else {}
     with config.override(**formalism_preset(formalism), **overrides):
         resolved_config = config.snapshot()
-    evaluate = functools.partial(
-        _evaluate,
-        builder=builder,
-        state=state,
-        subset=subset,
-        quantity=quantity,
-        skip=skip,
+    analyze = functools.partial(
+        run_batch,
+        functools.partial(
+            _evaluate,
+            builder=builder,
+            state=state,
+            subset=subset,
+            quantity=quantity,
+            skip=skip,
+        ),
+        formalism=formalism,
+        extra_overrides=overrides,
+        parallel=parallel,
+        progress=False,
     )
 
-    candidates: list[dict[str, Any]] = []
-    records: list[dict[str, Any]] = []
-    # Only the best analysis is kept, since those of all candidates can fill the memory.
-    best_params: NDArray[Any] | None = None
-    best_value, best_sia = math.nan, None
-    generation = 0
-    # scipy evaluates the initial population and then one population per
-    # generation, each in one call of the objective.
+    # There is one generation to start with, and then up to ``maxiter`` more.
     bar = tqdm(total=maxiter + 1, desc="Optimizing", unit="generation", disable=not show)
-
-    def batch_objective(population: NDArray[Any]) -> NDArray[Any]:
-        nonlocal generation, best_params, best_value, best_sia
-        # Each column is a candidate.
-        thetas = list(population.T)
-        outcomes = run_batch(
-            evaluate,
-            thetas,
-            formalism=formalism,
-            extra_overrides=overrides,
-            parallel=parallel,
-            progress=False,
-        )
-        scores = np.full(len(thetas), _UNREACHABLE_SCORE)
-        for member, (theta, (value, sia)) in enumerate(
-            zip(thetas, outcomes, strict=True)
-        ):
-            candidates.append(
-                {
-                    "eval": len(candidates),
-                    "generation": generation,
-                    **{f"p{i}": float(parameter) for i, parameter in enumerate(theta)},
-                    "objective": value,
-                    "reachable": sia is not None,
-                }
-            )
-            records.append({} if sia is None else sia._pandas_record())
-            if math.isnan(value):
-                continue
-            scores[member] = sign * value
-            # The first of several equal candidates is kept.
-            if best_params is None or scores[member] < sign * best_value:
-                best_params, best_value, best_sia = np.array(theta), value, sia
-        generation += 1
-        bar.update(1)
-        return scores
-
-    # scipy replaces an exception raised by the objective with its own
-    # RuntimeError about the map-like callable; keep the original to re-raise.
-    failures: list[Exception] = []
-
-    def checked_objective(population: NDArray[Any]) -> NDArray[Any]:
-        try:
-            return batch_objective(population)
-        except Exception as error:
-            failures.append(error)
-            raise
-
+    candidates = _Candidates(analyze, sign, bar)
     try:
         outcome = differential_evolution(
-            _without_repeats(checked_objective),
+            candidates,
             box,
             rng=np.random.default_rng(seed),
             maxiter=maxiter,
@@ -649,17 +661,15 @@ def optimize(
             workers=1,
         )
     except Exception:
-        if failures:
-            raise failures[0] from None
+        if candidates.error is not None:
+            raise candidates.error from None
         raise
     finally:
         bar.close()
 
-    trajectory = pd.concat(
-        [pd.DataFrame(candidates), _quantity_frame(records, "sia")], axis=1
-    )
+    trajectory = candidates.to_table()
     n_unreachable = int(np.count_nonzero(~trajectory["reachable"].to_numpy()))
-    if best_params is None:
+    if candidates.best is None:
         warnings.warn(
             f"no candidate has a value, so there is no best one: state {state} "
             f"was unreachable for {n_unreachable} of the {len(trajectory)} candidates. "
@@ -667,7 +677,7 @@ def optimize(
             PyPhiWarning,
             stacklevel=2,
         )
-        best_params = np.asarray(outcome.x, dtype=float)
+    best_params, best_value, best_sia = candidates.best or (outcome.x, math.nan, None)
     with config.override(
         formalism=resolved_config.formalism, numerics=resolved_config.numerics
     ):
