@@ -311,8 +311,8 @@ def _ranked(values: PartitionPhi, n_units: int) -> Ranking | None:
         return Ranking.of_table(values, table[0 if include_total else 1 :], stop=stop)
     partitions = SystemPartitions(n_units, include_total=include_total)
     rules = partition_rules()
-    # If too many partitions tie to list them all, there is no runner-up. The minimum
-    # partition is still known if it is the one that severs the most connections.
+    # If too many partitions tie to list them all, those with the largest φ are enough to
+    # know the minimum partition. There is no runner-up then.
     for largest in (False, True) if prefers_largest_phi(rules) else (False,):
         try:
             rows, _ = minimum_partitions(

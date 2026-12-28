@@ -97,6 +97,21 @@ def settings(preset, shortcircuit, **more):
     }
 
 
+def one_stronger_connection(n_units, *, self_connected):
+    """Return noisy-OR units with equal connections, except for one that is stronger.
+
+    A unit is certain to be OFF if none of its inputs is ON. Each input that is ON
+    divides this probability by two, and the first unit divides that of the second by
+    four.
+    """
+    exponent = np.ones((n_units, n_units), dtype=int)
+    exponent[0, 1] = 2
+    if not self_connected:
+        np.fill_diagonal(exponent, 0)
+    on = np.arange(1 << n_units)[:, None] >> np.arange(n_units) & 1
+    return Substrate(1 - 2.0 ** -(on @ exponent))
+
+
 def pairs(system, largest=None):
     """Yield every direction, mechanism and purview of a system.
 

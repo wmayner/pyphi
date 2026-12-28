@@ -267,10 +267,10 @@ def _find_mip_single_state_from_tables(
         if _mechanism_mip.solver(len(mechanism), len(purview), direction) == "searched":
             count = joint_partition_count(len(mechanism), len(purview))
             warnings.warn(
-                "The exact search did not find the minimum partition of a "
-                f"{direction.name.lower()} with {len(mechanism)} mechanism units and "
-                f"{len(purview)} purview units. Evaluating up to {count:,} partitions "
-                "for this specified state instead.",
+                "The exact search did not find the minimum partition for the "
+                f"{direction.name.lower()} of a mechanism with {len(mechanism)} units "
+                f"over a purview with {len(purview)} units. Evaluating up to {count:,} "
+                "partitions for this specified state instead.",
                 MechanismFallbackWarning,
                 stacklevel=2,
             )
