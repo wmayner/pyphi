@@ -838,7 +838,7 @@ class DataFrameSchema(msgspec.Struct, frozen=True, tag="dataframe"):
 class SweepResultSchema(msgspec.Struct, frozen=True, tag="sweep_result"):
     df: DataFrameSchema
     results: tuple["Value | None", ...]
-    skipped: tuple[tuple["str | int", str, tuple[int, ...], tuple[int, ...]], ...]
+    skipped: tuple[tuple[str | int | float, str, tuple[int, ...], tuple[int, ...]], ...]
     provenance: ProvenanceSchema | None = None
 
 

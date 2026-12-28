@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import math
+import re
 import warnings
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -113,6 +114,18 @@ def _pack(
         return [[i] for i in range(len(weights))]
     bins = cost_balanced_partition(weights, jobs)
     return [sorted(b) for b in bins]
+
+
+def _labeled_substrates(substrates: Any) -> list[tuple[Any, Any]]:
+    """Return labeled substrates, whose labels can be part of a file name."""
+    labeled = _normalize_substrates(substrates)
+    for label, _ in labeled:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(label)):
+            raise ValueError(
+                f"substrate label {label!r} must match [A-Za-z0-9_-]+, since a "
+                "campaign uses the labels in file names"
+            )
+    return labeled
 
 
 def _cell_weights(
@@ -659,7 +672,7 @@ def plan_sweep(
 
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
-    labeled = _normalize_substrates(substrates)
+    labeled = _labeled_substrates(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
@@ -883,7 +896,7 @@ def plan_ces(
     subsets_ = _axis_values(subsets, "subsets")
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
-    labeled = _normalize_substrates(substrates)
+    labeled = _labeled_substrates(substrates)
     substrate_map = dict(labeled)
     raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not raw_cells:

@@ -13,7 +13,6 @@ state once. To vary a parameter of the substrate, use
 from __future__ import annotations
 
 import math
-import re
 import time
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -22,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import product
+from numbers import Real
 from typing import Any
 
 import numpy as np
@@ -383,9 +383,6 @@ def _normalize_formalisms(formalisms: Any) -> list[str | None]:
     return names
 
 
-_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-
-
 def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
     """Normalize the substrates argument to labeled ``(label, substrate)`` pairs.
 
@@ -393,13 +390,18 @@ def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
     other iterable is labeled by position.
     """
     if isinstance(substrates, Mapping):
-        for label in substrates:
-            if not (isinstance(label, str) and _LABEL_RE.match(label)):
-                raise ValueError(
-                    f"substrate label {label!r} must match [A-Za-z0-9_-]+ "
-                    "(labels are used in filenames)"
-                )
-        labeled = list(substrates.items())
+        labeled = [
+            (label.item() if isinstance(label, np.generic) else label, substrate)
+            for label, substrate in substrates.items()
+        ]
+        # A column of a saved table has values of one type.
+        if not any(
+            all(isinstance(label, kind) for label, _ in labeled) for kind in (str, Real)
+        ):
+            raise ValueError(
+                "the keys of a mapping of substrates label the rows, so they must be "
+                f"all strings or all numbers; got {list(substrates)}"
+            )
     elif isinstance(substrates, Substrate):
         labeled = [(0, substrates)]
     else:
@@ -726,10 +728,10 @@ def sweep(
 
     Parameters
     ----------
-    substrates : Substrate, iterable of Substrate, or mapping of str to Substrate
+    substrates : Substrate, iterable of Substrate, or mapping to Substrate
         The substrates to analyze. The table labels a single substrate 0, a
-        sequence by position and a mapping by key. Keys can contain letters,
-        digits, ``-`` and ``_``.
+        sequence by position and a mapping by key. The keys are all strings or all
+        numbers, such as the values of a parameter.
     states : "all", sequence, or iterable of sequences
         The states to analyze: every state of each substrate (``"all"``), one
         state, or several, such as the rows of a 2-D array. A state has one label

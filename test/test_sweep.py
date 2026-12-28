@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 
+import pyphi
 from pyphi import System
 from pyphi import examples
 from pyphi import sweep
@@ -210,6 +212,29 @@ class TestSubstratesAxis:
             progress=False,
         )
         assert list(result.df["substrate"]) == ["basic", "xor"]
+
+    @pytest.mark.parametrize(
+        "labels", [(0.1, np.float32(0.5)), (1, 0.5), ("T=0.3", "é")]
+    )
+    def test_a_mapping_can_label_the_rows_with_a_parameter(self, labels, tmp_path):
+        substrates = {
+            labels[0]: examples.basic_substrate(),
+            labels[1]: examples.xor_substrate(),
+        }
+        with config.override(**presets.iit4_2023):
+            result = sweep(substrates, states="all")
+        assert result.skipped
+        assert set(result.df.substrate) == set(labels)
+        assert {label for label, *_ in result.skipped} == set(labels)
+        assert result.df.groupby("substrate").phi.mean().index.tolist() == sorted(labels)
+        result.save(path := tmp_path / "sweep.json.gz")
+        assert pyphi.load(path) == result
+
+    @pytest.mark.parametrize("labels", [(0.1, "x"), (("a", 1), ("b", 2)), (None, 0.5)])
+    def test_labels_are_all_strings_or_all_numbers(self, labels):
+        substrates = dict.fromkeys(labels, examples.basic_substrate())
+        with pytest.raises(ValueError, match="all strings or all numbers"):
+            sweep(substrates, states="all")
 
     def test_sequence_labels_are_positions(self):
         subs = [examples.basic_substrate(), examples.xor_substrate()]

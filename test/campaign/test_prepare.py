@@ -133,6 +133,14 @@ def _double_phi(system):
     return 2.0
 
 
+@pytest.mark.parametrize("label", ["T=0.3", 0.3, "a/b"])
+def test_labels_must_fit_in_file_names(label):
+    substrates = {label: examples.basic_substrate()}
+    for plan in (Campaign.sweep, Campaign.ces):
+        with pytest.raises(ValueError, match="file names"):
+            plan(substrates, states=(1, 0, 0))
+
+
 def test_callable_compute_recorded_by_reference(tmp_path):
     with pytest.warns(PyPhiWarning, match="not in code_files"):
         prepare(
