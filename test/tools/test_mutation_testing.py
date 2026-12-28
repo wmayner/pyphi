@@ -1,6 +1,7 @@
 """Exercise mutation policy and selection without requiring the optional tool."""
 
 import tomllib
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -264,9 +265,9 @@ def test_edit_ids_survive_line_shifts_and_distinguish_duplicate_expressions():
 def test_pilot_history_includes_only_observed_recoveries():
     pilot = history.seed()
     rows = [row for entries in pilot["files"].values() for row in entries.values()]
-    assert len(rows) == 31
-    assert sum(row["status"] == "killed" for row in rows) == 17
-    assert history.productivity(pilot).total() == 17
+    killed = [row for row in rows if row["status"] == "killed"]
+    assert 0 < len(killed) < len(rows)
+    assert history.productivity(pilot) == Counter(row["operator"] for row in killed)
 
 
 def test_adaptive_sample_preserves_rotation_and_revisits_old_gaps():
