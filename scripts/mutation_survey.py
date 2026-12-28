@@ -203,7 +203,16 @@ def trial(root: Path, tests: list[str]) -> tuple[str, str]:
             and any(case.find("skipped") is None for case in suite.iter("testcase"))
         ):
             return "survived", ""
+    if run.returncode in (2, 4):  # Pytest couldn't load the tests.
+        return "fixture-error", run.stdout[-300:]
     return "error", run.stdout[-1500:]
+
+
+def project_files():
+    """List the files of the project. Some tests read its documentation or workflows."""
+    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    names = subprocess.check_output(command, text=True).split("\0")
+    return [n for n in names if Path(n).is_file() and not n.startswith("papers/")]
 
 
 def evaluate(path, modified, tests):
@@ -213,16 +222,8 @@ def evaluate(path, modified, tests):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         # Imports must resolve to this copy, without a stale bytecode cache.
-        for name in ("pyphi", "test", "scripts"):
-            shutil.copytree(
-                name, root / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-            )
-        for name in (
-            ".gitignore",
-            "conftest.py",
-            "pyphi_config_3.0.yml",
-            "pyproject.toml",
-        ):
+        for name in project_files():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(name, root / name)
         status, detail = trial(root, tests)
         if status != "survived":

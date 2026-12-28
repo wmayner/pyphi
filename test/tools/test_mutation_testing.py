@@ -1,5 +1,6 @@
 """Exercise mutation policy and selection without requiring the optional tool."""
 
+import subprocess
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -114,20 +115,17 @@ def test_every_edit_runs_outside_the_checkout_and_after_a_clean_control(
 ):
     path = Path("pyphi/example.py")
     monkeypatch.chdir(tmp_path)
-    for name in ("pyphi", "test", "scripts"):
-        Path(name).mkdir()
-    for name in (
-        ".gitignore",
-        "conftest.py",
-        "pyphi_config_3.0.yml",
-        "pyproject.toml",
-    ):
-        Path(name).touch()
-    path.write_text("original")
+    subprocess.run(["git", "init", "-q"], check=True)
+    for name in ("docs/page.md", "pyphi/__pycache__/example.pyc", path):
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).write_text("original")
+    Path(".gitignore").write_text("__pycache__")
     observed = []
 
     def run(root, tests):
         assert tests == ["one"]
+        copied = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        assert copied == {".gitignore", "docs/page.md", "pyphi/example.py"}
         observed.append((root / path).read_text())
         assert path.read_text() == "original"
         return ("survived" if len(observed) == 1 else "killed", "")
@@ -146,7 +144,9 @@ def test_every_edit_runs_outside_the_checkout_and_after_a_clean_control(
         (0, "<skipped/>", "error"),
         (1, "<failure/>", "killed"),
         (1, "<error/>", "fixture-error"),
+        (2, "<error/>", "fixture-error"),
         (3, "<failure/>", "error"),
+        (4, "", "fixture-error"),
         (5, "", "error"),
     ],
 )
