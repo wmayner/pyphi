@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
 
@@ -18,6 +19,7 @@ from pyphi.display.tables import capped_table
 from pyphi.provenance import _recorded_formalism
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
+from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
@@ -194,6 +196,18 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         from pyphi.condensation import _sia_unit_indices
 
         return _sia_unit_indices(self.sia) or ()
+
+    if not TYPE_CHECKING:  # so that type checkers report other names
+
+        def __getattr__(self, name: str) -> Any:
+            # Called only when normal attribute lookup fails. In PyPhi 1.x, a complex
+            # was the analysis of its system.
+            replacements = {
+                "subsystem": "unit_indices",
+                "network": "substrate",
+                "cut": "sia.partition",
+            }
+            return missing_attribute(self, name, replacements)
 
     def _units(self) -> str:
         """The micro units that make up the complex, as text."""

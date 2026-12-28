@@ -227,18 +227,31 @@ def __getattr__(name: str) -> Any:
             f". PyPhi 2.0 replaced it with {_RENAMED[name]}; see the migration "
             f"guide: {MIGRATION_GUIDE_URL}"
         )
+        # ``from pyphi import Network`` shows the message of an ImportError only.
+        if sys._getframe(1).f_code.co_name == "_handle_fromlist":
+            raise ImportError(message)
     raise AttributeError(message)
 
 
-# Names from PyPhi 1.x that 2.0 replaced, and what replaced each.
+# Names from PyPhi 1.x and from its branch for IIT 4.0, and what replaced each.
 _RENAMED = {
     "Network": "`pyphi.Substrate`",
     "Subsystem": "`pyphi.System`",
     "Node": "`pyphi.Unit` (substrate-level) or `pyphi.UnitState` (system-level)",
     "NodeLabels": "`pyphi.UnitLabels`",
+    "network": "`pyphi.substrate`",
+    "subsystem": "`pyphi.system`",
     "node": "`pyphi.core.unit`",
-    "compute": "`pyphi.analyze(substrate, state)`",
+    "compute": (
+        "`pyphi.analyze(substrate, state, subset=units)`, which analyzes one system, "
+        "and `substrate.maximal_complex(state)` and `substrate.complexes(state)`, "
+        "which find complexes"
+    ),
+    "new_big_phi": "`pyphi.formalism.iit4`",
+    "tpm": "`pyphi.core.tpm`",
+    "metrics": "`pyphi.measures`",
     "distance": "`pyphi.measures.distribution`",
+    "network_generator": "`pyphi.substrate_generator`",
     "jsonify": "`pyphi.serialize`, `pyphi.save` and `pyphi.load`",
 }
 

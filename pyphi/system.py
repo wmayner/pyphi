@@ -151,6 +151,7 @@ _REPLACEMENTS = {
     "network": "substrate",
     "connectivity_matrix": "cm",
     "tpm_size": "substrate.size",
+    "intrinsic_information": "intrinsic_specification",
     "cause_tpm": "cause_marginal",
     "effect_tpm": "effect_marginal",
     "proper_cause_tpm": "proper_cause_marginal",
@@ -575,9 +576,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             compact=compact,
         )
 
-    def __getattr__(self, name: str) -> Any:
-        # Called only when normal attribute lookup fails.
-        return utils.missing_attribute(self, name, _REPLACEMENTS)
+    if not TYPE_CHECKING:  # so that type checkers report other names
+
+        def __getattr__(self, name: str) -> Any:
+            # Called only when normal attribute lookup fails.
+            return utils.missing_attribute(self, name, _REPLACEMENTS)
 
     def apply_partition(self, partition: DirectedBipartition) -> System:
         """Return this system with a partition that cuts some of its connections.
