@@ -1,1 +1,0 @@
-`pyphi.provenance.save_data` also works on file systems without hard links, such as FAT drives and some network drives. The functions that it replaces raised an error there, after the experiment had already run, and saved nothing.

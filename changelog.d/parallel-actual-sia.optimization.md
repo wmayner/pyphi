@@ -1,1 +1,0 @@
-`pyphi.actual.sia` with `parallel=True` now uses every worker. All the partitions used to go to one of them, so it was no faster than a serial run. For a transition of 4 units, 3 workers take 7 s instead of 17 s.

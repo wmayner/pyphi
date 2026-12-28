@@ -1,1 +1,0 @@
-The MCP server computes each analysis in a process of its own. It answers other requests meanwhile, runs up to four analyses at the same time, and stops an analysis when the assistant cancels it. Before, a long analysis blocked the server until it had finished, even if it was cancelled.

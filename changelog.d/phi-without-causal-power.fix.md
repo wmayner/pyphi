@@ -1,0 +1,1 @@
+A system that specifies no cause or no effect has φₛ = 0. Under the 2023 version of IIT 4.0 and with `shortcircuit_sia=False`, which `landscape_section`, `perturb` and `optimize` also use, rc4 could report a positive φₛ for such a system.

@@ -1,1 +1,0 @@
-`complexes`, `maximal_complex`, `all_sias` and `irreducible_sias` are methods of `Substrate` only. The functions of the same names in `pyphi.substrate` have been removed: write `substrate.complexes(state)` for `pyphi.substrate.complexes(substrate, state)`.

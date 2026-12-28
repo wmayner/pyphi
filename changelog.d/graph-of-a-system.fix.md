@@ -1,1 +1,0 @@
-`System.to_networkx` leaves out the connections that the system's partition cuts. It used to return all connections of the substrate. The graph of a system of macro units now also has the connections that only the cause probabilities have, which used to be missing.

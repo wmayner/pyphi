@@ -1,1 +1,0 @@
-`sia()` raises a `ValueError` for a system with a partition, because φₛ compares a system with each of its partitions. It used to replace the partition without saying so. To restore all connections, use `system.apply_partition(None)`.

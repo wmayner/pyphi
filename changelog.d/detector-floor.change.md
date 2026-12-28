@@ -1,1 +1,0 @@
-The configuration detector `"sor"` uses its `floor`, the probability of being ON without a pattern. Before, it accepted `floor` but always used 0, so with `ceiling=0.99` and `floor=0.01` it was not the detector of Mayner, Juel & Tononi (2024), Eqs. 27 and 28. The default is still 0. The parameter `selectivity`, which had no effect either, is gone.

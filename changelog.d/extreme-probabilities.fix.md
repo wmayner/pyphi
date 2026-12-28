@@ -1,1 +1,0 @@
-Under IIT 4.0, φ is computed correctly for probabilities below about 1e-308, which raised a `FloatingPointError`. φ is now exactly 0 only if a partition leaves the probability unchanged, however small the difference is.

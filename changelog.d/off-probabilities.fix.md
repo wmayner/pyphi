@@ -1,1 +1,0 @@
-`pyphi.convert.state_by_state2state_by_unit`, `np.asarray` of a network's TPM and `pyphi.timescale.run_tpm` refuse a table if a unit's probability of state 0 is too small to follow from that of state 1, which is the only one that the result has. This concerns probabilities below about 10⁻¹⁰, which used to be changed or lost without a warning.

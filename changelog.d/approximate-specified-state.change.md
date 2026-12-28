@@ -1,1 +1,0 @@
-Removed `pyphi.measures.distribution.approximate_specified_state`. It estimated the state at which two repertoires of independent binary units differ the most, and no analysis used it. PyPhi compares every state.

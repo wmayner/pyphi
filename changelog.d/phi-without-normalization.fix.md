@@ -1,1 +1,0 @@
-With `distinction_phi_normalization="NONE"`, the φ of a mechanism over a purview could be too large. The partitions were then still compared by φ divided by the number of severed connections. Now the minimum partition is the one with the least φ.

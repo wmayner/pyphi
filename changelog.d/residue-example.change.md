@@ -1,1 +1,0 @@
-In the example network `residue`, the units C, D and E have no inputs, but the transition probabilities said that they copy their own state. They are now ON with probability 0.5 whatever the current state. All cause and effect repertoires are the same as before, and states that couldn't be reached before now can.

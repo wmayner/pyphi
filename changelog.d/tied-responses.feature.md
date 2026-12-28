@@ -1,1 +1,0 @@
-A `Perception` is computed for the most probable response to a stimulus. Its card now shows how many other responses are equally probable, and the card of a `MatchingAnalysis` shows for how many stimuli this is the case.

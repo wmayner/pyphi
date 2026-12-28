@@ -1,1 +1,0 @@
-With `pyphi.config.validate_connectivity = False`, an input that `cm` leaves out is averaged over, as the documentation says, so the result is that of `Substrate.lesion`. Before, PyPhi held the input in its current state if it came from outside the system. In a network of three units, φₛ was 0.083 or 0.108, depending on this state, instead of 0.126.

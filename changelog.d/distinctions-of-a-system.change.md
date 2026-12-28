@@ -1,0 +1,1 @@
+`System.distinctions()` returns the distinctions of the cause-effect structure, those that are congruent with the state that the system specifies. It used to return all distinctions unless you passed `congruent=True`. For all of them, use `System.all_distinctions()`, or the new `compute="all_distinctions"` in `analyze` and `sweep`.

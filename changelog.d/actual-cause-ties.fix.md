@@ -1,1 +1,0 @@
-Fixed actual causes and effects that could be too large because each α was rounded before the purviews were compared. For a noisy OR gate, PyPhi could report both inputs together as the actual cause although each input alone has the same α. α and 𝒜 now keep all their digits. Values that agree to `config.numerics.precision` decimal places still tie.

@@ -1,1 +1,0 @@
-A substrate can declare connections in `cm` that its units' own tables don't have, for example `Substrate.from_factors(tables, parents, cm=np.ones((n, n)))`. `system.distinctions()` and `system.ces()` failed on such a substrate with a `ValueError` about the shape of an array.

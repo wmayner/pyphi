@@ -1,0 +1,1 @@
+An analysis that you keep takes less than half as much memory, because it does not keep the repertoires of its system. Saved files are about half as large. `import pyphi` takes 0.4 seconds instead of 1.2.

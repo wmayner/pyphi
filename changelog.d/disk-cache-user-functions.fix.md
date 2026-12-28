@@ -1,1 +1,0 @@
-With `disk_cache_results`, PyPhi no longer returns an outdated result after you change a tie-breaking rule, a version of IIT, or a wrapper around one of PyPhi's measures that you registered yourself. Results that depend on such a function are now only saved if it has a `__pyphi_cache_id__`, as was already the case for other measures and partition schemes.

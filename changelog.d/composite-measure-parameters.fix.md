@@ -1,1 +1,0 @@
-Registering a measure in `composite_measures` checks that its parameters have the names that PyPhi passes to it, `forward_repertoire`, `partitioned_forward_repertoire` and `selectivity_repertoire`. Before, a measure with shorter names was accepted and failed when φ was computed.

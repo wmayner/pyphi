@@ -1,1 +1,0 @@
-Claude Code now receives the list of common mistakes when it connects to the MCP server. The instructions were three times as long as Claude Code keeps, so this list was cut off, together with the end of the description of `analyze`.

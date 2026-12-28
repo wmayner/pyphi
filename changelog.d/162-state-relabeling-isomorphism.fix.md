@@ -1,1 +1,0 @@
-Extended `are_structures_isomorphic` (and system-state tie extrinsic-identity checks) to allow consistent per-unit state relabelings alongside unit permutations, so renaming a unit's state labels (`0 ↔ 1`) no longer turns an extrinsic tie into `NONUNIQUE_SYSTEM_STATE` (#162).

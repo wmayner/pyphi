@@ -1,1 +1,0 @@
-`sweep`, `landscape_section`, `perturb`, `optimize`, `phi_posterior` and the simulations of `pyphi.dynamics` read a state given as a dict, such as `{0: 1, 1: 0}`, as the tuple of its keys, here (0, 1). They now raise a `TypeError`, as `System` and `analyze` do. They also refuse an iterator, such as a generator, as a state or as a set of units. Give a tuple or a list.

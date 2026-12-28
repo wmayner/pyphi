@@ -1,1 +1,0 @@
-Under IIT 3.0, `mechanism_measure` in a call such as `system.find_mip(..., mechanism_measure="L1")` or `system.evaluate_partition(...)` now determines φ, as documented. It was ignored, and φ was computed with the configured measure. `specification_measure`, which IIT 3.0 does not have, now raises a `ValueError` there instead of being ignored.

@@ -1,0 +1,1 @@
+PyPhi needs the packages `loky` and `cloudpickle`, and no longer `joblib` and `more-itertools`. The oldest supported versions are higher, for example NumPy 2.1, pandas 2.2.3 and, for `pyphi[cluster]`, Dask 2024.6.1. `pyphi[parquet]` accepts PyArrow 18.1 and later, except 25.0.0, with which Python can crash. It used to need 25. The extra `caching` is gone.

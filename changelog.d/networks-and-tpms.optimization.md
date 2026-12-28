@@ -1,0 +1,1 @@
+Networks are built and converted faster, for example a `Substrate` from a state-by-state TPM of ten units in 0.04 seconds instead of 0.6. `pyphi.automorphism.are_substrates_isomorphic` compares two networks of eight units in 0.02 seconds instead of 40.

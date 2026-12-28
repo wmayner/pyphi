@@ -1,1 +1,0 @@
-A mechanism or purview with a unit outside the system raises a `ValueError` that names the unit. Methods of `System` such as `find_mip`, `distinction` and `cause_repertoire` used to raise a `KeyError` for some of these units, and for others they returned φ = 0 or a repertoire, as if the unit belonged to the system.

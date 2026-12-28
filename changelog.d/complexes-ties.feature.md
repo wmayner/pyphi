@@ -1,1 +1,0 @@
-`Substrate.complexes` now returns a tuple-compatible `Complexes` collection whose `.ties` attribute records overlapping candidate cliques that tied at φₛ and Φ and failed exclusion (even when no complexes remain), with rich display cards, `to_pandas()`, and serialization support.

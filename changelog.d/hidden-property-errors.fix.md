@@ -1,1 +1,0 @@
-Fixed misleading errors from systems, transitions, distinctions and system analyses. If computing one of their properties failed with an `AttributeError`, the message said that the property does not exist. It now gives the original error.

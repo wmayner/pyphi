@@ -1,1 +1,0 @@
-`UnitLabels` converts with `coerce_to_indices` and `coerce_to_labels`, which both take indices or labels. `labels2indices`, `label2index`, `indices2labels` and `set_case_by_state` did parts of the same and have been removed. A unit that does not exist gives a `ValueError` that lists the units, also from `index2label`, which gave a bare `KeyError`.

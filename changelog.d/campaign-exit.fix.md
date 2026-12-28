@@ -1,1 +1,0 @@
-A function for `Campaign.map` or `Campaign.sweep` that calls `sys.exit` now fails only its own item, and `Campaign.errors` shows why. It used to end a local campaign together with the program that ran it, and a cluster job without any output.
