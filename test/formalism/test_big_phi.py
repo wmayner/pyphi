@@ -155,7 +155,6 @@ def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
     "fixture",
     [
         "s",
-        "s_complete",
         "s_noised",
         "micro_s",
         "macro_s",
@@ -164,10 +163,9 @@ def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
     ],
 )
 def test_iit4_sia_matches_golden(fixture, request):
-    """The standard and fully connected versions share the same SIA."""
     system = request.getfixturevalue(fixture)
     with config.override(parallel=False):
-        assert system.sia() == _expected("s" if fixture == "s_complete" else fixture)
+        assert system.sia() == _expected(fixture)
 
 
 @pytest.mark.emd

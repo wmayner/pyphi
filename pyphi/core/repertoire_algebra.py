@@ -1664,7 +1664,7 @@ def potential_purviews(
     else:
         within = tuple(sorted(set(cs.unit_indices).intersection(purview_indices)))
 
-    cm = cs._effective_cm
+    cm = cs.cm
     irreducible = _connectivity.irreducibility_test(cm, direction, mechanism)
     if purviews is not None:
         candidates = _utils.explicit_subsets(within, purviews, max_size=max_order)

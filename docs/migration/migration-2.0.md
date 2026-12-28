@@ -111,7 +111,7 @@ message.
 | `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) |
 | `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` |
 | `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)`, which gives the indices in ascending order, and `coerce_to_labels(indices)` |
-| `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm` |
+| `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm`. They contain the connections that the probabilities show, not the matrix that you gave. |
 | `subsystem.tpm_size` | `system.substrate.size` |
 | `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` gives the state-by-unit array when every unit is binary) |
 | `pyphi.compute.*` | `pyphi.analyze(...)` |

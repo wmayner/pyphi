@@ -399,7 +399,7 @@ def grid3_substrate():
     """
     weights = np.array([[2.5, 0.5, 0.0], [0.5, 2.5, 0.5], [0.0, 0.5, 2.5]])
     tpm = build_tpm("ising", weights).round(8)
-    return Substrate(tpm, cm=weights != 0, unit_labels=("A", "B", "C"))
+    return Substrate(tpm, unit_labels=("A", "B", "C"))
 
 
 @register_example
@@ -409,7 +409,7 @@ def grid3_system():
 
 
 @register_example
-def basic_substrate(cm: np.ndarray | bool = False):
+def basic_substrate():
     """Three deterministic logic gates, each reading one or both of the others.
     A small example for trying things out: A is the OR of B and C, B copies C, and C is
     the XOR of A and B.
@@ -427,30 +427,13 @@ def basic_substrate(cm: np.ndarray | bool = False):
         | (COPY) +~~~~~~>| (XOR) |
         +~~~~~~~~+       +~~~~~~~+
 
-    Parameters
-    ----------
-    cm : np.ndarray or bool or None, optional
-        The connectivity matrix. False, the default, gives the connections of the
-        diagram. None connects every unit to every unit, itself included. An array must
-        contain at least the connections that the gates use.
-
-    Raises
-    ------
-    ValueError
-        If ``cm`` leaves out a connection that a gate uses.
-
     Notes
     -----
     The usual state is (1, 0, 0). The three units then have φₛ = 0.415 under IIT 4.0
     (2023) and φₛ = 0 under the default formalism, IIT 4.0 (2026), because the gates are
     deterministic.
     """
-    gates = _gates(A=("or", "BC"), B=("copy", "C"), C=("xor", "AB"))
-    if cm is False:
-        return gates
-    if cm is None:
-        cm = np.ones((3, 3), dtype=int)
-    return Substrate.from_factored(gates.factored_tpm, cm=cm)
+    return _gates(A=("or", "BC"), B=("copy", "C"), C=("xor", "AB"))
 
 
 def basic_state():
@@ -504,7 +487,7 @@ def basic_noisy_selfloop_substrate():
     flip = np.array([[0.9, 0.1], [0.1, 0.9]])
     noise = np.kron(np.kron(flip, flip), flip)
     on = gates.joint_tpm()[..., 1].reshape(8, 3)
-    return Substrate((noise @ on).round(3).reshape(2, 2, 2, 3), cm=gates.cm)
+    return Substrate((noise @ on).round(3).reshape(2, 2, 2, 3))
 
 
 @register_example
@@ -710,13 +693,12 @@ def macro_substrate():
     :func:`pyphi.macro.complexes` leaves this grouping out.
     """
     noise = {"floor": 0.3}
-    gates = _gates(
+    return _gates(
         A=("and", "CD", noise),
         B=("and", "CD", noise),
         C=("and", "AB", noise),
         D=("and", "AB", noise),
     )
-    return Substrate.from_factored(gates.factored_tpm, cm=np.ones((4, 4), dtype=int))
 
 
 @register_example
@@ -1178,8 +1160,7 @@ def _frog_net(weights, unit_labels, *, mu=1.0, si=0.3):
     for index, state in enumerate(all_states(n)):
         activation = incoming @ np.asarray(state)  # total input to each unit
         tpm[index] = np.exp(-0.5 * (((activation - mu) / si) ** 2))
-    cm = (weights != 0).astype(float)
-    return Substrate(tpm, cm, unit_labels=list(unit_labels))
+    return Substrate(tpm, unit_labels=list(unit_labels))
 
 
 def _frog_spec(species):
@@ -1958,7 +1939,6 @@ def ac_2019_three_candidate_election_substrate():
     return Substrate.from_factors(
         factors,
         parents,
-        cm=np.ones((n_voters + 1, n_voters + 1), dtype=int),
         state_space=tuple(tuple(range(k)) for k in sizes),
         unit_labels=(*"ABCDEFG", "W"),
     )

@@ -315,10 +315,11 @@ class InfrastructureConfig:
 
     validate_connectivity: bool = True
     """Whether to check that the connectivity matrix of a substrate includes every
-    connection that its TPM implies (default ``True``). A connection that is
-    missing from the matrix would be ignored, which can make φ too small, so
-    ``ValueError`` is raised and lists the missing connections. The matrix can
-    contain connections that the TPM does not use."""
+    connection that its TPM implies (default ``True``). If one is missing,
+    ``ValueError`` is raised and lists the missing connections; with ``False``,
+    the probabilities are averaged over the states of the input whose connection
+    is missing, so the substrate is another one. The matrix can contain
+    connections that the TPM does not use."""
 
     allow_greedy_composition: bool = False
     """Whether to accept an approximate Φ-structure when many causes or effects tie

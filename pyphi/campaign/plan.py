@@ -133,9 +133,8 @@ def _cell_weights(
         return [1.0] * len(cells), none, none
     networks = {
         label: (
-            substrate._effective_cm.tobytes(),
-            substrate.factored_tpm.alphabet_sizes,
-            tuple(map(substrate.factored_tpm.parents, substrate.unit_indices)),
+            substrate.tpm.alphabet_sizes,
+            tuple(map(substrate.tpm.parents, substrate.unit_indices)),
             tuple(substrate.unit_labels),
         )
         for label, substrate in substrate_map.items()

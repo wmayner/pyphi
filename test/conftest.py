@@ -306,11 +306,6 @@ def rule152_s():
 
 
 @pytest.fixture()
-def s_complete():
-    return example_substrates.s_complete()
-
-
-@pytest.fixture()
 def big_subsys_all_complete():
     return example_substrates.big_subsys_all_complete()
 

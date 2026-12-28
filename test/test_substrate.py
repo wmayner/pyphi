@@ -82,11 +82,18 @@ def test_substrate_2d_tpm_shape_controls():
         Substrate(np.zeros((9, 2)), alphabet=3)
 
 
-def test_substrate_creates_fully_connected_cm_by_default():
-    tpm = np.zeros((2 * 2 * 2, 3))
-    substrate = Substrate(tpm, cm=None)
-    target_cm = np.ones((3, 3))
-    assert np.array_equal(substrate.cm, target_cm)
+@pytest.mark.parametrize("cm", [None, [[0, 1], [1, 0]], np.ones((2, 2), dtype=bool)])
+def test_the_connectivity_matrix_shows_what_the_probabilities_depend_on(cm):
+    """An additional connection in ``cm`` has no effect."""
+    copies = [[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]
+    substrate = Substrate(copies, cm=cm)
+    assert substrate.cm.tolist() == [[0, 1], [1, 0]]
+    assert [substrate.tpm.parents(unit) for unit in (0, 1)] == [(1,), (0,)]
+    assert substrate == Substrate(copies)
+    with config.override(repr_verbosity=0):
+        assert repr(substrate) == "Substrate(u0,u1, edges=2)"
+    with pytest.raises(ValueError, match="read-only"):
+        substrate.cm[0, 0] = 1
 
 
 def test_potential_purviews(s):
@@ -363,13 +370,20 @@ def _little_endian_states(n):
     return [tuple((i >> k) & 1 for k in range(n)) for i in range(2**n)]
 
 
+def _tables(substrate):
+    """Each unit's probabilities, with an axis for the state of every unit."""
+    sizes = substrate.tpm.alphabet_sizes
+    factors = substrate.tpm.factors
+    return [np.broadcast_to(f, (*sizes, f.shape[-1])) for f in factors]
+
+
 def _construction_routes(substrate):
     """The same binary substrate built through every TPM spelling the
     constructor accepts."""
     from pyphi.core.tpm.factored import FactoredTPM
 
     n = substrate.size
-    factors = [np.asarray(substrate.factored_tpm.factor(j)) for j in range(n)]
+    factors = _tables(substrate)
     space = tuple(tuple(s) for s in substrate.factored_tpm.state_space)
     cm = np.asarray(substrate.cm)
     states = _little_endian_states(n)
@@ -413,7 +427,7 @@ def test_every_construction_route_gives_the_same_substrate_and_analysis(kwargs, 
     routes = _construction_routes(substrate)
     n = substrate.size
     states = _little_endian_states(n)
-    factors = [np.asarray(substrate.factored_tpm.factor(j)) for j in range(n)]
+    factors = _tables(substrate)
     by_state = np.array(
         [
             [np.prod([factors[j][s][t[j]] for j in range(n)]) for t in states]
@@ -440,7 +454,7 @@ def test_a_kary_explicit_alphabet_tpm_builds_the_marginals_substrate():
 
     alphabet = (3, 2, 2)
     substrate = random_substrate(18, 3, alphabet=alphabet)
-    factors = [np.asarray(substrate.factored_tpm.factor(j)) for j in range(3)]
+    factors = _tables(substrate)
     explicit = np.zeros((*alphabet, 3, max(alphabet)))
     for s in np.ndindex(*alphabet):
         for j in range(3):
@@ -533,8 +547,8 @@ def test_create_substrate_specs_build_the_numpy_substrate():
 
 
 @pytest.mark.parametrize("dtype", [bool, int, float])
-def test_binary_cm_preserves_connectivity(dtype):
-    sub = Substrate(np.array([[0.5], [0.5]]), cm=np.array([[1]], dtype=dtype))
+def test_a_connectivity_matrix_of_zeros_and_ones_can_have_any_type(dtype):
+    sub = Substrate(np.array([[0.5], [0.6]]), cm=np.array([[1]], dtype=dtype))
     assert sub.cm.tolist() == [[1]]
 
 
@@ -627,7 +641,7 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
     assert simulate(clamp.joint_tpm(), **opts) == simulate(
         sub.joint_tpm(), clamp={0: 1}, **opts
     )
-    assert clamp.cm.tolist() == [[0, 1], [0, 1]]
+    assert clamp.cm.tolist() == [[0, 1], [0, 0]]
     with pytest.raises(ValueError, match="unit 0 has no state 2"):
         sub.intervene({0: 2})
     with pytest.raises(ValueError, match="more than once"):
@@ -637,25 +651,21 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
 
 
 def test_substrate_equality_and_hash_ignore_nonessential_parents():
-    """Dense and compact factored Substrates with identical dynamics and CM
-    compare equal and hash equal."""
+    """A table can have axes for units that make no difference."""
     from pyphi.core.tpm.factored import FactoredTPM
 
-    cm = np.array([[0, 1], [1, 0]])
     # Unit 0 copies unit 1; unit 1 copies unit 0 (exact dyadic probabilities
     # so dense ``1 - p`` matches the table bit-for-bit).
     table = np.array([[0.75, 0.25], [0.125, 0.875]])
-    compact = Substrate.from_factored(
-        FactoredTPM.from_factors([table, table], [(1,), (0,)]), cm=cm
-    )
+    compact = Substrate(FactoredTPM.from_factors([table, table], [(1,), (0,)]))
     dense_sbn = np.array(
         [[0.25, 0.25], [0.25, 0.875], [0.875, 0.25], [0.875, 0.875]], dtype=np.float64
     )
-    dense = Substrate(dense_sbn, cm=cm)
+    dense = Substrate(dense_sbn)
     assert compact == dense
     assert hash(compact) == hash(dense)
     different = Substrate(
-        np.array([[0.25, 0.25], [0.25, 0.5], [0.875, 0.25], [0.875, 0.5]]), cm=cm
+        np.array([[0.25, 0.25], [0.25, 0.5], [0.875, 0.25], [0.875, 0.5]])
     )
     assert compact != different
     assert dense != different

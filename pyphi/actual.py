@@ -840,9 +840,7 @@ class Transition(Serializable):
         # A partition that cuts no connection gives α = 0, but another can give less.
         if purviews is not None:
             return utils.explicit_subsets(units, purviews)
-        units = connectivity.reachable_units(
-            system._effective_cm, direction, mechanism, units
-        )
+        units = connectivity.reachable_units(system.cm, direction, mechanism, units)
         return tuple(utils.powerset(units, nonempty=True))
 
     def find_causal_link(self, direction, mechanism, purviews=None, *, allow_neg=False):
@@ -1107,8 +1105,8 @@ def transitions(substrate, before_state, after_state):
     def _generate():
         # Units without inputs are reducible effects; units without
         # outputs are reducible causes.
-        possible_causes = np.where(np.sum(substrate._effective_cm, 1) > 0)[0]
-        possible_effects = np.where(np.sum(substrate._effective_cm, 0) > 0)[0]
+        possible_causes = np.where(np.sum(substrate.cm, 1) > 0)[0]
+        possible_effects = np.where(np.sum(substrate.cm, 0) > 0)[0]
         for cause_subset in utils.powerset(possible_causes, nonempty=True):
             for effect_subset in utils.powerset(possible_effects, nonempty=True):
                 # Safety net: with a validated pair and frozen background,

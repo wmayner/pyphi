@@ -305,7 +305,7 @@ def substrate_automorphisms(
     ((0, 1), (1, 0))
     """
     precision = config.numerics.precision
-    cm = np.asarray(substrate.cm, dtype=int)
+    cm = substrate.cm
     ftpm = substrate.factored_tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
     ess_parents, reduced_tables = _essential_factors(ftpm, precision)
@@ -422,7 +422,7 @@ def _canonical(
     whose number ``limit`` bounds. It holds the ranks of the transition probabilities
     and not their values, which can be compared only within a tolerance.
     """
-    cm = np.asarray(substrate.cm, dtype=int)
+    cm = substrate.cm
     ftpm = substrate.factored_tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
     n = substrate.size
@@ -469,11 +469,7 @@ def substrate_canonical_form(
 
     _, achievers = _canonical(substrate, config.numerics.precision)
     perm = min(achievers)
-    canonical = Substrate.from_factored(
-        substrate.factored_tpm.permute_units(perm),
-        cm=np.asarray(substrate.cm)[np.ix_(perm, perm)],
-    )
-    return canonical, perm
+    return Substrate(substrate.tpm.permute_units(perm)), perm
 
 
 def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
@@ -582,8 +578,7 @@ def _effect_perms(system: System) -> tuple[tuple[int, ...], ...] | None:
         repertoire_algebra.MAX_FORWARD_ARRAY_ENTRIES
     ):
         return None
-    tpm = system.proper_effect_marginal
-    substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
+    substrate = Substrate(system.proper_effect_marginal)
     try:
         return _canonical(substrate, config.numerics.precision, _MAX_TIE_RELABELINGS)[1]
     except _TooManyRelabelingsError:
@@ -735,7 +730,7 @@ def _canonical_frame_perms(
     if len(perms) == 1:
         return perms
     factors = _essential_factors(system.proper_cause_marginal, config.numerics.precision)
-    cm = np.asarray(system._effective_cm)[np.ix_(units, units)]
+    cm = system.proper_cm
     return _first(
         perms,
         [

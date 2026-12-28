@@ -45,7 +45,7 @@ def test_substrate_from_factored_factory() -> None:
     f1 = np.full((2, 2, 2), 0.5)
     factored = FactoredTPM(factors=[f0, f1], state_space=((0, 1), (0, 1)))
     s = Substrate.from_factored(factored)
-    assert s.factored_tpm is factored or s.factored_tpm == factored
+    assert np.array_equal(s.factored_tpm.to_joint(), factored.to_joint())
 
 
 def test_substrate_accepts_factored_via_tpm_keyword() -> None:
@@ -54,7 +54,7 @@ def test_substrate_accepts_factored_via_tpm_keyword() -> None:
     f1 = np.full((2, 2, 2), 0.5)
     factored = FactoredTPM(factors=[f0, f1], state_space=((0, 1), (0, 1)))
     s = Substrate(tpm=factored)
-    assert s.factored_tpm == factored
+    assert np.array_equal(s.factored_tpm.to_joint(), factored.to_joint())
 
 
 def test_wrong_shaped_joint_tpm_names_accepted_forms():

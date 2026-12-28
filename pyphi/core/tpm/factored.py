@@ -22,6 +22,7 @@ dimensions.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import math
 from collections.abc import Collection
@@ -1642,6 +1643,13 @@ class FactoredTPM(Displayable, ToPandasMixin):
             )
         return value
 
+    def _fingerprint(self) -> bytes:
+        """Return a hash of everything that ``==`` compares, the same in any process."""
+        h = hashlib.blake2b(digest_size=32)
+        h.update(repr((self._alphabet_sizes, self._parents)).encode())
+        h.update((self._flat + 0.0).tobytes())
+        return h.digest()
+
     def _essential(self) -> FactoredTPM:
         """Return the TPM without the parents that have no effect on a unit.
 
@@ -1667,6 +1675,16 @@ class FactoredTPM(Displayable, ToPandasMixin):
             self._essential_tpm = self._derive(tables, parents)
             self._essential_tpm._is_essential = True
         return self._essential_tpm
+
+    def _with_labels(self, unit_labels: tuple[str, ...]) -> FactoredTPM:
+        """Return the TPM with other unit labels. This one keeps its own."""
+        if unit_labels == self._unit_labels:
+            return self
+        out = self._derive(
+            self._compact, self._parents, unit_labels=unit_labels, keep_labels=False
+        )
+        out._is_essential = self._is_essential
+        return out
 
     def unit_labels_for_display(self) -> list[str]:
         """Return the units' labels, or their indices as strings if they have none."""

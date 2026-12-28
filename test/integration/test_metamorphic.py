@@ -873,7 +873,7 @@ def _transition_case(seed, n, alphabet=None):
     tpm = substrate.factored_tpm
     before = tuple(int(rng.integers(k)) for k in tpm.alphabet_sizes)
     # Each unit's most likely next state, so the transition is realizable.
-    after = tuple(int(np.argmax(np.asarray(tpm.factor(j))[before])) for j in range(n))
+    after = tuple(int(np.argmax(tpm._factor_at(j, before))) for j in range(n))
     return substrate, before, after
 
 

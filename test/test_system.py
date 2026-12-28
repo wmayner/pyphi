@@ -1134,19 +1134,17 @@ def test_apply_partition_rechecks_reachability_when_conditioning_changes():
             assert cut_sys._checked_conditioning == "CONDITION_CURRENT_STATE"
 
 
-def test_substrate_and_system_hash_caching():
+def test_equal_substrates_and_systems_have_the_same_hash():
     sub1 = examples.basic_substrate()
     sub2 = examples.basic_substrate()
     assert sub1 == sub2
     assert hash(sub1) == hash(sub2)
-    assert sub1._hash == hash(sub1)
 
     with IIT_4_CONFIG:
         s1 = System(sub1, (1, 1, 0))
         s2 = System(sub2, (1, 1, 0))
         assert s1 == s2
         assert hash(s1) == hash(s2)
-        assert s1.__dict__["_hash"] == hash(s1)
 
 
 def test_system_and_substrate_ces_distinctions_options():

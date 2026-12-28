@@ -72,18 +72,12 @@ def _system_micro_indices(units) -> tuple[int, ...]:
     return tuple(sorted({i for unit in units for i in unit.micro_constituents}))
 
 
-def _micro_inputs(substrate: Substrate, i: int) -> tuple[int, ...]:
-    """Return the units whose states make a difference to a micro unit's next state."""
-    return substrate.factored_tpm._essential().parents(i)
-
-
 def _micro_table(substrate: Substrate, i: int, exact: bool) -> NDArray[Any]:
     """Return a micro unit's transition probabilities, or integers proportional to them.
 
-    There is one axis for each of its :func:`_micro_inputs`, and a last one for its next
-    state.
+    There is one axis for each of its inputs, and a last one for its next state.
     """
-    table = substrate.factored_tpm._essential().compact_factor(i)
+    table = substrate.tpm.compact_factor(i)
     # Divide each row by its sum. Otherwise small deviations from 1 would add up in
     # products of many probabilities.
     table = table / table.sum(axis=-1, keepdims=True)
@@ -144,7 +138,7 @@ def _from_micro_states(
     @cache
     def response(i: int) -> tuple[tuple[int, ...], NDArray[Any]]:
         """The inputs that micro unit ``i`` responds to, and its probabilities."""
-        inputs = _micro_inputs(substrate, i)
+        inputs = substrate.tpm.parents(i)
         table = _cached(_micro_table, substrate, i, exact)
         if i in unit.micro_constituents:  # Eq. 27
             return inputs, table
@@ -236,7 +230,7 @@ def _background_weights(
         If a table would be too large, or the probabilities are too small for floats.
     """
     require_predecessor(substrate.factored_tpm, observed)
-    inputs = [_micro_inputs(substrate, i) for i in range(substrate.size)]
+    inputs = [substrate.tpm.parents(i) for i in range(substrate.size)]
     # The states of the other units multiply every probability by the same factor.
     tables = [
         (_cached(_micro_table, substrate, i, exact)[..., observed[i]], inputs[i])

@@ -88,7 +88,7 @@ def _check_substrate(substrate: Any) -> None:
             "give the parts of the system: system.substrate, system.state and "
             "subset=system.unit_indices"
             if isinstance(substrate, System)
-            else "build one with pyphi.Substrate(tpm, cm=cm)"
+            else "build one with pyphi.Substrate(tpm)"
         )
         raise TypeError(f"expected a Substrate, got {type(substrate).__name__}; {hint}")
 
@@ -422,16 +422,10 @@ class System(Displayable, ToPandasMixin, Serializable):
     def fingerprint(self) -> str:
         """A hash that identifies the system, whatever its labels.
 
-        Systems with the same transition probabilities, connections, state and units
-        have the same one. Results record it, so that PyPhi can check which system they
-        belong to.
+        Systems with the same transition probabilities, state and units have the same
+        one. Results record it, so that PyPhi can check which system they belong to.
         """
         return self._fingerprint.hex()
-
-    @cached_property
-    def _effective_cm(self) -> Any:
-        """The connections of :attr:`cm` on which the probabilities depend."""
-        return utils.np_immutable(self.partition.apply_cut(self.substrate._effective_cm))
 
     def __len__(self) -> int:
         return len(self.unit_indices)
@@ -472,7 +466,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         if not isinstance(self.partition, NullCut):
             rows.append(Row("Partition", concise_partition(self.partition)))
 
-        subset_cm = self.substrate.cm[np.ix_(self.unit_indices, self.unit_indices)]
+        subset_cm = connectivity.subadjacency(self._uncut_cm, self.unit_indices)
         sections = [
             Section(rows=tuple(rows)),
             Section(
@@ -558,7 +552,6 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         for name in (
             "_checked_conditioning",
-            "_typed_tpm",
             "_cause_marginals",
             "_averages",
             "_proper_cause_marginals",
@@ -582,16 +575,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         """The labels of all units of the substrate."""
         return self.substrate.unit_labels
 
-    def to_networkx(self, connectivity: str = "inferred") -> Any:
+    def to_networkx(self) -> Any:
         """Return the network as a NetworkX graph with the current states.
 
         This needs the ``visualize`` extra.
-
-        Parameters
-        ----------
-        connectivity : {"inferred", "declared"}, optional
-            ``"inferred"`` (the default) includes the connections that make a difference
-            to the transition probabilities. ``"declared"`` includes those of ``cm``.
 
         Returns
         -------
@@ -599,21 +586,12 @@ class System(Displayable, ToPandasMixin, Serializable):
             A graph of all units of the substrate, without the connections that are
             cut. Each node has the attributes ``state`` and ``in_system``.
         """
-        return graph.system_to_networkx(self, connectivity)
+        return graph.system_to_networkx(self)
 
     @cached_property
     def proper_state(self) -> Any:
         """The states of the system's own units, in order."""
         return utils.state_of(self.unit_indices, self.state)
-
-    @cached_property
-    def _typed_tpm(self) -> FactoredTPM:
-        """The transition probabilities of the substrate.
-
-        A unit's table has an axis only for the units that it depends on, even if others
-        are declared as its inputs.
-        """
-        return self.substrate.factored_tpm._essential()
 
     def _resolved_background_conditioning(self) -> str:
         """Return how the background is treated, by this system or by default."""
@@ -671,11 +649,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         if convention not in self._cause_marginals:
             if convention == "CONDITION_CURRENT_STATE":
                 marginals = _condition_cause(
-                    self._typed_tpm, self.unit_indices, self._background
+                    self.substrate.tpm, self.unit_indices, self._background
                 )
             elif self._has_default_background:
                 marginals = _marginalize_cause(
-                    self._typed_tpm, self.state, self.unit_indices
+                    self.substrate.tpm, self.state, self.unit_indices
                 )
             else:
                 raise ValueError(
@@ -696,7 +674,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         states of the system's units. The background units are held in their current
         states (Albantakis et al. 2023, Eq. 3).
         """
-        return self._typed_tpm.condition(self._background)
+        return self.substrate.tpm.condition(self._background)
 
     def _proper(self, marginals: CauseMarginals | FactoredTPM) -> FactoredTPM:
         """Return the same transition probabilities for the system's units only.
@@ -774,13 +752,18 @@ class System(Displayable, ToPandasMixin, Serializable):
             )
         return self._tables[key]
 
+    @property
+    def _uncut_cm(self) -> Any:
+        """The connections between all units, with those that the partition cuts."""
+        return self.substrate.cm
+
     @cached_property
     def cm(self) -> Any:
         """The substrate's connectivity matrix, without the connections that are cut.
 
         It is read-only.
         """
-        return utils.np_immutable(self.partition.apply_cut(self.substrate.cm))
+        return utils.np_immutable(self.partition.apply_cut(self._uncut_cm))
 
     @cached_property
     def proper_cm(self) -> Any:

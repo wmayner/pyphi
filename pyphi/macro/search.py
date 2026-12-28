@@ -444,7 +444,7 @@ def _certified_ceiling(system) -> tuple[float, Any]:
     specified states, which holds only for some measures. Both take longer than the
     check that ``sia`` starts with, so a system for which that gives 0 is not analyzed.
     """
-    if reason_for_zero_phi(system._effective_cm, system.unit_indices) is not None:
+    if reason_for_zero_phi(system.cm, system.unit_indices) is not None:
         return 0.0, None
     ceiling = iit4_bounds._effect_perturbation_gating_ceiling(system)
     if ceiling is None:

@@ -8,7 +8,6 @@ Every analysis starts from a :class:`Substrate`. Its method
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import math
 from collections.abc import Iterable
@@ -105,9 +104,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         with one row and one column for each state, and one with an axis for each unit,
         are accepted too. See :doc:`/conventions`.
     cm : array_like, optional
-        The connectivity matrix. ``cm[i][j]`` is 1 if unit ``i`` is an input to unit
-        ``j``, and 0 if not. By default, every entry is 1. The results are the same,
-        because PyPhi finds the connections that have an effect in the probabilities.
+        The connectivity matrix, as a check. ``cm[i][j]`` is 1 if unit ``i`` is an input
+        to unit ``j``, and 0 if not. PyPhi finds the connections in the probabilities, so
+        :attr:`cm` and all results are the same without this argument. A connection that
+        is missing here is an error, and an additional one is ignored.
     unit_labels : Sequence of str, optional
         A name for each unit. By default, ``u0``, ``u1`` and so on.
     marginals : Sequence of array_like or FactoredTPM, optional
@@ -147,7 +147,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     ...     [0.9, 0.1],  # A is OFF, B is ON
     ...     [0.9, 0.9],  # A and B are ON
     ... ]
-    >>> substrate = pyphi.Substrate(tpm, cm=[[0, 1], [1, 0]], unit_labels=("A", "B"))
+    >>> substrate = pyphi.Substrate(tpm, unit_labels=("A", "B"))
+    >>> substrate.cm.tolist()
+    [[0, 1], [1, 0]]
     >>> round(pyphi.analyze(substrate, (0, 0)).phi, 4)
     0.304
     """
@@ -180,36 +182,37 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 raise ValueError("a FactoredTPM already defines its state_space")
             if unit_labels is None:
                 unit_labels = marginals.unit_labels
-            self._factored_tpm = marginals
+            table = marginals
         elif marginals is not None:
-            self._factored_tpm = FactoredTPM(factors=marginals, state_space=state_space)
+            table = FactoredTPM(factors=marginals, state_space=state_space)
         else:
-            arr = self._coerce_joint_array(tpm)
-            self._factored_tpm = FactoredTPM.from_joint(arr, state_space=state_space)
+            table = FactoredTPM.from_joint(
+                self._coerce_joint_array(tpm), state_space=state_space
+            )
 
-        self._cm, self._cm_hash = self._build_cm(cm)
-        self._hash: int | None = None
-        self._unit_indices = tuple(range(self.size))
+        self._unit_indices = tuple(range(table.n_units))
         self._unit_labels = UnitLabels(unit_labels, self._unit_indices)
-        labels = tuple(self._unit_labels)
-        if isinstance(marginals, FactoredTPM) and labels != marginals.unit_labels:
-            # Derive a labelled TPM without changing the caller's display metadata.
-            self._factored_tpm = marginals._derive(
-                [marginals.compact_factor(i) for i in self.unit_indices],
-                [marginals.parents(i) for i in self.unit_indices],
-                unit_labels=labels,
-                keep_labels=False,
-            )
-        elif not isinstance(marginals, FactoredTPM):
-            self._factored_tpm._unit_labels = labels
+        # Only the inputs that have an effect count, whatever the form of the TPM.
+        table = table._essential()._with_labels(tuple(self._unit_labels))
+        self._factored_tpm = table if cm is None else self._checked_against(cm, table)
+        self._cm = utils.np_immutable(self._factored_tpm.parents_cm())
 
-        validate.substrate(self)
-        # A connection can be missing here only if this isn't validated.
-        omitted = (self._factored_tpm.infer_cm() == 1) & (self._cm == 0)
-        if omitted.any():
-            self._factored_tpm = self._factored_tpm._without_inputs(
-                [np.flatnonzero(column).tolist() for column in omitted.T]
-            )
+    @staticmethod
+    def _checked_against(cm: ArrayLike, tpm: FactoredTPM) -> FactoredTPM:
+        """Check a connectivity matrix, and return the TPM without what it omits.
+
+        An omitted connection is an error, unless ``validate_connectivity`` is off. In
+        that case, the states of the input are averaged over.
+        """
+        cm = np.asarray(cm)
+        validate.connectivity_matrix(cm, tpm.n_units)
+        if config.infrastructure.validate_connectivity:
+            validate.connectivity(cm, tpm)
+            return tpm
+        omitted = (tpm.parents_cm() == 1) & (cm == 0)
+        return tpm._without_inputs(
+            [np.flatnonzero(column).tolist() for column in omitted.T]
+        )._essential()
 
     @staticmethod
     def _coerce_joint_array(tpm: ArrayLike | None) -> NDArray[np.float64]:
@@ -289,7 +292,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         For binary units, ``numpy.asarray(substrate.tpm)`` gives the table with one row
         for each state and one column for each unit. :meth:`joint_tpm` gives the array
-        with one axis for each unit.
+        with one axis for each unit. The table of one unit,
+        ``substrate.tpm.factor(i)``, varies only with the units that have an effect on
+        it.
         """
         return self._factored_tpm
 
@@ -338,8 +343,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         factored : FactoredTPM
             The transition probabilities.
         cm : array_like, optional
-            The connectivity matrix. By default, a unit's inputs are those that its
-            table of probabilities has an axis for.
+            The connectivity matrix, as a check, as for :class:`Substrate`.
         unit_labels : Sequence of str, optional
             A name for each unit. By default, those of ``factored``.
 
@@ -373,9 +377,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             and a last axis for the unit's next state.
         parents : Sequence of Sequence of int
             The inputs of each unit, in the order of its table's axes.
-        cm : array_like, optional
-            The connectivity matrix. By default, it follows from ``parents``.
-        state_space, alphabet, unit_labels : optional
+        cm, state_space, alphabet, unit_labels : optional
             As for :class:`Substrate`.
 
         Returns
@@ -405,23 +407,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def cm(self) -> ConnectivityMatrix:
         """The connectivity matrix.
 
-        Entry ``[i, j]`` is 1 if unit ``i`` is an input to unit ``j``, and 0 if not.
+        Entry ``[i, j]`` is 1 if unit ``i`` is an input to unit ``j``, and 0 if not. A
+        unit is an input to another if the probabilities of the other's next state depend
+        on its current state. The array is read-only.
         """
         return self._cm
-
-    @cached_property
-    def _effective_cm(self) -> ConnectivityMatrix:
-        """The connections of :attr:`cm` on which the probabilities depend."""
-        return utils.np_immutable(self._cm * self._factored_tpm.infer_cm())
-
-    @cached_property
-    def _cm_fingerprint(self) -> bytes:
-        """A hash of the connectivity matrix."""
-        cm = np.ascontiguousarray(self._cm).astype(np.int8, copy=False)
-        h = hashlib.blake2b(digest_size=32)
-        h.update(repr(cm.shape).encode())
-        h.update(cm.tobytes())
-        return h.digest()
 
     @cached_property
     def _fingerprint(self) -> bytes:
@@ -429,39 +419,15 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         It does not include any labels.
         """
-        ftpm = self._factored_tpm._essential()
-        h = hashlib.blake2b(digest_size=32)
-        h.update(repr((ftpm.alphabet_sizes, ftpm._parents)).encode())
-        h.update((ftpm._flat + 0.0).tobytes())
-        h.update(self._cm_fingerprint)
-        return h.digest()
-
-    def _build_cm(self, cm: ArrayLike | None) -> tuple[ConnectivityMatrix, int]:
-        """Return the connectivity matrix and its hash.
-
-        Without a matrix, a unit's inputs are those that its table of probabilities has
-        an axis for. For an array over all units, these are all units.
-        """
-        cm_array: ConnectivityMatrix
-        if cm is None:
-            cm_array = self._factored_tpm.parents_cm()
-        else:
-            array = np.asarray(cm)
-            validate.connectivity_matrix(array)
-            cm_array = array.astype(int)
-
-        utils.np_immutable(cm_array)
-
-        return (cm_array, utils.np_hash(cm_array))
+        return self._factored_tpm._fingerprint()
 
     @property
     def causally_significant_units(self) -> UnitIndices:
         """The units that have at least one input and at least one output.
 
-        A system with any other unit has φₛ = 0. Only connections that have an effect on
-        the transition probabilities count.
+        A system with any other unit has φₛ = 0.
         """
-        return connectivity.causally_significant_units(self._effective_cm)
+        return connectivity.causally_significant_units(self.cm)
 
     @property
     def size(self) -> int:
@@ -522,9 +488,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             The purviews, as unit indices, ordered by size.
         """
         mechanism = self.unit_labels.coerce_to_indices(mechanism)
-        cm = self._effective_cm
-        units = connectivity.reachable_units(cm, direction, mechanism, self.unit_indices)
-        irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
+        units = connectivity.reachable_units(
+            self.cm, direction, mechanism, self.unit_indices
+        )
+        irreducible = connectivity.irreducibility_test(self.cm, direction, mechanism)
         return tuple(filter(irreducible, utils.powerset(units, max_size=max_order)))
 
     # ---- analysis ----
@@ -839,49 +806,32 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         )
 
     def __eq__(self, other: object) -> bool:
-        """Return whether another substrate has the same probabilities and connections.
+        """Return whether another substrate has the same transition probabilities.
 
         Labels are ignored. The probabilities are compared exactly, so two substrates
         that were built in different ways can be unequal because of rounding.
         """
-        return (
-            isinstance(other, Substrate)
-            and np.array_equal(self.cm, other.cm)
-            and self._factored_tpm._essential() == other._factored_tpm._essential()
-        )
-
-    def __getstate__(self) -> dict[str, Any]:
-        """Leave out the hash, which is different in each process."""
-        return {**self.__dict__, "_hash": None}
+        return isinstance(other, Substrate) and self.tpm == other.tpm
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore the substrate, with a connectivity matrix that cannot be changed."""
         self.__dict__.update(state)
-        self._hash = None
         utils.np_immutable(self._cm)
 
     def __hash__(self) -> int:
-        if self._hash is None:
-            self._hash = hash((self._factored_tpm._essential(), self._cm_hash))
-        return self._hash
+        return hash(self.tpm)
 
-    def to_networkx(self, connectivity: str = "inferred") -> Any:
+    def to_networkx(self) -> Any:
         """Return the connections as a NetworkX graph with the unit labels as nodes.
 
         This needs the ``visualize`` extra.
-
-        Parameters
-        ----------
-        connectivity : {"inferred", "declared"}, optional
-            ``"inferred"`` (the default) includes the connections that make a difference
-            to the transition probabilities. ``"declared"`` includes those of ``cm``.
 
         Returns
         -------
         networkx.DiGraph
             The graph.
         """
-        return _graph.substrate_to_networkx(self, connectivity)
+        return _graph.substrate_to_networkx(self)
 
     @classmethod
     def from_networkx(
@@ -914,7 +864,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         """
         return _graph.substrate_from_networkx(graph, tpm, unit_labels=unit_labels)
 
-    def to_graphml(self, path: str, connectivity: str = "inferred") -> None:
+    def to_graphml(self, path: str) -> None:
         """Write the connections to a GraphML file, which many graph programs can read.
 
         This needs the ``visualize`` extra.
@@ -923,18 +873,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         ----------
         path : str
             The file to write.
-        connectivity : {"inferred", "declared"}, optional
-            Which connections to include, as for :meth:`to_networkx`.
         """
-        _graph.to_graphml(self, path, connectivity)
+        _graph.to_graphml(self, path)
 
-    def to_adjacency(self, connectivity: str = "inferred") -> Any:
+    def to_adjacency(self) -> Any:
         """Return the connections as a table with the unit labels.
-
-        Parameters
-        ----------
-        connectivity : {"inferred", "declared"}, optional
-            Which connections to include, as for :meth:`to_networkx`.
 
         Returns
         -------
@@ -942,7 +885,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             A table with 1 in row ``A`` and column ``B`` if unit A is an input to unit
             B.
         """
-        return _graph.to_adjacency(self, connectivity)
+        return _graph.to_adjacency(self)
 
     def to_dbn(self) -> Any:
         """Return the substrate as a dynamic Bayesian network in NetworkX.
@@ -1002,14 +945,12 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         fixed = self._fixed_indices(clamp)
         tables = [self.tpm.compact_factor(i) for i in self.unit_indices]
         parents = [self.tpm.parents(i) for i in self.unit_indices]
-        cm = self.cm.copy()
         for i, state in fixed.items():
             delta = np.zeros(len(self.state_space[i]))
             delta[state] = 1
             tables[i] = delta
             parents[i] = ()
-            cm[:, i] = 0
-        return type(self)(self.tpm._derive(tables, parents), cm=cm)
+        return type(self)(self.tpm._derive(tables, parents))
 
     def lesion(
         self,
@@ -1059,7 +1000,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 self.unit_labels.coerce_to_indices(targets),
             )
         cuts: list[set[int]] = [set() for _ in self.unit_indices]
-        cm = self.cm.copy()
         for edge in edges:
             if isinstance(edge, str):
                 raise TypeError("each edge must be a (source, target) pair")
@@ -1067,8 +1007,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             (i,) = self.unit_labels.coerce_to_indices((source,))
             (j,) = self.unit_labels.coerce_to_indices((target,))
             cuts[j].add(i)
-            cm[i, j] = 0
-        return type(self)(self.tpm._without_inputs(cuts), cm=cm)
+        return type(self)(self.tpm._without_inputs(cuts))
 
     def plot(self, **kwargs: Any) -> Any:
         """Plot the probability of each next state, given each current state.
@@ -1135,11 +1074,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         >>> inactivated.cm[4].tolist(), inactivated.cm[:, 4].tolist()
         ([0, 0, 0, 0, 0], [0, 0, 0, 0, 0])
         """
-        frozen = self._fixed_indices(fixed)
         held = self.intervene(fixed)
-        cm = held.cm.copy()
-        cm[list(frozen), :] = 0
-        return type(self)(held.tpm.condition(frozen), cm=cm)
+        return type(self)(held.tpm.condition(self._fixed_indices(fixed)))
 
     def simulate(
         self,

@@ -109,7 +109,8 @@ def test_an_omitted_input_is_averaged_over():
     without = Substrate(on).lesion([(2, 0)])
     with config.override(validate_connectivity=False):
         omitted = Substrate(on, cm=[[0, 1, 0], [1, 0, 0], [0, 0, 1]])
-    assert not omitted.tpm.infer_cm()[2, 0]
+    assert omitted == without
+    assert not omitted.cm[2, 0]
     for state in [(1, 1, 0), (1, 1, 1)]:
         system = System(omitted, state, subset=(0, 1))
         repertoire = system.effect_repertoire((1,), (0,)).ravel()
@@ -146,12 +147,9 @@ def test_under_specified_cm_undercounts_phi():
 
 def test_over_specified_cm_allowed():
     """A CM declaring more edges than the TPM implies is accepted."""
-    # gomez has a sparse true structure but its default CM is all-ones.
-    examples.gomez_p53_mdm2_substrate()  # must not raise
-
-    # Explicit over-specification on a binary net: true edges are off-diagonal,
-    # declared CM adds non-existent self-loops.
-    _mutual_copy(cm=np.ones((2, 2), dtype=int))  # must not raise
+    # The true edges are off-diagonal; the matrix adds self-loops that don't exist.
+    substrate = _mutual_copy(cm=np.ones((2, 2), dtype=int))
+    assert substrate.cm.tolist() == [[0, 1], [1, 0]]
 
 
 # ============== Opt-out + config plumbing ==============

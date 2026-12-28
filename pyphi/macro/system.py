@@ -13,8 +13,6 @@ from dataclasses import field
 from functools import cached_property
 from typing import Any
 
-import numpy as np
-
 from pyphi import exceptions
 from pyphi import validate
 from pyphi.conf import config as _config
@@ -192,13 +190,8 @@ class MacroSystem(System):
         cause_marginal, effect_marginal = _macro_tpms(
             substrate, macro_units, history, labels
         )
-        # A macro unit depends on another only where either TPM varies with
-        # it; declaring every edge would hide a system that is not strongly
-        # connected, which the micro analysis reports as reducible.
-        cm = np.maximum(effect_marginal.infer_cm(), cause_marginal.infer_cm())
-        macro_substrate = Substrate.from_factored(effect_marginal, cm=cm)
         return cls(
-            substrate=macro_substrate,
+            substrate=Substrate(effect_marginal),
             state=_macro_state(macro_units, history),
             macro_units=macro_units,
             micro_substrate=substrate,
@@ -238,10 +231,10 @@ class MacroSystem(System):
         """The same as :attr:`cause_marginal`, because no unit is external."""
         return self.cause_marginal
 
-    @cached_property
-    def _effective_cm(self) -> Any:
-        """Macro systems infer ``cm`` from both cause and effect marginals."""
-        return self.cm
+    @property
+    def _uncut_cm(self) -> Any:
+        """The connections between macro units on which either TPM depends."""
+        return self.substrate.cm | self.cause_marginal.infer_cm()
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, MacroSystem):
@@ -287,13 +280,9 @@ class MacroSystem(System):
         second one, because an ordinary system derives it from the first, and two
         macro systems can differ in it alone.
         """
-        assert self.macro_cause_marginal is not None
-        ccm = self.macro_cause_marginal
         h = hashlib.blake2b(digest_size=32)
         h.update(self.substrate._fingerprint)
-        h.update(repr(ccm.alphabet_sizes).encode())
-        for i in range(ccm.n_units):
-            h.update((ccm.factor(i) + 0.0).tobytes())
+        h.update(self.cause_marginal._essential()._fingerprint())
         h.update(repr(tuple(self.state)).encode())
         h.update(repr(tuple(self.unit_indices)).encode())
         h.update(repr(tuple(self.external_indices)).encode())

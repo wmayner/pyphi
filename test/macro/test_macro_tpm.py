@@ -431,53 +431,7 @@ class TestApportionedBackground:
 
 
 class TestSparseFactors:
-    """Connectivity-sparse micro substrates (size-1 non-input factor axes)."""
-
-    @staticmethod
-    def _sparse_factors():
-        # 0 <-> 1 copy each other; 2 has a self-loop. Non-input axes size 1.
-        f0 = np.zeros((1, 2, 1, 2))
-        f0[0, 0, 0] = [1, 0]
-        f0[0, 1, 0] = [0, 1]
-        f1 = np.zeros((2, 1, 1, 2))
-        f1[0, 0, 0] = [1, 0]
-        f1[1, 0, 0] = [0, 1]
-        f2 = np.zeros((1, 1, 2, 2))
-        f2[0, 0, 0] = [1, 0]
-        f2[0, 0, 1] = [0, 1]
-        return [f0, f1, f2]
-
-    @pytest.mark.parametrize(
-        "units,state",
-        [
-            ((MacroUnit((0, 1), 1, coarse_grain(2, (1, 2))),), (0, 0, 0)),
-            ((micro_unit(2), micro_unit(0), micro_unit(1)), (1, 0, 1)),
-            ((MacroUnit((2, 0), 1, (0, 1, 0, 0)), micro_unit(1)), (1, 1, 0)),
-        ],
-    )
-    @pytest.mark.parametrize("equal", [False, True])
-    def test_macro_tpms_match_dense_control(self, units, state, equal):
-        """The tables may have axes for units that are not inputs.
-
-        With the same connectivity matrix, the two substrates are equal.
-        """
-        factors = self._sparse_factors()
-        sparse_sub = Substrate.from_factored(FactoredTPM(factors=factors))
-        dense_sub = Substrate(
-            FactoredTPM(
-                factors=[np.broadcast_to(f, (2, 2, 2, 2)).copy() for f in factors]
-            ),
-            cm=sparse_sub.cm if equal else None,
-        )
-        assert (dense_sub == sparse_sub) == equal
-        cause_sparse, effect_sparse = macro_tpms(sparse_sub, units, (state,))
-        cause_dense, effect_dense = macro_tpms(dense_sub, units, (state,))
-        for got, expected in [
-            (cause_sparse, cause_dense),
-            (effect_sparse, effect_dense),
-        ]:
-            for i in range(got.n_units):
-                np.testing.assert_array_equal(got.factor(i), expected.factor(i))
+    """Micro substrates in which each unit has few inputs."""
 
     @pytest.mark.parametrize("update_grain", [1, 2, 3])
     def test_distant_units_do_not_matter(self, update_grain):

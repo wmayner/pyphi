@@ -1758,7 +1758,7 @@ def _search_sia(
             specified_state_certified=certain,
         )
 
-    reason = reason_for_zero_phi(system._effective_cm, system.unit_indices)
+    reason = reason_for_zero_phi(system.cm, system.unit_indices)
     if reason is not None:
         return null_sia([reason])
 
@@ -2238,7 +2238,7 @@ def _disconnects(system: System, partition: Any) -> bool:
     14-16). The only partition of a single unit does.
     """
     return len(system) == 1 or not connectivity.is_strong(
-        system.apply_partition(partition)._effective_cm, system.unit_indices
+        system.apply_partition(partition).cm, system.unit_indices
     )
 
 

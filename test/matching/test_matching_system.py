@@ -170,14 +170,12 @@ def test_accepts_interface_holding_every_input_to_the_system():
     assert system.triggered_state((0, 0), tau=1, tau_clamp=1) == (0,)
 
 
-def test_interface_check_follows_the_tpm_not_the_declared_connectivity():
-    # A substrate built without a connectivity matrix declares every
-    # connection; only those the TPM uses constrain the interface.
+def test_the_interface_may_lack_a_unit_without_an_effect_on_the_system():
+    # Unit 2 is an input to unit 1 in ``cm`` only.
     sbn = np.zeros((2, 2, 2, 3))
     for state in utils.all_states(3):
         sbn[(*state, 1)] = float(state[0])
-    substrate = Substrate(sbn)
-    assert substrate.cm[2, 1] == 1
+    substrate = Substrate(sbn, cm=np.ones((3, 3)))
     PerceptualSystem(substrate, system_indices=(1,), sensory_indices=(0,))
 
 
