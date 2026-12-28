@@ -9,7 +9,8 @@ from pyphi.conf import config
 from pyphi.display.description import Description
 from pyphi.display.description import Row
 from pyphi.display.description import Section
-from pyphi.display.render import render
+from pyphi.display.render.ascii import render as render_text
+from pyphi.display.render.html import render as render_html
 
 LOW = 0
 MEDIUM = 1
@@ -18,16 +19,12 @@ FULL = 3  # HIGH plus all mathematical content (e.g. RIA/MICE cut grids)
 PROVENANCE = 4  # FULL plus how the result was computed
 
 
-def _verbosity() -> int:
-    return config.infrastructure.repr_verbosity
-
-
 class Displayable:
     """Base class of objects that are printed as a summary in a box.
 
     ``config.infrastructure.repr_verbosity`` sets how much is shown:
 
-    - ``LOW`` (0): one line, if the class has a one-line form.
+    - ``LOW`` (0): one line.
     - ``MEDIUM`` (1): the summary, without large tables such as a transition
       probability matrix.
     - ``HIGH`` (2, the default): the full summary.
@@ -78,30 +75,23 @@ class Displayable:
         return replace(description, sections=(*description.sections, section))
 
     def __repr__(self) -> str:
-        verbosity = _verbosity()
-        description = self._card(verbosity)
-        if verbosity == LOW and description.compact is not None:
-            return description.compact
-        return render(description, backend="ascii", verbosity=verbosity)
+        verbosity = config.infrastructure.repr_verbosity
+        if verbosity == LOW:
+            return self._compact_repr()
+        return render_text(self._card(verbosity))
 
     __str__ = __repr__
 
     def _compact_repr(self) -> str:
         """Return a one-line summary, to show the object inside another one."""
-        description = self._describe(LOW)
-        return (
-            description.compact if description.compact is not None else description.title
-        )
+        return self._describe(LOW).compact
 
     def _repr_html_(self) -> str:
-        verbosity = _verbosity()
-        description = self._card(verbosity)
-        if verbosity == LOW and description.compact is not None:
-            # Match __repr__: a compact leaf, not a full card, at LOW.
-            description = Description(
-                title=description.title, compact=description.compact
-            )
-        return render(description, backend="html", verbosity=verbosity)
+        verbosity = config.infrastructure.repr_verbosity
+        card = self._card(verbosity)
+        if verbosity == LOW:
+            card = replace(card, sections=())
+        return render_html(card)
 
     def _repr_pretty_(self, p, cycle: bool) -> None:
         """Print the object in IPython: on one line if it is inside a container."""

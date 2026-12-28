@@ -39,7 +39,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.display.tables import capped_table
+from pyphi.display import capped_table
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality

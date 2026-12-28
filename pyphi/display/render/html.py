@@ -11,15 +11,13 @@ import re
 from html import escape
 
 from pyphi.display.description import Description
-from pyphi.display.description import Inline
-from pyphi.display.description import Nested
 from pyphi.display.description import Row
 from pyphi.display.description import Section
 from pyphi.display.description import Table
-from pyphi.display.description import card_label_width
 from pyphi.display.numbers import format_column
 from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
+from pyphi.display.render import label_width
 
 # Neutral palette as CSS variables so a single set of rules serves both themes.
 # The cause/effect tone colors are colorblind-safe on either background and are
@@ -78,7 +76,6 @@ table.pyphi-kv th,table.pyphi-kv td{{border:0;background:none;padding:1.5px 0;
 table.pyphi-kv th.pyphi-k{{color:var(--pc-faint);padding-right:14px;
  white-space:nowrap}}
 .pyphi-v{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}
-.pyphi-extra{{color:var(--pc-faint);margin-left:10px;font-size:12px}}
 table.pyphi-table{{border-collapse:collapse;width:100%;font-size:12px}}
 table.pyphi-table th{{text-align:left;color:var(--pc-muted);font-weight:600;
  border-bottom:1px solid var(--pc-line);padding:3px 12px 3px 0}}
@@ -171,16 +168,6 @@ def _sub_title(text: str) -> str:
     return f' title="{escape(text)}"' if _SUBSCRIPT_RE.search(text) else ""
 
 
-def _value_html(value: object, extra: tuple[tuple[str, object], ...]) -> str:
-    parts = [f'<span class="pyphi-v">{escape(format_value(value))}</span>']
-    for name, val in extra:
-        parts.append(
-            f'<span class="pyphi-extra">{escape(name)} '
-            f"{escape(format_value(val))}</span>"
-        )
-    return "".join(parts)
-
-
 def _kv_html(rows: tuple[Row, ...]) -> str:
     trs = []
     for row in rows:
@@ -188,7 +175,7 @@ def _kv_html(rows: tuple[Row, ...]) -> str:
             f'<th scope="row" class="pyphi-k" style="width:var(--pc-kcol)"'
             f"{_sub_title(row.label)}>{subscripts(escape(row.label))}</th>"
         )
-        val = _value_html(row.value, row.extra)
+        val = f'<span class="pyphi-v">{escape(format_value(row.value))}</span>'
         trs.append(
             f'<tr>{label}<td class="pyphi-vcell{_tone_cls(row.tone)}">{val}</td></tr>'
         )
@@ -269,39 +256,30 @@ def _section_html(section: Section) -> str:
         parts.append(f'<div class="{cls}">{subscripts(escape(section.label))}</div>')
     if section.rows:
         parts.append(_kv_html(section.rows))
-    for comp in section.body:
-        if isinstance(comp, Table):
-            parts.append(_table_html(comp))
-        elif isinstance(comp, Inline):
-            parts.append(comp.html or f"<pre>{escape(comp.text)}</pre>")
-        elif isinstance(comp, Row):
-            parts.append(_kv_html((comp,)))
-        elif isinstance(comp, Nested):
-            sub = comp.description
-            label = sub.compact or sub.title
-            parts.append(f'<span class="pyphi-extra">{escape(label)}</span>')
+    for part in section.body:
+        if isinstance(part, Table):
+            parts.append(_table_html(part))
+        else:
+            parts.append(f"<pre>{escape(part.text)}</pre>")
     return f'<div class="pyphi-section">{"".join(parts)}</div>'
 
 
-def render(description: Description, verbosity: int) -> str:  # noqa: ARG001
+def render(description: Description) -> str:
     """Return a description as HTML.
 
     Parameters
     ----------
     description : Description
         What to show.
-    verbosity : int
-        Not used.
 
     Returns
     -------
     str
-        HTML with its style sheet. If the description has no sections, it is a
-        single line.
+        HTML with its style sheet. If there are no sections, it is only the
+        one-line form.
     """
     if not description.sections:
-        text = description.compact or description.title
-        return _STYLE + f'<span class="pyphi-leaf">{escape(text)}</span>'
+        return f'{_STYLE}<span class="pyphi-leaf">{escape(description.compact)}</span>'
 
     title_cls = f"pyphi-title{_tone_cls(description.tone)}"
     head = [f'<span class="{title_cls}">{subscripts(escape(description.title))}</span>']
@@ -311,7 +289,7 @@ def render(description: Description, verbosity: int) -> str:  # noqa: ARG001
     sections = "".join(_section_html(section) for section in description.sections)
     return (
         _STYLE
-        + f'<div class="pyphi-card" style="--pc-kcol:{card_label_width(description)}ch">'
+        + f'<div class="pyphi-card" style="--pc-kcol:{label_width(description)}ch">'
         + f'<div class="pyphi-head">{"".join(head)}</div>'
         + f'<div class="pyphi-body">{sections}</div></div>'
     )

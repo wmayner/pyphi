@@ -1,25 +1,20 @@
 """Tests for the unified object-display model (pyphi.display)."""
 
-import dataclasses
-
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi.display import Displayable
-from pyphi.display import render as render_pkg
 from pyphi.display.description import Description
 from pyphi.display.description import Inline
-from pyphi.display.description import Nested
 from pyphi.display.description import Row
 from pyphi.display.description import Section
 from pyphi.display.description import Table
-from pyphi.display.description import text_width
 from pyphi.display.numbers import format_column
 from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
-from pyphi.display.render import ascii as ascii_backend
-from pyphi.display.render import html as html_backend
+from pyphi.display.render.ascii import render as render_text
+from pyphi.display.render.html import render as render_html
 from test.conftest import IIT_4_CONFIG
 
 
@@ -93,47 +88,12 @@ def test_format_column_leaves_mixed_columns_unpadded():
     assert format_column([1, "·", True]) == ["1", "·", "True"]
 
 
-def test_tables_align_numeric_columns_in_both_backends():
-    table = Table(headers=("state", "A"), rows=((("0",), 0.5), (("1",), 0.0054863)))
-    _, *body = ascii_backend._format_table(table)
-    assert len({line.index("0.") for line in body}) == 1
-    assert ">0.5      </td>" in html_backend._table_html(table)
-
-
-def test_description_is_frozen_and_composes():
-    d = Description(
-        title="Demo",
-        subtitle="x 1",
-        sections=(
-            Section(label=None, rows=(Row("System", "A,B,C"),)),
-            Section(label="Cause", rows=(Row("purview", "(1,1,0)", (("II_c", 3.0),)),)),
-            Section(label="List", body=(Table(headers=("a", "b"), rows=(("1", "2"),)),)),
-        ),
-        compact="Demo(x=1)",
-    )
-    assert d.title == "Demo"
-    assert d.sections[1].rows[0].extra == (("II_c", 3.0),)
-    assert d.sections[2].body[0].headers == ("a", "b")
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        d.title = "no"  # type: ignore[misc]
-
-
-def test_nested_and_inline_are_components():
-    inner = Description(title="Inner", compact="Inner()")
-    s = Section(label=None, body=(Nested(inner), Inline(text="x ─── y")))
-    assert isinstance(s.body[0], Nested)
-    assert s.body[1].text == "x ─── y"
-
-
 def test_the_frame_is_straight_with_wide_and_combining_characters():
     def card(label, value):
         table = Table(headers=("unit", label), rows=((value, 1), ("longer", 2)))
         rows = (Row(label, 0.5), Row("Units", value))
         section = Section(label=value, rows=rows, body=(table,))
-        return repr_of(Description(title=label, sections=(section,)))
-
-    def repr_of(description):
-        return ascii_backend.render(description, verbosity=2)
+        return render_text(Description(title=label, compact="", sections=(section,)))
 
     # A Japanese character is as wide as two letters. An accent that is a character
     # of its own takes no space.
@@ -142,129 +102,77 @@ def test_the_frame_is_straight_with_wide_and_combining_characters():
     assert shown.replace(wide, "ab").replace(accented, "e") == card("ab", "e")
 
 
-def test_ascii_pad_right():
-    assert ascii_backend._pad("ab", 5) == "ab   "
-    assert ascii_backend._pad("abcde", 3) == "abcde"
-
-
-def test_ascii_framed_line_has_borders_and_width():
-    line = ascii_backend._framed("hi", 6)
-    assert line.startswith("│ ") and line.endswith(" │")
-    assert text_width(line) == 6 + 4  # content width + "│ " + " │"
-
-
-def test_ascii_format_rows_aligns_labels():
-    rows = (Row("System", "A,B,C"), Row("φ_s", 0.41503749927884376))
-    lines = ascii_backend._format_rows(rows)
-    assert lines[0] == "System   A,B,C"
-    assert lines[1] == "φ_s      0.415037"
-
-
-def test_ascii_row_extra_fields_appended():
-    rows = (Row("purview", "(1,1,0)", (("II_c", 3.0), ("int.diff", 0.0))),)
-    lines = ascii_backend._format_rows(rows)
-    assert lines[0] == "purview   (1,1,0)   II_c 3.0   int.diff 0.0"
-
-
-def test_ascii_format_table_aligns_columns():
-    t = Table(
-        headers=("dir", "purview", "α"),
-        rows=(("CAUSE", "OR", 0.415037), ("EFFECT", "AND", 0.415037)),
-    )
-    lines = ascii_backend._format_table(t)
-    assert lines[0] == "dir      purview   α"
-    assert lines[1] == "CAUSE    OR        0.415037"
-    assert lines[2] == "EFFECT   AND       0.415037"
-
-
-def test_ascii_render_full_card():
-    d = Description(
-        title="Demo",
-        subtitle="φ_s 0.415037",
-        sections=(
-            Section(label=None, rows=(Row("System", "A,B,C"),)),
-            Section(label="Cause", rows=(Row("purview", "(1,1,0)", (("II_c", 3.0),)),)),
-            Section(label="Links", body=(Table(("a", "b"), (("1", "2"),)),)),
-            Section(label="MIP", body=(Inline("{A,BC}"),)),
-        ),
-    )
-    out = ascii_backend.render(d, verbosity=2)
-    lines = out.splitlines()
-    assert lines[0].startswith("╭─ Demo ") and lines[0].endswith("╮")
-    assert lines[-1].startswith("╰") and lines[-1].endswith("╯")
-    widths = {text_width(line) for line in lines}
-    assert len(widths) == 1  # all lines equal width
-    assert "├─ Cause " in out
-    assert "II_c 3" in out
-
-
 def test_html_render_has_scoped_panel_and_escapes():
     d = Description(
         title="Demo<>",
+        compact="",
         subtitle="φ_s 0.415037",
         sections=(Section(label="Cause", rows=(Row("purview", "(1,1,0) & <x>"),)),),
     )
-    out = html_backend.render(d, verbosity=2)
+    out = render_html(d)
     assert 'class="pyphi-card"' in out
     assert "pyphi-section" in out
     assert "Demo&lt;&gt;" in out  # title escaped
     assert "&lt;x&gt;" in out  # value escaped
-    assert "<style" in out  # style block present
-
-
-def test_html_style_injected_once_per_render():
-    out = html_backend.render(Description(title="A"), verbosity=2)
-    assert out.count("<style") == 1
-
-
-def test_render_dispatches_by_backend_name():
-    d = Description(
-        title="Demo",
-        sections=(Section(label=None, rows=(Row("x", 1),)),),
-    )
-    assert render_pkg.render(d, backend="ascii", verbosity=2).startswith("╭")
-    assert 'class="pyphi-card"' in render_pkg.render(d, backend="html", verbosity=2)
-
-
-def test_leaf_ascii_render_is_compact_no_box():
-    d = Description(title="X", compact="2 parts {A,BC}")
-    out = ascii_backend.render(d, verbosity=2)
-    assert out == "2 parts {A,BC}"
-    assert "╭" not in out
-
-
-def test_leaf_html_render_has_leaf_not_card():
-    d = Description(title="X", compact="2 parts {A,BC}")
-    out = html_backend.render(d, verbosity=2)
-    assert 'class="pyphi-leaf"' in out
-    assert 'class="pyphi-card"' not in out
-
-
-def test_render_unknown_backend_raises():
-    with pytest.raises(KeyError):
-        render_pkg.render(Description(title="x"), backend="rich", verbosity=2)
+    assert out.count("<style>") == 1
 
 
 class _Demo(Displayable):
     def _describe(self, verbosity):  # noqa: ARG002
+        links = Table(
+            headers=("Direction", "α"),
+            rows=(("CAUSE", 0.415037), ("EFFECT", 12.0)),
+            overflow=1200,
+        )
         return Description(
             title="Demo",
-            subtitle="x 1",
-            sections=(Section(label=None, rows=(Row("x", 1),)),),
             compact="Demo(x=1)",
+            subtitle="2 units · AB",
+            sections=(
+                Section(rows=(Row("System", "AB"), Row("φ_s", 0.41503749927884376))),
+                Section(label="Cause", rows=(Row("Specified state", (1, 0)),)),
+                Section(label="Links", body=(links,)),
+                Section(label="MIP", body=(Inline("A | B\nB | A"),)),
+            ),
         )
 
 
-def test_displayable_repr_and_str_match_ascii_card():
-    obj = _Demo()
-    assert repr(obj) == str(obj)
-    assert repr(obj).startswith("╭─ Demo")
+_DEMO_CARD = """\
+╭─ Demo ─────────────────────╮
+│ 2 units · AB               │
+├────────────────────────────┤
+│ System            AB       │
+│ φ_s               0.415037 │
+├─ Cause ────────────────────┤
+│ Specified state   (1, 0)   │
+├─ Links ────────────────────┤
+│ Direction   α              │
+│ CAUSE        0.415037      │
+│ EFFECT      12.0           │
+│ … 1,200 more               │
+├─ MIP ──────────────────────┤
+│ A | B                      │
+│ B | A                      │
+╰────────────────────────────╯"""
 
 
-def test_displayable_low_verbosity_uses_compact():
-    obj = _Demo()
+def test_a_card_as_text():
+    """All values are in one column, and all lines are equally long."""
+    assert repr(_Demo()) == str(_Demo()) == _DEMO_CARD
+
+
+def test_the_lowest_level_of_detail_is_one_line():
     with pyphi.config.override(repr_verbosity=0):
-        assert repr(obj) == "Demo(x=1)"
+        assert repr(_Demo()) == "Demo(x=1)"
+        html = _Demo()._repr_html_()
+    assert '<span class="pyphi-leaf">Demo(x=1)</span>' in html
+    assert 'class="pyphi-card"' not in html
+
+
+def test_a_description_without_sections_is_one_line():
+    description = Description(title="Demo", compact="2 parts: A | BC")
+    assert render_text(description) == "2 parts: A | BC"
+    assert '<span class="pyphi-leaf">2 parts: A | BC</span>' in render_html(description)
 
 
 def test_displayable_html_and_mimebundle():
@@ -1044,7 +952,7 @@ def test_iit4_sia_full_verbosity_shows_margins():
 
 
 def test_capped_table_respects_config_and_records_overflow():
-    from pyphi.display.tables import capped_table
+    from pyphi.display import capped_table
 
     items = list(range(100))
     with pyphi.config.override(repr_max_table_rows=10):
@@ -1053,17 +961,12 @@ def test_capped_table_respects_config_and_records_overflow():
     assert t.overflow == 90
 
 
-def test_ascii_table_shows_overflow_line():
-    t = Table(headers=("n",), rows=(("1",), ("2",)), overflow=98)
-    lines = ascii_backend._format_table(t)
-    assert lines[-1] == "… 98 more"
-
-
-def test_html_table_is_scrollable_and_shows_overflow():
-    t = Table(headers=("n",), rows=(("1",),), overflow=5)
-    out = html_backend._table_html(t)
-    assert "pyphi-scroll" in out
-    assert "… 5 more" in out
+def test_html_table_is_scrollable_aligned_and_shows_overflow():
+    out = _Demo()._repr_html_()
+    assert '<div class="pyphi-scroll"><table class="pyphi-table">' in out
+    assert "<td> 0.415037</td>" in out
+    assert "<td>12.0     </td>" in out
+    assert "… 1,200 more" in out
 
 
 def test_ces_distinctions_table_truncates_under_config_cap():
@@ -1424,36 +1327,16 @@ def test_specification_row_label_is_the_same_under_every_version():
         assert "Intrinsic information" not in card
 
 
-def test_ascii_card_shares_one_label_column_across_sections():
-    """Values line up down the whole card, not per section."""
-    d = Description(
-        title="Demo",
-        sections=(
-            Section(label=None, rows=(Row("Φ", 1.5), Row("φ_s", 0.4))),
-            Section(label="System", rows=(Row("Requirement binds", "x"),)),
-        ),
-    )
-    out = ascii_backend.render(d, verbosity=2)
-    lines = out.splitlines()
-    value_cols = [line.index("1.5") for line in lines if "1.5" in line]
-    value_cols += [
-        line.index("x", line.index("binds"))
-        for line in lines
-        if "Requirement binds" in line
-    ]
-    assert len(value_cols) == 2
-    assert len(set(value_cols)) == 1
-
-
 def test_html_card_emits_label_column_width():
     d = Description(
         title="Demo",
+        compact="",
         sections=(
             Section(label=None, rows=(Row("Φ", 1.5),)),
             Section(label="System", rows=(Row("Requirement binds", "x"),)),
         ),
     )
-    out = html_backend.render(d, verbosity=2)
+    out = render_html(d)
     assert 'class="pyphi-card" style="--pc-kcol:17ch"' in out
     assert out.count('<th scope="row" class="pyphi-k" style="width:var(--pc-kcol)"') == 2
 
@@ -1462,9 +1345,10 @@ def test_html_card_key_values_are_table_rows():
     """Key/value rows survive HTML-to-text conversion, which drops CSS grids."""
     d = Description(
         title="Demo",
+        compact="",
         sections=(Section(label=None, rows=(Row("φ_s", 1.5),)),),
     )
-    out = html_backend.render(d, verbosity=2)
+    out = render_html(d)
     assert '<table class="pyphi-kv"><tr><th scope="row"' in out
     assert 'title="φ_s"' in out  # plain-text hint for the subscripted symbol
     assert "φ<sub>s</sub></th>" in out

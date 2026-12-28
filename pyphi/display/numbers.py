@@ -1,9 +1,12 @@
+# pyright: strict
 """How numbers are written in summaries of results."""
 
 import math
+from collections.abc import Iterable
 from decimal import Decimal
 from numbers import Integral
 from numbers import Real
+from typing import Any
 
 SIG_FIGS = 6
 
@@ -25,7 +28,7 @@ def format_count(n: int) -> str:
     return f"{n:,}" if n < 10**12 else f"~{Decimal(int(n)):.2e}"
 
 
-def format_value(value, sig_figs: int = SIG_FIGS) -> str:
+def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:
     """Return a value as text.
 
     Parameters
@@ -58,7 +61,7 @@ def format_value(value, sig_figs: int = SIG_FIGS) -> str:
     return str(value)
 
 
-def format_column(values, sig_figs: int = SIG_FIGS) -> list[str]:
+def format_column(values: Iterable[Any], sig_figs: int = SIG_FIGS) -> list[str]:
     """Return the cells of a table column as text, with the decimal points aligned.
 
     Parameters

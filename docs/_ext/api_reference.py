@@ -22,7 +22,6 @@ INTERNAL_MODULES = frozenset(
         "pyphi.conf.registered",
         "pyphi.display.numbers",
         "pyphi.display.render",
-        "pyphi.display.tables",
         "pyphi.mcp.agents",
         "pyphi.mcp.content",
         "pyphi.mcp.install",

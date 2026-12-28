@@ -93,6 +93,7 @@ def test_rendered_card_subscripts_only_symbols():
     label = "pre_synaptic"
     description = Description(
         title=f"Demo {label}",
+        compact="",
         subtitle=f"3 units · {label}",
         sections=(
             Section(
@@ -102,7 +103,7 @@ def test_rendered_card_subscripts_only_symbols():
             ),
         ),
     )
-    out = html_backend.render(description, verbosity=2)
+    out = html_backend.render(description)
     assert re.findall(r"<sub>([^<]*)</sub>", out) == ["s", "d"]
     # Title, subtitle, section label, row label, table header.
     assert out.count(label) == 5

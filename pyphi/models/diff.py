@@ -24,10 +24,10 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import Table
+from pyphi.display import capped_table
 from pyphi.display import tone_of
 from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.provenance import _use_recorded_precision
 
 from . import cmp

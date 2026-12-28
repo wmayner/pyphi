@@ -58,8 +58,8 @@ from .display import Description
 from .display import Displayable
 from .display import Row
 from .display import Section
+from .display import capped_table
 from .display.numbers import format_value
-from .display.tables import capped_table
 from .models import cmp
 from .models import fmt
 from .models.distinctions import ResolvedDistinctions

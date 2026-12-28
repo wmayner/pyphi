@@ -12,8 +12,8 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.models import fmt
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame

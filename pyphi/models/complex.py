@@ -16,9 +16,9 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import capped_table
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.provenance import _recorded_formalism
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
