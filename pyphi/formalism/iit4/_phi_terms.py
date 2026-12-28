@@ -26,7 +26,6 @@ fraction is one.
 
 from __future__ import annotations
 
-import functools
 import math
 from collections.abc import Collection
 from collections.abc import Sequence
@@ -38,6 +37,7 @@ from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi import utils
+from pyphi.cache import cache
 from pyphi.direction import Direction
 
 UNIT_ROUNDOFF = 2.0**-53
@@ -375,7 +375,7 @@ def phi_terms(
     )
 
 
-@functools.lru_cache(maxsize=64)
+@cache(maxsize=64)
 def severed_weight(alphabet_sizes: tuple[int, ...]) -> NDArray[np.float64]:
     """Return what a target adds to the maximum possible φ for each set it keeps.
 

@@ -39,12 +39,6 @@ _IIT_BOOL_FIELDS = (
     "single_micro_units_with_selfloops_have_phi",
 )
 
-REMOVED_ACTUAL_CAUSATION_FIELDS = frozenset({"background_scheme", "alpha_aggregation"})
-"""Names that are not options of :class:`ActualCausationConfig` but may appear
-under ``formalism.actual_causation`` in a configuration file or in the
-configuration saved with a result. Each named a choice with a single value, so
-dropping the key on load loses nothing."""
-
 
 @read_only
 @dataclass(frozen=True)

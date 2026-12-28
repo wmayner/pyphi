@@ -29,7 +29,6 @@ system, and the first that the search finds for a larger one.
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,8 +39,7 @@ from numpy.typing import NDArray
 
 from pyphi import combinatorics
 from pyphi import resolve_ties
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.cache.registry import register as _register_cache
+from pyphi.cache import cache
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
@@ -124,7 +122,7 @@ def _solver(n_units: int) -> str:
 # ---- tabulated partitions ----
 
 
-@functools.lru_cache(maxsize=MAX_TABULATED_UNITS)
+@cache(maxsize=MAX_TABULATED_UNITS)
 def partition_table(n_units: int) -> NDArray[np.intp]:
     """Tabulate the partitions of a system.
 
@@ -156,9 +154,6 @@ def partition_table(n_units: int) -> NDArray[np.intp]:
     table = np.concatenate(rows)
     table.setflags(write=False)
     return table
-
-
-_register_cache(_FunctoolsCacheAdapter("kernel.system_partition_table", partition_table))
 
 
 # ---- the minimum partition of a system ----

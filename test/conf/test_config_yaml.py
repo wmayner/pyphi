@@ -623,9 +623,10 @@ class TestAFileThatCannotBeApplied:
         assert "yaml." not in last_line
 
 
-class TestRemovedActualCausationOptions:
-    """``background_scheme`` and ``alpha_aggregation`` are not options, and a
-    file that still sets them under ``formalism.actual_causation`` loads."""
+class TestRemovedOptions:
+    """Release candidates of PyPhi 2.0 wrote options that never affected results.
+
+    They no longer exist, and a file that still sets them loads."""
 
     LEGACY = textwrap.dedent("""\
         formalism:
@@ -633,6 +634,8 @@ class TestRemovedActualCausationOptions:
             background_scheme: UNIFORM
             alpha_aggregation: SUBTRACTIVE
             alpha_measure: WPMI
+        infrastructure:
+          cache_potential_purviews: true
         """)
 
     def test_a_file_that_sets_them_loads_and_applies_the_rest(self, tmp_path):
@@ -668,7 +671,8 @@ class TestRemovedActualCausationOptions:
                             "background_scheme": value,
                             "alpha_aggregation": value,
                         }
-                    }
+                    },
+                    "infrastructure": {"cache_potential_purviews": value},
                 }
             )
         )
@@ -686,6 +690,7 @@ class TestRemovedActualCausationOptions:
         [
             "formalism:\n  iit:\n    background_scheme: UNIFORM\n",
             "infrastructure:\n  alpha_aggregation: SUBTRACTIVE\n",
+            "numerics:\n  cache_potential_purviews: true\n",
         ],
     )
     def test_they_are_dropped_only_where_they_used_to_be(self, tmp_path, text):
@@ -697,18 +702,13 @@ class TestRemovedActualCausationOptions:
         assert config.snapshot() == before
 
     def test_the_removed_names_are_registered_as_removed_and_are_not_fields(self):
-        from dataclasses import fields
-
-        from pyphi.conf import ActualCausationConfig
-        from pyphi.conf._field_routing import FIELD_TO_LAYER
+        from pyphi.conf._field_routing import IGNORED_OPTIONS
         from pyphi.conf._field_routing import REMOVED_FIELDS
-        from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 
-        removed = set(REMOVED_ACTUAL_CAUSATION_FIELDS)
-        assert removed == {"background_scheme", "alpha_aggregation"}
-        assert removed <= set(REMOVED_FIELDS)
-        assert not removed & {field.name for field in fields(ActualCausationConfig)}
-        assert not removed & set(FIELD_TO_LAYER)
+        assert {path.rsplit(".", 1)[-1] for path in IGNORED_OPTIONS} <= set(
+            REMOVED_FIELDS
+        )
+        assert not IGNORED_OPTIONS & set(config)
 
     def test_a_written_file_does_not_contain_them(self, tmp_path):
         import yaml
@@ -722,8 +722,7 @@ class TestRemovedActualCausationOptions:
             "mechanism_partition_scheme",
             "partitioned_repertoire_scheme",
         }
-        assert not [path for path in config if "background_scheme" in path]
-        assert not [path for path in config if "alpha_aggregation" in path]
+        assert "cache_potential_purviews" not in written["infrastructure"]
         before = config.snapshot()
         config.load_yaml(path)
         assert config.snapshot() == before
@@ -737,4 +736,5 @@ class TestRemovedActualCausationOptions:
         data = asdict(snapshot)
         data["formalism"]["actual_causation"]["background_scheme"] = "UNIFORM"
         data["formalism"]["actual_causation"]["alpha_aggregation"] = "SUBTRACTIVE"
+        data["infrastructure"]["cache_potential_purviews"] = True
         assert ConfigSnapshot.from_builtins(data) == snapshot

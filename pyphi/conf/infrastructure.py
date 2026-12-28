@@ -39,7 +39,6 @@ _NUMPY_SCALAR = (np.bool_, np.integer)
 _BOOL_FIELDS = (
     "parallel",
     "cache_repertoires",
-    "cache_potential_purviews",
     "cache_macro_construction",
     "clear_system_caches_after_computing_sia",
     "disk_cache_results",
@@ -234,10 +233,10 @@ class InfrastructureConfig:
     growing, as a percentage from ``0`` to ``100`` of the memory that is
     available to it (default ``50``). The memory available is the limit set by a
     container or a cluster's scheduler, if there is one, or else the computer's
-    memory. Above the limit, each new entry replaces those that have gone unused
-    for longest; with ``0`` the caches stay empty. Worker processes on the same
-    computer share what the main process leaves. Only the caches follow this
-    limit, so an analysis can use more."""
+    memory. The limit applies to repertoires and to the intermediate results of
+    macro units; with ``0``, none are kept. The other caches are small. Worker
+    processes on the same computer share what the main process leaves. An
+    analysis itself can use more than the limit."""
     memory_ceiling_bytes: int | None = None
     """The limit of ``memory_ceiling_percentage`` as a number of bytes for each
     process, which takes the place of the percentage if it is set (default
@@ -248,9 +247,6 @@ class InfrastructureConfig:
     """Whether to keep the repertoires that are computed for a system, so that they
     can be used again (default ``True``). ``False`` saves memory, but each
     repertoire is then computed every time it is needed."""
-    cache_potential_purviews: bool = True
-    """Whether to keep the list of purviews that each mechanism of a substrate can
-    have, given the connections (default ``True``)."""
     cache_macro_construction: bool = True
     """Whether to keep intermediate results when macro units are constructed, so
     that candidates with the same micro units and grain can share them (default
@@ -417,8 +413,8 @@ class InfrastructureConfig:
             ceiling_bytes = _coerce_int(self, "memory_ceiling_bytes")
             if ceiling_bytes < 0:
                 raise ValueError(
-                    "memory_ceiling_bytes must be a number of bytes (0 keeps the "
-                    f"caches empty) or None; got {ceiling_bytes}"
+                    "memory_ceiling_bytes must be a number of bytes (0 or more) "
+                    f"or None; got {ceiling_bytes}"
                 )
         verbosity = _coerce_int(self, "repr_verbosity")
         if verbosity not in _VALID_REPR_VERBOSITY:

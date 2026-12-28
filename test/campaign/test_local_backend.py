@@ -8,11 +8,11 @@ import joblib
 import pytest
 from joblib.externals import loky
 
-from pyphi.cache import cache_utils
 from pyphi.campaign import Campaign
 from pyphi.campaign import DaskBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign.backends import local
+from pyphi.parallel import _resources
 
 
 def exit_if_negative(item):
@@ -65,7 +65,7 @@ def test_number_of_processes_respects_the_limit_on_open_files(tmp_path, monkeypa
 
 
 def cache_ceiling(_item):
-    return cache_utils._ceiling_bytes()
+    return _resources.memory_ceiling()
 
 
 def test_processes_share_the_memory_for_caches(tmp_path, monkeypatch):

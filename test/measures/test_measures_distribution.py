@@ -801,23 +801,3 @@ def test_emd_rejects_invalid_direction_and_mismatched_shapes():
         distribution.effect_emd(p, q)
     with pytest.raises(ValueError):
         distribution.emd(p, p, direction="NOT_A_DIRECTION")  # type: ignore[arg-type]
-
-
-def test_measure_caches_registered_and_clearable():
-    import pyphi
-
-    expected_caches = {
-        "measures.hamming_matrices",
-        "measures.distribution_measure_params",
-        "measures.satisfies_distribution_measure",
-        "measures.satisfies_state_aware_measure",
-        "measures.satisfies_composite_measure",
-        "measures.satisfies_stateful_distribution_measure",
-    }
-    info = pyphi.cache.info()
-    assert expected_caches.issubset(info)
-
-    distribution._cached_hamming_matrix((3, 2))
-    assert pyphi.cache.info()["measures.hamming_matrices"].currsize >= 1
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["measures.hamming_matrices"].currsize == 0

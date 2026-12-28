@@ -46,7 +46,7 @@ def test_clear_system_caches_after_computing_sia_config_option(s, preset):
         cache_repertoires=True,
     ):
         s.sia()
-        assert any(stats["size"] > 0 for stats in s.cache_info().values())
+        assert pyphi_cache.info()["repertoires"].currsize > 0
 
     with config.override(
         **preset,
@@ -55,7 +55,7 @@ def test_clear_system_caches_after_computing_sia_config_option(s, preset):
         cache_repertoires=True,
     ):
         s.sia()
-        assert all(stats["size"] == 0 for stats in s.cache_info().values())
+        assert pyphi_cache.info()["repertoires"].currsize == 0
 
 
 @skip_if_no_emd_backend

@@ -84,7 +84,7 @@ def runtime_budget(
     evaluated one at a time if a faster search gives no answer, to the choice among tied
     causes and effects, and to the number of relations that are listed one by one.
     """
-    from pyphi.cache.cache_utils import memory_limit_bytes
+    from pyphi.parallel._resources import memory_limit
 
     if estimate.system_solver in (
         "searched",
@@ -101,7 +101,7 @@ def runtime_budget(
             "system partitions": partition_limit,
             "Composition work units": COMPOSITION_WORK_LIMIT,
             "concrete relations": min(
-                RELATION_LIMIT, memory_limit_bytes() // (4 * RELATION_BYTES)
+                RELATION_LIMIT, memory_limit() // (4 * RELATION_BYTES)
             ),
         }
     )

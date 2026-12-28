@@ -16,7 +16,6 @@ from pyphi import Direction
 from pyphi import System
 from pyphi import config
 from pyphi import serialize
-from pyphi.core import repertoire_algebra
 from test.hypothesis_utils import POSITIVE_LEVELS
 from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
@@ -82,7 +81,7 @@ class RepertoireQueries(RuleBasedStateMachine):
 
     @rule()
     def evict(self):
-        repertoire_algebra.clear_caches(self.system)
+        self.system.clear_caches()
 
     @rule(fmt=st.sampled_from(["json", "msgpack"]))
     def reload(self, fmt):

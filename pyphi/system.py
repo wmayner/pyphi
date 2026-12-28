@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from pyphi import cache
 from pyphi import connectivity
 from pyphi import exceptions
 from pyphi import graph
@@ -414,8 +415,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         This is the substrate, the state, the units, the background units, the
         connections cut by the partition and the treatment of the background, but no
-        labels. It identifies the system in the cache of repertoires, which equal
-        systems share.
+        labels.
         """
         h = hashlib.blake2b(digest_size=32)
         h.update(self.substrate._fingerprint)
@@ -442,17 +442,6 @@ class System(Displayable, ToPandasMixin, Serializable):
     def _effective_cm(self) -> Any:
         """The connections of :attr:`cm` on which the probabilities depend."""
         return utils.np_immutable(self.partition.apply_cut(self.substrate._effective_cm))
-
-    @cached_property
-    def _purview_fingerprint(self) -> bytes:
-        """A hash of the connections and the units, for the cache of purviews.
-
-        Connections that the transition probabilities don't need are left out.
-        """
-        h = hashlib.blake2b(digest_size=24)
-        h.update(repr((self.substrate.size, self.unit_indices)).encode())
-        h.update(self._effective_cm.tobytes())
-        return h.digest()
 
     def __len__(self) -> int:
         return len(self.unit_indices)
@@ -1988,19 +1977,12 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     # ---- cache surface + serialization ----
 
-    def cache_info(self) -> dict[str, Any]:
-        """Return how many repertoires and related results are cached, for all systems.
-
-        Returns
-        -------
-        dict[str, Any]
-            The statistics of each cache.
-        """
-        return ra.cache_info()
-
     def clear_caches(self) -> None:
-        """Delete the cached repertoires and related results of this system."""
-        ra.clear_caches(self)
+        """Delete the repertoires and related results that are kept for this system."""
+        cache.forget(self)
+        self._tables.clear()
+        for averages in self._averages.values():
+            averages.clear()
 
 
 def _subset(self: System) -> UnitIndices:

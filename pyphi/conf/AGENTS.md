@@ -63,9 +63,8 @@ examples consistent with any new options.
   YAML syntax error (with its line and column), a file that is not a mapping,
   an unknown or misfiled option, and a value an option rejects (with the
   option's dotted path). The configuration is left unchanged.
-- `background_scheme` and `alpha_aggregation` under
-  `formalism.actual_causation` are ignored when a file or a saved result names
-  them (`formalism.REMOVED_ACTUAL_CAUSATION_FIELDS`). Neither is an option:
-  each had a single value and did not affect a result. Written through
-  `config` in code (`config.override(background_scheme=...)`), they raise the
-  "PyPhi 2.0 removed it" `ConfigurationError`.
+- The options in `_field_routing.IGNORED_OPTIONS` are ignored when a file names
+  them. They no longer exist, but release candidates wrote them into files, and
+  they never affected a result. Written through `config` in code
+  (`config.override(background_scheme=...)`), they raise the "PyPhi 2.0 removed
+  it" `ConfigurationError`, like all other options in `REMOVED_FIELDS`.

@@ -379,12 +379,10 @@ def test_loky_worker_timeout_warning_is_not_escalated():
 
 def test_cgroup_hierarchy_rejects_path_traversal(tmp_path):
     """A path with ``..`` must not lead out of the folder of the control groups."""
-    from pyphi._cgroup import cgroup_hierarchy_dirs
+    from pyphi.parallel._resources import _control_groups
 
     root = tmp_path / "cgroup"
-    root.mkdir()
-    proc = tmp_path / "self_cgroup"
-    proc.write_text("0::/../../etc\n")
-    v2_dirs, v1_dirs = cgroup_hierarchy_dirs("cpu", cgroup_root=root, self_cgroup=proc)
-    assert v2_dirs == [root]
-    assert v1_dirs == [root / "cpu"]
+    membership = tmp_path / "membership"
+    membership.write_text("0::/../../etc\n4:memory:/../../etc\n")
+    folders = _control_groups("memory", root, membership)
+    assert folders == ([root], [root / "memory"])

@@ -22,7 +22,6 @@ as ``name`` and not at the parameters.
 
 from __future__ import annotations
 
-import functools
 import inspect
 from typing import TYPE_CHECKING
 from typing import Any
@@ -31,10 +30,7 @@ from typing import runtime_checkable
 
 from numpy.typing import ArrayLike
 
-from pyphi.cache import registry as _cache_registry
-from pyphi.cache.policy import (
-    _FunctoolsCacheAdapter,  # pyright: ignore[reportPrivateUsage]
-)
+from pyphi.cache import cache
 from pyphi.registry import Registry
 
 if TYPE_CHECKING:
@@ -159,19 +155,19 @@ COMPOSITE_PARAMETERS = (
 # are called per partition on the hot path with stable registered-measure
 # singletons; memoizing by function identity collapses the repeated
 # ``inspect.signature`` work to one call per measure.
-@functools.cache
+@cache()
 def satisfies_distribution_measure(func: Callable[..., object]) -> bool:
     """Return whether a function's only required parameters are ``p`` and ``q``."""
     return _required_params(func) == ["p", "q"]
 
 
-@functools.cache
+@cache()
 def satisfies_state_aware_measure(func: Callable[..., object]) -> bool:
     """Return whether a function's only required parameters are ``p`` and ``state``."""
     return _required_params(func) == ["p", "state"]
 
 
-@functools.cache
+@cache()
 def satisfies_composite_measure(func: Callable[..., object]) -> bool:
     """Return whether a function's required parameters are those of a composite measure.
 
@@ -181,22 +177,10 @@ def satisfies_composite_measure(func: Callable[..., object]) -> bool:
     return _required_params(func) == list(COMPOSITE_PARAMETERS)
 
 
-@functools.cache
+@cache()
 def satisfies_stateful_distribution_measure(func: Callable[..., object]) -> bool:
     """Return whether a function's required parameters are ``p``, ``q`` and ``state``."""
     return _required_params(func) == ["p", "q", "state"]
-
-
-for _cache_name, _cached_fn in (
-    ("measures.satisfies_distribution_measure", satisfies_distribution_measure),
-    ("measures.satisfies_state_aware_measure", satisfies_state_aware_measure),
-    ("measures.satisfies_composite_measure", satisfies_composite_measure),
-    (
-        "measures.satisfies_stateful_distribution_measure",
-        satisfies_stateful_distribution_measure,
-    ),
-):
-    _cache_registry.register(_FunctoolsCacheAdapter(_cache_name, _cached_fn))
 
 
 class MeasureRegistry(Registry[Any]):

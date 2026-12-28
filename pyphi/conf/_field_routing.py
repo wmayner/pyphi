@@ -16,7 +16,6 @@ import difflib
 from dataclasses import fields
 from typing import Any
 
-from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 from pyphi.conf.formalism import ActualCausationConfig
 from pyphi.conf.formalism import FormalismConfig
 from pyphi.conf.formalism import IITConfig
@@ -112,15 +111,24 @@ REMOVED_FIELDS: dict[str, str] = {
     "log_file_level": "call pyphi.enable_logging(level, file)",
     "log_stdout_level": "call pyphi.enable_logging(level, file)",
     "validate_json_version": "",
-    **dict.fromkeys(
-        sorted(REMOVED_ACTUAL_CAUSATION_FIELDS),
-        "it had a single value and did not affect results",
-    ),
+    "alpha_aggregation": "it had a single value and did not affect results",
+    "background_scheme": "it had a single value and did not affect results",
+    "cache_potential_purviews": "looking the purviews up took longer than finding them",
 }
 """What to do in place of each option that was removed.
 
 The keys are the earlier names in lower case. The text is empty if there is
 nothing to say."""
+
+IGNORED_OPTIONS = frozenset(
+    {
+        "formalism.actual_causation.alpha_aggregation",
+        "formalism.actual_causation.background_scheme",
+        "infrastructure.cache_potential_purviews",
+    }
+)
+"""Removed options that a configuration file may still contain, because release
+candidates of PyPhi 2.0 wrote them. They never affected results."""
 
 
 def _build_field_map() -> dict[str, tuple[str, str | None]]:

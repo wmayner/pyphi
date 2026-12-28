@@ -5,11 +5,11 @@ from functools import partialmethod
 
 import pytest
 
-from pyphi.cache.cache_utils import memory_limit_bytes
 from pyphi.conf import config
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
+from pyphi.parallel._resources import memory_limit
 from pyphi.parallel._workers import DaskWorkers
 
 distributed = pytest.importorskip("distributed")
@@ -123,5 +123,5 @@ def test_a_task_does_not_wait_for_other_tasks(dask_client):
 
 def test_memory_limit_is_that_of_the_dask_worker(dask_client):
     workers = dask_client.scheduler_info()["workers"].values()
-    limit = dask_client.submit(memory_limit_bytes).result()
+    limit = dask_client.submit(memory_limit).result()
     assert limit in {worker["memory_limit"] for worker in workers}

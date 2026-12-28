@@ -33,7 +33,7 @@ from pyphi import exceptions
 from pyphi import utils
 from pyphi import validate
 from pyphi._units import is_sequence
-from pyphi.cache.content import ContentCache
+from pyphi.cache import ObjectCache
 from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm._support import require_predecessor
 from pyphi.core.tpm.factored import FactoredTPM
@@ -61,7 +61,7 @@ def _patron_units(units) -> dict[int, int]:
     return out
 
 
-_CONSTRUCTION_CACHE = ContentCache("macro.construction")
+_CONSTRUCTION_CACHE = ObjectCache("macro.construction")
 
 
 def _apportionment_key(units) -> tuple:
@@ -146,17 +146,15 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
     patron structure. When Step 2 groups states by their constituent
     outputs, the groups depend on the inner maps and the result is local
     to this call. The other cases share tables of final states or full
-    histories. These tables are cached separately for a given substrate
-    fingerprint, footprint, grain and apportionment. Different grains
+    histories. These tables are cached separately for a given substrate,
+    footprint, grain and apportionment. Different grains
     share the discounted transition matrix. At ``micro_grain == 1`` the
     remaining ``n - m`` units sum
     out analytically, so the ``(2**n, 2**n)`` transition matrix is bypassed
     and only the constituents' input axes have extent two. The last axis
     indexes the sequence class. For every grain the result
     retains a factor of ``_FORWARD_SCALE`` until the final contraction.
-    Entries are evicted when the last live
-    substrate carrying the fingerprint is garbage-collected. Cached arrays
-    are immutable. Disabled (no reads or writes) when
+    Cached arrays are immutable. Nothing is cached when
     ``config.infrastructure.cache_macro_construction`` is off.
     """
     from pyphi.conf import config as _config
@@ -174,13 +172,8 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
         if not _config.infrastructure.cache_macro_construction:
             return compute_tau1()
 
-        fingerprint = substrate._fingerprint
-        _CONSTRUCTION_CACHE.observe(substrate, fingerprint)
-        # The result has an axis of extent two for each input in the units' tables. Equal
-        # substrates can have tables with and without an axis that has no effect.
-        inputs = tuple(factored.parents(i) for i in unit.micro_constituents)
-        return _CONSTRUCTION_CACHE.get_or_compute(
-            fingerprint, ("sequence", unit.micro_constituents, 1, inputs), compute_tau1
+        return _CONSTRUCTION_CACHE.get(
+            substrate, ("sequence", unit.micro_constituents, 1), compute_tau1
         )
 
     def compute_transition():
@@ -212,13 +205,11 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
     if not _config.infrastructure.cache_macro_construction:
         return sequences(compute_transition())
 
-    fingerprint = substrate._fingerprint
     app_key = _apportionment_key(units)
-    _CONSTRUCTION_CACHE.observe(substrate, fingerprint)
 
     def compute_sequence():
-        transition = _CONSTRUCTION_CACHE.get_or_compute(
-            fingerprint,
+        transition = _CONSTRUCTION_CACHE.get(
+            substrate,
             ("transition", unit.micro_constituents, app_key),
             compute_transition,
         )
@@ -229,8 +220,8 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
         # different letters to exactly the same microscopic state.
         return compute_sequence()
 
-    return _CONSTRUCTION_CACHE.get_or_compute(
-        fingerprint,
+    return _CONSTRUCTION_CACHE.get(
+        substrate,
         (
             "final" if final_only else "sequence",
             unit.micro_constituents,

@@ -28,8 +28,6 @@ from numpy.typing import NDArray
 
 from . import combinatorics
 from .cache import cache
-from .cache.policy import _FunctoolsCacheAdapter
-from .cache.registry import register as _register_cache
 from .conf import config, fallback
 from .direction import Direction
 from .models.partitions import (
@@ -45,7 +43,6 @@ from .models.partitions import (
 from .registry import Registry
 
 
-@cache()
 def bipartition_indices(N: int) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
     """Return every way to split ``range(N)`` into two parts.
 
@@ -111,7 +108,6 @@ def bipartition(seq: Sequence, nontrivial: bool = False) -> list[tuple[tuple, tu
     ]
 
 
-@cache()
 def directed_bipartition_indices(
     N: int,
 ) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
@@ -239,7 +235,6 @@ def directed_bipartition_of_one(seq):
     )
 
 
-@cache()
 def directed_tripartition_indices(
     N: int,
 ) -> list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]]:
@@ -1198,7 +1193,7 @@ def _part_directions_chunk(n_parts: int, start: int, stop: int) -> NDArray[np.in
     return assignments[keep]
 
 
-@functools.cache
+@cache()
 def _part_directions(n_parts: int) -> NDArray[np.int8]:
     """Return the direction assignments that sever distinct connections.
 
@@ -1225,9 +1220,6 @@ def _part_directions(n_parts: int) -> NDArray[np.int8]:
     result = _part_directions_chunk(n_parts, 0, 3**n_parts)
     result.setflags(write=False)
     return result
-
-
-_register_cache(_FunctoolsCacheAdapter("partition.part_directions", _part_directions))
 
 
 def _direction_chunks(

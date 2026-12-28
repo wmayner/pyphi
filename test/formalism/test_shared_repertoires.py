@@ -87,19 +87,18 @@ def test_shared_cause_likelihoods_match_direct_repertoires():
     """Keep every binary mean and product in direct arithmetic order."""
     system = System(random_substrate(SEED, (2,) * 4), (1, 0, 1, 0))
     purviews = tuple(powerset(system.unit_indices, nonempty=True))
-    with ra.transient_repertoires():
-        for mechanism in purviews:
-            forward = _cause_purviews.by_purview(system, mechanism, purviews)
-            assert forward is not None
-            for p in purviews:
-                actual = forward(p)
-                expected = ra.forward_cause_repertoire(system, mechanism, p)
-                # It must not keep the table of all purviews in memory.
-                assert actual.base.size == actual.size
-                assert not actual.flags.writeable
-                np.testing.assert_array_equal(actual, expected, strict=True)
-                assert actual.sum() == expected.sum()
-                assert actual.mean() == expected.mean()
+    for mechanism in purviews:
+        forward = _cause_purviews.by_purview(system, mechanism, purviews)
+        assert forward is not None
+        for p in purviews:
+            actual = forward(p)
+            expected = ra.forward_cause_repertoire(system, mechanism, p)
+            # It must not keep the table of all purviews in memory.
+            assert actual.base.size == actual.size
+            assert not actual.flags.writeable
+            np.testing.assert_array_equal(actual, expected, strict=True)
+            assert actual.sum() == expected.sum()
+            assert actual.mean() == expected.mean()
 
 
 def test_shared_cause_scope():

@@ -5,11 +5,7 @@
 # classes public, that name needs an entry of its own in docs/reference/api.md.
 INTERNAL_MODULES = frozenset(
     {
-        "pyphi.cache.cache_utils",
-        "pyphi.cache.content",
         "pyphi.cache.disk",
-        "pyphi.cache.policy",
-        "pyphi.cache.registry",
         "pyphi.campaign.backends.base",
         "pyphi.campaign.campaign",
         "pyphi.campaign.collector",

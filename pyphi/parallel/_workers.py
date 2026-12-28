@@ -23,11 +23,11 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
 
-from pyphi.cache import cache_utils
 from pyphi.conf import config
 from pyphi.conf.registered import entries_to_send
 from pyphi.conf.registered import install_entries
 
+from . import _resources
 from ._pool import process_pool
 from ._pool import thread_pool
 from ._resources import get_num_processes
@@ -130,11 +130,11 @@ def _run_in_process(data: bytes, chunk: Sequence[Item]) -> tuple[Any, int, bool]
     """Evaluate a chunk in another process."""
     job, entries, memory_share = _loads(data)
     install_entries(entries)
-    token = cache_utils._worker_share.set(memory_share)
+    token = _resources.worker_share.set(memory_share)
     try:
         return job.run(chunk)
     finally:
-        cache_utils._worker_share.reset(token)
+        _resources.worker_share.reset(token)
 
 
 def _run_with_warnings(data: bytes, chunk: Sequence[Item]) -> tuple[Any, list[Any]]:
@@ -162,9 +162,7 @@ class ProcessWorkers:
         self.count = count
 
     def start(self, job: Job) -> None:
-        infrastructure = job.settings.infrastructure
-        share = cache_utils._local_worker_share(self.count, infrastructure)
-        self._data = _dumps(job, share)
+        self._data = _dumps(job, _resources.share_memory(self.count))
         self._pool = process_pool(self.count)
 
     def submit(self, chunk: Sequence[Item]) -> Any:

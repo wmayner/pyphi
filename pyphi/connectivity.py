@@ -10,14 +10,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from collections.abc import Iterable
-from functools import lru_cache
 
 import numpy as np
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.cache.registry import register as _register_cache
+from pyphi.cache import cache
 from pyphi.direction import Direction
 
 
@@ -150,7 +148,7 @@ def relevant_connections(
     return cm
 
 
-@lru_cache(maxsize=8)
+@cache(maxsize=8)
 def _row_masks(
     shape: tuple[int, ...], dtype: np.dtype, edges: bytes
 ) -> tuple[list[int], list[int]]:
@@ -160,9 +158,6 @@ def _row_masks(
     return [int.from_bytes(row, "little") for row in packed], [
         1 << j for j in range(shape[1])
     ]
-
-
-_register_cache(_FunctoolsCacheAdapter("connectivity.row_masks", _row_masks))
 
 
 def _cm_masks(cm: ArrayLike) -> tuple[list[int], list[int]]:

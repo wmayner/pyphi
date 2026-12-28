@@ -188,9 +188,7 @@ def test_accumulate_minimum_among_subsets_multiplicity(multiplicity, with_marked
     )
 
 
-def test_combinatorial_count_guards_and_cache_registration():
-    import pyphi
-
+def test_combinatorial_count_guards():
     with pytest.raises(ValueError, match="nonnegative"):
         combinatorics.num_subsets_larger_than_one_element(-1)
     with pytest.raises(ValueError, match="nonnegative"):
@@ -210,9 +208,3 @@ def test_combinatorial_count_guards_and_cache_registration():
 
     assert combinatorics.stirling_second(4, 2) == 7
     assert combinatorics.joint_partition_count(2, 2) == 9
-    info = pyphi.cache.info()
-    assert "combinatorics.stirling_second_row" in info
-    assert "combinatorics.joint_partition_count" in info
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["combinatorics.stirling_second_row"].currsize == 0
-    assert pyphi.cache.info()["combinatorics.joint_partition_count"].currsize == 0

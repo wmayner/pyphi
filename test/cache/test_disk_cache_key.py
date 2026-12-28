@@ -180,20 +180,3 @@ def test_every_registered_function_of_pyphi_has_an_identity():
                 with config.override({f"iit.{option}": name}, validate_config=False):
                     key = disk.result_cache_key(system, "sia", config.snapshot())
                 assert key is not None, (option, name)
-
-
-def test_disk_cache_reports_the_size_of_its_files(tmp_path, monkeypatch):
-    from pyphi import constants
-    from pyphi.cache import registry
-
-    monkeypatch.setattr(constants, "DISK_CACHE_LOCATION", tmp_path)
-    cache = disk.DiskCache("test.disk_nbytes", "nbytes_sub")
-    try:
-        assert cache.info().nbytes == 0
-        cache.put("entry1", b"hello world")
-        (file,) = (tmp_path / "nbytes_sub").iterdir()
-        assert cache.info().nbytes == file.stat().st_size > 0
-        cache.clear()
-        assert cache.info().nbytes == 0
-    finally:
-        registry.unregister("test.disk_nbytes")

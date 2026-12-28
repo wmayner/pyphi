@@ -74,8 +74,8 @@ visualize = [
 emd = ["pot>=0.9.6"]
 # xarray 2024.1.0 emits a NumPy deprecation warning at import under NumPy 2.1.
 xarray = ["xarray>=2024.2"]
-# Parquet files: `save_dataframe`, and saving or loading sweep and optimization
-# results, whose tables are stored as parquet.
+# Parquet files: `pyphi.provenance.save_data`, and saving or loading sweep and
+# optimization results, whose tables are stored as parquet.
 parquet = ["pyarrow>=18.1"]
 # Model Context Protocol server exposing PyPhi to AI agents (`pyphi-mcp`).
 # Capped below 2.0, which removes the `mcp.server.fastmcp` module the server
@@ -254,8 +254,6 @@ max-statements = 100
 "pyphi/mcp/install.py" = ["T201"]
 "pyphi/mcp/agents.py" = ["T201"]
 "scripts/**/*.py" = ["T201"]
-# Allow sentinel object() in cache_utils (standard pattern from functools)
-"pyphi/cache/cache_utils.py" = ["B008"]
 # Allow unused kwargs in substrate generator (interface requirement)
 "pyphi/substrate_generator/unit_functions.py" = ["ARG001"]
 "pyphi/substrate_generator/ising.py" = ["ARG001"]
