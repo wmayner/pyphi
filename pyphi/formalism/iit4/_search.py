@@ -788,7 +788,7 @@ def minimum_partitions(
     except _StopError as stop:
         (rows,) = stop.args
     if lowest and floor is None and values.phi(rows).min() <= 0:
-        row = _lowest(partitions, values)
+        row = _lowest(partitions, values, rows[0])
         rows = np.stack([row, rows[0] if (rows[0] != row).any() else rows[1]])
     return rows, False
 
@@ -830,13 +830,10 @@ def _up_to_runner_up(
     least = max(evaluate.least, 0.0)
     width = 1e-3 * (least or values.selectivity)
     start = evaluate.following or least + width
-    # How far the threshold stays below the runner-up, so that others that tie with it
-    # aren't listed.
-    distance = 0.0
+    # The value of a runner-up with which too many others tie to list them.
+    crowded: float | None = None
     while True:
-        rows, normalized, reached, finished = _listed(
-            partitions, evaluate, start, limit, distance
-        )
+        rows, normalized, reached, finished = _listed(partitions, evaluate, start, limit)
         least, following = max(evaluate.least, 0.0), evaluate.following
         if finished:
             if following is not None:
@@ -849,10 +846,10 @@ def _up_to_runner_up(
             start = least + width
         elif reached < start * (1 - 1e-9):
             start = reached
-        elif following is not None and not distance:
+        elif following is not None and following != crowded:
             # Too many tie as the runner-up. One of them is known, and is enough.
-            distance = _clear_of_ties(values, following)
-            start = following - distance
+            crowded = following
+            start = following - _clear_of_ties(values, following)
             if start <= least + evaluate.tie_width(least):
                 raise TooManyPartitions
         else:
@@ -862,7 +859,7 @@ def _up_to_runner_up(
                 _end_with_finest(partitions, evaluate, rows, normalized, width)
             if evaluate.least >= before:
                 raise TooManyPartitions
-            start, distance = evaluate.following or before, 0.0
+            start, crowded = evaluate.following or before, None
 
 
 def _clear_of_ties(values: PartitionPhi, value: float) -> float:
@@ -902,11 +899,7 @@ def _end_with_finest(
 
 
 def _listed(
-    partitions: Partitions,
-    evaluate: _Evaluator,
-    start: float,
-    limit: int,
-    distance: float,
+    partitions: Partitions, evaluate: _Evaluator, start: float, limit: int
 ) -> tuple[NDArray[np.intp], NDArray[np.float64], float, bool]:
     """List the partitions up to a threshold, which falls with the runner-up's value.
 
@@ -933,7 +926,7 @@ def _listed(
                 continue
             found.append((rows, evaluate(rows)))
             if evaluate.following is not None:
-                threshold.value = min(threshold.value, evaluate.following - distance)
+                threshold.value = min(threshold.value, evaluate.following)
             n_listed += len(rows)
             lowered = threshold.value < 0.99 * start
             if n_listed > limit or (n_listed > MAX_NEAR and lowered):
@@ -952,13 +945,15 @@ def _listed(
     return rows[keep], normalized[keep], reached, finished
 
 
-def _lowest(partitions: Partitions, values: PartitionPhi) -> NDArray[np.intp]:
+def _lowest(
+    partitions: Partitions, values: PartitionPhi, row: NDArray[np.intp]
+) -> NDArray[np.intp]:
     """Return a partition with the lowest φ relative to its maximum, up to rounding.
 
-    Lower and lower values are followed until none is lower by more than rounding can
-    explain.
+    Lower and lower values are followed from a partition over which φ isn't positive,
+    until none is lower by more than rounding can explain.
     """
-    row, value = np.zeros(0, dtype=np.intp), math.inf
+    value = float(values.phi(row[None])[0] / values.maximum(row[None])[0])
 
     def lower() -> Iterator[tuple[NDArray[np.intp], PhiTerms, float]]:
         threshold = Threshold(min(value, 0.0), values.weight, strict=True)
