@@ -135,6 +135,9 @@ pd.concat(
 The restricted set doesn't contain the partition that separates C from the inputs it gets.
 A system that is reducible then appears to be integrated.
 
+Under IIT 4.0, a partition must leave some part of the system without outputs to the
+rest. Anything else that your function yields is left out.
+
 ## A different rule for ties
 
 A tie rule takes a candidate and returns the value to compare. This one prefers purviews

@@ -2189,13 +2189,14 @@ def _find_mip(
             unit_labels=system.unit_labels,
             partition_scheme=partition_scheme,
         )
-        if getattr(scheme, "may_yield_non_disconnecting_cuts", False):
-            keep = partial(_disconnects, system)
-        elif scheme is directed_set_partitions:
+        if scheme is directed_set_partitions:
             total = combinatorics.directed_set_partition_count(
                 len(system),
                 include_total=bool(config.formalism.iit.system_partition_include_total),
             )
+        else:
+            # Every directed set partition disconnects the system. Others may not.
+            keep = partial(_disconnects, system)
     if total is not None:
         _work.charge("system partitions", total)
     selectivity = None
