@@ -1991,7 +1991,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         **kwargs : Any
             ``purviews``: consider only these purviews. ``max_order``: consider only
             purviews of at most this many units. ``purview_indices``: consider only
-            purviews of these units.
+            purviews of these units, given as indices or labels.
 
         Returns
         -------
@@ -2001,6 +2001,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism = self._coerce_units(mechanism)
         if kwargs.get("purviews") is not None:
             kwargs["purviews"] = unit_groups(self._coerce_units, kwargs["purviews"])
+        if kwargs.get("purview_indices") is not None:
+            units = coerce_units(self.substrate, kwargs["purview_indices"])
+            kwargs["purview_indices"] = units
         return ra.potential_purviews(self, direction, mechanism, **kwargs)
 
     def indices2units(self, indices: Any) -> Any:

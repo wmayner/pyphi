@@ -179,6 +179,17 @@ def test_connectivity_matrices_are_read_only(s, name):
         getattr(s, name)[0, 2] = 0
 
 
+def test_purview_units_can_be_labels(standard):
+    system = System(standard, (1, 0, 0))
+    expected = system.potential_purviews(Direction.CAUSE, (2,), purview_indices=(0, 1))
+    assert expected == ((0,), (1,), (0, 1))
+    labels = system.unit_labels.coerce_to_labels((0, 1))
+    found = system.potential_purviews(Direction.CAUSE, (2,), purview_indices=labels)
+    assert found == expected
+    with pytest.raises(ValueError, match="out of range"):
+        system.potential_purviews(Direction.CAUSE, (2,), purview_indices=(7,))
+
+
 def test_specify_elements_with_labels(standard):
     substrate = Substrate(standard.joint_tpm(), unit_labels=("A", "B", "C"))
     system = System(substrate, (0, 0, 0), subset=("B", "C"))
