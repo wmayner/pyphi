@@ -104,12 +104,14 @@ mystnb:
     alt: >-
       Drawing of a network of three units. A and B are blue and drive each other. C is
       gray. A drives C, C drives B, and each unit is also connected to itself.
-tags: [light-figure]
 ---
 positions = {"A": (0, 0), "B": (2, 0), "C": (1, 1.5)}
 
 figure, axes = pyphi.visualize.plot_system(system, pos=positions)
 ```
+
+An arrow from one unit to another means that the next state of the second depends on the
+first. Without `pos`, the units are on a circle, in their order.
 
 A plot of the substrate shows how likely each next state is. Each row is a current state and
 each column a next state, with the first unit written first:

@@ -320,12 +320,7 @@ def render_plot(
         elif kind == "connectivity":
             substrate = get_substrate(target)
             plt = require_pyplot()
-            canvas = plt.figure()
-            try:
-                fig, _ = visualize.plot_graph(substrate.to_networkx(), ax=canvas.gca())
-            except BaseException:
-                plt.close(canvas)
-                raise
+            fig = visualize.plot_system(substrate)[0]
         elif kind == "tpm":
             substrate = get_substrate(target)
             check_tpm_plot_size(substrate)

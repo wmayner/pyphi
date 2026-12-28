@@ -274,14 +274,11 @@ class IIT3SystemIrreducibilityAnalysis(
         return ResultDiff(
             subject=f"ΔΦ = {format_value(common['delta_phi'])}",
             level="system",
-            delta_phi=common["delta_phi"],
-            mip_changed=common["mip_changed"],
             changes=()
             if self.distinctions is None or other.distinctions is None
             else tuple(_distinction_changes(self.distinctions, other.distinctions)),
-            config_diff=common["config_diff"],
-            substrate_note=common["substrate_note"],
             delta_phi_label="ΔΦ",
+            **common,
         )
 
     def print(self):

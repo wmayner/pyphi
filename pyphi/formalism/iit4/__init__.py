@@ -1079,12 +1079,9 @@ class SystemIrreducibilityAnalysis(
         return ResultDiff(
             subject=f"Δφ_s = {format_value(common['delta_phi'])}",
             level="system",
-            delta_phi=common["delta_phi"],
-            mip_changed=common["mip_changed"],
             binding_direction_changed=self._binding_direction_changed(other),
             changes=_system_state_changes(self, other),
-            config_diff=common["config_diff"],
-            substrate_note=common["substrate_note"],
+            **common,
         )
 
 

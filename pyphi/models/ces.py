@@ -46,7 +46,9 @@ from . import cmp
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
+from .diff import _difference
 from .diff import _distinction_changes
+from .diff import _relation_changes
 from .diff import _system_state_changes
 from .distinctions import DISTINCTION_HEADER_TONES
 from .distinctions import DISTINCTION_HEADERS
@@ -962,16 +964,7 @@ class CauseEffectStructure(
         if not isinstance(a_rels, AnalyticalRelations) and not isinstance(
             b_rels, AnalyticalRelations
         ):
-            a_set = set(a_rels)  # pyright: ignore[reportArgumentType]  # non-analytical relations are iterable
-            b_set = set(b_rels)
-            changes.extend(
-                Change("relation_lost", tuple(sorted(r.mechanisms)), a_value=r.phi)
-                for r in a_set - b_set
-            )
-            changes.extend(
-                Change("relation_gained", tuple(sorted(r.mechanisms)), b_value=r.phi)
-                for r in b_set - a_set
-            )
+            changes += _relation_changes(a_rels, b_rels)
         return tuple(changes)
 
     def diff(self, other) -> ResultDiff:
@@ -988,7 +981,9 @@ class CauseEffectStructure(
         Relations are compared by their number and Σφ_r, in total and for each
         degree (the number of distinctions that a relation joins). By default,
         structures hold their relations in closed form. The individual relations
-        gained and lost are listed only if neither structure does.
+        gained, lost or changed are listed only if neither structure does. A
+        relation is identified by the mechanisms of its distinctions, and is
+        changed if its φ_r or its purview differs.
 
         Parameters
         ----------
@@ -1026,27 +1021,25 @@ class CauseEffectStructure(
                 "quantities"
             )
         common = _diff_common(self.sia, other.sia)
-        if mine == "Φ":
-            # IIT 3.0: Φ is the system-level value on the SIA.
-            delta_big_phi = None
-            headline = common["delta_phi"]
-        else:
-            delta_big_phi = float(other.big_phi) - float(self.big_phi)
-            headline = delta_big_phi
+        common["config_diff"] = (
+            self.config.diff(other.config) if self.config and other.config else {}
+        )
         with _use_recorded_precision(self, other):
             changes = self._changes(other)
+            if mine == "Φ":
+                # IIT 3.0: Φ is the system-level value on the SIA.
+                delta_big_phi = None
+                headline = common["delta_phi"]
+            else:
+                delta_big_phi = _difference(self.big_phi, other.big_phi)
+                headline = delta_big_phi
         return ResultDiff(
             subject=f"ΔΦ = {format_value(headline)}",
             level="system",
-            delta_phi=common["delta_phi"],
-            mip_changed=common["mip_changed"],
             changes=changes,
-            config_diff=(
-                self.config.diff(other.config) if self.config and other.config else {}
-            ),
-            substrate_note=common["substrate_note"],
             delta_big_phi=delta_big_phi,
             delta_phi_label=f"Δ{mine}",
+            **common,
         )
 
 

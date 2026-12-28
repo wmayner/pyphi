@@ -5,6 +5,7 @@ is at which place, under which name.
 """
 
 import dataclasses
+import math
 from collections import defaultdict
 
 import numpy as np
@@ -18,10 +19,16 @@ from pyphi.estimate import CoverageReport
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
 from pyphi.macro.search import EvaluationRecord
+from pyphi.matching import Differentiation
+from pyphi.matching import MatchingAnalysis
+from pyphi.matching import Perception
 from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.matching._structures import hierarchy_substrate
+from test.matching._structures import triggered_perceptions
+from test.matching._structures import with_concrete_relations
 
 pytest.importorskip("plotly")
 
@@ -628,3 +635,238 @@ def test_complexes_describe_units_of_several_levels_and_steps(grains):
     assert fig.data[0].hovertext == full
     # A long label is shortened on the axis.
     assert fig.layout.yaxis.ticktext == (full[0], full[1][:39] + "…")
+
+
+# ---- differences ----
+
+
+@pytest.fixture(scope="module")
+def analyses():
+    with IIT_4_CONFIG:
+        return {
+            "first": pyphi.analyze(NAMED, (1, 0, 0)),
+            "other state": pyphi.analyze(NAMED, (0, 0, 0)),
+            "opposite state": pyphi.analyze(NAMED, (0, 1, 1)),
+            "cut": pyphi.analyze(NAMED.lesion([("V1", "Ret")]), (1, 0, 0)),
+        }
+
+
+def bars_in(fig):
+    """The label, series, length and text of each row of bars, from the top."""
+    labels = fig.layout.yaxis.ticktext
+    bars = sorted(
+        (y, trace.name, x, text)
+        for trace in fig.data
+        for y, x, text in zip(trace.y, trace.x, trace.text or trace.x, strict=True)
+    )
+    return [(labels[y] if labels else y, *bar) for y, *bar in bars]
+
+
+def name_of(units):
+    return ",".join(NAMED.unit_labels[i] for i in units)
+
+
+def differences(a, b):
+    """The change in each value from ``a`` to ``b``, a missing one counting as 0."""
+    changes = {name: b.get(name, 0) - a.get(name, 0) for name in a | b}
+    return {name: change for name, change in changes.items() if abs(change) > 1e-9}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kind"),
+    [
+        ("first", "other state", "lost"),
+        ("other state", "first", "gained"),
+        ("first", "cut", "changed"),
+    ],
+)
+def test_diff_shows_the_change_in_each_distinction(analyses, before, after, kind):
+    a, b = analyses[before], analyses[after]
+    diff = a.diff(b)
+    fig = diff.plot()
+    bars = bars_in(fig)
+    phis = ({name_of(d.mechanism): float(d.phi) for d in x.distinctions} for x in (a, b))
+    assert {label: x for label, _, x, _ in bars} == pytest.approx(differences(*phis))
+    assert {series for _, series, *_ in bars} == {kind}
+    sizes = [abs(x) for _, _, x, _ in bars]
+    assert sizes == sorted(sizes, reverse=True)
+    # The numbers of relations and their sum are above the plot. With the sum, the bars
+    # add up to the difference in Φ.
+    counts, sums = zip(
+        *((x.relations.num_relations(), x.relations.sum_phi()) for x in (a, b)),
+        strict=True,
+    )
+    total = sum(x for _, _, x, _ in bars) + sums[1] - sums[0]
+    assert total == pytest.approx(diff.delta_big_phi)
+    assert f"{counts[0]} → {counts[1]} relations" in fig.layout.title.text
+    assert f"{sums[0]:.3g} → {sums[1]:.3g}" in fig.layout.title.text
+
+
+def test_diff_names_changes_that_leave_phi_the_same(analyses):
+    bars = bars_in(analyses["first"].diff(analyses["opposite state"]).plot())
+    assert len(bars) == len(analyses["first"].distinctions)
+    assert {bar[1:] for bar in bars} == {("changed", 0, "same φ")}
+
+
+def test_diff_shows_the_largest_changes_of_relations():
+    with IIT_4_CONFIG, pyphi.config.override(relation_computation="CONCRETE"):
+        a, b = (pyphi.analyze(NAMED, state).ces for state in [(1, 0, 0), (0, 0, 0)])
+    fig = a.diff(b).plot(max_changes=8)
+    kept = {d.mechanism for d in b.distinctions}
+    lost = [
+        (name_of(d.mechanism), -d.phi) for d in a.distinctions if d.mechanism not in kept
+    ]
+    for relation in a.relations:
+        if not relation.mechanisms <= kept:
+            names = [name_of(units) for units in sorted(relation.mechanisms)]
+            label = " | ".join(names)
+            label = f"self-relation of {label}" if len(names) == 1 else label
+            lost.append((label, -relation.phi))
+    bars = bars_in(fig)
+    assert len(bars) == 8
+    assert {(label, x) for label, _, x, _ in bars} <= set(lost)
+    assert [x for _, _, x, _ in bars] == sorted(x for _, x in lost)[:8]
+    assert f"{len(lost) - 8} smaller changes not shown" in fig.layout.title.text
+
+
+def test_diff_of_causal_links_shows_alpha():
+    a, b = (
+        pyphi.actual.account(
+            pyphi.actual.Transition(NAMED, *states, (0, 1, 2), (0, 1, 2))
+        )
+        for states in [((1, 0, 0), (0, 1, 1)), ((0, 1, 1), (1, 1, 1))]
+    )
+    fig = a.diff(b).plot()
+    alphas = (
+        {
+            f"{str(link.direction).lower()} of {name_of(link.mechanism)}: "
+            f"{name_of(link.purview)}": link.alpha
+            for link in account
+        }
+        for account in (a, b)
+    )
+    shown = {label: x for label, _, x, _ in bars_in(fig)}
+    assert shown == pytest.approx(differences(*alphas))
+    assert fig.layout.xaxis.title.text == "change in α"
+
+
+def test_diff_without_parts_shows_the_total(analyses):
+    a, b = analyses["first"].sia, analyses["other state"].sia
+    ((label, _, x, _),) = bars_in(a.diff(b).plot())
+    assert (label, x) == ("φ<sub>s</sub>", b.phi - a.phi)
+    assert a.diff(a).plot().layout.annotations[0].text == "No φ changed"
+
+
+# ---- matching ----
+
+
+@pytest.fixture(scope="module")
+def perceptions():
+    """Structures that share distinctions, with bounds on D_p that differ."""
+    return triggered_perceptions(*hierarchy_substrate(15), fixed_background=True)
+
+
+@pytest.fixture(scope="module")
+def analysis(perceptions):
+    world = dict(zip(perceptions, (0.6, 0.1, 0.1, 0.2), strict=True))
+    return MatchingAnalysis(perceptions=perceptions, world_distribution=world)
+
+
+def means_in(fig):
+    """The heights of the two bars of a plot of matching, by their names."""
+    names = fig.layout.xaxis.ticktext
+    bars = [trace for trace in fig.data if trace.type == "bar"]
+    return {names[trace.x[0]]: trace.y[0] for trace in bars}
+
+
+def test_matching_shows_each_trial_and_the_means(analysis):
+    result = analysis.matching(seed=7, n_trials=6, k=3, subsequence_max=True)
+    fig = result.plot()
+    means = means_in(fig)
+    assert means["world"] - means["noise"] == pytest.approx(result.value)
+    trials = {
+        trace.name: dict(zip(trace.customdata, trace.y, strict=True))
+        for trace in fig.data
+        if trace.name.endswith("one trial")
+    }
+    assert trials == {
+        "world, one trial": dict(enumerate(result.world_differentiation, 1)),
+        "noise, one trial": dict(enumerate(result.noise_differentiation, 1)),
+    }
+    lengths, chosen = (trace for trace in fig.data if trace.xaxis == "x2")
+    assert dict(zip(lengths.x, lengths.y, strict=True)) == result.gap_by_length
+    assert (chosen.x[0], chosen.y[0]) == (result.window_length, result.value)
+    assert f"standard error {result.standard_error:.3g}" in fig.layout.title.text
+
+
+def test_exact_matching_shows_the_expected_values(analysis):
+    result = analysis.exact_matching(k=3, subsequence_max=False)
+    fig = result.plot()
+    assert means_in(fig) == {
+        "world": result.world_differentiation,
+        "noise": result.noise_differentiation,
+    }
+    assert f"M = {result.value:.3g}".replace("-", "−") in fig.layout.title.text
+
+
+@pytest.mark.parametrize("limit", [25, 3])
+def test_perception_shows_how_far_each_distinction_was_triggered(perceptions, limit):
+    perception = perceptions[0, 1]
+    fig = perception.plot(max_distinctions=limit)
+    phi, perceived = fig.data
+    shown = {
+        label: (phi.x[i], phi.text[i], perceived.x[i])
+        for i, label in enumerate(fig.layout.yaxis.ticktext)
+    }
+    expected = {}
+    for distinction in perception.ces.distinctions:
+        t = perception.triggering_coefficients[distinction.mechanism].value
+        name = distinction.mechanism_label
+        expected[name] = (distinction.phi, f"t = {t:.3g}", t * distinction.phi)
+    strongest = sorted(expected, key=lambda name: -expected[name][2])[:limit]
+    assert shown == pytest.approx({name: expected[name] for name in strongest})
+    assert list(shown) == strongest
+    assert f"P = {perception.richness:.3g}" in fig.layout.title.text
+    assert ("2 distinctions not shown" in fig.layout.title.text) == (limit == 3)
+
+
+def test_differentiation_shows_each_structure_even_if_a_stimulus_is_repeated(
+    perceptions,
+):
+    stimuli = [(0, 0), (1, 0), (0, 0)]
+    structures = Differentiation(tuple(perceptions[x] for x in stimuli))
+    fig = structures.plot()
+    bars = fig.data[0]
+    assert len(set(bars.x)) == len(stimuli)
+    assert list(bars.y) == [perceptions[x].richness for x in stimuli]
+    assert list(fig.layout.xaxis.ticktext) == ["00", "10", "00"]
+    np.testing.assert_allclose(fig.data[1].y, structures.perceptual_differentiation)
+    assert f"D = {structures.differentiation:.3g}" in fig.layout.title.text
+
+
+def test_differentiation_shows_bounds_as_a_band(perceptions):
+    structures = Differentiation(tuple(perceptions.values()))
+    low, high = structures.perceptual_differentiation_bounds
+    assert high - low > 0.01
+    _, band = structures.plot().data
+    assert band.fill == "toself"
+    assert (min(band.y), max(band.y)) == (low, high)
+
+
+def test_differentiation_counts_only_the_relations_of_the_structures(perceptions):
+    structure = with_concrete_relations(perceptions[0, 1])
+    ces = structure.ces
+    pairs = type(ces.relations)(r for r in ces.relations if len(r) <= 2)
+    smaller = dataclasses.replace(
+        structure, ces=type(ces)(ces.sia, ces.distinctions, pairs)
+    )
+    assert isinstance(smaller, Perception)
+    total = math.fsum(ces.distinctions.phis) + math.fsum(r.phi for r in pairs)
+    fig = Differentiation((smaller,)).plot()
+    assert f"D = {total:.3g}" in fig.layout.title.text
+
+
+def test_differentiation_of_no_structures():
+    fig = Differentiation(()).plot()
+    assert not fig.data
+    assert fig.layout.annotations[0].text == "There are no structures"

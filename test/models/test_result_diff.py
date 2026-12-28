@@ -1,5 +1,7 @@
 """Tests for pyphi.models.diff (result.diff())."""
 
+import re
+
 import numpy as np
 import pytest
 
@@ -26,7 +28,7 @@ def test_resultdiff_describe_and_pandas():
         config_diff={"numerics.precision": (13, 6)},
     )
     assert "ΔΦ_s = +0.10" in repr(rd)
-    assert "distinction_gained" in repr(rd)
+    assert "distinction gained" in repr(rd)
     assert "<" in rd._repr_html_()  # HTML backend rendered markup
 
     df = rd.to_pandas()
@@ -248,6 +250,73 @@ def test_diff_is_total(s):
         assert rd.level in {"system", "mechanism"}, name
         assert repr(rd)
         rd.to_pandas()
+
+
+def _copies(noise, labels=("Ret", "V1")):
+    """Two units that copy each other, with errors."""
+    tpm = [[a, b] for b in (noise, 1 - noise) for a in (noise, 1 - noise)]
+    tpm = [[b, a] for a, b in tpm]
+    return pyphi.Substrate(tpm, unit_labels=labels)
+
+
+def _rows(card, first):
+    """The rows of a card that start with ``first``, each as a list of its cells."""
+    rows = (line.strip("│ ") for line in str(card).splitlines())
+    return [re.split(r" {2,}", row) for row in rows if row.startswith(first)]
+
+
+def test_the_card_names_what_changed_in_words_and_labels():
+    with pyphi.config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
+        a = pyphi.analyze(_copies(0.1), (0, 0))
+        b = pyphi.analyze(_copies(0.2), (1, 1))
+        renamed = pyphi.analyze(_copies(0.2, ("Ret", "MT")), (1, 1))
+    phi = [[f"{d.phi:.6g}" for d in x.distinctions] for x in (a, b)]
+    card = a.diff(b)
+    assert _rows(card, "distinction") == [
+        ["distinction changed", "Ret", phi[0][0], phi[1][0]],
+        ["distinction changed", "V1", phi[0][1], phi[1][1]],
+    ]
+    assert _rows(card, "specified") == [
+        ["specified state changed", "cause", "(0, 0)", "(1, 1)"],
+        ["specified state changed", "effect", "(0, 0)", "(1, 1)"],
+    ]
+    # Both structures have the same relations, with other values.
+    assert [row[:2] for row in _rows(card, "relation ")] == [
+        ["relation changed", "Ret"],
+        ["relation changed", "V1"],
+    ]
+    # A unit with two names is shown by its index.
+    assert [row[1] for row in _rows(a.diff(renamed), "distinction")] == ["0", "1"]
+
+
+def test_values_that_are_equal_up_to_rounding_are_not_changes():
+    with pyphi.config.override(**presets.iit4_2023):
+        a = pyphi.analyze(_copies(0.1), (0, 0))
+        b = pyphi.analyze(_copies(0.1 + 1e-15), (0, 0))
+    assert a.phi != b.phi
+    assert a.big_phi != b.big_phi
+    diff = a.diff(b)
+    assert (diff.delta_phi, diff.delta_big_phi, diff.changes) == (0, 0, ())
+
+
+def test_an_account_diff_lists_the_links_in_their_order():
+    from pyphi import actual
+
+    substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    a, b = (
+        actual.account(actual.Transition(substrate, *states, (0, 1, 2), (0, 1, 2)))
+        for states in [((1, 0, 0), (0, 1, 1)), ((0, 1, 1), (1, 1, 1))]
+    )
+    mine, theirs = (
+        [(str(link.direction), link.mechanism, link._purview_key) for link in account]
+        for account in (a, b)
+    )
+    changes = a.diff(b).changes
+    lost = [c.key for c in changes if c.kind == "link_lost"]
+    gained = [c.key for c in changes if c.kind == "link_gained"]
+    assert lost == [key for key in mine if key not in theirs]
+    assert gained == [key for key in theirs if key not in mine]
+    assert len(lost) > 3
 
 
 def test_ces_diff_with_differing_relation_sets():

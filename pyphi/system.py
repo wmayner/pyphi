@@ -371,31 +371,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         tuple[matplotlib.figure.Figure, numpy.ndarray]
             The figure and its two axes, for causes and for effects.
         """
-        from pyphi.conf import config
         from pyphi.visualize import plot_repertoires
 
-        if sia is None:
-            return plot_repertoires(self, self.sia(), **kwargs)
-        from pyphi.analysis import Analysis
-        from pyphi.formalism._reuse import check_sia
-
-        analysis = sia.sia if isinstance(sia, Analysis) else sia
-        check_sia(self, analysis, for_ces=False)
-        recorded = sia.config
-        if recorded is None:
-            self._recheck_state()
-            return plot_repertoires(self, analysis, **kwargs)
-        if (
-            self.background_conditioning is not None
-            and self.background_conditioning
-            != recorded.formalism.iit.background_conditioning
-        ):
-            raise ValueError(
-                "the system's background_conditioning conflicts with the SIA"
-            )
-        with config.override(formalism=recorded.formalism, numerics=recorded.numerics):
-            self._recheck_state()
-            return plot_repertoires(self, analysis, **kwargs)
+        return plot_repertoires(self, self.sia() if sia is None else sia, **kwargs)
 
     def _validate_state_reachable(self) -> None:
         """Raise an error if no previous state can lead to the current one.

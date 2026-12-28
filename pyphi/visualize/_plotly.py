@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -58,12 +60,22 @@ def panels(
     ]
 
 
-def finish(figure: Any, theme: Theme, title: str, *, empty: str | None = None) -> Any:
+def finish(
+    figure: Any,
+    theme: Theme,
+    title: str,
+    *,
+    details: str = "",
+    empty: str | None = None,
+) -> Any:
     """Apply the theme and the title to a figure, and return it.
 
-    ``empty`` is the text to show in the middle of a figure that has nothing to draw.
+    ``details`` is a second, smaller line of the title, and ``empty`` the text to show in
+    the middle of a figure that has nothing to draw.
     """
     font = {"family": theme.font_family, "size": theme.text_size}
+    if details:
+        title += f'<br><span style="font-size: {theme.text_size}px">{details}</span>'
     figure.update_layout(
         plot_bgcolor=theme.background,
         paper_bgcolor=theme.background,
@@ -83,6 +95,43 @@ def finish(figure: Any, theme: Theme, title: str, *, empty: str | None = None) -
     return figure
 
 
+def named_positions(labels: Sequence[str], most: int = 30) -> dict[str, Any]:
+    """Return the options of an axis that names the positions 0, 1, 2 and so on.
+
+    Positions keep items apart that have the same label. If there are more than ``most``,
+    only every second, third and so on is named. Long labels are shortened.
+    """
+    positions = range(0, len(labels), max(1, math.ceil(len(labels) / most)))
+    shown = [labels[i] for i in positions]
+    return {
+        "tickvals": list(positions),
+        "ticktext": [x if len(x) <= 40 else f"{x[:39]}…" for x in shown],
+        "showgrid": False,
+        "zeroline": False,
+    }
+
+
+def name_rows(figure: Any, labels: Sequence[str]) -> None:
+    """Name the rows of a figure, the first at the top, and fit its height to them."""
+    axis = named_positions(labels, most=len(labels) or 1)
+    # Ticks that cannot be seen keep the names away from the bars.
+    axis |= {"ticks": "outside", "ticklen": 5, "tickcolor": "rgba(0, 0, 0, 0)"}
+    figure.update_yaxes(autorange="reversed", **axis)
+    figure.update_layout(height=max(300, 130 + 20 * len(labels)))
+
+
+def fit_to_numbers(figure: Any, values: Sequence[float]) -> None:
+    """Fit the horizontal axis to bars that have numbers at their ends.
+
+    The automatic range leaves no room for the numbers.
+    """
+    low, high = min(0, *values), max(0, *values)
+    width = high - low or 1
+    left = low - (0.15 if low < 0 else 0.03) * width
+    right = high + (0.15 if max(values) >= 0 else 0.03) * width
+    figure.update_xaxes(range=[left, right])
+
+
 def show_zero(figure: Any, **panel: int) -> None:
     """Let the vertical axis of a panel include 0, the value of a reducible system.
 
@@ -92,7 +141,7 @@ def show_zero(figure: Any, **panel: int) -> None:
     traces = figure.select_traces(**panel)
     heights = np.concatenate([np.asarray(trace.y, dtype=float) for trace in traces])
     heights = heights[np.isfinite(heights)]
-    if len(heights) and heights.min() > 0:
+    if len(heights) and (heights.min() > 0 or heights.max() < 0):
         figure.update_yaxes(rangemode="tozero", **panel)
     elif not heights.any():
         figure.update_yaxes(range=[-0.05, 1], **panel)

@@ -59,8 +59,9 @@ trajectory.df[["time", "state", "phi"]].head()
 trajectory.plot()
 ```
 
-In some of the states that the network goes through, $\varphi_s$ of the three units
-is positive, and in others it is zero. This is not a measure of activity: $\varphi_s$
+The strip below the curve shows the state of each unit. In some of the states that the
+network goes through, $\varphi_s$ of the three units is positive, and in others it is zero.
+This is not a measure of activity: $\varphi_s$
 depends on what the system *could* do from its current state, and a network that stays
 in the same state keeps the same value.
 

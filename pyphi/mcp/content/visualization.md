@@ -20,7 +20,7 @@ figure.write_html("structure.html")         # interactive, opens in any browser
 | `a.diff(b)` | What changed between two results |
 | `ces.fold(["B"])` | The distinctions of these mechanisms with their relations in color, the rest in gray. Use `layout="embedding"`. |
 | Result of `sweep`, `analyze_trajectory`, `landscape_section`, `optimize`, `phi_posterior` | A value for each state, moment, parameter or data set |
-| `pyphi.macro.complexes(...)` | Complexes at every grain. Don't use it to compare groupings of the same units: candidates that differ only in their grain are drawn as one. |
+| `pyphi.macro.complexes(...)` | One bar for each system that was considered, named by its groups of units and their mappings, with the complexes in color |
 | A substrate | The probability of each next state |
 | A system | What the minimum partition changes |
 

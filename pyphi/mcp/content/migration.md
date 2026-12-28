@@ -515,7 +515,7 @@ read this section before anything else.
   `unit_indices`; `Analysis.to_pandas()` starts with `formalism`, `subset`,
   `state` (the substrate's state, as in sweep rows) and `current_state` (the
   subset's); the `partition` column of landscape and optimization tables uses
-  the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition).
+  the SIA string (`2 parts: AB | C; cut C→A, C→B`, `None` for no partition).
   Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
   longer counts candidates excluded without computing φₛ, which a "Gated
@@ -555,7 +555,9 @@ read this section before anything else.
 | `from pyphi import *` bound internal modules (`cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable`, `utils`) | binds public names only; import those directly (`from pyphi import utils`) |
 | `AnalysisEstimate.compute == "full"` | `None` |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` |
-| Matplotlib helpers with mixed return types | all return `(fig, ax)` |
+| Matplotlib plots with mixed return types and options by position | all return `(fig, ax)` and make a new figure unless given `ax=`; options are keyword-only |
+| `fig=` in `plot_tpm`, `plot_dynamics`, `plot_distribution` | removed; use `ax=` |
+| `plot_distribution(label=, labels=)` | `unit_labels=` (a sequence), `series_labels=` |
 | `sweep(compute=)` of `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (full analysis) |
 | `estimate_analysis`, `phi_posterior` without `formalism=` | both take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate` / `mean_dynamics` with positional `seed` or `rng` (`rng` won when both were given) | `seed=` and `rng=` keyword-only; giving both raises `TypeError` |

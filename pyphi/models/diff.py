@@ -9,8 +9,11 @@ determined a single result, use ``result.explain()``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from typing import Any
 
 from pyphi import numerics
@@ -22,9 +25,22 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import Table
 from pyphi.display import tone_of
+from pyphi.display.numbers import format_count
+from pyphi.display.numbers import format_value
+from pyphi.display.tables import capped_table
+from pyphi.provenance import _use_recorded_precision
 
 from . import cmp
 from . import fmt
+
+# The cards name the kinds of changes in words. Those of single items follow the
+# pattern of ``distinction_lost``; these are the totals.
+_TOTALS = {
+    "big_phi": "Φ",
+    "relation_sum_phi": "Σφ_r",
+    "relation_count": "number of relations",
+    "relation_degree": "relations of degree",
+}
 
 
 @dataclass(frozen=True)
@@ -36,9 +52,9 @@ class Change:
     kind : str
         What changed. For distinctions, relations and causal links:
         ``"distinction_gained"``, ``"distinction_lost"``,
-        ``"distinction_changed"``, ``"relation_gained"``, ``"relation_lost"``,
-        ``"link_gained"``, ``"link_lost"`` or ``"link_changed"``. For the cause
-        or effect of a mechanism: ``"purview_changed"``,
+        ``"distinction_changed"``, and the same with ``relation`` or ``link`` in
+        place of ``distinction``. For the cause or effect of a mechanism:
+        ``"purview_changed"``,
         ``"specified_state_changed"`` (another state of the same purview) or
         ``"repertoire_changed"`` (other probabilities of the same purview and
         state). For a system: ``"specified_state_changed"``. For totals:
@@ -107,6 +123,9 @@ class ResultDiff(Displayable):
         results.
     delta_phi_label : str or None
         The symbol for ``delta_phi``, or ``None`` to choose it from ``level``.
+    unit_labels : UnitLabels or None
+        The labels of the units, for display. ``None`` if the two results have
+        different labels, and then units are shown by index.
     """
 
     subject: str
@@ -119,6 +138,7 @@ class ResultDiff(Displayable):
     substrate_note: str | None = None
     delta_big_phi: Any = None
     delta_phi_label: str | None = None
+    unit_labels: Any = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.config_diff is not None and not isinstance(self.config_diff, FrozenMap):
@@ -147,23 +167,14 @@ class ResultDiff(Displayable):
             summary.append(Row("Note", self.substrate_note))
         sections = [Section(label="Summary", rows=tuple(summary))]
         if self.changes:
-            sections.append(
-                Section(
-                    label="Changes",
-                    body=(
-                        Table(
-                            headers=("Change", "Key", "a", "b"),
-                            rows=tuple(
-                                (c.kind, c.key, c.a_value, c.b_value)
-                                for c in self.changes
-                            ),
-                            row_tones=tuple(
-                                (c.tone, None, None, None) for c in self.changes
-                            ),
-                        ),
-                    ),
-                )
+            table = capped_table(
+                ("Change", "Item", "a", "b"),
+                self.changes,
+                self._cells,
+                total=len(self.changes),
+                cell_tones=lambda change: (change.tone, None, None, None),
             )
+            sections.append(Section(label="Changes", body=(table,)))
         if self.config_diff:
             sections.append(
                 Section(
@@ -181,6 +192,40 @@ class ResultDiff(Displayable):
         return Description(
             title=self.subject, sections=tuple(sections), compact=self.subject
         )
+
+    def _cells(self, change: Change) -> tuple[Any, ...]:
+        """Return a change as a row of the card: what, which item, before and after."""
+
+        def cell(value):
+            if value is None:
+                return ""
+            if change.kind == "relation_count":
+                return format_count(value)
+            if change.kind == "relation_degree":
+                number, sum_phi = value
+                return f"{format_count(number)} (Σφ_r = {format_value(sum_phi)})"
+            if change.kind == "purview_changed":
+                return _purview_label(value, self.unit_labels)
+            return value
+
+        what = _TOTALS.get(change.kind) or change.kind.replace("_", " ")
+        item = self._item_label(change)
+        return (what, item, cell(change.a_value), cell(change.b_value))
+
+    def _item_label(self, change: Change) -> str:
+        """Return which item changed, such as ``"AB"`` or ``"effect of A: BC"``."""
+        key, labels = change.key, self.unit_labels
+        if change.kind.startswith("distinction"):
+            return fmt.fmt_units(key, labels)
+        if change.kind in ("relation_gained", "relation_lost", "relation_changed"):
+            return fmt.fmt_groups(key, labels)
+        if change.kind.startswith("link"):
+            direction, mechanism, purview = key
+            return (
+                f"{direction.lower()} of {fmt.fmt_units(mechanism, labels)}: "
+                f"{_purview_label(purview, labels)}"
+            )
+        return "" if key is None or change.kind == "big_phi" else str(key).lower()
 
     def to_pandas(self):
         """Return the differences as a table with one row each.
@@ -279,15 +324,30 @@ def _substrate_note(a: Any, b: Any) -> str | None:
     return f"Different units: {a_units} and {b_units}."
 
 
+def _purview_label(purview: Any, unit_labels: Any) -> str:
+    """Return a purview as text, or several purviews that tie."""
+    several = bool(purview) and isinstance(purview[0], tuple)
+    purviews = purview if several else (purview or (),)
+    return " or ".join(fmt.fmt_units(units, unit_labels) for units in purviews)
+
+
+def _difference(a: Any, b: Any) -> float:
+    """Return ``b - a``, or 0 if the two are equal up to rounding error."""
+    a, b = float(a), float(b)
+    return 0.0 if numerics.eq(a, b) else b - a
+
+
 def _diff_common(a: Any, b: Any) -> dict[str, Any]:
-    """Return the differences that every type of result has."""
-    delta = float(_phi_of(b)) - float(_phi_of(a))
-    return {
-        "delta_phi": delta,
-        "mip_changed": _mip_changed(a, b),
-        "config_diff": _config_diff(a, b),
-        "substrate_note": _substrate_note(a, b),
-    }
+    """Return the fields of a :class:`ResultDiff` that every type of result has."""
+    labels = getattr(a, "unit_labels", None)
+    with _use_recorded_precision(a, b):
+        return {
+            "unit_labels": labels if labels == getattr(b, "unit_labels", None) else None,
+            "delta_phi": _difference(_phi_of(a), _phi_of(b)),
+            "mip_changed": _mip_changed(a, b),
+            "config_diff": _config_diff(a, b),
+            "substrate_note": _substrate_note(a, b),
+        }
 
 
 def _state_changes(a: Any, b: Any) -> tuple[Change, ...]:
@@ -336,23 +396,55 @@ def _purview_changes(a: Any, b: Any) -> tuple[Change, ...]:
     return (Change("repertoire_changed", key, tone=tone),)
 
 
+def _item_changes(
+    item: str,
+    a: Iterable[Any],
+    b: Iterable[Any],
+    key: Callable[[Any], Any],
+    differ: Callable[[Any, Any], Any] = lambda x, y: False,  # noqa: ARG005
+) -> list[Change]:
+    """Return which items of two results were lost, gained or changed.
+
+    ``item`` is ``"distinction"``, ``"relation"`` or ``"link"``, and ``key`` returns what
+    identifies one. An item that both results have is changed if its φ or α differs, or
+    if ``differ`` returns something true. The items of ``a`` come first, in their order.
+    """
+    mine, theirs = ({key(x): x for x in items} for items in (a, b))
+    changes = []
+    for which in mine | theirs:
+        x, y = mine.get(which), theirs.get(which)
+        if x is None:
+            changes.append(Change(f"{item}_gained", which, b_value=_phi_of(y)))
+        elif y is None:
+            changes.append(Change(f"{item}_lost", which, a_value=_phi_of(x)))
+        elif not numerics.eq(float(_phi_of(x)), float(_phi_of(y))) or differ(x, y):
+            changes.append(Change(f"{item}_changed", which, _phi_of(x), _phi_of(y)))
+    return changes
+
+
 def _distinction_changes(a: Any, b: Any) -> list[Change]:
     """Return the distinctions of ``a`` and ``b`` that were lost, gained or changed."""
-    mine, theirs = ({d.mechanism: d for d in group} for group in (a, b))
-    changes = [
-        Change("distinction_lost", mechanism, a_value=mine[mechanism].phi)
-        for mechanism in mine.keys() - theirs.keys()
-    ]
-    changes += [
-        Change("distinction_gained", mechanism, b_value=theirs[mechanism].phi)
-        for mechanism in theirs.keys() - mine.keys()
-    ]
-    for mechanism in mine.keys() & theirs.keys():
-        x, y = mine[mechanism], theirs[mechanism]
-        if (
-            not numerics.eq(float(x.phi), float(y.phi))
-            or _purview_changes(x.cause, y.cause)
-            or _purview_changes(x.effect, y.effect)
-        ):
-            changes.append(Change("distinction_changed", mechanism, x.phi, y.phi))
-    return changes
+    return _item_changes(
+        "distinction",
+        a,
+        b,
+        key=lambda distinction: distinction.mechanism,
+        differ=lambda x, y: (
+            _purview_changes(x.cause, y.cause) or _purview_changes(x.effect, y.effect)
+        ),
+    )
+
+
+def _relation_changes(a: Any, b: Any) -> list[Change]:
+    """Return the relations of ``a`` and ``b`` that were lost, gained or changed."""
+
+    def mechanisms(relation):
+        return tuple(sorted(relation.mechanisms))
+
+    return _item_changes(
+        "relation",
+        # The relations of a structure are a set, which has no order.
+        *(sorted(group, key=lambda r: (len(r), mechanisms(r))) for group in (a, b)),
+        key=mechanisms,
+        differ=lambda x, y: x.purview != y.purview,
+    )

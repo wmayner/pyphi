@@ -12,14 +12,12 @@ import matplotlib
 
 matplotlib.use("Agg", force=True)
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi import examples
 from pyphi.visualize import DEFAULT_THEME
-from pyphi.visualize import Theme
 from test.conftest import IIT_4_CONFIG
 
 # ---------------------------------------------------------------------------
@@ -306,145 +304,3 @@ def test_scoped_and_kary_ces_render_all_five_views():
         for view in ("lattice", "hypergraph", "scatter", "matrix", "spectrum"):
             fig = plot_ces(k3_ces, view=view)
             assert fig is not None
-
-
-# ---------------------------------------------------------------------------
-# 4. Matplotlib modernization, Theme support, OO purity, Substrate.plot
-# ---------------------------------------------------------------------------
-
-
-def test_matplotlib_theme_applies_consistently_across_helpers():
-    from pyphi.visualize import ising
-    from pyphi.visualize import plot_distribution
-    from pyphi.visualize import plot_dynamics
-    from pyphi.visualize import plot_graph
-    from pyphi.visualize import plot_repertoires
-    from pyphi.visualize import plot_system
-    from pyphi.visualize import plot_tpm
-
-    dark = dataclasses.replace(DEFAULT_THEME, background="#111111", colorscale="Plasma")
-    sys_xor = examples.xor_system()
-    sia_xor = sys_xor.sia()
-
-    fig, ax = plot_tpm(examples.basic_substrate(), theme=dark)
-    assert ax.get_images()[0].cmap.name == "plasma"
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_dynamics(np.array([[0, 1], [1, 0]]), theme=dark)
-    assert ax.get_images()[0].cmap.name == "plasma"
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_system(sys_xor, ax=plt.subplots()[1], theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_graph(np.array([[0, 1], [1, 0]]), ax=plt.subplots()[1], theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, ax = plot_distribution(np.array([0.25, 0.75]), theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-    fig, (cause_ax, effect_ax) = plot_repertoires(sys_xor, sia_xor, theme=dark)
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    assert cause_ax.title.get_color() == dark.cause_color
-    assert effect_ax.title.get_color() == dark.effect_color
-    plt.close(fig)
-
-    fig, ax = ising.plot(
-        np.array([[0.0, 1.0], [1.0, 0.0]]), temperature=1.0, field=0.0, theme=dark
-    )
-    assert fig.patch.get_facecolor()[:3] == pytest.approx((17 / 255,) * 3)
-    plt.close(fig)
-
-
-def test_plot_distribution_and_plot_tpm_respect_explicit_ax_without_gcf_leak():
-    from pyphi.visualize import plot_distribution
-    from pyphi.visualize import plot_tpm
-
-    fig_target, ax_target = plt.subplots()
-    fig_other, _ = plt.subplots()  # now plt.gcf() is fig_other!
-    assert plt.gcf() is fig_other
-
-    ret_fig, ret_ax = plot_distribution(np.array([0.5, 0.5]), ax=ax_target)
-    assert ret_fig is fig_target and ret_ax is ax_target
-
-    fig_tpm_target, ax_tpm_target = plt.subplots()
-    fig_tpm_other, _ = plt.subplots()
-    assert plt.gcf() is fig_tpm_other
-    ret_fig2, ret_ax2 = plot_tpm(np.eye(2), ax=ax_tpm_target)
-    assert ret_fig2 is fig_tpm_target and ret_ax2 is ax_tpm_target
-    plt.close("all")
-
-
-def test_substrate_plot_vectorized_matches_state_by_state():
-    from pyphi.visualize import state_by_state
-
-    rng = np.random.default_rng(7)
-    marginals = [
-        (m := rng.uniform(size=(3, 2, k))) / m.sum(axis=-1, keepdims=True)
-        for k in (3, 2)
-    ]
-    sub = pyphi.Substrate(marginals=marginals, state_space=(("a", "b", "c"), (0, 1)))
-    fig, ax = sub.plot()
-    img = ax.get_images()[0].get_array()
-    np.testing.assert_allclose(img, state_by_state(sub), atol=1e-14)
-    plt.close(fig)
-
-
-# ---------------------------------------------------------------------------
-# 5. PyPhi 2.0 result renderers and .plot() hooks
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def workflow_results():
-    """Shared lightweight 2.0 workflow results on a 3-unit substrate."""
-    with IIT_4_CONFIG, pyphi.config.override(parallel=False, progress_bars=False):
-        sub = examples.iit4_2023_fig1a_substrate()
-        a = pyphi.analyze(sub, (1, 0, 0))
-        b = pyphi.analyze(sub, (0, 1, 1))
-        diff = a.diff(b)
-        same_diff = a.diff(a)
-    return {
-        "diff": diff,
-        "same_diff": same_diff,
-    }
-
-
-def test_diff_and_matching_plots(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    from pyphi.matching.matching import MatchingResult
-
-    fig_diff = workflow_results["diff"].plot()
-    assert isinstance(fig_diff, go.Figure)
-    assert isinstance(fig_diff.data[0], go.Bar)
-
-    fig_same = workflow_results["same_diff"].plot()
-    assert isinstance(fig_same, go.Figure)
-
-    match_res = MatchingResult(
-        value=0.35,
-        seed=1,
-        n_trials=4,
-        k=5,
-        world_differentiation=(1.2, 1.4, 1.3, 1.5),
-        noise_differentiation=(0.9, 1.0, 1.0, 1.1),
-        window_length=3,
-        gap_by_length={2: 0.2, 3: 0.35, 4: 0.28, 5: 0.22},
-    )
-    fig_m = match_res.plot()
-    assert isinstance(fig_m, go.Figure)
-    assert len(fig_m.data) == 4  # world, noise, gap curve, winning star
-
-    match_no_win = dataclasses.replace(match_res, window_length=None, gap_by_length=None)
-    fig_m2 = match_no_win.plot()
-    assert isinstance(fig_m2, go.Figure)
-    assert len(fig_m2.data) == 2
-
-    # Custom theme propagates paper_bgcolor cleanly.
-    custom = dataclasses.replace(Theme(), background="#fafafa")
-    assert match_res.plot(theme=custom).layout.paper_bgcolor == "#fafafa"

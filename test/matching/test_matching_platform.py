@@ -273,22 +273,3 @@ def test_environment_rejects_empty_and_bad_arguments():
         env.noise(0, 0.5)
     with pytest.raises(ValueError, match="at least 0"):
         env.sample({(0,): 1.0}, 5, seed=-1)
-
-
-# ---------------------------------------------------------------------------
-# 5. Visualization hooks (.plot()) across matching result types
-# ---------------------------------------------------------------------------
-
-
-def test_matching_plot_hooks(matching_bundle):
-    go = pytest.importorskip("plotly.graph_objects")
-
-    for key in ("perception", "diff", "sampled", "exact", "exact_full"):
-        fig = matching_bundle[key].plot()
-        assert isinstance(fig, go.Figure)
-        assert len(fig.data) >= 1
-
-    # Empty differentiation renders cleanly.
-    empty_fig = Differentiation(()).plot()
-    assert isinstance(empty_fig, go.Figure)
-    assert empty_fig.layout.annotations

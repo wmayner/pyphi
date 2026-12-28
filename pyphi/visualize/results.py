@@ -12,23 +12,29 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from pyphi import numerics
 from pyphi import utils
 from pyphi.display import system_phi_label
+from pyphi.display.numbers import format_count
+from pyphi.display.render.html import subscripts
 from pyphi.labels import UnitLabels
 from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
 from pyphi.visualize._deps import require_plotly_colors
-from pyphi.visualize._deps import require_plotly_subplots
 from pyphi.visualize._labels import count
 from pyphi.visualize._labels import hover_text
+from pyphi.visualize._labels import number
 from pyphi.visualize._labels import quantity_label
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._labels import system_phi_of
 from pyphi.visualize._labels import unit_labels_of
 from pyphi.visualize._plotly import NAMES
 from pyphi.visualize._plotly import finish
+from pyphi.visualize._plotly import fit_to_numbers
 from pyphi.visualize._plotly import line
 from pyphi.visualize._plotly import marks
+from pyphi.visualize._plotly import name_rows
+from pyphi.visualize._plotly import named_positions
 from pyphi.visualize._plotly import panels
 from pyphi.visualize._plotly import series_colors
 from pyphi.visualize._plotly import show_zero
@@ -50,42 +56,6 @@ _PREFERRED_NUMERIC_COLS = (
     "value",
 )
 _SWEEP_AXES = ("substrate", "formalism", "subset", "state")
-
-
-def _apply_base_layout(
-    figure: Any,
-    theme: Theme,
-    *,
-    title: str | None = None,
-) -> Any:
-    layout: dict[str, Any] = {
-        "plot_bgcolor": theme.background,
-        "paper_bgcolor": theme.background,
-        "font": {"family": theme.font_family, "size": theme.text_size},
-    }
-    if title is not None:
-        layout["title"] = {"text": title, "font": {"size": theme.text_size + 2}}
-    figure.update_layout(**layout)
-    return figure
-
-
-def _empty_annotation(figure: Any, message: str, theme: Theme) -> Any:
-    figure.add_annotation(
-        text=message,
-        xref="paper",
-        yref="paper",
-        x=0.5,
-        y=0.5,
-        showarrow=False,
-        font={"family": theme.font_family, "size": theme.text_size + 1},
-    )
-    return figure
-
-
-def _format_cell(value: Any) -> str:
-    if isinstance(value, tuple):
-        return "(" + ",".join(map(str, value)) + ")"
-    return str(value)
 
 
 def _check_columns(df: Any, columns: Iterable[str], caller: str) -> None:
@@ -1117,14 +1087,7 @@ def plot_complexes(
             )
         figure.add_trace(trace)
     figure.update_xaxes(title_text="φ<sub>s</sub>")
-    figure.update_yaxes(
-        tickvals=list(range(len(rows))),
-        ticktext=[x if len(x) <= 40 else f"{x[:39]}…" for x in labels],
-        autorange="reversed",
-        showgrid=False,
-        zeroline=False,
-    )
-    figure.update_layout(height=max(300, 130 + 20 * len(rows)))
+    name_rows(figure, labels)
     return finish(figure, theme, title)
 
 
@@ -1133,53 +1096,36 @@ def plot_complexes(
 # ---------------------------------------------------------------------------
 
 
-def _numeric_delta(change: Any) -> float | None:
-    """Return the value in ``b`` minus the value in ``a``, or None if not numbers.
-
-    A value that one of the results lacks counts as 0.
-    """
-    a_val = change.a_value
-    b_val = change.b_value
-    a_num = (
-        float(a_val)
-        if isinstance(a_val, (int, float, np.number)) and not isinstance(a_val, bool)
-        else None
-    )
-    b_num = (
-        float(b_val)
-        if isinstance(b_val, (int, float, np.number)) and not isinstance(b_val, bool)
-        else None
-    )
-    if a_num is not None and b_num is not None:
-        return b_num - a_num
-    if b_num is not None and a_val is None:
-        return b_num
-    if a_num is not None and b_val is None:
-        return -a_num
-    return None
-
-
 def plot_diff(
     diff: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    max_changes: int = 25,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot the differences between two results, as one bar for each.
+    """Plot by how much the φ of each distinction, relation or causal link changed.
 
-    A green bar to the right means that the value is higher in the second result, and a
-    red bar to the left that it is lower. The bars at the top show the differences in φₛ
-    and Φ, or in the quantity by which such results are compared. The others show the
-    distinctions, relations or causal links that were gained, lost or changed. One that
-    is in only one of the results counts with its full value.
+    Each row is a distinction, relation or causal link that differs between the two
+    results, and its bar is the difference in its φ (or α). The largest are at the top. A
+    green bar is one that only the second result has, a red bar one that only the first
+    has, both with their full φ. A blue bar is one that both have. If its φ is the same,
+    another state, purview or repertoire is what changed.
 
-    Differences that are not numbers, such as a different purview, are not in the plot.
-    Display the :class:`~pyphi.models.diff.ResultDiff` to see them.
+    The title gives the difference in φₛ and Φ, or in the quantity by which such results
+    are compared. The line below it gives the number of relations in each result and the
+    sum of their φ. Individual relations have rows only if both structures list them,
+    which is not the default (see :meth:`CauseEffectStructure.diff
+    <pyphi.models.ces.CauseEffectStructure.diff>`).
+
+    For results without such parts, for example two system analyses, there is one bar,
+    for the difference in φ itself.
 
     Parameters
     ----------
     diff : ResultDiff
         The differences, from ``a.diff(b)``.
+    max_changes : int, optional
+        The largest number of rows. Default 25. The title says how many are not shown.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1191,76 +1137,80 @@ def plot_diff(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-
-    entries: list[tuple[str, float, str]] = []
-    if diff.delta_phi is not None and isinstance(
-        diff.delta_phi, (int, float, np.number)
-    ):
-        val = float(diff.delta_phi)
-        if math.isfinite(val):
-            entries.append(
-                (
-                    diff.delta_phi_symbol,
-                    val,
-                    f"<b>{diff.delta_phi_symbol}</b> = {val:+.4g}"
-                    f"<br>MIP changed: {diff.mip_changed}",
-                )
-            )
-    if diff.delta_big_phi is not None and isinstance(
-        diff.delta_big_phi, (int, float, np.number)
-    ):
-        val = float(diff.delta_big_phi)
-        if math.isfinite(val):
-            entries.append(
-                (
-                    "ΔΦ",
-                    val,
-                    f"<b>ΔΦ</b> = {val:+.4g}",
-                )
-            )
-
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    symbol = "φ"
+    rows = []
     for change in diff.changes:
-        if change.kind == "big_phi":
-            continue
-        delta = _numeric_delta(change)
-        if delta is None or not math.isfinite(delta):
-            continue
-        label = f"{change.kind}: {change.key}" if change.key is not None else change.kind
-        hover = (
-            f"<b>{label}</b><br>a = {change.a_value}<br>b = {change.b_value}"
-            f"<br>Δ = {delta:+.4g}"
-        )
-        entries.append((label, delta, hover))
+        item, _, kind = change.kind.rpartition("_")
+        if item in ("distinction", "relation", "link") and kind in (
+            "gained",
+            "lost",
+            "changed",
+        ):
+            symbol = "α" if item == "link" else "φ"
+            before, after = change.a_value or 0.0, change.b_value or 0.0
+            delta = 0.0 if numerics.eq(before, after) else after - before
+            label = diff._item_label(change)
+            if item == "relation" and len(change.key) == 1:
+                label = f"self-relation of {label}"
+            values = {"before": change.a_value, "after": change.b_value}
+            rows.append((kind, label, delta, hover_text(f"{label}: {kind}", values)))
+    rows.sort(key=lambda row: -abs(row[2]))
+    n_changes = len(rows)
+    if not rows and diff.delta_phi:
+        symbol = diff.delta_phi_symbol.removeprefix("Δ")
+        rows = [("total", symbol, diff.delta_phi, "")]
+    rows = rows[:max_changes]
 
-    if not entries:
-        _empty_annotation(figure, "No numeric changes to plot", theme)
-        _apply_base_layout(figure, theme, title=diff.subject)
-        return figure
-
-    entries.reverse()
-    labels = [e[0] for e in entries]
-    deltas = [e[1] for e in entries]
-    hovers = [e[2] for e in entries]
-    colors = [
-        theme.effect_color if d > 0 else ("#d85a46" if d < 0 else "#b0b0b0")
-        for d in deltas
-    ]
-    figure.add_trace(
-        go.Bar(
-            y=labels,
+    for kind, color in (
+        ("gained", theme.effect_color),
+        ("lost", theme.warning_color),
+        ("changed", theme.accent_color),
+        ("total", theme.accent_color),
+    ):
+        positions = [i for i, row in enumerate(rows) if row[0] == kind]
+        if not positions:
+            continue
+        deltas = [rows[i][2] for i in positions]
+        trace = go.Bar(
+            name=kind,
             x=deltas,
+            y=positions,
             orientation="h",
-            marker={"color": colors},
-            hovertext=hovers,
+            # The line makes a bar of length 0 visible.
+            marker={"color": color, "line": {"color": color, "width": 2}},
+            text=[number(x, "+") if x else f"same {symbol}" for x in deltas],
+            textposition="outside",
+            textangle=0,
+            cliponaxis=False,
+            hovertext=[rows[i][3] for i in positions],
             hoverinfo="text",
-            showlegend=False,
+            showlegend=kind != "total",
         )
+        figure.add_trace(trace)
+    if rows and fig is None:
+        fit_to_numbers(figure, [row[2] for row in rows])
+    figure.update_xaxes(title_text=f"change in {subscripts(symbol)}")
+    name_rows(figure, [subscripts(row[1]) for row in rows])
+
+    details = []
+    for change in diff.changes:
+        if change.kind == "relation_count":
+            numbers = map(format_count, (change.a_value, change.b_value))
+            details.append(" → ".join(numbers) + " relations")
+        elif change.kind == "relation_sum_phi":
+            numbers = (f"{value:.3g}" for value in (change.a_value, change.b_value))
+            details.append("Σφ<sub>r</sub> " + " → ".join(numbers))
+    if n_changes > len(rows):
+        details.append(f"{n_changes - len(rows):,} smaller changes not shown")
+    return finish(
+        figure,
+        theme,
+        subscripts(diff.subject).replace("-", "−"),
+        details=", ".join(details),
+        empty=None if rows else f"No {symbol} changed",
     )
-    figure.add_vline(x=0.0, line_color="rgba(100, 100, 100, 0.6)", line_width=1)
-    figure.update_xaxes(title_text="change (b − a)")
-    _apply_base_layout(figure, theme, title=diff.subject)
-    return figure
 
 
 # ---------------------------------------------------------------------------
@@ -1271,20 +1221,19 @@ def plot_diff(
 def plot_matching(
     result: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a matching result: perceptual differentiation for the world and for noise.
+    """Plot matching: the perceptual differentiation for the world and for noise.
 
-    Matching is the difference between the two. For a
-    :class:`~pyphi.matching.MatchingResult`, there is a point for each trial: the
-    perceptual differentiation D_p of its world sequence (green) and of its noise
-    sequence (brown, dashed). The title gives matching with its standard error. For an
-    :class:`~pyphi.matching.ExactMatchingResult`, two bars show the expected values of
-    D_p.
+    Matching M is the difference between the two bars. For a
+    :class:`~pyphi.matching.MatchingResult`, a bar is the mean perceptual differentiation
+    D_p over the trials, and a point is the D_p of one trial. For an
+    :class:`~pyphi.matching.ExactMatchingResult`, a bar is the expected value of D_p. The
+    title gives M, with its standard error if it is an estimate.
 
-    If windows of different lengths were compared, a second panel shows the difference
-    for each length, with a star at the length that was chosen.
+    If windows of different lengths were compared, a second panel shows M for each
+    length, with a star at the length that was chosen.
 
     Parameters
     ----------
@@ -1294,154 +1243,118 @@ def plot_matching(
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or if there is a second panel, a new one
-        is made.
+        A figure to add the plot to. By default, a new one is made. This is not possible
+        if there is a second panel.
 
     Returns
     -------
     plotly.graph_objects.Figure
         The figure.
+
+    Raises
+    ------
+    ValueError
+        If ``fig`` is given although there are two panels.
     """
     go = require_plotly()
-    is_sampled = hasattr(result, "n_trials") and isinstance(
-        result.world_differentiation, tuple
-    )
-    has_lengths = bool(result.gap_by_length)
-    figure: Any
-    if has_lengths:
-        subplots = require_plotly_subplots()
-        left_title = (
-            "Per-trial differentiation"
-            if is_sampled
-            else "Expected perceptual differentiation"
+    theme = theme or DEFAULT_THEME
+    by_length = result.gap_by_length or {}
+    figure, places = panels(fig, cols=2 if by_length else 1, horizontal_spacing=0.15)
+    sampled = isinstance(result.world_differentiation, tuple)
+    for position, (name, values, color) in enumerate(
+        (
+            ("world", result.world_differentiation, theme.effect_color),
+            ("noise", result.noise_differentiation, theme.cause_color),
         )
-        figure = subplots.make_subplots(
-            rows=1,
-            cols=2,
-            subplot_titles=(left_title, "Matching gap by window length"),
-            horizontal_spacing=0.12,
+    ):
+        mean = float(np.mean(values))
+        kind = "mean" if sampled else "expected value"
+        trace = go.Bar(
+            x=[position],
+            y=[mean],
+            name=name,
+            marker={"color": color, "opacity": 0.4 if sampled else 1},
+            hovertemplate=f"{name}<br>{kind} = {number(mean)}<extra></extra>",
+            showlegend=False,
         )
-    else:
-        figure = go.Figure() if fig is None else fig
-
-    col_kw: dict[str, Any] = {"row": 1, "col": 1} if has_lengths else {}
-    if is_sampled:
-        trials = list(range(len(result.world_differentiation)))
-        figure.add_trace(
-            go.Scatter(
-                x=trials,
-                y=list(result.world_differentiation),
-                mode="lines+markers",
-                name="world",
-                line={"color": theme.effect_color, "width": theme.edge_width},
-                marker={"size": 6, "color": theme.effect_color},
-            ),
-            **col_kw,
-        )
-        figure.add_trace(
-            go.Scatter(
-                x=trials,
-                y=list(result.noise_differentiation),
-                mode="lines+markers",
-                name="noise",
-                line={
-                    "color": theme.cause_color,
-                    "width": theme.edge_width,
-                    "dash": "dash",
-                },
-                marker={"size": 6, "color": theme.cause_color},
-            ),
-            **col_kw,
-        )
-    else:
-        world_scalar: Any = result.world_differentiation
-        noise_scalar: Any = result.noise_differentiation
-        figure.add_trace(
-            go.Bar(
-                x=["world", "noise"],
-                y=[float(world_scalar), float(noise_scalar)],
-                marker={"color": [theme.effect_color, theme.cause_color]},
-                hovertemplate="%{x}<br>E[D_p] = %{y:.4g}<extra></extra>",
-                showlegend=False,
-            ),
-            **col_kw,
-        )
-
-    if has_lengths:
-        lengths = sorted(result.gap_by_length)
-        gaps = [result.gap_by_length[k] for k in lengths]
-        figure.add_trace(
-            go.Scatter(
-                x=lengths,
-                y=gaps,
-                mode="lines+markers",
-                name="gap",
-                line={"color": "#2f6fdb", "width": theme.edge_width},
-                marker={"size": 7, "color": "#2f6fdb"},
-                showlegend=False,
-            ),
-            row=1,
-            col=2,
-        )
-        if result.window_length in result.gap_by_length:
-            figure.add_trace(
-                go.Scatter(
-                    x=[result.window_length],
-                    y=[result.gap_by_length[result.window_length]],
-                    mode="markers",
-                    name=f"winning k={result.window_length}",
-                    marker={
-                        "symbol": "star",
-                        "size": 13,
-                        "color": theme.cause_color,
-                    },
+        figure.add_trace(trace, **places[0])
+        if sampled:
+            trials = np.arange(len(values))
+            trace = go.Scatter(
+                # In the order of the trials, across the width of the bar.
+                x=position + 0.6 * ((trials + 0.5) / len(trials) - 0.5),
+                y=values,
+                mode="markers",
+                name=f"{name}, one trial",
+                marker={"color": color, "opacity": min(1, max(0.2, 50 / len(trials)))},
+                customdata=trials + 1,
+                hovertemplate=(
+                    f"{name}, trial %{{customdata}}<br>D<sub>p</sub> = %{{y:.4g}}"
+                    "<extra></extra>"
                 ),
-                row=1,
-                col=2,
+                showlegend=False,
             )
-        figure.update_xaxes(
-            title_text="trial" if is_sampled else "distribution", row=1, col=1
-        )
-        figure.update_yaxes(
-            title_text="differentiation" if is_sampled else "E[D_p]", row=1, col=1
-        )
-        figure.update_xaxes(title_text="window length", dtick=1, row=1, col=2)
-        figure.update_yaxes(title_text="world − noise", row=1, col=2)
-    else:
-        figure.update_xaxes(title_text="trial" if is_sampled else "distribution")
-        figure.update_yaxes(title_text="differentiation" if is_sampled else "E[D_p]")
+            figure.add_trace(trace, **places[0])
+    y_title = "perceptual differentiation D<sub>p</sub>"
+    figure.update_xaxes(**named_positions(["world", "noise"]), **places[0])
+    figure.update_yaxes(
+        title_text=y_title if sampled else f"expected {y_title}", **places[0]
+    )
 
-    if is_sampled:
-        se = result.standard_error
-        se_str = f" ± {se:.3g}" if np.isfinite(se) else ""
-        title = (
-            f"Matching = {float(result.value):.4g}{se_str} ({result.n_trials} trials)"
-        )
+    if by_length:
+        lengths = sorted(by_length)
+        values = [by_length[length] for length in lengths]
+        trace = line(lengths, values, "", theme.accent_color, theme, showlegend=False)
+        figure.add_trace(trace, **places[1])
+        chosen = result.window_length
+        if chosen in by_length:
+            trace = go.Scatter(
+                x=[chosen],
+                y=[by_length[chosen]],
+                mode="markers",
+                name=f"chosen length: {chosen}",
+                marker={"symbol": "star", "size": 13, "color": theme.cause_color},
+            )
+            figure.add_trace(trace, **places[1])
+        figure.update_xaxes(title_text="window length", **places[1])
+        if len(lengths) <= 15:
+            figure.update_xaxes(dtick=1, **places[1])
+        figure.update_yaxes(title_text="M (world − noise)", **places[1])
+        show_zero(figure, **places[1])
+
+    if sampled:
+        details = count(result.n_trials, "trial")
+        if np.isfinite(result.standard_error):
+            details = f"standard error {number(result.standard_error)}, {details}"
     else:
-        title = f"Exact matching = {float(result.value):.4g} (k = {result.k})"
-    _apply_base_layout(figure, theme, title=title)
-    return figure
+        details = "exact"
+    details += f", sequences of {count(result.k, 'stimulus', 'stimuli')}"
+    title = f"Matching M = {number(result.value)}"
+    return finish(figure, theme, title, details=details)
 
 
 def plot_perception(
     perception: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    max_distinctions: int = 25,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot how strongly a stimulus triggered each distinction of a structure.
 
-    Each row is a distinction, labeled with its mechanism (by index) and the state of the
-    mechanism. The gray bar shows φ_d, and the colored bar over it the perception value,
-    which is φ_d times the triggering coefficient t(x, m). Color shows the triggering
-    coefficient, on a scale from 0 to 1. Distinctions with a higher perception value are
-    higher up. The title gives the perceptual richness P of the structure.
+    Each row is a distinction, labeled with its mechanism in its current state. The whole
+    bar is φ_d. Its green part is the perception value of the distinction, p(x, d), which
+    is φ_d times the triggering coefficient t(x, m). The number at the end of the bar is
+    t(x, m). Distinctions with a higher perception value are higher up. The title gives
+    the perceptual richness P of the structure, which also counts its relations.
 
     Parameters
     ----------
     perception : Perception
         The structure that a stimulus triggered, from :meth:`PerceptualSystem.perceptions
         <pyphi.matching.PerceptualSystem.perceptions>`.
+    max_distinctions : int, optional
+        The largest number of rows. Default 25. The title says how many are not shown.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1453,93 +1366,82 @@ def plot_perception(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-    df = perception.to_pandas()
-    if not len(df):
-        _empty_annotation(figure, "No distinctions in triggered structure", theme)
-        _apply_base_layout(
-            figure, theme, title=f"Perception for stimulus {perception.stimulus}"
-        )
-        return figure
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    (stimulus,) = state_labels([perception.stimulus])
+    title = f"Perception of stimulus {stimulus}"
+    ranked = sorted(
+        perception.ces.distinctions, key=perception.distinction_perception, reverse=True
+    )
+    distinctions = ranked[:max_distinctions]
+    if not distinctions:
+        return finish(figure, theme, title, empty="The structure has no distinctions")
 
-    labels = [
-        f"{mech} = {state}"
-        for mech, state in zip(df["mechanism"], df["mechanism_state"], strict=True)
+    total = math.fsum(perception.distinction_perception(d) for d in ranked)
+    details = (
+        f"perceptual richness P = {number(perception.richness)}, "
+        f"of which {number(total)} from distinctions"
+    )
+    if len(ranked) > len(distinctions):
+        left_out = count(len(ranked) - len(distinctions), "distinction")
+        details += f"; {left_out} not shown"
+    labels = [distinction.mechanism_label for distinction in distinctions]
+    phi = [float(distinction.phi) for distinction in distinctions]
+    perceived = [perception.distinction_perception(d) for d in distinctions]
+    triggering = [
+        perception.triggering_coefficients[d.mechanism].value for d in distinctions
     ]
-    phis = df["phi"].to_numpy(dtype=float)
-    percs = df["distinction_perception"].to_numpy(dtype=float)
-    ts = df["triggering"].to_numpy(dtype=float)
-    order = np.argsort(percs, kind="stable")
-
-    ord_labels = [labels[int(i)] for i in order]
-    ord_phis = phis[order]
-    ord_percs = percs[order]
-    ord_ts = ts[order]
     hover = [
-        (
-            f"<b>{ord_labels[k]}</b><br>φ_d = {ord_phis[k]:.4g}"
-            f"<br>t(x, m) = {ord_ts[k]:.4g}"
-            f"<br>p(x, d) = {ord_percs[k]:.4g}"
-        )
-        for k in range(len(order))
+        hover_text(label, {"φ<sub>d</sub>": x, "t(x, m)": t, "p(x, d)": p})
+        for label, x, t, p in zip(labels, phi, triggering, perceived, strict=True)
     ]
-
-    figure.add_trace(
-        go.Bar(
-            y=ord_labels,
-            x=ord_phis,
+    for name, values, color, texts in (
+        (
+            "φ<sub>d</sub>",
+            phi,
+            theme.neutral_color,
+            [f"t = {number(t)}" for t in triggering],
+        ),
+        ("p(x, d) = t(x, m) φ<sub>d</sub>", perceived, theme.effect_color, None),
+    ):
+        trace = go.Bar(
+            name=name,
+            x=values,
+            y=list(range(len(distinctions))),
             orientation="h",
-            name="φ_d",
-            marker={"color": "rgba(176, 176, 176, 0.45)"},
+            marker={"color": color, "opacity": 0.5 if texts else 1},
+            text=texts,
+            textposition="outside" if texts else "none",
+            textangle=0,
+            cliponaxis=False,
             hovertext=hover,
             hoverinfo="text",
         )
-    )
-    figure.add_trace(
-        go.Bar(
-            y=ord_labels,
-            x=ord_percs,
-            orientation="h",
-            name="t(x, m) · φ_d",
-            marker={
-                "color": ord_ts,
-                "cmin": 0.0,
-                "cmax": 1.0,
-                "colorscale": theme.colorscale,
-                "colorbar": {"title": "t(x, m)"},
-            },
-            hovertext=hover,
-            hoverinfo="text",
-        )
-    )
+        figure.add_trace(trace)
     figure.update_layout(barmode="overlay")
-    figure.update_xaxes(title_text="φ_d / distinction perception")
-    richness_str = (
-        f", P = {float(perception.richness):.4g}"
-        if hasattr(perception.ces, "relations")
-        else ""
-    )
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Perception for stimulus {perception.stimulus}{richness_str}",
-    )
-    return figure
+    figure.update_xaxes(title_text="φ<sub>d</sub>")
+    if fig is None:
+        fit_to_numbers(figure, phi)
+    name_rows(figure, labels)
+    return finish(figure, theme, title, details=details)
 
 
 def plot_differentiation(
     differentiation: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot the perceptual richness of each structure, and the differentiation of all.
+    """Plot the perceptual richness of each structure, and what they have in all.
 
     Each bar shows the perceptual richness P of the structure that one stimulus
-    triggered. The solid line shows the perceptual differentiation D_p of all the
-    structures together, and the dotted line their differentiation D. To avoid
-    enumerating relations, the plot can use bounds on D_p instead of its value. The line
-    is then midway between them, and its label gives both.
+    triggered, in the order of the stimuli. The line shows the perceptual differentiation
+    D_p of all the structures together: it is as high as the highest bar if the others
+    add nothing to that structure, and as high as all bars together if the structures
+    have nothing in common. The title gives D_p and the differentiation D.
+
+    By default, relations are not enumerated, and D_p may then only be known to lie
+    between two bounds. The figure shows them as a band.
 
     Parameters
     ----------
@@ -1556,59 +1458,40 @@ def plot_differentiation(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-    df = differentiation.to_pandas(by="structure")
-    if not len(df):
-        _empty_annotation(figure, "No perceptual structures", theme)
-        _apply_base_layout(figure, theme, title="Differentiation (empty)")
-        return figure
-
-    labels = [
-        f"stimulus {stim}" if stim is not None else f"structure {idx}"
-        for idx, stim in zip(df["index"], df["stimulus"], strict=True)
-    ]
-    richness = df["richness"].to_numpy(dtype=float)
-    figure.add_trace(
-        go.Bar(
-            x=labels,
-            y=richness,
-            name="richness P_i",
-            marker={"color": theme.effect_color},
-            hovertemplate="%{x}<br>P = %{y:.4g}<extra></extra>",
-        )
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    perceptions = differentiation.perceptions
+    title = f"Differentiation of {count(len(perceptions), 'structure')}"
+    if not perceptions:
+        return finish(figure, theme, title, empty="There are no structures")
+    stimuli = state_labels(perception.stimulus for perception in perceptions)
+    trace = go.Bar(
+        x=list(range(len(perceptions))),
+        y=[perception.richness for perception in perceptions],
+        name="P of each structure",
+        marker={"color": theme.effect_color},
+        customdata=stimuli,
+        hovertemplate="stimulus %{customdata}<br>P = %{y:.4g}<extra></extra>",
     )
+    figure.add_trace(trace)
 
-    d_val = differentiation.differentiation
-    lo, hi = differentiation.perceptual_differentiation_bounds
-    dp_val = 0.5 * (lo + hi)
-    dp_label = (
-        f"D_p = {lo:.4g}"
-        if math.isclose(lo, hi, rel_tol=1e-9, abs_tol=1e-12)
-        else f"D_p ∈ [{lo:.4g}, {hi:.4g}]"
-    )
-
-    if math.isfinite(dp_val):
-        figure.add_hline(
-            y=dp_val,
-            line_dash="solid",
-            line_color=theme.cause_color,
-            annotation_text=dp_label,
-            annotation_position="top left",
+    low, high = differentiation.perceptual_differentiation_bounds
+    exact = numerics.eq(low, high)
+    value = f"= {number(low)}" if exact else f"between {number(low)} and {number(high)}"
+    if math.isfinite(high):
+        left, right = -0.5, len(perceptions) - 0.5
+        trace = line(
+            [left, right, right, left],
+            [low, low, high, high],
+            "D<sub>p</sub> of all together",
+            theme.cause_color,
+            theme,
+            mode="lines",
+            fill="none" if exact else "toself",
+            hoverinfo="skip",
         )
-    if math.isfinite(d_val):
-        figure.add_hline(
-            y=d_val,
-            line_dash="dot",
-            line_color="#2f6fdb",
-            annotation_text=f"D = {d_val:.4g}",
-            annotation_position="top right",
-        )
-
-    figure.update_xaxes(title_text="triggered structure")
-    figure.update_yaxes(title_text="perceptual richness / differentiation")
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Differentiation ({len(df)} structures, {dp_label})",
-    )
-    return figure
+        figure.add_trace(trace)
+    figure.update_xaxes(title_text="stimulus", **named_positions(stimuli))
+    figure.update_yaxes(title_text="perceptual richness P")
+    details = f"D<sub>p</sub> {value}, D = {number(differentiation.differentiation)}"
+    return finish(figure, theme, title, details=details)
