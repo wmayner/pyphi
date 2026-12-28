@@ -27,28 +27,51 @@ These times are for one processor core and the default settings.
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 RESULTS = Path("../../benchmarks/complexity/results")
-FAMILIES = ("ring", "sparse", "random")
 # A later run replaces the values of an earlier one for the same networks.
-RUNS = (
-    "scaling_beta4_trials3_docs_2.0",
-    "scaling_beta4_trials3_docs_2.0_complexes",
-    "scaling_random_trials3_docs_2.0",
-    "scaling_sparse_trials3_docs_2.0",
-    "scaling_sparse_trials12_docs_2.0_structures",
-)
-STAGES = {
-    "sia": "φₛ of one system",
+RUNS = [
+    *(
+        f"scaling_{family}_trials3_2.0_{stage}"
+        for family in ("beta4", "sparse", "random")
+        for stage in ("sia", "ces", "complexes")
+    ),
+    "scaling_sparse_trials12_2.0_structures",
+    "scaling_random_trials12_2.0_phi_s",
+    "scaling_random_trials12_2.0_sia_18",
+    "scaling_random_trials3_2.0_sia_19",
+]
+QUANTITIES = {
+    "zero": "φₛ, if it is 0",
+    "positive": "φₛ, if it is above 0",
     "complexes": "All complexes of a network",
     "ces": "Φ-structure of one system",
 }
+KINDS = {"zero": ["sparse", "random"], "positive": ["ring", "random"]}
 
-timings = pd.concat(pd.read_csv(RESULTS / f"{run}.agg.csv") for run in RUNS)
-timings = timings.drop_duplicates(["family", "stage", "n"], keep="last")
-grouped = timings.groupby(["stage", "n"]).seconds_median
-spread = grouped.agg(["min", "max", "size"]).unstack("stage")
+
+COLUMNS = ["formalism", "family", "stage", "n", "seconds", "phi"]
+
+
+def read(run):
+    results = json.loads((RESULTS / f"{run}.raw.json").read_text())["trials"]
+    return pd.DataFrame(results, columns=COLUMNS).astype({"phi": float}).assign(run=run)
+
+
+trials = pd.concat(map(read, RUNS))
+last = trials.groupby(["family", "stage", "n"]).run.transform("last")
+trials = trials[trials.run == last]
+by_result = np.where(trials.phi > 0, "positive", "zero")
+quantity = trials.stage.where(trials.stage != "sia", by_result)
+medians = trials.groupby([quantity, "family", "n"]).seconds.median()
+
+
+def limits(name):
+    """The fastest and the slowest kind, for the sizes that were measured for all kinds."""
+    kinds = medians[name].unstack("family")
+    return kinds[KINDS.get(name, kinds.columns)].dropna().agg(["min", "max"], axis=1)
 
 
 def readable(seconds):
@@ -61,10 +84,10 @@ def readable(seconds):
     return f"{seconds / 60:.0f} min"
 
 
-def cell(n, stage):
-    if not spread["size"][stage].get(n, 0) >= len(FAMILIES):
+def cell(times, n):
+    if n not in times.index:
         return "–"
-    low, high = readable(spread["min"][stage][n]), readable(spread["max"][stage][n])
+    low, high = map(readable, times.loc[n])
     if low == high:
         return low
     if low.split()[-1] == high.split()[-1] and "<" not in low:
@@ -72,9 +95,12 @@ def cell(n, stage):
     return f"{low} – {high}"
 
 
+spread = {name: limits(name) for name in QUANTITIES}
 table = pd.DataFrame(
-    {label: [cell(n, stage) for n in range(4, 20)] for stage, label in STAGES.items()},
-    index=range(4, 20),
+    {
+        label: {n: cell(spread[name], n) for n in range(4, 20)}
+        for name, label in QUANTITIES.items()
+    }
 ).rename_axis(columns="Units")
 table
 ```
@@ -85,29 +111,31 @@ mystnb:
   image:
     alt: >-
       Line chart of the time on one core, on a logarithmic scale, for 2 to 19 units. All
-      three lines rise steadily. The structure of one system takes about 40 seconds for 8
-      units, all complexes of a network about 7 seconds for 12 units, and φₛ of one system
-      about 10 seconds for 18 units.
+      lines rise steadily. The structure of one system takes about 40 seconds for 8 units,
+      and all complexes of a network about 16 seconds for 12 units. For 17 units, φₛ of one
+      system takes about 20 seconds if it is above 0, and about 1 second if it is 0.
 tags: [remove-input]
 ---
 import matplotlib.pyplot as plt
 
 ticks = {0.01: "0.01 s", 0.1: "0.1 s", 1: "1 s", 10: "10 s", 60: "1 min", 600: "10 min"}
-looks = {"sia": ("#1098ad", 2.4), "complexes": ("#80858c", 1.6), "ces": ("#80858c", 1.6)}
-names = {"sia": "φₛ", "complexes": "All complexes", "ces": "Φ-structure"}
-raised = {"complexes": 9}  # points, to keep the name clear of the next band
+looks = {
+    "ces": ("Φ-structure", "#80858c", 1.6),
+    "complexes": ("All complexes", "#80858c", 1.6),
+    "positive": ("φₛ > 0", "#1098ad", 2.4),
+    "zero": ("φₛ = 0", "#1098ad", 1.2),
+}
 
 fig, ax = plt.subplots(figsize=(6.2, 3.4))
-for stage, (color, width) in looks.items():
-    complete = spread["size"][stage] == len(FAMILIES)
-    low, high = spread["min"][stage][complete], spread["max"][stage][complete]
-    middle = grouped.median().unstack("stage")[stage][complete]
+for name, (label, color, width) in looks.items():
+    low, high = spread[name]["min"], spread[name]["max"]
+    middle = np.sqrt(low * high)  # halfway on the logarithmic axis
     ax.fill_between(low.index, low, high, color=color, alpha=0.2, lw=0)
     ax.plot(middle.index, middle, color=color, lw=width)
     ax.annotate(
-        names[stage],
+        label,
         (middle.index[-1], middle.iloc[-1]),
-        xytext=(5, raised.get(stage, 0)),
+        xytext=(5, 12 if name == "complexes" else 0),  # clear of the next band
         textcoords="offset points",
         color=color,
         va="center",
@@ -123,28 +151,19 @@ plt.show()
 
 Each range goes from the fastest to the slowest of three kinds of networks: a ring in which
 each unit has three inputs, random networks with three inputs per unit, and random networks
-in which every unit is an input to every other. A dash means that not all three were
-measured, because the next smaller size already took more than two minutes for one of them.
+in which every unit is an input to every other. The values are medians of up to twelve
+networks of each kind, and single networks can take longer. A dash means that not all kinds
+were measured, because a smaller size already took more than two minutes for one of them.
 
-```{code-cell} python
-:tags: [remove-input]
+The time for $\varphi_s$ depends on the result. If some partition makes no difference,
+$\varphi_s$ is 0, and the search ends when it has found one. In the ring, $\varphi_s$ was above
+0 for every size. In the large networks with three inputs per unit it was always 0. So each
+column for $\varphi_s$ compares two of the three kinds.
 
-from IPython.display import Markdown
-
-connected = timings[(timings.family == "random") & (timings.stage == "sia")]
-largest = connected.set_index("n").loc[19]
-cpu = json.loads((RESULTS / f"{RUNS[0]}.raw.json").read_text())["meta"]["cpu"]
-script = "https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/scaling.py"
-Markdown(
-    "These are medians, and single networks can take much longer. For example, "
-    "φₛ of one random network of 19 units, all connected, took "
-    f"{readable(largest.seconds_min)}, and that of another "
-    f"{readable(largest.seconds_max)}.\n\n"
-    f"The processor was an {cpu.replace('(R)', '')}, in a server that was busy with other "
-    "work. On a quiet computer, the largest systems can take less than half as long. The "
-    f"[benchmark script]({script}) and all measurements are in the repository."
-)
-```
+The processor was an Intel Xeon Gold 6138 with 2 GHz, in a server that was also doing other
+work. The [benchmark script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/scaling.py)
+and [all measurements](https://github.com/wmayner/pyphi/tree/main/benchmarks/complexity/results)
+are in the repository.
 
 ## Why the cost grows
 
@@ -214,16 +233,17 @@ than the rest of the analysis ({ref}`many-inputs`).
 
 **Connections.** If a unit is not an input to another, many mechanisms and purviews can be
 left out, and fewer systems can be complexes. Random networks with three inputs per unit took
-about a tenth of the time of fully connected ones for $\varphi_s$ of 16 units and for all
-complexes of 12, and about a third for the structure of 8.
+about an eighth of the time of fully connected ones for all complexes of 12 units, and about a
+third for the structure of 8.
 
 (complexity-dependence)=
 **Probabilities.** Connections that make no difference can be left out as well. In a network of
 XOR gates, for example, knowing one input of a gate tells nothing about its output if the
 other input is unknown, and PyPhi skips the purviews to which this applies.
 
-**A result of zero.** PyPhi stops as soon as it finds a partition that makes no difference,
-so systems with $\varphi_s = 0$ are often finished quickly.
+**A result of zero.** PyPhi stops as soon as it finds a partition that makes no difference.
+In fully connected random networks of 16 units, $\varphi_s$ took about 20 seconds if it was
+above 0, and about 1 second if it was 0.
 
 **Symmetry.** If all units are alike, many causes and effects are tied, and PyPhi has to
 compare the combinations of them. A system of nine units that are all the same and all
@@ -259,13 +279,13 @@ These are much slower than IIT 4.0. For the same ring of units:
 ```{code-cell} python
 :tags: [remove-input]
 
-older = pd.read_csv(RESULTS / "scaling_beta4_trials3_docs_iit3_ac.agg.csv")
+older = read("scaling_beta4_trials3_2.0_older")
 rows = {
     ("IIT_3_0", "sia"): "IIT 3.0: Φ of one system",
     ("IIT_3_0", "complexes"): "IIT 3.0: all complexes",
     ("AC_2019", "account"): "Actual causation: account",
 }
-medians = older.set_index(["formalism", "stage", "n"]).seconds_median
+medians = older.groupby(["formalism", "stage", "n"]).seconds.median()
 pd.DataFrame(
     {
         label: {
@@ -284,7 +304,7 @@ exponentially with the size of the purview. There are three ways to make it fast
 - Use several cores ({doc}`/howto/parallel`). With five cores, the ring of five units takes
   about a quarter of the time.
 - If you don't need $\Phi$, `compute="distinctions"` gives only the concepts. For the ring of
-  five units, that takes about 10 seconds instead of 3 minutes.
+  five units, that takes about 10 seconds instead of 2 minutes.
 - `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"` considers only the $2n$ partitions
   that cut off a single unit. The result is an upper bound on $\Phi$.
 
