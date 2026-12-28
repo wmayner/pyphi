@@ -57,8 +57,8 @@ MAX_UNITS = 62
 """Largest system to test. Its subsets fit in a signed 64-bit mask."""
 
 MAX_CELLS = 1 << 16
-"""Largest likelihood table to transform. A larger one is taken to depend on
-every declared input."""
+"""Largest likelihood table to transform, counting the inputs that are averaged out
+too. A larger one is taken to depend on every declared input."""
 
 _BLOCK = 1 << 16
 """Number of candidate purviews tested together."""
@@ -107,12 +107,16 @@ def _interactions(likelihood: NDArray[np.object_]) -> NDArray[np.bool_]:
 
 def _compute_reads(system: Any, direction: Direction, unit: int) -> Reads:
     tables = system._unit_tables(direction)
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     slot = {u: i for i, u in enumerate(system.unit_indices)}
     inputs = tuple(sorted(tables.inputs(unit).intersection(slot)))
     # Check the size before converting any cell to a Python integer. Treating
-    # all inputs as active can only make the test less selective.
-    if math.prod(sizes[u] for u in inputs) > MAX_CELLS:
+    # all inputs as active can only make the test less selective. A cause is averaged
+    # over the inputs outside the system too, which takes the unit's whole table.
+    read = set(inputs)
+    if direction == Direction.CAUSE:
+        read.update(system.substrate.tpm.parents(unit))
+    if math.prod(sizes[u] for u in read) > MAX_CELLS:
         return tuple(slot[u] for u in inputs), None
     # A purview unit has a likelihood for each state that it could be specified in, and a
     # mechanism unit only for its current one.

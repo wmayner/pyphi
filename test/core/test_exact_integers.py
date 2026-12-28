@@ -5,7 +5,9 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from pyphi import Substrate
 from pyphi.core.tpm import _dyadic
+from pyphi.core.tpm import marginalization
 
 
 @pytest.mark.parametrize(
@@ -32,3 +34,17 @@ def test_divisor_is_the_smallest_power_of_two():
     numerators, divisor = _dyadic.integers(np.array([0.25, 0.5, 0.0, 1.0]))
     assert numerators.tolist() == [1, 2, 0, 4]
     assert divisor == 4
+
+
+def test_tables_are_not_converted_for_a_sum_that_is_too_large(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("converted a table for a sum that is refused")
+
+    dense = np.random.default_rng(0).uniform(0.1, 0.9, size=(2**6, 6))
+    tpm = Substrate(dense).tpm
+    marginals = marginalization.cause_marginal(tpm, (0,) * 6, (0, 1))
+    monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 2**5)
+    monkeypatch.setattr(_dyadic, "integers", unexpected)
+    table, divisor = marginals.exact_factor(0)
+    assert table is marginals.compact_factor(0)
+    assert divisor == 1
