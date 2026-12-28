@@ -58,7 +58,6 @@ from .display import Description
 from .display import Displayable
 from .display import Row
 from .display import Section
-from .display import Table
 from .display.numbers import format_value
 from .display.tables import capped_table
 from .models import cmp
@@ -269,7 +268,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     def _pandas_record(self):
         # Structured data for analysis: each relatum is a plain label tuple,
-        # not a display string. Card formatting lives in ``relations_table``.
+        # not a display string. Cards show the relations with ``_listing``.
         return {
             "relata": tuple(self._relatum_labels(d) for d in self._ordered_relata),
             "phi": float(self.phi),
@@ -705,33 +704,6 @@ def maximal_faces(distinctions, atoms=None):
         RelationFace(sides, phi=Relation(group).phi, distinctions=group)
         for sides in _maximal_sets(candidates)
         for group in [candidates[sides]]
-    )
-
-
-def relations_table(relations: Relations) -> Table | None:
-    """Return a display table of the mechanisms, φ_r and degree of each relation.
-
-    Parameters
-    ----------
-    relations : Relations
-        The relations to show.
-
-    Returns
-    -------
-    Table or None
-        A table with at most ``config.infrastructure.repr_max_table_rows`` rows,
-        or None if the relations cannot be iterated, as for
-        :class:`AnalyticalRelations`.
-    """
-    try:
-        iter(relations)  # pyright: ignore[reportArgumentType, reportCallIssue]  # any object is accepted; the TypeError is caught below
-    except TypeError:
-        return None
-    return capped_table(
-        ("Relata (mechanisms)", "φ_r", "Degree"),
-        relations,  # pyright: ignore[reportArgumentType]  # iterability guarded above
-        lambda r: (" | ".join(r.labeled_mechanisms), r.phi, len(r)),
-        total=relations.num_relations(),
     )
 
 
@@ -1222,10 +1194,6 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         cls = type(self).__name__
         num_r = self.num_relations()
         sum_phi_r = self.sum_phi()
-        table = relations_table(self)
-        relations_section = (
-            (Section(label="Relations", body=(table,)),) if table is not None else ()
-        )
         return Description(
             title=cls,
             sections=(
@@ -1235,10 +1203,14 @@ class Relations(Displayable, ToPandasMixin, Serializable):
                         Row("Σφ_r", sum_phi_r),
                     ),
                 ),
-                *relations_section,
+                *self._listing("Relations"),
             ),
             compact=f"{cls}({num_r} relations, Σφ_r={format_value(sum_phi_r)})",
         )
+
+    def _listing(self, label: str) -> tuple[Section, ...]:
+        """Return the section of a card that lists the relations one by one, if any."""
+        return ()
 
 
 class NullRelations(Relations):
@@ -1297,6 +1269,22 @@ class ConcreteRelations(frozenset, Relations):
     relations : Iterable[Relation]
         The relations.
     """
+
+    def _listing(self, label: str) -> tuple[Section, ...]:
+        if not self:
+            return ()
+        # numerics: exact — the order in which the strongest relations are shown.
+        strongest = sorted(
+            self.strongest(config.infrastructure.repr_max_table_rows),
+            key=lambda r: (-r.phi, len(r), [d.mechanism for d in r._ordered_relata]),
+        )
+        table = capped_table(
+            ("Relata (mechanisms)", "φ_r", "Degree"),
+            strongest,
+            lambda r: (" | ".join(r.labeled_mechanisms), r.phi, len(r)),
+            total=len(self),
+        )
+        return (Section(label=f"{label}, strongest first", body=(table,)),)
 
     # ``math.fsum`` returns the exact sum rounded once, so the totals do not
     # depend on the iteration order of the set.

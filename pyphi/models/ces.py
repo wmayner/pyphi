@@ -527,11 +527,7 @@ class CauseEffectStructure(
             Section(label="Distinctions", body=distinctions_body),
         ]
         if num_r:
-            from pyphi.relations import relations_table
-
-            table = relations_table(self.relations)
-            if table is not None:
-                sections.append(Section(label="Relations", body=(table,)))
+            sections.extend(self.relations._listing("Relations"))
 
         if verbosity >= FULL and self.sia is not None:
             # Embed the SIA's sections flat (the unlabeled summary becomes a
@@ -1165,11 +1161,7 @@ class PhiFold(StructureView):
             Section(label="Seed distinctions", body=distinctions_body),
         ]
         if num_r:
-            from pyphi.relations import relations_table
-
-            table = relations_table(self.relations)
-            if table is not None:
-                sections.append(Section(label="Incident relations", body=(table,)))
+            sections.extend(self.relations._listing("Incident relations"))
 
         return Description(
             title=cls,

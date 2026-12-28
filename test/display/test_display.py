@@ -731,11 +731,24 @@ def test_concrete_relations_html_has_table():
     assert "φ<sub>r</sub>" in html  # φ_r header rendered as a subscript
 
 
-def test_concrete_relations_table_has_header_row():
-    rels = _xor_relations()
-    out = repr(rels)
-    assert "Relata (mechanisms)" in out
-    assert "Degree" in out
+def test_the_strongest_relations_are_listed_first():
+    ces = pyphi.examples.iit4_2023_fig1a_system().ces()
+    fold = ces.fold([(1,)])
+    with pyphi.config.override(repr_max_table_rows=9):
+        cards = [ces.relations, ces, fold.relations, fold]
+        listed = [card._describe(2).sections[-1] for card in cards]
+    for section, relations in zip(
+        listed, [ces.relations] * 2 + [fold.relations] * 2, strict=True
+    ):
+        assert section.label.endswith("elations, strongest first")
+        (table,) = section.body
+        _, phis, degrees = zip(*table.rows, strict=True)
+        assert list(phis) == sorted((r.phi for r in relations), reverse=True)[:9]
+        assert table.overflow == len(relations) - 9
+        # Relations with the same φ_r are in the order of their degree.
+        assert sorted(zip([-phi for phi in phis], degrees, strict=True)) == [
+            (-phi, degree) for phi, degree in zip(phis, degrees, strict=True)
+        ]
 
 
 def test_relation_is_card():
