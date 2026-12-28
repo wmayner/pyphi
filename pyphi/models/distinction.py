@@ -85,19 +85,8 @@ class Distinction(
     cause: Any
     effect: Any
 
-    def __init__(
-        self,
-        mechanism=None,
-        cause=None,
-        effect=None,
-    ):
+    def __init__(self, mechanism, cause, effect):
         set_fields(self, mechanism=mechanism, cause=cause, effect=effect)
-        # The cause and effect each hold a reference back to the distinction
-        # they belong to.
-        assert self.cause is not None
-        assert self.effect is not None
-        self.cause.parent = self
-        self.effect.parent = self
 
     @property
     def effectively_tied(self) -> bool:
@@ -578,11 +567,3 @@ class Distinction(
             "effect_purview": labelled(self.effect_purview),
             "effect_state": specified_state(self.effect),
         }
-
-    def __setstate__(self, state):
-        self.__dict__.update(state)
-        # Restore parent references to MICEs
-        assert self.cause is not None
-        assert self.effect is not None
-        self.cause.parent = self
-        self.effect.parent = self

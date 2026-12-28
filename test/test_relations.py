@@ -159,33 +159,43 @@ def test_analytical_relations_have_no_len():
 
 def test_relation_face_orders_by_phi():
     """max()/sorted() on faces follow φ, not frozenset subset comparison."""
-    lo = relations.RelationFace(["a"], phi=0.1)
-    hi = relations.RelationFace(["b"], phi=0.9)
+    lo = relations.RelationFace(["a"], phi=0.1, distinctions=["A"])
+    hi = relations.RelationFace(["b"], phi=0.9, distinctions=["B"])
     assert lo < hi
     assert hi > lo
     assert (hi < lo) is False
     assert max([lo, hi]) is hi
     assert max([hi, lo]) is hi
     # Equality and hashing remain set semantics.
-    assert lo == relations.RelationFace(["a"], phi=0.1)
-    assert hash(lo) == hash(relations.RelationFace(["a"], phi=0.1))
+    same = relations.RelationFace(["a"], phi=0.1, distinctions=["A"])
+    assert lo == same
+    assert hash(lo) == hash(same)
     assert lo != hi
 
 
+@config.override(parallel=False)
 def test_relation_face_pickle_and_copy_round_trip():
-    """RelationFace survives pickle, copy, and deepcopy with phi and contents
-    intact (frozenset's default reconstruction omits the required phi
-    keyword)."""
-    face = relations.RelationFace(["a", "b"], phi=0.9)
-    for restore in (
-        lambda x: pickle.loads(pickle.dumps(x)),
-        copy.copy,
-        copy.deepcopy,
-    ):
-        restored = restore(face)
-        assert type(restored) is relations.RelationFace
-        assert restored == face
-        assert restored.phi == 0.9
+    """A copied face still knows its φ_r and the distinctions of its relation."""
+    distinctions = examples.xor_system().ces().distinctions
+    relation = relations.Relation(list(distinctions)[:2])
+    for face in relation.faces:
+        assert face.distinctions == relation
+        for restore in (
+            lambda x: pickle.loads(pickle.dumps(x)),
+            copy.copy,
+            copy.deepcopy,
+        ):
+            restored = restore(face)
+            assert type(restored) is relations.RelationFace
+            assert restored == face
+            assert restored.phi == relation.phi
+            assert restored.distinctions == relation
+            assert restored.num_distinctions == 2
+            # Its causes and effects are those of its distinctions.
+            sides = {
+                id(side) for d in restored.distinctions for side in (d.cause, d.effect)
+            }
+            assert {id(side) for side in restored} <= sides
 
 
 @config.override(parallel=False)
@@ -256,7 +266,7 @@ def test_relation_orders_by_phi():
 
 
 def test_empty_relation_and_face_and_null_share_totals():
-    empty_face = relations.RelationFace((), phi=0.0)
+    empty_face = relations.RelationFace((), phi=0.0, distinctions=())
     assert empty_face.overlap == set()
     assert empty_face.congruent_overlap == set()
     assert not bool(empty_face)
