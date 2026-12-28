@@ -1481,7 +1481,7 @@ def test_ces_views_match_library_views():
     from pyphi import visualize
     from pyphi.mcp import _plot
 
-    assert _plot.CES_VIEWS == visualize._VIEWS
+    assert _plot.CES_VIEWS == visualize.ces._VIEWS
 
 
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")

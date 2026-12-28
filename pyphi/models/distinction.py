@@ -96,13 +96,10 @@ class Distinction(
         name = type(self).__name__
 
         def section(label: str, mice: MaximallyIrreducibleCauseOrEffect) -> Section:
-            specified = mice.specified_state
-            state = None if specified is None else specified.state
-            rows = [
-                Row("Purview", mice.purview_label),
-                Row("φ", mice.phi),
-                Row("Specified state", str(state)),
-            ]
+            rows = [Row("Purview", mice.purview_label), Row("φ", mice.phi)]
+            # IIT 3.0 specifies no state.
+            if mice.specified_state is not None:
+                rows.append(Row("Specified state", mice.specified_state.state))
             if verbosity >= FULL:
                 margins = {
                     "Purview margin": mice.purview_margin,
@@ -384,8 +381,7 @@ class Distinction(
     def _pandas_record(self):
         # Structured data for analysis: node sets as plain label tuples and
         # every state as its own column. Display formatting (state casing) is
-        # the card's job, not the DataFrame's — see ``_describe`` and
-        # ``distinction_table_row``.
+        # the card's job, not the DataFrame's.
         labels = self.unit_labels
 
         def units(indices):

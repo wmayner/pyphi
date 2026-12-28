@@ -52,8 +52,8 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.macro.criteria import Reason

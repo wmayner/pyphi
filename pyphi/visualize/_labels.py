@@ -79,8 +79,8 @@ def count(n: int, noun: str = "", plural: str | None = None) -> str:
 
     From 10¹² on, it is rounded.
     """
-    amount = f"{n:,}" if n < 10**12 else format_count(n)
-    return f"{amount} {noun if n == 1 or not noun else plural or noun + 's'}".rstrip()
+    noun = noun if n == 1 or not noun else plural or f"{noun}s"
+    return f"{format_count(n)} {noun}".rstrip()
 
 
 def number(value: float, sign: str = "-") -> str:
@@ -88,7 +88,8 @@ def number(value: float, sign: str = "-") -> str:
 
     With ``sign="+"``, a positive number has a plus sign.
     """
-    return f"{value:{sign}.3g}".replace("-", "−")
+    # Adding 0 turns -0.0 into 0.0.
+    return f"{value + 0.0:{sign}.3g}".replace("-", "−")
 
 
 def state_labels(states: Iterable[Iterable[Any]]) -> list[str]:

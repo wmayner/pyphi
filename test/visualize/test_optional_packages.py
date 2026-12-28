@@ -1,12 +1,17 @@
-"""Which packages each group of plots needs. Each test runs in a new process."""
+"""Which optional packages plots and graphs need, and what happens without them."""
 
 import subprocess
 import sys
 
+import pytest
+
+from pyphi._optional import _OptionalModule
+from pyphi.exceptions import MissingOptionalDependenciesError
+
 
 def run_without(packages, code):
-    """Run some code where importing any of ``packages`` fails, and check that it ends
-    without an error."""
+    """Run some code in a new process where importing any of ``packages`` fails, and
+    check that it ends without an error."""
     prepare = f"""
 import importlib.abc
 import sys
@@ -14,7 +19,7 @@ import sys
 class Blocker(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path, target=None):
         if fullname.split(".")[0] in {packages!r}:
-            raise ModuleNotFoundError(fullname)
+            raise ModuleNotFoundError(f"No module named {{fullname!r}}", name=fullname)
 
 sys.meta_path.insert(0, Blocker())
 """
@@ -77,19 +82,44 @@ plot_dynamics(np.array([[0, 1], [1, 0]]))
 
 def test_the_error_says_what_to_install():
     run_without(
-        ("plotly",),
+        ("plotly", "networkx"),
         """
 from pyphi import examples
 from pyphi.exceptions import MissingOptionalDependenciesError
-from pyphi.visualize import plot_ces
 
-ces = examples.xor_system().ces()
-try:
-    plot_ces(ces)
-except MissingOptionalDependenciesError as error:
-    assert "pyphi[visualize]" in str(error)
-    assert "plotly" in str(error)
-else:
-    raise AssertionError("plot_ces works without plotly")
+system = examples.xor_system()
+for package, use in {
+    "plotly": system.ces().plot,
+    "networkx": system.substrate.to_networkx,
+}.items():
+    try:
+        use()
+    except MissingOptionalDependenciesError as error:
+        assert "pyphi[visualize]" in str(error)
+        assert package in str(error)
+    else:
+        raise AssertionError(f"{use} works without {package}")
 """,
     )
+
+
+def test_modules_can_be_inspected_without_the_packages():
+    run_without(
+        ("matplotlib", "plotly", "seaborn", "networkx"),
+        """
+from doctest import DocTestFinder
+from pyphi import graph
+from pyphi.visualize import connectivity, distribution, results
+
+for module in (graph, connectivity, distribution, results):
+    assert DocTestFinder().find(module)
+""",
+    )
+
+
+def test_what_an_installed_package_lacks_is_not_hidden(tmp_path, monkeypatch):
+    (tmp_path / "installed_package.py").write_text("import its_requirement")
+    monkeypatch.syspath_prepend(tmp_path)
+    with pytest.raises(ModuleNotFoundError, match="'its_requirement'") as caught:
+        _ = _OptionalModule("installed_package").attribute
+    assert not isinstance(caught.value, MissingOptionalDependenciesError)

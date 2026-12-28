@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pyphi.visualize._deps import require_matplotlib
+from pyphi._optional import plt
 from pyphi.visualize._matplotlib import colormap
 from pyphi.visualize._matplotlib import finish
 from pyphi.visualize._matplotlib import name_positions
@@ -66,7 +66,6 @@ def plot_dynamics(
     ValueError
         If a state is negative, or is ``num_states`` or higher.
     """
-    plt = require_matplotlib()
     states = np.transpose(np.asarray(data))
     if states.size and states.min() < 0:
         raise ValueError("states must be non-negative state indices")
@@ -91,7 +90,8 @@ def plot_dynamics(
     )
     ax.grid(False)
     ax.set_xlabel("time step")
-    ax.xaxis.set_major_locator(plt.MaxNLocator("auto", integer=True))
+    steps = plt.MaxNLocator("auto", integer=True)  # pyright: ignore[reportPrivateImportUsage]
+    ax.xaxis.set_major_locator(steps)
     ax.set_ylabel("unit")
     names = range(len(states)) if unit_labels is None else unit_labels
     name_positions(ax.yaxis, [str(name) for name in names])

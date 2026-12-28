@@ -68,8 +68,8 @@ def test_every_card_writes_units_in_the_same_way(cards):
     assert "ret,V1   " in cards["ces"]
     # Several sets of units, as in a partition or a relation.
     assert "│ ret,V1 | V1,MT " in cards["relations"]
-    assert "2 parts: Ret,V1 | MT; cut MT→Ret, MT→V1" in cards["analysis"]
-    assert "2 parts: Ret,V1 | MT; cut MT→Ret, MT→V1" in cards["sia"]
+    assert "2 parts: Ret,V1 | MT; cut MT→Ret,V1" in cards["analysis"]
+    assert "2 parts: Ret,V1 | MT; cut MT→Ret,V1" in cards["sia"]
     assert "Ret/V1 × V1/Ret × ∅/∅" in cards["partition"]
     for card in cards.values():
         assert "[" not in card

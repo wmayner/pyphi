@@ -7,8 +7,13 @@ It says what to show, and ``pyphi.display.render`` decides how.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
+
+from pyphi.conf import config as _config
 
 
 def system_phi_label(config: Any, sia: Any = None) -> str:
@@ -48,15 +53,12 @@ class Row:
         The label.
     value : Any
         The value.
-    extra : tuple[tuple[str, Any], ...]
-        Further pairs of a name and a value, shown on the same line.
     tone : str or None
         ``"cause"`` or ``"effect"`` to color the value in HTML.
     """
 
     label: str
     value: Any
-    extra: tuple[tuple[str, Any], ...] = ()
     tone: str | None = None
 
 
@@ -99,28 +101,9 @@ class Inline:
     ----------
     text : str
         The text.
-    html : str or None
-        The HTML to use instead in a notebook.
     """
 
     text: str
-    html: str | None = None
-
-
-@dataclass(frozen=True)
-class Nested:
-    """Another result, shown on one line.
-
-    Attributes
-    ----------
-    description : Description
-        The description of the other result.
-    """
-
-    description: Description
-
-
-Component = Row | Table | Inline | Nested
 
 
 @dataclass(frozen=True)
@@ -133,7 +116,7 @@ class Section:
         The heading.
     rows : tuple[Row, ...]
         The lines, which come first.
-    body : tuple[Row or Table or Inline or Nested, ...]
+    body : tuple[Table or Inline, ...]
         What follows them.
     tone : str or None
         ``"cause"`` or ``"effect"`` to color the heading in HTML.
@@ -141,7 +124,7 @@ class Section:
 
     label: str | None = None
     rows: tuple[Row, ...] = ()
-    body: tuple[Component, ...] = ()
+    body: tuple[Table | Inline, ...] = ()
     tone: str | None = None
 
 
@@ -153,34 +136,80 @@ class Description:
     ----------
     title : str
         The title.
+    compact : str
+        The one-line form, used inside other results and at the lowest level of
+        detail.
     subtitle : str or None
         A line below the title.
     sections : tuple[Section, ...]
-        The sections. Without any, only one line is shown.
-    compact : str or None
-        The one-line form, used inside other results and at the lowest level of
-        detail. The title is used if there is none.
+        The sections. Without any, only the one-line form is shown.
     tone : str or None
         ``"cause"`` or ``"effect"`` to color the title in HTML.
     """
 
     title: str
+    compact: str
     subtitle: str | None = None
     sections: tuple[Section, ...] = ()
-    compact: str | None = None
     tone: str | None = None
 
 
-def card_label_width(description: Description) -> int:
-    """Return the length of the longest row label in a description.
+def tone_of(label: object) -> str | None:
+    """Return which color to use for a direction.
 
-    The values in all sections are aligned to it.
+    Parameters
+    ----------
+    label : Direction or str
+        The direction.
+
+    Returns
+    -------
+    str or None
+        ``"cause"`` or ``"effect"``, or ``None`` for anything else, such as
+        ``Direction.BIDIRECTIONAL``.
     """
-    width = 0
-    for section in description.sections:
-        for row in section.rows:
-            width = max(width, len(row.label))
-        for comp in section.body:
-            if isinstance(comp, Row):
-                width = max(width, len(comp.label))
-    return width
+    name = str(label).lower()
+    return name if name in ("cause", "effect") else None
+
+
+def capped_table(
+    headers: tuple[str, ...],
+    items: Iterable[Any],
+    row: Callable[[Any], tuple[Any, ...]],
+    total: int,
+    header_tones: tuple[str | None, ...] = (),
+    cell_tones: Callable[[Any], tuple[str | None, ...]] | None = None,
+) -> Table:
+    """Return a table of the first items of a collection.
+
+    It has at most ``config.infrastructure.repr_max_table_rows`` rows. Only the items
+    that are shown are read, so this is fast even for millions of relations.
+
+    Parameters
+    ----------
+    headers : tuple[str, ...]
+        The column headers.
+    items : Iterable
+        The collection.
+    row : Callable[[Any], tuple[Any, ...]]
+        A function that returns the cells for an item.
+    total : int
+        The number of items in the collection.
+    header_tones : tuple[str or None, ...], optional
+        For each column, ``"cause"`` or ``"effect"`` to color its header in HTML.
+    cell_tones : Callable[[Any], tuple[str or None, ...]], optional
+        A function that returns the same for each cell of an item.
+
+    Returns
+    -------
+    Table
+        The table, with the number of items left out in ``overflow``.
+    """
+    shown = list(islice(items, _config.infrastructure.repr_max_table_rows))
+    return Table(
+        headers=headers,
+        rows=tuple(row(item) for item in shown),
+        overflow=max(0, total - len(shown)),
+        header_tones=header_tones,
+        row_tones=tuple(cell_tones(item) for item in shown) if cell_tones else (),
+    )

@@ -52,7 +52,6 @@ from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.core import repertoire_algebra as repertoire
 from pyphi.direction import Direction
 from pyphi.display import FULL
-from pyphi.display import PROVENANCE
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -881,10 +880,6 @@ class SystemIrreducibilityAnalysis(
         sections.append(Section(label="MIP", rows=tuple(mip_rows), body=mip_body))
         if self.reasons:
             sections.append(reasons_section(self.reasons))
-        if verbosity >= PROVENANCE and self.provenance is not None:
-            from pyphi.display.provenance import provenance_section
-
-            sections.append(provenance_section(self.provenance))
         return Description(
             title=cls,
             sections=tuple(sections),

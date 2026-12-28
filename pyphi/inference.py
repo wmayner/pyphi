@@ -37,7 +37,6 @@ from . import validate
 from ._substrate_search import irreducible_sias
 from ._substrate_search import maximal_complex
 from ._units import as_integer
-from ._workflow import append_provenance_section
 from ._workflow import run_batch
 from ._workflow import scientific_config
 from .conf import config
@@ -536,7 +535,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         """
         return super().to_pandas()
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         covered = int(np.count_nonzero(self.coverage.counts))
         total_obs = int(self.coverage.counts.sum())
         state_space = "binary" if self.is_binary else f"alphabets {self.alphabet}"
@@ -556,7 +555,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="SubstratePosterior",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=(
                 f"SubstratePosterior({self.n_units} units, {self.regime},"
                 f" {covered}/{self.coverage.n_states} states covered)"
@@ -1014,7 +1013,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         """
         return super().to_pandas()
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         n = len(self.samples)
         phi = system_phi_label(self.config)
         p = self.p_positive
@@ -1051,7 +1050,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="PhiPosterior",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=f"PhiPosterior({n} draws, {phi} > 0 in {p_positive})",
         )
 

@@ -5,7 +5,7 @@ Units and states are written in one way in all summaries, tables and plots:
   where `V1MT` was printed before. Where the state of the units is known, upper and
   lower case show it.
 - A bar separates several sets, such as the parts of a partition or the
-  distinctions of a relation: `2 parts: AB | C; cut C→A, C→B`.
+  distinctions of a relation: `2 parts: AB | C; cut C→AB`.
 - States are tuples, such as `(1, 0, 0)`.
 
 Indices are shown only for units without labels. The default of

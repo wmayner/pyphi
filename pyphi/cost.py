@@ -40,6 +40,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_count
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.scope import CESScope
 from pyphi.scope import _iter_scoped_mechanisms
@@ -440,24 +441,6 @@ def pair_work_units(
             _SEARCHED_PAIR_BASE_UNITS + (sources << sources) // _SEARCHED_PAIR_DIVISOR
         )
     return PURVIEW_EVALUATION_UNITS + units
-
-
-def format_count(value: int) -> str:
-    """Format a count for display, as a power of ten from 10¹⁵ upward.
-
-    Parameters
-    ----------
-    value : int
-        The count.
-
-    Returns
-    -------
-    str
-        The text, such as ``"1,061"`` or ``"~10^22"``.
-    """
-    if value < 10**15:
-        return f"{value:,}"
-    return f"~10^{math.floor(math.log10(value))}"
 
 
 @dataclass(frozen=True)

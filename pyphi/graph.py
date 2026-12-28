@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 
 from pyphi import connectivity as _connectivity
-from pyphi.deferred.deferred_import import networkx as nx
+from pyphi._optional import nx
 
 if TYPE_CHECKING:
     import networkx
@@ -155,7 +155,9 @@ def substrate_from_networkx(
         )
     # ``weight=None`` reads the adjacency: every edge contributes 1 whatever its
     # ``weight`` attribute (parallel edges of a multigraph add up, hence ``!= 0``).
-    cm = (nx.to_numpy_array(graph, nodelist=nodes, weight=None) != 0).astype(int)
+    # NetworkX accepts ``None`` here, although its type stubs don't say so.
+    entries = nx.to_numpy_array(graph, nodelist=nodes, weight=None)  # pyright: ignore[reportArgumentType]
+    cm = (entries != 0).astype(int)
     return Substrate(ftpm, cm=cm, unit_labels=[str(node) for node in nodes])
 
 

@@ -25,7 +25,6 @@ from typing import get_args
 
 from pyphi import numerics
 from pyphi import validate
-from pyphi._workflow import append_provenance_section
 from pyphi._workflow import run_batch
 from pyphi._workflow import scientific_config
 from pyphi.conf import config
@@ -771,7 +770,7 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
     def __getitem__(self, index: Any) -> Any:
         return self.results[index]
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         steps = len(self.states)
         unique = len(self.unique_results)
         rows = [
@@ -784,7 +783,7 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="Trajectory analysis",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=f"TrajectoryAnalysis({steps} steps, {unique} states analyzed)",
         )
 

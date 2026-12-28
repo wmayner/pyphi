@@ -47,8 +47,8 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.provenance import _PACKAGE_ROOT
 from pyphi.provenance import _use_recorded_precision
 from pyphi.serializable import Serializable
@@ -81,27 +81,6 @@ _DISTINCTION_COLUMNS = [
 
 def _concept_sort_key(concept):
     return (len(concept.mechanism), concept.mechanism)
-
-
-DISTINCTION_HEADERS = ("Mechanism", "φ_d", "Cause purview", "Effect purview")
-DISTINCTION_HEADER_TONES = (None, None, "cause", "effect")
-
-
-def distinction_table_row(d: Any) -> tuple[Any, ...]:
-    """Return a distinction's row in a displayed table.
-
-    Parameters
-    ----------
-    d : Distinction
-        The distinction.
-
-    Returns
-    -------
-    tuple
-        Its mechanism, φ_d, cause purview and effect purview, with units shown
-        as labels when they are known.
-    """
-    return (d.mechanism_label, d.phi, d.cause_purview_label, d.effect_purview_label)
 
 
 _UNSET: Any = object()
@@ -450,24 +429,34 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         """
         return self._selection(tuple(d for d in self if predicate(d)))
 
+    def _listing(self, label: str) -> tuple[Section, ...]:
+        """Return a section with the table of the distinctions, if there are any."""
+        if not self:
+            return ()
+        table = capped_table(
+            ("Mechanism", "φ_d", "Cause purview", "Effect purview"),
+            self,
+            lambda d: (
+                d.mechanism_label,
+                d.phi,
+                d.cause_purview_label,
+                d.effect_purview_label,
+            ),
+            total=len(self),
+            header_tones=(None, None, "cause", "effect"),
+        )
+        return (Section(label=label, body=(table,)),)
+
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        num_d = len(self)
-        sum_phi_d = self.sum_phi()
-        table = capped_table(
-            DISTINCTION_HEADERS,
-            self,
-            distinction_table_row,
-            total=num_d,
-            header_tones=DISTINCTION_HEADER_TONES,
-        )
+        number, sum_phi = len(self), self.sum_phi()
         return Description(
             title=cls,
             sections=(
-                Section(rows=(Row("Distinctions", num_d), Row("Σφ_d", sum_phi_d))),
-                Section(label="Distinctions", body=(table,)),
+                Section(rows=(Row("Distinctions", number), Row("Σφ_d", sum_phi))),
+                *self._listing("Distinctions"),
             ),
-            compact=f"{cls}({num_d} distinctions, Σφ_d={format_value(sum_phi_d)})",
+            compact=f"{cls}({number} distinctions, Σφ_d={format_value(sum_phi)})",
         )
 
     def __eq__(self, other: object) -> bool:

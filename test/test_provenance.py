@@ -130,6 +130,19 @@ def test_provenance_shown_only_at_level_4():
         assert sia.provenance.pyphi_version in text
 
 
+def test_the_card_of_every_result_with_a_provenance_shows_it_once():
+    from pyphi import analyze
+    from pyphi import config
+    from pyphi import examples
+
+    analysis = analyze(examples.basic_substrate(), (1, 0, 0))
+    fold = analysis.ces.fold(analysis.distinctions[:1])
+    for result in (analysis, analysis.sia, analysis.ces, fold):
+        with config.override(repr_verbosity=4):
+            assert repr(result).count("├─ Provenance ") == 1
+            assert result._repr_html_().count(">Provenance<") == 1
+
+
 def test_repr_verbosity_4_is_valid_and_5_is_rejected():
     import pytest
 

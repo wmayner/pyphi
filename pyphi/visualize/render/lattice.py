@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from statistics import fmean
-from typing import TYPE_CHECKING
 
-from pyphi.visualize._deps import require_plotly
+from pyphi._optional import go
 from pyphi.visualize._labels import quantity_label
 from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
@@ -16,9 +15,6 @@ from pyphi.visualize.render.common import distinction_hover_text
 from pyphi.visualize.render.common import marker_sizes
 from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
-
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
 _SWEEPS = 4
 
@@ -96,7 +92,7 @@ def render_lattice(
     plotly.graph_objects.Figure
         The figure.
     """
-    figure = require_plotly().Figure() if fig is None else fig
+    figure = go.Figure() if fig is None else fig
     positions = _positions(projection, order, rank, layout)
     lines = [
         point

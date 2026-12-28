@@ -77,7 +77,7 @@ different structures have the same Φ, and the one you get is only a representat
   showed the current state. Under IIT 3.0, `sia.current_state` is the state of the system,
   where rc3 gave the state of the whole substrate.
 - **Partitions** have the same short description in all tables, such as
-  `2 parts: AB | C; cut C→A, C→B`.
+  `2 parts: AB | C; cut C→AB`.
 - **Labels** of several letters are separated by commas in a set of units: `V1,MT`, where rc3
   wrote `V1MT`. Single letters are still joined, as in `AB`. The state of a unit whose label
   has no letters is a subscript, as in `7₀`.

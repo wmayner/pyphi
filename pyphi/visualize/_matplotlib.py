@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from pyphi.visualize._deps import require_matplotlib
+from pyphi._optional import plt
 from pyphi.visualize.theme import Theme
 
 # The color scales of Plotly that have another name in Matplotlib.
@@ -35,7 +35,6 @@ def new_axes(ax: Any, figsize: tuple[float, float] | None, rows: int = 1) -> Any
     """
     if ax is not None:
         return ax
-    plt = require_matplotlib()
     return plt.subplots(rows, figsize=figsize, layout="constrained")[1]
 
 

@@ -19,14 +19,13 @@ import numpy as np
 from pyphi import numerics
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
-from pyphi.display import PROVENANCE
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import capped_table
 from pyphi.display import tone_of
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.provenance import HasProvenance
@@ -1140,7 +1139,7 @@ class AcSystemIrreducibilityAnalysis(
             return None
         return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         account = self.account
         num_links = len(account) if account is not None else None
@@ -1166,10 +1165,6 @@ class AcSystemIrreducibilityAnalysis(
                 ),
             ),
         ]
-        if verbosity >= PROVENANCE and self.provenance is not None:
-            from pyphi.display.provenance import provenance_section
-
-            sections.append(provenance_section(self.provenance))
         return Description(
             title=cls,
             sections=tuple(sections),

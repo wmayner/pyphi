@@ -33,7 +33,7 @@ PLOT_KINDS: dict[str, str] = {
     "tpm": "the state-by-state transition probability matrix — needs a handle",
 }
 
-# The views plot_ces offers; pinned in tests against pyphi.visualize._VIEWS so
+# The views plot_ces offers; pinned in tests against pyphi.visualize.ces._VIEWS so
 # the server does not need to import pyphi.visualize at startup.
 CES_VIEWS: tuple[str, ...] = ("lattice", "hypergraph", "scatter", "matrix", "spectrum")
 
@@ -84,10 +84,11 @@ def require_agg_pyplot() -> Any:
     """Import Matplotlib so that it draws to files and needs no display."""
     import matplotlib
 
-    from pyphi.visualize._deps import require_matplotlib
-
     matplotlib.use("Agg", force=True)
-    return require_matplotlib()
+
+    import matplotlib.pyplot as plt
+
+    return plt
 
 
 def plot_repertoires(result: pyphi.Analysis, target: str) -> Any:
@@ -260,8 +261,6 @@ def render_plot(
     require_pyplot: Callable[[], Any] = require_agg_pyplot,
 ) -> Any:
     """Check the arguments of the ``plot`` tool, draw the figure and return the reply."""
-    from pyphi.exceptions import MissingOptionalDependenciesError
-
     if kind != "ces" and (view != "lattice" or max_relations is not None):
         raise ValueError("view and max_relations apply only to kind='ces'.")
 
@@ -328,7 +327,7 @@ def render_plot(
             fig = visualize.plot_tpm(substrate, max_states=TPM_PLOT_MAX_STATES)[0]
         else:  # pragma: no cover — checked above
             raise AssertionError(f"unhandled plot kind {kind!r}")
-    except (ImportError, MissingOptionalDependenciesError) as error:
+    except ImportError as error:
         return (
             "Visualization requires the optional dependency. Install it with "
             f"'pip install pyphi[visualize]'. ({error})"

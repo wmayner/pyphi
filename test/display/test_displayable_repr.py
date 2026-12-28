@@ -85,7 +85,8 @@ def test_every_displayable_uses_the_card_for_repr_and_str():
 
 
 def _description(title):
-    return Description(title=title, sections=(Section(rows=(Row("x", 1),)),))
+    section = Section(rows=(Row("x", 1),))
+    return Description(title=title, compact=title, sections=(section,))
 
 
 def test_dataclass_without_repr_false_keeps_the_card():

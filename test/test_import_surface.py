@@ -75,7 +75,6 @@ def test_star_import_does_not_rebind_common_names():
 
 def test_all_lists_only_public_names():
     internal = {
-        "deferred",
         "registry",
         "protocols",
         "utils",

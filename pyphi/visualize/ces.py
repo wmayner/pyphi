@@ -7,11 +7,11 @@ from html import escape
 from itertools import islice
 from typing import Any
 
+from pyphi._optional import go
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import StructureView
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import Relation
-from pyphi.visualize._deps import require_plotly
 from pyphi.visualize._labels import count
 from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import project_ces
@@ -252,7 +252,7 @@ def plot_ces(
     options = _hypergraph_options(geometry, show, degrees, star_min_degree)
     theme = theme or DEFAULT_THEME
     if not structure.distinctions:
-        figure = require_plotly().Figure() if fig is None else fig
+        figure = go.Figure() if fig is None else fig
         empty = "No mechanism has an irreducible cause and effect"
         figure = finish(figure, theme, count(0, "distinction"), empty=empty)
         return _add_notes(figure, structure)

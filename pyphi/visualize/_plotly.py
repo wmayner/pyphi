@@ -8,9 +8,9 @@ from typing import Any
 
 import numpy as np
 
-from pyphi.visualize._deps import require_plotly
-from pyphi.visualize._deps import require_plotly_colors
-from pyphi.visualize._deps import require_plotly_subplots
+from pyphi._optional import go
+from pyphi._optional import plotly_colors
+from pyphi._optional import plotly_subplots
 from pyphi.visualize.theme import Theme
 
 _FAINT = "rgba(128, 128, 128, 0.25)"
@@ -46,13 +46,13 @@ def panels(
         If ``fig`` is given and there are several panels.
     """
     if rows * cols == 1:
-        return (require_plotly().Figure() if fig is None else fig), [{}]
+        return (go.Figure() if fig is None else fig), [{}]
     if fig is not None:
         raise ValueError(
             f"this plot has {rows * cols} panels, so it can't be added to fig; "
             "leave fig out, or choose the options that give one panel"
         )
-    figure = require_plotly_subplots().make_subplots(rows=rows, cols=cols, **options)
+    figure = plotly_subplots.make_subplots(rows=rows, cols=cols, **options)
     return figure, [
         {"row": row, "col": col}
         for row in range(1, rows + 1)
@@ -158,6 +158,11 @@ def show_zero(figure: Any, **panel: int) -> None:
         figure.update_yaxes(range=[-0.05, 1], **panel)
 
 
+def sampled_colors(theme: Theme, positions: list[float]) -> list[str]:
+    """Return the colors at some positions of the color scale, from 0 to 1."""
+    return [str(c) for c in plotly_colors.sample_colorscale(theme.colorscale, positions)]
+
+
 def series_colors(theme: Theme, n: int) -> list[str]:
     """Return a different color for each of ``n`` lines or groups of bars.
 
@@ -172,8 +177,7 @@ def series_colors(theme: Theme, n: int) -> list[str]:
     if n <= len(named):
         return named[:n]
     # The end of most color scales is too light to see on a white background.
-    positions = [0.9 * k / (n - 1) for k in range(n)]
-    return require_plotly_colors().sample_colorscale(theme.colorscale, positions)
+    return sampled_colors(theme, [0.9 * k / (n - 1) for k in range(n)])
 
 
 def line(x: Any, y: Any, name: str, color: str, theme: Theme, **options: Any) -> Any:
@@ -183,7 +187,7 @@ def line(x: Any, y: Any, name: str, color: str, theme: Theme, **options: Any) ->
         "line": {"color": color, "width": theme.edge_width},
         "marker": {"size": 6, "color": color},
     }
-    return require_plotly().Scatter(x=x, y=y, name=name, **(style | options))
+    return go.Scatter(x=x, y=y, name=name, **(style | options))
 
 
 def marks(x: Any, y: Any, name: str, theme: Theme) -> Any:
@@ -192,7 +196,7 @@ def marks(x: Any, y: Any, name: str, theme: Theme) -> Any:
     ``y`` is one height for all of them, or one for each.
     """
     color = theme.warning_color
-    return require_plotly().Scatter(
+    return go.Scatter(
         x=x,
         y=np.broadcast_to(y, np.shape(x)),
         mode="markers",

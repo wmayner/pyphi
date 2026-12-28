@@ -36,7 +36,7 @@ from pyphi import serialize
 from pyphi.analysis import AnalysisRequest
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.cost import format_count
+from pyphi.display.numbers import format_count
 from pyphi.formalism.iit4 import _escalation
 
 from . import _campaign

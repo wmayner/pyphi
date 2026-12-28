@@ -33,7 +33,6 @@ from pyphi._progress import tqdm
 from pyphi._units import as_integer
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import WeightAxis
-from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
 from pyphi._workflow import same_value as _same
@@ -295,7 +294,7 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
 
         return plot_optimization(self, **kwargs)
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         params = ", ".join(format_value(float(p)) for p in self.best_params)
         rows = [
             Row("Goal", f"{self.goal} {self.quantity_name}"),
@@ -316,7 +315,7 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="OptimizationResult",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=(
                 f"OptimizationResult({self.goal} {self.quantity_name}: "
                 f"{format_value(float(self.best_objective))})"

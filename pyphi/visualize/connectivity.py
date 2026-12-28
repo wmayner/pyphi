@@ -10,9 +10,9 @@ from typing import Any
 import numpy as np
 
 from pyphi import utils
-from pyphi.visualize._deps import require_matplotlib
-from pyphi.visualize._deps import require_matplotlib_colors
-from pyphi.visualize._deps import require_networkx
+from pyphi._optional import matplotlib_colors
+from pyphi._optional import nx
+from pyphi._optional import plt
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._matplotlib import colormap
 from pyphi.visualize._matplotlib import css_color
@@ -33,7 +33,7 @@ def _unit_color(in_system: bool, state: int, n_states: int) -> tuple[float, ...]
     Black text can be read on all of them.
     """
     ends = ("lightblue", "steelblue") if in_system else ("lightgrey", "darkgrey")
-    light, dark = map(np.array, map(require_matplotlib_colors().to_rgb, ends))
+    light, dark = map(np.array, map(matplotlib_colors.to_rgb, ends))
     return tuple(light + (dark - light) * state / max(1, n_states - 1))
 
 
@@ -78,8 +78,6 @@ def plot_graph(
     TypeError
         If ``g`` is neither a graph nor a square array.
     """
-    nx = require_networkx()
-    plt = require_matplotlib()
     if not isinstance(g, nx.Graph):
         try:
             matrix = np.asarray(g)

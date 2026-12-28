@@ -270,7 +270,7 @@ class InfrastructureConfig:
     """Whether to show progress bars during long computations (default ``True``)."""
     repr_verbosity: int = 2
     """How much is shown when a result is printed, from ``0`` to ``4``. ``0`` is
-    a line or two, ``1`` is a summary without large tables such as a TPM, and ``2``
+    one line, ``1`` is a summary without large tables such as a TPM, and ``2``
     (default) is the full summary. ``3`` adds details, such as how close each
     choice was to another one and which connections the partition of a mechanism
     cuts. ``4`` adds when, how and with which versions of the software the result

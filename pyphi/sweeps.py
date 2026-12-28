@@ -29,7 +29,6 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._units import is_sequence
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
-from pyphi._workflow import append_provenance_section
 from pyphi._workflow import run_batch
 from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _structure_record
@@ -40,7 +39,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.display.tables import capped_table
+from pyphi.display import capped_table
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality
@@ -222,7 +221,7 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.results[index]
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
         present = [name for name in _AXIS_NAMES if name in df.columns]
         counts = {name: df[name].nunique() for name in present}
@@ -257,7 +256,7 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
             )
         return Description(
             title="SweepResult",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=f"SweepResult({len(df)} rows, {len(self.skipped)} skipped)",
         )
 
