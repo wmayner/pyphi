@@ -275,8 +275,8 @@ For IIT 3.0, PyPhi has to compute the concepts again for each of the $2^n - 2$ p
 the system, and much of the time goes into the earth mover's distance, whose cost grows
 exponentially with the size of the purview. There are three ways to make it faster:
 
-- Use several cores, with a lower threshold for dividing the work ({ref}`parallel-iit3`). With
-  eight cores, the ring of five units takes 30 seconds instead of 3 minutes.
+- Use several cores ({doc}`/howto/parallel`). With five cores, the ring of five units takes
+  about a quarter of the time.
 - If you don't need $\Phi$, `compute="distinctions"` gives only the concepts. For the ring of
   five units, that takes about 10 seconds instead of 3 minutes.
 - `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"` considers only the $2n$ partitions

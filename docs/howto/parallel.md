@@ -68,34 +68,15 @@ It depends on what can be divided:
 | A sweep, a trajectory, a landscape, an optimization, a posterior | The states, parameters or networks |
 | Search over grains | The candidate macro systems |
 | $\varphi_s$ of a single system | Nothing: it is computed on one core |
-| $\Phi$ of a single system under IIT 3.0 | Its partitions, after you change {ref}`a setting <parallel-iit3>` |
+| $\Phi$ of a single system under IIT 3.0 | Its partitions |
 
-With eight cores, the structure of a system of seven units took 4 seconds instead of 18 in our
-test. Only the outermost part is divided. In a parallel sweep, for example, each analysis runs
-on a single core.
+In our tests, the structure of a system of seven units took 4 seconds with eight cores instead
+of 18, and $\Phi$ of a system of five units under IIT 3.0 took 34 seconds with five cores
+instead of 156. Only the outermost part is divided. In a parallel sweep, for example, each
+analysis runs on a single core.
 
 Starting the workers takes longer than a small analysis, so PyPhi doesn't use them if there
 are only a few items to divide.
-
-(parallel-iit3)=
-
-### IIT 3.0
-
-Under IIT 3.0, PyPhi has to compute a system's concepts again for each of its partitions. A
-system of five units has only 30 partitions, which is too few for PyPhi to divide them by
-default, but each one takes seconds. Lower the threshold for partitions, and give each worker
-one at a time:
-
-```{code-cell} python
-with pyphi.config.override(
-    parallel=True,
-    parallel_partition_evaluation={"sequential_threshold": 2, "chunksize": 1},
-):
-    analysis = pyphi.analyze(substrate, state, formalism="IIT_3_0")
-```
-
-In our test with eight cores, $\Phi$ of a system of five units took 30 seconds with this
-setting and 71 seconds without it. A single core took 199 seconds.
 
 :::{dropdown} Change when PyPhi divides the work
 Each part of the computation has its own setting, with the keys `parallel`,
@@ -112,7 +93,7 @@ pyphi.config.parallel_distinction_evaluation = {"sequential_threshold": 32}
 | `parallel_distinction_evaluation` | Mechanisms | yes | 16 |
 | `parallel_complex_evaluation` | Candidate systems | yes | 32 |
 | `parallel_macro_system_evaluation` | Candidate macro systems | yes | 16 |
-| `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64 |
+| `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
 | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 512 |
 | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
 | `parallel_relation_evaluation` | Relations, if they are listed | no | 8192 |
