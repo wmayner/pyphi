@@ -78,14 +78,18 @@ def test_map_kwargs():
     assert map_reduce(int, ["10", "11"], map_kwargs={"base": 2}) == [2, 3]
 
 
-@pytest.mark.parametrize("name", ["chunksize", "shortcircuit_func", "backend"])
-def test_unusable_options_raise_an_error(name):
-    options = {
-        "chunksize": {"chunksize": 0},
-        "shortcircuit_func": {"shortcircuit_func": bool, "size_func": abs},
-        "backend": {"backend": "invalid"},
-    }[name]
-    with pytest.raises(ValueError, match=name):
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"chunksize": 0}, "chunksize must be a positive integer, not 0"),
+        ({"chunksize": 1.5}, "chunksize must be a positive integer, not 1.5"),
+        ({"parallel": "no"}, "parallel must be True, False or None, not 'no'"),
+        ({"shortcircuit_func": bool, "size_func": abs}, "with shortcircuit_func"),
+        ({"backend": "invalid"}, "unknown parallel_backend: 'invalid'"),
+    ],
+)
+def test_unusable_options_raise_an_error(options, message):
+    with pytest.raises((TypeError, ValueError), match=message):
         map_reduce(abs, iter([1, 2, 3]), **options)
 
 
@@ -253,10 +257,6 @@ def test_an_error_stops_the_computation(backend, monkeypatch):
     assert len(futures) < 500
 
 
-def test_after_an_error_no_other_item_is_evaluated(monkeypatch):
-    """Threads finish their current item, but not the rest of the chunk."""
-    futures, evaluated = [], []
-    waiting, stopped = threading.Event(), threading.Event()
 class _CannotBeLoaded(Exception):
     """pickle gives ``__init__`` only the message, but it needs two arguments."""
 
@@ -280,6 +280,10 @@ def test_an_error_that_cannot_be_sent_arrives_as_text(error):
     assert map_reduce(abs, [-1, 2], backend="process") == [1, 2]
 
 
+def test_after_an_error_no_other_item_is_evaluated(monkeypatch):
+    """Threads finish their current item, but not the rest of the chunk."""
+    futures, evaluated = [], []
+    waiting, stopped = threading.Event(), threading.Event()
     submit = _workers.ThreadWorkers.submit
 
     def recording(self, chunk):
