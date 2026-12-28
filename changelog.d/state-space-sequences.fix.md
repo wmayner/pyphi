@@ -1,0 +1,1 @@
+`state_space=` now accepts lists and NumPy arrays as well as tuples, for `Substrate` and `FactoredTPM`, and `alphabet=` accepts an array. A list of lists used to be refused with the message that a unit had more than two states.
