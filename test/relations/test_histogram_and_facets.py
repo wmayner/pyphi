@@ -13,15 +13,12 @@ from pyphi import numerics
 from pyphi import relations as R
 from pyphi.models.ces import CauseEffectStructure
 from test.relations.oracle import Oracle
+from test.relations.oracle import enumerate_relations
 from test.relations.oracle import make_distinctions
 from test.relations.oracle import mechanisms
 from test.relations.oracle import random_specs
 
 SEED = 20261207
-
-
-def enumerate_relations(distinctions):
-    return R.ConcreteRelations(R.all_relations(distinctions))
 
 
 def incident(relations, seeds):

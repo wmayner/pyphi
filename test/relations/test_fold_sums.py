@@ -18,6 +18,7 @@ import pytest
 from pyphi import relations as R
 from pyphi.models.ces import CauseEffectStructure
 from test.relations.oracle import Oracle
+from test.relations.oracle import enumerate_relations
 from test.relations.oracle import make_distinctions
 from test.relations.oracle import mechanisms
 from test.relations.oracle import random_specs
@@ -136,7 +137,7 @@ def test_sum_phi_by_distinction_matches_enumeration(phis):
         exact = oracle.sum_phi_by_distinction()
         analytical = R.AnalyticalRelations(distinctions)
         assert analytical.sum_phi_by_distinction() == tuple(map(float, exact)), specs
-        enumerated = R.ConcreteRelations(R.all_relations(distinctions))
+        enumerated = enumerate_relations(distinctions)
         for got, want in zip(
             enumerated.sum_phi_by_distinction(distinctions), exact, strict=True
         ):
@@ -230,7 +231,7 @@ def test_concrete_totals_use_stored_strengths_and_round_after_sharing(max_degree
     ]
     with IIT_4_CONFIG:
         ds = make_distinctions(specs)
-        rel = R.ConcreteRelations(R.all_relations(ds, max_degree=max_degree))
+        rel = enumerate_relations(ds, max_degree)
         ces = CauseEffectStructure(None, ds, rel)
         terms = [(r, Fraction(r.phi) / len(r)) for r in rel]
         assert rel.sum_phi_by_distinction(ds) == tuple(
@@ -355,7 +356,7 @@ def test_fold_sum_with_sixteen_or_more_orders_of_magnitude_elsewhere(cluster_phi
     assert full.sum_phi_by_distinction([a])[0] == 2 * small[0]
     assert_close(full.sum_phi_by_distinction([b])[0], q_a + q_b, ONE_ROUNDING, small)
     # The same values through enumeration.
-    enumerated = R.ConcreteRelations(R.all_relations(distinctions))
+    enumerated = enumerate_relations(distinctions)
     incident = math.fsum(float(r.phi) for r in enumerated if a in r)
     assert fold.sum_phi() == incident
 

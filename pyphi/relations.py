@@ -470,41 +470,6 @@ def _passes(relation, max_degree, min_phi):
     return True
 
 
-def all_relations(
-    distinctions: Sequence[Distinction],
-    min_degree: int = 2,
-    max_degree: int | None = None,
-) -> Iterator[Relation]:
-    """Yield every relation among a set of distinctions.
-
-    Self-relations come first. Usually ``ces.relations`` or :func:`relations` is
-    more convenient; use this to list only the relations among a few
-    distinctions at a time with ``max_degree``.
-
-    Parameters
-    ----------
-    distinctions : Sequence[Distinction]
-        The distinctions to relate.
-    min_degree : int, optional
-        Leave out relations among fewer distinctions than this. Self-relations
-        are always yielded.
-    max_degree : int, optional
-        Leave out relations among more distinctions than this. If None, there is
-        no limit.
-
-    Yields
-    ------
-    Relation
-    """
-    yield from _self_relations(distinctions)
-    # Parallel processes would only slow this down, because it takes longer to send a
-    # relation from one to another than to make it.
-    for combination in _combinations_with_nonempty_congruent_overlap(
-        distinctions, min_degree=min_degree, max_degree=max_degree
-    ):
-        yield Relation(distinctions[i] for i in combination)
-
-
 def _self_relations(distinctions):
     """Yield the self-relation of each distinction that has one.
 
@@ -517,29 +482,6 @@ def _self_relations(distinctions):
         # numerics: exact — existence of a relation, as at degree ≥ 2.
         if relation.phi > 0:
             yield relation
-
-
-def _combinations_with_nonempty_congruent_overlap(
-    components, min_degree=2, max_degree=None
-):
-    """Return combinations of distinctions that specify a unit in the same state.
-
-    A set of distinctions can relate only if the unions of their cause and effect
-    purviews share a unit in the same state. The purviews are sets of
-    :class:`~pyphi.models.state_specification.UnitState` values, which are equal
-    only when both the unit and its state are, so the intersection is the
-    congruent overlap (Albantakis et al. 2023, Eqs. 49 and 56).
-
-    Parameters
-    ----------
-    components : Distinctions
-        The distinctions to find overlaps among.
-    """
-    return combinatorics.combinations_with_nonempty_intersection(
-        [component.purview_union for component in components],
-        min_size=min_degree,
-        max_size=max_degree,
-    )
 
 
 def _atom_groups(distinctions, atoms=None):
@@ -2150,9 +2092,8 @@ def relations(
         :data:`relation_computations`. Defaults to
         ``config.formalism.iit.relation_computation``.
     **kwargs
-        Options for the computation. ``"CONCRETE"`` takes those of
-        :func:`all_relations`, such as ``max_degree``. ``"ANALYTICAL"`` takes
-        none.
+        Options for the computation. ``"CONCRETE"`` takes ``max_degree``, the
+        largest number of distinctions in a relation. ``"ANALYTICAL"`` takes none.
 
     Returns
     -------
@@ -2198,7 +2139,7 @@ class RelationComputationsRegistry(Registry):
     >>> registry = RelationComputationsRegistry()
     >>> @registry.register("PAIRS")
     ... def relations_between_pairs(distinctions, **kwargs):
-    ...     return ConcreteRelations(all_relations(distinctions, max_degree=2))
+    ...     return concrete_relations(distinctions, max_degree=2)
     >>> from pyphi import examples
     >>> ces = examples.grid3_system().ces()
     >>> registry["PAIRS"](ces.distinctions).num_relations()
@@ -2214,7 +2155,7 @@ relation_computations = RelationComputationsRegistry()
 
 @relation_computations.register("CONCRETE")
 def concrete_relations(
-    distinctions: Sequence[Distinction], **kwargs: Any
+    distinctions: Sequence[Distinction], *, max_degree: int | None = None
 ) -> ConcreteRelations:
     """List the relations among a set of distinctions.
 
@@ -2224,27 +2165,20 @@ def concrete_relations(
     ----------
     distinctions : Sequence[Distinction]
         The distinctions to relate.
-    **kwargs
-        Options for :func:`all_relations`, such as ``max_degree``.
+    max_degree : int, optional
+        Leave out relations among more distinctions than this.
 
     Raises
     ------
     WorkLimitExceeded
         If there are more than 10 million relations, and ``max_degree`` is not given.
     """
-    # D distinctions have fewer than 2ᴰ relations.
-    if (
-        kwargs.get("max_degree") is None
-        and 2 ** len(distinctions) > MAX_LISTED_RELATIONS
-    ):
-        _check_number(AnalyticalRelations(distinctions))
+    relations = AnalyticalRelations(distinctions)
     if budget := _work.current():
         # The interactive analysis uses all degrees. Count the actual
         # intersections after congruence and before allocating any relations.
-        budget.charge(
-            "concrete relations", AnalyticalRelations(distinctions).num_relations()
-        )
-    return ConcreteRelations(all_relations(distinctions, **kwargs))
+        budget.charge("concrete relations", relations.num_relations())
+    return relations.materialize(max_degree=max_degree)
 
 
 @relation_computations.register("ANALYTICAL")
