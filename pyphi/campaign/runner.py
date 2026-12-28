@@ -108,11 +108,11 @@ def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[Cell
     )
 
     def run_cell(cell: tuple[Any, ...]) -> Any:
-        with config.override(**execution_overrides(task.config_overrides, None)):
-            (request,) = _requests(substrates, [cell], compute=compute, scope=task.scope)
-            return _run_request(request, skip=task.skip_uncomputable)
+        (request,) = _requests(substrates, [cell], compute=compute, scope=task.scope)
+        return _run_request(request, skip=task.skip_uncomputable)
 
-    return _outcomes(run_cell, task.cells)
+    with config.override(**execution_overrides(task.config_overrides, None)):
+        return _outcomes(run_cell, task.cells)
 
 
 def _run_map_task(task: MapTask, inputs: Mapping[Any, Any]) -> list[CellOutput]:

@@ -277,6 +277,17 @@ class TestValuesThatWouldFailLaterAreRejected:
             config[path] = value
         assert config.snapshot() == before
 
+    @pytest.mark.parametrize("name", ["iit", "actual_causation"])
+    @pytest.mark.parametrize("value", ["IIT_3_0", pyphi.iit3, None])
+    def test_a_group_has_to_be_of_its_own_type(self, name, value):
+        with (
+            pytest.raises(ValueError, match=f"{name} must be"),
+            config.override(**{name: value}),
+        ):
+            pass
+        with pytest.raises(ValueError, match=f"{name} must be"):
+            setattr(config, name, value)
+
     def test_numpy_values_are_accepted_in_level_settings(self):
         import numpy as np
 

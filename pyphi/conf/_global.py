@@ -65,10 +65,6 @@ _FORMALISM_SUBNAMESPACES: frozenset[str] = frozenset(
 """Names of the formalism sub-namespaces ('iit', 'actual_causation') —
 recognized as dotted-path roots that imply a leading 'formalism.'."""
 
-_SUB_TYPES: dict[str, type] = {
-    "iit": IITConfig,
-    "actual_causation": ActualCausationConfig,
-}
 _NUM_LEAF_FIELDS: int = (
     len(_LAYER_FIELD_NAMES[NumericsConfig])
     + len(_LAYER_FIELD_NAMES[IITConfig])
@@ -786,98 +782,6 @@ def _warn_uppercase(name: str, stacklevel: int = 3) -> None:
     )
 
 
-def _flush_pending(
-    cfg: _GlobalConfig,
-    pending: dict[tuple[str, str | None], dict[str, Any]],
-    pending_subs: dict[str, Any],
-) -> None:
-    """Apply the collected changes, replacing each group at most once."""
-    infra_edits = pending.pop(("infrastructure", None), None)
-    if infra_edits:
-        cfg._replace_layer("infrastructure", replace(cfg.infrastructure, **infra_edits))
-    numerics_edits = pending.pop(("numerics", None), None)
-    if numerics_edits:
-        cfg._replace_layer("numerics", replace(cfg.numerics, **numerics_edits))
-    iit_edits = pending.pop(("formalism", "iit"), None)
-    ac_edits = pending.pop(("formalism", "actual_causation"), None)
-    if iit_edits or ac_edits or pending_subs:
-        formalism = cfg.formalism
-        formalism_updates: dict[str, Any] = {}
-        if "iit" in pending_subs or iit_edits:
-            base_iit = pending_subs.pop("iit", formalism.iit)
-            formalism_updates["iit"] = (
-                replace(base_iit, **iit_edits) if iit_edits else base_iit
-            )
-        if "actual_causation" in pending_subs or ac_edits:
-            base_ac = pending_subs.pop("actual_causation", formalism.actual_causation)
-            formalism_updates["actual_causation"] = (
-                replace(base_ac, **ac_edits) if ac_edits else base_ac
-            )
-        cfg._replace_layer("formalism", replace(formalism, **formalism_updates))
-
-
-def _apply_override_values(cfg: _GlobalConfig, new_values: Mapping[str, Any]) -> None:
-    """Apply the options in order, collecting changes to the same group."""
-    pending: dict[tuple[str, str | None], dict[str, Any]] = {}
-    pending_subs: dict[str, Any] = {}
-    for name, value in new_values.items():
-        if "." in name:
-            norm = _normalize_config_path(name)
-            parts = norm.split(".")
-            if (
-                len(parts) == 2
-                and parts[0] in ("infrastructure", "numerics")
-                and parts[1] in _LAYER_FIELD_NAMES[_LAYER_TYPES[parts[0]]]
-            ):
-                target: tuple[str, str | None] = (parts[0], None)
-                leaf = parts[1]
-            elif (
-                len(parts) == 3
-                and parts[0] == "formalism"
-                and parts[1] in _FORMALISM_SUBNAMESPACES
-                and parts[2] in _LAYER_FIELD_NAMES[_SUB_TYPES[parts[1]]]
-            ):
-                target = ("formalism", parts[1])
-                leaf = parts[2]
-            else:
-                _flush_pending(cfg, pending, pending_subs)
-                cfg._assign_path(name, value)
-                continue
-        else:
-            field_name = name.lower() if name.isupper() else name
-            if field_name != name and field_name in FIELD_TO_LAYER:
-                _warn_uppercase(name, stacklevel=5)
-            if field_name == "iit" and isinstance(value, IITConfig):
-                current_iit = pending_subs.get("iit", cfg.formalism.iit)
-                iit_edits = pending.pop(("formalism", "iit"), None)
-                if iit_edits:
-                    current_iit = replace(current_iit, **iit_edits)
-                pending_subs["iit"] = _keep_strategy(value, current_iit)
-                continue
-            if field_name == "actual_causation" and isinstance(
-                value, ActualCausationConfig
-            ):
-                pending.pop(("formalism", "actual_causation"), None)
-                pending_subs["actual_causation"] = value
-                continue
-            if field_name in FIELD_TO_LAYER:
-                target = FIELD_TO_LAYER[field_name]
-                leaf = field_name
-            else:
-                _flush_pending(cfg, pending, pending_subs)
-                cfg._assign(name, value)
-                continue
-        bucket = pending.get(target)
-        if bucket is not None and leaf in bucket:
-            _flush_pending(cfg, pending, pending_subs)
-            bucket = None
-        if bucket is None:
-            pending[target] = {leaf: value}
-        else:
-            bucket[leaf] = value
-    _flush_pending(cfg, pending, pending_subs)
-
-
 class _OverrideContext(contextlib.ContextDecorator):
     """The context manager and decorator that :meth:`_GlobalConfig.override` returns."""
 
@@ -911,8 +815,11 @@ class _OverrideContext(contextlib.ContextDecorator):
         saved = self._config.snapshot()
         tokens = _set_active(self._base if self._base is not None else saved)
         try:
-            if self._new_values:
-                _apply_override_values(self._config, self._new_values)
+            for name, value in self._new_values.items():
+                if "." in name:
+                    self._config._assign_path(name, value)
+                else:
+                    self._config._assign(name, value)
             self._config._check(saved)
         except BaseException:
             _restore_active(tokens)

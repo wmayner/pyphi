@@ -480,10 +480,7 @@ def _collect_sweep(
             keys.append(manifest.cells[cell_index])
             raw.append(outcome.result)
 
-    rows = []
-    for cell, result in zip(keys, raw, strict=True):
-        with config.override(**execution_overrides(manifest.config_overrides, cell[1])):
-            rows.append(_extract_row(result, compute))
+    rows = [_extract_row(result, compute) for result in raw]
     df = _build_df(_label_formalism(keys, manifest), rows, compute)
     return SweepResult(df=df, results=raw, skipped=_label_formalism(skipped, manifest))
 
