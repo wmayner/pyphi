@@ -102,7 +102,8 @@ class SearchEstimate(Displayable, ToPandasMixin):
     :func:`~pyphi.macro.search.is_intrinsic_unit` would accept. Which ones those are is
     not known beforehand, so the counts are upper bounds that assume all of them. They
     include the systems that a search leaves out because no earlier state could have led
-    to their current one.
+    to their current one. They also count a macro unit or a system again for every way
+    of describing it (see :class:`~pyphi.macro.search.SearchBounds`).
 
     Attributes
     ----------

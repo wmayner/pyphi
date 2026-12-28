@@ -1898,7 +1898,7 @@ def test_supplied_meso_unit_cannot_compete_against_its_own_relabeling():
         )
 
 
-def test_supplied_presentation_recodes_each_update_but_preserves_background():
+def test_a_supplied_unit_is_recognized_however_its_constituents_are_described():
     sub = Substrate(
         np.array(
             [
@@ -1928,8 +1928,12 @@ def test_supplied_presentation_recodes_each_update_but_preserves_background():
     b = MacroUnit((1,), 2, end)
     # Complementing both time slices turns the AND into a NOR.
     recoded = MacroUnit((MacroUnit((0,), 1, (1, 0)),), 2, (1, 0, 0, 0), (2,))
-    distinct = MacroUnit((micro_unit(0, (2,)),), 2, a.mapping, (2,))
-    assert a.micro_mapping == recoded.micro_mapping == distinct.micro_mapping
+    # The background of a constituent makes no difference to the unit's own TPM.
+    nested = MacroUnit((micro_unit(0, (2,)),), 2, a.mapping, (2,))
+    # Reading the other update makes another unit, and so does other background.
+    earlier = MacroUnit((0,), 2, (0, 1, 0, 1), (2,))
+    alone = MacroUnit((0,), 2, a.mapping)
+    assert a.micro_mapping == recoded.micro_mapping == nested.micro_mapping
 
     def rivals(first):
         unit = MacroUnit((first, b), 1, (0, 1, 1, 1), (2,))
@@ -1940,8 +1944,10 @@ def test_supplied_presentation_recodes_each_update_but_preserves_background():
     with config.override(**presets.iit4_2026, parallel=False):
         reference = rivals(a)
         assert (a, b) not in reference
-        assert rivals(recoded) == reference
-        assert rivals(distinct) == reference | {(a, b)}
+        assert rivals(recoded) == rivals(nested) == reference
+        for other in (earlier, alone):
+            assert (other, b) in reference
+            assert rivals(other) == reference - {(other, b)} | {(a, b)}
 
 
 def test_is_intrinsic_unit_rejects_grain_above_search_bounds():
