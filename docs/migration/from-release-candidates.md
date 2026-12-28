@@ -157,6 +157,22 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
 | `pyphi.resolve_ties.resolve_iit3_complex_tie(...)` | removed; it only reported that IIT 3.0 has no rule for ties between systems |
 
+### Transition probabilities, repertoires and measures
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `FactoredTPM(..., backend=...)` | Leave `backend` out. It only stored a name |
+| `tpm.infer_edge(a, b)` | `tpm.infer_cm()[a, b]` |
+| `tpm.condition_factor(i, fixed)` | `tpm.condition(fixed).factor(i)` |
+| `tpm.is_deterministic()` | `np.isin(np.asarray(tpm), (0, 1)).all()` |
+| `tpm.tpm_indices()` | `range(tpm.n_units)` |
+| `pyphi.core.tpm.marginalization.effect_marginal(tpm, background)` | `tpm.condition(background)` |
+| `pyphi.convert.nodes2indices(system.nodes)`, `nodes2state(system.nodes)` | `system.unit_indices`, `system.proper_state` |
+| `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
+| `pyphi.distribution.unflatten(repertoire, purview, n)` | `repertoire.reshape(pyphi.distribution.repertoire_shape(range(n), purview), order="F")` |
+| the measures `"KLM"` and `"BLD"` | `"AID"`, the same measure |
+| the measures `"IIT_4.0_SMALL_PHI"`, `"IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"` and `"APMI"`; `pyphi.measures.distribution.approximate_specified_state` | removed. No version of IIT uses them |
+
 ### Results and tables
 
 | Release candidates | 2.0 |

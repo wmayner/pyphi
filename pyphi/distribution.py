@@ -38,14 +38,14 @@ def normalize(a: Repertoire) -> Repertoire:
     return a / sum_a
 
 
-def marginal_zero(repertoire: Repertoire, node_index: int) -> np.floating:
+def marginal_zero(repertoire: Repertoire, unit: int) -> np.floating:
     """Return the probability that a unit is in state 0.
 
     Parameters
     ----------
     repertoire : numpy.ndarray
         The distribution.
-    node_index : int
+    unit : int
         The index of the unit.
 
     Returns
@@ -54,19 +54,19 @@ def marginal_zero(repertoire: Repertoire, node_index: int) -> np.floating:
         The sum of the probabilities of all states in which the unit is in state 0.
     """
     index: list[slice | int] = [slice(None)] * repertoire.ndim
-    index[node_index] = 0
+    index[unit] = 0
 
     return repertoire[tuple(index)].sum()
 
 
-def marginal(repertoire: Repertoire, node_index: int) -> Repertoire:
+def marginal(repertoire: Repertoire, unit: int) -> Repertoire:
     """Return the distribution over the states of a single unit.
 
     Parameters
     ----------
     repertoire : numpy.ndarray
         The distribution over the states of several units.
-    node_index : int
+    unit : int
         The index of the unit.
 
     Returns
@@ -75,7 +75,7 @@ def marginal(repertoire: Repertoire, node_index: int) -> Repertoire:
         The distribution summed over the states of all other units. It has the same
         number of axes, of which only the unit's own is larger than 1.
     """
-    index = tuple(i for i in range(repertoire.ndim) if i != node_index)
+    index = tuple(i for i in range(repertoire.ndim) if i != unit)
 
     return repertoire.sum(index, keepdims=True)
 
@@ -119,7 +119,7 @@ def purview_size(repertoire: Repertoire | None) -> int:
 
 
 def repertoire_shape(
-    all_node_indices: UnitIndices | Iterable[int],
+    unit_indices: UnitIndices | Iterable[int],
     purview: Purview | Iterable[int],
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> list[int]:
@@ -127,7 +127,7 @@ def repertoire_shape(
 
     Parameters
     ----------
-    all_node_indices : iterable of int
+    unit_indices : iterable of int
         The indices of all units of the substrate.
     purview : iterable of int
         The indices of the purview's units.
@@ -148,8 +148,8 @@ def repertoire_shape(
     """
     purview_set = set(purview)
     if alphabet_sizes is None:
-        return [2 if i in purview_set else 1 for i in all_node_indices]
-    return [alphabet_sizes[i] if i in purview_set else 1 for i in all_node_indices]
+        return [2 if i in purview_set else 1 for i in unit_indices]
+    return [alphabet_sizes[i] if i in purview_set else 1 for i in unit_indices]
 
 
 def flatten(
@@ -192,7 +192,7 @@ def flatten(
 
 
 def max_entropy_distribution(
-    all_node_indices: UnitIndices,
+    unit_indices: UnitIndices,
     purview: Purview,
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> Repertoire:
@@ -202,7 +202,7 @@ def max_entropy_distribution(
 
     Parameters
     ----------
-    all_node_indices : tuple of int
+    unit_indices : tuple of int
         The indices of all units of the substrate.
     purview : tuple of int
         The indices of the purview's units.
@@ -215,5 +215,5 @@ def max_entropy_distribution(
     numpy.ndarray
         The repertoire.
     """
-    shape = repertoire_shape(all_node_indices, purview, alphabet_sizes=alphabet_sizes)
+    shape = repertoire_shape(unit_indices, purview, alphabet_sizes=alphabet_sizes)
     return np.full(shape, 1 / math.prod(shape))

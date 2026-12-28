@@ -652,7 +652,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._parents = parents
         self._state_space = state_space
         self._alphabet_sizes = tuple(len(space) for space in state_space)
-        # Optional per-unit display labels (node names); do not affect equality
+        # Optional per-unit display labels; do not affect equality
         # or hashing — purely for rendering. None falls back to integer indices.
         self._unit_labels = unit_labels
         self._views = [None] * len(tables)
@@ -1563,12 +1563,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
         )
         return self._derive(tables, parents, state_space, unit_labels, keep_labels=False)
 
-    def subtpm(self, fixed_nodes: Sequence[int], state: Sequence[int]) -> FactoredTPM:
+    def subtpm(self, fixed_units: Sequence[int], state: Sequence[int]) -> FactoredTPM:
         """Return the TPM of the other units when some are held in given states.
 
         Parameters
         ----------
-        fixed_nodes : sequence of int or str
+        fixed_units : sequence of int or str
             The units to hold and remove, as indices or labels.
         state : sequence of int
             The index of the state that each of them is held in, in the same order.
@@ -1585,9 +1585,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
             If a unit or state index is out of range.
         ValueError
             If every unit is fixed, ``state`` has a different length from
-            ``fixed_nodes``, or a unit label is unknown.
+            ``fixed_units``, or a unit label is unknown.
         """
-        fixed = self._checked_fixed(dict(zip(fixed_nodes, state, strict=True)))
+        fixed = self._checked_fixed(dict(zip(fixed_units, state, strict=True)))
         free = [i for i in range(self.n_units) if i not in fixed]
         if not free:
             raise ValueError("subtpm needs at least one free unit; every unit is fixed")
@@ -1741,30 +1741,24 @@ class FactoredTPM(Displayable, ToPandasMixin):
         MemoryError
             If the dataset, which holds every unit's factor over every current
             state of the substrate, would not fit in the available memory.
+        ValueError
+            If a unit has the name of a dimension, as ``A_now`` does next to ``A``.
         ImportError
             If ``xarray`` is not installed.
         """
         xr = _display.require_xarray()
-        n = self.n_units
-        state_space = self.state_space
-        _require_dense((*self._alphabet_sizes, n, max(self._alphabet_sizes)), "dataset")
+        sizes = self._alphabet_sizes
+        _require_dense((*sizes, self.n_units, max(sizes)), "dataset")
         labels = self.unit_labels_for_display()
-        in_dims = tuple(f"{label}_now" for label in labels)
-        in_coords = {in_dims[j]: list(state_space[j]) for j in range(n)}
-        data_vars = {}
-        for i, label in enumerate(labels):
-            out_dim = f"{label}_next"
-            # Broadcast size-1 (non-input) axes to full extent so the dims
-            # match the coordinate lengths.
-            full = np.broadcast_to(
-                self.factor(i), (*self._alphabet_sizes, len(state_space[i]))
-            )
-            data_vars[label] = xr.DataArray(
-                full,
-                dims=(*in_dims, out_dim),
-                coords={**in_coords, out_dim: list(state_space[i])},
-            )
-        return xr.Dataset(data_vars)
+        now = [f"{label}_now" for label in labels]
+        after = [f"{label}_next" for label in labels]
+        tables = {
+            # An axis that is not an input has size 1. Repeat it for every state.
+            label: ((*now, axis), np.broadcast_to(self.factor(i), (*sizes, sizes[i])))
+            for i, (label, axis) in enumerate(zip(labels, after, strict=True))
+        }
+        states = map(list, self.state_space * 2)
+        return xr.Dataset(tables, coords=dict(zip(now + after, states, strict=True)))
 
     def __reduce__(self) -> tuple:
         return (

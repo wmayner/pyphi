@@ -56,7 +56,7 @@ def test_permute_nodes_wrong_length_raises():
         _random(2, 2, seed=2).permute_units((0,))
 
 
-def test_subtpm_drops_fixed_nodes():
+def test_subtpm_drops_fixed_units():
     f = examples.grid3_substrate().factored_tpm
     sub = f.subtpm((0,), (0,))
     assert isinstance(sub, FactoredTPM)
@@ -66,7 +66,7 @@ def test_subtpm_drops_fixed_nodes():
     assert np.array_equal(sub.factor(1), np.squeeze(conditioned.factor(2), axis=0))
 
 
-def test_subtpm_all_fixed_leaves_no_free_nodes():
+def test_subtpm_all_fixed_leaves_no_free_units():
     f = _random(2, 2, seed=3)
     with pytest.raises((ValueError, Exception)):
-        f.subtpm((0, 1), (0, 0))  # no free nodes → not a valid FactoredTPM
+        f.subtpm((0, 1), (0, 0))  # no free unit is not a valid TPM

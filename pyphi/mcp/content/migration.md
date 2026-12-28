@@ -192,6 +192,10 @@ preset's precision of 6 (for example a cause information of 0.214284 in 1.x and
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
 | `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`; the values of `psq2` and `mp2q` are 1.44 times as large |
 | `pyphi.partition.mip_partitions`, `mip_bipartitions`, `wedge_partitions`, `all_partitions` | `mechanism_partitions`, `joint_bipartitions`, `wedge_tripartitions`, `all_joint_partitions` |
+| `pyphi.distance.directional_emd(direction, r1, r2)` | `pyphi.measures.distribution.emd(r1, r2, direction)` |
+| `pyphi.distance.repertoire_distance(direction, r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction, measure)`, where `measure` is a function such as `emd` |
+| `pyphi.distribution.max_entropy_distribution(node_indices, n)`, `repertoire_shape(node_indices, n)` | `max_entropy_distribution(range(n), node_indices)`, `repertoire_shape(range(n), node_indices)`; all units come first |
+| `pyphi.tpm.condition_tpm(tpm, fixed_nodes, state)` | `pyphi.Substrate(tpm).tpm.condition({i: state[i] for i in fixed_nodes})` |
 | `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed; a substrate's TPM is a `FactoredTPM` |
 
 ## 2. Building and analyzing

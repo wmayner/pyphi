@@ -1182,6 +1182,17 @@ def test_tpm_to_xarray_accepts_any_unit_label():
     assert list(joint.coords["unit"].values) == ["unit", "out", "next"]
 
 
+@pytest.mark.parametrize("name", ["A_now", "A_next"])
+def test_tpm_to_xarray_refuses_a_unit_named_like_an_axis(name):
+    # The axis would take the place of the unit's probabilities.
+    pytest.importorskip("xarray")
+    substrate = pyphi.Substrate(
+        pyphi.examples.xor_substrate().tpm, unit_labels=("A", name, "C")
+    )
+    with pytest.raises(ValueError, match=name):
+        substrate.tpm.to_xarray()
+
+
 def test_tpm_to_xarray_without_xarray_raises(monkeypatch):
     import builtins
 

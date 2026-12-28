@@ -64,14 +64,35 @@ For IIT 4.0, two settings give up exactness: `mip_search="UPPER_BOUND"`, which i
 {ref}`below <faster-search>`, and `allow_greedy_composition`
 ({ref}`ties in a structure <unresolved-composition>`). Results record when they were used.
 
+## Repertoires
+
+The units are {ref}`conditionally independent <conditional-independence>`. An effect
+repertoire is therefore a product with one factor for each unit of the purview, and a cause
+repertoire is a product with one factor for each unit of the mechanism, divided by its sum.
+A unit's factor depends only on the unit's own inputs, so PyPhi keeps one small table for
+each unit and never lists all states of the substrate. Two calculations need more than a
+product.
+
+**Averages over the states of a mechanism.** The unconstrained effect repertoire is the
+average of the effect repertoire over all states of the mechanism
+([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465), Eq. 31). PyPhi
+multiplies the tables one after the other, and averages over an input as soon as no other
+table depends on it. This keeps the products small.
+
+**The previous states of the background.** For causes, PyPhi averages over the previous
+states of the background units, weighted by their probabilities given the current state
+(Eq. 4 of the same paper). These come from a sum over the previous states of all units. PyPhi
+sums over one unit at a time, and multiplies only the tables that depend on this unit. In a
+ring or another sparse network, the work grows in proportion to the number of units. If
+every unit is connected with every other, it doubles with each unit.
+
 ## Partitions of a system
 
 **Reading probabilities from tables.** A partition replaces some inputs of some units with
-noise. Because the units are {ref}`conditionally independent <conditional-independence>`, the
-probability of a state under a partition is a product with one factor for each unit, and a
-unit's factor depends only on *which of its inputs* are replaced. A unit with $m$ inputs
-has $2^m$ possible factors, however many partitions there are. PyPhi calculates them once
-and then reads the probability under any partition from these tables.
+noise. The probability of a state under a partition is still a product with one factor for
+each unit, and a unit's factor depends only on *which of its inputs* are replaced. A unit
+with $m$ inputs has $2^m$ possible factors, however many partitions there are. PyPhi
+calculates them once and then reads the probability under any partition from these tables.
 
 **Finding the minimum.** What happens next depends on the number of units:
 

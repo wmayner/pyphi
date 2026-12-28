@@ -150,7 +150,9 @@ message.
 | `pyphi.compute.conceptual_info` | `pyphi.formalism.iit3.conceptual_info` |
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
 | `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`. `psq2` and `mp2q` now have logarithms to base 2, and their values are 1.44 times as large |
-| `pyphi.distance.repertoire_distance(direction, r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction)` |
+| `pyphi.distance.klm` | `pyphi.measures.distribution.absolute_intrinsic_difference`, with values that are 1.44 times as large |
+| `pyphi.distance.directional_emd(direction, r1, r2)` | `pyphi.measures.distribution.emd(r1, r2, direction)` |
+| `pyphi.distance.repertoire_distance(direction, r1, r2)`, `system_repertoire_distance(r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction, measure)`. `measure` is a function, such as `emd` in the same module, and `direction` can be `None` |
 | `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed. A substrate's TPM is a `FactoredTPM` (`pyphi.FactoredTPM`), with one conditional distribution per unit |
 | `pyphi.models.Bipartition`, `Tripartition`, `KPartition` | `JointBipartition`, `JointTripartition`, `JointPartition` |
 | `pyphi.models.KCut`, `pyphi.models.ActualCut` | `DirectedJointPartition(direction, partition)`, `DirectedBipartition` (applied with `Transition(..., partition=)` or `transition.apply_partition`) |
@@ -164,9 +166,16 @@ message.
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` |
 | `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
 | `pyphi.convert.state_by_node2state_by_state`, `state_by_state2state_by_node` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
-| `pyphi.convert.nodes2indices`, `nodes2state` | `system.unit_indices`, `system.state` |
+| `pyphi.convert.nodes2indices`, `nodes2state` | `system.unit_indices`, `system.proper_state` |
 | `pyphi.partition.mip_partitions`, `mip_bipartitions`, `wedge_partitions`, `all_partitions` | `mechanism_partitions`, `joint_bipartitions`, `wedge_tripartitions`, `all_joint_partitions` |
 | `pyphi.tpm.infer_cm(tpm)` | `pyphi.Substrate(tpm).tpm.infer_cm()` |
+| `pyphi.tpm.infer_edge(tpm, a, b, contexts)` | `pyphi.Substrate(tpm).tpm.infer_cm()[a, b]` |
+| `pyphi.tpm.condition_tpm(tpm, fixed_nodes, state)` | `pyphi.Substrate(tpm).tpm.condition({i: state[i] for i in fixed_nodes})` |
+| `pyphi.tpm.reconstitute_tpm(subsystem)` | `system.proper_effect_marginal` |
+| `pyphi.tpm.expand_tpm`, `tpm_indices`, `is_state_by_state` | removed. A `FactoredTPM` knows its units, and `np.asarray` always gives its full table |
+| `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
+| `pyphi.distribution.max_entropy_distribution(node_indices, n)`, `repertoire_shape(node_indices, n)` | `max_entropy_distribution(range(n), node_indices)`, `repertoire_shape(range(n), node_indices)`. All units come first |
+| `pyphi.distribution.independent(repertoire)` | removed |
 | `pyphi.actual.events(network, previous_state, current_state, next_state, nodes)`; `indices=` on `true_events` and `extrinsic_events` | `pyphi.actual.events(substrate, previous_state, current_state, next_state, subset=nodes)`; `subset=` on all three |
 | `pyphi.actual.directed_account(transition, direction)` | `pyphi.actual.account(transition, direction)` |
 | `transition.find_mice(direction, mechanism)` | `transition.find_causal_link(direction, mechanism)` |

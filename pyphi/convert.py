@@ -124,11 +124,11 @@ def state2be_index(state):
     224
     """
     index = 0
-    for node_state in state:
-        bit = int(node_state)
+    for unit_state in state:
+        bit = int(unit_state)
         if bit not in (0, 1):
             raise ValueError(
-                f"state entries must be binary (0 or 1); got {node_state!r}"
+                f"state entries must be binary (0 or 1); got {unit_state!r}"
             )
         index = (index << 1) | bit
     return index
@@ -164,17 +164,17 @@ def state2le_index(state):
     7
     """
     index = 0
-    for shift, node_state in enumerate(state):
-        bit = int(node_state)
+    for shift, unit_state in enumerate(state):
+        bit = int(unit_state)
         if bit not in (0, 1):
             raise ValueError(
-                f"state entries must be binary (0 or 1); got {node_state!r}"
+                f"state entries must be binary (0 or 1); got {unit_state!r}"
             )
         index |= bit << shift
     return index
 
 
-def le_index2state(i, number_of_nodes):
+def le_index2state(i, n_units):
     """Return the state of binary units that has a given number in little-endian order.
 
     This is the state for a given row of PyPhi's state-by-unit and state-by-state
@@ -184,7 +184,7 @@ def le_index2state(i, number_of_nodes):
     ----------
     i : int
         The state's number, counting from 0.
-    number_of_nodes : int
+    n_units : int
         The number of units.
 
     Returns
@@ -199,10 +199,10 @@ def le_index2state(i, number_of_nodes):
     >>> le_index2state(7, 8)
     (1, 1, 1, 0, 0, 0, 0, 0)
     """
-    return tuple((i >> n) & 1 for n in range(number_of_nodes))
+    return tuple((i >> n) & 1 for n in range(n_units))
 
 
-def be_index2state(i, number_of_nodes):
+def be_index2state(i, n_units):
     """Return the state of binary units that has a given number in big-endian order.
 
     This is the inverse of :func:`state2be_index`. PyPhi's TPMs use the other
@@ -212,7 +212,7 @@ def be_index2state(i, number_of_nodes):
     ----------
     i : int
         The state's number, counting from 0.
-    number_of_nodes : int
+    n_units : int
         The number of units.
 
     Returns
@@ -227,7 +227,7 @@ def be_index2state(i, number_of_nodes):
     >>> be_index2state(7, 8)
     (0, 0, 0, 0, 0, 1, 1, 1)
     """
-    return le_index2state(i, number_of_nodes)[::-1]
+    return le_index2state(i, n_units)[::-1]
 
 
 def be2le_state_by_state(tpm):
@@ -316,13 +316,13 @@ def to_multidimensional(tpm):
     """
     # Cast to float np.array
     tpm = np.array(tpm, dtype=float)
-    # Get the number of nodes in the previous state
+    # Get the number of units in the previous state
     n_prev = assume_integer(log2(np.prod(tpm.shape[:-1])))
-    # Get the number of nodes in the next state
+    # Get the number of units in the next state
     n_next = tpm.shape[-1]
     # Reshape. We use Fortran ordering here so that the rows use the
     # little-endian convention (least-significant bits correspond to low-index
-    # nodes). Note that this does not change the actual memory layout (C- or
+    # units). Note that this does not change the actual memory layout (C- or
     # Fortran-contiguous), so there is no performance loss.
     return tpm.reshape([2] * n_prev + [n_next], order="F")
 
@@ -568,7 +568,7 @@ def state_by_state2state_by_unit(tpm):
         )
     # Get the number of states from the length of one side of the TPM.
     S = tpm.shape[-1]
-    # Get the number of nodes from the number of states.
+    # Get the number of units from the number of states.
     N = assume_integer(log2(S))
     if N == 0:
         return np.empty((0,), dtype=float)
@@ -635,13 +635,13 @@ def state_by_unit2state_by_state(sbn):
     # First convert to multidimensional form
     sbn = to_multidimensional(sbn)
 
-    # Squeeze all but the last axis (i.e., the node axis), since for a
-    # single-node system that axis will be a singleton but we want to keep
+    # Squeeze all but the last axis (i.e., the unit axis), since for a
+    # single-unit system that axis will be a singleton but we want to keep
     # it.
     squeeze_axes = tuple(i for i in range(sbn.ndim - 1) if sbn.shape[i] == 1)
     sbn = sbn.squeeze(axis=squeeze_axes)
 
-    # Get the number of previous and next nodes
+    # Get the number of previous and next units
     n_prev = sbn.ndim - 1
     n_next = sbn.shape[-1]
 
@@ -658,8 +658,8 @@ def state_by_unit2state_by_state(sbn):
     # An entry can be outside [0, 1] by rounding error.
     sbn_2d = np.clip(sbn_2d, 0.0, 1.0)
 
-    # Build the conditional joint distribution across next-state nodes
-    # incrementally in little-endian column order (node 0 varies fastest).
+    # Build the conditional joint distribution across next-state units
+    # incrementally in little-endian column order (unit 0 varies fastest).
     sbs = np.ones((1 << n_prev, 1), dtype=sbn_2d.dtype)
     for i in range(n_next):
         p_on = sbn_2d[:, i : i + 1]

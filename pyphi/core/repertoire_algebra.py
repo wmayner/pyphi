@@ -173,14 +173,11 @@ def require_axes(cs: Any) -> None:
     n = len(cs.substrate.factored_tpm.alphabet_sizes)
     if n > MAX_REPERTOIRE_SUBSTRATE_SIZE:
         raise ValueError(
-            f"repertoire computation requires at most "
-            f"{MAX_REPERTOIRE_SUBSTRATE_SIZE} substrate units (got {n}), "
-            "because repertoires have one NumPy axis per substrate unit "
-            "(NumPy's limit is 64). "
-            "To analyze a smaller subset, condition out fixed units with "
-            "substrate.tpm.subtpm(fixed_nodes, fixed_state) and build a "
-            "Substrate from the result; use FactoredTPM.row(...) or "
-            "Substrate.simulate(...) to work with the full sparse substrate."
+            "Repertoires have one array axis per unit of the substrate, so it can have "
+            f"at most {MAX_REPERTOIRE_SUBSTRATE_SIZE} units (got {n}). IIT 4.0 can "
+            "analyze a small `subset` of a larger substrate without them. For IIT 3.0, "
+            "which holds the units outside a system in their current states, remove "
+            "those units first: pyphi.Substrate(substrate.tpm.subtpm(units, states))."
         )
 
 
@@ -1219,7 +1216,11 @@ def checked_forward_probability(
 
 
 def cause_info(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire_distance: Any,
+    **kwargs: Any,
 ) -> float:
     """Return the cause information of a mechanism over a purview, in IIT 3.0.
 
@@ -1233,9 +1234,11 @@ def cause_info(
         The system.
     mechanism, purview : tuple of int
         The indices of the units.
-    **kwargs
-        ``repertoire_distance``, the measure of the difference, is required. See
+    repertoire_distance : callable
+        The measure of the difference. See
         :func:`pyphi.measures.distribution.repertoire_distance`.
+    **kwargs
+        Further arguments for the measure, such as ``state``.
 
     Returns
     -------
@@ -1245,13 +1248,18 @@ def cause_info(
     return _repertoire_distance(
         cause_repertoire(cs, mechanism, purview),
         unconstrained_cause_repertoire(cs, purview),
-        direction=Direction.CAUSE,
+        Direction.CAUSE,
+        repertoire_distance,
         **kwargs,
     )
 
 
 def effect_info(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire_distance: Any,
+    **kwargs: Any,
 ) -> float:
     """Return the effect information of a mechanism over a purview, in IIT 3.0.
 
@@ -1261,7 +1269,8 @@ def effect_info(
     return _repertoire_distance(
         effect_repertoire(cs, mechanism, purview),
         unconstrained_effect_repertoire(cs, purview),
-        direction=Direction.EFFECT,
+        Direction.EFFECT,
+        repertoire_distance,
         **kwargs,
     )
 
@@ -1508,15 +1517,13 @@ def intrinsic_specification(
         def evaluate_state(state: Any) -> float:
             return float(dist[state])
     else:
+        measure = cast(StatefulDistributionMeasure, specification_measure)
         rep = repertoire(cs, direction, mechanism, purview)
         unconstrained_rep = unconstrained_repertoire(cs, direction, purview)
 
         def evaluate_state(state: Any) -> float:
             return _repertoire_distance(
-                rep,
-                unconstrained_rep,
-                state=state,
-                repertoire_distance=specification_measure,
+                rep, unconstrained_rep, direction, measure, state=state
             )
 
     if states is None:
