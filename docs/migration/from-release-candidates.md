@@ -169,6 +169,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.core.tpm.marginalization.effect_marginal(tpm, background)` | `tpm.condition(background)` |
 | `pyphi.convert.nodes2indices(system.nodes)`, `nodes2state(system.nodes)` | `system.unit_indices`, `system.proper_state` |
 | `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
+| `with pyphi.core.repertoire_algebra.transient_repertoires():` | `with pyphi.config.override(cache_repertoires=False):`, which doesn't use stored repertoires either |
 | `pyphi.distribution.unflatten(repertoire, purview, n)` | `repertoire.reshape(pyphi.distribution.repertoire_shape(range(n), purview), order="F")` |
 | the measures `"KLM"` and `"BLD"` | `"AID"`, the same measure |
 | the measures `"IIT_4.0_SMALL_PHI"`, `"IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"` and `"APMI"`; `pyphi.measures.distribution.approximate_specified_state` | removed. No version of IIT uses them |
