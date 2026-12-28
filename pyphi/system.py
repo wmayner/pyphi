@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable
 from collections.abc import Iterator
-from collections.abc import Mapping
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import KW_ONLY
@@ -18,7 +17,6 @@ from dataclasses import InitVar
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import fields
-from dataclasses import replace
 from functools import cached_property
 from functools import wraps
 from typing import TYPE_CHECKING
@@ -377,24 +375,6 @@ class System(Displayable, ToPandasMixin, Serializable):
             ),
             **kwargs,
         )
-
-    def inactivate(self, fixed: Mapping[int | str, Any]) -> System:
-        """Return this system with some units of its substrate inactivated.
-
-        An inactivated unit is fixed in one state and has no cause-effect power. See
-        :meth:`Substrate.inactivate <pyphi.substrate.Substrate.inactivate>`.
-
-        Parameters
-        ----------
-        fixed : Mapping[int or str, Any]
-            The units to inactivate and the state in which to fix each.
-
-        Returns
-        -------
-        System
-            The same units in the same state, in the changed substrate.
-        """
-        return replace(self, substrate=self.substrate.inactivate(fixed))
 
     def plot(self, sia: Any = None, **kwargs: Any) -> Any:
         """Plot the system's repertoires with and without its minimum partition.

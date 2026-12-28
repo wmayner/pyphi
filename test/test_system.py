@@ -891,9 +891,7 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
         sub, states=[state, bg], compute=lambda system: system.state, parallel=False
     )
     assert cells.results == list(cells.df.state) == [(0, 1), (1, 0)]
-    assert sys.inactivate({"B": alphabet[0]}).substrate == sub.inactivate(
-        {1: alphabet[0]}
-    )
+    assert sub.inactivate({"B": alphabet[0]}) == sub.inactivate({1: alphabet[0]})
     np.testing.assert_allclose(
         sub.inactivate({"A": alphabet[1]}).tpm.row((0, 0)), sub.tpm.row((1, 0))
     )

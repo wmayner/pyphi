@@ -1,0 +1,1 @@
+`System.inactivate` is removed. Change the substrate before you build the system: `System(substrate.inactivate({"C": 0}), state, subset=...)`, or `MacroSystem.from_micro(substrate.inactivate({"C": 0}), units, history)`. On a macro system the method fixed the unit only in the effect TPM, so Φ could be wrong.

@@ -603,15 +603,6 @@ class TransitionSystem(Serializable):
             "TransitionSystem is constructed from before_state and after_state."
         )
 
-    def inactivate(self, *args: Any, **kw: Any) -> Any:
-        """Not defined for a transition; inactivate units of the substrate instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "Inactivate the underlying Substrate before constructing a Transition."
-        )
-
     def plot(self, *args: Any, **kw: Any) -> Any:
         """Not defined for a transition.
 

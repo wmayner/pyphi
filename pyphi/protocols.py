@@ -251,7 +251,6 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         # Utilities
         "apply_partition",
         "from_indices",
-        "inactivate",
         "potential_purviews",
         "indices2units",
         "cache_info",
@@ -383,7 +382,6 @@ class SystemPublicInterface(Protocol):
     # Utilities
     apply_partition: Callable[..., Any]
     from_indices: Callable[..., Any]
-    inactivate: Callable[..., Any]
     potential_purviews: Callable[..., Any]
     indices2units: Callable[..., Any]
     cache_info: Callable[..., Any]
