@@ -361,7 +361,7 @@ def sor_gate(
     state : array_like
         Current state of every unit in the substrate, 0 or 1, or an array of states with
         the units on its last axis.
-    pattern_selection : Iterable[Sequence[int]], optional
+    pattern_selection : Collection[Sequence[int]], optional
         The patterns that turn the unit ON, each with one state (0 or 1) per
         input, in the order of ``inputs``. Default none.
     ceiling, floor : float, optional
@@ -422,7 +422,7 @@ def mismatch_pattern_detector(
     state : array_like
         Current state of every unit in the substrate, 0 or 1, or an array of states with
         the units on its last axis.
-    pattern_selection : Iterable[Sequence[int]], optional
+    pattern_selection : Collection[Sequence[int]], optional
         The patterns to detect, each with one state (0 or 1) per input, in the
         order of ``inputs``. Default none.
     ceiling, floor : float, optional
@@ -486,7 +486,7 @@ def gabor_gate(
     state : array_like
         Current state of every unit in the substrate, 0 or 1, or an array of states with
         the units on its last axis.
-    preferred_states : Iterable[Sequence[int]], optional
+    preferred_states : Collection[Sequence[int]], optional
         The preferred patterns, each with one state (0 or 1) per input, in the
         order of ``inputs``. With none (the default) the probability is always
         0.5.

@@ -229,9 +229,9 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
     Raises
     ------
     TypeError
-        If a dict has an unknown key, or if a parameter is not one that its mechanism
-        or the combination rule takes. The parameters of a callable that accepts any
-        keyword are not checked.
+        If a dict has an unknown key, if ``"inputs"`` or a parameter is an iterator, or
+        if a parameter is not one that its mechanism or the combination rule takes. The
+        names of the parameters of a callable that accepts any keyword are not checked.
     ValueError
         If there are no mechanisms, if the name of a mechanism or combination rule is
         unknown, or if ``input_weights`` does not have one weight for each input.

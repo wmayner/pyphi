@@ -192,6 +192,14 @@ def test_builders_take_nested_lists_of_finite_weights():
                 build("ising", [[0.0, weight], [1.0, 0.0]])
 
 
+@pytest.mark.parametrize("build", [build_tpm, build_substrate])
+def test_builders_refuse_iterators_as_parameters(build):
+    """All units share the parameters, and an iterator is empty for the second unit."""
+    patterns = iter([(1, 0)])
+    with pytest.raises(TypeError, match="'pattern_selection' is an iterator"):
+        build("sor", np.ones((2, 2)), pattern_selection=patterns)
+
+
 def test_build_tpm_rejects_mismatched_unit_function_count():
     with pytest.raises(ValueError, match="match"):
         build_tpm(["or", "and", "or"], W2)  # 3 funcs for a 2-node weight matrix

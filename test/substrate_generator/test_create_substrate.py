@@ -198,6 +198,18 @@ def test_create_substrate_says_what_is_wrong(spec, error, message):
         create_substrate([_COPY, spec])
 
 
+@pytest.mark.parametrize("composite", [True, False])
+@pytest.mark.parametrize("name", ["inputs", "pattern_selection"])
+def test_create_substrate_refuses_iterators(name, composite):
+    """An iterator is empty when it is read again, so the unit would lose its inputs."""
+    params = {"pattern_selection": [(1, 0)]}
+    spec = {"mechanism": "sor", "inputs": (0, 1), "params": params}
+    owner = spec if name in spec else params
+    owner[name] = (value for value in owner[name])
+    with pytest.raises(TypeError, match=f"node 1.*'{name}' is an iterator"):
+        create_substrate([_COPY, {"composite": [spec]} if composite else spec])
+
+
 @pytest.mark.parametrize(
     "mechanism",
     [

@@ -130,7 +130,7 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     state : array_like
         Current state of every unit in the substrate, 0 or 1, or an array of states with
         the units on its last axis.
-    on_inputs : Iterable[Sequence[int]], optional
+    on_inputs : Collection[Sequence[int]], optional
         The input patterns for which the unit is ON, each with one state (0 or 1)
         per input. With none (the default) the unit is always OFF.
     **kwargs : Any

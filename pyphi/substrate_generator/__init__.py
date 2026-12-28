@@ -70,6 +70,19 @@ __all__ = [
 ]
 
 
+def _reject_iterators(parameters: Mapping[str, Any], where: str) -> None:
+    """Raise ``TypeError`` for a generator or another iterator.
+
+    It is empty when it is read again, so a unit would silently lose its inputs.
+    """
+    for name, value in parameters.items():
+        if isinstance(value, Iterator):
+            raise TypeError(
+                f"{where}: {name!r} is an iterator, which can be read only once; pass "
+                "a tuple or a list"
+            )
+
+
 def _check_unit_function_kwargs(
     unit_functions: str | Callable | Iterable[str | Callable],
     kwargs: Mapping[str, Any],
@@ -93,10 +106,12 @@ def _check_unit_function_kwargs(
     Raises
     ------
     TypeError
-        If a keyword is not a named parameter of at least one unit function.
+        If a keyword is not a named parameter of at least one unit function, or if its
+        value is an iterator.
     """
     if not kwargs:
         return
+    _reject_iterators(kwargs, "the parameters of the unit functions")
     if isinstance(unit_functions, str) or callable(unit_functions):
         unit_functions = [unit_functions]
     builtin = list(UNIT_FUNCTIONS.values())
@@ -287,7 +302,8 @@ def build_tpm(
         If ``weights`` is not a square matrix of finite numbers, a name is unknown,
         or the number of unit functions is not ``N``.
     TypeError
-        If a keyword is not a parameter of any of the unit functions.
+        If a keyword is not a parameter of any of the unit functions, or if its value is
+        an iterator, such as a generator.
 
     Examples
     --------
@@ -355,7 +371,8 @@ def build_substrate(
         If ``weights`` is not a square matrix of finite numbers, a name is unknown,
         or the number of unit functions is not ``N``.
     TypeError
-        If a keyword is not a parameter of any of the unit functions.
+        If a keyword is not a parameter of any of the unit functions, or if its value is
+        an iterator, such as a generator.
 
     Notes
     -----
@@ -443,7 +460,8 @@ def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) ->
     ------
     TypeError
         If the specification has a key or parameter it does not use, if ``"inputs"``
-        is required and missing, or if an input is not an integer.
+        is required and missing, if a value is an iterator, or if an input is not an
+        integer.
     ValueError
         If the name of a mechanism or combination rule is unknown, if an input is not
         a unit of the substrate, or if a weighted mechanism's ``input_weights`` does
@@ -467,6 +485,7 @@ def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) ->
             _check_spec(sub, f"{where}'s composite[{k}]", size)
         return
     _reject_unknown(spec, _SIMPLE_SPEC_KEYS, where)
+    _reject_iterators({**spec, **spec.get("params", {})}, where)
     inputs = spec.get("inputs")
     if inputs is not None:
         for index in inputs:
@@ -557,7 +576,8 @@ def create_substrate(
     TypeError
         If a specification has an unknown key or no ``"inputs"``, if ``"params"`` or
         ``"combination_params"`` has a name that the mechanism or combination does
-        not take or lacks one that it requires, or if an input is not an integer.
+        not take or lacks one that it requires, if ``"inputs"`` or a parameter is an
+        iterator, such as a generator, or if an input is not an integer.
     ValueError
         If the name of a mechanism or combination is unknown, if the keys of a
         mapping or the inputs are not unit indices, or if ``input_weights`` does not
