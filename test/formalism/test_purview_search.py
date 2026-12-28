@@ -370,6 +370,7 @@ def test_specified_states_match(direction):
                     )
                     objects = states.objects(system.unit_labels)
                     assert len(objects) == len(states) == len(expected.ties)
+                    assert list(states) == [one.state for one in objects]
                     for one, other in zip(objects, expected.ties, strict=True):
                         assert one == other
                         assert one.runner_up_state == other.runner_up_state

@@ -115,9 +115,12 @@ class _SpecifiedStates:
     def __len__(self) -> int:
         return len(self.places[0])
 
-    def selectivities(self) -> np.ndarray:
+    def __iter__(self) -> Iterator[tuple[int, ...]]:
+        return zip(*(place.tolist() for place in self.places), strict=True)
+
+    def selectivities(self) -> list[float]:
         """Return the selectivity in each of the states."""
-        return self.repertoire.squeeze()[self.places]
+        return self.repertoire.squeeze()[self.places].tolist()
 
     def objects(self, labels: Any) -> tuple[StateSpecification, ...]:
         """Return the specification of each state."""
@@ -317,9 +320,17 @@ class _Bounds:
     def __init__(
         self, system: Any, direction: Direction, mechanism: tuple[int, ...]
     ) -> None:
-        self._direction = direction
-        self._tables = system._unit_tables(direction)
-        self._mechanism = tuple((unit, system.state[unit]) for unit in mechanism)
+        tables = system._unit_tables(direction)
+        # The probability of each unit's states without any input.
+        self._severed = {
+            unit: tables.distribution(unit, {}) for unit in system.unit_indices
+        }
+        # For causes, the mechanism's own state is the same for every purview.
+        self._of_mechanism: float | None = None
+        if direction == Direction.CAUSE:
+            self._of_mechanism = math.prod(
+                float(self._severed[unit][system.state[unit]]) for unit in mechanism
+            )
 
     def __call__(self, purview: tuple[int, ...], states: _SpecifiedStates) -> float:
         """Return the largest bound among the specified states.
@@ -330,28 +341,25 @@ class _Bounds:
             return 0.0
         if states.forward is None:
             return math.inf
-        probability = states.forward.squeeze()[states.places]
-        # What each target's probability becomes without any input.
-        targets = (
-            self._mechanism
-            if self._direction == Direction.CAUSE
-            else zip(purview, states.places, strict=True)
-        )
-        severed = np.ones_like(probability)
-        for unit, state in targets:
-            severed *= self._tables.distribution(unit, {})[state]
-        selectivity = states.selectivities()
-        possible = probability > 0
-        if not possible.all():
-            # φ is zero in an impossible state.
-            if not possible.any():
-                return 0.0
-            probability, severed, selectivity = (
-                values[possible] for values in (probability, severed, selectivity)
-            )
-        if min(probability.min(), severed.min()) < numerics.SMALLEST_NORMAL:
-            return math.inf
-        return max(0.0, float((selectivity * np.log2(probability / severed)).max()))
+        intact = states.forward.squeeze()[states.places].tolist()
+        if self._of_mechanism is not None:
+            severed = itertools.repeat(self._of_mechanism, len(intact))
+        else:
+            factors = [
+                self._severed[unit][place].tolist()
+                for unit, place in zip(purview, states.places, strict=True)
+            ]
+            severed = map(math.prod, zip(*factors, strict=True))
+        bound = 0.0
+        for probability, without_input, selectivity in zip(
+            intact, severed, states.selectivities(), strict=True
+        ):
+            if not probability:
+                continue  # φ is zero in an impossible state.
+            if min(probability, without_input) < numerics.SMALLEST_NORMAL:
+                return math.inf
+            bound = max(bound, selectivity * math.log2(probability / without_input))
+        return bound
 
 
 def _candidates(
@@ -425,10 +433,10 @@ class _Scored:
 
 @dataclass(frozen=True, slots=True)
 class _ScoredState(_Scored):
-    """φ for one specified state."""
+    """φ for one specified state, which is given by its number among them."""
 
     purview: tuple[int, ...]
-    specified_state: StateSpecification
+    number: int
     minimum: MinimumPartition
 
 
@@ -440,7 +448,7 @@ class _ScoredPurview(_Scored):
     """
 
     purview: tuple[int, ...]
-    repertoire: Any
+    specified: _SpecifiedStates
     states: tuple[_ScoredState, ...]
     minimum: MinimumPartition
 
@@ -504,7 +512,7 @@ class _Search:
         columns = [states.places[i].tolist() for i in candidate.linked]
         of_core = set(zip(*columns, strict=True))
         most = max(ratios.get(state, math.inf) for state in of_core)
-        return float(states.selectivities().max()) * most
+        return max(states.selectivities()) * most
 
     def score(self, candidate: _Candidate, cutoff: float) -> Any | None:
         """Find φ over a purview for each of its specified states.
@@ -520,7 +528,7 @@ class _Search:
         if not scored:
             return None
         best = resolve_ties.states(scored)
-        return _ScoredPurview(purview, states.repertoire, best, best[0].minimum)
+        return _ScoredPurview(purview, states, best, best[0].minimum)
 
     def _scored_states(self, candidate: _Candidate, cutoff: float) -> list[_ScoredState]:
         """Find φ over a purview for each specified state, if it exceeds the cutoff."""
@@ -538,12 +546,9 @@ class _Search:
             self._ratios[purview] = ratios
         known: dict[Hashable, MinimumPartition | None] = {}
         scored = []
-        for specified, selectivity in zip(
-            states.objects(self.system.unit_labels),
-            states.selectivities().tolist(),
-            strict=True,
+        for number, (state, selectivity) in enumerate(
+            zip(states, states.selectivities(), strict=True)
         ):
-            state = specified.state
             key = selectivity, tuple([state[i] for i in linked])
             if key not in known:
                 try:
@@ -560,7 +565,7 @@ class _Search:
                     known[key] = None
             minimum = known[key]
             if minimum is not None:
-                scored.append(_ScoredState(purview, specified, minimum))
+                scored.append(_ScoredState(purview, number, minimum))
             if selectivity:
                 phi = cutoff if minimum is None else minimum.phi
                 ratios[state] = phi / selectivity
@@ -568,11 +573,12 @@ class _Search:
 
     def evaluate(self, purview: _ScoredPurview) -> Any:
         """Build the full analysis of a purview."""
+        specified = purview.specified.objects(self.system.unit_labels)
         ties = tuple(
             _mechanism_mip.analysis(
                 state.minimum,
-                state.specified_state,
-                purview.repertoire,
+                specified[state.number],
+                purview.specified.repertoire,
                 self.mechanism_measure,
             )
             for state in purview.states

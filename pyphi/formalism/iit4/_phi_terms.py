@@ -47,6 +47,9 @@ UNIT_ROUNDOFF = 2.0**-53
 EXACT_BELOW = 1e-6
 """φ below this, times the selectivity, is computed from exact fractions."""
 
+_MANY_ROWS = 100
+"""From this many partitions on, φ is added up faster one target at a time."""
+
 
 type ExactRatio = Callable[[int, int], tuple[int, int]]
 """Computes exactly by what factor a target's probability changes.
@@ -374,7 +377,12 @@ class PhiTerms:
 
     def phi(self, rows: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each partition, before negative values are set to zero."""
-        return self.table[np.arange(len(self.table)), rows].sum(axis=1)
+        if len(rows) < _MANY_ROWS:
+            return self.table[np.arange(len(self.table)), rows].sum(axis=1)
+        phi = np.zeros(len(rows))
+        for terms, kept in zip(self.table, rows.T, strict=True):
+            phi += terms.take(kept)
+        return phi
 
     def exact_phi(self, rows: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each partition, correct to the last digits.
