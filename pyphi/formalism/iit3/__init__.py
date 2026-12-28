@@ -24,13 +24,13 @@ from typing import Any
 from typing import cast
 
 from pyphi import conf
-from pyphi import connectivity
 from pyphi import numerics
 from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.conf.constraints import incompatibility
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.base import FORMALISM_REGISTRY
 from pyphi.formalism.queries import distinction
 from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
@@ -264,16 +264,14 @@ def _compute_partitioned_concept(
 
     The cause or effect is reused from the intact system where it is given.
     """
-    mechanism, reused_cause, reused_effect = item
-    if reused_cause is not None and reused_effect is not None:
-        return Distinction(mechanism=mechanism, cause=reused_cause, effect=reused_effect)
-    if reused_cause is not None:
-        effect = system.find_mice(Direction.EFFECT, mechanism, progress=False)
-        return Distinction(mechanism=mechanism, cause=reused_cause, effect=effect)
-    if reused_effect is not None:
+    mechanism, cause, effect = item
+    if cause is None and effect is None:
+        return distinction(system, mechanism, progress=False)
+    if cause is None:
         cause = system.find_mice(Direction.CAUSE, mechanism, progress=False)
-        return Distinction(mechanism=mechanism, cause=cause, effect=reused_effect)
-    return distinction(system, mechanism, progress=False)
+    if effect is None:
+        effect = system.find_mice(Direction.EFFECT, mechanism, progress=False)
+    return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
 def _compute_partitioned_distinctions(
@@ -574,75 +572,22 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
 
     log.info("Calculating big-phi data for %s...", system)
 
-    # Check for degenerate cases
-    # =========================================================================
-    # Phi is necessarily zero if the system is:
-    #   - not strongly connected;
-    #   - empty;
-    #   - an elementary micro mechanism (i.e. no nontrivial bipartitions).
-    # So in those cases we immediately return a null SIA.
-    if not system:
-        log.info("System %s is empty; returning null SIA immediately.", system)
-        return _null_sia(system, reasons=[NullResultReason.NO_SYSTEM])
+    reason = reason_for_zero_phi(system)
+    if reason is not None:
+        return _null_sia(system, reasons=[reason])
 
-    cm = system._effective_cm  # pyright: ignore[reportPrivateUsage]
-    if not connectivity.is_strong(cm, system.unit_indices):
-        log.info(
-            "%s is not strongly connected; returning null SIA immediately.",
-            system,
-        )
-        return _null_sia(system, reasons=[NullResultReason.NO_STRONG_CONNECTIVITY])
-
-    # Handle elementary micro mechanism cases.
-    # Single macro element systems have nontrivial bipartitions because their
-    #   bipartitions are over their micro elements.
-    if len(system.partition_indices) == 1:
-        unit = system.unit_indices[0]
-        # If the unit lacks a self-loop, phi is trivially zero.
-        if not cm[unit, unit]:
-            log.info(
-                "Single micro unit %s without self-loop cannot have "
-                "phi; returning null SIA immediately.",
-                system,
-            )
-            return _null_sia(system, reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP])
-        # Even if the unit has a self-loop, we may still define phi to be zero.
-        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
-            log.info(
-                "Single micro unit %s with self-loop cannot have "
-                "phi; returning null SIA immediately.",
-                system,
-            )
-            return _null_sia(
-                system,
-                reasons=[NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI],
-            )
-    # =========================================================================
-
-    log.debug("Finding unpartitioned Distinctions...")
     unpartitioned_ces = _compute_distinctions(
         system, parallel=kwargs.get("parallel"), progress=kwargs.get("progress")
     )
-
     if not unpartitioned_ces:
-        log.info("Empty unpartitioned Distinctions; returning null SIA immediately.")
-        # Short-circuit if there are no concepts in the unpartitioned CES.
         return _null_sia(system, reasons=[NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE])
 
-    log.debug("Found unpartitioned Distinctions.")
-
-    # Only True if SINGLE_MICRO_NODES...=True, no?
-    if len(system.partition_indices) == 1:
-        cuts = [
-            DirectedBipartition(
-                Direction.EFFECT,
-                system.partition_indices,
-                system.partition_indices,
-                system.partition_unit_labels,
-            )
-        ]
+    units, labels = system.unit_indices, system.unit_labels
+    if len(units) == 1:
+        # The only partition of a single unit cuts its connection to itself.
+        cuts = [DirectedBipartition(Direction.EFFECT, units, units, labels)]
     else:
-        cuts = sia_partitions(system.partition_indices, system.partition_unit_labels)
+        cuts = sia_partitions(units, labels)
 
     result = _sia_map_reduce(cuts, system, unpartitioned_ces, **kwargs)
 

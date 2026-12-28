@@ -59,6 +59,7 @@ from pyphi.display.numbers import format_value
 from pyphi.formalism import _distinctions
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
+from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.queries import _never_shortcircuit
 from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
@@ -1557,23 +1558,6 @@ def _apply_ii_cap(
     return sia
 
 
-def _degenerate_sia_reason(system: System) -> NullResultReason | None:
-    """Return why φₛ is zero whatever the partitions, or ``None`` if they must be
-    searched.
-    """
-    if not system:
-        return NullResultReason.NO_SYSTEM
-    if not connectivity.is_strong(system._effective_cm, system.unit_indices):
-        return NullResultReason.NO_STRONG_CONNECTIVITY
-    # Single macro elements have nontrivial bipartitions over their micro elements.
-    if len(system.partition_indices) == 1:
-        if not system._effective_cm[system.unit_indices][system.unit_indices]:
-            return NullResultReason.MONAD_WITH_NO_SELFLOOP
-        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
-            return NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
-    return None
-
-
 def _try_factored_upper_bound_sia(
     system: System,
     *,
@@ -1897,13 +1881,6 @@ def _search_sia(  # noqa: C901
     if system_state is not None:
         system_state = prepare_system_state(system, system_state, directions)
 
-    # Check for degenerate cases
-    # =========================================================================
-    # Phi is necessarily zero if the system is:
-    #   - not strongly connected;
-    #   - empty;
-    #   - an elementary micro mechanism (i.e. no nontrivial bipartitions).
-    # So in those cases we immediately return a null SIA.
     def _null_sia(**kwargs):
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
@@ -1913,10 +1890,9 @@ def _search_sia(  # noqa: C901
             **kwargs,
         )
 
-    degenerate_reason = _degenerate_sia_reason(system)
-    if degenerate_reason is not None:
-        return _null_sia(reasons=[degenerate_reason])
-    # =========================================================================
+    reason = reason_for_zero_phi(system)
+    if reason is not None:
+        return _null_sia(reasons=[reason])
 
     scheme_partitions = partitions is None
     factored_result = _try_factored_upper_bound_sia(
