@@ -107,7 +107,7 @@
       "subject": "Ensure no concepts are moved around within a constellation in EMD",
       "file": "pyphi/compute.py (function `_constellation_distance_emd`, later renamed to `_emd` in pyphi/metrics/ces.py)",
       "theoretical_change": "The diagonal blocks of the EMD distance matrix (within-constellation moves) were changed from zero to `max(pairwise_distances) + 1`. This enforces that mass can only flow between the unpartitioned and partitioned constellations (or to the null concept) — never within one. The refinement reflects the principle that concepts within a constellation are not interchangeable.",
-      "numerical_effect": "sia.phi for basic substrate (1,0,0) increased from ~1.917 (paper) to ~2.312 (post-fix). The current `_emd` implementation in `pyphi/metrics/ces.py:194-213` preserves this fix (comment at line 195: 'concepts are never moved to another concept within their own CES')."
+      "numerical_effect": "sia.phi for basic substrate (1,0,0) increased from ~1.917 (paper) to ~2.312 (post-fix). `emd` in `pyphi/measures/ces.py` preserves this fix."
     },
 
     "value_history": [

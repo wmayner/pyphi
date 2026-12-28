@@ -31,6 +31,7 @@ from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
 from pyphi.formalism.queries import distinction
+from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -578,6 +579,9 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
     """Return what :func:`sia` returns, without the record of the system it describes."""
     conf.reject_unknown_kwargs("sia", kwargs)
     _check_active_version(system)
+    if config.formalism.iit.ces_measure == "EMD":
+        # Raise an error now, not after the concepts have been computed.
+        _ground_distance()
 
     log.info("Calculating big-phi data for %s...", system)
 

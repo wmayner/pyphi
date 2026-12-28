@@ -94,22 +94,14 @@ class DistributionMeasures:
         mdist.information_density(self.p8, self.q8)
 
 class CESMeasures:
-    """Cause-effect structure EMD ground distance and full IIT 3.0 CES EMD."""
+    """The IIT 3.0 distance between two cause-effect structures."""
 
     def setup(self) -> None:
-        rng = np.random.default_rng(11)
-        self.p22 = rng.dirichlet(np.ones(4)).reshape(2, 2)
-        self.q22 = rng.dirichlet(np.ones(4)).reshape(2, 2)
         self.system = examples.basic_system()
         with config.override(**presets.iit3):
             ces_obj = iit3.ces(self.system)
             self.unpartitioned = ces_obj.distinctions
             self.partitioned = ces_obj.sia.partitioned_distinctions
-
-    def time_emd_ground_distance_2x2_x100(self) -> None:
-        with config.override(**presets.iit3):
-            for _ in range(100):
-                ces.emd_ground_distance(self.p22, self.q22)
 
     def time_ces_emd_basic_iit3(self) -> None:
         with config.override(**presets.iit3):

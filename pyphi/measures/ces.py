@@ -18,17 +18,15 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import numpy as np
-from numpy.typing import NDArray
-
-from pyphi import numerics
+from pyphi.conf import ConfigurationError
 from pyphi.conf import config
+from pyphi.direction import Direction
 from pyphi.measures.protocols import MeasureRegistry
-from pyphi.types import Repertoire
 
 from . import distribution
 
 if TYPE_CHECKING:
+    from pyphi.measures.protocols import DistributionMeasure
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinction import Distinction
     from pyphi.models.distinctions import Distinctions
@@ -47,219 +45,44 @@ of IIT defines.
 """
 
 
-def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
-    """Return the distance between two repertoires that :func:`emd` is built on.
+def _ground_distance() -> DistributionMeasure:
+    """Return the measure of the distance between two repertoires for :func:`emd`.
 
-    It is the measure named by ``config.formalism.iit.mechanism_phi_measure``.
-
-    Parameters
-    ----------
-    r1, r2 : array_like
-        The repertoires, of equal shape.
-
-    Returns
-    -------
-    float
-        The distance.
+    It is the one named by ``config.formalism.iit.mechanism_phi_measure``.
 
     Raises
     ------
-    ValueError
-        If the configured measure is asymmetric, since :func:`emd` needs a distance
-        that does not depend on the order of the two repertoires, or if it is not a
-        measure between two distributions.
+    ConfigurationError
+        If the measure depends on the order of the two repertoires.
     """
-    measure_name = config.formalism.iit.mechanism_phi_measure
-    if measure_name in distribution.distribution_measures:
-        measure = distribution.resolve_distribution_measure(measure_name)
-        if getattr(measure, "asymmetric", False):
-            raise ValueError(
-                f"The repertoire measure {measure_name} is "
-                "asymmetric and cannot be used as the ground distance for "
-                "the system-level EMD"
-            )
-        return distribution.repertoire_distance(
-            r1, r2, direction=None, repertoire_distance=measure
+    name = config.formalism.iit.mechanism_phi_measure
+    measure = distribution.resolve_distribution_measure(name)
+    if getattr(measure, "asymmetric", False):
+        raise ConfigurationError(
+            f"ces_measure='EMD' uses mechanism_phi_measure={name!r} as the distance "
+            f"between two concepts, but this measure is not symmetric. Fix: set "
+            f"formalism.iit.ces_measure='SUM_SMALL_PHI'."
         )
-    for registry in (
-        distribution.stateful_distribution_measures,
-        distribution.composite_measures,
-    ):
-        if measure_name in registry and getattr(
-            registry[measure_name], "asymmetric", False
-        ):
-            raise ValueError(
-                f"The repertoire measure {measure_name} is "
-                "asymmetric and cannot be used as the ground distance for "
-                "the system-level EMD"
-            )
-    measure = distribution.resolve_distribution_measure(measure_name)
-    return distribution.repertoire_distance(
-        r1, r2, direction=None, repertoire_distance=measure
-    )
-
-
-def emd_concept_distance(c1: Distinction, c2: Distinction, system: System) -> float:
-    """Return the distance between two distinctions, called concepts in IIT 3.0.
-
-    It is the distance between their cause repertoires plus the distance between
-    their effect repertoires (:func:`emd_ground_distance`). Both repertoires are first
-    expanded to the units in either purview, so that they can be compared.
-
-    Parameters
-    ----------
-    c1, c2 : Distinction
-        The distinctions.
-    system : System
-        The system that they belong to.
-
-    Returns
-    -------
-    float
-        The distance.
-    """
-    # Calculate the sum of the cause and effect EMDs, expanding the repertoires
-    # to the combined purview of the two concepts, so that the EMD signatures
-    # are the same size.
-    assert c1.cause is not None
-    assert c1.effect is not None
-    assert c2.cause is not None
-    assert c2.effect is not None
-    cause_purview = (
-        c1.cause.purview
-        if c1.cause.purview == c2.cause.purview
-        else tuple(sorted(set(c1.cause.purview) | set(c2.cause.purview)))
-    )
-    effect_purview = (
-        c1.effect.purview
-        if c1.effect.purview == c2.effect.purview
-        else tuple(sorted(set(c1.effect.purview) | set(c2.effect.purview)))
-    )
-    return emd_ground_distance(
-        system.expand_cause_repertoire(c1.cause.repertoire, new_purview=cause_purview),
-        system.expand_cause_repertoire(c2.cause.repertoire, new_purview=cause_purview),
-    ) + emd_ground_distance(
-        system.expand_effect_repertoire(
-            c1.effect.repertoire, new_purview=effect_purview
-        ),
-        system.expand_effect_repertoire(
-            c2.effect.repertoire, new_purview=effect_purview
-        ),
-    )
-
-
-def _emd_simple(
-    C1: Sequence[Distinction], C2: Sequence[Distinction], system: System
-) -> float:
-    """Return the value of :func:`emd` when one structure only lacks some distinctions.
-
-    The φ of each missing distinction moves to the null distinction.
-    """
-    # Make C1 refer to the bigger CES.
-    if len(C2) > len(C1):
-        C1, C2 = C2, C1
-    destroyed = [c1 for c1 in C1 if not any(c1.emd_eq(c2) for c2 in C2)]
-    null_distinction = system.null_distinction
-    return sum(
-        c.phi * emd_concept_distance(c, null_distinction, system) for c in destroyed
-    )
-
-
-def _emd(
-    unique_C1: Sequence[Distinction], unique_C2: Sequence[Distinction], system: System
-) -> float:
-    """Return :func:`emd` when each structure has distinctions that the other lacks."""
-    # Get the pairwise distances between the concepts in the unpartitioned and
-    # partitioned CESs.
-    distances = np.array(
-        [[emd_concept_distance(i, j, system) for j in unique_C2] for i in unique_C1]
-    )
-    # We need distances from all concepts---in both the unpartitioned and
-    # partitioned CESs---to the null concept, because:
-    # - often a concept in the unpartitioned CES is destroyed by a
-    #   cut (and needs to be moved to the null concept); and
-    # - in certain cases, the partitioned system will have *greater* sum of
-    #   small-phi, even though it has less big-phi, which means that some
-    #   partitioned-CES concepts will be moved to the null concept.
-    null_distinction = system.null_distinction
-    distances_to_null = np.array(
-        [
-            emd_concept_distance(c, null_distinction, system)
-            for ces in (unique_C1, unique_C2)
-            for c in ces
-        ]
-    )
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Now we make the distance matrix, which will look like this:
-    #
-    #        C1       C2     0
-    #    +~~~~~~~~+~~~~~~~~+~~~+
-    #    |        |        |   |
-    # C1 |   X    |    D   |   |
-    #    |        |        |   |
-    #    +~~~~~~~~+~~~~~~~~+ D |
-    #    |        |        | n |
-    # C2 |   D'   |    X   |   |
-    #    |        |        |   |
-    #    +~~~~~~~~+~~~~~~~~+~~~|
-    #  0 |        Dn'      | X |
-    #    +~~~~~~~~~~~~~~~~~~~~~+
-    #
-    # The diagonal blocks marked with an X are set to a value larger than any
-    # pairwise distance between concepts. The transport marginals already
-    # forbid within-CES moves (each CES's mass sits on its own rows/columns),
-    # so the large value is a numerical safeguard rather than the mechanism.
-    # The D block is filled with the pairwise distances between the two CESs,
-    # and Dn is filled with the distances from each concept to the null
-    # concept.
-    N, M = len(unique_C1), len(unique_C2)
-    # Add one to the side length for the null concept distances.
-    distance_matrix: NDArray[np.float64] = np.empty([N + M + 1] * 2)
-    # Ensure that concepts are never moved within their own CES.
-    distance_matrix[:] = (
-        max(float(np.max(distances)), float(np.max(distances_to_null))) + 1.0
-    )
-    # Set the top-right block to the pairwise CES distances.
-    distance_matrix[:N, N:-1] = distances
-    # Set the bottom-left block to the same, but transposed.
-    distance_matrix[N:-1, :N] = distances.T
-    # Do the same for the distances to the null concept.
-    distance_matrix[-1, :-1] = distances_to_null
-    distance_matrix[:-1, -1] = distances_to_null.T
-    distance_matrix[-1, -1] = 0
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Construct the two phi distributions, with an entry at the end for the
-    # null concept.
-    d1 = [c.phi for c in unique_C1] + [0] * M + [0]
-    d2 = [0] * N + [c.phi for c in unique_C2] + [0]
-    # Balance the two phi signatures onto a common total mass by assigning each
-    # side's deficit to its own null concept. Both signatures stay non-negative
-    # (a valid optimal-transport problem) even when the partitioned constellation
-    # carries more phi than the unpartitioned one, and the construction is
-    # symmetric in the two constellations.
-    sum1, sum2 = sum(d1), sum(d2)
-    total = max(sum1, sum2)
-    d1[-1] = total - sum1
-    d2[-1] = total - sum2
-    # The sum of the two signatures should be the same.
-    assert numerics.eq(sum(d1), sum(d2))
-    # Calculate!
-    return distribution.EMD.compute(np.array(d1), np.array(d2), distance_matrix)
+    return measure
 
 
 @measures.register("EMD")
-def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> float:
+def emd(
+    C1: Distinctions | Sequence[Distinction],
+    C2: Distinctions | Sequence[Distinction],
+    system: System | None = None,
+) -> float:
     """Return the extended earth mover's distance between two cause-effect structures.
 
     This is the least total cost of turning one structure into the other by moving φ
-    between their distinctions. Moving one unit of φ costs the distance between the
-    two distinctions (:func:`emd_concept_distance`). If one structure has more φ in
-    total, the excess moves to the null distinction, whose cause and effect
-    repertoires are the unconstrained ones. Oizumi et al. (2014) define Φ in this way.
+    between their distinctions, called concepts in IIT 3.0. Moving one unit of φ costs
+    the distance between the two concepts. If one structure has more φ in total, the
+    excess moves to the null concept, whose cause and effect repertoires are the
+    unconstrained ones. Oizumi et al. (2014) define Φ in this way.
 
     Parameters
     ----------
-    C1, C2 : Distinctions
+    C1, C2 : Distinctions or sequence of Distinction
         The distinctions of the two structures.
     system : System
         The system that they belong to. It is required here.
@@ -273,21 +96,51 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
     ------
     ValueError
         If ``system`` is not given.
+    ConfigurationError
+        If the configured measure between repertoires is not symmetric.
+
+    Notes
+    -----
+    The distance between two concepts is the distance between their cause repertoires
+    plus that between their effect repertoires, by the measure that
+    ``config.formalism.iit.mechanism_phi_measure`` names. The repertoires are first
+    extended to all the units of the system, because the space of concepts has an axis
+    for every past and future state of the system. This matters only for a measure
+    that changes if an unconstrained unit is added, such as ``PSQ2``.
     """
     if system is None:
         raise ValueError(
             "The EMD CES measure requires a ``system`` argument; "
             "pass ``system=`` through ``ces_distance``."
         )
-    concepts_only_in_C1 = [c1 for c1 in C1 if not any(c1.emd_eq(c2) for c2 in C2)]
-    concepts_only_in_C2 = [c2 for c2 in C2 if not any(c2.emd_eq(c1) for c1 in C1)]
-    # If the only difference in the CESs is that some concepts
-    # disappeared, then we don't need to use the EMD.
-    if not concepts_only_in_C1 or not concepts_only_in_C2:
-        dist = _emd_simple(C1, C2, system)
-    else:
-        dist = _emd(concepts_only_in_C1, concepts_only_in_C2, system)
-    return float(dist)
+    measure = _ground_distance()
+    # A unit in neither purview doesn't change the earth mover's distance between two
+    # repertoires. Without it, the distance is found faster.
+    only_purviews = config.formalism.iit.mechanism_phi_measure == "EMD"
+
+    def distance(c1: Distinction, c2: Distinction) -> float:
+        total = 0.0
+        for direction in Direction.both():
+            m1, m2 = c1[direction], c2[direction]
+            units = sorted({*m1.purview, *m2.purview}) if only_purviews else None
+            r1, r2 = (
+                system.expand_repertoire(direction, m.repertoire, units)
+                for m in (m1, m2)
+            )
+            total += distribution.repertoire_distance(r1, r2, direction, measure)
+        return total
+
+    # The φ of a concept that both structures have stays where it is.
+    moved = [
+        [c for c in ours if not any(c.emd_eq(other) for other in theirs)]
+        for ours, theirs in ((C1, C2), (C2, C1))
+    ]
+    points = [[*concepts, system.null_distinction] for concepts in moved]
+    cost = [[distance(c1, c2) for c2 in points[1]] for c1 in points[0]]
+    # The null concept, the last one, takes up the difference in total φ.
+    total = max(math.fsum(_phis(concepts)) for concepts in moved)
+    phis = [[*_phis(concepts), total - math.fsum(_phis(concepts))] for concepts in moved]
+    return distribution.EMD.compute(phis[0], phis[1], cost)
 
 
 @measures.register("SUM_SMALL_PHI", asymmetric=True)
