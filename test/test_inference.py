@@ -83,12 +83,6 @@ def test_binary_only():
         estimate_substrate(data, regime="perturbational")
 
 
-def test_counts_model_only():
-    data = (np.zeros((2, 3), dtype=int), np.zeros((2, 3), dtype=int))
-    with pytest.raises(NotImplementedError):
-        estimate_substrate(data, regime="perturbational", model="glm")
-
-
 def test_estimate_substrate_rejects_nan_prior():
     data = (np.zeros((2, 3), dtype=int), np.zeros((2, 3), dtype=int))
     with pytest.raises(ValueError, match="prior"):
@@ -244,7 +238,6 @@ def test_provenance_records_estimator():
     record = posterior.provenance.estimator
     assert record is not None
     assert record["regime"] == "perturbational"
-    assert record["model"] == "counts"
     assert record["prior"] == pytest.approx(0.5)
     assert record["n_transitions"] == 16
     assert record["n_states_observed"] == 8
@@ -447,7 +440,6 @@ def test_observational_twin_nonidentifiability():
     different Φ. Deterministic: basic_substrate's free-running dynamics are
     deterministic, so no sampling is involved."""
     from pyphi import Substrate
-    from pyphi import convert
     from pyphi import dynamics
 
     substrate = examples.basic_substrate()
@@ -485,7 +477,6 @@ def test_epsilon_boundary_sensitivity():
     """Pushing a deterministic TPM off the 0/1 boundary by epsilon lowers Φ
     monotonically: indeterminism (real or estimated) shrinks selectivity."""
     from pyphi import Substrate
-    from pyphi import convert
 
     pon = _ground_truth_pon(examples.basic_substrate())
     phis = []
@@ -504,35 +495,7 @@ def test_top_level_exports():
     assert pyphi.phi_posterior is phi_posterior
 
 
-# ---- selection-margin screening ----
-
-
-def _exact_mean_posterior(substrate, tightness=200.0):
-    """A posterior whose Beta means equal the substrate's true TPM exactly,
-    with spread controlled by ``tightness`` (larger = tighter)."""
-    from pyphi.provenance import Provenance
-
-    pon = _ground_truth_pon(substrate)
-    n = pon.shape[1]
-    return SubstratePosterior(
-        alpha_on=pon * tightness + 1e-9,
-        alpha_off=(1.0 - pon) * tightness + 1e-9,
-        regime="perturbational",
-        prior=0.0,
-        coverage=CoverageReport(
-            counts=np.full(pon.shape[0], 1, dtype=np.int64), n_units=n
-        ),
-        unit_labels=substrate.unit_labels,
-        provenance=Provenance.capture(estimator={"regime": "perturbational"}),
-    )
-
-
-def test_mean_substrate_matches_beta_means():
-    posterior = _exact_mean_posterior(examples.grid3_substrate())
-    mean = posterior.mean_substrate()
-    expected = posterior.alpha_on / (posterior.alpha_on + posterior.alpha_off)
-    np.testing.assert_allclose(_ground_truth_pon(mean), expected)
-    assert list(mean.unit_labels) == list(posterior.unit_labels)
+# ---- the effect of one unit on another ----
 
 
 def test_edge_probability_directed_asymmetric_edge():
@@ -588,8 +551,7 @@ def _posterior_with_mean(p_on, tightness):
 
     p_on = np.asarray(p_on, dtype=float)
     return SubstratePosterior(
-        alpha_on=p_on * tightness,
-        alpha_off=(1.0 - p_on) * tightness,
+        alpha=tuple(np.stack([1.0 - p, p], axis=1) * tightness for p in p_on.T),
         regime="perturbational",
         prior=0.0,
         coverage=CoverageReport(
@@ -879,9 +841,18 @@ def test_the_complex_is_found_where_the_system_cannot_be_in_its_state(
         seed=0,
         formalism="IIT_3_0",
     )
+    rng = np.random.default_rng(0)
+    with presets.use("IIT_3_0"):
+        expected = [
+            small_prior_posterior.sample(rng=rng).maximal_complex((0, 0, 1))
+            for _ in range(2)
+        ]
     assert np.isnan(pp.samples).all()
-    assert pp.complex_samples == ((0, 1, 2), (0, 1, 2))
-    np.testing.assert_allclose(pp.complex_phi_samples, 0.1875, atol=1e-3)
+    assert (pp.complex_phi_samples > 0).all()
+    assert pp.complex_samples == tuple(each.unit_indices for each in expected)
+    np.testing.assert_array_equal(
+        pp.complex_phi_samples, [each.phi for each in expected]
+    )
 
 
 # ---- selection margins at the posterior mean ----
@@ -1165,7 +1136,6 @@ def test_smoothing_raises_phi_from_zero_under_the_2026_formalism():
     4.0 (2026) the deterministic basic_substrate has φₛ = 0 at (1, 0, 0), and
     pushing its TPM off the 0/1 boundary raises φₛ."""
     from pyphi import Substrate
-    from pyphi import convert
 
     pon = _ground_truth_pon(examples.basic_substrate())
     with pyphi.config.override(**presets.iit4_2026):
@@ -1189,7 +1159,6 @@ def test_posterior_mean_and_draws_are_biased_in_the_formalisms_direction(
 ):
     # A deterministic two-unit swap at (1, 1), ten trials per state.
     from pyphi import Substrate
-    from pyphi import convert
 
     swap = Substrate(
         tpm=convert.to_multidimensional(np.array([[0, 0], [0, 1], [1, 0], [1, 1.0]]))
@@ -1385,60 +1354,14 @@ def test_an_explicit_binary_alphabet_is_the_default(alphabet):
     assert "alphabet" not in default.provenance.estimator
 
 
-def _assert_same_factors(first, second):
-    """Both substrates hold the same next-state probabilities, to the bit."""
-    n = first.tpm.n_units
-    assert n == second.tpm.n_units
-    for i in range(n):
-        np.testing.assert_array_equal(
-            np.asarray(first.tpm.factor(i)),
-            np.asarray(second.tpm.factor(i)),
-        )
-
-
-def test_binary_substrates_are_drawn_with_one_beta_draw_per_cell():
-    """An all-binary posterior draws every ON probability in a single call
-    to the generator, so a seed gives the substrate whose state-by-unit TPM
-    is that Beta draw; the mean substrate is the one whose state-by-unit TPM
-    holds the Beta means."""
+def test_the_mean_substrate_has_the_mean_of_each_beta_distribution():
     posterior = estimate_substrate(
-        _binary_data(seed=5), regime="perturbational", prior=0.3
+        _binary_data(seed=5), regime="perturbational", prior=0.3, unit_labels="ABCD"
     )
-    on, off = posterior.alpha_on, posterior.alpha_off
-    for seed in (0, 7):
-        p_on = np.random.default_rng(seed).beta(on, off)
-        drawn = posterior.sample(seed=seed)
-        np.testing.assert_array_equal(_ground_truth_pon(drawn), p_on)
-        _assert_same_factors(drawn, Substrate(tpm=convert.to_multidimensional(p_on)))
     mean = posterior.mean_substrate()
-    np.testing.assert_array_equal(_ground_truth_pon(mean), on / (on + off))
-    _assert_same_factors(
-        mean, Substrate(tpm=convert.to_multidimensional(on / (on + off)))
-    )
-
-
-def test_binary_edge_probability_is_the_difference_in_on_probability():
-    """For binary units the total-variation criterion is the largest
-    ``|Δp(ON)|`` between two states that differ in the source unit alone."""
-    n, n_samples, seed, threshold = 3, 300, 9, 0.2
-    posterior = estimate_substrate(
-        _binary_data(seed=6, n_units=n, transitions=400), regime="perturbational"
-    )
-    p_on = np.random.default_rng(seed).beta(
-        posterior.alpha_on, posterior.alpha_off, size=(n_samples, 2**n, n)
-    )
-    expected = np.zeros((n, n))
-    for a in range(n):
-        low = [row for row in range(2**n) if not (row >> a) & 1]
-        high = [row | (1 << a) for row in low]
-        largest = np.abs(p_on[:, low] - p_on[:, high]).max(axis=1)
-        expected[a] = (largest > threshold).mean(axis=0)
-    # The check is informative only where the fractions are not all 0 or 1.
-    assert ((expected > 0.05) & (expected < 0.95)).any()
-    actual = posterior.edge_probability(
-        n_samples=n_samples, seed=seed, threshold=threshold
-    )
-    np.testing.assert_array_equal(actual, expected)
+    expected = posterior.alpha_on / (posterior.alpha_on + posterior.alpha_off)
+    np.testing.assert_allclose(_ground_truth_pon(mean), expected, rtol=1e-15)
+    assert tuple(mean.unit_labels) == ("A", "B", "C", "D")
 
 
 def test_a_two_state_dirichlet_draw_is_one_beta_draw():
@@ -1706,17 +1629,9 @@ def test_parameter_arrays_are_read_only_copies(mixed_posterior):
     with pytest.raises(ValueError, match="read-only"):
         binary.alpha_off[0, 0] = 1.0
     # A posterior does not share memory with the arrays it was built from.
-    on, off = np.array(binary.alpha_on), np.array(binary.alpha_off)
-    rebuilt = SubstratePosterior(
-        on,
-        off,
-        regime=binary.regime,
-        prior=binary.prior,
-        coverage=binary.coverage,
-        unit_labels=None,
-        provenance=binary.provenance,
-    )
-    on[:] = 99.0
+    parameters = [np.array(unit) for unit in binary.alpha]
+    rebuilt = SubstratePosterior(alpha=parameters, **_fields(binary))
+    parameters[0][:] = 99.0
     assert rebuilt == binary
 
 
@@ -1745,56 +1660,21 @@ def _fields(posterior):
     }
 
 
-def test_substrate_posterior_takes_its_parameters_in_one_of_two_forms(
-    mixed_posterior,
-):
-    binary = estimate_substrate(_binary_data(seed=5), regime="perturbational")
-    on, off = binary.alpha_on, binary.alpha_off
-    fields = _fields(binary)
-    assert SubstratePosterior(alpha_on=on, alpha_off=off, **fields) == binary
-    assert SubstratePosterior(on, off, **fields) == binary
-    assert SubstratePosterior(alpha=binary.alpha, **fields) == binary
-    assert (
-        SubstratePosterior(alpha=mixed_posterior.alpha, **_fields(mixed_posterior))
-        == mixed_posterior
-    )
-    message = "either as alpha .* or as alpha_on and alpha_off together"
-    with pytest.raises(TypeError, match=message):
-        SubstratePosterior(**fields)
-    with pytest.raises(TypeError, match=message):
-        SubstratePosterior(alpha_on=on, **fields)
-    with pytest.raises(TypeError, match=message):
-        SubstratePosterior(alpha_off=off, **fields)
-    with pytest.raises(TypeError, match=message):
-        SubstratePosterior(alpha_on=on, alpha_off=off, alpha=binary.alpha, **fields)
-    with pytest.raises(TypeError, match=message):
-        SubstratePosterior(alpha_on=on, alpha=binary.alpha, **fields)
-
-
 @pytest.mark.parametrize(
-    ("parameters", "message"),
+    ("alpha", "message"),
     [
-        ({"alpha": [np.ones((5, 3)), np.ones((5, 2))]}, "one row per current state"),
-        ({"alpha": [np.ones((6, 3)), np.ones((4, 2))]}, "one row per current state"),
-        ({"alpha": [np.ones((1, 1))]}, "k >= 2 next states"),
-        ({"alpha": [np.ones(3), np.ones(3)]}, "k >= 2 next states"),
-        ({"alpha": []}, "at least one unit"),
-        (
-            {"alpha_on": np.ones((4, 2)), "alpha_off": np.ones((4, 3))},
-            "arrays of equal shape",
-        ),
-        ({"alpha_on": np.ones(4), "alpha_off": np.ones(4)}, "arrays of equal shape"),
-        (
-            {"alpha_on": np.ones((6, 2)), "alpha_off": np.ones((6, 2))},
-            "one row per current state",
-        ),
+        ([np.ones((5, 3)), np.ones((5, 2))], "one row per current state"),
+        ([np.ones((6, 3)), np.ones((4, 2))], "one row per current state"),
+        ([np.ones((1, 1))], "k >= 2 next states"),
+        ([np.ones(3), np.ones(3)], "k >= 2 next states"),
+        ([], "at least one unit"),
     ],
 )
 def test_substrate_posterior_checks_the_shape_of_its_parameters(
-    parameters, message, mixed_posterior
+    alpha, message, mixed_posterior
 ):
     with pytest.raises(ValueError, match=message):
-        SubstratePosterior(**parameters, **_fields(mixed_posterior))
+        SubstratePosterior(alpha=alpha, **_fields(mixed_posterior))
 
 
 def test_posteriors_over_different_alphabets_are_unequal():
@@ -1830,15 +1710,20 @@ def test_edge_probability_finds_which_ternary_units_depend_on_which(
     np.testing.assert_array_equal(mixed, [[1.0, 1.0], [1.0, 0.0]])
 
 
-@pytest.mark.parametrize("threshold", [0.3, 0.4])
-def test_edge_probability_is_the_largest_total_variation_distance(threshold):
+@pytest.mark.parametrize(
+    ("alphabet", "threshold"), [((3, 2, 3), 0.3), ((3, 2, 3), 0.4), ((2, 2, 2), 0.3)]
+)
+def test_edge_probability_is_the_largest_total_variation_distance(alphabet, threshold):
     """Entry ``(a, b)`` against a direct enumeration: over all pairs of
     states that differ in unit ``a`` alone, the largest total-variation
     distance between unit ``b``'s drawn next-state distributions."""
-    alphabet = (3, 2, 3)
 
     def rule(state):
-        return (state[2], int(state[0] == state[2]), (state[0] + state[1]) % 3)
+        return (
+            state[2],
+            int(state[0] == state[2]),
+            (state[0] + state[1]) % alphabet[2],
+        )
 
     factors = _noisy_factors(alphabet, rule, noise=0.6)
     posterior = estimate_substrate(

@@ -499,29 +499,6 @@ def test_phi_posterior_validates_state_eagerly():
         phi_posterior(post, (0, 2, 0), n_samples=2, seed=0)
 
 
-def test_edge_probability_binary_fast_path_matches_general_tv():
-    """The binary fast path matches the general (n_samples, n_states, 2)
-    Dirichlet/TV computation bit-for-bit."""
-    sub = examples.iit4_2023_fig1a_substrate()
-    post = estimate_substrate(
-        sub.simulate(STATE, timesteps=200, seed=4), regime="observational"
-    )
-    fast = post.edge_probability(n_samples=60, seed=19, threshold=0.2)
-    # Reference using the exact same rng.beta draw and explicit [1-p, p] stack.
-    rng = np.random.default_rng(19)
-    n = post.n_units
-    p_on = rng.beta(post.alpha_on, post.alpha_off, size=(60, post.n_states, n))
-    ref = np.zeros((n, n))
-    for b in range(n):
-        dists = np.stack([1.0 - p_on[..., b], p_on[..., b]], axis=-1)
-        grid = dists.reshape((60, 2, 2, 2, 2))
-        for a in range(n):
-            along = (slice(None),) * (n - a)
-            tv = 0.5 * np.abs(grid[(*along, 0)] - grid[(*along, 1)]).sum(axis=-1)
-            ref[a, b] = (tv.reshape(60, -1).max(axis=1) > 0.2).mean()
-    np.testing.assert_array_equal(fast, ref)
-
-
 # ---- Dynamics validation, fast sampling, streaming & parallel mean_dynamics -
 
 
