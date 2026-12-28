@@ -37,7 +37,6 @@ import importlib
 from types import ModuleType
 from typing import TYPE_CHECKING
 
-from pyphi.visualize.ces import _VIEWS as _VIEWS
 from pyphi.visualize.ces import highlight_phi_fold
 from pyphi.visualize.ces import plot_ces
 from pyphi.visualize.connectivity import plot_graph

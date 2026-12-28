@@ -33,7 +33,7 @@ PLOT_KINDS: dict[str, str] = {
     "tpm": "the state-by-state transition probability matrix — needs a handle",
 }
 
-# The views plot_ces offers; pinned in tests against pyphi.visualize._VIEWS so
+# The views plot_ces offers; pinned in tests against pyphi.visualize.ces._VIEWS so
 # the server does not need to import pyphi.visualize at startup.
 CES_VIEWS: tuple[str, ...] = ("lattice", "hypergraph", "scatter", "matrix", "spectrum")
 
