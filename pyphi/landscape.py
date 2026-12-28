@@ -636,7 +636,9 @@ def perturb(
     theta : float
         The parameter value.
     h : float, optional
-        The step to each side of ``theta``.
+        The step to each side of ``theta``. A step that is much smaller than the
+        default makes the derivative inaccurate, because the rounding errors of φ,
+        about 10⁻¹⁶, are divided by it.
     quantity : str, optional
         What to differentiate. The default, ``"signed_phi"``, is φₛ before a
         negative value is replaced by 0. The others are ``"phi"``,
@@ -660,7 +662,7 @@ def perturb(
     ------
     ValueError
         If ``quantity`` is unknown or not defined in this version of IIT, or ``h``
-        is not positive and finite.
+        is not positive and finite, or too small to change ``theta``.
     StateUnreachableError
         If the state cannot be reached at one of the three values.
 
@@ -678,6 +680,10 @@ def perturb(
     theta, h = float(theta), float(h)
     if not (math.isfinite(h) and h > 0):
         raise ValueError(f"h must be a positive finite step; got {h!r}")
+    if theta in (theta - h, theta + h):
+        raise ValueError(
+            f"h={h!r} is too small: theta={theta!r} plus or minus h is the same number"
+        )
     section = landscape_section(
         builder,
         state,
