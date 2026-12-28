@@ -236,9 +236,23 @@ def test_scope_report_includes_the_rounded_self_relation():
     assert report.big_phi_upper >= ces.big_phi
 
 
-def test_scope_report_written_and_certified(tmp_path):
+@pytest.mark.parametrize("mip_search", ["EXACT", "UPPER_BOUND"])
+def test_scope_report_written_and_certified(tmp_path, mip_search):
+    directory = tmp_path / "camp"
     scope = CESScope(mechanisms=AxisScope(containing=(0,)))
-    directory = _campaign(tmp_path, "IIT_4_0_2026", scope=scope)
+    substrate, state = examples.grid3_substrate(), (0, 0, 0)
+    with config.override(
+        **presets.by_name["IIT_4_0_2026"], **PIN, mip_search=mip_search
+    ):
+        Campaign.ces(
+            substrate,
+            states=state,
+            formalisms=None,
+            seconds_per_job=SPLIT_SECONDS,
+            scope=scope,
+        ).write(directory)
+        full = System(substrate, state).ces()
+    _run_all(directory)
     result = Campaign.open(directory).collect_one()
     report = Campaign.open(directory).scope_report()
     assert report.mechanisms_possible == 7
@@ -250,6 +264,10 @@ def test_scope_report_written_and_certified(tmp_path):
     assert report.resolved_distinctions == len(result.distinctions)
     assert report.sum_phi_r_observed == float(result.relations.sum_phi())
     assert report.sum_phi_r_lower == float(result.relations.sum_phi())
+    # The bound doesn't depend on how the partition of the system was found.
+    assert result.sia.mip_search == mip_search
+    assert result.sia.system_state == full.sia.system_state
+    assert 0 < report.sum_phi_r_lower < float(full.relations.sum_phi())
     assert report.sum_phi_r_upper is None or (
         report.sum_phi_r_upper >= report.sum_phi_r_lower
     )

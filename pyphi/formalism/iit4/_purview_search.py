@@ -620,7 +620,9 @@ def find_mice(
         ``purviews``. The other rules are for the caller, who may have more purviews. If
         φ is 0 over all of these, only one is analyzed.
     left_out : tuple of float
-        The largest φ over the others, if there are any.
+        The largest φ over the others that were evaluated, if there are any. φ over the
+        rest is smaller than over at least two purviews, so the purview margin doesn't
+        depend on it.
     """
     iit = config.formalism.iit
     measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
