@@ -212,11 +212,12 @@ def test_a_description_without_sections_is_one_line():
     assert '<span class="pyphi-leaf">2 parts: A | BC</span>' in render_html(description)
 
 
-def test_displayable_html_and_mimebundle():
+def test_a_notebook_gets_the_card_as_text_and_as_html():
+    formatters = pytest.importorskip("IPython.core.formatters")
     obj = _Demo()
-    assert 'class="pyphi-card"' in obj._repr_html_()
-    bundle = obj._repr_mimebundle_()
-    assert set(bundle) == {"text/plain", "text/html"}
+    shown, _ = formatters.DisplayFormatter().format(obj)
+    assert shown == {"text/plain": str(obj), "text/html": obj._repr_html_()}
+    assert 'class="pyphi-card"' in shown["text/html"]
 
 
 def test_iit4_sia_describe_structure():

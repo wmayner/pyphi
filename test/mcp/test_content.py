@@ -173,6 +173,16 @@ def test_the_pages_that_the_topics_mention_exist():
             assert (docs / f"{page}.md").is_file(), f"{topic} mentions {page}"
 
 
+def test_the_migration_topic_and_the_guide_have_the_same_names():
+    guide = Path(__file__).parents[2] / "docs/migration/migration-2.0.md"
+    text = re.sub(r"```.*?```", "", content.load("migration"), flags=re.DOTALL)
+    names = set(re.findall(r"\b\w*[A-Z_]\w*\b", " ".join(re.findall(r"`(.+?)`", text))))
+    names -= {"get_iit_reference"}
+    assert {"CauseEffectStructure", "irreducible_sias", "PSQ2"} <= names
+    written = set(re.findall(r"\w+", guide.read_text(encoding="utf-8")))
+    assert names <= written, sorted(names - written)
+
+
 def test_the_functions_that_the_workflows_topic_mentions_exist():
     names = set(re.findall(r"`(pyphi(?:\.\w+)+)", content.load("workflows")))
     assert len(names) > 10

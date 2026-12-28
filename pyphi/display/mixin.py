@@ -99,6 +99,3 @@ class Displayable:
             p.text(self._compact_repr())
         else:
             p.text(repr(self))
-
-    def _repr_mimebundle_(self, **kwargs) -> dict[str, str]:  # noqa: ARG002
-        return {"text/plain": str(self), "text/html": self._repr_html_()}

@@ -46,8 +46,8 @@ TOPICS: dict[str, tuple[str, str]] = {
     ),
     "migration": (
         "migration.md",
-        "How to change code for PyPhi 1.x, or for a release candidate of 2.0, so that "
-        "it works with 2.0.",
+        "How to change code for PyPhi 1.x so that it works with 2.0, which results "
+        "change without an error, and where to find all new names.",
     ),
     "configuration": (
         "configuration.md",
