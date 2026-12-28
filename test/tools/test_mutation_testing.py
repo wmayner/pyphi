@@ -144,7 +144,9 @@ def test_every_edit_runs_outside_the_checkout_and_after_a_clean_control(
         (0, "<skipped/>", "error"),
         (1, "<failure/>", "killed"),
         (1, "<error/>", "fixture-error"),
+        (2, "<error/>", "fixture-error"),
         (3, "<failure/>", "error"),
+        (4, "", "fixture-error"),
         (5, "", "error"),
     ],
 )

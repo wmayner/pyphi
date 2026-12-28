@@ -92,8 +92,8 @@ diff, selected tests, number of matching tests and outcome.
   assertion, an equivalent edit or a stronger test outside the sample.
 - **Uncovered** means no test body was recorded for the expression.
   Import-time and fixture-only execution can produce this result.
-- **Fixture error** means the edit disrupted setup or teardown before a
-  test established a failure. These cases need separate review.
+- **Fixture error** means the edit disrupted an import, setup or teardown
+  before a test established a failure. These cases need separate review.
 
 Clean-run failures, timeouts and runner errors fail the survey and leave
 the previous history intact. A completed survey updates

@@ -203,6 +203,8 @@ def trial(root: Path, tests: list[str]) -> tuple[str, str]:
             and any(case.find("skipped") is None for case in suite.iter("testcase"))
         ):
             return "survived", ""
+    if run.returncode in (2, 4):  # Pytest couldn't load the tests.
+        return "fixture-error", run.stdout[-300:]
     return "error", run.stdout[-1500:]
 
 
