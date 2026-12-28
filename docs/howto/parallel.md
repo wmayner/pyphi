@@ -125,6 +125,11 @@ For states and subsets, {doc}`sweep` is simpler and gives you a table. If the re
 many to keep in memory, use {func}`~pyphi.parallel.map_fold`, which combines them as they
 arrive.
 
+If you edit a module of your own, restart Python before you use it in parallel again.
+Reloading the module isn't enough. The other processes wait for more work for a minute, and
+those that have imported the module keep the old version. This doesn't affect functions that
+you define in the notebook or script itself.
+
 ## Use more than one computer
 
 - {doc}`campaigns` divides a computation into jobs for HTCondor or Slurm, or for several

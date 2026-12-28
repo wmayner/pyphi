@@ -255,6 +255,17 @@ def test_the_pool_of_other_code_still_works_after_a_parallel_computation():
     pool.shutdown()
 
 
+def test_workers_follow_the_caller_to_another_folder(tmp_path, monkeypatch):
+    for name in ("monday", "tuesday"):
+        (tmp_path / name).mkdir()
+        monkeypatch.chdir(tmp_path / name)
+        with config.override(parallel_workers=2):
+            folders = map_reduce(
+                os.path.abspath, ["here"] * 4, parallel=True, chunksize=1, progress=False
+            )
+        assert folders == [str(tmp_path / name / "here")] * 4
+
+
 @pytest.fixture
 def interruptible():
     """Let SIGINT raise an error, as in a process that isn't started in the background."""
