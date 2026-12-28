@@ -38,7 +38,6 @@ _NUMPY_SCALAR = (np.bool_, np.integer)
 
 _BOOL_FIELDS = (
     "parallel",
-    "clear_system_caches_after_computing_sia",
     "disk_cache_results",
     "progress_bars",
     "print_fractions",
@@ -234,12 +233,6 @@ class InfrastructureConfig:
     ``None``). Use it when a job has a memory limit that the system does not
     report. It is compared with all the memory that the process uses, not only
     its caches, so choose it with the limit of the whole process in mind."""
-    clear_system_caches_after_computing_sia: bool = False
-    """Whether to empty the caches of a system once its φₛ is computed (default
-    ``False``). ``True`` saves memory if you keep many :class:`~pyphi.system.System`
-    objects, but anything else that is computed for one of them then takes longer.
-    It is not needed for :func:`pyphi.analyze`, which empties the caches of its
-    system when it is finished."""
     disk_cache_results: bool = False
     """Whether to save each system irreducibility analysis and cause-effect
     structure in the folder ``__pyphi_cache__`` of the working directory, and to

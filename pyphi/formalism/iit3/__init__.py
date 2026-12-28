@@ -582,10 +582,6 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
 
     result = _sia_map_reduce(cuts, system, unpartitioned_ces, **kwargs)
 
-    if config.infrastructure.clear_system_caches_after_computing_sia:
-        log.debug("Clearing system caches.")
-        system.clear_caches()
-
     log.info("Finished calculating big-phi data for %s.", system)
 
     return result

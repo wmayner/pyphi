@@ -306,7 +306,7 @@ works and gives a warning. For the others, the error gives the new name.
 | `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` (and `memory_ceiling_bytes`) |
 | `CACHE_REPERTOIRES` | removed. `infrastructure.memory_ceiling_percentage=0` keeps no repertoires; see {doc}`/howto/cache` |
 | `CACHE_POTENTIAL_PURVIEWS` | removed, because finding the purviews takes less time than looking them up |
-| `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` | `infrastructure.clear_system_caches_after_computing_sia` |
+| `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` | removed. Call `system.clear_caches()` |
 | `REDIS_CACHE`, `REDIS_CONFIG` | removed. `infrastructure.disk_cache_results` stores results on disk |
 | `LOG_FILE`, `LOG_FILE_LEVEL`, `LOG_STDOUT_LEVEL` | `pyphi.enable_logging(level, file)` |
 | `PROGRESS_BARS` | `infrastructure.progress_bars` |
