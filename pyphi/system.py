@@ -249,7 +249,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     _: KW_ONLY
     subset: InitVar[Iterable[int | str] | None] = None
     # ``None`` defaults are replaced in ``__post_init__``.
-    partition: DirectedBipartition = field(default=None)  # pyright: ignore[reportAssignmentType]
+    partition: DirectedBipartition | NullCut = field(default=None)  # pyright: ignore[reportAssignmentType]
     external_indices: tuple[int, ...] = field(default=None)  # pyright: ignore[reportAssignmentType]
     background_conditioning: str | None = field(default=None)
     background_state: tuple[Any, ...] | None = field(default=None)

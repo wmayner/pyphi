@@ -415,7 +415,7 @@ class SystemIrreducibilityAnalysis(
     _formalism_family = "IIT_4_0"
 
     phi: float | DistanceResult
-    partition: DirectedBipartition | DirectedBipartition | NullCut
+    partition: DirectedBipartition | EdgeCut | NullCut
     normalized_phi: float = 0
     cause: RepertoireIrreducibilityAnalysis | None = None
     effect: RepertoireIrreducibilityAnalysis | None = None

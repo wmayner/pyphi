@@ -1827,7 +1827,7 @@ def _factored_cut_result(
             direction=direction,
             mechanism=units,
             purview=units,
-            partition=winner_part,  # pyright: ignore[reportArgumentType]
+            partition=winner_part,
             repertoire=np.asarray(prob),
             partitioned_repertoire=np.asarray(prob_cut),
             mechanism_state=system.proper_state,
@@ -1848,7 +1848,7 @@ def _factored_cut_result(
         specified_state_certified=certified,
         cause=integration.get(Direction.CAUSE),
         effect=integration.get(Direction.EFFECT),
-        partition=winner_part,  # pyright: ignore[reportArgumentType]
+        partition=winner_part,
         system_state=system_state,
         current_state=system.proper_state,
         unit_indices=units,
