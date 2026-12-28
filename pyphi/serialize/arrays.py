@@ -13,6 +13,7 @@ import functools
 import io
 import math
 import struct
+import tokenize
 from collections.abc import Callable
 from typing import Any
 from typing import cast
@@ -144,6 +145,7 @@ def bytes_to_array(data: bytes) -> np.ndarray[Any, Any]:
         EOFError,
         LookupError,
         OverflowError,
+        tokenize.TokenError,
     ) as error:
         # numpy's own messages for unreadable input suggest unpickling the
         # data, which is never safe here, so they are not passed on.

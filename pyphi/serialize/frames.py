@@ -111,13 +111,26 @@ def schema_to_dataframe(struct: schema.DataFrameSchema) -> pd.DataFrame:
 
     Raises
     ------
+    ValueError
+        If the stored table is damaged.
     MissingOptionalDependenciesError
         If ``pyarrow`` is not installed.
     """
     import pandas as pd
 
-    require_pyarrow()
-    df = pd.read_parquet(io.BytesIO(struct.parquet), engine="pyarrow")
+    pyarrow = require_pyarrow()
+    try:
+        df = pd.read_parquet(io.BytesIO(struct.parquet), engine="pyarrow")
+    except (
+        OSError,
+        ValueError,
+        LookupError,
+        TypeError,
+        pyarrow.ArrowException,
+    ) as error:
+        raise ValueError(
+            f"a saved table is corrupt ({type(error).__name__}: {error})"
+        ) from error
     for column in struct.tuple_columns:
         df[column] = [_as_tuple(value) for value in df[column]]
     if struct.index_columns:
