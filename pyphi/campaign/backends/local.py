@@ -30,6 +30,8 @@ from pyphi.campaign.runner import run_task
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output
+from pyphi.conf import config
+from pyphi.conf import fallback
 from pyphi.parallel._resources import BLAS_ENV
 from pyphi.parallel._resources import cpu_budget
 from pyphi.parallel._resources import share_memory
@@ -120,7 +122,8 @@ class LocalBackend:
         Whether to run the tasks in separate processes (the default), in
         threads, or one after another in this process.
     progress : bool, optional
-        Whether to show a progress bar. Default True.
+        Whether to show a progress bar. By default,
+        ``pyphi.config.progress_bars``.
 
     Raises
     ------
@@ -137,7 +140,7 @@ class LocalBackend:
 
     workers: int | None = None
     mode: Literal["process", "thread", "sequential"] = "process"
-    progress: bool = True
+    progress: bool | None = None
     name: str = field(default="local", init=False)
 
     def __post_init__(self) -> None:
@@ -190,7 +193,8 @@ class LocalBackend:
             shared_path=directory / SHARED_FILENAME,
         )
         label = f"Campaign ({campaign.kind})"
-        with tqdm(total=len(ids), desc=label, disable=not self.progress) as progress_bar:
+        show = fallback(self.progress, config.infrastructure.progress_bars)
+        with tqdm(total=len(ids), desc=label, disable=not show) as progress_bar:
             if self.mode == "sequential":
                 for path in paths.values():
                     run(path)

@@ -247,7 +247,8 @@ class Campaign(Displayable, ToPandasMixin):
             For a local run, whether to run the tasks in separate processes (the
             default), in threads, or one after another in this process.
         progress : bool, optional
-            Whether to show a progress bar. Default True.
+            Whether to show a progress bar. By default,
+            ``pyphi.config.progress_bars``.
 
         Returns
         -------

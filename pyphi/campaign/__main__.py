@@ -169,7 +169,7 @@ def _cmd_run_remaining(camp: Campaign, args: argparse.Namespace) -> int:
         task_ids=args.task_ids,
         workers=args.workers,
         mode=args.mode,
-        progress=not args.no_progress,
+        progress=False if args.no_progress else None,
     )
     _emit(str(st))
     return 0 if not st.failed else 1

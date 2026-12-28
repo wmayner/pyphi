@@ -27,6 +27,8 @@ from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output
+from pyphi.conf import config
+from pyphi.conf import fallback
 from pyphi.exceptions import MissingOptionalDependenciesError
 
 if TYPE_CHECKING:
@@ -53,11 +55,12 @@ class DaskBackend:
         The connection to the cluster. By default, the active one, from
         ``distributed.get_client()``.
     progress : bool, optional
-        Whether to show a progress bar. Default True.
+        Whether to show a progress bar. By default,
+        ``pyphi.config.progress_bars``.
     """
 
     client: Any = None
-    progress: bool = True
+    progress: bool | None = None
     name: str = field(default="dask", init=False)
 
     def stage(self, campaign: Campaign) -> list[Path]:  # noqa: ARG002
@@ -138,9 +141,8 @@ class DaskBackend:
                 futures[future] = tid
 
         label = f"Campaign Dask ({campaign.kind})"
-        with tqdm(
-            total=len(futures), desc=label, disable=not self.progress
-        ) as progress_bar:
+        show = fallback(self.progress, config.infrastructure.progress_bars)
+        with tqdm(total=len(futures), desc=label, disable=not show) as progress_bar:
             for future in distributed.as_completed(list(futures)):
                 # Without a reference to it, Dask forgets the result. It would keep
                 # it in memory and compute it again if its worker stopped.

@@ -15,6 +15,7 @@ from pyphi import AxisScope
 from pyphi import CESScope
 from pyphi import Substrate
 from pyphi import System
+from pyphi import _progress
 from pyphi import config
 from pyphi import examples
 from pyphi import serialize
@@ -22,6 +23,7 @@ from pyphi import sweep
 from pyphi.campaign import MISSING
 from pyphi.campaign import Campaign
 from pyphi.campaign import DaskBackend
+from pyphi.campaign import LocalBackend
 from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main
 from pyphi.conf import presets
@@ -206,6 +208,33 @@ class InlineClient:
         future = Future()
         future.set_result(fn(*values))
         return future
+
+
+@pytest.mark.parametrize("cluster", [False, True])
+@pytest.mark.parametrize(
+    ("setting", "argument", "shown"),
+    [
+        (True, None, True),
+        (False, None, False),
+        (True, False, False),
+        (False, True, True),
+    ],
+)
+def test_progress_bar_follows_the_setting(
+    tmp_path, monkeypatch, capsys, cluster, setting, argument, shown
+):
+    """A campaign shows a bar if ``progress_bars`` is on, unless it is told otherwise."""
+    monkeypatch.setattr(_progress, "DELAY", 0)
+    if cluster:
+        distributed = pytest.importorskip("distributed")
+        monkeypatch.setattr(distributed, "as_completed", iter)
+        backend = DaskBackend(InlineClient(), progress=argument)
+    else:
+        backend = LocalBackend(mode="sequential", progress=argument)
+    camp = Campaign.map(abs, [-1, -2]).write(tmp_path / "camp")
+    with config.override(progress_bars=setting):
+        assert camp.run(backend).complete
+    assert ("Campaign" in capsys.readouterr().err) == shown
 
 
 def test_dask_detects_a_replaced_shared_input(tmp_path, monkeypatch):
