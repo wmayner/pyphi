@@ -1214,7 +1214,7 @@ def plot_diff(
 
 
 # ---------------------------------------------------------------------------
-# MatchingResult / ExactMatchingResult / Perception / Differentiation
+# MatchingResult / Perception / Differentiation
 # ---------------------------------------------------------------------------
 
 
@@ -1226,20 +1226,19 @@ def plot_matching(
 ) -> go.Figure:
     """Plot matching: the perceptual differentiation for the world and for noise.
 
-    Matching M is the difference between the two bars. For a
-    :class:`~pyphi.matching.MatchingResult`, a bar is the mean perceptual differentiation
-    D_p over the trials, and a point is the D_p of one trial. For an
-    :class:`~pyphi.matching.ExactMatchingResult`, a bar is the expected value of D_p. The
-    title gives M, with its standard error if it is an estimate.
+    Matching M is the difference between the two bars. If it was estimated from random
+    sequences, a bar is the mean perceptual differentiation D_p over the trials, and a
+    point is the D_p of one trial. If it is exact, a bar is the expected value of D_p.
+    The title gives M, with its standard error if it is an estimate.
 
     If windows of different lengths were compared, a second panel shows M for each
     length, with a star at the length that was chosen.
 
     Parameters
     ----------
-    result : MatchingResult or ExactMatchingResult
-        The result of :func:`pyphi.matching.matching` or
-        :func:`pyphi.matching.exact_matching`.
+    result : MatchingResult
+        The result of :meth:`.MatchingAnalysis.exact_matching` or
+        :meth:`.MatchingAnalysis.matching`.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1260,14 +1259,23 @@ def plot_matching(
     theme = theme or DEFAULT_THEME
     by_length = result.gap_by_length or {}
     figure, places = panels(fig, cols=2 if by_length else 1, horizontal_spacing=0.15)
-    sampled = isinstance(result.world_differentiation, tuple)
-    for position, (name, values, color) in enumerate(
+    sampled = result.n_trials > 0
+    for position, (name, mean, values, color) in enumerate(
         (
-            ("world", result.world_differentiation, theme.effect_color),
-            ("noise", result.noise_differentiation, theme.cause_color),
+            (
+                "world",
+                result.world_differentiation,
+                result.world_by_trial,
+                theme.effect_color,
+            ),
+            (
+                "noise",
+                result.noise_differentiation,
+                result.noise_by_trial,
+                theme.cause_color,
+            ),
         )
     ):
-        mean = float(np.mean(values))
         kind = "mean" if sampled else "expected value"
         trace = go.Bar(
             x=[position],

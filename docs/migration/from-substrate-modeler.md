@@ -3,7 +3,7 @@
 Bjørn Juel's [`substrate_modeler`](https://github.com/bjorneju/substrate_modeler) builds
 networks from units that each have their own update rule. PyPhi now includes its rules, so
 you no longer need the package. The networks that PyPhi builds have the same transition
-probabilities as `dynamic_tpm`, up to rounding errors and except for two rules
+probabilities as `dynamic_tpm`, up to rounding errors and except for three rules
 ({ref}`below <substrate-modeler-rules>`).
 
 There are two differences in how you write the code:
@@ -12,6 +12,7 @@ There are two differences in how you write the code:
   In PyPhi, you describe each unit with a dictionary, and
   {func}`~pyphi.substrate_generator.create_substrate` builds the network. PyPhi also has a
   class called `Unit`, but it holds only a unit's index, label and number of states.
+  The numbers of the units have to be 0, 1, 2 and so on, without a gap.
 - **States.** A PyPhi substrate has no current state. You give the state to the analysis.
 
 ## An example
@@ -43,7 +44,7 @@ substrate = create_substrate(
         1: {"mechanism": "copy", "inputs": (2,)},
         2: {"mechanism": "xor", "inputs": (0, 1)},
     },
-    labels=("A", "B", "C"),
+    unit_labels=("A", "B", "C"),
 )
 
 analysis = pyphi.analyze(substrate, (1, 0, 0), formalism="IIT_3_0")
@@ -60,7 +61,7 @@ IIT 4.0, and the values have a different meaning ({doc}`/howto/earlier-versions`
 | `substrate_modeler` | PyPhi 2.0 |
 | --- | --- |
 | `Unit(index=j, inputs=I, mechanism=M, params=P)` | `j: {"mechanism": M, "inputs": I, "params": P}` |
-| a unit's `label` | `labels=` of `create_substrate` |
+| a unit's `label` | `unit_labels=` of `create_substrate` |
 | a unit's `state` and `input_state` | not needed |
 | `CompositeUnit` | `j: {"composite": [...], "mechanism_combination": ...}`, see below |
 | `Substrate([u0, u1, ...], state=...)` | `create_substrate({0: ..., 1: ...})` |
@@ -80,6 +81,9 @@ The names of the rules and of their parameters are the same, and
 - `"resonnator"` is spelled `"resonator"`.
 - `"weighted_mean"` takes its weights as `input_weights`, like the other rules, instead of
   `weights`.
+- `"sor"` is ON with probability `floor` if the inputs match no pattern. In `dynamic_tpm`,
+  that probability is always 0. PyPhi doesn't accept `selectivity` for this rule, because it
+  has no effect on `dynamic_tpm`.
 - `"mismatch_pattern_detector"` stops with an error in `substrate_modeler` because of a
   misspelled name in its code. PyPhi computes what its documentation describes.
 - `"stabilized_sigmoid"` exchanges the inputs and the modulating inputs in

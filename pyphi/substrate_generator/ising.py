@@ -8,32 +8,14 @@
 import math
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.special import expit
+
+from pyphi.core.tpm import _dyadic
 
 from . import utils
 
 
-def _temperature(
-    weights: NDArray[np.float64], temperature: float, constant_log_odds: bool
-) -> float:
-    if temperature == 0:
-        raise ValueError("temperature must be nonzero")
-    if constant_log_odds:
-        total = math.fsum(weights)
-        if total:
-            return temperature * total
-    return temperature
-
-
-def _probabilities(
-    logits: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the probabilities of OFF and ON, computing the smaller one directly."""
-    tail = expit(-np.abs(logits))
-    return np.where(logits > 0, tail, 1 - tail), np.where(logits > 0, 1 - tail, tail)
-
-
+@utils._number_for_one_state
 def energy(element, weights, state):
     """Return the local field on a unit, ``Σᵢ weights[i, element] · state[i]``.
 
@@ -46,12 +28,49 @@ def energy(element, weights, state):
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, as −1 or +1.
+    state : array_like
+        Current state of every unit in the substrate, as −1 or +1, or an array of states
+        with the units on its last axis.
+
+    Notes
+    -----
+    The sum is exact and rounded once. Otherwise, the order of inputs with equal weights
+    could change it, and with it a minimum partition.
     """
-    return math.fsum(weights[:, element] * state)
+    state = np.asarray(state)
+    inputs = np.flatnonzero(weights[:, element])
+    if not len(inputs):
+        return np.zeros(state.shape[:-1])
+    # The weights are integers divided by a common power of two.
+    integers, divisor = _dyadic.integers(weights[inputs, element])
+    if sum(map(abs, integers)) >= 1 << 63:
+        return np.asarray(state[..., inputs] @ integers / divisor, dtype=float)
+    coefficients = np.zeros(len(weights), dtype=np.int64)
+    coefficients[inputs] = integers
+    total = state @ coefficients
+    return np.ldexp(total.astype(float), 1 - divisor.bit_length())
 
 
+def _probabilities(
+    element,
+    weights,
+    state,
+    temperature=1.0,
+    field=0.0,
+    constant_log_odds=False,
+    **_kwargs,
+):
+    """Return the probabilities of OFF and ON, computing the smaller one directly."""
+    if temperature == 0:
+        raise ValueError("temperature must be nonzero")
+    if constant_log_odds:
+        temperature *= math.fsum(weights[:, element]) or 1
+    logits = (energy(element, weights, utils.binary2spin(state)) - field) / temperature
+    tail = expit(-np.abs(logits))
+    return np.where(logits > 0, tail, 1 - tail), np.where(logits > 0, 1 - tail, tail)
+
+
+@utils._number_for_one_state
 def probability(
     element,
     weights,
@@ -75,8 +94,9 @@ def probability(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     temperature : float, optional
         How random the unit is: the higher the temperature, the closer the
         probability is to 0.5. Must not be 0. Default 1.
@@ -95,7 +115,6 @@ def probability(
     ValueError
         If ``temperature`` is 0.
     """
-    temperature = _temperature(weights[:, element], temperature, constant_log_odds)
-    state = utils.binary2spin(state)
-    E = energy(element, weights, state)
-    return float(_probabilities(np.asarray((E - field) / temperature))[1])
+    return _probabilities(
+        element, weights, state, temperature, field, constant_log_odds
+    )[1]

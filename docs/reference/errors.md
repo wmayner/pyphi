@@ -90,8 +90,9 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
 
 `WorkLimitExceeded`
 : The {doc}`MCP server <../howto/mcp-server>` stopped a request that was larger
-  than its allowance. Confirm the request, or run it from Python, where there is
-  no limit.
+  than its allowance. Confirm the request, or run it from Python. There, only
+  perceptual differentiation and matching have a limit: about a billion relations
+  that several of the structures have in common.
 
 `BoundViolationError`
 : A computed value exceeded a proven upper bound, which would be a bug in PyPhi.

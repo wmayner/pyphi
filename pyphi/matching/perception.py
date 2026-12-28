@@ -8,9 +8,6 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 from typing import Any
 
-import numpy as np
-
-from pyphi import combinatorics
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -25,8 +22,6 @@ from pyphi.serializable import Serializable
 from .triggering import triggering_coefficient
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import pandas as pd
 
     from pyphi.models.ces import CauseEffectStructure
@@ -78,6 +73,11 @@ class Perception(Displayable, ToPandasMixin, Serializable):
                 f"ces system state {tuple(sia.current_state)} is not the state "
                 f"triggered by stimulus {self.stimulus} ({expected})"
             )
+
+    @property
+    def _n_tied_responses(self) -> int:
+        """How many other responses to the stimulus are as probable as this one."""
+        return len(self.triggered_tpm.argmax_states(self.stimulus)) - 1
 
     @cached_property
     def triggering_coefficients(self) -> dict:
@@ -211,28 +211,27 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         in ``ces`` (Mayner, Juel & Tononi 2024, Eq. 13). It is at most Φ, and equal to
         Φ when every triggering coefficient is 1.
 
+        It is ``inf`` if it exceeds the floating-point range.
+
         Notes
         -----
-        If ``ces`` was computed with ``relation_computation="ANALYTICAL"``, the
-        default, no relation is enumerated. φ_r is a sum over the purview units that
-        the distinctions share, in which each unit contributes the smallest φ_d per
-        purview unit among them [1]_. The relations' perception values are therefore
-        summed unit by unit over sets of distinctions, which has a closed form. The
-        cost is that of sorting the distinctions on each unit.
-
-        References
-        ----------
-        .. [1] Albantakis L, Barbosa L, Findlay G, Grasso M, et al. (2023).
-           Integrated information theory (IIT) 4.0. PLoS Computational
-           Biology 19(10): e1011465, S3 Text.
+        It is computed from the Φ-folds of the distinctions (Eq. 14), as the sum of
+        their contributions to Φ
+        (:meth:`~pyphi.models.ces.CauseEffectStructure.distinction_importance`), each
+        times the triggering coefficient. If ``ces`` was computed with
+        ``relation_computation="ANALYTICAL"``, the default, these contributions have a
+        closed form, and no relation is enumerated.
         """
-        if self._has_every_relation:
-            return closed_form_richness(self._instances)
-        distinctions = math.fsum(
-            self.distinction_perception(d) for d in self.ces.distinctions
-        )
-        relations = math.fsum(self.relation_perception(r) for r in self._relations)
-        return distinctions + relations
+        terms = []
+        for distinction, contribution in self.ces.distinction_importance():
+            t = self.triggering_coefficients[distinction.mechanism].value
+            # An infinite contribution counts only if it was triggered.
+            if t:
+                terms.append(t * contribution)
+        try:
+            return math.fsum(terms)
+        except OverflowError:
+            return math.inf
 
     def _to_pandas(self) -> pd.DataFrame:
         """One row per distinction with its triggering coefficient and perception."""
@@ -274,8 +273,10 @@ class Perception(Displayable, ToPandasMixin, Serializable):
             Row("Stimulus", self.stimulus),
             Row("System units", fmt.fmt_units(sia.unit_indices, sia.unit_labels)),
             Row("System state", sia.current_state),
-            Row("Distinctions", n_dist),
         ]
+        if self._n_tied_responses:
+            rows.append(Row("Tied responses", self._n_tied_responses))
+        rows.append(Row("Distinctions", n_dist))
         richness_val: float | None = None
         if hasattr(self.ces, "relations"):
             richness_val = self.richness
@@ -365,114 +366,3 @@ class DistinctionInstance:
     def self_relation_phi(self) -> float:
         """φ_r of the distinction's self-relation; 0 when it has none."""
         return self.self_overlap * self.density
-
-
-def closed_form_richness(instances) -> float:
-    """Perceptual richness P of a structure that holds every relation.
-
-    :attr:`Perception.richness` is the same quantity for a perception.
-
-    Parameters
-    ----------
-    instances : Iterable[DistinctionInstance]
-        The structure's distinctions.
-
-    Returns
-    -------
-    float
-        The sum of the perception values of the distinctions, their
-        self-relations and every relation among two or more of them. ``inf`` when
-        it exceeds the floating-point range.
-    """
-    instances = tuple(instances)
-    total = combinatorics.ScaledSum()
-    # Distinctions (Eq. 8) and self-relations, whose only relatum sets the
-    # relation's triggering coefficient (Eq. 9).
-    total.add(
-        [instance.triggering * instance.phi for instance in instances]
-        + [instance.triggering * instance.self_relation_phi for instance in instances]
-    )
-    groups: dict[object, list[int]] = {}
-    for index, instance in enumerate(instances):
-        for atom in instance.atoms:
-            groups.setdefault(atom, []).append(index)
-    density = np.array([instance.density for instance in instances], dtype=float)
-    triggering = np.array([instance.triggering for instance in instances], dtype=float)
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        accumulate_mean_weighted_minimum_among_subsets(
-            total, density[members], triggering[members]
-        )
-    return combinatorics.scaled_to_float(*total.result())
-
-
-def _suffix_fsum(values: Sequence[float]) -> list[float]:
-    """Return ``[math.fsum(values[i + 1 :]) for i in range(len(values) - 1)]`` in O(m).
-
-    Maintains a Shewchuk non-overlapping expansion in reverse order so every
-    suffix sum is correctly rounded to the exact same float as ``math.fsum``.
-    """
-    n = len(values)
-    out = [0.0] * (n - 1)
-    partials: list[float] = []
-    for pos in range(n - 2, -1, -1):
-        x = values[pos + 1]
-        i = 0
-        for term in partials:
-            y = term
-            if abs(x) < abs(y):
-                x, y = y, x
-            hi = x + y
-            lo = y - (hi - x)
-            if lo:
-                partials[i] = lo
-                i += 1
-            x = hi
-        partials[i:] = [x]
-        out[pos] = math.fsum(partials)
-    return out
-
-
-def accumulate_mean_weighted_minimum_among_subsets(total, values, weights) -> None:
-    """Add to ``total`` the sum of ``min(S) · mean w(S)`` over subsets ``|S| > 1``.
-
-    ``min(S)`` is the smallest of the values of the subset and ``mean w(S)``
-    the mean of its weights.
-
-    Parameters
-    ----------
-    total : pyphi.combinatorics.ScaledSum
-        The accumulator that receives the terms.
-    values : array_like of float
-        The non-negative values.
-    weights : array_like of float
-        The non-negative weights, aligned with ``values``.
-
-    Notes
-    -----
-    Rank the values ascending and let ``aᵢ`` be the number ranked above
-    position ``i``. A subset with its minimum at ``i`` is ``i`` together
-    with a non-empty set ``U`` of higher ranks. Summing ``1 / |S|`` over the
-    sets ``U`` gives ``K(a) = (2^(a+1) − a − 2) / (a + 1)``, and summing it
-    over the sets ``U`` that contain one given higher rank gives
-    ``L(a) = ((a − 1) · 2^a + 1) / (a (a + 1))``, so the coefficient of
-    ``vᵢ`` is ``wᵢ · K(aᵢ) + Wᵢ · L(aᵢ)`` with ``Wᵢ`` the summed weight of
-    the higher ranks. Each power of two is applied exactly.
-    """
-    values = np.asarray(values, dtype=float)
-    weights = np.asarray(weights, dtype=float)
-    if values.size < 2:
-        return
-    order = np.argsort(values, kind="stable")
-    ordered = values[order][:-1]
-    own = weights[order]
-    above = np.arange(values.size - 1, 0, -1, dtype=np.int64)
-    higher = np.array(_suffix_fsum(own.tolist()), dtype=float)
-    own = own[:-1]
-    first = ordered * own / (above + 1)
-    total.add(first, shifts=above + 1)
-    total.add(first, coefficients=(-(above + 2)).tolist())
-    second = ordered * higher / (above * (above + 1))
-    total.add(second, shifts=above, coefficients=(above - 1).tolist())
-    total.add(second)

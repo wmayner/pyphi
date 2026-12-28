@@ -233,11 +233,65 @@ def count_shared_relations(present: np.ndarray) -> int:
     return sum(table.values()) - 1 - int((present.sum(axis=1) > 1).sum())
 
 
-def _inverse_sizes(largest: int) -> np.ndarray:
-    """``1 / s`` at index ``s`` for the subset sizes 1 to ``largest``; 0 at 0."""
-    inverse = np.zeros(largest + 1)
-    inverse[1:] = 1.0 / np.arange(1, largest + 1)
-    return inverse
+def _sums_by_common_bits(
+    masks: Sequence[int], densities: np.ndarray, weights: np.ndarray, *, least: int
+) -> dict[int, np.ndarray]:
+    """Sum ``min q(S) · mean w(S)`` over the subsets S that have the same bits in common.
+
+    Parameters
+    ----------
+    masks : Sequence[int]
+        A bit mask for each distinction, in decreasing order of density.
+    densities : numpy.ndarray
+        The density of each distinction.
+    weights : numpy.ndarray
+        ``(distinctions, weights)``: one or more weights w of each distinction.
+    least : int
+        The smallest number of common bits. Other subsets are left out.
+
+    Returns
+    -------
+    dict[int, numpy.ndarray]
+        The sums for each weight, by the intersection of the masks of the subset.
+        Subsets have at least two distinctions.
+
+    Notes
+    -----
+    A table maps each intersection to the subsets of the distinctions taken so far that
+    have it: their number and their summed weights, by the size of the subset. Each
+    distinction has the smallest density in the subsets that it forms with those taken
+    before it. Nothing is subtracted. Counts are floats, so a sum is ``inf`` or ``nan``
+    if a count exceeds the floating-point range.
+    """
+    n_distinctions, n_weights = weights.shape
+    inverse_size = np.zeros((n_distinctions + 1, 1))
+    inverse_size[1:, 0] = 1.0 / np.arange(1, n_distinctions + 1)
+    # Row s of an entry: the number of subsets of size s, then their summed weights.
+    table: dict[int, np.ndarray] = {}
+    sums: dict[int, np.ndarray] = {}
+
+    def gain(target: dict[int, np.ndarray], mask: int, subsets: np.ndarray) -> None:
+        if mask in target:
+            target[mask] += subsets
+        else:
+            target[mask] = subsets
+
+    for mask, density, weight in zip(masks, densities, weights, strict=True):
+        alone = np.zeros((n_distinctions + 1, 1 + n_weights))
+        alone[1] = 1.0, *weight
+        gained = {mask: alone}
+        for other, subsets in table.items():
+            common = other & mask
+            if common.bit_count() < least:
+                continue
+            joined = np.zeros_like(subsets)
+            joined[1:] = subsets[:-1]
+            joined[1:, 1:] += subsets[:-1, :1] * weight
+            gain(sums, common, density * (joined[:, 1:] * inverse_size).sum(axis=0))
+            gain(gained, common, joined)
+        for common, subsets in gained.items():
+            gain(table, common, subsets)
+    return sums
 
 
 def relation_class_sums(
@@ -260,132 +314,34 @@ def relation_class_sums(
     -------
     tuple[float, float, float]
         Summed over the classes: Σ_{i∈T} Σ_S p_i(S); max_{i∈T} Σ_S p_i(S);
-        and Σ_S min q(S) · mean_{d∈S} max_{i∈T} t_i(d).
-
-    Notes
-    -----
-    The distinctions are taken from the largest density down, as in
-    :func:`accumulate_union_relation_sum`, with a table that maps each
-    intersection of presence masks to the subsets that produce it, resolved
-    by size: their number and, for each structure, their summed triggering
-    coefficients. That gives every structure's sum for every class in one
-    pass. The third sum weights each distinction by a maximum that depends
-    on the class, so it takes one pass per class over the distinctions that
-    all of the class's structures hold. Nothing is subtracted. Counts are
-    floats, so the sums are ``inf`` or ``nan`` when a count exceeds the
-    floating-point range.
+        and Σ_S min q(S) · mean_{d∈S} max_{i∈T} t_i(d). They are ``inf`` or
+        ``nan`` if a number of subsets exceeds the floating-point range.
     """
-    n_distinctions, n_structures = present.shape
-    bits = [
-        sum(1 << column for column in np.flatnonzero(row).tolist()) for row in present
-    ]
-    order = np.argsort(-density.max(axis=1), kind="stable").tolist()
-    inverse_size = _inverse_sizes(n_distinctions)
-    # mask -> [count by size, summed triggering by size and structure]
-    table: dict[int, list[np.ndarray]] = {}
-    classes: dict[int, np.ndarray] = {}
-
-    def gain(target: dict[int, list[np.ndarray]], mask: int, count, summed) -> None:
-        entry = target.get(mask)
-        if entry is None:
-            target[mask] = [count.copy(), summed.copy()]
-        else:
-            entry[0] += count
-            entry[1] += summed
-
+    # The density of a distinction is the same in all structures, up to rounding.
+    densities = density.max(axis=1)
+    order = np.argsort(-densities, kind="stable")
+    present, densities, triggering = present[order], densities[order], triggering[order]
+    masks = [sum(1 << int(i) for i in np.flatnonzero(row)) for row in present]
+    total = lower = upper = 0.0
     with np.errstate(over="ignore", invalid="ignore"):
-        for step, index in enumerate(order):
-            hi = min(step + 2, n_distinctions + 1)
-            inv_slice = inverse_size[:hi, None]
-            gained: dict[int, list[np.ndarray]] = {}
-            for mask, (count, summed) in table.items():
-                common = mask & bits[index]
-                if common.bit_count() < 2:
-                    continue
-                joined_count = np.zeros_like(count)
-                joined_count[1:hi] = count[: hi - 1]
-                joined_summed = np.zeros_like(summed)
-                joined_summed[1:hi] = (
-                    summed[: hi - 1] + count[: hi - 1, None] * triggering[index]
-                )
-                # Summing over sizes s the summed triggering divided by s gives
-                # the summed mean; this distinction is the minimum of each subset.
-                classes[common] = classes.get(common, 0.0) + density[index] * (
-                    joined_summed[:hi] * inv_slice
-                ).sum(axis=0)
-                gain(gained, common, joined_count, joined_summed)
-            alone_count = np.zeros(n_distinctions + 1)
-            alone_count[1] = 1.0
-            alone_summed = np.zeros((n_distinctions + 1, n_structures))
-            alone_summed[1] = triggering[index]
-            gain(gained, bits[index], alone_count, alone_summed)
-            for mask, (count, summed) in gained.items():
-                gain(table, mask, count, summed)
-        total = lower = upper = 0.0
-        for mask, sums in classes.items():
-            columns = [column for column in range(n_structures) if mask >> column & 1]
+        by_class = _sums_by_common_bits(masks, densities, triggering, least=2)
+        for structures, sums in by_class.items():
+            columns = [i for i in range(present.shape[1]) if structures >> i & 1]
             total += float(sums[columns].sum())
             lower += float(sums[columns].max())
-            upper += _class_sum_with_largest_weights(
-                mask, columns, bits, order, density, triggering, n_distinctions
-            )
+            # The largest coefficients depend on the class, so it takes another pass. A
+            # subset belongs to the class if its members have no other structure in
+            # common.
+            members = [i for i, mask in enumerate(masks) if not structures & ~mask]
+            others = [masks[i] & ~structures for i in members]
+            largest = triggering[np.ix_(members, columns)].max(axis=1, keepdims=True)
+            by_other = _sums_by_common_bits(others, densities[members], largest, least=0)
+            upper += float(by_other[0][0])
     return total, lower, upper
-
-
-def _class_sum_with_largest_weights(
-    mask, columns, bits, order, density, triggering, n_distinctions
-) -> float:
-    """Σ ``min q(S) · mean w(S)`` over the subsets S held by exactly ``mask``.
-
-    ``w`` is each distinction's largest triggering coefficient, and q its
-    largest density, among the structures of ``mask``. The table is keyed by
-    the structures outside ``mask`` that a subset's members still share; a
-    subset belongs to the class when none is left.
-    """
-    members = [index for index in order if bits[index] & mask == mask]
-    inverse_size = _inverse_sizes(n_distinctions)
-    table: dict[int, list[np.ndarray]] = {}
-    result = 0.0
-
-    def gain(target, key, count, summed) -> None:
-        entry = target.get(key)
-        if entry is None:
-            target[key] = [count.copy(), summed.copy()]
-        else:
-            entry[0] += count
-            entry[1] += summed
-
-    with np.errstate(over="ignore", invalid="ignore"):
-        for step, index in enumerate(members):
-            hi = min(step + 2, n_distinctions + 1)
-            inv_slice = inverse_size[:hi]
-            weight = float(triggering[index, columns].max())
-            lowest = float(density[index, columns].max())
-            outside = bits[index] & ~mask
-            gained: dict[int, list[np.ndarray]] = {}
-            for other, (count, summed) in table.items():
-                common = other & outside
-                joined_count = np.zeros_like(count)
-                joined_count[1:hi] = count[: hi - 1]
-                joined_summed = np.zeros_like(summed)
-                joined_summed[1:hi] = summed[: hi - 1] + count[: hi - 1] * weight
-                if not common:
-                    result += lowest * float((joined_summed[:hi] * inv_slice).sum())
-                gain(gained, common, joined_count, joined_summed)
-            alone_count = np.zeros(n_distinctions + 1)
-            alone_count[1] = 1.0
-            alone_summed = np.zeros(n_distinctions + 1)
-            alone_summed[1] = weight
-            gain(gained, outside, alone_count, alone_summed)
-            for key, (count, summed) in gained.items():
-                gain(table, key, count, summed)
-    return result
 
 
 class PooledStructures:
     """The components of several structures, and which structures hold each.
-
-    It is true if two or more structures have a component in common.
 
     Perceptions with the same distinctions and equal triggering coefficients have the
     same perception values, so they count as one structure.
@@ -434,9 +390,6 @@ class PooledStructures:
         #: For each distinction, its instance in each structure that holds it.
         self._distinctions = list(by_key.values())
         self._shared = [holders for holders in self._distinctions if len(holders) > 1]
-
-    def __bool__(self) -> bool:
-        return bool(self._shared)
 
     @cached_property
     def richness(self) -> tuple[float, ...]:

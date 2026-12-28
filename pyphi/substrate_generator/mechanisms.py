@@ -3,7 +3,8 @@
 
 Each mechanism is a function ``f(element, weights, state, **params)`` that
 returns the probability that unit ``element`` is ON at the next step when the
-current state of the substrate is ``state``. To use one, give its name, a key of
+current state of the substrate is ``state``. For an array of states, it returns an
+array with the probability for each. To use a mechanism, give its name, a key of
 :data:`MECHANISMS`, to :func:`~pyphi.substrate_generator.create_substrate` or
 :func:`~pyphi.substrate_generator.build_substrate`, together with its parameters.
 
@@ -32,6 +33,7 @@ was used to build the substrates in Mayner, Juel & Tononi (2024).
 import numpy as np
 from scipy.special import expit
 
+from .utils import _number_for_one_state
 from .utils import map_to_floor_and_ceil
 
 # Default state-dependent coupling for ``resonator``, keyed by
@@ -50,46 +52,41 @@ Mayner, Juel & Tononi (2024), Eq. 25. To use others, see ``weight_scale_mapping`
 """
 
 
-def _ordered_inputs(element, weights, inputs):
-    """Return the unit's input indices, preserving caller order when given.
+def _inputs(element, weights, state, inputs):
+    """Return the indices of the unit's inputs, and their states on the last axis.
 
-    With no explicit ``inputs``, the inputs are the nonzero entries of the
-    element's weight column, in ascending index order.
+    Without ``inputs``, they are the units with a nonzero weight to the unit, in index
+    order.
     """
-    if inputs is not None:
-        return tuple(inputs)
-    return tuple(int(i) for i in np.nonzero(weights[:, element])[0])
+    indices = np.flatnonzero(weights[:, element]) if inputs is None else list(inputs)
+    return indices, np.asarray(state)[..., indices]
 
 
-def _logistic(total_input, determinism, threshold):
-    """Return ``σ(determinism · (total_input − threshold))``.
-
-    The logistic saturates at exactly 0 and 1 for arguments of large
-    magnitude instead of overflowing.
-    """
-    return float(expit(determinism * (total_input - threshold)))
+def _own_state(element, state):
+    """Return the state of the unit itself."""
+    return np.asarray(state)[..., element]
 
 
-def _require_input_count(
-    mechanism: str, ins: tuple[int, ...], expected: int, *, at_least: bool = False
-) -> None:
-    """Validate that ``mechanism`` received the required number of inputs."""
-    n = len(ins)
+def _require_input_count(mechanism, indices, expected, *, at_least=False):
+    """Raise unless the unit has the number of inputs that the mechanism needs."""
+    n = len(indices)
     if (at_least and n < expected) or (not at_least and n != expected):
         relation = "at least " if at_least else "exactly "
         raise ValueError(f"{mechanism} requires {relation}{expected} input(s); got {n}")
 
 
-def _pattern_set(mechanism, patterns, n_inputs) -> frozenset[tuple[int, ...]]:
-    """Return the patterns as a set, after checking that each of them can occur."""
-    patterns = frozenset(tuple(pattern) for pattern in patterns)
-    for pattern in patterns:
+def _matches(mechanism, states, patterns):
+    """Return whether the states on the last axis are one of the patterns."""
+    n_inputs = states.shape[-1]
+    is_match = np.zeros(states.shape[:-1], dtype=bool)
+    for pattern in map(tuple, patterns):
         if len(pattern) != n_inputs or not set(pattern) <= {0, 1}:
             raise ValueError(
                 f"{mechanism}: a pattern has one state, 0 or 1, for each of the "
                 f"{n_inputs} inputs; got {pattern}"
             )
-    return patterns
+        is_match |= (states == pattern).all(axis=-1)
+    return is_match
 
 
 def look_up(choice, functions, kind):
@@ -159,19 +156,41 @@ def input_weight_count(mechanism, inputs, params):
     return len(inputs), "inputs"
 
 
-def _input_weights(mechanism, element, weights, ins, input_weights):
-    """Return the weights of the inputs ``ins``, as a float array.
+def _input_weights(mechanism, element, weights, indices, input_weights):
+    """Return the weights of the unit's inputs.
 
-    ``input_weights``, when given, are the mechanism's own weights, paired
-    with ``ins`` in order. Otherwise the weights are read from the element's
-    column of the weight matrix.
+    They are the mechanism's own ``input_weights``, in the order of the inputs, or
+    without these the entries of the weight matrix.
     """
     if input_weights is None:
-        return np.array([weights[i, element] for i in ins], dtype=float)
-    _check_weight_count(mechanism, len(ins), input_weights)
+        return weights[indices, element].astype(float)
+    _check_weight_count(mechanism, len(indices), input_weights)
     return np.asarray(input_weights, dtype=float)
 
 
+def _modulated_input(
+    mechanism, element, weights, state, inputs, input_weights, modulation
+):
+    """Return the weighted input, the number of modulators that are ON, and ``z``.
+
+    The modulators do not count toward the weighted input, and ``z`` is the state of the
+    unit itself as −1 or +1.
+    """
+    state = np.asarray(state)
+    modulators = list(modulation["modulator"])
+    indices, _ = _inputs(element, weights, state, inputs)
+    others = [i for i in indices if i not in modulators]
+    _check_weight_count(
+        mechanism, len(others), input_weights, "inputs that are not modulators"
+    )
+    return (
+        state[..., others] @ np.asarray(input_weights, dtype=float),
+        state[..., modulators].sum(axis=-1),
+        2 * state[..., element] - 1,
+    )
+
+
+@_number_for_one_state
 def sigmoid(
     element,
     weights,
@@ -204,8 +223,9 @@ def sigmoid(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     determinism : float, optional
@@ -226,15 +246,15 @@ def sigmoid(
     **kwargs : Any
         Ignored.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    s = np.array([state[i] for i in ins], dtype=float)
-    if ising:
-        s = s * 2 - 1
-    w = _input_weights("sigmoid", element, weights, ins, input_weights)
-    y = _logistic(float(np.sum(s * w)), determinism, threshold)
-    return map_to_floor_and_ceil(y, floor, ceiling)
+    indices, s = _inputs(element, weights, state, inputs)
+    w = _input_weights("sigmoid", element, weights, indices, input_weights)
+    x = 2 * s - 1 if ising else s
+    return map_to_floor_and_ceil(
+        expit(determinism * (x @ w - threshold)), floor, ceiling
+    )
 
 
+@_number_for_one_state
 def resonator(
     element,
     weights,
@@ -271,8 +291,9 @@ def resonator(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     determinism : float
         Slope of the logistic function. The larger it is, the more deterministic
         the unit.
@@ -301,21 +322,18 @@ def resonator(
     function of Mayner, Juel & Tononi (2024), Eq. 24, evaluated at the inputs'
     current states.
     """
-    if weight_scale_mapping is None:
-        weight_scale_mapping = DEFAULT_WEIGHT_SCALE_MAPPING
-    ins = _ordered_inputs(element, weights, inputs)
-    base_weights = _input_weights("resonator", element, weights, ins, input_weights)
-    unit_state = state[element]
-    w = []
-    for i, base in zip(ins, base_weights, strict=True):
-        input_state = state[i]
-        scale = weight_scale_mapping[(unit_state, input_state)]
-        w.append(base * scale if input_state == unit_state else -base * scale)
-    spin = np.array([2 * state[i] - 1 for i in ins], dtype=float)
-    y = _logistic(float(np.sum(spin * np.array(w))), determinism, threshold)
-    return map_to_floor_and_ceil(y, floor, ceiling)
+    g = weight_scale_mapping or DEFAULT_WEIGHT_SCALE_MAPPING
+    indices, s = _inputs(element, weights, state, inputs)
+    w = _input_weights("resonator", element, weights, indices, input_weights)
+    own = _own_state(element, state)
+    factors = np.array([g[unit, i] for unit in (0, 1) for i in (0, 1)], dtype=float)
+    support = (2 * own - 1) * (factors[2 * own[..., np.newaxis] + s] @ w)
+    return map_to_floor_and_ceil(
+        expit(determinism * (support - threshold)), floor, ceiling
+    )
 
 
+@_number_for_one_state
 def sor_gate(
     element,
     weights,
@@ -340,9 +358,10 @@ def sor_gate(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    pattern_selection : Iterable[Sequence[int]], optional
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    pattern_selection : Collection[Sequence[int]], optional
         The patterns that turn the unit ON, each with one state (0 or 1) per
         input, in the order of ``inputs``. Default none.
     ceiling, floor : float, optional
@@ -363,12 +382,11 @@ def sor_gate(
     With ``ceiling=0.99`` and ``floor=0.01``, this is the function of the
     configuration detectors in Mayner, Juel & Tononi (2024), Eqs. 27 and 28.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    patterns = _pattern_set("sor", pattern_selection, len(ins))
-    present = tuple(state[i] for i in ins)
-    return ceiling if present in patterns else floor
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(_matches("sor", s, pattern_selection), ceiling, floor)
 
 
+@_number_for_one_state
 def mismatch_pattern_detector(
     element,
     weights,
@@ -401,9 +419,10 @@ def mismatch_pattern_detector(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    pattern_selection : Iterable[Sequence[int]], optional
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    pattern_selection : Collection[Sequence[int]], optional
         The patterns to detect, each with one state (0 or 1) per input, in the
         order of ``inputs``. Default none.
     ceiling, floor : float, optional
@@ -429,20 +448,17 @@ def mismatch_pattern_detector(
         raise ValueError(
             f"mismatch_pattern_detector requires selectivity > 0; got {selectivity}"
         )
-    if not selectivity > 1:
-        selectivity = 1 / selectivity
-    ins = _ordered_inputs(element, weights, inputs)
-    patterns = _pattern_set("mismatch_pattern_detector", pattern_selection, len(ins))
-    present = tuple(state[i] for i in ins)
-    if state[element] == 1:
-        p_pattern = 0.5 + (ceiling - 0.5) / selectivity
-        p_no_pattern = floor
-    else:
-        p_pattern = ceiling
-        p_no_pattern = 0.5 - (0.5 - floor) / selectivity
-    return p_pattern if present in patterns else p_no_pattern
+    selectivity = max(selectivity, 1 / selectivity)
+    _, s = _inputs(element, weights, state, inputs)
+    is_pattern = _matches("mismatch_pattern_detector", s, pattern_selection)
+    return np.where(
+        _own_state(element, state) == 1,
+        np.where(is_pattern, 0.5 + (ceiling - 0.5) / selectivity, floor),
+        np.where(is_pattern, ceiling, 0.5 - (0.5 - floor) / selectivity),
+    )
 
 
+@_number_for_one_state
 def gabor_gate(
     element,
     weights,
@@ -467,9 +483,10 @@ def gabor_gate(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    preferred_states : Iterable[Sequence[int]], optional
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    preferred_states : Collection[Sequence[int]], optional
         The preferred patterns, each with one state (0 or 1) per input, in the
         order of ``inputs``. With none (the default) the probability is always
         0.5.
@@ -487,17 +504,14 @@ def gabor_gate(
     ValueError
         If a pattern does not have one state for each input.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    preferred = _pattern_set("gabor", preferred_states, len(ins))
-    anti = frozenset(tuple(int(1 - s) for s in p) for p in preferred)
-    present = tuple(state[i] for i in ins)
-    if present in preferred:
-        return ceiling
-    if present in anti:
-        return floor
-    return 0.5
+    preferred_states = list(preferred_states)
+    _, s = _inputs(element, weights, state, inputs)
+    is_preferred = _matches("gabor", s, preferred_states)
+    is_opposite = _matches("gabor", 1 - s, preferred_states)
+    return np.where(is_preferred, ceiling, np.where(is_opposite, floor, 0.5))
 
 
+@_number_for_one_state
 def copy_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Return the probability that a unit that copies its one input is ON.
 
@@ -510,8 +524,9 @@ def copy_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -525,17 +540,17 @@ def copy_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
     ValueError
         If the unit does not have exactly one input.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("copy", ins, 1)
-    return ceiling if state[ins[0]] == 1 else floor
+    indices, s = _inputs(element, weights, state, inputs)
+    _require_input_count("copy", indices, 1)
+    return np.where(s[..., 0], ceiling, floor)
 
 
+@_number_for_one_state
 def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
-    """Return the probability that an AND gate with two inputs is ON.
+    """Return the probability that an AND gate is ON.
 
-    It is ``ceiling`` when both inputs are ON and ``floor`` otherwise. In
-    :func:`~pyphi.substrate_generator.build_substrate` this gate is called
-    ``"and_gate"``, and ``"and"`` is a gate with any number of inputs.
+    It is ``ceiling`` when all inputs are ON, or if there are none, and ``floor``
+    otherwise.
 
     Parameters
     ----------
@@ -544,8 +559,9 @@ def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -553,24 +569,16 @@ def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
         it, in index order.
     **kwargs : Any
         Ignored.
-
-    Raises
-    ------
-    ValueError
-        If the unit does not have exactly two inputs.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("and", ins, 2)
-    present = (state[ins[0]], state[ins[1]])
-    return ceiling if present == (1, 1) else floor
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(s.all(axis=-1), ceiling, floor)
 
 
+@_number_for_one_state
 def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
-    """Return the probability that an OR gate with two inputs is ON.
+    """Return the probability that an OR gate is ON.
 
-    It is ``floor`` when both inputs are OFF and ``ceiling`` otherwise. In
-    :func:`~pyphi.substrate_generator.build_substrate` this gate is called
-    ``"or_gate"``, and ``"or"`` is a gate with any number of inputs.
+    It is ``ceiling`` when at least one input is ON and ``floor`` otherwise.
 
     Parameters
     ----------
@@ -579,8 +587,9 @@ def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **k
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -588,24 +597,135 @@ def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **k
         it, in index order.
     **kwargs : Any
         Ignored.
-
-    Raises
-    ------
-    ValueError
-        If the unit does not have exactly two inputs.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("or", ins, 2)
-    present = (state[ins[0]], state[ins[1]])
-    return floor if present == (0, 0) else ceiling
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(s.any(axis=-1), ceiling, floor)
 
 
+@_number_for_one_state
+def nand_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
+    """Return the probability that a NAND gate, the negation of an AND gate, is ON.
+
+    It is ``ceiling`` when at least one input is OFF and ``floor`` otherwise.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(s.all(axis=-1), floor, ceiling)
+
+
+@_number_for_one_state
+def nor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
+    """Return the probability that a NOR gate, the negation of an OR gate, is ON.
+
+    It is ``ceiling`` when no input is ON and ``floor`` otherwise.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(s.any(axis=-1), floor, ceiling)
+
+
+@_number_for_one_state
+def parity_gate(
+    element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs
+):
+    """Return the probability that a parity gate is ON.
+
+    It is ``ceiling`` when an odd number of inputs are ON and ``floor`` otherwise. With
+    two inputs, this is an XOR gate.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(s.sum(axis=-1) % 2, ceiling, floor)
+
+
+@_number_for_one_state
+def nparity_gate(
+    element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs
+):
+    """Return the probability that the negation of a parity gate is ON.
+
+    It is ``ceiling`` when an even number of inputs, or none, are ON, and ``floor``
+    otherwise.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    _, s = _inputs(element, weights, state, inputs)
+    return np.where(s.sum(axis=-1) % 2, floor, ceiling)
+
+
+@_number_for_one_state
 def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Return the probability that an XOR gate with two inputs is ON.
 
     It is ``ceiling`` when exactly one input is ON and ``floor`` otherwise. For more
-    inputs, use ``"parity"`` in :func:`~pyphi.substrate_generator.build_substrate`,
-    which is ON when an odd number of inputs are ON.
+    inputs, use :func:`parity_gate`, which is ON when an odd number of inputs are ON.
 
     Parameters
     ----------
@@ -614,8 +734,9 @@ def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -629,12 +750,12 @@ def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
     ValueError
         If the unit does not have exactly two inputs.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("xor", ins, 2)
-    present = (state[ins[0]], state[ins[1]])
-    return ceiling if present in {(0, 1), (1, 0)} else floor
+    indices, s = _inputs(element, weights, state, inputs)
+    _require_input_count("xor", indices, 2)
+    return np.where(s[..., 0] != s[..., 1], ceiling, floor)
 
 
+@_number_for_one_state
 def democracy(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Return a probability equal to the fraction of the inputs that are ON.
 
@@ -651,8 +772,9 @@ def democracy(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -666,12 +788,12 @@ def democracy(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
     ValueError
         If the unit does not have at least one input.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("democracy", ins, 1, at_least=True)
-    avg_vote = sum(state[i] for i in ins) / len(ins)
-    return avg_vote * (ceiling - floor) + floor
+    indices, s = _inputs(element, weights, state, inputs)
+    _require_input_count("democracy", indices, 1, at_least=True)
+    return map_to_floor_and_ceil(s.mean(axis=-1), floor, ceiling)
 
 
+@_number_for_one_state
 def majority(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Return the probability that a unit that follows most of its inputs is ON.
 
@@ -685,8 +807,9 @@ def majority(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -700,12 +823,12 @@ def majority(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
     ValueError
         If the unit does not have at least one input.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("majority", ins, 1, at_least=True)
-    avg_vote = round(sum(state[i] for i in ins) / len(ins))
-    return avg_vote * (ceiling - floor) + floor
+    indices, s = _inputs(element, weights, state, inputs)
+    _require_input_count("majority", indices, 1, at_least=True)
+    return np.where(2 * s.sum(axis=-1) > len(indices), ceiling, floor)
 
 
+@_number_for_one_state
 def weighted_mean(
     element,
     weights,
@@ -734,8 +857,9 @@ def weighted_mean(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -755,17 +879,16 @@ def weighted_mean(
     less the more inputs there are. Weights of mixed sign can give a value outside
     the range from ``floor`` to ``ceiling``.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    w = _input_weights("weighted_mean", element, weights, ins, input_weights)
-    total = np.sum(w)
+    indices, s = _inputs(element, weights, state, inputs)
+    w = _input_weights("weighted_mean", element, weights, indices, input_weights)
+    total = w.sum()
     if total == 0:
-        return floor
-    w = w / total
-    n = len(ins)
-    wm = sum((1 + wi * (state[i] * 2 - 1)) / 2 for wi, i in zip(w, ins, strict=True)) / n
-    return wm * (ceiling - floor) + floor
+        return np.full(s.shape[:-1], floor)
+    mean = 0.5 + (2 * s - 1) @ (w / total) / (2 * len(indices))
+    return map_to_floor_and_ceil(mean, floor, ceiling)
 
 
+@_number_for_one_state
 def mismatch_corrector(
     element, weights, state, *, floor=0.0, ceiling=1.0, bias=0.0, inputs=None, **kwargs
 ):
@@ -785,8 +908,9 @@ def mismatch_corrector(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     floor, ceiling : float, optional
         Probability of being ON when only the unit is ON and when only the input
         is ON. Default 0 and 1.
@@ -805,15 +929,17 @@ def mismatch_corrector(
     ValueError
         If the unit does not have exactly one input.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("mismatch_corrector", ins, 1)
-    unit_state = state[element]
-    input_state = state[ins[0]]
-    if unit_state == input_state:
-        return 0.5 - (unit_state * 2 - 1) * bias * 0.5
-    return ceiling if input_state == 1 else floor
+    indices, s = _inputs(element, weights, state, inputs)
+    _require_input_count("mismatch_corrector", indices, 1)
+    own = _own_state(element, state)
+    return np.where(
+        own == s[..., 0],
+        0.5 - (2 * own - 1) * bias / 2,
+        np.where(s[..., 0], ceiling, floor),
+    )
 
 
+@_number_for_one_state
 def modulated_sigmoid(
     element,
     weights,
@@ -853,8 +979,9 @@ def modulated_sigmoid(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     input_weights : Sequence[float]
         One weight for each input that is not a modulator, in the order of
         ``inputs``.
@@ -875,27 +1002,18 @@ def modulated_sigmoid(
     **kwargs : Any
         Ignored.
     """
-    modulator = tuple(modulation["modulator"])
-    ins = _ordered_inputs(element, weights, inputs)
-    true_inputs = [i for i in ins if i not in modulator]
-    _check_weight_count(
-        "modulated_sigmoid",
-        len(true_inputs),
-        input_weights,
-        "inputs that are not modulators",
+    total_input, modulators_on, z = _modulated_input(
+        "modulated_sigmoid", element, weights, state, inputs, input_weights, modulation
     )
-    total_input = sum(
-        state[i] * w for i, w in zip(true_inputs, input_weights, strict=True)
-    )
-    mods_on = sum(state[i] for i in modulator)
-    unit_state = state[element] * 2 - 1
-    new_threshold = threshold + unit_state * mods_on * modulation["threshold"]
-    new_determinism = determinism + unit_state * mods_on * modulation["determinism"]
+    shift = z * modulators_on
+    threshold = threshold + shift * modulation["threshold"]
+    determinism = determinism + shift * modulation["determinism"]
     return ceiling * (
-        floor + (1 - floor) * _logistic(total_input, new_determinism, new_threshold)
+        floor + (1 - floor) * expit(determinism * (total_input - threshold))
     )
 
 
+@_number_for_one_state
 def stabilized_sigmoid(
     element,
     weights,
@@ -937,8 +1055,9 @@ def stabilized_sigmoid(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     input_weights : Sequence[float]
         One weight for each input that is not a modulator, in the order of
         ``inputs``.
@@ -971,40 +1090,25 @@ def stabilized_sigmoid(
     This mechanism differs from the one of the same name in ``substrate_modeler``,
     which exchanges the roles of the inputs and the modulators.
     """
-    modulator = tuple(modulation["modulator"])
-    ins = _ordered_inputs(element, weights, inputs)
-    true_inputs = [i for i in ins if i not in modulator]
-    _check_weight_count(
-        "stabilized_sigmoid",
-        len(true_inputs),
-        input_weights,
-        "inputs that are not modulators",
-    )
-    total_input = sum(
-        state[i] * w for i, w in zip(true_inputs, input_weights, strict=True)
-    )
     selectivity = modulation["selectivity"]
     if selectivity <= 0:
         raise ValueError(
             "stabilized_sigmoid requires modulation['selectivity'] > 0; "
             f"got {selectivity}"
         )
-    mods_on = sum(state[i] for i in modulator)
-    if mods_on == 0:
-        mods_on = 1 / selectivity
-    ising_state = state[element] * 2 - 1
-    new_threshold = threshold - ising_state * mods_on * modulation["threshold"]
-    if mods_on == 0 or modulation["determinism"] == 0:
-        new_determinism = determinism
-    else:
-        new_determinism = determinism * float(mods_on * modulation["determinism"]) ** (
-            ising_state
-        )
+    total_input, modulators_on, z = _modulated_input(
+        "stabilized_sigmoid", element, weights, state, inputs, input_weights, modulation
+    )
+    strength = np.where(modulators_on, modulators_on, 1 / selectivity)
+    threshold = threshold - z * strength * modulation["threshold"]
+    factor = strength * modulation["determinism"]
+    determinism = determinism * np.where(factor, factor, 1.0) ** z
     return ceiling * (
-        floor + (1 - floor) * _logistic(total_input, new_determinism, new_threshold)
+        floor + (1 - floor) * expit(determinism * (total_input - threshold))
     )
 
 
+@_number_for_one_state
 def biased_sigmoid(
     element,
     weights,
@@ -1037,8 +1141,9 @@ def biased_sigmoid(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     input_weights : Sequence[float]
         One weight for each input but the last, in the order of ``inputs``, and
         then the bias factor, which is at least 1.
@@ -1060,25 +1165,21 @@ def biased_sigmoid(
         If the unit has no input, if ``input_weights`` does not have one entry per
         input, or if the bias factor is less than 1.
     """
-    ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("biased_sigmoid", ins, 1, at_least=True)
-    _check_weight_count("biased_sigmoid", len(ins), input_weights)
-    bias_index = ins[-1]
-    true_inputs = ins[:-1]
-    true_weights = input_weights[:-1]
-    bias_factor = input_weights[-1]
+    indices, s = _inputs(element, weights, state, inputs)
+    _require_input_count("biased_sigmoid", indices, 1, at_least=True)
+    *w, bias_factor = _input_weights(
+        "biased_sigmoid", element, weights, indices, input_weights
+    )
     if bias_factor < 1:
         raise ValueError(
             f"biased_sigmoid requires bias_factor >= 1 so probabilities stay in [0, 1]; "
             f"got {bias_factor}"
         )
-    total_input = sum(
-        state[i] * w for i, w in zip(true_inputs, true_weights, strict=True)
+    p = ceiling * (
+        floor
+        + (1 - floor) * expit(determinism * (s[..., :-1] @ np.array(w) - threshold))
     )
-    y = ceiling * (floor + (1 - floor) * _logistic(total_input, determinism, threshold))
-    if state[bias_index] == 0:
-        return y / bias_factor
-    return 1 - (1 - y) / bias_factor
+    return np.where(s[..., -1], 1 - (1 - p) / bias_factor, p / bias_factor)
 
 
 # Mechanisms that read the unit's own state, so the unit is connected to itself.
@@ -1116,7 +1217,11 @@ MECHANISMS = {
     "copy": copy_gate,
     "and": and_gate,
     "or": or_gate,
+    "nand": nand_gate,
+    "nor": nor_gate,
     "xor": xor_gate,
+    "parity": parity_gate,
+    "nparity": nparity_gate,
     "democracy": democracy,
     "majority": majority,
     "weighted_mean": weighted_mean,

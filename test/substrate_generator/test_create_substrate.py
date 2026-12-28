@@ -8,6 +8,7 @@ import pytest
 
 import pyphi
 from pyphi.substrate import Substrate
+from pyphi.substrate_generator import composite
 from pyphi.substrate_generator import create_substrate
 from pyphi.substrate_generator import mechanisms
 
@@ -21,7 +22,7 @@ def test_returns_substrate_with_expected_shape_and_labels():
             1: {"mechanism": "and", "inputs": (0, 2)},
             2: {"mechanism": "xor", "inputs": (0, 1)},
         },
-        labels=("X", "Y", "Z"),
+        unit_labels=("X", "Y", "Z"),
     )
     assert isinstance(sub, Substrate)
     assert sub.size == 3
@@ -196,6 +197,70 @@ def test_mapping_keys_are_the_unit_indices(keys):
 def test_create_substrate_says_what_is_wrong(spec, error, message):
     with pytest.raises(error, match=message):
         create_substrate([_COPY, spec])
+
+
+def _scaled(probs, *, factors):
+    """A combination rule that reads a parameter with several values."""
+    return float(np.dot(probs, list(factors)))
+
+
+def _modulated(modulators):
+    modulation = {"modulator": modulators, "threshold": 0.3, "determinism": 1.0}
+    params = {"input_weights": (1.0,), "modulation": modulation}
+    return {"mechanism": "modulated_sigmoid", "inputs": (0,), "params": params}
+
+
+@pytest.mark.parametrize(
+    ("name", "spec"),
+    [
+        ("inputs", lambda one: {"mechanism": "copy", "inputs": one(0)}),
+        (
+            "pattern_selection",
+            lambda one: {
+                "mechanism": "sor",
+                "inputs": (0,),
+                "params": {"pattern_selection": one((1,))},
+            },
+        ),
+        (
+            "pattern_selection",
+            lambda one: {
+                "mechanism": partial(mechanisms.sor_gate, pattern_selection=one((1,))),
+                "inputs": (0,),
+            },
+        ),
+        ("modulator", lambda one: _modulated(one(1))),
+        ("modulator", lambda one: {"composite": [_modulated(one(1))]}),
+        ("composite", lambda one: {"composite": one(_COPY)}),
+        (
+            "factors",
+            lambda one: {
+                "composite": [_COPY],
+                "mechanism_combination": _scaled,
+                "combination_params": {"factors": one(0.5)},
+            },
+        ),
+        (
+            "factors",
+            lambda one: {
+                "composite": [_COPY],
+                "mechanism_combination": partial(_scaled, factors=one(0.5)),
+            },
+        ),
+    ],
+)
+def test_create_substrate_refuses_iterators(name, spec):
+    """An iterator is empty when it is read again, so the unit would lose its inputs."""
+    create_substrate([_COPY, spec(lambda value: (value,))])
+    with pytest.raises(TypeError, match=f"node 1.*'{name}' is an iterator"):
+        create_substrate([_COPY, spec(lambda value: iter((value,)))])
+
+
+def test_composite_refuses_iterators():
+    with pytest.raises(TypeError, match="'factors' is an iterator"):
+        composite([_COPY], _scaled, factors=iter((0.5,)))
+    with pytest.raises(TypeError, match="'factors' is an iterator"):
+        composite([_COPY], partial(_scaled, factors=iter((0.5,))))
 
 
 @pytest.mark.parametrize(

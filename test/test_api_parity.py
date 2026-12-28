@@ -262,22 +262,15 @@ class TestTpmSystemMatchingGeneratorParity:
                 sys.expand_repertoire(Direction.EFFECT, rep_e, new_purview=(1, 2)),
             )
 
-    def test_create_substrate_accepts_node_labels_and_legacy_labels(self):
+    def test_create_substrate_accepts_unit_labels(self):
         spec = [
             {"mechanism": "copy", "inputs": (1,), "params": {}},
             {"mechanism": "copy", "inputs": (0,), "params": {}},
         ]
         s_new = substrate_generator.create_substrate(spec, unit_labels=("X", "Y"))
         s_pos = substrate_generator.create_substrate(spec, ("X", "Y"))
-        s_old = substrate_generator.create_substrate(spec, labels=("X", "Y"))
         assert tuple(s_new.unit_labels) == ("X", "Y")
         assert tuple(s_pos.unit_labels) == ("X", "Y")
-        assert tuple(s_old.unit_labels) == ("X", "Y")
-        assert s_new == s_old
-        with pytest.raises(TypeError, match="not both"):
-            substrate_generator.create_substrate(
-                spec, unit_labels=("X", "Y"), labels=("X", "Y")
-            )
 
     def test_matching_accepts_unit_labels(self):
         sub = examples.basic_substrate()

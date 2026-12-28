@@ -1,0 +1,1 @@
+Networks with units that combine several mechanisms are built faster. With 12 units that have eight inputs each, `create_substrate` took 0.2 seconds before and takes about 15 milliseconds now. The unit functions and combination rules in `pyphi.substrate_generator` also take an array of states, with the units on its last axis.

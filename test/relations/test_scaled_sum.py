@@ -53,11 +53,11 @@ def brute(values, weight=None, marked=None, size=None):
             if marks is not None and marks.isdisjoint(subset):
                 continue
             minimum = min(exact[i] for i in subset)
-            total += minimum if weight is None else weight(subset, marks) * minimum
+            total += minimum if weight is None else weight(subset) * minimum
     return total
 
 
-def inverse_size(subset, marks):
+def inverse_size(subset):
     return Fraction(1, len(subset))
 
 

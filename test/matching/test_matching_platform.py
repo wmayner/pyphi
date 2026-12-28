@@ -14,14 +14,11 @@ import pyphi
 from pyphi import examples
 from pyphi.conf import presets
 from pyphi.matching import Differentiation
-from pyphi.matching import ExactMatchingResult
 from pyphi.matching import MatchingAnalysis
 from pyphi.matching import MatchingResult
 from pyphi.matching import Perception
 from pyphi.matching import PerceptualSystem
 from pyphi.matching import environment as env
-from pyphi.matching import exact_matching
-from pyphi.matching import matching
 from pyphi.matching import triggering_coefficient
 from pyphi.relations import AnalyticalRelations
 from pyphi.substrate import Substrate
@@ -105,7 +102,7 @@ def test_all_matching_types_are_displayable_with_cards_and_to_pandas(matching_bu
     with pytest.raises(ValueError, match="unknown by"):
         matching_bundle["diff"].to_pandas(by="bogus")
 
-    # ExactMatchingResult full-sequence vs subsequence tables.
+    # Tables of exact results, for whole sequences and for windows.
     df_full = matching_bundle["exact_full"].to_pandas()
     assert list(df_full.columns) == [
         "k",
@@ -184,13 +181,13 @@ def test_all_matching_types_roundtrip_save_load(matching_bundle, tmp_path, fmt):
         loaded = pyphi.load(path)
         assert type(loaded) is type(obj)
         assert loaded == obj
-        if isinstance(obj, (MatchingResult, ExactMatchingResult)):
+        if isinstance(obj, MatchingResult):
             assert loaded.provenance == obj.provenance
             assert loaded.config == obj.config
 
 
 # ---------------------------------------------------------------------------
-# 3. Custom state_space, CESScope, parallel parity, convenience entry points
+# 3. Custom state_space, CESScope, parallel parity
 # ---------------------------------------------------------------------------
 
 
@@ -203,14 +200,11 @@ def test_perceptual_system_handles_custom_state_space_labels():
     ps = PerceptualSystem(sub, system_indices=(1, 2), sensory_indices=(0,))
     with pyphi.config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
         perceptions = ps.perceptions(tau=1, tau_clamp=1)
-        exact = ps.exact_matching({(0,): 0.7, (1,): 0.3}, tau=1, tau_clamp=1, k=2)
     assert set(perceptions) == {(0,), (1,)}
-    assert isinstance(exact, ExactMatchingResult)
 
 
 def test_scope_and_parallel_match_sequential_on_perceptual_system(matching_bundle):
     ps = matching_bundle["ps"]
-    world = matching_bundle["world"]
     scope = pyphi.CESScope.up_to_order(1)
     with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
         p_seq = ps.perceptions(tau=2, tau_clamp=1, scope=scope, parallel=False)
@@ -218,19 +212,6 @@ def test_scope_and_parallel_match_sequential_on_perceptual_system(matching_bundl
         assert p_seq == p_par
         for p in p_seq.values():
             assert all(len(d.mechanism) <= 1 for d in p.ces.distinctions)
-
-        m_seq = ps.matching(
-            world, tau=2, tau_clamp=1, seed=5, n_trials=4, k=3, parallel=False
-        )
-        m_par = ps.matching(
-            world, tau=2, tau_clamp=1, seed=5, n_trials=4, k=3, parallel=True
-        )
-        assert m_seq == m_par
-
-        m_top = matching(matching_bundle["perceptions"], world, seed=5, n_trials=4, k=3)
-        assert isinstance(m_top, MatchingResult)
-        e_top = exact_matching(matching_bundle["perceptions"], world, k=3)
-        assert isinstance(e_top, ExactMatchingResult)
 
 
 def test_validate_tau_rejects_bool_and_accepts_numpy_int(matching_bundle):

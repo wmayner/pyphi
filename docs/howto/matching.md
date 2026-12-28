@@ -94,7 +94,7 @@ A *world* gives the probability of each stimulus. In the first one below, X and 
 agree. In the second, they always differ:
 
 ```{code-cell} python
-from pyphi.matching import exact_matching
+from pyphi.matching import MatchingAnalysis
 
 worlds = {
     "X and Y agree": {(0, 0): 0.5, (1, 1): 0.5},
@@ -102,7 +102,7 @@ worlds = {
 }
 
 results = {
-    name: exact_matching(perceptions, world, k=4)
+    name: MatchingAnalysis(perceptions, world).exact_matching(k=4)
     for name, world in worlds.items()
 }
 pd.DataFrame(
@@ -130,14 +130,14 @@ would be the other way round.
 
 ### Exact values and samples
 
-{func}`~pyphi.matching.exact_matching` computes the expected value over all sequences.
-{func}`~pyphi.matching.matching` draws random sequences instead, as the simulations in the
-paper do. Use it to see how much the result varies between sequences:
+{meth}`~pyphi.matching.MatchingAnalysis.exact_matching` computes the expected value over all
+sequences. {meth}`~pyphi.matching.MatchingAnalysis.matching` draws random sequences instead,
+as the simulations in the paper do. Use it to see how much the result varies between
+sequences:
 
 ```{code-cell} python
-from pyphi.matching import matching
-
-matching(perceptions, worlds["X and Y agree"], k=4, n_trials=32, seed=0)
+analysis = MatchingAnalysis(perceptions, worlds["X and Y agree"])
+analysis.matching(k=4, n_trials=32, seed=0)
 ```
 
 Eq. 21 in the paper takes the largest value over all contiguous parts of the sequence.

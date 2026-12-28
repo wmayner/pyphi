@@ -102,7 +102,7 @@ gates = create_substrate(
         {"mechanism": "and", "inputs": (0, 2), "params": noise},
         {"mechanism": "xor", "inputs": (0, 1), "params": noise},
     ],
-    labels=("A", "B", "C"),
+    unit_labels=("A", "B", "C"),
 )
 np.allclose(gates.tpm, substrate.tpm)
 ```

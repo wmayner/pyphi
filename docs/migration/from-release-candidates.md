@@ -41,6 +41,12 @@ Compute a result again if one of these applies to it.
   state-by-state TPM, and it rejects a TPM whose units depend on each other within a time
   step even if the probabilities involved are tiny. Check posteriors of rare states, TPMs
   over several steps, and connections that you inferred from small differences.
+- **Networks from rules.** In `build_substrate`, the gates `"and"`, `"or"`, `"nand"`, `"nor"`,
+  `"parity"` and `"nparity"` ignore the size of the weights now. With weights other than 1,
+  they used to be other gates. For example, `"or"` with two weights of 0.5 was ON only if both
+  inputs were ON. The old rules for `"and"` and `"or"` are called `"logical_and"` and
+  `"logical_or"`. The rule `"sor"` ignored its `floor`. In `create_substrate`, units that you
+  numbered from 1 instead of 0 got the wrong inputs. This is an error now.
 - **Perception and matching.** Whether a stimulus triggers a distinction now depends on the
   *relative* increase in probability, so rare events can count. Stimuli are checked for
   their length, their unit order and the state of each unit.
@@ -124,6 +130,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias` | keyword-only; it also accepts subsets of units |
 | `pyphi.substrate.complexes(substrate, state)`, and `maximal_complex`, `all_sias` and `irreducible_sias` in the same module | the methods of the substrate, such as `substrate.complexes(state)` |
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
+| `create_substrate(..., labels=)` | `unit_labels=` |
+| the gates `"and_gate"` and `"or_gate"` of `build_substrate` | `"and"` and `"or"`, which take any number of inputs |
 | `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
 | `system.all_distinctions()`, `system.phi_max(mechanism)` | `system.distinctions()`, `system.distinction(mechanism).phi` |
@@ -190,6 +198,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `cause_system` or `effect_system` of a `Transition(substrate, before_state, after_state, cause_indices, effect_indices, partition=...)`. Both are `System` objects |
 | `pyphi.actual.events(..., nodes)`, and `indices=` on `true_events` and `extrinsic_events` | `subset=` on all three, keyword-only |
 | `major_complex=` on `true_events` and `extrinsic_events` | `maximal_complex=` |
+| `MatchingResult.world_differentiation`, `noise_differentiation`, with a value for each trial | `world_by_trial`, `noise_by_trial`. The old names now give the means |
+| `MatchingResult.subsequence`, the window `(a, b)` with the largest estimate | `window_length`. All windows of one length have the same expected value, so PyPhi averages over them |
 | `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=` and `sensory_indices=` are keyword-only |
 | `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews` and `allow_neg` positional on `actual.directed_account` | keyword-only |
 | `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, ...) with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize` and `sequential_threshold`. Anything else raises a `TypeError` |

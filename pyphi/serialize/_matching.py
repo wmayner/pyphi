@@ -1,6 +1,5 @@
 """Convert perceptions and the results of matching."""
 
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -22,7 +21,6 @@ from .convert import to_schema
 
 def _register_matching() -> None:
     from pyphi.matching.differentiation import Differentiation
-    from pyphi.matching.matching import ExactMatchingResult
     from pyphi.matching.matching import MatchingAnalysis
     from pyphi.matching.matching import MatchingResult
     from pyphi.matching.perception import Perception
@@ -98,77 +96,48 @@ def _register_matching() -> None:
     _ENCODERS[Differentiation] = _encode_differentiation
     _DECODERS[schema.DifferentiationSchema] = _decode_differentiation
 
-    def _encode_gap_by_length(
-        gaps: Mapping[int, float] | None,
-    ) -> tuple[tuple[int, schema.NumberSchema], ...] | None:
-        if gaps is None:
-            return None
-        return tuple((int(k), _number(v)) for k, v in gaps.items())
-
-    def _decode_gap_by_length(
-        gaps: tuple[tuple[int, schema.NumberSchema], ...] | None,
-    ) -> dict[int, float] | None:
-        if gaps is None:
-            return None
-        return {int(k): from_schema(v) for k, v in gaps}
-
     def _encode_matching_result(r: Any) -> Any:
+        gaps = r.gap_by_length
         return schema.MatchingResultSchema(
             value=_number(r.value),
-            seed=int(r.seed),
-            n_trials=int(r.n_trials),
             k=int(r.k),
-            world_differentiation=tuple(_number(v) for v in r.world_differentiation),
-            noise_differentiation=tuple(_number(v) for v in r.noise_differentiation),
+            world_differentiation=_number(r.world_differentiation),
+            noise_differentiation=_number(r.noise_differentiation),
             window_length=r.window_length,
-            gap_by_length=_encode_gap_by_length(r.gap_by_length),
+            gap_by_length=(
+                None
+                if gaps is None
+                else tuple((int(length), _number(gap)) for length, gap in gaps.items())
+            ),
+            seed=r.seed,
+            world_by_trial=tuple(_number(v) for v in r.world_by_trial),
+            noise_by_trial=tuple(_number(v) for v in r.noise_by_trial),
             config=_enc_config(r.config),
             provenance=_enc_optional(r.provenance),
         )
 
     def _decode_matching_result(s: schema.MatchingResultSchema) -> Any:
+        gaps = s.gap_by_length
         return MatchingResult(
             value=from_schema(s.value),
-            seed=s.seed,
-            n_trials=s.n_trials,
             k=s.k,
-            world_differentiation=tuple(from_schema(v) for v in s.world_differentiation),
-            noise_differentiation=tuple(from_schema(v) for v in s.noise_differentiation),
+            world_differentiation=from_schema(s.world_differentiation),
+            noise_differentiation=from_schema(s.noise_differentiation),
             window_length=s.window_length,
-            gap_by_length=_decode_gap_by_length(s.gap_by_length),
+            gap_by_length=(
+                None
+                if gaps is None
+                else {length: from_schema(gap) for length, gap in gaps}
+            ),
+            seed=s.seed,
+            world_by_trial=tuple(from_schema(v) for v in s.world_by_trial),
+            noise_by_trial=tuple(from_schema(v) for v in s.noise_by_trial),
             config=_compat.config_snapshot(s.config),
             provenance=_dec_optional(s.provenance),
         )
 
     _ENCODERS[MatchingResult] = _encode_matching_result
     _DECODERS[schema.MatchingResultSchema] = _decode_matching_result
-
-    def _encode_exact_matching(r: Any) -> Any:
-        return schema.ExactMatchingResultSchema(
-            value=_number(r.value),
-            k=int(r.k),
-            world_differentiation=_number(r.world_differentiation),
-            noise_differentiation=_number(r.noise_differentiation),
-            window_length=r.window_length,
-            gap_by_length=_encode_gap_by_length(r.gap_by_length),
-            config=_enc_config(r.config),
-            provenance=_enc_optional(r.provenance),
-        )
-
-    def _decode_exact_matching(s: schema.ExactMatchingResultSchema) -> Any:
-        return ExactMatchingResult(
-            value=from_schema(s.value),
-            k=s.k,
-            world_differentiation=from_schema(s.world_differentiation),
-            noise_differentiation=from_schema(s.noise_differentiation),
-            window_length=s.window_length,
-            gap_by_length=_decode_gap_by_length(s.gap_by_length),
-            config=_compat.config_snapshot(s.config),
-            provenance=_dec_optional(s.provenance),
-        )
-
-    _ENCODERS[ExactMatchingResult] = _encode_exact_matching
-    _DECODERS[schema.ExactMatchingResultSchema] = _decode_exact_matching
 
     def _encode_perceptual_system(ps: Any) -> Any:
         return schema.PerceptualSystemSchema(

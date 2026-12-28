@@ -1,8 +1,7 @@
 """Matching & perceptual-system benchmarks.
 
 Covers ``build_triggered_tpm`` (binary & k-ary), ``TriggeredTPM.to_pandas``,
-``triggering_coefficient``, ``Perception.richness`` and
-``accumulate_mean_weighted_minimum_among_subsets``, ``Differentiation``
+``triggering_coefficient``, ``Perception.richness``, ``Differentiation``
 (``differentiation``, ``perceptual_differentiation``,
 ``perceptual_differentiation_bounds``), ``MatchingAnalysis.matching`` /
 ``exact_matching``, and Format 3 serialization roundtrips.
@@ -11,11 +10,11 @@ Covers ``build_triggered_tpm`` (binary & k-ary), ``TriggeredTPM.to_pandas``,
 from __future__ import annotations
 
 from contextlib import ExitStack
+from dataclasses import replace
 
 import numpy as np
 
 import pyphi
-from pyphi import combinatorics
 from pyphi import config
 from pyphi import iit4_2026
 from pyphi.matching import Differentiation
@@ -24,7 +23,6 @@ from pyphi.matching import PerceptualSystem
 from pyphi.matching import build_triggered_tpm
 from pyphi.matching import environment as env
 from pyphi.matching import triggering_coefficient
-from pyphi.matching.perception import accumulate_mean_weighted_minimum_among_subsets
 from pyphi.substrate import Substrate
 
 
@@ -119,10 +117,6 @@ class ClosedFormsAndMatching:
                 disk_cache_results=False,
             )
         )
-        rng = np.random.default_rng(19)
-        self.values_1000 = rng.uniform(0.05, 2.0, size=1000)
-        self.weights_1000 = rng.uniform(0.0, 1.0, size=1000)
-
         sub = _binary_perceptual_substrate(n_sensory=2, n_system=3, seed=23)
         self.ps = PerceptualSystem(sub, system_indices=(2, 3, 4), sensory_indices=(0, 1))
         self.perceptions = self.ps.perceptions(tau=2, tau_clamp=2)
@@ -136,12 +130,9 @@ class ClosedFormsAndMatching:
     def teardown(self) -> None:
         self.context.close()
 
-    def time_accumulate_mean_weighted_min_1000(self) -> None:
-        total = combinatorics.ScaledSum()
-        accumulate_mean_weighted_minimum_among_subsets(
-            total, self.values_1000, self.weights_1000
-        )
-        combinatorics.scaled_to_float(*total.result())
+    def time_richness(self) -> None:
+        for perception in self.perceptions.values():
+            _ = replace(perception).richness
 
     def time_differentiation(self) -> None:
         d = Differentiation(tuple(self.perceptions.values()))
@@ -170,7 +161,7 @@ class ClosedFormsAndMatching:
 
 
 class TriggeredResponse:
-    """Short row propagation and long matrix powers on the same substrate."""
+    """A short and a long delay on the same substrate."""
 
     params = [3, 160]
     param_names = ["lag"]

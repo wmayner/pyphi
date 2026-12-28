@@ -790,8 +790,8 @@ def test_matching_shows_each_trial_and_the_means(analysis):
         if trace.name.endswith("one trial")
     }
     assert trials == {
-        "world, one trial": dict(enumerate(result.world_differentiation, 1)),
-        "noise, one trial": dict(enumerate(result.noise_differentiation, 1)),
+        "world, one trial": dict(enumerate(result.world_by_trial, 1)),
+        "noise, one trial": dict(enumerate(result.noise_by_trial, 1)),
     }
     lengths, chosen = (trace for trace in fig.data if trace.xaxis == "x2")
     assert dict(zip(lengths.x, lengths.y, strict=True)) == result.gap_by_length

@@ -101,9 +101,8 @@ def test_kary_perceptions_and_exact_matching():
     world = {(0,): 0.6, (1,): 0.3, (2,): 0.1}
     with pyphi.config.override(**presets.iit4_2026):
         perceptions = system.perceptions(tau=2, tau_clamp=2)
-        result = system.exact_matching(
-            world, tau=2, tau_clamp=2, k=3, subsequence_max=True
-        )
+    analysis = MatchingAnalysis(perceptions, world)
+    result = analysis.exact_matching(k=3, subsequence_max=True)
     assert list(perceptions) == [(0,), (1,), (2,)]
     states = system.triggered_states(tau=2, tau_clamp=2)
     for stimulus, perception in perceptions.items():
@@ -116,9 +115,8 @@ def test_kary_perceptions_and_exact_matching():
             + [perception.relation_perception(r) for r in perception._relations]
         )
         assert perception.richness == pytest.approx(enumerated, rel=1e-14)
-    # Matching against enumeration of every sequence of three stimuli.
-    analysis = MatchingAnalysis(perceptions=perceptions, world_distribution=world)
 
+    # Matching against enumeration of every sequence of three stimuli.
     def expectation(distribution, length):
         return math.fsum(
             math.prod(distribution[s] for s in sequence)
@@ -180,6 +178,26 @@ def test_interface_check_follows_the_tpm_not_the_declared_connectivity():
     substrate = Substrate(sbn)
     assert substrate.cm[2, 1] == 1
     PerceptualSystem(substrate, system_indices=(1,), sensory_indices=(0,))
+
+
+# --- Tied responses -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("tau", "tied"), [(1, 1), (2, 0)])
+def test_the_cards_show_tied_responses(tau, tied):
+    """B reads only A, so after one update B doesn't depend on the stimulus yet."""
+    system = PerceptualSystem(
+        _fed_back_pair({"mechanism": _always(0.5), "inputs": ()}),
+        system_indices=("A", "B"),
+        sensory_indices=("X",),
+    )
+    with pyphi.config.override(**presets.iit4_2026):
+        perceptions = system.perceptions(tau=tau, tau_clamp=tau, parallel=False)
+    analysis = MatchingAnalysis(perceptions, {(0,): 0.5, (1,): 0.5})
+    for stimulus, perception in perceptions.items():
+        assert len(perception.triggered_tpm.argmax_states(stimulus)) == tied + 1
+        assert ("Tied responses" in str(perception)) == bool(tied)
+    assert ("Stimuli with tied responses" in str(analysis)) == bool(tied)
 
 
 # --- Stimuli that the environment would not produce by itself -----------------

@@ -15,15 +15,15 @@ for part of the structure. The quantities of the paper are:
   several structures share counts once (:class:`Differentiation`);
 - *matching* M, how much more perceptual differentiation is triggered by
   sequences of stimuli from an environment than by random sequences
-  (:func:`exact_matching` and :func:`matching`).
+  (:class:`MatchingAnalysis`).
 
 An analysis has three steps. Choose the units of the system and of its sensory
 interface (:class:`PerceptualSystem`, which has an example). Compute the
 perception that each stimulus triggers (:meth:`.PerceptualSystem.perceptions`).
-Then pass the perceptions to :func:`exact_matching` together with a *world*,
-which is a dictionary of the probability of each stimulus in the environment.
-:func:`segment`, :func:`point`, :func:`noise`, :func:`superpose` and
-:func:`mixture` make worlds.
+Then combine the perceptions with a *world*, which is a dictionary of the
+probability of each stimulus in the environment, in a :class:`MatchingAnalysis`, and
+call :meth:`.MatchingAnalysis.exact_matching`. :func:`segment`, :func:`point`,
+:func:`noise`, :func:`superpose` and :func:`mixture` make worlds.
 
 Equation and section numbers in this package refer to:
 
@@ -38,11 +38,8 @@ from .environment import point
 from .environment import sample
 from .environment import segment
 from .environment import superpose
-from .matching import ExactMatchingResult
 from .matching import MatchingAnalysis
 from .matching import MatchingResult
-from .matching import exact_matching
-from .matching import matching
 from .perception import Perception
 from .system import PerceptualSystem
 from .triggered_tpm import TriggeredTPM
@@ -52,7 +49,6 @@ from .triggering import triggering_coefficient
 
 __all__ = [
     "Differentiation",
-    "ExactMatchingResult",
     "MatchingAnalysis",
     "MatchingResult",
     "Perception",
@@ -60,8 +56,6 @@ __all__ = [
     "TriggeredTPM",
     "TriggeringCoefficient",
     "build_triggered_tpm",
-    "exact_matching",
-    "matching",
     "mixture",
     "noise",
     "point",

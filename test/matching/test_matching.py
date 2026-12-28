@@ -138,17 +138,16 @@ def test_uniform_world_matching_is_zero(perceptions):
         # World and noise distributions coincide, so the paired sampling
         # yields identical sequences and the gap is exactly zero.
         assert result.value == 0.0
-        assert result.world_differentiation == result.noise_differentiation
+        assert result.world_by_trial == result.noise_by_trial
 
 
 def test_raw_arrays_reconstruct_value(analysis):
     result = analysis.matching(seed=7, n_trials=6, k=2)
-    assert len(result.world_differentiation) == 6
-    assert len(result.noise_differentiation) == 6
-    reconstructed = float(
-        np.mean(result.world_differentiation) - np.mean(result.noise_differentiation)
-    )
-    assert result.value == pytest.approx(reconstructed)
+    assert len(result.world_by_trial) == 6
+    assert len(result.noise_by_trial) == 6
+    assert result.world_differentiation == pytest.approx(np.mean(result.world_by_trial))
+    assert result.noise_differentiation == pytest.approx(np.mean(result.noise_by_trial))
+    assert result.value == result.world_differentiation - result.noise_differentiation
     assert result.seed == 7
     assert result.n_trials == 6
     assert result.k == 2
@@ -172,9 +171,7 @@ def test_subsequence_max_dominates_full_sequence(analysis):
     # The full sequence is the only window of length k.
     assert fancy.gap_by_length[3] == pytest.approx(default.value)
     # Raw arrays reconstruct the value in subsequence mode too.
-    reconstructed = float(
-        np.mean(fancy.world_differentiation) - np.mean(fancy.noise_differentiation)
-    )
+    reconstructed = float(np.mean(fancy.world_by_trial) - np.mean(fancy.noise_by_trial))
     assert fancy.value == pytest.approx(reconstructed)
 
 
@@ -230,10 +227,10 @@ def test_subsequence_max_pools_windows_of_equal_length(analysis, seed):
     assert result.value == pytest.approx(best, abs=1e-12)
     assert result.gap_by_length[result.window_length] == result.value
     # Per-trial values are those of the winning length.
-    assert result.world_differentiation == pytest.approx(
+    assert result.world_by_trial == pytest.approx(
         pooled(world, result.window_length), abs=1e-12
     )
-    assert result.noise_differentiation == pytest.approx(
+    assert result.noise_by_trial == pytest.approx(
         pooled(noise, result.window_length), abs=1e-12
     )
 
@@ -285,7 +282,7 @@ def test_estimates_converge_to_the_exact_expectations(analysis):
 
 def test_standard_error_is_that_of_the_paired_differences(analysis):
     result = analysis.matching(seed=7, n_trials=12, k=3)
-    differences = np.subtract(result.world_differentiation, result.noise_differentiation)
+    differences = np.subtract(result.world_by_trial, result.noise_by_trial)
     assert result.differences == pytest.approx(tuple(differences))
     assert np.mean(result.differences) == pytest.approx(result.value)
     assert result.standard_error == pytest.approx(
@@ -294,10 +291,7 @@ def test_standard_error_is_that_of_the_paired_differences(analysis):
     # Pairing matters: the two sequences of a trial share their random
     # numbers, so the unpaired formula gives a different number.
     unpaired = np.sqrt(
-        (
-            np.var(result.world_differentiation, ddof=1)
-            + np.var(result.noise_differentiation, ddof=1)
-        )
+        (np.var(result.world_by_trial, ddof=1) + np.var(result.noise_by_trial, ddof=1))
         / 12
     )
     assert result.standard_error != pytest.approx(unpaired)
@@ -325,8 +319,9 @@ def test_to_dict_is_json_compatible(analysis, subsequence_max):
     assert restored["n_trials"] == 6
     assert restored["k"] == 3
     assert restored["window_length"] == result.window_length
-    assert tuple(restored["world_differentiation"]) == result.world_differentiation
-    assert tuple(restored["noise_differentiation"]) == result.noise_differentiation
+    assert restored["world_differentiation"] == result.world_differentiation
+    assert tuple(restored["world_by_trial"]) == result.world_by_trial
+    assert tuple(restored["noise_by_trial"]) == result.noise_by_trial
     if subsequence_max:
         assert {
             int(length): gap for length, gap in restored["gap_by_length"].items()
@@ -345,8 +340,8 @@ def test_to_pandas_has_one_row_per_trial(analysis):
         "difference",
     ]
     assert list(df["trial"]) == list(range(6))
-    assert tuple(df["world_differentiation"]) == result.world_differentiation
-    assert tuple(df["noise_differentiation"]) == result.noise_differentiation
+    assert tuple(df["world_differentiation"]) == result.world_by_trial
+    assert tuple(df["noise_differentiation"]) == result.noise_by_trial
     assert df["difference"].mean() == pytest.approx(result.value)
     assert df["difference"].sem() == pytest.approx(result.standard_error)
 
@@ -389,5 +384,5 @@ GOLDEN_NOISE = (
 def test_matching_self_golden(analysis):
     result = analysis.matching(seed=42, n_trials=8, k=3)
     assert result.value == pytest.approx(GOLDEN_VALUE, abs=1e-10)
-    assert result.world_differentiation == pytest.approx(GOLDEN_WORLD, abs=1e-10)
-    assert result.noise_differentiation == pytest.approx(GOLDEN_NOISE, abs=1e-10)
+    assert result.world_by_trial == pytest.approx(GOLDEN_WORLD, abs=1e-10)
+    assert result.noise_by_trial == pytest.approx(GOLDEN_NOISE, abs=1e-10)
