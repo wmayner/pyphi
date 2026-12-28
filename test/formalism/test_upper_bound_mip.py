@@ -270,6 +270,17 @@ def test_most_random_systems_are_reducible(create, early_stop):
 
 
 @pytest.mark.usefixtures("small_systems_too")
+def test_zero_after_rounding_doesnt_end_the_search():
+    """Over some partitions φ is 0 on paper but 1e-17 as stored. Over others it is < 0."""
+    # A unit is ON with probability 0.7, 0.8 or 0.9 if no, one or both others are ON.
+    states = np.arange(8)[:, None] >> np.arange(3) & 1
+    others = states.sum(axis=1, keepdims=True) - states
+    substrate = Substrate(np.array([0.7, 0.8, 0.9])[others])
+    exact, found = _search(substrate, (0, 1, 1))
+    assert exact.phi == found.phi == 0
+
+
+@pytest.mark.usefixtures("small_systems_too")
 def test_a_unit_with_three_states_counts_log2_of_3_bits():
     """The minimum partition cuts the output of the unit with three states.
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -43,6 +44,7 @@ from . import _large_systems
 from . import _system_mip
 from . import _tables
 from ._phi_terms import TargetFactors
+from ._phi_terms import exact_phi
 from ._phi_terms import information_lost
 from ._phi_terms import rounding_error
 
@@ -119,11 +121,13 @@ def find_system_mip(
         _DirectionPhi(system, direction, state) for direction, state in states.items()
     ]
     found: list[_Partitions] = []
-    for row, phi, rounding in _local_minima(directions):
+    for row, phi, phi_of in _local_minima(directions):
         found.append(row)
-        # numerics: exact — φ that may be zero after rounding ends the search.
-        if iit.shortcircuit_sia and phi <= rounding:
-            break
+        if iit.shortcircuit_sia and phi <= phi_of.rounding:
+            partition = _partition(system, row)
+            # numerics: exact — rounding can hide that φ is positive.
+            if phi < -phi_of.rounding or phi_of.exact(partition.removed_edges()) <= 0:
+                return partition
     rows = np.array(found)
     values = np.min([phi_of(rows) for phi_of in directions], axis=0)
     best = _least(*values)
@@ -136,14 +140,14 @@ def find_system_mip(
 
 def _local_minima(
     directions: Sequence[_DirectionPhi],
-) -> Iterator[tuple[_Partitions, float, float]]:
+) -> Iterator[tuple[_Partitions, float, _DirectionPhi]]:
     """Yield partitions that no single change improves in one of the directions.
 
-    With each, φ in that direction is returned, and how far it can be off.
+    With each, φ in that direction is returned, and what computes it.
     """
     for starts in zip(*map(_starts, directions), strict=True):
         for phi_of, start in zip(directions, starts, strict=True):
-            yield *_improved(start, phi_of), phi_of.rounding
+            yield *_improved(start, phi_of), phi_of
 
 
 def _improved(row: _Partitions, phi_of: _DirectionPhi) -> tuple[_Partitions, float]:
@@ -212,6 +216,8 @@ class _DirectionPhi:
         cut.
     rounding : float
         How far the sum can be off.
+    exact : callable
+        Returns the sum without rounding, given the connections that are cut.
     """
 
     def __init__(
@@ -248,6 +254,9 @@ class _DirectionPhi:
         self._start = np.cumsum([0, *map(len, tables[:-1])])
         largest = np.array([np.abs(table).max() for table in tables])
         self.rounding = rounding_error(largest, selectivity, factors.roundings)
+        self.exact = partial(
+            exact_phi, system, direction, units, units, state, selectivity
+        )
 
     def __call__(self, partitions: _Partitions) -> NDArray[np.float64]:
         """Return φ, before negative values are set to zero, and normalized φ.
