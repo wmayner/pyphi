@@ -63,6 +63,7 @@ from .display import Section
 from .display import capped_table
 from .display.numbers import format_count
 from .display.numbers import format_value
+from .exceptions import WorkLimitExceeded
 from .models import cmp
 from .models import fmt
 from .models.distinctions import ResolvedDistinctions
@@ -428,6 +429,27 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
                 ),
             ),
             compact=f"{cls}({relata}, φ_r={format_value(self.phi)})",
+        )
+
+
+MAX_LISTED_RELATIONS = 10**7
+"""To list more relations than this takes more than 10 GB of memory. PyPhi raises a
+:class:`~pyphi.exceptions.WorkLimitExceeded` instead, unless only some of them are asked
+for."""
+
+
+def _check_number(relations: Relations) -> None:
+    """Raise a ``WorkLimitExceeded`` if there are too many relations to list them all."""
+    number = relations.num_relations()
+    if number > MAX_LISTED_RELATIONS:
+        raise WorkLimitExceeded(
+            "relations",
+            number,
+            MAX_LISTED_RELATIONS,
+            "Their number, their sum and other totals don't need a list; leave the "
+            'option relation_computation at "ANALYTICAL" to get them. To list some of '
+            "the relations, use relations.strongest(), or relations.materialize() with "
+            "max_degree or min_phi.",
         )
 
 
@@ -2059,7 +2081,15 @@ class AnalyticalRelations(Relations):
         min_phi : float, optional
             Leave out relations with φ_r below this value, at the configured
             precision. This applies to self-relations too.
+
+        Raises
+        ------
+        WorkLimitExceeded
+            If there are more than 10 million relations, and neither ``max_degree`` nor
+            ``min_phi`` is given.
         """
+        if max_degree is None and min_phi is None:
+            _check_number(self)
         return ConcreteRelations(self.strongest(min_phi=min_phi, max_degree=max_degree))
 
     def binding_matrix(self) -> pd.DataFrame:
@@ -2373,8 +2403,18 @@ def concrete_relations(
         The distinctions to relate.
     **kwargs
         Options for :func:`all_relations`, such as ``max_degree``.
-    """
 
+    Raises
+    ------
+    WorkLimitExceeded
+        If there are more than 10 million relations, and ``max_degree`` is not given.
+    """
+    # D distinctions have fewer than 2ᴰ relations.
+    if (
+        kwargs.get("max_degree") is None
+        and 2 ** len(distinctions) > MAX_LISTED_RELATIONS
+    ):
+        _check_number(AnalyticalRelations(distinctions))
     if budget := _work.current():
         # The interactive analysis uses all degrees. Count the actual
         # intersections after congruence and before allocating any relations.

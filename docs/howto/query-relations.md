@@ -126,7 +126,9 @@ print(f"Φ without this distinction: {analysis.big_phi - fold.big_phi:,.0f}")
 
 `materialize` returns a set of relations that you can go through or filter. If there are
 many, limit their degree with `max_degree` or their $\varphi_r$ with `min_phi`. All the
-relations of this structure would take half a minute and more than 1 GB of memory:
+relations of this structure would take half a minute and more than 1 GB of memory. If there
+are more than 10 million relations, `materialize` raises a `WorkLimitExceeded` error unless
+you set one of these limits:
 
 ```{code-cell} python
 pairs = relations.materialize(max_degree=2)

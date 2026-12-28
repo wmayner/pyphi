@@ -260,6 +260,32 @@ def test_analysis_of_a_mechanism_is_frozen(analysis):
         assert hash(duplicate) == before
 
 
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        copy.deepcopy,
+        *(
+            lambda result, protocol=protocol: pickle.loads(
+                pickle.dumps(result, protocol)
+            )
+            for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1)
+        ),
+    ],
+)
+def test_arrays_of_a_copy_are_read_only(analysis, duplicate):
+    ria = duplicate(analysis.ces).distinctions[0].cause
+    spec = duplicate(_specification(analysis))
+    for array in (
+        ria.repertoire,
+        ria.partitioned_repertoire,
+        ria.specified_state.repertoire,
+        spec.repertoire,
+        spec.unconstrained_repertoire,
+    ):
+        with pytest.raises(ValueError, match="read-only"):
+            array[...] = 0
+
+
 def test_analysis_of_a_mechanism_does_not_share_the_array_it_is_given(analysis):
     given = np.array([0.4, 0.6])
     ria = dataclasses.replace(analysis.ces.distinctions[0].cause, repertoire=given)

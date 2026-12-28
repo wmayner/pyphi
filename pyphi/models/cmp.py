@@ -301,7 +301,16 @@ class EqualByFields:
     Numbers and arrays are declared with ``hash=False``. Two equal ones can differ by
     a rounding error, so they are not part of the hash. Numbers are compared at the
     configured precision, and arrays within :data:`EQUALITY_TOLERANCE`.
+
+    The arrays of a copy are read-only.
     """
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # NumPy makes writable arrays when it copies or unpickles read-only ones.
+        for value in state.values():
+            if isinstance(value, np.ndarray):
+                value.flags.writeable = False
+        vars(self).update(state)
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):

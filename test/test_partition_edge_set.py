@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import permutations
+
 import numpy as np
 import pytest
 
@@ -169,3 +171,15 @@ def test_directed_joint_partition_severs_only_into_the_receiving_side():
     for p in (effect, cause):
         expected = frozenset((int(a), int(b)) for a, b in np.argwhere(p.cut_matrix(N)))
         assert p.removed_edges() == expected
+
+
+def test_order_of_the_parts_does_not_matter():
+    """Partitions with the same parts cut the same connections."""
+    parts = Part((0,), (1,)), Part((1,), (0,)), Part((), (2,))
+    first, *others = (JointPartition(*order) for order in permutations(parts))
+    for other in others:
+        assert first == other
+        assert hash(first) == hash(other)
+    assert first != JointPartition(*parts[:2])
+    assert first != JointPartition(Part((0,), (0,)), Part((1,), (1,)), Part((), (2,)))
+    assert JointPartition(Part((), ()), Part((), ())) != JointPartition(Part((), ()))
