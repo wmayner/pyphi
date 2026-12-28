@@ -202,7 +202,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         assert len(wl) == 140
 
         # Campaign.ces under UPPER_BOUND for n > 64 must not crash with AssertionError
-        # and must emit 1 whole-SIA task rather than striding over >2^64 partitions.
+        # and must emit 1 whole-SIA task rather than divide >2^64 partitions.
         ces_plan = Campaign.ces(
             ring,
             states=(0,) * 70,
@@ -211,7 +211,6 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert ces_plan._sia_mode == "whole"
         assert ces_plan.task_kinds().get("whole_sia") == 1
-        assert ces_plan.task_kinds().get("sia_stride", 0) == 0
         assert ces_plan._groups[0].mechanisms_admitted == 70 + 70 * 69 // 2
         assert ces_plan._groups[0].mechanisms_connected == 140
 
@@ -223,7 +222,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert sweep_plan.total_units > 0.0
 
-    # 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of strides.
+    # 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of ranges.
     ring10 = _ring_substrate(10, radius=1)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         dp_plan = Campaign.ces(
@@ -312,8 +311,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
 
 
 def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
-    from pyphi.campaign.merge import merge_purview_rias
-    from pyphi.formalism import iit4
+    from pyphi.formalism import queries
     from pyphi.formalism.iit4 import bounds
 
     called_mech = []
@@ -332,27 +330,10 @@ def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
         purviews = list(system.potential_purviews(Direction.EFFECT, (0, 1)))
         rias = [find_mip(system, Direction.EFFECT, (0, 1), p) for p in purviews]
         called_mech.clear()
-        merge_purview_rias(
+        queries.finalize_mice(
             Direction.EFFECT, rias, purviews, system=system, mechanism=(0, 1)
         )
     assert called_mech
-
-    called_sys = []
-    orig_sys = iit4._check_system_phi_bounds
-
-    def spy_sys(value, *args, **kwargs):
-        called_sys.append(value)
-        return orig_sys(value, *args, **kwargs)
-
-    monkeypatch.setattr(iit4, "_check_system_phi_bounds", spy_sys)
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"], validate_phi_bounds=True, **PIN
-    ):
-        system = System(examples.basic_substrate(), (1, 0, 0))
-        sia = system.sia()
-        called_sys.clear()
-        iit4.merge_pair_minima(system, {(None, None): sia})
-    assert called_sys
 
 
 # ---- Sweep full parity & CES unfiltered distinctions ----

@@ -26,12 +26,9 @@ def _register_campaign() -> None:
     from pyphi.campaign.models import MapTask
     from pyphi.campaign.models import MechanismsShardSpec
     from pyphi.campaign.models import MissingResult
-    from pyphi.campaign.models import PartitionStrideShardSpec
+    from pyphi.campaign.models import PartitionRangeShardSpec
     from pyphi.campaign.models import PurviewRangeShardSpec
-    from pyphi.campaign.models import RunnerCandidate
-    from pyphi.campaign.models import SIAShardSpec
     from pyphi.campaign.models import SIAShardTask
-    from pyphi.campaign.models import StrideSummary
     from pyphi.campaign.models import SweepTask
     from pyphi.scope import AxisScope
     from pyphi.scope import CESScope
@@ -59,66 +56,6 @@ def _register_campaign() -> None:
     )
     _DECODERS[schema.MapSharedPayloadSchema] = lambda s: MapSharedPayload(
         kwargs=from_schema(s.kwargs)
-    )
-
-    # Stride summaries.
-    _ENCODERS[RunnerCandidate] = lambda c: schema.RunnerCandidateSchema(
-        index=c.index,
-        phi=_number(c.phi),
-        normalized_phi=_number(c.normalized_phi),
-        partition=to_schema(c.partition),
-    )
-    _DECODERS[schema.RunnerCandidateSchema] = lambda s: RunnerCandidate(
-        index=s.index,
-        phi=from_schema(s.phi),
-        normalized_phi=from_schema(s.normalized_phi),
-        partition=from_schema(s.partition),
-    )
-
-    _ENCODERS[StrideSummary] = lambda st: schema.StrideSummarySchema(
-        stride=(st.stride[0], st.stride[1]),
-        partition_count=st.partition_count,
-        evaluated_count=st.evaluated_count,
-        tie_indices=tuple(st.tie_indices),
-        extra_candidates=tuple(
-            (idx, to_schema(cand)) for idx, cand in st.extra_candidates
-        ),
-        min_scores=tuple((idx, _number(score)) for idx, score in st.min_scores),
-        all_scores_present=st.all_scores_present,
-        stop_index=st.stop_index,
-        runner_candidates=tuple(to_schema(rc) for rc in st.runner_candidates),
-        scheme=st.scheme,
-        pin_key=st.pin_key,
-        pair_key=(
-            None
-            if st.pair_key is None
-            else (
-                None if st.pair_key[0] is None else tuple(st.pair_key[0]),
-                None if st.pair_key[1] is None else tuple(st.pair_key[1]),
-            )
-        ),
-        short_circuit=st.short_circuit,
-        whole_sia=st.whole_sia,
-        winner_tie_index=st.winner_tie_index,
-    )
-    _DECODERS[schema.StrideSummarySchema] = lambda s: StrideSummary(
-        stride=(s.stride[0], s.stride[1]),
-        partition_count=s.partition_count,
-        evaluated_count=s.evaluated_count,
-        tie_indices=tuple(s.tie_indices),
-        extra_candidates=tuple(
-            (idx, from_schema(cand)) for idx, cand in s.extra_candidates
-        ),
-        min_scores=tuple((idx, from_schema(score)) for idx, score in s.min_scores),
-        all_scores_present=s.all_scores_present,
-        stop_index=s.stop_index,
-        runner_candidates=tuple(from_schema(rc) for rc in s.runner_candidates),
-        scheme=s.scheme,
-        pin_key=s.pin_key,
-        pair_key=s.pair_key,
-        short_circuit=s.short_circuit,
-        whole_sia=s.whole_sia,
-        winner_tie_index=s.winner_tie_index,
     )
 
     # Tasks & outputs.
@@ -179,7 +116,6 @@ def _register_campaign() -> None:
         status=e.status,
         result=_encode_result_value(e.result),
         traceback=e.traceback,
-        summary=None if e.summary is None else to_schema(e.summary),
     )
 
     def _decode_cell_output(s: schema.CellOutputSchema) -> Any:
@@ -187,7 +123,6 @@ def _register_campaign() -> None:
             status=s.status,
             result=_dec_optional(s.result),
             traceback=s.traceback,
-            summary=None if s.summary is None else from_schema(s.summary),
         )
 
     _DECODERS[schema.CellOutputSchema] = _decode_cell_output
@@ -286,36 +221,19 @@ def _register_campaign() -> None:
         memory_bytes=s.memory_bytes,
     )
 
-    _ENCODERS[PartitionStrideShardSpec] = (
-        lambda s: schema.PartitionStrideShardSpecSchema(
-            mechanism=tuple(s.mechanism),
-            direction=s.direction,
-            purview=tuple(s.purview),
-            stride=(s.stride[0], s.stride[1]),
-            units=_number(s.units),
-            memory_bytes=int(s.memory_bytes),
-        )
-    )
-    _DECODERS[schema.PartitionStrideShardSpecSchema] = (
-        lambda s: PartitionStrideShardSpec(
-            mechanism=tuple(s.mechanism),
-            direction=s.direction,
-            purview=tuple(s.purview),
-            stride=(s.stride[0], s.stride[1]),
-            units=from_schema(s.units),
-            memory_bytes=s.memory_bytes,
-        )
-    )
-
-    _ENCODERS[SIAShardSpec] = lambda s: schema.SIAShardSpecSchema(
-        mode=s.mode,
-        stride=None if s.stride is None else (s.stride[0], s.stride[1]),
+    _ENCODERS[PartitionRangeShardSpec] = lambda s: schema.PartitionRangeShardSpecSchema(
+        mechanism=tuple(s.mechanism),
+        direction=s.direction,
+        purview=tuple(s.purview),
+        partitions=s.partitions,
         units=_number(s.units),
         memory_bytes=int(s.memory_bytes),
     )
-    _DECODERS[schema.SIAShardSpecSchema] = lambda s: SIAShardSpec(
-        mode=s.mode,
-        stride=None if s.stride is None else (s.stride[0], s.stride[1]),
+    _DECODERS[schema.PartitionRangeShardSpecSchema] = lambda s: PartitionRangeShardSpec(
+        mechanism=tuple(s.mechanism),
+        direction=s.direction,
+        purview=tuple(s.purview),
+        partitions=s.partitions,
         units=from_schema(s.units),
         memory_bytes=s.memory_bytes,
     )
@@ -359,8 +277,7 @@ def _register_campaign() -> None:
         subset=None if t.subset is None else tuple(t.subset),
         config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
         formalism=t.formalism,
-        mode=t.mode,
-        stride=None if t.stride is None else (t.stride[0], t.stride[1]),
+        partitions=t.partitions,
     )
 
     def _decode_sia_shard_task(s: schema.SIAShardTaskSchema) -> Any:
@@ -373,8 +290,7 @@ def _register_campaign() -> None:
             subset=None if s.subset is None else tuple(s.subset),
             config_overrides=dict(s.config_overrides),
             formalism=s.formalism,
-            mode=s.mode,  # type: ignore[arg-type]
-            stride=None if s.stride is None else (s.stride[0], s.stride[1]),
+            partitions=s.partitions,
         )
 
     _DECODERS[schema.SIAShardTaskSchema] = _decode_sia_shard_task

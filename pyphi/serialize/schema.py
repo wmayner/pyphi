@@ -896,37 +896,6 @@ class MapSharedPayloadSchema(msgspec.Struct, frozen=True, tag="campaign_shared_p
     kwargs: CampaignDictSchema
 
 
-class RunnerCandidateSchema(
-    msgspec.Struct, frozen=True, tag="campaign_runner_candidate"
-):
-    """A partition that may be the runner-up once a system search is put together."""
-
-    index: int
-    phi: NumberSchema
-    normalized_phi: NumberSchema
-    partition: "Schema"
-
-
-class StrideSummarySchema(msgspec.Struct, frozen=True, tag="campaign_stride_summary"):
-    """What one campaign task found about its share of a partition search."""
-
-    stride: tuple[int, int]
-    partition_count: int
-    evaluated_count: int
-    tie_indices: tuple[int, ...] = ()
-    extra_candidates: "tuple[tuple[int, Schema], ...]" = ()
-    min_scores: tuple[tuple[int, NumberSchema], ...] = ()
-    all_scores_present: bool = True
-    stop_index: int | None = None
-    runner_candidates: tuple[RunnerCandidateSchema, ...] = ()
-    scheme: str = ""
-    pin_key: str | None = None
-    pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None
-    short_circuit: bool = False
-    whole_sia: bool = False
-    winner_tie_index: int | None = None
-
-
 class AxisScopeSchema(msgspec.Struct, frozen=True, tag="axis_scope"):
     explicit: tuple[tuple[int | str, ...], ...] | None
     min_order: int | None
@@ -972,7 +941,6 @@ class CellOutputSchema(msgspec.Struct, frozen=True, tag="campaign_cell_output"):
     status: Literal["ok", "skipped", "error"]
     result: "Value | None" = None
     traceback: "str | None" = None
-    summary: StrideSummarySchema | None = None
 
 
 class CampaignTaskOutputSchema(msgspec.Struct, frozen=True, tag="campaign_task_output"):
@@ -999,20 +967,13 @@ class PurviewRangeShardSpecSchema(
     memory_bytes: int = 0
 
 
-class PartitionStrideShardSpecSchema(
-    msgspec.Struct, frozen=True, tag="shard_spec_partition_stride"
+class PartitionRangeShardSpecSchema(
+    msgspec.Struct, frozen=True, tag="shard_spec_partition_range"
 ):
     mechanism: tuple[int, ...]
     direction: str
     purview: tuple[int, ...]
-    stride: tuple[int, int]
-    units: NumberSchema = 0.0
-    memory_bytes: int = 0
-
-
-class SIAShardSpecSchema(msgspec.Struct, frozen=True, tag="shard_spec_sia"):
-    mode: str = "stride"
-    stride: tuple[int, int] | None = None
+    partitions: tuple[int, int | None]
     units: NumberSchema = 0.0
     memory_bytes: int = 0
 
@@ -1020,9 +981,8 @@ class SIAShardSpecSchema(msgspec.Struct, frozen=True, tag="shard_spec_sia"):
 CESShardSpecSchema = (
     MechanismsShardSpecSchema
     | PurviewRangeShardSpecSchema
-    | PartitionStrideShardSpecSchema
+    | PartitionRangeShardSpecSchema
 )
-ShardSpecSchema = CESShardSpecSchema | SIAShardSpecSchema
 
 
 class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
@@ -1047,8 +1007,7 @@ class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
     subset: tuple[int, ...] | None
     config_overrides: dict[str, Any]
     formalism: str | None
-    mode: str = "stride"
-    stride: tuple[int, int] | None = None
+    partitions: tuple[int, int | None] | None = None
 
 
 class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_result"):
@@ -1235,8 +1194,6 @@ Schema = (
     | CampaignListSchema
     | CampaignDictSchema
     | MapSharedPayloadSchema
-    | RunnerCandidateSchema
-    | StrideSummarySchema
     | CampaignTaskSchema
     | MapTaskSchema
     | CellOutputSchema
@@ -1245,8 +1202,7 @@ Schema = (
     | CESScopeSchema
     | MechanismsShardSpecSchema
     | PurviewRangeShardSpecSchema
-    | PartitionStrideShardSpecSchema
-    | SIAShardSpecSchema
+    | PartitionRangeShardSpecSchema
     | CESShardTaskSchema
     | SIAShardTaskSchema
     | SequenceSchema

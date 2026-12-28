@@ -72,11 +72,11 @@ FAULTS = {
         TERNARY,
     ),
     "subtract rounded scores for a close margin": Fault(
-        "formalism/iit4/__init__.py",
-        "replay.margin(mip_sia, others) if replay else max(0.0, gap)",
-        "max(0.0, gap)",
+        "_selection.py",
+        "else rival_loss.difference(winner_loss)",
+        "else other_f - w",
         "test/formalism/test_partition_scores.py::"
-        "test_cycle_minimum_agrees_across_searches_and_strides[13]",
+        "test_cycle_minimum_agrees_across_searches[13]",
     ),
     "normalize by peak": Fault(
         "distribution.py",

@@ -15,6 +15,7 @@ import statistics
 import warnings
 from collections.abc import Iterable
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +26,6 @@ from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import execution_overrides
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.merge import build_distinction
-from pyphi.campaign.merge import merge_purview_rias
-from pyphi.campaign.merge import merge_sia_strides
-from pyphi.campaign.merge import merge_stride_rias
 from pyphi.campaign.models import MISSING
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
@@ -108,23 +105,6 @@ def _load_verified_task(
     if combine_digests(task_hash, input_digests) != record.digest:
         raise RuntimeError(f"task file digest mismatch for task {record.task_id}")
     return task
-
-
-def _check_entry_schemes(
-    output: CampaignTaskOutput,
-    record: TaskRecord,
-    expected_schemes: dict[str, str],
-) -> None:
-    """Raise if a task used a partition scheme other than the planned one."""
-    for entry in output.entries:
-        if entry.summary is not None and entry.summary.scheme:
-            expected = expected_schemes[record.kind]
-            if entry.summary.scheme != expected:
-                raise RuntimeError(
-                    f"task {record.task_id} ran under partition scheme "
-                    f"{entry.summary.scheme!r} but the manifest "
-                    f"records {expected!r}; re-run the task"
-                )
 
 
 def _warn_missing_resolution_state(system: Any) -> None:
@@ -297,10 +277,13 @@ def _merge_distinctions(
         the mechanisms that were not completely evaluated.
     """
     from pyphi.direction import Direction
+    from pyphi.formalism import queries
+    from pyphi.formalism._partition_ranges import combine_ranges
+    from pyphi.models import Distinction
 
     computed: dict[tuple[int, ...], Any] = {}
     rias: dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]] = {}
-    strides: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
+    ranges: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
     missing: set[tuple[int, ...]] = set()
     for spec, output in tasks:
         if isinstance(spec, MechanismsShardSpec):
@@ -317,14 +300,15 @@ def _merge_distinctions(
             )
         else:
             key = spec.mechanism, spec.direction, spec.purview
-            strides.setdefault(key, []).extend(
-                (entry.result, entry.summary) for entry in output.entries
-            )
+            ranges.setdefault(key, []).append(output.entries[0].result)
 
-    for (mechanism, direction, purview), entries in strides.items():
+    for (mechanism, direction, purview), outcomes in ranges.items():
         if mechanism not in missing:
-            merged = merge_stride_rias(entries, system=system)
-            rias.setdefault((mechanism, direction), {})[purview] = merged
+            query = partial(
+                queries.find_mip, system, Direction[direction], mechanism, purview
+            )
+            mip = combine_ranges(query, "mechanism", outcomes)
+            rias.setdefault((mechanism, direction), {})[purview] = mip
 
     for mechanism in dict.fromkeys(mechanism for mechanism, _ in rias):
         if mechanism in missing:
@@ -336,7 +320,7 @@ def _merge_distinctions(
             if purviews:
                 evaluated = rias[mechanism, direction.name]
                 maxima.append(
-                    merge_purview_rias(
+                    queries.finalize_mice(
                         direction,
                         [evaluated[purview] for purview in purviews],
                         purviews,
@@ -345,7 +329,7 @@ def _merge_distinctions(
                     )
                 )
         computed[mechanism] = (
-            build_distinction(mechanism, *maxima) if len(maxima) == 2 else None
+            Distinction(mechanism, *maxima) if len(maxima) == 2 else None
         )
     return computed, missing
 
@@ -371,18 +355,13 @@ def _merge_cell(
     resolution_state_override: Any,
 ) -> tuple[Any, ScopeReport, float]:
     """Combine one cell's outputs into its structure or distinctions, with a report."""
+    from pyphi.formalism import queries
+    from pyphi.formalism._partition_ranges import combine_ranges
     from pyphi.models.distinctions import UnresolvedDistinctions
 
     if sia_override is not None or resolution_state_override is not None:
         records = [record for record in records if record.kind != "sia_shard"]
     outputs = [outputs_by_id.get(record.task_id) for record in records]
-    schemes = {
-        "sia_shard": group.partition_scheme,
-        "ces_shard": group.mechanism_partition_scheme,
-    }
-    for record, output in zip(records, outputs, strict=True):
-        if output is not None:
-            _check_entry_schemes(output, record, schemes)
     computed, missing = _merge_distinctions(
         [
             (_load_verified_task(directory, manifest, record).spec, output)
@@ -414,16 +393,17 @@ def _merge_cell(
         if record.kind == "sia_shard"
     ]
     if sia_outputs:
-        done = [output for output in sia_outputs if output and output.succeeded]
-        if len(done) == len(sia_outputs):
-            strides: list[Any] = [
-                (entry.result, entry.summary)
-                for output in done
-                for entry in output.entries
-            ]
-            sia = merge_sia_strides(strides, system=system)
-        else:
+        found: list[Any] = [
+            output.entries[0].result
+            for output in sia_outputs
+            if output is not None and output.succeeded
+        ]
+        if len(found) < len(sia_outputs):
             missing_groups.add("sia")
+        elif len(found) == 1:
+            sia = found[0]
+        else:
+            sia = combine_ranges(partial(queries.sia, system), "system", found)
 
     effective_scope = scope
     if missing_groups:

@@ -37,13 +37,10 @@ __all__ = [
     "MapSharedPayload",
     "MapTask",
     "MechanismsShardSpec",
-    "PartitionStrideShardSpec",
+    "PartitionRangeShardSpec",
     "PurviewRangeShardSpec",
-    "RunnerCandidate",
-    "SIAShardSpec",
     "SIAShardTask",
     "ScopeReport",
-    "StrideSummary",
     "SweepTask",
     "TaskError",
     "TaskRecord",
@@ -87,95 +84,27 @@ class PurviewRangeShardSpec:
 
 
 @dataclass(frozen=True)
-class PartitionStrideShardSpec:
-    """A task that evaluates every *k*-th partition of one mechanism and purview.
+class PartitionRangeShardSpec:
+    """A task that evaluates some of the partitions of one mechanism and purview.
 
-    ``stride`` is ``(i, k)``: the task takes partitions *i*, *i* + *k*, *i* +
-    2*k* and so on.
+    ``partitions`` has the number of the first one, counted from 0, and that of the
+    first one after them. The latter is None in the task that goes to the end.
     """
 
     mechanism: tuple[int, ...]
     direction: str
     purview: tuple[int, ...]
-    stride: tuple[int, int]
+    partitions: tuple[int, int | None]
     units: float = 0.0
     memory_bytes: int = 0
 
     @property
-    def payload_kind(self) -> Literal["partition_stride"]:
+    def payload_kind(self) -> Literal["partition_range"]:
         """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
-        return "partition_stride"
+        return "partition_range"
 
 
-@dataclass(frozen=True)
-class SIAShardSpec:
-    """A task that searches all or some of the partitions of the system.
-
-    With ``mode="whole"`` the task finds φₛ by itself. With ``mode="stride"`` it
-    takes every *k*-th partition, starting from the *i*-th, where ``stride`` is
-    ``(i, k)``.
-    """
-
-    mode: Literal["whole", "stride"] = "stride"
-    stride: tuple[int, int] | None = None
-    units: float = 0.0
-    memory_bytes: int = 0
-
-    def __post_init__(self) -> None:
-        if self.mode == "stride" and self.stride is None:
-            raise ValueError("SIAShardSpec with mode='stride' requires a stride tuple")
-        if self.mode == "whole" and self.stride is not None:
-            raise ValueError("SIAShardSpec with mode='whole' cannot carry a stride")
-
-    @property
-    def payload_kind(self) -> Literal["whole_sia", "sia_stride"]:
-        """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
-        return "whole_sia" if self.mode == "whole" else "sia_stride"
-
-
-type CESShardSpec = (
-    MechanismsShardSpec | PurviewRangeShardSpec | PartitionStrideShardSpec
-)
-
-
-# ---- Stride summaries ----
-
-
-@dataclass(frozen=True)
-class RunnerCandidate:
-    """A partition that may be the runner-up once a system search is put together."""
-
-    index: int
-    phi: float
-    normalized_phi: float
-    partition: Any
-
-
-@dataclass(frozen=True)
-class StrideSummary:
-    """What one task found about its share of a partition search.
-
-    It has what is needed to combine the shares exactly: the tied partitions,
-    those that could tie or stop the search early, the two lowest normalized φ
-    values (for the margin), and the candidates for the runner-up. The number of
-    ties and candidates can grow with the number of partitions.
-    """
-
-    stride: tuple[int, int]
-    partition_count: int
-    evaluated_count: int
-    tie_indices: tuple[int, ...] = ()
-    extra_candidates: tuple[tuple[int, Any], ...] = ()
-    min_scores: tuple[tuple[int, float], ...] = ()
-    all_scores_present: bool = True
-    stop_index: int | None = None
-    runner_candidates: tuple[RunnerCandidate, ...] = ()
-    scheme: str = ""
-    pin_key: str | None = None
-    pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None
-    short_circuit: bool = False
-    whole_sia: bool = False
-    winner_tie_index: int | None = None
+type CESShardSpec = MechanismsShardSpec | PurviewRangeShardSpec | PartitionRangeShardSpec
 
 
 # ---- task payloads ----
@@ -242,7 +171,12 @@ class CESShardTask:
 
 @dataclass(frozen=True)
 class SIAShardTask:
-    """A task that does all or part of the system search for one cell."""
+    """A task that does all or part of the search for φₛ of one cell.
+
+    ``partitions`` is None if the task finds φₛ by itself. Otherwise the task
+    evaluates some of the partitions of the system, given as for
+    :class:`PartitionRangeShardSpec`.
+    """
 
     task_id: int
     pyphi_version: str
@@ -251,9 +185,13 @@ class SIAShardTask:
     subset: tuple[int, ...] | None
     config_overrides: dict[str, Any]
     formalism: str | None
-    mode: Literal["whole", "stride"] = "stride"
-    stride: tuple[int, int] | None = None
+    partitions: tuple[int, int | None] | None = None
     kind: Literal["sia_shard"] = "sia_shard"
+
+    @property
+    def payload_kind(self) -> Literal["whole_sia", "sia_range"]:
+        """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
+        return "whole_sia" if self.partitions is None else "sia_range"
 
 
 type AnyCampaignTask = SweepTask | MapTask | CESShardTask | SIAShardTask
@@ -273,7 +211,6 @@ class CellOutput:
     status: Literal["ok", "skipped", "error"]
     result: Any | None = None
     traceback: str | None = None
-    summary: StrideSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -346,8 +283,6 @@ class CESGroupRecord(msgspec.Struct, frozen=True):
     label: str | int | float
     formalism: str | None
     subset: tuple[int, ...]
-    partition_scheme: str
-    mechanism_partition_scheme: str
     mechanisms_admitted: int
     mechanisms_connected: int
     system_solver: str | None = None

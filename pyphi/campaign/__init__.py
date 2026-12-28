@@ -61,13 +61,10 @@ from pyphi.campaign.models import CESShardTask
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import MechanismsShardSpec
-from pyphi.campaign.models import PartitionStrideShardSpec
+from pyphi.campaign.models import PartitionRangeShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
-from pyphi.campaign.models import RunnerCandidate
 from pyphi.campaign.models import ScopeReport
-from pyphi.campaign.models import SIAShardSpec
 from pyphi.campaign.models import SIAShardTask
-from pyphi.campaign.models import StrideSummary
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
@@ -99,14 +96,11 @@ __all__ = [
     "MapSharedPayload",
     "MapTask",
     "MechanismsShardSpec",
-    "PartitionStrideShardSpec",
+    "PartitionRangeShardSpec",
     "PurviewRangeShardSpec",
-    "RunnerCandidate",
-    "SIAShardSpec",
     "SIAShardTask",
     "ScopeReport",
     "SlurmBackend",
-    "StrideSummary",
     "SweepTask",
     "TaskError",
     "TaskRecord",

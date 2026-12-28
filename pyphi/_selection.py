@@ -217,8 +217,8 @@ class _ExactSlot:
 @dataclass(frozen=True, slots=True)
 class _MarginSummary:
     all_present: bool
-    min_f1: tuple[float, int] | None
-    min_f2: tuple[float, int] | None
+    min_f1: tuple[float, int, Any] | None
+    min_f2: tuple[float, int, Any] | None
     first: tuple[int, Any] | None
     second: tuple[int, Any] | None
 
@@ -247,20 +247,21 @@ class _NormalizedMarginTracker:
         self.use_exact = use_exact
         self._relative_tie = relative_tie
         self.all_present = True
-        self._min_f1: tuple[float, int] | None = None
-        self._min_f2: tuple[float, int] | None = None
+        # The value, the index and the partition of each.
+        self._min_f1: tuple[float, int, Any] | None = None
+        self._min_f2: tuple[float, int, Any] | None = None
         self._first: _ExactSlot | None = None
         self._first_ceiling: scores.Loss | None = None
         self._second: _ExactSlot | None = None
         self._tied_pair = False
 
-    def _update_raw_top2(self, value: float, idx: int) -> None:
-        pair = (value, idx)
-        if self._min_f1 is None or pair < self._min_f1:
+    def _update_raw_top2(self, entry: tuple[float, int, Any]) -> None:
+        # Every index is different, so this never compares partitions.
+        if self._min_f1 is None or entry < self._min_f1:
             self._min_f2 = self._min_f1
-            self._min_f1 = pair
-        elif self._min_f2 is None or pair < self._min_f2:
-            self._min_f2 = pair
+            self._min_f1 = entry
+        elif self._min_f2 is None or entry < self._min_f2:
+            self._min_f2 = entry
 
     def _slot_loss(
         self, slot: _ExactSlot, replay_fn: Callable[[Any], scores.Loss]
@@ -362,7 +363,7 @@ class _NormalizedMarginTracker:
             self.all_present = False
             return
         x = float(nf)
-        self._update_raw_top2(x, idx)
+        self._update_raw_top2((x, idx, cand.partition))
         if self.use_exact:
             assert get_raw_loss is not None and replay_fn is not None
             self._update_exact(idx, cand, x, get_raw_loss, replay_fn)
@@ -388,9 +389,9 @@ class _NormalizedMarginTracker:
             return
         if not self.all_present:
             return
-        for pair in (other.min_f1, other.min_f2):
-            if pair is not None:
-                self._update_raw_top2(pair[0], pair[1])
+        for entry in (other.min_f1, other.min_f2):
+            if entry is not None:
+                self._update_raw_top2(entry)
         if self.use_exact:
             assert replay_fn is not None
             for slot in (other.first, other.second):
@@ -1427,9 +1428,6 @@ class _ExactSelectionAccumulator[T]:
             return self._zero_lex_entries
         return [*self._band, *self._zero_lex_entries]
 
-    def indexed_survivors(self) -> list[tuple[int, T]]:
-        return [(idx, item) for idx, _, item, _ in self._all_entries()]
-
     def summary(self) -> _ExactSelectionSummary[T]:
         runner_summary: Any = None
         if self._runner_tracker is not None:
@@ -1802,9 +1800,6 @@ class _TolerantSelectionAccumulator[T]:
             self._band.append((idx, key, item))
         elif self._runner_tracker is not None:
             self._runner_tracker.offer(self._to_runner_record(float(key), item, idx))
-
-    def indexed_survivors(self) -> list[tuple[int, T]]:
-        return [(idx, item) for idx, _, item in self._band]
 
     def add(self, item: T, index: int) -> None:
         key = self._primary_fn(item) if self._primary_fn is not None else None
@@ -2266,421 +2261,45 @@ def purview_selection_fold(
     )
 
 
-# ---------------------------------------------------------------------------
-# Bounded streaming campaign-stride summary fold
-# ---------------------------------------------------------------------------
+def kept_partitions(
+    summary: _ExactSelectionSummary[Any] | _TolerantSelectionSummary[Any],
+) -> dict[int, Any]:
+    """Return the partitions that can still affect the result of a search.
 
-
-class _StrideSummaryAccumulator[T]:
-    """What has been found so far in one task's share of a partition search.
-
-    See :class:`StrideSummaryFold`. It keeps the best partitions, those that could
-    still tie with them or stop the search when the shares of all tasks are combined,
-    and the lowest values of normalized φ.
-    """
-
-    __slots__ = (
-        "_all_scores_present",
-        "_first_score",
-        "_global_indices",
-        "_guard_band",
-        "_iit4",
-        "_inner",
-        "_min_norm",
-        "_pair_key",
-        "_partition_count",
-        "_pin_key",
-        "_precision",
-        "_primary",
-        "_primary_best",
-        "_primary_contenders",
-        "_primary_fn",
-        "_runner_bound",
-        "_runner_key_fn",
-        "_runner_least",
-        "_runner_min_above",
-        "_runner_pool",
-        "_scheme",
-        "_second_score",
-        "_shortcircuit",
-        "_stop_index",
-        "_strategy",
-        "_stride",
-        "_system_level",
-    )
-
-    def __init__(
-        self,
-        inner_fold: ExactSelectionFold[T] | TolerantSelectionFold[T],
-        *,
-        global_indices: Sequence[int],
-        stride: tuple[int, int],
-        partition_count: int,
-        strategy: tuple[str, ...],
-        scheme: str,
-        shortcircuit: bool,
-        iit4: bool,
-        system_level: bool,
-        pin_key: str | None = None,
-        pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None,
-    ) -> None:
-        self._inner = inner_fold.create()
-        self._global_indices = global_indices
-        self._stride = stride
-        self._partition_count = partition_count
-        self._strategy = strategy
-        self._scheme = scheme
-        self._shortcircuit = shortcircuit
-        self._iit4 = iit4
-        self._system_level = system_level
-        self._pin_key = pin_key
-        self._pair_key = pair_key
-        self._precision = int(config.numerics.precision)
-
-        self._primary = next((k for k in strategy if k != "NONE"), "NONE")
-        self._primary_fn: Callable[[Any], Any] | None = (
-            None
-            if self._primary == "NONE"
-            else resolve_ties.phi_object_tie_resolution_strategies[self._primary]
-        )
-        self._primary_best: Any = None
-        self._primary_contenders: list[tuple[int, Any, T]] = []
-
-        self._min_norm: float | None = None
-        self._guard_band: list[tuple[int, float, T]] = []
-
-        self._all_scores_present = True
-        self._first_score: tuple[float, int] | None = None
-        self._second_score: tuple[float, int] | None = None
-        self._stop_index: int | None = None
-
-        self._runner_key_fn: Callable[[Any], Any] | None = (
-            sia_runner_up_key(strategy)[0] if system_level else None
-        )
-        self._runner_least: float | None = None
-        self._runner_min_above = math.inf
-        self._runner_bound = math.inf
-        self._runner_pool: list[tuple[float, Any]] = []
-
-    def _record_primary(self, global_idx: int, item: T) -> None:
-        if self._primary_fn is None:
-            self._primary_contenders.append((global_idx, None, item))
-            return
-        val = self._primary_fn(item)
-        best = self._primary_best
-        if self._shortcircuit:
-            if best is None or val < best:
-                self._primary_best = val
-                best = val
-            if val == best or (
-                isinstance(val, Real)
-                and isinstance(best, Real)
-                and (
-                    numerics.eq(float(val), float(best), precision=self._precision)
-                    or math.isclose(
-                        float(val), float(best), rel_tol=_GUARD, abs_tol=_GUARD
-                    )
-                )
-            ):
-                self._primary_contenders.append((global_idx, val, item))
-            return
-        if best is None or val < best:
-            self._primary_best = val
-            if best is not None:
-                if isinstance(val, Real) and isinstance(best, Real):
-                    fv = float(val)
-                    fb = float(best)
-                    close = numerics.eq(fv, fb, precision=self._precision) or (
-                        self._iit4
-                        and math.isclose(fv, fb, rel_tol=_GUARD, abs_tol=_GUARD)
-                    )
-                    if not close:
-                        self._primary_contenders.clear()
-                    else:
-                        self._primary_contenders = [
-                            e
-                            for e in self._primary_contenders
-                            if numerics.eq(float(e[1]), fv, precision=self._precision)
-                            or (
-                                self._iit4
-                                and math.isclose(
-                                    float(e[1]), fv, rel_tol=_GUARD, abs_tol=_GUARD
-                                )
-                            )
-                        ]
-                else:
-                    self._primary_contenders.clear()
-            self._primary_contenders.append((global_idx, val, item))
-        elif val == best or (
-            isinstance(val, Real)
-            and isinstance(best, Real)
-            and (
-                numerics.eq(float(val), float(best), precision=self._precision)
-                or (
-                    self._iit4
-                    and math.isclose(
-                        float(val), float(best), rel_tol=_GUARD, abs_tol=_GUARD
-                    )
-                )
-            )
-        ):
-            self._primary_contenders.append((global_idx, val, item))
-
-    def _record_normalized(self, global_idx: int, item: T) -> None:
-        nf = getattr(item, "normalized_phi", None)
-        if nf is None:
-            self._all_scores_present = False
-            return
-        fval = float(nf)
-        if self._all_scores_present:
-            pair = (fval, global_idx)
-            if self._first_score is None or pair < self._first_score:
-                self._second_score = self._first_score
-                self._first_score = pair
-            elif self._second_score is None or pair < self._second_score:
-                self._second_score = pair
-        if self._iit4:
-            if self._min_norm is None or fval < self._min_norm:
-                self._min_norm = fval
-                ceil = fval + _GUARD * max(1.0, abs(fval))
-                self._guard_band = [e for e in self._guard_band if e[1] <= ceil]
-                self._guard_band.append((global_idx, fval, item))
-            else:
-                ceil = self._min_norm + _GUARD * max(1.0, abs(self._min_norm))
-                if fval <= ceil:
-                    self._guard_band.append((global_idx, fval, item))
-
-    def _record_runner(self, global_idx: int, item: T) -> None:
-        assert self._runner_key_fn is not None
-        from pyphi.campaign.models import RunnerCandidate
-        from pyphi.formalism.iit4 import _system_dp
-
-        rval = float(self._runner_key_fn(item))
-        if rval > self._runner_bound:
-            return
-        item_any: Any = item
-        rc = RunnerCandidate(
-            index=global_idx,
-            phi=float(item_any.phi),
-            normalized_phi=float(item_any.normalized_phi),
-            partition=item_any.partition,
-        )
-        self._runner_pool.append((rval, rc))
-        tol = _GUARD
-        changed = False
-        if self._runner_least is None or rval < self._runner_least:
-            self._runner_least = rval
-            changed = True
-        clear = self._runner_least + 4.0 * tol * (1.0 + abs(self._runner_least))
-        if rval > clear and rval < self._runner_min_above:
-            self._runner_min_above = rval
-            changed = True
-        if changed:
-            for pv, _ in self._runner_pool:
-                if pv > clear and pv < self._runner_min_above:
-                    self._runner_min_above = pv
-            if math.isfinite(self._runner_min_above):
-                new_bound = _system_dp.runner_up_ceiling(self._runner_min_above, tol)
-                if new_bound < self._runner_bound:
-                    self._runner_bound = new_bound
-                    self._runner_pool = [
-                        e for e in self._runner_pool if e[0] <= new_bound
-                    ]
-
-    def add(self, item: T, index: int) -> None:
-        global_idx = self._global_indices[index]
-        self._inner.add(item, global_idx)
-        self._record_primary(global_idx, item)
-        self._record_normalized(global_idx, item)
-        if self._shortcircuit and self._stop_index is None and not item:
-            self._stop_index = global_idx
-        if self._system_level:
-            self._record_runner(global_idx, item)
-
-    def summary(self) -> Any:
-        raise NotImplementedError("StrideSummaryFold reduces in the parent process")
-
-    def merge(self, summary: Any) -> None:
-        raise NotImplementedError("StrideSummaryFold reduces in the parent process")
-
-    def finish(
-        self, *, complete: bool, evaluated: int
-    ) -> tuple[SelectionResult[T], Any]:
-        from pyphi.campaign.models import StrideSummary
-
-        selection = self._inner.finish(complete=complete, evaluated=evaluated)
-        if evaluated == 0:
-            empty = StrideSummary(
-                stride=self._stride,
-                partition_count=0,
-                evaluated_count=0,
-                scheme=self._scheme,
-                pin_key=self._pin_key,
-                pair_key=self._pair_key,
-            )
-            return selection, empty
-
-        ties = selection.ties
-        # Map surviving objects to their global partition indices.
-        by_id: dict[int, int] = {}
-        for gidx, _, cand in self._primary_contenders:
-            by_id[id(cand)] = gidx
-        for gidx, _, cand in self._guard_band:
-            by_id[id(cand)] = gidx
-        for gidx, cand in self._inner.indexed_survivors():
-            by_id[id(cand)] = gidx
-
-        tie_indices = tuple(by_id[id(tie)] for tie in ties)
-        tie_ids = {id(tie) for tie in ties}
-
-        if self._shortcircuit or self._primary == "NONE":
-            selectable = [(gidx, cand) for gidx, _, cand in self._primary_contenders]
-        else:
-            cands = [cand for _, _, cand in self._primary_contenders]
-            kept_ids = {id(c) for c in resolve_ties.resolve(cands, self._primary, min)}
-            selectable = [
-                (gidx, cand)
-                for gidx, _, cand in self._primary_contenders
-                if id(cand) in kept_ids
-            ]
-            if self._iit4 and isinstance(self._primary_best, Real):
-                pfloor = float(self._primary_best)
-                pceil = pfloor + _GUARD * max(1.0, abs(pfloor))
-                seen_p = {gidx for gidx, _ in selectable}
-                selectable.extend(
-                    (gidx, cand)
-                    for gidx, pval, cand in self._primary_contenders
-                    if gidx not in seen_p
-                    and isinstance(pval, Real)
-                    and float(pval) <= pceil
-                )
-
-        if self._iit4 and self._min_norm is not None:
-            ceil = self._min_norm + _GUARD * max(1.0, abs(self._min_norm))
-            seen = {gidx for gidx, _ in selectable}
-            selectable.extend(
-                (gidx, cand)
-                for gidx, fval, cand in self._guard_band
-                if gidx not in seen and fval <= ceil
-            )
-
-        extra_candidates = tuple(
-            (gidx, cand) for gidx, cand in selectable if id(cand) not in tie_ids
-        )
-
-        min_scores: list[tuple[int, float]] = []
-        if self._all_scores_present and self._first_score is not None:
-            min_scores.append((self._first_score[1], self._first_score[0]))
-            if self._second_score is not None:
-                min_scores.append((self._second_score[1], self._second_score[0]))
-
-        runner_candidates: tuple[Any, ...] = ()
-        if (
-            self._system_level
-            and evaluated == self._partition_count
-            and self._runner_pool
-        ):
-            from pyphi.formalism.iit4 import _system_dp
-
-            tol = _GUARD
-            assert self._runner_least is not None
-            clear = self._runner_least + 4.0 * tol * (1.0 + abs(self._runner_least))
-            above = [v for v, _ in self._runner_pool if v > clear]
-            bound = _system_dp.runner_up_ceiling(min(above), tol) if above else math.inf
-            runner_candidates = tuple(rc for v, rc in self._runner_pool if v <= bound)
-
-        stride_summary = StrideSummary(
-            stride=self._stride,
-            partition_count=self._partition_count,
-            evaluated_count=evaluated,
-            tie_indices=tie_indices,
-            extra_candidates=extra_candidates,
-            min_scores=tuple(min_scores),
-            all_scores_present=self._all_scores_present,
-            stop_index=self._stop_index,
-            runner_candidates=runner_candidates,
-            scheme=self._scheme,
-            pin_key=self._pin_key,
-            pair_key=self._pair_key,
-        )
-        return selection, stride_summary
-
-
-class StrideSummaryFold[T](Fold[T, Any, tuple[SelectionResult[T], Any]]):
-    """Selects the best partitions in one share of a search that a campaign divides.
-
-    The result is a pair: the :class:`SelectionResult` of the share, and a
-    :class:`~pyphi.campaign.models.StrideSummary`, from which the campaign finds the
-    minimum over all partitions.
+    They are the best ones, and those that the margin and the runner-up depend on.
+    Combining only these, in the order of their indices, gives the same result as
+    combining all the partitions that ``summary`` covers.
 
     Parameters
     ----------
-    inner_fold : ExactSelectionFold or TolerantSelectionFold
-        The fold that selects within the share.
-    global_indices : Sequence[int]
-        The position of each partition of the share in the whole search.
-    stride : tuple[int, int]
-        ``(i, k)``: the share has every k-th partition, starting from the i-th.
-    partition_count : int
-        The number of partitions in the share.
-    strategy : str or Sequence[str]
-        The tie-resolution setting.
-    scheme : str
-        The name of the set of partitions.
-    shortcircuit : bool
-        Whether the search stops at the first partition with φ = 0.
-    iit4 : bool
-        Whether the version is IIT 4.0, under which values are compared exactly.
-    system_level : bool
-        Whether these are partitions of a system rather than of a mechanism.
-    pin_key, pair_key : optional
-        Identifies the specified state, or the pair of states, that was evaluated.
+    summary
+        What :meth:`~pyphi.parallel.Accumulator.summary` returned for a fold of this
+        module over partitions.
+
+    Returns
+    -------
+    dict[int, Any]
+        The partitions by index.
     """
-
-    combine_in_worker: bool = False
-
-    def __init__(
-        self,
-        inner_fold: ExactSelectionFold[T] | TolerantSelectionFold[T],
-        *,
-        global_indices: Sequence[int],
-        stride: tuple[int, int],
-        partition_count: int,
-        strategy: str | Sequence[str],
-        scheme: str,
-        shortcircuit: bool,
-        iit4: bool,
-        system_level: bool,
-        pin_key: str | None = None,
-        pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None,
-    ) -> None:
-        self._inner_fold = inner_fold
-        self._global_indices = global_indices
-        self._stride = stride
-        self._partition_count = partition_count
-        self._strategy = _normalize_strategy(strategy)
-        self._scheme = scheme
-        self._shortcircuit = shortcircuit
-        self._iit4 = iit4
-        self._system_level = system_level
-        self._pin_key = pin_key
-        self._pair_key = pair_key
-
-    def create(self) -> _StrideSummaryAccumulator[T]:
-        """Return a new accumulator without any candidates."""
-        return _StrideSummaryAccumulator(
-            self._inner_fold,
-            global_indices=self._global_indices,
-            stride=self._stride,
-            partition_count=self._partition_count,
-            strategy=self._strategy,
-            scheme=self._scheme,
-            shortcircuit=self._shortcircuit,
-            iit4=self._iit4,
-            system_level=self._system_level,
-            pin_key=self._pin_key,
-            pair_key=self._pair_key,
-        )
+    if isinstance(summary, _ExactSelectionSummary):
+        margin = summary.margin
+        kept = {index: item.partition for index, item in summary.winners}
+    else:
+        margin = summary.norm_margin
+        kept = {index: item.partition for index, _, item in summary.band}
+    if margin is not None:
+        for entry in (margin.min_f1, margin.min_f2):
+            if entry is not None:
+                kept[entry[1]] = entry[2]
+        for slot in (margin.first, margin.second):
+            if slot is not None:
+                kept[slot[0]] = slot[1].partition
+    runner_up = summary.runner_up
+    if isinstance(runner_up, _TolerantRunnerSummary):
+        runner_up = runner_up.records
+    for record in runner_up or ():
+        kept[record.index] = record.partition
+    return kept
 
 
 __all__ = [
@@ -2688,10 +2307,10 @@ __all__ = [
     "ExactSelectionFold",
     "ReplaySpec",
     "SelectionResult",
-    "StrideSummaryFold",
     "TolerantSelectionFold",
     "iit3_system_partition_fold",
     "iit4_system_partition_fold",
+    "kept_partitions",
     "mechanism_partition_fold",
     "purview_selection_fold",
     "state_selection_fold",

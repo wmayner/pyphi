@@ -12,12 +12,9 @@ from pyphi.campaign import CESShardTask
 from pyphi.campaign import MapSharedPayload
 from pyphi.campaign import MapTask
 from pyphi.campaign import MechanismsShardSpec
-from pyphi.campaign import PartitionStrideShardSpec
+from pyphi.campaign import PartitionRangeShardSpec
 from pyphi.campaign import PurviewRangeShardSpec
-from pyphi.campaign import RunnerCandidate
-from pyphi.campaign import SIAShardSpec
 from pyphi.campaign import SIAShardTask
-from pyphi.campaign import StrideSummary
 from pyphi.campaign import SweepTask
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -146,11 +143,11 @@ def test_ces_shard_task_roundtrip(tmp_path):
             units=8.0,
             memory_bytes=2048,
         ),
-        PartitionStrideShardSpec(
+        PartitionRangeShardSpec(
             mechanism=(0, 1),
             direction="EFFECT",
             purview=(0, 2),
-            stride=(1, 3),
+            partitions=(4, None),
             units=4.0,
             memory_bytes=4096,
         ),
@@ -172,7 +169,7 @@ def test_ces_shard_task_roundtrip(tmp_path):
 
 
 def test_sia_shard_task_roundtrip(tmp_path):
-    for mode, stride in (("stride", (0, 2)), ("whole", None)):
+    for partitions, kind in (((0, 2), "sia_range"), (None, "whole_sia")):
         task = SIAShardTask(
             task_id=2,
             pyphi_version="test",
@@ -181,78 +178,21 @@ def test_sia_shard_task_roundtrip(tmp_path):
             subset=None,
             config_overrides={},
             formalism="IIT_4_0_2026",
-            mode=mode,
-            stride=stride,
+            partitions=partitions,
         )
-        path = tmp_path / f"sia-{mode}.json.gz"
+        assert task.payload_kind == kind
+        path = tmp_path / f"{kind}.json.gz"
         save(task, path)
         assert load(path) == task
 
-    assert SIAShardSpec(mode="whole").payload_kind == "whole_sia"
-    assert SIAShardSpec(mode="stride", stride=(0, 3)).payload_kind == "sia_stride"
-
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
-def test_nonfinite_shard_costs_and_summary_scores_roundtrip(fmt):
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        partition = System(examples.basic_substrate(), (1, 0, 0)).sia().partition
+def test_nonfinite_shard_costs_roundtrip(fmt):
     specs = (
         MechanismsShardSpec(((0,),), units=math.inf),
         PurviewRangeShardSpec((0,), "CAUSE", ((1,),), units=math.inf),
-        PartitionStrideShardSpec((0,), "CAUSE", (1,), (0, 2), units=math.inf),
-        SIAShardSpec(mode="whole", units=math.inf),
+        PartitionRangeShardSpec((0,), "CAUSE", (1,), (0, 2), units=math.inf),
     )
-    summary = StrideSummary(
-        stride=(0, 2),
-        partition_count=2,
-        evaluated_count=1,
-        min_scores=((0, math.inf),),
-        runner_candidates=(RunnerCandidate(0, math.inf, math.nan, partition),),
-    )
-    cell = CellOutput(status="ok", result=specs, summary=summary)
+    cell = CellOutput(status="ok", result=specs)
     restored = serialize.loads(serialize.dumps(cell, format=fmt), format=fmt)
     assert restored.result == specs
-    assert restored.summary.min_scores == summary.min_scores
-    (runner,) = restored.summary.runner_candidates
-    assert runner.phi == math.inf and math.isnan(runner.normalized_phi)
-    assert runner.partition == partition
-
-
-def test_stride_summary_roundtrip(tmp_path):
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
-    ):
-        sia = System(examples.basic_substrate(), (1, 0, 0)).sia()
-    summary = StrideSummary(
-        stride=(0, 2),
-        partition_count=5,
-        evaluated_count=5,
-        tie_indices=(0, 2),
-        min_scores=((0, 0.1), (2, 0.25)),
-        all_scores_present=True,
-        stop_index=None,
-        runner_candidates=(
-            RunnerCandidate(
-                index=2,
-                phi=float(sia.phi),
-                normalized_phi=float(sia.normalized_phi),
-                partition=sia.partition,
-            ),
-        ),
-        scheme="DIRECTED_BI_CUT",
-        pair_key=((1, 0, 0), (0, 1, 1)),
-    )
-    out = CampaignTaskOutput(
-        task_id=0,
-        entries=(CellOutput(status="ok", result=sia, summary=summary),),
-    )
-    save(out, tmp_path / "o.json.gz")
-    loaded = load(tmp_path / "o.json.gz")
-    got = loaded.entries[0].summary
-    assert got is not None
-    assert got.stride == (0, 2)
-    assert got.tie_indices == (0, 2)
-    assert got.min_scores == ((0, 0.1), (2, 0.25))
-    assert got.pair_key == ((1, 0, 0), (0, 1, 1))
-    assert len(got.runner_candidates) == 1
-    assert got.runner_candidates[0].partition == sia.partition

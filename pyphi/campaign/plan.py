@@ -44,10 +44,10 @@ from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskRecord
-from pyphi.campaign.shards import _base_sia_shards
 from pyphi.campaign.shards import _reserve_shards
 from pyphi.campaign.shards import _state_reserve
 from pyphi.campaign.shards import plan_ces_shards
+from pyphi.campaign.shards import plan_sia_shards
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import save_manifest
 from pyphi.campaign.store import substrate_filename
@@ -406,9 +406,9 @@ class CampaignPlan(Displayable, ToPandasMixin):
             The number of tasks of each kind. A sweep has ``"sweep_cells"`` and
             a map has ``"map_items"``. A ``ces`` campaign has ``"mechanisms"``
             (whole mechanisms), ``"purview_range"`` (some purviews of one
-            mechanism), ``"partition_stride"`` (some partitions of one mechanism
+            mechanism), ``"partition_range"`` (some partitions of one mechanism
             and purview), ``"whole_sia"`` (the search for φₛ) and
-            ``"sia_stride"`` (some partitions of the system).
+            ``"sia_range"`` (some partitions of the system).
         """
         counts: dict[str, int] = {}
         for pt in self._planned_tasks:
@@ -416,7 +416,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             if isinstance(t, CESShardTask):
                 k = t.spec.payload_kind
             elif isinstance(t, SIAShardTask):
-                k = "whole_sia" if t.mode == "whole" else "sia_stride"
+                k = t.payload_kind
             else:
                 k = t.kind
             counts[k] = counts.get(k, 0) + 1
@@ -801,7 +801,7 @@ def _cell_sia_specs(
     if reserve.pairs <= 1:
         return specs
     specs = _reserve_shards(specs, reserve)
-    if specs[0].mode == "stride" and reserve.composition:
+    if specs[0].partitions is not None and reserve.composition:
         notices.append(
             f"Cell {index} merge may require {reserve.composition} "
             "additional Composition units"
@@ -947,7 +947,7 @@ def plan_ces(
                 else None
             )
             sia_specs = (
-                _base_sia_shards(system, sia_est, budget, memory_floor)
+                plan_sia_shards(system, sia_est, budget, memory_floor)
                 if sia_est is not None
                 else []
             )
@@ -969,10 +969,6 @@ def plan_ces(
                 "sia_specs": sia_specs,
                 "sia_est": sia_est,
                 "subset": tuple(system.unit_indices),
-                "partition_scheme": config.formalism.iit.system_partition_scheme,
-                "mechanism_partition_scheme": (
-                    config.formalism.iit.mechanism_partition_scheme
-                ),
                 "system_solver": sia_est.system_solver if sia_est is not None else None,
             }
 
@@ -980,7 +976,7 @@ def plan_ces(
     cfg_digests = config_digests(overrides, (cell[1] for cell in cells))
     planned_tasks: list[_PlannedTask] = []
     task_id = 0
-    has_strided_sia = False
+    has_divided_sia = False
     has_whole_sia = False
 
     for cell_index, (label, formalism_, subset, state) in enumerate(cells):
@@ -1019,8 +1015,8 @@ def plan_ces(
             strict,
         )
         for sia_spec in sia_specs:
-            if sia_spec.mode == "stride":
-                has_strided_sia = True
+            if sia_spec.partitions is not None:
+                has_divided_sia = True
             else:
                 has_whole_sia = True
             sia_task = SIAShardTask(
@@ -1031,8 +1027,7 @@ def plan_ces(
                 subset=data["subset"],
                 config_overrides=overrides,
                 formalism=formalism_,
-                mode=sia_spec.mode,
-                stride=sia_spec.stride,
+                partitions=sia_spec.partitions,
             )
             planned_tasks.append(
                 _PlannedTask(
@@ -1050,7 +1045,7 @@ def plan_ces(
         sia_mode = "precomputed"
     elif not congruent or resolution_states is not None:
         sia_mode = "none"
-    elif has_strided_sia:
+    elif has_divided_sia:
         sia_mode = "shards"
     elif has_whole_sia:
         sia_mode = "whole"
@@ -1062,8 +1057,6 @@ def plan_ces(
             label=label,
             formalism=formalism_,
             subset=group_data[key]["subset"],
-            partition_scheme=group_data[key]["partition_scheme"],
-            mechanism_partition_scheme=group_data[key]["mechanism_partition_scheme"],
             mechanisms_admitted=group_data[key]["admitted"],
             mechanisms_connected=group_data[key]["connected"],
             system_solver=group_data[key]["system_solver"],

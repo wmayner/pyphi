@@ -82,26 +82,24 @@ def test_sia_disconnected_substrate(reducible):
 
 def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
     """EDGE_CUT_ALL enumerates every binary edge-cut matrix; sia() must
-    filter the enumeration to disconnecting cuts only before MIP search.
+    evaluate only the cuts that disconnect the system.
 
     Eq. 14 of Albantakis et al. 2023 requires partitions to yield
     non-empty disjoint parts covering all units of the system; edge
-    cuts that don't disconnect the system violate that. The filter is
-    installed inside ``iit4.sia`` when the scheme is ``EDGE_CUT_ALL``.
+    cuts that don't disconnect the system violate that.
     """
     from dataclasses import replace
 
     from pyphi import connectivity
-    from pyphi.partition import system_partitions as real_system_partitions
 
     seen: list = []
+    evaluate_partition = iit4.evaluate_partition
 
-    def capture(*args, **kwargs):
-        partitions = list(real_system_partitions(*args, **kwargs))
-        seen.extend(partitions)
-        return iter(partitions)
+    def capture(partition, *args, **kwargs):
+        seen.append(partition)
+        return evaluate_partition(partition, *args, **kwargs)
 
-    monkeypatch.setattr(iit4, "system_partitions", capture)
+    monkeypatch.setattr(iit4, "evaluate_partition", capture)
 
     with config.override(
         iit=replace(
@@ -111,7 +109,7 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
     ):
         s.sia()
 
-    assert seen, "system_partitions was not invoked"
+    assert seen, "no partition was evaluated"
     for partition in seen:
         cut_system = s.apply_partition(partition)
         assert not connectivity.is_strong(cut_system.proper_cm) or len(s) == 1, (

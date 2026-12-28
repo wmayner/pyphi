@@ -16,19 +16,19 @@ from test.campaign.helpers import load_output
 
 
 @pytest.mark.parametrize(
-    "budget, expected",
+    "formalism, budget, expected",
     [
-        (SPLIT_BUDGET, {"purview_range", "partition_stride"}),
-        (500.0, {"mechanisms", "purview_range"}),
+        ("IIT_3_0", SPLIT_BUDGET, {"purview_range", "partition_range"}),
+        ("IIT_4_0_2026", SPLIT_BUDGET, {"purview_range"}),
+        ("IIT_4_0_2026", 500.0, {"mechanisms", "purview_range"}),
     ],
-    ids=["split", "packed"],
 )
-def test_shard_outputs_align_with_items(tmp_path, budget, expected):
+def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
-        formalisms="IIT_4_0_2026",
+        formalisms=formalism,
         directory=directory,
         units_per_job=budget,
     )
@@ -40,28 +40,13 @@ def test_shard_outputs_align_with_items(tmp_path, budget, expected):
         out = load_output(directory, row["task_id"])
         seen.add("sia" if row["kind"] == "sia_shard" else task.spec.payload_kind)
         if row["kind"] == "sia_shard":
-            assert len(out.entries) >= 1
-            for entry in out.entries:
-                assert entry.summary is not None
-                assert (
-                    entry.summary.tie_indices
-                    or entry.summary.short_circuit
-                    or entry.summary.whole_sia
-                )
-            if len(out.entries) > 1:
-                assert all(entry.summary.pair_key is not None for entry in out.entries)
+            assert len(out.entries) == 1
         elif task.spec.payload_kind == "mechanisms":
             assert len(out.entries) == len(task.spec.mechanisms)
         elif task.spec.payload_kind == "purview_range":
             assert len(out.entries) == len(task.spec.purviews)
-        elif task.spec.payload_kind == "partition_stride":
-            # One entry per specified-state pin.
-            assert len(out.entries) >= 1
-            for entry in out.entries:
-                summary = entry.summary
-                assert summary is not None
-                assert summary.pin_key is not None
-                assert len(summary.min_scores) <= 2
+        else:
+            assert len(out.entries) == 1
     assert seen == expected | {"sia"}
 
 

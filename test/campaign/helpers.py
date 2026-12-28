@@ -16,9 +16,9 @@ requires_slurm_shell = pytest.mark.skipif(
 
 BASIC_STATE = (1, 0, 0)
 
-# On basic_substrate, this splits mechanisms into purview ranges and the
-# most expensive purviews into partition strides. Assert both paths in
-# test_shard_outputs_align_with_items so a change in the cost model is visible.
+# On basic_substrate, this divides the purviews of every mechanism and, under IIT 3.0,
+# the partitions of the most expensive ones. test_shard_outputs_align_with_items asserts
+# both, so that a change in the cost model is visible.
 SPLIT_BUDGET = 110.0
 
 

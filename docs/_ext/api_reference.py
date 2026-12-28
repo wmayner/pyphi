@@ -11,7 +11,6 @@ INTERNAL_MODULES = frozenset(
         "pyphi.cache.policy",
         "pyphi.cache.registry",
         "pyphi.campaign.integrity",
-        "pyphi.campaign.merge",
         "pyphi.campaign.runner",
         "pyphi.campaign.shards",
         "pyphi.campaign.store",

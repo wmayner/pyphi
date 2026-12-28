@@ -14,6 +14,8 @@ from pyphi.campaign import scope_reports
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.direction import Direction
+from pyphi.formalism import queries
 from pyphi.models.explanation import NullResultReason
 from pyphi.relabel import relabel_sia
 from pyphi.scope import AxisScope
@@ -90,8 +92,8 @@ def test_sharded_equals_unsharded(tmp_path, formalism, budget):
     assert result.provenance.wall_time >= 0.0
 
 
-def test_strided_enumerated_sia_equals_unsharded(tmp_path, monkeypatch):
-    """Under an enumerated system partition scheme, SIA strides merge identically."""
+def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
+    """The search for φₛ is divided if it evaluates the partitions one by one."""
     directory = tmp_path / "enum-camp"
     with config.override(
         **presets.by_name["IIT_4_0_2026"],
@@ -110,8 +112,10 @@ def test_strided_enumerated_sia_equals_unsharded(tmp_path, monkeypatch):
     assert manifest["sia_mode"] == "shards"
     assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_shard") > 1
 
+    # ``System.sia`` can save its result in the disk cache, which must not have one
+    # for a part of the partitions.
     def unexpected_full_search(*_args, **_kwargs):
-        pytest.fail("strided search should merge without a whole SIA")
+        pytest.fail("a task for some of the partitions called System.sia")
 
     monkeypatch.setattr(System, "sia", unexpected_full_search)
     _run_all(directory)
@@ -207,8 +211,6 @@ def test_scope_report_includes_the_rounded_self_relation():
         label=0,
         formalism="IIT_4_0_2026",
         subset=tuple(range(11)),
-        partition_scheme="DIRECTED_BI_CUT",
-        mechanism_partition_scheme="DIRECTED_BI_CUT",
         mechanisms_admitted=1,
         mechanisms_connected=1,
     )
@@ -333,6 +335,41 @@ def test_partial_collect_reports_missing_groups(tmp_path):
     report = scope_report(directory)
     assert report.missing_groups == ("mechanism:(1,)",)
     assert {d.mechanism for d in partial.distinctions} == {(2,)}
+
+
+def test_partial_collect_needs_every_range_of_partitions(tmp_path):
+    directory = _campaign(tmp_path, "IIT_3_0")
+    task = next(
+        task
+        for path in sorted((directory / "tasks").glob("task-*.json.gz"))
+        if getattr(task := load(path), "spec", None)
+        and task.spec.payload_kind == "partition_range"
+    )
+    output_path(directory, task.task_id).unlink()
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        partial = collect_one(directory, partial=True)
+    assert scope_report(directory).missing_groups == (
+        f"mechanism:{task.spec.mechanism}",
+    )
+    assert task.spec.mechanism not in partial.scope.mechanisms.explicit
+
+
+def test_purviews_are_compared_as_in_an_undivided_search(tmp_path):
+    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+        system = System(examples.basic_substrate(), BASIC_STATE)
+        direction, mechanism = Direction.EFFECT, (0, 1)
+        purviews = list(system.potential_purviews(direction, mechanism))
+        found = queries.finalize_mice(
+            direction,
+            [system.find_mip(direction, mechanism, purview) for purview in purviews],
+            purviews,
+            system=system,
+            mechanism=mechanism,
+        )
+        expected = system.find_mice(direction, mechanism)
+    assert found.phi == expected.phi
+    assert found.purview == expected.purview
+    assert found.purview_margin == expected.purview_margin
 
 
 def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkeypatch):
