@@ -19,7 +19,6 @@ its Φ is the system-level value ``ces.sia.phi``.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field
@@ -74,49 +73,23 @@ if TYPE_CHECKING:
     from pyphi.relations import Relations
 
 
-def _same_relations(a: Relations, b: Relations, seeds: Iterable | None = None) -> bool:
-    """Return whether two relation collections hold the same relations.
+def _same_relations(a: Relations, b: Relations) -> bool:
+    """Return whether two collections hold the same relations, listed or not.
 
-    The form in which the relations are stored does not matter: a closed-form
-    :class:`~pyphi.relations.AnalyticalRelations` equals the enumerated
-    :class:`~pyphi.relations.ConcreteRelations` over the same distinctions.
-
-    Parameters
-    ----------
-    a, b : Relations
-        The collections to compare.
-    seeds : Iterable, optional
-        For the relations of a Φ-fold, its seed distinctions: every relation
-        must then bind at least one of them.
-
-    Notes
-    -----
-    A closed-form collection is the complete set of relations among its
-    distinctions (or, for a fold, of those incident to the seeds). An
-    enumerated collection equals it exactly when its relations are drawn
-    from that set and there are as many of them, which is decided here
-    without enumerating the closed-form side: the relata of each enumerated
-    relation belong to the distinctions (and bind a seed), the counts agree,
-    and so do the summed φ, which rules out a member that is not a relation.
+    An :class:`~pyphi.relations.AnalyticalRelations` does not list its relations, which
+    are all those among its distinctions, or all those of a Φ-fold. A list is the same if
+    it has as many relations, with the same Σφ_r, and all are among these distinctions.
     """
-
-    analytical, concrete = (a, b) if isinstance(a, AnalyticalRelations) else (b, a)
-    if (
-        type(a) is type(b)
-        or not isinstance(analytical, AnalyticalRelations)
-        or not isinstance(concrete, ConcreteRelations)
+    if isinstance(b, AnalyticalRelations):
+        a, b = b, a
+    if type(a) is type(b) or not (
+        isinstance(a, AnalyticalRelations) and isinstance(b, ConcreteRelations)
     ):
         return a == b
-    if analytical.num_relations() != concrete.num_relations() or not numerics.eq(
-        float(analytical.sum_phi()), float(concrete.sum_phi())
-    ):
-        return False
-    universe = set(analytical.distinctions)
-    seed_set = None if seeds is None else set(seeds)
-    return all(
-        universe.issuperset(relation)
-        and (seed_set is None or not seed_set.isdisjoint(relation))
-        for relation in concrete
+    return (
+        a.num_relations() == b.num_relations()
+        and numerics.eq(a.sum_phi(), b.sum_phi())
+        and all(map(set(a.distinctions).issuperset, b))
     )
 
 
@@ -371,11 +344,7 @@ class CauseEffectStructure(
             return False
         if self.distinctions != other.distinctions:
             return False
-        return _same_relations(
-            self.relations,
-            other.relations,
-            seeds=None if self.relation_closed else self.distinctions,
-        )
+        return _same_relations(self.relations, other.relations)
 
     @property
     def reading_status(self) -> str | None:

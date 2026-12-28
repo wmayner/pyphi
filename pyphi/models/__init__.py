@@ -69,9 +69,6 @@ from .partitions import JointTripartition
 from .partitions import NullCut
 from .partitions import Part
 from .partitions import TotalCut
-from .protocols import AcSIAInterface
-from .protocols import CauseEffectStructureInterface
-from .protocols import SIAInterface
 from .ria import RepertoireIrreducibilityAnalysis
 from .ria import _null_ria as _null_ria
 from .sia import IIT3SystemIrreducibilityAnalysis
@@ -91,12 +88,10 @@ from .state_specification import normalization_factor
 
 __all__ = [
     "AcRepertoireIrreducibilityAnalysis",
-    "AcSIAInterface",
     "AcSystemIrreducibilityAnalysis",
     "Account",
     "CausalLink",
     "CauseEffectStructure",
-    "CauseEffectStructureInterface",
     "Change",
     "Complex",
     "Complexes",
@@ -125,7 +120,6 @@ __all__ = [
     "RepertoireIrreducibilityAnalysis",
     "ResolvedDistinctions",
     "ResultDiff",
-    "SIAInterface",
     "StateSpecification",
     "SystemIrreducibilityAnalysis",
     "SystemStateSpecification",

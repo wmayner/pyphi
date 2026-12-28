@@ -108,8 +108,7 @@ class DomainModelsAndCmp:
         self.sp3 = StateSpecification(
             Direction.EFFECT, (1, 2, 3, 4), (1, 0, 1, 0), 0.4, rep, rep
         )
-        self.d1 = {f"k{i}": float(i) for i in range(20)}
-        self.d2 = {f"k{i}": float(i) for i in range(20)}
+        self.rep1, self.rep2 = rep, rep + 1e-15
 
 
     def time_state_spec_congruent_same_dir(self) -> None:
@@ -118,8 +117,8 @@ class DomainModelsAndCmp:
     def time_state_spec_congruent_diff_dir(self) -> None:
         self.sp1.is_congruent(self.sp3)
 
-    def time_numpy_aware_eq_dict_20(self) -> None:
-        cmp.numpy_aware_eq(self.d1, self.d2)
+    def time_same_array(self) -> None:
+        cmp.same_array(self.rep1, self.rep2)
 
 
 class DisplayRendering:
