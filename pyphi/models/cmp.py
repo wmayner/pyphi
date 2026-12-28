@@ -235,7 +235,10 @@ def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
         try:
             if np.shape(a) != np.shape(b):
                 return False
-            return np.allclose(a, b, rtol=EQUALITY_TOLERANCE, atol=EQUALITY_TOLERANCE)
+            # ``allclose`` is slow, and most arrays that are compared are identical.
+            return np.array_equal(a, b) or np.allclose(
+                a, b, rtol=EQUALITY_TOLERANCE, atol=EQUALITY_TOLERANCE
+            )
         except (ValueError, TypeError):
             return False
     # Sets are unordered, so a positional ``zip`` is meaningless; compare by set
