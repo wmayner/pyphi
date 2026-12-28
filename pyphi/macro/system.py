@@ -278,15 +278,14 @@ class MacroSystem(System):
 
     @cached_property
     def _fingerprint(self) -> bytes:
-        """blake2b-256 digest of the macro system's kernel inputs.
+        """A digest of everything that the repertoires depend on.
 
-        The inherited :attr:`System._fingerprint` is unsound for a macro
-        system: it hashes only the (effect-marginal) macro substrate and would
-        conflate two groupings that share an effect marginal but differ in their
-        cause marginal. This digests both derived marginals the kernel reads —
-        the effect-side macro substrate and the overridden cause marginal
-        (:attr:`macro_cause_marginal`) — plus the state, indices, and partition,
-        so equal fingerprint implies identical repertoires.
+        Systems with the same fingerprint have identical repertoires. It covers the
+        state, the units, the partition and both TPMs: the one for effects, which
+        is the macro substrate, and the one for causes
+        (:attr:`macro_cause_marginal`). :attr:`System._fingerprint` leaves out the
+        second one, because an ordinary system derives it from the first, and two
+        macro systems can differ in it alone.
         """
         assert self.macro_cause_marginal is not None
         ccm = self.macro_cause_marginal

@@ -534,8 +534,8 @@ class TestSpecifiedStateAxis:
 
         ``specified_state_evaluations`` counts the candidate states scored
         across the cause and effect repertoires (``2 * state_space_size``),
-        while the closed-form forward repertoire kernels evaluate the full
-        state space in a constant number of ``effect_repertoire`` calls.
+        while the search evaluates all states with a fixed number of calls
+        of ``effect_repertoire``.
         """
         from pyphi.core import repertoire_algebra as ra
         from pyphi.formalism.iit4 import system_intrinsic_specification

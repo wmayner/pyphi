@@ -122,7 +122,7 @@ def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
         _assert_covered([spec.partitions for spec in specs], 6)
         assert all(spec.units <= 80 for spec in specs)
 
-    # A 10-unit ring is searched by dynamic programming.
+    # The search for a 10-unit ring doesn't go through the partitions one by one.
     from pyphi.substrate_generator import build_substrate
     from pyphi.substrate_generator import ising
 
@@ -247,7 +247,7 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
     assert {len(purview) for purview in listed} == {1, 2}
 
 
-def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
+def test_searches_that_do_not_list_the_partitions_are_not_divided():
     """The table of 8 units and the search over (6, 6) pairs are not divided."""
     from pyphi import Substrate
     from test.golden.perf_fixtures import noisy_ring

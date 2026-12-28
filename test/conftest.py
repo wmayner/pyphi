@@ -121,8 +121,8 @@ def _forced_dispatch(
         "chunksize": chunksize,
         "sequential_threshold": 1,
     }
-    # Table kernels evaluate all partitions in one process. Exercise the
-    # general partition search that actually has a worker dispatch path.
+    # The search with tables runs in one process. Only the general search
+    # sends partitions to workers.
     with (
         pytest.MonkeyPatch.context() as patch,
         _tables.disabled(),

@@ -124,9 +124,10 @@ def test_count_calls_releases_profiler_after_failure():
 
 @pytest.mark.parametrize("preset", ["iit4_2026", "iit3"])
 def test_inner_loops_skip_the_public_unit_coercion(preset):
-    """The mechanism-partition sweep passes sorted index tuples and calls the
-    kernel directly; routing it through the System methods, which coerce
-    their arguments, cost a quarter of an analysis's time."""
+    """The partitions of a mechanism are evaluated without the methods of System.
+
+    Those check their arguments each time, which took a quarter of the time of
+    an analysis."""
     substrate = examples.basic_substrate()
     with config.override(**getattr(presets, preset)):
         counts = count_calls(

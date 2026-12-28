@@ -96,7 +96,7 @@ def test_units_of_candidates_with_tied_big_phi_stay_available():
 
 
 def test_big_phi_is_not_computed_if_all_fingerprints_are_equal():
-    """Identical kernel fingerprints ⇒ Φ ties by bit-identity: no ces() runs."""
+    """Systems with the same fingerprint have the same Φ, so ces() never runs."""
     _StubSystem.calls = 0
     fp = b"same-digest"
     a = _candidate({0, 1}, 1.0, big_phi=2.0, fingerprint=fp)

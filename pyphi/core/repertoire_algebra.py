@@ -1602,7 +1602,7 @@ def _build_state_specification(
     return ties[0]
 
 
-# ---- purview enumeration (kernel) ----
+# ---- potential purviews ----
 
 
 def potential_purviews(

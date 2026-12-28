@@ -126,10 +126,9 @@ class TestOtherBackgrounds:
 
 class TestCacheFreshness:
     def test_same_system_object_respects_config_flip(self, substrate):
-        # The option is read at compute time: a System built (and computed
-        # on) under one convention must produce the other convention's
-        # values inside an override — through both the System-level caches
-        # and the kernel memo cache.
+        # The option is read when a repertoire is computed. A System that has
+        # already computed one under one convention must give the values of
+        # the other inside an override, in spite of its caches.
         s = _system(substrate)
         before = s.cause_repertoire((0,), (1,)).squeeze()
         assert before == pytest.approx(CAUSE_REP_MARGINALIZED)
@@ -164,7 +163,7 @@ class TestCacheFreshness:
             assert rep == pytest.approx(expected)
 
 
-class TestKernelOperation:
+class TestCauseTPM:
     def test_conditioned_factors_match_eq4_on_conditioned_tpm(self, substrate):
         # The direct construction equals the Eq. 4 machinery run on the
         # background-conditioned TPM (the weight degenerates to exactly 1).

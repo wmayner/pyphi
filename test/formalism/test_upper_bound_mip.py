@@ -1,4 +1,4 @@
-"""Tests for IIT 4.0 heuristic certified upper-bound MIP search (``mip_search='UPPER_BOUND'``)."""
+"""Tests of the faster partition search (``mip_search="UPPER_BOUND"``)."""
 
 from __future__ import annotations
 

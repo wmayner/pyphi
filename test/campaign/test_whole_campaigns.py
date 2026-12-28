@@ -181,7 +181,7 @@ def test_callable_compute_rich_payload_roundtrip(tmp_path):
     assert payload["pair"] == (1, True, None)
 
 
-# ---- 70-unit UPPER_BOUND, DP SIA planning, connected workloads ----
+# ---- Networks of 70 units, undivided searches, connected mechanisms ----
 
 
 def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
@@ -218,16 +218,16 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert sweep_plan.total_units > 0.0
 
-    # 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of ranges.
+    # The analysis of a ring of 10 units is one task, not hundreds of ranges.
     ring10 = _ring_substrate(10, radius=1)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        dp_plan = Campaign.ces(
+        plan10 = Campaign.ces(
             ring10,
             states=(0,) * 10,
             scope=CESScope.up_to_order(1),
             units_per_job=100.0,
         )
-        assert dp_plan.task_kinds().get("whole_sia") == 1
+        assert plan10.task_kinds().get("whole_sia") == 1
 
 
 # ---- Errors before a task's computation starts ----

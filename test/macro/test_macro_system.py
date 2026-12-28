@@ -390,11 +390,10 @@ class TestPaperExample2:
 
 
 def test_macro_fingerprint_distinguishes_macro_from_plain_and_is_deterministic():
-    """Regression: the macro cause marginal must enter the kernel-cache key.
+    """The fingerprint of a macro system covers its TPM for causes.
 
-    The inherited System._fingerprint hashes only the (effect-marginal)
-    macro substrate, so a macro system and a plain System on that same substrate
-    would collide and conflate cause repertoires in the kernel cache.
+    System._fingerprint covers only the substrate, which a macro system and an
+    ordinary System can share although their cause repertoires differ.
     """
     m = _cg_macro_system()
     plain = System(m.substrate, m.state)

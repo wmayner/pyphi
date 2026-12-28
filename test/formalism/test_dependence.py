@@ -805,7 +805,7 @@ def test_unused_cm_edge_to_constant_unit_does_not_change_phi_issue_164(preset):
             d = next(d for d in analysis.distinctions if tuple(d.mechanism) == (0,))
             assert tuple(d.effect.purview) == (1,)
             assert [tuple(t.purview) for t in d.effect.purview_ties] == [(1,)]
-        # General partition path (kernels disabled) matches exactly.
+        # So does the general search.
         with _tables.disabled():
             analysis = pyphi.analyze(Substrate(tpm, cm=None), (0, 0, 0))
             assert float(analysis.big_phi) == pytest.approx(2.330075, abs=1e-6)

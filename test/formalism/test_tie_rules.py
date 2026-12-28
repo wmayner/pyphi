@@ -186,7 +186,7 @@ def test_equal_signed_normalized_scores_pick_same_cut_across_unit_orders(preset:
     # For 000, exactly two cuts of weights 2 and 4 give partitioned probability
     # (3/4)^3 (17/16)^w. All other cuts give less for their weight. Canonical
     # PARTITION_LEX selects the same physical cut (and signed_phi) across all
-    # six unit orders, both with fast kernels and with kernels disabled.
+    # six unit orders, with the tables and with the general search.
     from pyphi.formalism.iit4 import _tables
 
     numerators = np.array(

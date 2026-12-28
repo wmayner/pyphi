@@ -88,8 +88,8 @@ def _evaluate_partition_iit4(
     from pyphi.models import RepertoireIrreducibilityAnalysis
     from pyphi.utils import state_of
 
-    # The kernel directly: units here are already sorted index tuples, so
-    # the System methods' coercion would only cost time in this inner loop.
+    # Not the method of System: these units are already sorted indices, and
+    # checking them again would only cost time in this inner loop.
     if repertoire is None:
         repertoire = ra.repertoire(system, direction, mechanism, purview)
 

@@ -182,7 +182,7 @@ class IIT3Formalism:
         if repertoire is None:
             from pyphi.core import repertoire_algebra as ra
 
-            # The kernel directly: these units are already sorted indices.
+            # Not the method of System: these units are already sorted indices.
             repertoire = ra.repertoire(system, direction, mechanism, purview)
         if partitioned_repertoire is None:
             partitioned_repertoire_kwargs = partitioned_repertoire_kwargs or {}
