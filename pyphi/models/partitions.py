@@ -1411,5 +1411,5 @@ class JointTripartition(JointPartition):
     __slots__ = ()
 
 
-type SystemPartition = DirectedBipartition | EdgeCut | NullCut
-"""A partition of a system, or a :class:`NullCut` if it has none."""
+type SystemPartition = DirectedBipartition | DirectedJointPartition | EdgeCut | NullCut
+"""A partition of a system or a transition, or a :class:`NullCut` if it has none."""

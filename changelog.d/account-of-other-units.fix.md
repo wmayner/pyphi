@@ -1,0 +1,1 @@
+`pyphi.actual.account` and `pyphi.actual.events` raise a `ValueError` for a mechanism with a unit that is not on its side of the transition, as `Transition.find_causal_link` does. They left it out, which looked as if it had no cause and no effect.

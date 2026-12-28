@@ -1576,6 +1576,29 @@ def test_sia_of_a_partitioned_transition_is_refused():
         assert actual.sia(partitioned.apply_partition(None)) == actual.sia(transition)
 
 
+def test_mechanisms_outside_the_transition_are_refused():
+    """An empty account would say that they have no cause and no effect."""
+    substrate, state = examples.basic_substrate(), (1, 0, 0)
+    transition = actual.Transition(substrate, state, (0, 0, 1), ("A", "B"), ("C",))
+    with IIT_4_CONFIG:
+        with pytest.raises(ValueError, match="A is not one of the CAUSE mechanisms"):
+            actual.account(transition, Direction.CAUSE, mechanisms=["A"])
+        with pytest.raises(ValueError, match="AC is not one of the mechanisms"):
+            actual.account(transition, mechanisms=["A", ("A", "C")])
+        with pytest.raises(ValueError, match="C is not one of the CAUSE mechanisms"):
+            actual.events(
+                substrate,
+                state,
+                (0, 0, 1),
+                (1, 1, 0),
+                subset=("A", "B"),
+                mechanisms=["C"],
+            )
+        # Each of these is on one side.
+        account = actual.account(transition, mechanisms=["A", "C"])
+        assert {link.mechanism for link in account} <= {(0,), (2,)}
+
+
 def test_signed_account_excludes_zero_alpha():
     substrate = Substrate([[0.5], [0.5]], cm=[[1]])
     transition = actual.Transition(substrate, (0,), (1,), (0,), (0,))
