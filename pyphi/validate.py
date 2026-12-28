@@ -496,12 +496,20 @@ def system_partition(partition: _PartitionBase, unit_indices: Sequence[int]) -> 
 
     Raises
     ------
+    TypeError
+        If it is not a partition.
     ValueError
         If the partition contains any other unit or lacks one of these.
     """
-    if set(partition.indices) != set(unit_indices):
+    indices = getattr(partition, "indices", None)
+    if indices is None:
+        raise TypeError(
+            "the partition of a system must be an object such as "
+            f"pyphi.models.DirectedBipartition; got {partition!r}"
+        )
+    if set(indices) != set(unit_indices):
         raise ValueError(
-            f"the partition is one of units {tuple(partition.indices)}, but the "
+            f"the partition is one of units {tuple(indices)}, but the "
             f"system consists of units {tuple(unit_indices)}"
         )
 

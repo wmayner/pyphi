@@ -30,6 +30,7 @@ from . import utils
 from . import validate
 from ._substrate_search import possible_complexes
 from ._substrate_search import reachable_systems
+from ._units import in_order
 from .conf import config
 from .conf import presets
 from .conf import reject_unknown_kwargs
@@ -196,6 +197,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 self._coerce_joint_array(tpm), state_space=state_space
             )
 
+        if not table.n_units:
+            raise ValueError("a substrate needs at least one unit")
         self._unit_indices = tuple(range(table.n_units))
         self._unit_labels = UnitLabels(unit_labels, self._unit_indices)
         # Only the inputs that have an effect count, whatever the form of the TPM.
@@ -224,73 +227,41 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def _coerce_joint_array(tpm: ArrayLike | None) -> NDArray[np.float64]:
         """Return the transition probabilities as an array with one axis for each unit.
 
-        All forms of ``tpm`` that :class:`Substrate` accepts are converted. The values
-        are checked later, when the :class:`~pyphi.core.tpm.factored.FactoredTPM` is
-        created.
+        This converts the two-dimensional forms. Other shapes, and the values, are
+        checked by :meth:`FactoredTPM.from_joint
+        <pyphi.core.tpm.factored.FactoredTPM.from_joint>`.
         """
         try:
-            arr = np.asarray(tpm, dtype=np.float64)
+            array = np.asarray(tpm, dtype=np.float64)
         except (TypeError, ValueError) as error:
             raise ValueError(f"tpm is not an array of probabilities: {error}") from None
-        # Explicit-alphabet shape: (*alphabet_sizes, n_units, max_alphabet).
-        # Detected when ndim == n + 2 with a leading per-axis alphabet block.
-        # For binary substrates that's (2, ..., 2, n, 2) where ndim == n + 2
-        # and the second-to-last axis equals n.
-        if arr.ndim >= 3:
-            n_candidate = int(arr.shape[-2])
-            if (
-                arr.ndim == n_candidate + 2
-                and all(s >= 2 for s in arr.shape[:n_candidate])
-                and arr.shape[-1] == max(arr.shape[:n_candidate])
-            ):
-                return arr
-
-        # Otherwise normalize 2-D state-by-unit / state-by-state / binary
-        # multidimensional forms to multidimensional state-by-unit. A square
-        # 2-D array is state-by-state; everything else reshapes directly (the
-        # reshape is idempotent for already-multidimensional input).
-        #
-        # A non-square 2-D array can only be a binary state-by-unit TPM, which
-        # needs one row per input state: 2**n rows for n columns. Anything
-        # else (e.g. 8 rows for 2 columns) would be silently reshaped into a
-        # TPM over the wrong number of units.
-        if arr.ndim == 2 and arr.shape[0] != arr.shape[1]:
-            rows, n = arr.shape
-            if n == 2**rows:
+        if array.ndim != 2:
+            return array
+        rows, columns = array.shape
+        if rows == columns:
+            if rows < 2 or rows & (rows - 1):
                 raise ValueError(
-                    f"cannot interpret a TPM with shape {arr.shape}: it has a row for "
-                    "each unit and a column for each state. Give its transpose, with a "
-                    "row for each state."
-                )
-            if rows != 2**n:
-                raise ValueError(
-                    f"cannot interpret a TPM with shape {arr.shape} as a 2-D "
-                    f"state-by-unit TPM: expected 2**{n} = {2**n} rows for "
-                    f"{n} (binary) units. {MULTIVALUED_FORMS}"
-                )
-        if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
-            # State-by-state → state-by-unit silently drops any conditional
-            # dependence between units; reject dependent TPMs unless opted out.
-            n_states = int(arr.shape[0])
-            if n_states < 2 or n_states & (n_states - 1):
-                raise ValueError(
-                    f"a state-by-state TPM with {n_states} states cannot describe "
+                    f"a state-by-state TPM with {rows} states cannot describe "
                     "binary units, which need 2**n states for n units. "
                     f"{MULTIVALUED_FORMS}"
                 )
             return convert._binary_marginals(
-                checked_state_by_state(arr),
+                checked_state_by_state(array),
                 check_independence=config.infrastructure.validate_conditional_independence,
             )
-        try:
-            return convert.to_multidimensional(arr)
-        except ValueError as error:
+        if columns == 2**rows:
             raise ValueError(
-                f"cannot interpret a TPM with shape {arr.shape}: accepted "
-                "forms are multidimensional state-by-unit (2, ..., 2, n), "
-                "2-D state-by-unit (2**n, n), square state-by-state "
-                f"(S, S). {MULTIVALUED_FORMS}"
-            ) from error
+                f"cannot interpret a TPM with shape {array.shape}: it has a row for "
+                "each unit and a column for each state. Give its transpose, with a "
+                "row for each state."
+            )
+        if rows != 2**columns:
+            raise ValueError(
+                f"cannot interpret a TPM with shape {array.shape} as a 2-D "
+                f"state-by-unit TPM: expected 2**{columns} = {2**columns} rows for "
+                f"{columns} (binary) units. {MULTIVALUED_FORMS}"
+            )
+        return convert.to_multidimensional(array)
 
     @property
     def tpm(self) -> FactoredTPM:
@@ -1009,7 +980,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         for edge in edges:
             if isinstance(edge, str):
                 raise TypeError("each edge must be a (source, target) pair")
-            source, target = edge
+            source, target = in_order("units of an edge", edge)
             (i,) = self.unit_labels.coerce_to_indices((source,))
             (j,) = self.unit_labels.coerce_to_indices((target,))
             cuts[j].add(i)

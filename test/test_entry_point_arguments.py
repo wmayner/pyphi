@@ -1,17 +1,21 @@
-"""The candidate system is named ``subset`` everywhere, and the analysis
-methods on ``Substrate`` and ``System`` reject keyword arguments they do not
-use instead of ignoring them."""
+"""The candidate system is named ``subset`` everywhere, the analysis methods on
+``Substrate`` and ``System`` reject keyword arguments they do not use instead of
+ignoring them, and values that cannot be right are errors."""
 
+import numpy as np
 import pytest
 
 import pyphi
 from pyphi import actual
+from pyphi import convert
 from pyphi import examples
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
 from pyphi.relations import all_relations
 from pyphi.relations import relations
+from pyphi.substrate_generator import build_substrate
+from pyphi.substrate_generator import create_substrate
 
 
 def test_substrate_sia_takes_subset_like_analyze():
@@ -45,6 +49,70 @@ def test_substrate_sia_takes_subset_like_analyze():
 def test_unknown_keywords_raise(call):
     with pytest.raises(TypeError, match=r"bogus|partition_schme|indices"):
         call(examples.iit4_2023_fig1a_substrate())
+
+
+TPM = np.full((4, 2), 0.3)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda _: pyphi.Substrate(TPM, unit_labels=set("AB")),
+        lambda _: pyphi.Substrate(TPM, state_space={"OFF", "ON"}),
+        lambda _: pyphi.Substrate(TPM, state_space=[{"OFF", "ON"}] * 2),
+        lambda _: pyphi.Substrate.from_factors([TPM[:2]] * 2, [{0}, {1}]),
+        lambda units: pyphi.Substrate(TPM).lesion([units]),
+        lambda units: pyphi.Substrate(TPM).tpm.subtpm(units, (0, 1)),
+        lambda _: build_substrate({"or", "and"}, np.ones((2, 2))),
+        lambda units: create_substrate(
+            [
+                {
+                    "mechanism": "sigmoid",
+                    "inputs": units,
+                    "params": {"input_weights": (0.2, 0.8)},
+                }
+            ]
+            * 2
+        ),
+    ],
+)
+def test_a_set_is_refused_where_the_order_matters(call):
+    """The order of a set can differ from one run of Python to the next."""
+    with pytest.raises(TypeError, match=r"the order of the .* matters"):
+        call({0, 1})
+
+
+@pytest.mark.parametrize(
+    ("call", "error", "message"),
+    [
+        (lambda _: pyphi.Substrate(marginals=[]), ValueError, "at least one unit"),
+        (lambda _: pyphi.Substrate(0.5), ValueError, "accepted forms"),
+        (lambda _: pyphi.Substrate([0.1, 0.9]), ValueError, "accepted forms"),
+        # The number of entries would be right for three binary units.
+        (
+            lambda _: pyphi.Substrate(np.full((2, 4, 3), 0.3)),
+            ValueError,
+            "accepted forms",
+        ),
+        (
+            lambda s: pyphi.System(s, (1, 0, 0), partition="x"),
+            TypeError,
+            "DirectedBipartition; got 'x'",
+        ),
+        (lambda s: s.tpm.subtpm((0, 0), (0, 1)), ValueError, "more than once"),
+        (lambda _: convert.le_index2state(4, 2), ValueError, "0 to 3; got 4"),
+        (lambda _: convert.le_index2state(-1, 2), ValueError, "0 to 3; got -1"),
+        (lambda _: convert.state2le_index((0.9, 1)), ValueError, "got 0.9"),
+        (
+            lambda _: convert.to_multidimensional(np.full((2, 4, 3), 0.3)),
+            ValueError,
+            r"shape \(2, 4, 3\)",
+        ),
+    ],
+)
+def test_impossible_values_are_refused(call, error, message):
+    with pytest.raises(error, match=message):
+        call(examples.basic_substrate())
 
 
 def test_iit4_sia_rejects_unknown_keywords():

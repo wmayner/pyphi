@@ -169,12 +169,11 @@ def state2le_index(state):
     """
     index = 0
     for shift, unit_state in enumerate(state):
-        bit = int(unit_state)
-        if bit not in (0, 1):
+        if unit_state not in (0, 1):
             raise ValueError(
                 f"state entries must be binary (0 or 1); got {unit_state!r}"
             )
-        index |= bit << shift
+        index |= int(unit_state) << shift
     return index
 
 
@@ -196,6 +195,11 @@ def le_index2state(i, n_units):
     tuple of int
         The state of each unit, 0 or 1.
 
+    Raises
+    ------
+    ValueError
+        If the units have no state with this number.
+
     Examples
     --------
     >>> le_index2state(1, 5)
@@ -203,7 +207,12 @@ def le_index2state(i, n_units):
     >>> le_index2state(7, 8)
     (1, 1, 1, 0, 0, 0, 0, 0)
     """
-    return tuple((i >> n) & 1 for n in range(n_units))
+    if not 0 <= i < 2**n_units:
+        raise ValueError(
+            f"the states of {n_units} binary units have the numbers 0 to "
+            f"{2**n_units - 1}; got {i}"
+        )
+    return tuple(int(i >> n) & 1 for n in range(n_units))
 
 
 def be_index2state(i, n_units):
@@ -303,7 +312,8 @@ def to_multidimensional(tpm):
     Raises
     ------
     ValueError
-        If the number of rows is not a power of two.
+        If the number of rows is not a power of two, or if an axis for a unit's current
+        state does not have size 2.
 
     Notes
     -----
@@ -320,6 +330,11 @@ def to_multidimensional(tpm):
     """
     # Cast to float np.array
     tpm = np.array(tpm, dtype=float)
+    if tpm.ndim != 2 and tpm.shape[:-1] != (2,) * (tpm.ndim - 1):
+        raise ValueError(
+            "a state-by-unit TPM of binary units has a row for each state or an axis of "
+            f"size 2 for each unit; got shape {tpm.shape}"
+        )
     # Get the number of units in the previous state
     n_prev = assume_integer(log2(np.prod(tpm.shape[:-1])))
     # Get the number of units in the next state
