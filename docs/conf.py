@@ -2,20 +2,25 @@
 
 import inspect
 import os
+import re
 import sys
 from importlib import import_module
 from importlib.metadata import metadata
+from itertools import chain
 from operator import attrgetter
 from pathlib import Path
+from typing import get_origin
 
+from sphinx.domains.python import PyObject
 from sphinx.util import logging
 
 # Keep the import-time welcome banner out of autodoc's import of pyphi.
 os.environ["PYPHI_WELCOME_OFF"] = "1"
 
-# The Selenized code-block styles live in _ext; register them under the names
-# the theme options use.
+# The Selenized code-block styles are defined in _ext; register them under the
+# names the theme options use.
 sys.path.insert(0, str(Path(__file__).parent / "_ext"))
+from api_reference import INTERNAL_MODULES, UNLISTED_BASES
 from pygments import styles as _pygments_styles
 
 for _cls, _name in (
@@ -80,6 +85,8 @@ nb_execution_raise_on_error = True
 # Drop stderr stream output (e.g. the tqdm/ipywidgets notice) from rendered
 # pages; genuine cell errors still fail the build via raise_on_error above.
 nb_output_stderr = "remove"
+# Show everything that a cell prints in one box, however slowly it is printed.
+nb_merge_streams = True
 
 # --- Hover tooltips ----------------------------------------------------------
 
@@ -103,12 +110,25 @@ tippy_props = {
 # --- API reference ----------------------------------------------------------
 
 autosummary_generate = True
+autosummary_context = {
+    "internal_modules": INTERNAL_MODULES,
+    "unlisted_bases": ", ".join(UNLISTED_BASES),
+}
 # A module can be documented under both its public aliases and its defining
 # name. Keep source links on the definitions so viewcode uses one namespace
 # for the return links on each source page.
 viewcode_follow_imported_members = False
 autodoc_member_order = "bysource"
 autodoc_typehints = "description"
+# Don't list the parameters that a docstring leaves out, such as the fields of a data
+# class, which its docstring describes as attributes.
+autodoc_typehints_description_target = "documented_params"
+autodoc_preserve_defaults = True
+strip_signature_backslash = True
+# One parameter per line if the signature is longer than this.
+maximum_signature_line_length = 88
+# "On this page" lists the members of a class without repeating the name of the class.
+toc_object_entries_show_parents = "hide"
 napoleon_use_rtype = False
 napoleon_use_ivar = True
 napoleon_google_docstring = False
@@ -121,8 +141,6 @@ napoleon_google_docstring = False
 autosummary_filename_map = {
     "pyphi.relations.relation": "pyphi.relations.relation-function",
     "pyphi.relations.relations": "pyphi.relations.relations-function",
-    "pyphi.mcp.content.TOPICS": "pyphi.mcp.content.TOPICS-attribute",
-    "pyphi.mcp.content.topics": "pyphi.mcp.content.topics-function",
     "pyphi.Analysis": "pyphi.Analysis-class",
 }
 
@@ -261,26 +279,84 @@ def _check_public_exports(_app, env):
                 logging.getLogger(__name__).warning("Missing API entry for %s", public)
 
 
-def _resolve_reexport(app, env, node, contnode):
-    """Link a public Python alias to the documented definition, keeping its label."""
+def _definitions(target):
+    """Yield the names under which the object with a public name can be documented."""
+    path = target.removeprefix("pyphi.")
+    parent, _, attribute = path.rpartition(".")
+    # Fields and properties don't know where they are defined, but their class does.
+    for name, suffix in ((path, ""), (parent, f".{attribute}")):
+        try:
+            yield _definition(attrgetter(name)(sys.modules["pyphi"])) + suffix
+        except (AttributeError, KeyError):
+            continue
+
+
+def _resolve_reference(app, env, node, contnode):
+    """Link a name to the definition that is documented, keeping its label.
+
+    The name can be a public alias, such as ``pyphi.macro.complexes``, or relative to
+    the module or class whose docstring mentions it.
+    """
     if node.get("refdomain") != "py":
         return None
-    target = node["reftarget"]
-    if not target.startswith("pyphi."):
+    target, module = node["reftarget"], node.get("py:module") or ""
+    if target.startswith("pyphi."):
+        targets = [target]
+    elif module.startswith("pyphi"):
+        targets = [f"{module}.{node.get('py:class')}.{target}", f"{module}.{target}"]
+    else:
         return None
-    try:
-        obj = attrgetter(target.removeprefix("pyphi."))(sys.modules["pyphi"])
-        definition = _definition(obj)
-    except (AttributeError, KeyError):
+    for definition in chain.from_iterable(map(_definitions, targets)):
+        if definition.startswith("pyphi.") and (
+            link := env.get_domain("py").resolve_xref(
+                env,
+                node["refdoc"],
+                app.builder,
+                node["reftype"],
+                definition,
+                node,
+                contnode,
+            )
+        ):
+            return link
+    return None
+
+
+def _list_documented_bases(app, _name, _obj, _options, bases):
+    """Leave the base classes that have no page out of the "Bases:" line."""
+
+    def is_documented(base):
+        base = get_origin(base) or base
+        if base.__module__.partition(".")[0] in sys.stdlib_module_names:
+            return True
+        stub = f"reference/_autosummary/{_definition(base)}.rst"
+        return Path(app.srcdir, stub).exists()
+
+    bases[:] = [base for base in bases if is_documented(base)] or [object]
+
+
+def _omit_long_constructor(app, what, name, obj, _options, signature, annotation):
+    """Leave out a long constructor signature that the docstring says nothing about.
+
+    The docstring of a class that PyPhi creates, such as a result, describes its
+    attributes and has no "Parameters" section. The arguments would only list the
+    attributes again, one to a line, above the description.
+    """
+    limit = app.config.maximum_signature_line_length
+    if what != "class" or not signature or len(name + signature) <= limit:
         return None
-    if definition == target or not definition.startswith("pyphi."):
+    if re.search(r"^Parameters\n-+$", inspect.getdoc(obj) or "", re.MULTILINE):
         return None
-    return env.get_domain("py").resolve_xref(
-        env, node["refdoc"], app.builder, node["reftype"], definition, node, contnode
-    )
+    return "", annotation
 
 
 def setup(app):
+    # Sphinx's title for the attributes that a docstring lists is "Variables".
+    for field in PyObject.doc_field_types:
+        if field.name == "variable":
+            field.label = "Attributes"
     app.connect("env-updated", _check_public_exports)
-    app.connect("missing-reference", _resolve_reexport, priority=400)
+    app.connect("missing-reference", _resolve_reference, priority=400)
+    app.connect("autodoc-process-bases", _list_documented_bases)
+    app.connect("autodoc-process-signature", _omit_long_constructor)
     app.connect("build-finished", _write_redirects)
