@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import struct
+
 import pytest
 
 from pyphi import System
@@ -43,6 +45,26 @@ def test_ces_disk_hit_equals_recompute(tmp_path, monkeypatch):
         cold = examples.basic_system().ces()
         warm = examples.basic_system().ces()
     assert warm == cold
+
+
+def test_a_damaged_file_is_not_used(tmp_path, monkeypatch):
+    _fresh_cache(tmp_path, monkeypatch)
+    with config.override(**presets.iit4_2023, disk_cache_results=True):
+        system = examples.iit4_2023_fig1a_system()
+        phi = system.sia().phi
+        assert phi > 0
+        (file,) = (tmp_path / "results").iterdir()
+        data = file.read_bytes()
+        encoded = struct.pack(">d", float(phi))
+        position = data.find(encoded)
+        assert position >= 0
+        while position >= 0:
+            damaged = bytearray(data)
+            damaged[position + 2] ^= 1
+            file.write_bytes(damaged)
+            assert system.sia().phi == phi
+            position = data.find(encoded, position + 1)
+    assert disk._RESULT_DISK_CACHE.hits == 0
 
 
 def test_xor_disk_hit_preserves_alternative_partition_groups(tmp_path, monkeypatch):

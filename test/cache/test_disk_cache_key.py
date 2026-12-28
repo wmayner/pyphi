@@ -191,7 +191,8 @@ def test_disk_cache_reports_the_size_of_its_files(tmp_path, monkeypatch):
     try:
         assert cache.info().nbytes == 0
         cache.put("entry1", b"hello world")
-        assert cache.info().nbytes == len(b"hello world")
+        (file,) = (tmp_path / "nbytes_sub").iterdir()
+        assert cache.info().nbytes == file.stat().st_size > 0
         cache.clear()
         assert cache.info().nbytes == 0
     finally:

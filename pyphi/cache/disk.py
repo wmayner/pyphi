@@ -18,7 +18,8 @@ is computed without the cache, with a warning in the log:
 - The analysis is called with arguments other than ``partition_scheme``,
   ``parallel`` and ``progress``.
 
-A file that cannot be read is ignored, and its result is computed again.
+A file that cannot be read or is damaged is ignored, and its result is computed
+again.
 """
 
 from __future__ import annotations
@@ -79,8 +80,15 @@ def _warn_bypass(reason: str) -> None:
     log.warning("Disk result cache bypassed (%s). Computing the result.", reason)
 
 
+_CHECKSUM_SIZE = 16
+
+
+def _checksum(data: bytes) -> bytes:
+    return hashlib.blake2b(data, digest_size=_CHECKSUM_SIZE).digest()
+
+
 class DiskCache:
-    """A cache that keeps each entry in a file.
+    """A cache that keeps each entry in a file, with a checksum to notice damage.
 
     :func:`pyphi.cache.clear_all` does not empty it. To delete the files, use
     :meth:`clear` or ``pyphi.cache.clear(name)``.
@@ -116,20 +124,27 @@ class DiskCache:
         return constants.DISK_CACHE_LOCATION / self._subdir
 
     def get(self, key: str) -> bytes | None:
-        """Return the contents of an entry, or ``None`` if it cannot be read."""
-        try:
-            data = (self._dir / key).read_bytes()
-        except FileNotFoundError:
-            with self._lock:
+        """Return an entry, or ``None`` if there is none or its file is damaged."""
+        data = self._read(key)
+        with self._lock:
+            if data is None:
                 self.misses += 1
+            else:
+                self.hits += 1
+        return data
+
+    def _read(self, key: str) -> bytes | None:
+        try:
+            content = (self._dir / key).read_bytes()
+        except FileNotFoundError:
             return None
         except OSError as exc:
             _warn_bypass(f"read failed: {exc.strerror}")
-            with self._lock:
-                self.misses += 1
             return None
-        with self._lock:
-            self.hits += 1
+        checksum, data = content[:_CHECKSUM_SIZE], content[_CHECKSUM_SIZE:]
+        if checksum != _checksum(data):
+            _warn_bypass("damaged file")
+            return None
         return data
 
     def put(self, key: str, data: bytes) -> None:
@@ -139,7 +154,7 @@ class DiskCache:
         # writing the same key must not collide on the temp path.
         tmp = self._dir / f".{key}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
         try:
-            tmp.write_bytes(data)
+            tmp.write_bytes(_checksum(data) + data)
             tmp.replace(self._dir / key)
         finally:
             tmp.unlink(missing_ok=True)
