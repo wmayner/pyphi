@@ -35,6 +35,7 @@ from threading import RLock
 from typing import Any
 from typing import Literal
 
+from pyphi._files import write_text
 from pyphi.conf._field_routing import _COLLIDING_FORMALISM_FIELDS
 from pyphi.conf._field_routing import _LAYER_FIELD_NAMES
 from pyphi.conf._field_routing import FIELD_TO_LAYER
@@ -529,7 +530,7 @@ class _GlobalConfig:
         path : str or Path
             Where to write. An existing file is replaced.
         """
-        Path(path).write_text(f"{self!r}\n", encoding="utf-8")
+        write_text(Path(path), f"{self!r}\n")
 
     def __getitem__(self, path: str) -> Any:
         """Return the value of an option, given its name or path.

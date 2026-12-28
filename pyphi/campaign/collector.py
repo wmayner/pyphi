@@ -18,6 +18,7 @@ from typing import Any
 
 import pandas as pd
 
+from pyphi._files import write_text
 from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
@@ -36,7 +37,6 @@ from pyphi.campaign.models import ScopeReport
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
-from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import inspect_status
 from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import resolution_state_filename
@@ -633,7 +633,7 @@ def _collect_ces(
         ]
     }
     try:
-        atomic_write_text(
+        write_text(
             directory / "scope_report.json",
             json.dumps(report_payload, indent=2) + "\n",
         )

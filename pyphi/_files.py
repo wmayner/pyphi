@@ -76,6 +76,11 @@ def write_atomic(
         temporary.unlink(missing_ok=True)
 
 
+def write_text(path: Path, text: str) -> Path:
+    """Write a text file in one step. See :func:`write_atomic`."""
+    return write_atomic(path, lambda stream: stream.write(text.encode()))
+
+
 def _publish(temporary: Path, path: Path) -> None:
     """Give a complete file its final name.
 

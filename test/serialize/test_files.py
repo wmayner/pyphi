@@ -127,6 +127,19 @@ def test_an_interrupted_compressed_write_keeps_the_previous_file(tmp_path, monke
     assert list(tmp_path.iterdir()) == [path]
 
 
+def test_a_file_can_be_written_twice_at_the_same_time(tmp_path):
+    path = tmp_path / "result"
+
+    def write_during_another(stream):
+        stream.write(b"first")
+        _files.write_atomic(path, lambda other: other.write(b"second"))
+        assert path.read_bytes() == b"second"
+
+    _files.write_atomic(path, write_during_another)
+    assert path.read_bytes() == b"first"
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_replacing_a_file_keeps_its_permissions_and_links(tmp_path):
     path = tmp_path / "checkpoint.mpk"
     serialize.save(1.0, path)

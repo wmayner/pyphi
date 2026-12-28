@@ -197,6 +197,16 @@ def test_settings_print_as_the_file_that_sets_them(tmp_path):
         assert config.snapshot() == settings
 
 
+def test_a_file_with_settings_is_replaced_in_one_step(tmp_path):
+    """Another process that reads it at the same time never finds a part of it."""
+    path = tmp_path / "config.yml"
+    config.to_yaml(path)
+    before = path.stat().st_ino
+    config.to_yaml(path)
+    assert path.stat().st_ino != before
+    assert list(tmp_path.iterdir()) == [path]
+
+
 class TestImportTimeValidation:
     """The auto-loaded ``pyphi_config.yml`` gets the same eager constraint
     check as ``override``/``load_yaml`` (subprocess: import-time behavior)."""

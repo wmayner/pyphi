@@ -21,7 +21,7 @@ from pathlib import Path
 import msgspec
 
 from pyphi import serialize
-from pyphi._files import write_atomic
+from pyphi._files import write_text
 from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import validate_output
@@ -36,7 +36,6 @@ from pyphi.campaign.models import TaskRecord
 __all__ = [
     "SHARED_FILENAME",
     "TASK_FILE_RE",
-    "atomic_write_text",
     "checkpoint_output",
     "inspect_status",
     "load_manifest",
@@ -74,16 +73,11 @@ def resolution_state_filename(cell_index: int) -> str:
     return f"resolution_state-{cell_index:04d}.json.gz"
 
 
-def atomic_write_text(path: Path, content: str) -> None:
-    """Write a text file in one step, so that a reader never sees part of it."""
-    write_atomic(path, lambda stream: stream.write(content.encode()))
-
-
 def save_manifest(directory: Path, manifest: CampaignManifest) -> Path:
     """Write ``manifest.json`` in a directory and return its path."""
     encoded = msgspec.json.format(msgspec.json.encode(manifest), indent=2)
     path = directory / "manifest.json"
-    atomic_write_text(path, encoded.decode("utf-8") + "\n")
+    write_text(path, encoded.decode("utf-8") + "\n")
     return path
 
 
@@ -210,7 +204,7 @@ def write_remaining(
         if SHARED_FILENAME in manifest.file_digests:
             fields.append(SHARED_FILENAME)
         lines.append(", ".join(fields) + "\n")
-    atomic_write_text(path, "".join(lines))
+    write_text(path, "".join(lines))
     return path
 
 

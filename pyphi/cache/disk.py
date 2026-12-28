@@ -28,13 +28,13 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import os
-import uuid
 import warnings
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from pyphi import constants
+from pyphi._files import write_atomic
 from pyphi.cache import CacheInfo
 from pyphi.cache import _caches
 from pyphi.conf import config
@@ -138,14 +138,8 @@ class DiskCache:
     def put(self, key: str, data: bytes) -> None:
         """Write an entry. Other processes see the complete file or no file."""
         self._dir.mkdir(parents=True, exist_ok=True)
-        # The temp name is unique per call, not just per process: two threads
-        # writing the same key must not collide on the temp path.
-        tmp = self._dir / f".{key}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
-        try:
-            tmp.write_bytes(_checksum(data) + data)
-            tmp.replace(self._dir / key)
-        finally:
-            tmp.unlink(missing_ok=True)
+        content = _checksum(data) + data
+        write_atomic(self._dir / key, lambda stream: stream.write(content))
 
     def _files(self) -> list[Path]:
         return (
