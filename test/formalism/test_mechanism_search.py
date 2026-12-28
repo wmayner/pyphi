@@ -121,6 +121,33 @@ def test_matches_under_other_rules_for_ties(strategy, shortcircuit, monkeypatch)
             _assert_matches(monkeypatch, system, pairs(system, largest=50))
 
 
+@pytest.mark.parametrize("evaluate", [tabulate_everything, search_everything])
+def test_lowest_value_where_phi_is_zero(evaluate, monkeypatch):
+    """With this rule, a mechanism reports the partition with the lowest value."""
+    evaluate(monkeypatch)
+    rules = ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI"]
+    lowest = []
+    with config.override(**settings("iit4_2023", False, mip_tie_resolution=rules)):
+        system = System(examples.iit4_2023_fig1a_substrate(), (0, 0, 0))
+        for direction, mechanism, purview in pairs(system):
+            found = system.find_mip(direction, mechanism, purview)
+            if found.phi > 0 or found.reasons:
+                continue
+            values = [
+                system.find_mip(
+                    direction,
+                    mechanism,
+                    purview,
+                    partitions=[partition],
+                    state=found.specified_state,
+                ).signed_normalized_phi
+                for partition in all_joint_partitions(mechanism, purview)
+            ]
+            assert found.signed_normalized_phi == pytest.approx(min(values), abs=1e-14)
+            lowest.append(min(values))
+    assert sum(value < -1e-3 for value in lowest) > 5
+
+
 @pytest.mark.parametrize("name", ["binary4", "mixed_with_background", "rule110"])
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_matches_on_every_pair(name, shortcircuit, monkeypatch):

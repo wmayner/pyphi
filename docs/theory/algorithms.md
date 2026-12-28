@@ -140,7 +140,8 @@ among these ({doc}`ties`), and doesn't report a runner-up. If more than 65,536 h
 $\varphi$ too, the list ends there. $\varphi$ is correct all the same, but not every partition
 that ties is listed, and which one is reported can depend on how the units are numbered.
 {ref}`Rules of your own <list-tied-partitions>` that don't compare $\varphi$ choose among the
-listed partitions.
+listed partitions. If more than 65,536 partitions tie for second place, the margin is correct,
+but which one is reported as the runner-up can depend on the numbering, too.
 
 The [docstring of the module](https://github.com/wmayner/pyphi/blob/main/pyphi/formalism/iit4/_search.py)
 has the details.
@@ -191,8 +192,12 @@ the connections in the probabilities, so {ref}`whether you declare them
 If one partition makes no difference to the system, $\varphi_s$ is zero, whatever the others
 do. By default, PyPhi therefore stops at the first partition with a value of zero or less.
 $\varphi_s$ is the same, but there is no margin, and the partition that is reported need not be
-the one with the lowest value. With `shortcircuit_sia=False`, PyPhi finds that partition as
-well. The option applies to mechanisms, too.
+the one with the lowest value. With `shortcircuit_sia=False`, PyPhi finds that partition and
+the margin as well.
+
+The option also gives you the margins of mechanisms with $\varphi = 0$. But any of the
+partitions with a value of zero or less can be reported there. To get the one with the lowest
+value, add `SIGNED_NORMALIZED_PHI` to `mip_tie_resolution`, after `NORMALIZED_PHI`.
 
 When PyPhi looks for the minimum, a positive value never counts as zero, however small. In
 this example one partition makes no difference at all, and the next best one costs about
@@ -223,7 +228,7 @@ zero to 13 decimal places.
 
 ```{note}
 Passing `formalism=` to {func}`pyphi.analyze` sets all options of that version, including
-these two. To change them, use `config.override` without `formalism=`.
+this one. To change it, use `config.override` without `formalism=`.
 ```
 
 ## Relations without listing them
