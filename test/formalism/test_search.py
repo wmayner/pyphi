@@ -130,11 +130,19 @@ def test_cheapest_divisions():
 
 
 def _assert_agrees(
-    partitions, expected, phi, values, floor, largest=False, limit=search.MAX_LISTED
+    partitions,
+    expected,
+    phi,
+    values,
+    floor,
+    *,
+    finest=False,
+    smallest=False,
+    limit=search.MAX_LISTED,
 ):
     """The search returns the minimum, all ties and the runner-up of these values."""
     rows, complete = search.minimum_partitions(
-        partitions, phi, floor=floor, largest=largest, limit=limit
+        partitions, phi, floor=floor, finest=finest, smallest=smallest, limit=limit
     )
     value_of = dict(zip(map(tuple, expected.tolist()), values.tolist(), strict=True))
     listed = [value_of[tuple(row)] for row in rows.tolist()]
@@ -154,12 +162,16 @@ def _assert_agrees(
     minimum = max(least, 0.0)
     above = (values > minimum) & ~ties(values, minimum, phi.storage_error)
     tied = set(map(tuple, expected[~above].tolist()))
-    if largest and not complete:
-        # Several that tie, and all of them over which φ is the largest.
+    if not complete:
+        # Several that tie, and those of them over which φ is the largest or smallest.
+        assert finest or len(tied) > limit
         assert len(listed) > 1
+        found = set(map(tuple, rows.tolist()))
+        assert found <= tied
         size = {row: phi.maximum(np.array([row]))[0] for row in tied}
-        best = {row for row in tied if size[row] == max(size.values())}
-        assert best <= set(map(tuple, rows.tolist())) <= tied
+        end = (min if smallest else max)(size.values())
+        best = {row for row in tied if size[row] == end}
+        assert best <= found or len(best & found) > limit
         return
     assert complete
     assert tied <= set(map(tuple, rows.tolist()))
@@ -171,9 +183,14 @@ def _assert_agrees(
         assert min(others) == pytest.approx(values[above].min(), rel=1e-14)
 
 
-@settings(max_examples=example_budget(150), deadline=None)
-@given(data=st.data(), floor=st.sampled_from([0.0, None, 0.75]), largest=st.booleans())
-def test_minimum_ties_and_runner_up(data, floor, largest):
+@settings(max_examples=example_budget(300), deadline=None)
+@given(
+    data=st.data(),
+    floor=st.sampled_from([0.0, None, 0.75]),
+    options=st.sampled_from([{}, {"finest": True}, {"smallest": True}]),
+    limit=st.sampled_from([1, 4, 20, search.MAX_LISTED]),
+)
+def test_minimum_ties_and_runner_up(data, floor, options, limit):
     """Whole numbers as terms make many ties, and every comparison exact."""
     partitions, expected = data.draw(st.sampled_from(CASES))
     n_directions = (
@@ -195,7 +212,7 @@ def test_minimum_ties_and_runner_up(data, floor, largest):
         phi = table[np.arange(len(table)), expected].sum(axis=1)
         values = np.minimum(values, phi / size)
     phi = PartitionPhi(directions, weight)
-    _assert_agrees(partitions, expected, phi, values, floor, largest)
+    _assert_agrees(partitions, expected, phi, values, floor, limit=limit, **options)
 
 
 @pytest.mark.parametrize("scale", [1e-1, 1e-6, 1e-12, 1e-15])
@@ -261,14 +278,13 @@ def test_too_many_ties(case, change):
     rows, complete = search.minimum_partitions(partitions, phi, limit=limit)
     assert complete
     assert len(rows) == limit
-    with pytest.raises(search.TooManyPartitions):
-        search.minimum_partitions(partitions, phi, limit=limit - 1)
-    rows, complete = search.minimum_partitions(partitions, phi, largest=True)
-    assert not complete
-    assert len(rows) == 2
-    assert (rows[0] != rows[1]).any()
     severed = phi.maximum(expected)
-    np.testing.assert_array_equal(rows[0], expected[severed.argmax()])
+    for options in ({"finest": True}, {"limit": limit - 1}):
+        rows, complete = search.minimum_partitions(partitions, phi, **options)
+        assert not complete
+        assert len(rows) == 2
+        assert (rows[0] != rows[1]).any()
+        assert expected[severed.argmax()].tolist() in rows.tolist()
 
 
 @pytest.mark.parametrize("difference", [0.5, 2.0**-42])
@@ -288,17 +304,18 @@ def test_complete_cut_can_tie_with_others_above_the_minimum(difference):
     simple = partitions.simple(phi.directions[0], search.Threshold(1.0, weight))
     assert (phi.phi(simple) / phi.maximum(simple)).min() == 1
     assert values.min() < 1
-    for largest in (False, True):
-        rows, complete = search.minimum_partitions(partitions, phi, largest=largest)
+    for finest in (False, True):
+        rows, complete = search.minimum_partitions(partitions, phi, finest=finest)
         assert complete
         assert (phi.phi(rows) / phi.maximum(rows)).min() == values.min()
-    # Nor if there are too many ties to list.
-    rows, _ = search.minimum_partitions(partitions, phi, largest=True, limit=30)
-    assert (phi.phi(rows) / phi.maximum(rows)).min() == values.min()
+        # Nor if there are too many ties to list.
+        rows, _ = search.minimum_partitions(partitions, phi, finest=finest, limit=30)
+        assert (phi.phi(rows) / phi.maximum(rows)).min() == values.min()
 
 
+@pytest.mark.parametrize("smallest", [False, True])
 @pytest.mark.parametrize("case", CASES[6:], ids=_name)
-def test_largest_of_too_many_ties(case):
+def test_largest_or_smallest_of_too_many_ties(case, smallest):
     """Those with the largest φ are found if there are too many ties to list."""
     partitions, expected = case
     n_sources = partitions.full.bit_length()
@@ -322,14 +339,36 @@ def test_largest_of_too_many_ties(case):
             values = np.minimum(values, phi / size)
         phi = PartitionPhi(directions, weight)
         tied = ties(values, values.min(), phi.storage_error)
-        if tied.sum() > 1:
-            # There may be as many as have the same φ.
-            limit = np.unique(size[tied], return_counts=True)[1].max()
-            _assert_agrees(partitions, expected, phi, values, 0.0, True, int(limit))
+        # As many as have the same φ, and not even these.
+        counts = np.unique(size[tied], return_counts=True)[1]
+        for limit in {int(counts.max()), 1}:
+            _assert_agrees(
+                partitions, expected, phi, values, 0.0, smallest=smallest, limit=limit
+            )
+
+
+def test_unique_minimum_below_too_many_ties():
+    """If a lower value turns up after too many ties, the list starts again."""
+    partitions = search.MechanismPartitions(2, 4, cause=False)
+    expected = _mechanism_rows(2, 4, cause=False)
+    # What each of two purview units loses, by the mechanism units that it keeps.
+    loss = np.array(
+        [
+            [2, 3, 1, 2, 3, 3, 1, 1, 1, 1, 2, 3, 2, 3, 2, 0],
+            [3, 2, 2, 3, 3, 2, 2, 1, 2, 1, 3, 2, 2, 1, 1, 0],
+        ],
+        dtype=float,
+    )
+    weight = _weight(4)
+    phi = PartitionPhi([_terms(2.0**-loss)], weight)
+    values = loss[[0, 1], expected].sum(axis=1) / weight[expected].sum(axis=1)
+    assert np.sort(values)[:6].tolist() == [2 / 5] + [1 / 2] * 5
+    for limit in range(1, 5):
+        _assert_agrees(partitions, expected, phi, values, 0.0, limit=limit)
 
 
 def test_reports_too_many_ties():
-    """A search that can't list all ties says so."""
+    """A search that doesn't list all ties says so."""
     partitions = search.MechanismPartitions(4, 4, cause=False)
     # Losing one source of the last target costs more, so the complete cut doesn't tie.
     factors = np.repeat(2.0 ** -_weight(4)[None], 4, axis=0)
@@ -340,8 +379,12 @@ def test_reports_too_many_ties():
     n_ties = int((normalized <= 1).sum())
     assert complete
     assert n_ties > 100
-    with pytest.raises(search.TooManyPartitions):
-        search.minimum_partitions(partitions, phi, limit=n_ties - 1)
+    rows, complete = search.minimum_partitions(partitions, phi, limit=n_ties - 1)
+    assert not complete
+    # The maximum is the largest over those that sever all but one connection of the
+    # last target.
+    assert (phi.maximum(rows) == 15).sum() == 4
+    assert len(rows) == 5
 
 
 def test_too_many_runners_up():
@@ -376,9 +419,10 @@ def test_nearly_tied_partition_below_many_others():
     phi = PartitionPhi([_terms(2.0**-cells)], _weight(3))
     lowest = np.sort(phi.exact_phi(expected) / phi.maximum(expected))[:2]
     assert 1e-14 < lowest[1] / lowest[0] - 1 < 1e-13
-    for limit in range(2, len(expected)):
+    for limit in range(1, len(expected)):
         rows, complete = search.minimum_partitions(partitions, phi, limit=limit)
-        assert complete
+        # With a limit of 1, the two are too close to tell them apart without a list.
+        assert complete is (limit > 1)
         found = np.sort(phi.exact_phi(rows) / phi.maximum(rows))
         np.testing.assert_array_equal(found[:2], lowest)
 

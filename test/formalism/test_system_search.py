@@ -18,11 +18,9 @@ import pytest
 from pyphi import FactoredTPM
 from pyphi import Substrate
 from pyphi import System
-from pyphi import _work
 from pyphi import combinatorics
 from pyphi import config
 from pyphi.direction import Direction
-from pyphi.exceptions import WorkLimitExceeded
 from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _system_mip
 from pyphi.formalism.iit4 import _tables
@@ -51,6 +49,11 @@ def method(request, monkeypatch):
     if request.param == "searched":
         monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
     return request.param
+
+
+def _unexpected(*_args, **_kwargs):
+    """Take the place of the general search where it isn't needed."""
+    pytest.fail("Every partition is evaluated.")
 
 
 def _assert_agree(actual, expected, *, same_zero):
@@ -321,10 +324,7 @@ def _reducible_ring(n_units):
 
 @pytest.mark.parametrize("n_units", [11, 17])
 def test_reducible_ring(n_units, monkeypatch):
-    def unexpected(*_args, **_kwargs):
-        pytest.fail("The general search isn't needed.")
-
-    monkeypatch.setattr(iit4, "search_partitions", unexpected)
+    monkeypatch.setattr(iit4, "search_partitions", _unexpected)
     with config.override(**settings("iit4_2026", True)):
         sia = System(_reducible_ring(n_units), (0,) * n_units).sia()
     assert sia.phi == 0
@@ -335,6 +335,20 @@ def test_reducible_ring(n_units, monkeypatch):
 # ---- too many ties ----
 
 
+def _with_a_short_list(substrate, state, limit, monkeypatch):
+    """Analyze a system with a search that lists few of many ties, and with the table."""
+    monkeypatch.setattr(iit4, "search_partitions", _unexpected)
+    expected = System(substrate, state).sia()
+    monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
+    search = functools.partial(_system_mip.minimum_partitions, limit=limit)
+    monkeypatch.setattr(_system_mip, "minimum_partitions", search)
+    return System(substrate, state).sia(), expected
+
+
+def _partitions(sia):
+    return {tie.partition for tie in sia.ties}
+
+
 @pytest.mark.parametrize(
     "substrate",
     [_noisy_complement(6), one_stronger_connection(6, self_connected=False)],
@@ -342,13 +356,8 @@ def test_reducible_ring(n_units, monkeypatch):
 )
 def test_minimum_is_known_even_if_too_many_partitions_tie(substrate, monkeypatch):
     """Among partitions that tie, the one that severs the most has the largest φ."""
-    state = (0,) * 6
     with config.override(**settings("iit4_2026", False)):
-        expected = System(substrate, state).sia()
-        monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
-        search = functools.partial(_system_mip.minimum_partitions, limit=20)
-        monkeypatch.setattr(_system_mip, "minimum_partitions", search)
-        actual = System(substrate, state).sia()
+        actual, expected = _with_a_short_list(substrate, (0,) * 6, 20, monkeypatch)
     assert actual.partition == expected.partition
     assert actual.signed_phi == expected.signed_phi
     assert actual.partition_margin == expected.partition_margin == 0
@@ -364,10 +373,7 @@ def test_minimum_among_millions_of_ties(monkeypatch):
     OFF is replaced by noise, which leaves 3/4 of the probability of staying OFF.
     """
 
-    def unexpected(*_args, **_kwargs):
-        pytest.fail("The general search isn't needed.")
-
-    monkeypatch.setattr(iit4, "search_partitions", unexpected)
+    monkeypatch.setattr(iit4, "search_partitions", _unexpected)
     n = 9
     substrate = one_stronger_connection(n, self_connected=False)
     with config.override(**settings("iit4_2023", False)):
@@ -382,27 +388,45 @@ def test_minimum_among_millions_of_ties(monkeypatch):
     assert sia.partition_margin == 0
 
 
-def test_general_search_runs_if_too_many_partitions_tie(monkeypatch):
-    """Without a rule that prefers the largest φ, all partitions that tie are needed."""
-    options = settings(
-        "iit4_2026", False, sia_tie_resolution=["NORMALIZED_PHI", "PARTITION_LEX"]
+def test_phi_is_known_even_if_too_many_partitions_have_it(monkeypatch):
+    """All 15 divisions of six identical units into pairs tie, and have the same φ."""
+    n_units, n_on = 6, np.indices((2,) * 6).sum(axis=0)
+    p_on = np.array([0.1, 0.3, 0.1, 0.02, 0.8, 0.3, 0.9])[n_on]
+    substrate = Substrate.from_factors(
+        [np.stack([1 - p_on, p_on], axis=-1)] * n_units,
+        [tuple(range(n_units))] * n_units,
     )
-    substrate, state = _noisy_complement(4), (0,) * 4
-    with config.override(**options):
-        expected = System(substrate, state).sia()
-        monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
-        search = functools.partial(_system_mip.minimum_partitions, limit=5)
-        monkeypatch.setattr(_system_mip, "minimum_partitions", search)
-        _assert_agree(System(substrate, state).sia(), expected, same_zero=True)
-        n_partitions = combinatorics.directed_set_partition_count(4)
-        with _work.using(_work.Budget({"system partitions": n_partitions})):
-            _assert_agree(System(substrate, state).sia(), expected, same_zero=True)
-        # A limit on the work stops the general search before it starts.
-        with (
-            _work.using(_work.Budget({"system partitions": n_partitions - 1})),
-            pytest.raises(WorkLimitExceeded, match="system partitions"),
-        ):
-            System(substrate, state).sia()
+    rules = ["NORMALIZED_PHI", "NEGATIVE_PHI"]
+    with config.override(**settings("iit4_2023", False, sia_tie_resolution=rules)):
+        actual, expected = _with_a_short_list(substrate, (1,) * n_units, 5, monkeypatch)
+    assert len(expected.ties) == 15
+    assert len(actual.ties) > 5
+    assert _partitions(actual) <= _partitions(expected)
+    assert_same_value(actual.phi, expected.phi)
+    assert actual.partition_margin == 0
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        ["NORMALIZED_PHI"],
+        ["NORMALIZED_PHI", "PHI"],
+        ["NORMALIZED_PHI", "NEGATIVE_PHI"],
+        ["NORMALIZED_PHI", "PARTITION_LEX"],
+    ],
+    ids=str,
+)
+def test_other_rules_if_too_many_partitions_tie(rules, monkeypatch):
+    """φ is that of all partitions that tie if the rules compare it."""
+    with config.override(**settings("iit4_2023", False, sia_tie_resolution=rules)):
+        actual, expected = _with_a_short_list(
+            _noisy_complement(4), (0,) * 4, 5, monkeypatch
+        )
+    assert_same_value(actual.normalized_phi, expected.normalized_phi)
+    assert actual.partition_margin == expected.partition_margin == 0
+    if {"PHI", "NEGATIVE_PHI"} & set(rules):
+        assert_same_value(actual.phi, expected.phi)
+        assert _partitions(actual) <= _partitions(expected)
 
 
 # ---- probabilities that are too small for a float ----

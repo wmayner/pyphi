@@ -15,11 +15,7 @@ from typing import Literal
 
 from pyphi.exceptions import WorkLimitExceeded
 
-type Axis = Literal[
-    "specified-state pairs",
-    "system partitions",
-    "concrete relations",
-]
+type Axis = Literal["specified-state pairs", "concrete relations"]
 
 
 @dataclass
@@ -29,8 +25,7 @@ class Budget:
     Attributes
     ----------
     limits : Mapping[str, int]
-        The largest amount of each kind of work: ``"specified-state pairs"``,
-        ``"system partitions"`` (those that are evaluated one at a time) or
+        The largest amount of each kind of work: ``"specified-state pairs"`` or
         ``"concrete relations"``. A kind that is not in it has no limit.
     used : dict[str, int]
         The amount of each kind that has been counted so far.

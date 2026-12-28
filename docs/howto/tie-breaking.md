@@ -301,7 +301,8 @@ for tied in sia.ties:
 
 A result with $\varphi = 0$ has only one, even after a complete search. One partition that
 makes no difference already shows that the system or mechanism is reducible, and there can be
-hundreds of millions of others.
+hundreds of millions of others. If more than 65,536 partitions tie, {ref}`not all of them are
+listed <too-many-ties>`.
 
 :::{dropdown} All rules
 

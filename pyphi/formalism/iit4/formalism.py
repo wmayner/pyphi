@@ -25,7 +25,6 @@ import numpy as np
 
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
@@ -40,7 +39,6 @@ from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import normalization_factor
 from pyphi.parallel import map_reduce
 from pyphi.utils import state_of
-from pyphi.warnings import MechanismFallbackWarning
 
 from . import _large_systems
 from . import _mechanism_mip
@@ -191,44 +189,6 @@ def _given_or_configured(measure: Any, option: str) -> Any:
     return resolve(getattr(config.formalism.iit, option))
 
 
-def _find_mip_from_tables(
-    system: Any, specified_state: Any, *, known: dict[Any, Any] | None, **kwargs: Any
-) -> Any:
-    """Find a mechanism's minimum partition for one specified state by the exact search
-    of :mod:`~pyphi.formalism.iit4._mechanism_mip`.
-
-    If so many partitions tie that this search gives up, evaluates every partition with
-    :func:`pyphi.formalism._queries.find_mip_by_enumeration`, whose keyword arguments
-    this function takes. A ``MechanismFallbackWarning`` says so. ``known`` keeps results
-    to share among tied states.
-    """
-
-    direction = kwargs["direction"]
-    mechanism, purview = kwargs["mechanism"], kwargs["purview"]
-    mip = _mechanism_mip.find_mip(
-        system,
-        specified_state,
-        direction,
-        mechanism,
-        purview,
-        kwargs["repertoire"],
-        kwargs["mechanism_measure"],
-        known=known,
-    )
-    if mip is not None:
-        return mip
-    count = joint_partition_count(len(mechanism), len(purview))
-    warnings.warn(
-        "The exact search did not find the minimum partition for the "
-        f"{direction.name.lower()} of a mechanism with {len(mechanism)} units over a "
-        f"purview with {len(purview)} units. Evaluating up to {count:,} partitions for "
-        "this specified state instead.",
-        MechanismFallbackWarning,
-        stacklevel=2,
-    )
-    return find_mip_by_enumeration(system, specified_state, **kwargs)
-
-
 def _find_mip_iit4(
     system: Any,
     direction: Any,
@@ -267,33 +227,35 @@ def _find_mip_iit4(
     if partitions is not None and len(specified_states) > 1:
         partitions = tuple(partitions)
 
+    map_kwargs = {
+        "direction": direction,
+        "mechanism": mechanism,
+        "purview": purview,
+        "repertoire": repertoire,
+        "mechanism_measure": mechanism_measure,
+    }
     # The choice is made here, before the map, so that it holds for states that are
     # dispatched to workers.
-    find_mip_for_state: Any = find_mip_by_enumeration
+    find_mip: Any
     solver = _mechanism_mip.solver(
         len(mechanism), len(purview), direction, mechanism_measure
     )
     if partitions is None and solver != "enumerated":
         # Tied states can have the same minimum partition.
         known: dict[Any, Any] | None = {} if len(specified_states) > 1 else None
-        find_mip_for_state = partial(_find_mip_from_tables, known=known)
+        find_mip = partial(_mechanism_mip.find_mip, known=known)
+    else:
+        find_mip = find_mip_by_enumeration
+        map_kwargs |= {"partitions": partitions, "parallel_kwargs": parallel_kwargs}
 
     state_parallel_kwargs = dict(parallel_kwargs)
     if is_divided("mechanism"):
         state_parallel_kwargs["parallel"] = False
     ties = resolve_ties.states(
         map_reduce(
-            partial(find_mip_for_state, system),
+            partial(find_mip, system),
             specified_states,
-            map_kwargs={
-                "direction": direction,
-                "mechanism": mechanism,
-                "purview": purview,
-                "repertoire": repertoire,
-                "partitions": partitions,
-                "parallel_kwargs": parallel_kwargs,
-                "mechanism_measure": mechanism_measure,
-            },
+            map_kwargs=map_kwargs,
             desc="Finding MIP for each specified state",
             **state_parallel_kwargs,
         )

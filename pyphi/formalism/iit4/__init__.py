@@ -2072,8 +2072,7 @@ def _find_mip(
     1. With ``mip_search="UPPER_BOUND"``, the search of
        :mod:`~pyphi.formalism.iit4._upper_bound_mip`, which is not exhaustive.
     2. The exact search of :mod:`~pyphi.formalism.iit4._system_mip`, if it applies.
-    3. Otherwise, or if too many partitions tie for that search, every partition is
-       evaluated.
+    3. Otherwise, every partition is evaluated.
 
     Parameters
     ----------
@@ -2115,12 +2114,11 @@ def _find_mip(
     solver = _system_mip.solver(len(system), partition_scheme, system_measure)
     if partitions is None and solver != "enumerated":
         minimum = _system_mip.minimum_partition(system, states)
-        if minimum is not None:
-            ties = tuple(
-                evaluate(partition, signed_phi=dict(zip(states, phi, strict=True)))
-                for partition, phi in minimum.ties
-            )
-            return _with_ties(ties, minimum)
+        ties = tuple(
+            evaluate(partition, signed_phi=dict(zip(states, phi, strict=True)))
+            for partition, phi in minimum.ties
+        )
+        return _with_ties(ties, minimum)
 
     keep = total = None
     if isinstance(partitions, Sequence):
@@ -2140,16 +2138,13 @@ def _find_mip(
         else:
             # Every directed set partition disconnects the system. Others may not.
             keep = partial(_disconnects, system)
-    if total is not None:
-        if total > MAX_ENUMERATED_PARTITIONS:
-            raise ValueError(
-                f"comparing all {total:.1e} partitions of these {len(system)} units is "
-                "infeasible. The exact search ends at "
-                f"{_system_mip.MAX_UNITS} units. With mip_search='UPPER_BOUND', PyPhi "
-                "looks at some of the partitions only, and may miss the minimum "
-                "partition"
-            )
-        _work.charge("system partitions", total)
+    if total is not None and total > MAX_ENUMERATED_PARTITIONS:
+        raise ValueError(
+            f"comparing all {total:.1e} partitions of these {len(system)} units is "
+            f"infeasible. The exact search ends at {_system_mip.MAX_UNITS} units. With "
+            "mip_search='UPPER_BOUND', PyPhi looks at some of the partitions only, and "
+            "may miss the minimum partition"
+        )
     error = None
     if _tables.compares_by_gid(system_measure):
         error = _system_mip.storage_error(system, states)

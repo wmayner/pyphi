@@ -148,11 +148,6 @@ Most of PyPhi's warnings are of the kind `PyPhiWarning`. One filter hides them a
   units to choose between them independently of the order of the units. The choice
   can affect Φ. Check a second order of the units before relying on it.
 
-`MechanismFallbackWarning`
-: So many partitions of this mechanism tie that the fast search gave up, and PyPhi
-  is checking every partition instead. The result is still exact, but it can take
-  much longer.
-
 `… candidate systems were dropped from the search`
 : In a {doc}`grain search <../howto/grain-search>`, some candidates could not have
   reached their state. The result covers the others.

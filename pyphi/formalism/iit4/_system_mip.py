@@ -42,7 +42,6 @@ from pyphi import resolve_ties
 from pyphi.cache import cache
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.formalism._ranking import Rule
 from pyphi.formalism._ranking import system_criterion
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import EdgeCut
@@ -53,13 +52,12 @@ from . import _large_systems
 from . import _tables
 from ._minimum import PARTITION_RULES
 from ._minimum import MinimumPartition
-from ._minimum import prefers_largest_phi
+from ._minimum import deciding_rule
 from ._phi_terms import PartitionPhi
 from ._phi_terms import TargetFactors
 from ._phi_terms import phi_terms
 from ._phi_terms import severed_weight
 from ._search import SystemPartitions
-from ._search import TooManyPartitions
 from ._search import minimum_partitions
 
 MAX_UNITS = 20
@@ -231,7 +229,7 @@ def storage_error(system: Any, states: Mapping[Direction, tuple[int, ...]]) -> f
 
 def minimum_partition(
     system: Any, states: Mapping[Direction, tuple[int, ...]]
-) -> MinimumPartition | None:
+) -> MinimumPartition:
     """Find the minimum partition of a system for given specified states.
 
     Parameters
@@ -240,11 +238,6 @@ def minimum_partition(
         A system for which :func:`solver` names one of the methods of this module.
     states : Mapping[Direction, tuple[int, ...]]
         The specified cause state, effect state or both.
-
-    Returns
-    -------
-    MinimumPartition or None
-        ``None`` if too many partitions tie. The caller then runs the general search.
     """
     units = tuple(system.unit_indices)
     sizes = system.substrate.tpm.alphabet_sizes
@@ -269,30 +262,14 @@ def minimum_partition(
         return MinimumPartition.of_table(
             of, values, table, criterion, stop=iit.shortcircuit_sia
         )
-    partitions = SystemPartitions(len(units), include_total=include_total)
-    rows = _searched(partitions, values, criterion.rules)
-    return None if rows is None else MinimumPartition(of, values, rows, criterion)
-
-
-def _searched(
-    partitions: SystemPartitions, values: PartitionPhi, rules: tuple[Rule, ...]
-) -> NDArray[np.intp] | None:
-    """List the partitions up to the runner-up, or those that settle the result."""
-    # If too many partitions tie to list them all, those with the largest φ are enough to
-    # know the minimum partition. There is no runner-up then.
-    for largest in (False, True) if prefers_largest_phi(rules) else (False,):
-        try:
-            rows, _ = minimum_partitions(
-                partitions,
-                values,
-                floor=0.0 if config.formalism.iit.shortcircuit_sia else None,
-                lowest="SIGNED_NORMALIZED_PHI" in rules,
-                largest=largest,
-            )
-        except TooManyPartitions:
-            continue
-        return rows
-    return None
+    rows, _ = minimum_partitions(
+        SystemPartitions(len(units), include_total=include_total),
+        values,
+        floor=0.0 if iit.shortcircuit_sia else None,
+        lowest="SIGNED_NORMALIZED_PHI" in criterion.rules,
+        smallest=deciding_rule(criterion.rules) == "PHI",
+    )
+    return MinimumPartition(of, values, rows, criterion)
 
 
 __all__ = [
