@@ -340,6 +340,15 @@ def _merge_distinctions(
     return computed, missing
 
 
+def _wall_time(outputs: Iterable[CampaignTaskOutput | None]) -> float:
+    """Return how many seconds the tasks took together."""
+    return sum(
+        output.metrics.get("wall_s") or 0.0
+        for output in outputs
+        if output is not None and output.metrics is not None
+    )
+
+
 def _merge_cell(
     directory: Path,
     manifest: CampaignManifest,
@@ -361,11 +370,9 @@ def _merge_cell(
         "sia_shard": group.partition_scheme,
         "ces_shard": group.mechanism_partition_scheme,
     }
-    total_wall_s = 0.0
     for record, output in zip(records, outputs, strict=True):
         if output is not None:
             _check_entry_schemes(output, record, schemes)
-            total_wall_s += float((output.metrics or {}).get("wall_s") or 0.0)
     computed, missing = _merge_distinctions(
         [
             (_load_verified_task(directory, manifest, record).spec, output)
@@ -459,7 +466,7 @@ def _merge_cell(
         effective_sia_mode,
         len(computed),
     )
-    return result, report, total_wall_s
+    return result, report, _wall_time(outputs)
 
 
 def _warn_or_raise_incomplete(
@@ -691,8 +698,9 @@ def collect(
     -------
     SweepResult or list
         For a sweep or ``ces`` campaign, a :class:`~pyphi.sweeps.SweepResult`,
-        even if there is one cell. For a map, a list in the order of the items.
-        Use :func:`collect_one` to get a single result by itself.
+        even if there is one cell. Its ``provenance.wall_time`` is the time that
+        the tasks took together. For a map, a list in the order of the items. Use
+        :func:`collect_one` to get a single result by itself.
 
     Raises
     ------
@@ -727,19 +735,22 @@ def _collect(
     outputs_by_id = {
         record.task_id: output for record, output in outputs if output is not None
     }
-    if manifest.kind == "sweep":
-        return _collect_sweep(manifest, st, outputs_by_id, partial)
     if manifest.kind == "map":
         return _collect_map(manifest, st, outputs_by_id, partial)
-    return _collect_ces(
-        directory,
-        manifest,
-        st,
-        outputs_by_id,
-        partial,
-        sia,
-        resolution_state,
-    )
+    if manifest.kind == "sweep":
+        result = _collect_sweep(manifest, st, outputs_by_id, partial)
+    else:
+        result = _collect_ces(
+            directory,
+            manifest,
+            st,
+            outputs_by_id,
+            partial,
+            sia,
+            resolution_state,
+        )
+    result.with_provenance(wall_time=_wall_time(outputs_by_id.values()))
+    return result
 
 
 def collect_one(

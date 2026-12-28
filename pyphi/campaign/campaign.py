@@ -716,9 +716,10 @@ class Campaign(Displayable, ToPandasMixin):
         -------
         SweepResult or list
             For a sweep or ``ces`` campaign, a
-            :class:`~pyphi.sweeps.SweepResult`, even if there is one cell. For a
-            map, a list in the order of the items. Use :meth:`collect_one` to
-            get a single result by itself.
+            :class:`~pyphi.sweeps.SweepResult`, even if there is one cell. Its
+            ``provenance.wall_time`` is the time that the tasks took together.
+            For a map, a list in the order of the items. Use :meth:`collect_one`
+            to get a single result by itself.
 
         Raises
         ------

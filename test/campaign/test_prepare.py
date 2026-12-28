@@ -148,6 +148,7 @@ def test_campaigns_accept_the_labels_of_a_sweep(tmp_path, labels, compute):
     result = camp.collect()
     expected = sweep(substrates, compute=compute, progress=False, **request)
     pd.testing.assert_frame_equal(result.df, expected.df)
+    assert result.provenance.wall_time == pytest.approx(camp.metrics()["wall_s"].sum())
 
 
 def test_callable_compute_recorded_by_reference(tmp_path):
