@@ -337,9 +337,10 @@ def load(target: Any, *, format: str | None = None) -> Any:
     Notes
     -----
     Files saved by any earlier version of PyPhi 2 can be loaded, including those
-    of its release candidates. An exception is a JSON file in which a release
-    candidate had to write an infinite number or NaN. It wrote ``null`` instead,
-    so the value is lost, and loading the file raises a ``ValueError``.
+    of its release candidates. A table keeps the columns that it was saved with. An
+    exception is a JSON file in which a release candidate had to write an infinite
+    number or NaN. It wrote ``null`` instead, so the value is lost, and loading the
+    file raises a ``ValueError``.
 
     Loading a file doesn't run any code from it: only PyPhi's own types and
     plain data are created, and nothing is unpickled. The amount of data is not
