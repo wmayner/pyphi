@@ -949,7 +949,9 @@ class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
     compute: "str | None"
     compute_ref: "str | None"
     config_overrides: dict[str, Any]
-    cells: tuple[tuple["str | int", str | None, tuple[int, ...], tuple[int, ...]], ...]
+    cells: tuple[
+        tuple["str | int | float", str | None, tuple[int, ...], tuple[int, ...]], ...
+    ]
     skip_uncomputable: bool
     scope: CESScopeSchema | None = None
     congruent: bool = True
@@ -1027,7 +1029,7 @@ class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
     task_id: int
     pyphi_version: str
     kind: str
-    substrate_label: "str | int"
+    substrate_label: "str | int | float"
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
     scope: CESScopeSchema
@@ -1041,7 +1043,7 @@ class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
     task_id: int
     pyphi_version: str
     kind: str
-    substrate_label: "str | int"
+    substrate_label: "str | int | float"
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
     config_overrides: dict[str, Any]

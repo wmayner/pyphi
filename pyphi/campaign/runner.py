@@ -62,7 +62,7 @@ __all__ = [
 ]
 
 
-def _task_labels(task: Any) -> set[str | int]:
+def _task_labels(task: Any) -> set[Any]:
     if isinstance(task, SweepTask):
         return {cell[0] for cell in task.cells}
     if isinstance(task, (CESShardTask, SIAShardTask)):
@@ -486,9 +486,7 @@ def _outcomes(compute: Callable[[Any], Any], parts: Sequence[Any]) -> list[CellO
     )
 
 
-def _run_sweep_task(
-    task: SweepTask, substrates: Mapping[str | int, Any]
-) -> list[CellOutput]:
+def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[CellOutput]:
     compute = (
         compute_arg(task.compute)
         if task.compute is not None
@@ -510,7 +508,7 @@ def _run_sweep_task(
     return _outcomes(run_cell, task.cells)
 
 
-def _run_map_task(task: MapTask, inputs: Mapping[str | int, Any]) -> list[CellOutput]:
+def _run_map_task(task: MapTask, inputs: Mapping[Any, Any]) -> list[CellOutput]:
     fn = resolve_callable_ref(task.fn_ref)
     if task.has_shared:
         fn = partial(fn, **inputs["shared"].kwargs)
@@ -519,7 +517,7 @@ def _run_map_task(task: MapTask, inputs: Mapping[str | int, Any]) -> list[CellOu
 
 
 def _run_ces_shard(
-    task: CESShardTask, substrates: Mapping[str | int, Any]
+    task: CESShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
     from pyphi.campaign import shards as _shards
     from pyphi.direction import Direction
@@ -575,7 +573,7 @@ def _run_ces_shard(
 
 
 def _run_sia_shard(
-    task: SIAShardTask, substrates: Mapping[str | int, Any]
+    task: SIAShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
     from pyphi.campaign import shards as _shards
     from pyphi.system import System
@@ -597,7 +595,7 @@ def load_task(
     substrates_dir: Path,
     shared_path: Path,
     load: Callable[[Path], tuple[Any, str]] = load_artifact,
-) -> tuple[Any, dict[str | int, Any], str]:
+) -> tuple[Any, dict[Any, Any], str]:
     """Load a task and its inputs.
 
     Parameters
@@ -619,12 +617,12 @@ def load_task(
         substrates by label or, for a map, the arguments under ``"shared"``.
     """
     task, digest = load_artifact(path)
-    paths: dict[str | int, Path] = {
+    paths: dict[Any, Path] = {
         label: substrates_dir / substrate_filename(label) for label in _task_labels(task)
     }
     if isinstance(task, MapTask) and task.has_shared:
         paths["shared"] = shared_path
-    inputs: dict[str | int, Any] = {}
+    inputs: dict[Any, Any] = {}
     digests: dict[str, str] = {}
     for name, input_path in paths.items():
         inputs[name], digests[str(name)] = load(input_path)
@@ -632,7 +630,7 @@ def load_task(
 
 
 def execute_task_in_memory(
-    task: Any, inputs: Mapping[str | int, Any], digest: str, *, workers: int = 1
+    task: Any, inputs: Mapping[Any, Any], digest: str, *, workers: int = 1
 ) -> CampaignTaskOutput:
     """Run a task that is already loaded and return its output.
 

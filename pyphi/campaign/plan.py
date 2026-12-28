@@ -9,7 +9,6 @@ campaign directory. They are the same as :meth:`.Campaign.sweep`,
 from __future__ import annotations
 
 import math
-import re
 import warnings
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -37,6 +36,7 @@ from pyphi.campaign.integrity import validate_callable_ref
 from pyphi.campaign.integrity import wire_overrides
 from pyphi.campaign.models import AnyCampaignTask
 from pyphi.campaign.models import CampaignManifest
+from pyphi.campaign.models import Cell
 from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import CESShardTask
 from pyphi.campaign.models import MapSharedPayload
@@ -108,20 +108,8 @@ def _pack(
     return [sorted(b) for b in bins]
 
 
-def _labeled_substrates(substrates: Any) -> list[tuple[Any, Any]]:
-    """Return labeled substrates, whose labels can be part of a file name."""
-    labeled = _normalize_substrates(substrates)
-    for label, _ in labeled:
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(label)):
-            raise ValueError(
-                f"substrate label {label!r} must match [A-Za-z0-9_-]+, since a "
-                "campaign uses the labels in file names"
-            )
-    return labeled
-
-
 def _cell_weights(
-    cells: list[tuple[Any, str | None, tuple[int, ...], tuple[int, ...]]],
+    cells: list[Cell],
     substrate_map: dict[Any, Any],
     compute_name: str | None,
     scope: CESScope | None,
@@ -189,7 +177,7 @@ def _cell_weights(
 
 
 def _split_computable_cells(
-    cells: list[tuple[Any, str | None, tuple[int, ...], tuple[int, ...]]],
+    cells: list[Cell],
     substrate_map: dict[Any, Any],
     *,
     skip_uncomputable: bool,
@@ -336,7 +324,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
 
     kind: Literal["sweep", "ces", "map"]
     _planned_tasks: tuple[_PlannedTask, ...]
-    _substrates: tuple[tuple[str | int, Any], ...]
+    _substrates: tuple[tuple[str | int | float, Any], ...]
     _overrides: dict[str, Any]
     _config_digests: dict[str, str]
     _active_version: str
@@ -345,12 +333,8 @@ class CampaignPlan(Displayable, ToPandasMixin):
     _jobs: int | None = None
     _units_per_job: float | None = None
     # Sweep / CES fields
-    _cells: tuple[
-        tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...
-    ] = ()
-    _skipped_cells: tuple[
-        tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...
-    ] = ()
+    _cells: tuple[Cell, ...] = ()
+    _skipped_cells: tuple[Cell, ...] = ()
     _compute: str | None = None
     _compute_ref: str | None = None
     _congruent: bool = True
@@ -664,7 +648,7 @@ def plan_sweep(
 
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
-    labeled = _labeled_substrates(substrates)
+    labeled = _normalize_substrates(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
@@ -889,7 +873,7 @@ def plan_ces(
     subsets_ = _axis_values(subsets, "subsets")
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
-    labeled = _labeled_substrates(substrates)
+    labeled = _normalize_substrates(substrates)
     substrate_map = dict(labeled)
     raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not raw_cells:

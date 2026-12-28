@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import quote
 
 import msgspec
 
@@ -58,9 +59,12 @@ def task_filename(task_id: int) -> str:
     return f"task-{task_id:04d}.json.gz"
 
 
-def substrate_filename(label: str | int) -> str:
-    """Return the file name of a substrate in ``substrates/``."""
-    return f"substrate-{label}.msgpack.gz"
+def substrate_filename(label: str | float) -> str:
+    """Return the file name of a substrate in ``substrates/``.
+
+    Characters such as ``/`` and spaces are written as in a URL.
+    """
+    return f"substrate-{quote(str(label), safe='')}.msgpack.gz"
 
 
 def atomic_write_text(path: Path, content: str) -> None:

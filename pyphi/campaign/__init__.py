@@ -212,8 +212,8 @@ def prepare(
     ----------
     substrates : Substrate, sequence, or mapping
         One substrate, a sequence of them (labeled by position), or a mapping
-        from label to substrate. Labels become part of file names, so they may
-        contain only letters, digits, ``_`` and ``-``.
+        from label to substrate. The labels are all strings or all numbers, such
+        as the values of a parameter.
     states : tuple, iterable of tuples, or "all"
         One state, several states, or every state of each substrate. States
         given explicitly apply to every substrate.
@@ -347,8 +347,8 @@ def prepare_ces(
     ----------
     substrates : Substrate, sequence, or mapping
         One substrate, a sequence of them (labeled by position), or a mapping
-        from label to substrate. Labels become part of file names, so they may
-        contain only letters, digits, ``_`` and ``-``.
+        from label to substrate. The labels are all strings or all numbers, such
+        as the values of a parameter.
     states : tuple, iterable of tuples, or "all"
         One state, several states, or every state of each substrate.
     subsets : "full", "all", tuple, or iterable of tuples, optional
