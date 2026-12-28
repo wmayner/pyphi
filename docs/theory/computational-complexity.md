@@ -226,8 +226,10 @@ other input is unknown, and PyPhi skips the purviews to which this applies.
 so systems with $\varphi_s = 0$ are often finished quickly.
 
 **Symmetry.** If all units are alike, many causes and effects are tied, and PyPhi has to
-choose among a large number of combinations. The structure of the ring in the table can't be
-completed for ten units because of this: PyPhi raises an
+compare the combinations of them. A system of nine units that are all the same and all
+connected, for example, can specify 126 causes and 9 effects equally well. PyPhi then looks
+for a minimum partition 1,134 times instead of once. The structure of the ring in the table
+can't be completed for ten units because of ties: PyPhi raises an
 {ref}`UnresolvedCompositionError <unresolved-composition>`. Networks with irregular
 probabilities don't have this problem.
 
