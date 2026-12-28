@@ -82,6 +82,6 @@ When you explain a part of a structure, read the `scope_report` first:
 - **Functions that the jobs can't import.** `Campaign.map` needs a function from a module, not
   from a notebook. Send your own file along with `code_files=["my_analysis.py"]`.
 - **A job that leaves no output**, for example because it was stopped. `camp.errors()` doesn't
-  list it. `collect()` says which tasks are missing.
+  list its tasks. `camp.status()` has them under `pending`.
 - **Changes after planning.** If the code or the settings change, write a new campaign, so
   that all results come from the same ones.

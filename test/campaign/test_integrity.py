@@ -63,7 +63,9 @@ def test_output_that_does_not_belong_is_a_failed_task(tmp_path, change, reason):
     assert reason in error.traceback
     camp.stage("htcondor")
     assert camp.sync().failed == (1,)
-    with pytest.raises(RuntimeError, match=r"failed: \[1\].*errors"):
+    with pytest.raises(
+        RuntimeError, match=r"1 of 2 tasks incomplete \(1 failed, 0 pending\)"
+    ):
         camp.collect()
     with pytest.warns(PyPhiWarning, match="incomplete"):
         partial = camp.collect(partial=True)

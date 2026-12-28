@@ -454,12 +454,11 @@ def _warn_or_raise_incomplete(
 ) -> None:
     if not incomplete:
         return
-    failed = sorted(set(st.failed) & set(incomplete))
-    pending = sorted(set(st.pending) & set(incomplete))
+    failed = len(set(st.failed) & set(incomplete))
     summary = (
-        f"{len(incomplete)} of {st.n_tasks} tasks incomplete "
-        f"(failed: {failed}, pending: {pending}); "
-        "run or resubmit them. errors() says why tasks failed"
+        f"{len(incomplete)} of {st.n_tasks} tasks incomplete ({failed} failed, "
+        f"{len(incomplete) - failed} pending); run or resubmit them. status() has "
+        "their numbers, and errors() says why tasks failed"
     )
     if not partial:
         raise RuntimeError(summary)
