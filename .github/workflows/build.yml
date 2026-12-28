@@ -103,6 +103,7 @@ jobs:
     # check must exercise both supported Python versions before publishing.
     needs: build
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -146,6 +147,7 @@ jobs:
     needs: test-install
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: pypi
       url: https://pypi.org/project/pyphi/

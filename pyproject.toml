@@ -302,6 +302,8 @@ addopts = [
 ]
 # Show the whole difference when an assertion fails.
 verbosity_assertions = 2
+# If a test takes more than five minutes, print what each thread is doing.
+faulthandler_timeout = 300
 markers = [
     "emd: needs the POT package (deselect with '-m \"not emd\"')",
     "golden: compares a whole result with a stored one",
