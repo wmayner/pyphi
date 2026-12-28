@@ -477,13 +477,15 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         The analysis that was counted, such as ``"sia"``, or ``None`` for the full
         analysis.
     system_partitions : int or None
-        The number of partitions of the system to compare. ``None`` also for the
-        heuristic search over more than 64 units.
+        The number of partitions of the system to compare. It is 0 if φₛ is zero
+        because of the connections alone, for example if the system is not strongly
+        connected. ``None`` also for the heuristic search over more than 64 units.
     specified_state_evaluations : int or None
         The size of the search for the system's specified state: the number of
         states, counted once for causes and once for effects. If the system has too
         many states to list, it is the number of table entries that the search
-        computes instead.
+        computes instead. It is 0 if only φₛ is computed and is zero because of the
+        connections.
     mechanisms : int or None
         The number of candidate mechanisms: 2ⁿ − 1 for n units, unless a ``scope``
         restricts them.
@@ -509,7 +511,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         Whether counting stopped at ``limit``. The counts are then lower bounds
         that can be far too low (see Notes).
     system_solver : str or None
-        How the minimum partition of the system is found:
+        How the minimum partition of the system is found, or ``None`` if there is no
+        partition to compare:
 
         - ``"tabulated"``: all partitions are evaluated together, from tables of
           probabilities (up to 7 units).
@@ -1071,6 +1074,7 @@ def _count_distinctions(
 def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
+    from pyphi.formalism._zero_phi import reason_for_zero_phi
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
 
     substrate, indices = request.substrate, request.subset
@@ -1084,7 +1088,11 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
     version = config.formalism.iit.version
 
-    counts_system_partitions = request.needs_system_search
+    finds_system_phi = request.needs_system_search
+    # For some systems, φₛ is zero because of their connections, without a search.
+    counts_system_partitions = finds_system_phi and (
+        reason_for_zero_phi(substrate._effective_cm, indices) is None
+    )
     counts_distinctions = request.needs_distinctions
 
     # The price of the system search depends on the method, so name it before the walk.
@@ -1119,22 +1127,27 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             if factored_spec_entries is not None
             else 2 * state_space_size
         )
+        if not counts_system_partitions and not counts_distinctions:
+            specified_state_evaluations = 0
     else:
         specified_state_evaluations = None
 
     counter = _Counter(limit)
     walk_capped = False
-    system_partition_count = None
+    system_partition_count = 0 if finds_system_phi else None
     mechanisms = None
     purview_evaluations = None
     sweeps = None
     distinction_work_units: int | None = None
     iit3_per_cut_units = None
     try:
-        if counts_system_partitions and (
-            system_solver not in ("upper_bound", "upper_bound_factored") or m <= 64
-        ):
-            system_partition_count = _system_partition_count(m, counter, indices)
+        if counts_system_partitions:
+            heuristic = system_solver in ("upper_bound", "upper_bound_factored")
+            system_partition_count = (
+                None
+                if heuristic and m > 64
+                else _system_partition_count(m, counter, indices)
+            )
     except _LimitReached as reached:
         walk_capped = True
         system_partition_count = reached.lower_bound

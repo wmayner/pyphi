@@ -276,7 +276,7 @@ class TestBudget:
             raise AssertionError("enumerated system partitions")
 
         monkeypatch.setattr(pyphi.partition, "system_partitions", refuse)
-        substrate = pyphi.Substrate(np.zeros((2**10, 10)))
+        substrate = majority_ring_substrate(10)
         est = estimate_analysis(substrate, compute="sia", limit=1_000_000)
         assert est.capped is False
         assert est.system_partitions == 40_124_922
@@ -669,9 +669,7 @@ def test_estimate_of_a_search_that_leaves_most_partitions_out():
     """Its work doesn't grow with the number of partitions."""
     from pyphi.cost import runtime_seconds
 
-    n = 14
-    t = np.full((2, 2), 0.5)
-    sub = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
+    sub = majority_ring_substrate(14)
     with pyphi.config.override(**pyphi.iit4_2026):
         searched = estimate_analysis(sub, compute="sia")
         assert searched.system_solver == "searched"
@@ -752,6 +750,29 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     )
     assert est_grid_dists.walk_capped is False
     assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)
+
+
+@pytest.mark.parametrize("version", ["IIT_4_0_2026", "IIT_3_0"])
+def test_a_system_that_is_not_strongly_connected_needs_no_search(version):
+    """φₛ is zero because of the connections. A structure still needs the other steps."""
+    n = 16
+    copy = np.array([[0.9, 0.1], [0.2, 0.8]])
+    chain = pyphi.Substrate.from_factors(
+        [np.array([0.5, 0.5]), *[copy] * (n - 1)], [(), *((i,) for i in range(n - 1))]
+    )
+    phi = estimate_analysis(chain, compute="sia", formalism=version)
+    assert phi.system_partitions == phi.total_units == 0
+    assert phi.system_solver is None
+    assert not phi.conditional_composition
+
+    structure = estimate_analysis(chain, formalism=version)
+    distinctions = estimate_analysis(
+        chain, compute="all_distinctions", formalism=version
+    )
+    assert structure.system_partitions == 0
+    assert structure.distinction_units == distinctions.distinction_units > 0
+    states = None if version == "IIT_3_0" else 2 * 2**n
+    assert structure.specified_state_evaluations == states
 
 
 def test_estimates_grow_with_the_system_whatever_the_method():

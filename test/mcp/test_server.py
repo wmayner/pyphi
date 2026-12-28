@@ -19,6 +19,7 @@ pytest.importorskip("mcp")
 
 from pyphi.mcp import content
 from pyphi.mcp import server as srv
+from test.example_substrates import majority_ring_substrate
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -1133,10 +1134,7 @@ def test_the_guard_admits_larger_systems_if_most_partitions_are_left_out():
     import pyphi
 
     for n, refused in ((9, False), (16, False), (17, True)):
-        t = np.full((2, 2), 0.5)
-        substrate = pyphi.Substrate.from_factors(
-            [t] * n, [((i - 1) % n,) for i in range(n)]
-        )
+        substrate = majority_ring_substrate(n)
         with pyphi.config.override(**pyphi.iit4_2026):
             estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
         if refused:
@@ -1148,7 +1146,7 @@ def test_the_guard_admits_larger_systems_if_most_partitions_are_left_out():
 
     # The search needs normalized φ to be compared first.
     for n, refused in ((8, False), (9, True)):
-        substrate = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n)))
+        substrate = majority_ring_substrate(n)
         with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
             estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
         if refused:
