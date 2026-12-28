@@ -100,8 +100,8 @@ def relabel_state_specification(spec, mapping, unit_labels=None):
     mapping : Mapping[int, int]
         The new index of each unit of the system, keyed by its current index.
     unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the result has no
-        labels.
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index.
 
     Returns
     -------
@@ -110,6 +110,8 @@ def relabel_state_specification(spec, mapping, unit_labels=None):
     """
     if spec is None:
         return None
+    if unit_labels is None:
+        unit_labels = _new_labels(mapping, spec.unit_labels)
     purview, order = _argsorted_map(spec.purview, mapping)
     return StateSpecification(
         direction=spec.direction,
@@ -136,8 +138,8 @@ def relabel_system_state(system_state, mapping, unit_labels=None):
     mapping : Mapping[int, int]
         The new index of each unit of the system, keyed by its current index.
     unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the result has no
-        labels.
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index.
 
     Returns
     -------
@@ -164,8 +166,8 @@ def relabel_joint_partition(partition, mapping, unit_labels=None):
     mapping : Mapping[int, int]
         The new index of each unit in it, keyed by its current index.
     unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the result has no
-        labels.
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index.
 
     Returns
     -------
@@ -175,6 +177,8 @@ def relabel_joint_partition(partition, mapping, unit_labels=None):
     """
     if partition is None:
         return None
+    if unit_labels is None:
+        unit_labels = _new_labels(mapping, partition.unit_labels)
     parts = tuple(
         Part(
             mechanism=tuple(sorted(mapping[i] for i in part.mechanism)),
@@ -209,14 +213,16 @@ def relabel_ria(ria, mapping, unit_labels=None):
     mapping : Mapping[int, int]
         The new index of each unit of the system, keyed by its current index.
     unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the result has no
-        labels.
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index.
 
     Returns
     -------
     RepertoireIrreducibilityAnalysis
         The renumbered analysis, of the same type and with the same φ.
     """
+    if unit_labels is None:
+        unit_labels = _new_labels(mapping, ria.unit_labels)
     mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
     purview, purview_order = _argsorted_map(ria.purview, mapping)
     return dataclasses.replace(
@@ -247,8 +253,8 @@ def relabel_distinction(distinction, mapping, unit_labels=None):
     mapping : Mapping[int, int]
         The new index of each unit of the system, keyed by its current index.
     unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the result has no
-        labels.
+        The labels to use with the new indices. By default the current labels are
+        kept, so that a unit takes the label of its new index.
 
     Returns
     -------
