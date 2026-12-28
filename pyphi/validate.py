@@ -407,12 +407,11 @@ def transition_states(
     """
     before_state = _coerce_state(before_state, substrate.state_space)
     after_state = _coerce_state(after_state, substrate.state_space)
-    factored = substrate.factored_tpm
-    _transition_support(factored, before_state, after_state, range(factored.n_units))
+    _transition_support(substrate, before_state, after_state, substrate.unit_indices)
 
 
 def _transition_support(
-    factored: FactoredTPM,
+    substrate: Any,
     before_state: Sequence[int],
     after_state: Sequence[int],
     effects: Iterable[int],
@@ -426,6 +425,8 @@ def _transition_support(
     inputs (Albantakis et al. 2019, Eq. 2). The average is positive if any of its terms
     is.
     """
+    factored = substrate.factored_tpm
+    impossible = []
     for unit in effects:
         if fixed is None:
             possible = factored._factor_at(unit, before_state)[after_state[unit]] > 0
@@ -436,9 +437,18 @@ def _transition_support(
                 factored.compact_factor(unit)[(*row, after_state[unit])] > 0
             )
         if not possible:
-            raise exceptions.TransitionUnreachableError(
-                tuple(before_state), tuple(after_state)
-            )
+            impossible.append(unit)
+    if impossible:
+        before_state, after_state = tuple(before_state), tuple(after_state)
+        states = ", ".join(
+            f"{substrate.unit_labels[unit]}={after_state[unit]}" for unit in impossible
+        )
+        raise exceptions.TransitionUnreachableError(
+            before_state,
+            after_state,
+            f"The transition {before_state} -> {after_state} is impossible. These "
+            f"states have zero probability given the first state: {states}.",
+        )
 
 
 def _state_in_image(tpm: Any, state: Sequence[int]) -> bool:

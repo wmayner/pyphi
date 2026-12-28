@@ -187,7 +187,7 @@ class Transition(Serializable):
                 self, "partition", NullCut(self.unit_indices, self.substrate.unit_labels)
             )
             validate._transition_support(
-                self.substrate.factored_tpm,
+                self.substrate,
                 before,
                 after,
                 effect,

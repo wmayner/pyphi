@@ -48,6 +48,23 @@ def test_transition_states_rejects_impossible_pair(swap_substrate):
         validate.transition_states(swap_substrate, (0, 0), (1, 0))
 
 
+def test_the_error_lists_the_units_that_make_a_transition_impossible():
+    # A is always off, B copies A, and C is random.
+    factors = [np.array([1.0, 0.0]), np.eye(2), np.array([0.5, 0.5])]
+    substrate = Substrate.from_factors(
+        factors, [(), (0,), ()], unit_labels=("A", "B", "C")
+    )
+    before, after = (0, 0, 0), (1, 1, 1)
+    with pytest.raises(exceptions.TransitionUnreachableError) as raised:
+        validate.transition_states(substrate, before, after)
+    assert str(raised.value).endswith(
+        "zero probability given the first state: A=1, B=1."
+    )
+    with pytest.raises(exceptions.TransitionUnreachableError) as raised:
+        actual.Transition(substrate, before, after, (0,), (1, 2))
+    assert str(raised.value).endswith("zero probability given the first state: B=1.")
+
+
 def test_transition_states_accepts_possible_pair(swap_substrate):
     validate.transition_states(swap_substrate, (0, 0), (0, 0))
     validate.transition_states(swap_substrate, (1, 0), (0, 1))

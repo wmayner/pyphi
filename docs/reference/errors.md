@@ -48,7 +48,8 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
 
 `TransitionUnreachableError`
 : In {doc}`actual causation <../tutorials/actual-causation>`, the second state
-  cannot follow the first. Check their order.
+  cannot follow the first. The message lists the units whose second state is
+  impossible. Check the order of the two states.
 
 `ValueError: state … has … entries but the substrate has … units`
 : A state always covers the whole network, including units outside the system you
