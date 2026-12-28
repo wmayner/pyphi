@@ -26,6 +26,7 @@ from pyphi.campaign import DaskBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main
+from pyphi.campaign.models import MANIFEST_VERSION
 from pyphi.campaign.store import substrate_filename
 from pyphi.conf import presets
 from pyphi.cost import MechanismWorkload
@@ -289,15 +290,22 @@ def test_dask_distinguishes_campaigns_with_same_basename(tmp_path, monkeypatch):
         assert camp.collect() == [item]
 
 
-@pytest.mark.parametrize("version", [None, 1, 999])
-def test_reject_unsupported_manifest_before_decoding_body(tmp_path, version):
-    import json
-
-    camp = Campaign.map(abs, [1]).write(tmp_path / "future")
-    path = camp.directory / "manifest.json"
-    raw = {} if version is None else {"manifest_version": version}
-    path.write_text(json.dumps(raw))
-    with pytest.raises(ValueError, match="Unsupported campaign manifest version"):
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("{}", "Unsupported campaign manifest version None"),
+        ('{"manifest_version": 999}', "Unsupported campaign manifest version 999"),
+        (
+            '{"manifest_version": ',
+            r"manifest\.json is damaged: Input data was truncated",
+        ),
+        (f'{{"manifest_version": {MANIFEST_VERSION}}}', r"manifest\.json is damaged"),
+    ],
+)
+def test_a_manifest_that_cannot_be_read_is_refused(tmp_path, text, message):
+    camp = Campaign.map(abs, [1]).write(tmp_path / "campaign")
+    (camp.directory / "manifest.json").write_text(text)
+    with pytest.raises(ValueError, match=message):
         Campaign.open(camp.directory)
 
 

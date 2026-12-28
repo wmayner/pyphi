@@ -210,14 +210,15 @@ def test_callable_compute_recorded_by_reference(tmp_path):
     assert task.compute_ref == "test.campaign.test_prepare:_double_phi"
 
 
-def test_lambda_compute_rejected(tmp_path):
-    with pytest.raises(ValueError, match="importable"):
-        Campaign.sweep(
-            examples.basic_substrate(),
-            states=[(1, 0, 0)],
-            formalisms=["IIT_4_0_2026"],
-            compute=lambda _s: 0.0,
-        ).write(tmp_path / "c")
+@pytest.mark.parametrize("defined_in", ["script", "function"])
+def test_a_function_that_tasks_cannot_import_is_refused(defined_in, monkeypatch):
+    monkeypatch.setattr(_double_phi, "__module__", "__main__")
+    function = _double_phi if defined_in == "script" else lambda _system: 0.0
+    message = "must be defined at the top level of a module"
+    with pytest.raises(ValueError, match=message):
+        Campaign.sweep(examples.basic_substrate(), states="all", compute=function)
+    with pytest.raises(ValueError, match=message):
+        Campaign.map(function, [1, 2])
 
 
 def test_sweep_scaffold_writes_uniform_memory_column(tmp_path):

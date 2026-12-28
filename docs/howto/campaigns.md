@@ -159,6 +159,9 @@ your own file, send it along with `HTCondorBackend(code_files=["my_analysis.py"]
 `SlurmBackend(code_files=["my_analysis.py"])`. If you change the file later, write a new
 campaign, so that all results come from the same code.
 
+Running a campaign calls the function that its folder names, so run only campaigns of people
+you trust. Opening a campaign and collecting its results runs no code from the folder.
+
 ## Divide one large structure
 
 A sweep can't divide the analysis of a single system.

@@ -397,7 +397,8 @@ class CampaignStatus(Displayable, ToPandasMixin):
         tasks whose output file is damaged or doesn't belong to the campaign,
         for example because the task ran with other inputs.
     pending : tuple of int
-        The tasks without a complete output.
+        The tasks without a complete output. If an output file was cut off, for
+        example because the disk was full, its task is pending too.
     estimated_seconds : float or None
         The estimated CPU time of all the tasks together, including those that are done.
         None if it is unknown (see :attr:`.CampaignPlan.estimated_seconds`).
