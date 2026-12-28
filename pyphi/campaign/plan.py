@@ -76,7 +76,6 @@ from pyphi.provenance import _pyphi_version
 from pyphi.scope import CESScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import _UNREACHABLE
-from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _combinations
 from pyphi.sweeps import _normalize_substrates
 from pyphi.system import System
@@ -241,7 +240,7 @@ def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
 def normalize_resolution_states(
     resolution_state: Any, cells: Sequence[Cell]
 ) -> dict[Cell, Any] | None:
-    """Return one validated state specification for each cell, or None if none given.
+    """Return the specified state for each cell, or None if none is given.
 
     Parameters
     ----------
@@ -259,56 +258,25 @@ def normalize_resolution_states(
                 f"cause-effect structures have no congruence to resolve; cell {cell!r} "
                 "is under IIT 3.0. Prepare IIT 3.0 cells in a campaign without it"
             )
-    if isinstance(resolution_state, Mapping):
-        state_keyed = all(
-            isinstance(k, tuple) and all(isinstance(x, int) for x in k)
-            for k in resolution_state
+    if len({cell[:3] for cell in cells}) > 1:
+        raise ValueError(
+            "resolution_state applies to one system under one version of IIT. Use a "
+            "campaign for each"
         )
-        if state_keyed:
-            for axis, values in (
-                ("substrate", {cell[0] for cell in cells}),
-                ("formalism", {cell[1] for cell in cells}),
-                ("subset", {cell[2] for cell in cells}),
-            ):
-                if len(values) > 1:
-                    raise ValueError(
-                        f"a state-keyed resolution_state mapping is ambiguous "
-                        f"when the {axis} axis is not a singleton; key the "
-                        "mapping by full cell tuples "
-                        "(label, formalism, subset, state) instead"
-                    )
-            label0, formalism0, subset0, _ = cells[0]
-            lookup = {
-                (label0, formalism0, subset0, tuple(state)): spec
-                for state, spec in resolution_state.items()
-            }
-        else:
-            lookup = {_cell_key(k): v for k, v in resolution_state.items()}
-    elif callable(resolution_state):
-        lookup = {}
-        for cell in cells:
-            try:
-                lookup[cell] = resolution_state(cell)
-            except KeyError:
-                raise ValueError(
-                    f"resolution_state has no entry for cell {cell!r}"
-                ) from None
+    if isinstance(resolution_state, Mapping):
+        specs = {tuple(state): spec for state, spec in resolution_state.items()}
+    elif len(cells) == 1:
+        specs = {cells[0][3]: resolution_state}
     else:
-        if len(cells) > 1:
-            raise ValueError(
-                "a single resolution_state applies only to single-cell "
-                "campaigns; pass a mapping keyed by cell tuple or state, "
-                "or a callable cell -> specification"
-            )
-        lookup = {cells[0]: resolution_state}
-
-    resolved: dict[Cell, Any] = {}
+        raise ValueError(
+            "this campaign has several states: pass a mapping from each of them to its "
+            "specified state as resolution_state"
+        )
     for cell in cells:
-        if cell not in lookup:
-            raise ValueError(f"resolution_state has no entry for cell {cell!r}")
-        _validate_resolution_spec(lookup[cell], cell)
-        resolved[cell] = lookup[cell]
-    return resolved
+        if cell[3] not in specs:
+            raise ValueError(f"resolution_state has no entry for the state {cell[3]}")
+        _validate_resolution_spec(specs[cell[3]], cell)
+    return {cell: specs[cell[3]] for cell in cells}
 
 
 @dataclass(frozen=True)
@@ -756,10 +724,9 @@ def plan_ces(
     resolution_state : optional
         The specified state with which distinctions must be congruent, as returned
         by :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is then
-        not computed, so it is NaN. For several cells, pass a mapping from state to
-        specification, a mapping from ``(label, formalism, subset, state)`` to
-        specification, or a callable that takes that tuple. Pass this or ``sia``,
-        not both.
+        not computed, so it is NaN. For several states, pass a mapping from each of
+        them to its specified state. Only for one candidate system and version of IIT.
+        Pass this or ``sia``, not both.
     warn_above : float, optional
         Warn about each task that is estimated to take longer than this many seconds.
         Default 86,400, which is a day.

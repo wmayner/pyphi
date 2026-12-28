@@ -264,23 +264,6 @@ def test_multi_state_resolution_state_mapping_suppresses_sia_shards(tmp_path):
     assert (directory / "resolution_state-0001.json.gz").exists()
 
 
-def test_resolution_state_callable_form(tmp_path):
-    substrate = examples.basic_substrate()
-    states = [(1, 0, 0), (1, 1, 0)]
-    specs = {tuple(s): _resolution_state_for(substrate, s) for s in states}
-    directory = tmp_path / "camp"
-    Campaign.ces(
-        substrate,
-        states=states,
-        formalisms="IIT_4_0_2026",
-        seconds_per_job=0.0022,
-        resolution_state=lambda cell: specs[tuple(cell[3])],
-    ).write(directory)
-    manifest = json.loads((directory / "manifest.json").read_text())
-    assert manifest["sia_mode"] == "none"
-    assert all("sia" not in t["kind"] for t in manifest["tasks"])
-
-
 def test_resolution_state_type_validated_at_prepare(tmp_path):
     with pytest.raises(TypeError, match="system_intrinsic_specification"):
         Campaign.ces(
@@ -292,30 +275,22 @@ def test_resolution_state_type_validated_at_prepare(tmp_path):
         ).write(tmp_path / "camp")
 
 
-def test_resolution_state_missing_cell_raises(tmp_path):
+def test_specified_states_have_to_match_the_cells():
     substrate = examples.basic_substrate()
-    resolution = {(1, 0, 0): _resolution_state_for(substrate, (1, 0, 0))}
-    with pytest.raises(ValueError, match="no entry"):
-        Campaign.ces(
-            substrate,
-            states=[(1, 0, 0), (1, 1, 0)],
-            formalisms="IIT_4_0_2026",
-            seconds_per_job=0.0022,
-            resolution_state=resolution,
-        ).write(tmp_path / "camp")
-
-
-def test_state_keyed_mapping_requires_singleton_axes(tmp_path):
-    sub_a = examples.basic_substrate()
-    resolution = {(1, 0, 0): _resolution_state_for(sub_a, (1, 0, 0))}
-    with pytest.raises(ValueError, match="full cell"):
-        Campaign.ces(
-            {"a": sub_a, "b": examples.basic_substrate()},
-            states=(1, 0, 0),
-            formalisms="IIT_4_0_2026",
-            seconds_per_job=0.0022,
-            resolution_state=resolution,
-        ).write(tmp_path / "camp")
+    specified = _resolution_state_for(substrate, (1, 0, 0))
+    one, two = (1, 0, 0), [(1, 0, 0), (1, 1, 0)]
+    for substrates, states, resolution_state, message in (
+        (substrate, two, {one: specified}, r"no entry for the state \(1, 1, 0\)"),
+        (substrate, two, specified, "pass a mapping"),
+        ([substrate, substrate], one, {one: specified}, "one system under one version"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            Campaign.ces(
+                substrates,
+                states=states,
+                formalisms="IIT_4_0_2026",
+                resolution_state=resolution_state,
+            )
 
 
 def _expand_condor_macros(pattern: str, task_id: str, input_files: str = "") -> str:
