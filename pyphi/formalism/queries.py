@@ -1003,8 +1003,15 @@ def evaluate_mechanism_partition_stride(
         and all(c.normalized_phi is not None for c in others)
         and len(candidates) == len(parts_list)
     ):
+        w = float(winner.normalized_phi)
         # numerics: exact — reported margin, not a selection.
-        gap = min(float(c.normalized_phi) for c in others) - float(winner.normalized_phi)
+        min_other = min(float(c.normalized_phi) for c in others)
+        gap = min_other - w
+        if replay is None and config.formalism.iit.version != "IIT_3_0":
+            from pyphi.formalism.iit4._partition_scores import float_ties_minimum
+
+            if float_ties_minimum(min_other, w):
+                gap = 0.0
         winner.partition_margin = (
             replay.margin(winner, others) if replay else max(0.0, gap)
         )

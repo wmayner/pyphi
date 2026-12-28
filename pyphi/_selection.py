@@ -30,6 +30,7 @@ import math
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from numbers import Real
 from typing import TYPE_CHECKING
 from typing import Any
@@ -49,6 +50,19 @@ if TYPE_CHECKING:
     from pyphi.formalism.iit4 import _partition_scores as scores
 
 _GUARD = 1e-13
+_REL_TIE_TOL = 1e-14
+
+
+def _float_ties_minimum(value: float, minimum: float) -> bool:
+    """Whether ``value`` ties exact ``minimum`` under the relative partition rule."""
+    if value == minimum:
+        return True
+    if minimum == 0.0 or value == 0.0 or (minimum < 0.0) != (value < 0.0):
+        return False
+    if not (math.isfinite(value) and math.isfinite(minimum)):
+        return False
+    return value - minimum <= _REL_TIE_TOL * abs(minimum)
+
 
 _REPLAY_STRATEGIES = frozenset(
     {
@@ -171,24 +185,28 @@ class _MarginSummary:
 
 
 class _NormalizedMarginTracker:
-    """Track the exact ``normalized_phi`` partition margin in O(1) memory."""
+    """Track the IIT 4.0 ``normalized_phi`` partition margin in O(1) memory."""
 
     __slots__ = (
         "_first",
+        "_first_ceiling",
         "_min_f1",
         "_min_f2",
+        "_relative_tie",
         "_second",
         "_tied_pair",
         "all_present",
         "use_exact",
     )
 
-    def __init__(self, *, use_exact: bool) -> None:
+    def __init__(self, *, use_exact: bool, relative_tie: bool = False) -> None:
         self.use_exact = use_exact
+        self._relative_tie = relative_tie
         self.all_present = True
         self._min_f1: tuple[float, int] | None = None
         self._min_f2: tuple[float, int] | None = None
         self._first: _ExactSlot | None = None
+        self._first_ceiling: scores.Loss | None = None
         self._second: _ExactSlot | None = None
         self._tied_pair = False
 
@@ -220,6 +238,7 @@ class _NormalizedMarginTracker:
         first = self._first
         if first is None:
             self._first = _ExactSlot(idx, cand, x)
+            self._first_ceiling = None
             return
         if first.idx == idx:
             return
@@ -229,6 +248,7 @@ class _NormalizedMarginTracker:
         if x < f1 - w1:
             self._second = first
             self._first = _ExactSlot(idx, cand, x)
+            self._first_ceiling = None
             self._tied_pair = False
             return
         if x <= f1 + w1:
@@ -236,11 +256,17 @@ class _NormalizedMarginTracker:
             first_loss = self._slot_loss(first, replay_fn)
             cmp1 = cand_loss.compare(first_loss)
             if cmp1 < 0:
+                new_ceiling = cand_loss.tie_ceiling()
                 self._second = first
                 self._first = _ExactSlot(idx, cand, x, cand_loss, cand_loss.value())
-                self._tied_pair = False
+                self._first_ceiling = new_ceiling
+                self._tied_pair = first_loss.ties_minimum(cand_loss, ceiling=new_ceiling)
                 return
-            if cmp1 == 0:
+            ceiling = self._first_ceiling
+            if ceiling is None:
+                ceiling = first_loss.tie_ceiling()
+                self._first_ceiling = ceiling
+            if cmp1 == 0 or cand_loss.ties_minimum(first_loss, ceiling=ceiling):
                 if not self._tied_pair:
                     self._second = _ExactSlot(idx, cand, x, cand_loss, cand_loss.value())
                     self._tied_pair = True
@@ -349,22 +375,41 @@ class _NormalizedMarginTracker:
         w = float(winner.normalized_phi)
         other_f = self._min_f2[0] if self._min_f1[1] == winner_idx else self._min_f1[0]
         if replay is None:
-            # numerics: exact — reported margin, not a selection.
-            return max(0.0, other_f - w)
+            return (
+                0.0
+                if (
+                    self._relative_tie
+                    and (
+                        # numerics: exact — reported margin, not a selection.
+                        other_f <= w or _float_ties_minimum(other_f, w)
+                    )
+                )
+                # numerics: exact — reported margin, not a selection.
+                else max(0.0, other_f - w)
+            )
         # numerics: exact — Replay guard screen, not a tolerant selection.
         guard = _GUARD * max(1.0, abs(w))
+        if self._tied_pair or other_f < w - guard:  # numerics: exact — below guard band.
+            return 0.0
         if other_f > w + guard:  # numerics: exact — outside Replay guard band.
             return other_f - w
-        if other_f < w - guard:  # numerics: exact — strictly below Replay guard band.
-            return 0.0
-        if self._first is not None and self._first.idx != winner_idx:
-            rival = self._first
-        else:
-            rival = self._second
+        rival = (
+            self._first
+            if (self._first is not None and self._first.idx != winner_idx)
+            else self._second
+        )
         if rival is None:
             return None
-        gap = replay.gap(winner, rival.cand, "NORMALIZED_PHI", w, rival.fval)
-        return 0.0 if gap <= 0.0 else gap
+        winner_loss = replay(winner.partition).key("NORMALIZED_PHI")
+        rival_loss = replay(rival.cand.partition).key("NORMALIZED_PHI")
+        return (
+            0.0
+            if (
+                rival_loss.compare(winner_loss) <= 0
+                or rival_loss.ties_minimum(winner_loss)
+            )
+            else rival_loss.difference(winner_loss)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -431,14 +476,28 @@ class _ExactRunnerSlot:
 
 
 class _ExactRunnerUpTracker:
-    """O(1) runner-up tracker for aligned IIT 4.0 SIA strategies under ``Replay``."""
+    """Bounded runner-up tracker for aligned IIT 4.0 SIA strategies under ``Replay``."""
 
-    __slots__ = ("_min1", "_min2", "_name")
+    __slots__ = (
+        "_min1",
+        "_min1_band",
+        "_min1_ceiling",
+        "_min2",
+        "_min2_band",
+        "_min2_ceiling",
+        "_name",
+        "_nonnegative",
+    )
 
     def __init__(self, name: str) -> None:
         self._name = name
+        self._nonnegative = name in ("NORMALIZED_PHI", "PHI")
         self._min1: _ExactRunnerSlot | None = None
+        self._min1_band: list[_ExactRunnerSlot] = []
+        self._min1_ceiling: scores.Loss | None = None
         self._min2: _ExactRunnerSlot | None = None
+        self._min2_band: list[_ExactRunnerSlot] = []
+        self._min2_ceiling: scores.Loss | None = None
 
     def _slot_loss(
         self, slot: _ExactRunnerSlot, replay_fn: Callable[[Any], scores.Loss]
@@ -449,11 +508,86 @@ class _ExactRunnerUpTracker:
             slot.center = loss.value()
         return slot.loss
 
-    def add(  # noqa: PLR0911
+    def _dedup_insert(
+        self,
+        band: list[_ExactRunnerSlot],
+        slot: _ExactRunnerSlot,
+        loss: scores.Loss,
+        replay_fn: Callable[[Any], scores.Loss],
+    ) -> None:
+        for i, existing in enumerate(band):
+            if self._slot_loss(existing, replay_fn).compare(loss) == 0:
+                if slot.lex_key() < existing.lex_key():
+                    band[i] = slot
+                return
+        band.append(slot)
+
+    def _offer_second(
+        self,
+        slot: _ExactRunnerSlot,
+        replay_fn: Callable[[Any], scores.Loss],
+        *,
+        selectivity_floor: Fraction | None = None,
+    ) -> None:
+        x = slot.record.score
+        min2 = self._min2
+        if min2 is None:
+            self._min2 = slot
+            self._min2_band = [slot]
+            self._min2_ceiling = None if slot.loss is None else slot.loss.tie_ceiling()
+            return
+        f2 = min2.center if min2.center is not None else min2.record.score
+        w2 = 2.0 * _GUARD * max(1.0, abs(f2))
+        if x > f2 + w2:
+            return
+        if x < f2 - w2:
+            self._min2 = slot
+            self._min2_band = [slot]
+            self._min2_ceiling = None if slot.loss is None else slot.loss.tie_ceiling()
+            return
+        cand_loss = self._slot_loss(slot, replay_fn)
+        l2 = self._slot_loss(min2, replay_fn)
+        c2 = self._min2_ceiling
+        if c2 is None:
+            c2 = l2.tie_ceiling()
+            self._min2_ceiling = c2
+        cmp2 = cand_loss.compare(l2)
+        if cmp2 < 0:
+            new_c2 = cand_loss.tie_ceiling()
+            if not l2.ties_minimum(
+                cand_loss, ceiling=new_c2, selectivity_floor=selectivity_floor
+            ):
+                self._min2 = slot
+                self._min2_band = [slot]
+                self._min2_ceiling = new_c2
+            else:
+                kept = [
+                    s
+                    for s in self._min2_band
+                    if self._slot_loss(s, replay_fn).ties_minimum(
+                        cand_loss,
+                        ceiling=new_c2,
+                        selectivity_floor=selectivity_floor,
+                    )
+                ]
+                kept.append(slot)
+                self._min2 = slot
+                self._min2_band = kept
+                self._min2_ceiling = new_c2
+        elif cmp2 == 0:
+            if slot.lex_key() < min2.lex_key():
+                self._min2 = slot
+                self._min2_band = [slot if s is min2 else s for s in self._min2_band]
+        elif cand_loss.ties_minimum(l2, ceiling=c2, selectivity_floor=selectivity_floor):
+            self._dedup_insert(self._min2_band, slot, cand_loss, replay_fn)
+
+    def add(
         self,
         record: _RunnerRecord,
         get_raw_loss: Callable[[], scores.Loss],
         replay_fn: Callable[[Any], scores.Loss],
+        *,
+        selectivity_floor: Fraction | None = None,
     ) -> None:
         x = record.score
         min1 = self._min1
@@ -465,16 +599,43 @@ class _ExactRunnerUpTracker:
         w1 = 2.0 * _GUARD * max(1.0, abs(f1))
         cand_loss: scores.Loss | None = None
         if x < f1 - w1:
-            self._min2 = min1
+            evicted = [min1, *self._min1_band]
             self._min1 = _ExactRunnerSlot(record)
+            self._min1_band = []
+            self._min1_ceiling = None
+            for s in evicted:
+                self._offer_second(s, replay_fn, selectivity_floor=selectivity_floor)
             return
         if x <= f1 + w1:
             cand_loss = get_raw_loss().key(self._name)
             l1 = self._slot_loss(min1, replay_fn)
+            c1 = self._min1_ceiling
+            if c1 is None:
+                c1 = l1.tie_ceiling()
+                self._min1_ceiling = c1
             cmp1 = cand_loss.compare(l1)
             if cmp1 < 0:
-                self._min2 = min1
+                evicted = [min1, *self._min1_band]
+                new_c1 = cand_loss.tie_ceiling()
                 self._min1 = _ExactRunnerSlot(record, None, cand_loss, cand_loss.value())
+                self._min1_ceiling = new_c1
+                self._min1_band = []
+                locked_zero = self._nonnegative and (
+                    not cand_loss.selectivity or cand_loss.ratio == 1
+                )
+                for s in evicted:
+                    sl = self._slot_loss(s, replay_fn)
+                    if sl.ties_minimum(
+                        cand_loss,
+                        ceiling=new_c1,
+                        selectivity_floor=selectivity_floor,
+                    ):
+                        if not locked_zero:
+                            self._dedup_insert(self._min1_band, s, sl, replay_fn)
+                    else:
+                        self._offer_second(
+                            s, replay_fn, selectivity_floor=selectivity_floor
+                        )
                 return
             if cmp1 == 0:
                 cand_lex = record.partition.lex_key()
@@ -483,57 +644,50 @@ class _ExactRunnerUpTracker:
                         record, cand_lex, cand_loss, cand_loss.value()
                     )
                 return
+            if cand_loss.ties_minimum(
+                l1, ceiling=c1, selectivity_floor=selectivity_floor
+            ):
+                locked_zero = self._nonnegative and (not l1.selectivity or l1.ratio == 1)
+                if not locked_zero:
+                    self._dedup_insert(
+                        self._min1_band,
+                        _ExactRunnerSlot(record, None, cand_loss, cand_loss.value()),
+                        cand_loss,
+                        replay_fn,
+                    )
+                return
 
-        # Strictly greater than min1.
-        min2 = self._min2
-        if min2 is None:
-            self._min2 = _ExactRunnerSlot(
-                record,
-                None,
-                cand_loss,
-                None if cand_loss is None else cand_loss.value(),
-            )
-            return
-        f2 = min2.center if min2.center is not None else min2.record.score
-        w2 = 2.0 * _GUARD * max(1.0, abs(f2))
-        if x > f2 + w2:
-            return
-        if x < f2 - w2:
-            self._min2 = _ExactRunnerSlot(
-                record,
-                None,
-                cand_loss,
-                None if cand_loss is None else cand_loss.value(),
-            )
-            return
-        if cand_loss is None:
-            cand_loss = get_raw_loss().key(self._name)
-        l2 = self._slot_loss(min2, replay_fn)
-        cmp2 = cand_loss.compare(l2)
-        if cmp2 < 0:
-            self._min2 = _ExactRunnerSlot(record, None, cand_loss, cand_loss.value())
-        elif cmp2 == 0:
-            cand_lex = record.partition.lex_key()
-            if cand_lex < min2.lex_key():
-                self._min2 = _ExactRunnerSlot(
-                    record, cand_lex, cand_loss, cand_loss.value()
-                )
+        # Strictly greater than min1's relative tie band.
+        slot = _ExactRunnerSlot(
+            record,
+            None,
+            cand_loss,
+            None if cand_loss is None else cand_loss.value(),
+        )
+        self._offer_second(slot, replay_fn, selectivity_floor=selectivity_floor)
 
     def summary(self) -> tuple[_RunnerRecord, ...]:
         out: list[_RunnerRecord] = []
         if self._min1 is not None:
             out.append(self._min1.record)
-        if self._min2 is not None:
-            out.append(self._min2.record)
+        out.extend(s.record for s in self._min1_band)
+        out.extend(s.record for s in self._min2_band)
         return tuple(out)
 
     def merge(
         self,
         records: tuple[_RunnerRecord, ...],
         replay_fn: Callable[[Any], scores.Loss],
+        *,
+        selectivity_floor: Fraction | None = None,
     ) -> None:
         for rec in records:
-            self.add(rec, lambda r=rec: replay_fn(r), replay_fn)
+            self.add(
+                rec,
+                lambda r=rec: replay_fn(r),
+                replay_fn,
+                selectivity_floor=selectivity_floor,
+            )
 
     def compute(
         self,
@@ -543,9 +697,29 @@ class _ExactRunnerUpTracker:
         *,
         normalized: bool,
     ) -> RunnerUp | None:
-        if self._min2 is None:
+        def _replay_rec(rec: _RunnerRecord) -> scores.Loss:
+            return replay(rec.partition)
+
+        # Tighten any widened multi-direction selectivity floor back to exact
+        # per-minimum selectivity before choosing the lexical runner-up.
+        if self._min1 is not None and self._min1_band:
+            l1 = self._slot_loss(self._min1, _replay_rec)
+            c1 = l1.tie_ceiling()
+            for slot in self._min1_band:
+                sl = self._slot_loss(slot, _replay_rec)
+                if not sl.ties_minimum(l1, ceiling=c1):
+                    self._offer_second(slot, _replay_rec)
+        if not self._min2_band:
             return None
-        rival = self._min2.record
+        assert self._min2 is not None
+        l2 = self._slot_loss(self._min2, _replay_rec)
+        c2 = l2.tie_ceiling()
+        eligible = [
+            s
+            for s in self._min2_band
+            if self._slot_loss(s, _replay_rec).ties_minimum(l2, ceiling=c2)
+        ]
+        rival = min(eligible, key=lambda s: s.lex_key()).record
         return RunnerUp(
             partition=rival.partition,
             phi=rival.phi,
@@ -669,17 +843,25 @@ class _ExactSelectionSummary[T]:
 
 
 class _ExactSelectionAccumulator[T]:
-    """Streaming lexicographic minimizer with optional exact ``Replay``."""
+    """Streaming IIT 4.0 partition minimizer with relative tie bands and ``Replay``."""
 
     __slots__ = (
-        "_best_centers",
-        "_best_keys",
-        "_best_losses",
-        "_best_raw_loss",
+        "_band",
+        "_best_ceiling",
+        "_best_center",
+        "_best_entry",
+        "_best_loss",
         "_default",
         "_effective",
+        "_has_replay",
         "_key_fns",
+        "_lex_tie_break",
         "_margin",
+        "_max_sel",
+        "_max_sel_known",
+        "_primary_name",
+        "_primary_numeric",
+        "_primary_uses_replay",
         "_replay",
         "_replay_spec",
         "_runner_aligned",
@@ -688,10 +870,16 @@ class _ExactSelectionAccumulator[T]:
         "_runner_normalized",
         "_runner_records",
         "_runner_tracker",
+        "_sec_best_ceiling",
+        "_sec_best_center",
+        "_sec_best_fval",
+        "_sec_best_item",
+        "_sec_best_loss",
+        "_sec_signed_on_zero",
         "_strategy",
         "_track_runner_up",
-        "_uses_replay",
-        "_winners",
+        "_zero_lex_entries",
+        "_zero_lex_min",
     )
 
     def __init__(
@@ -713,18 +901,42 @@ class _ExactSelectionAccumulator[T]:
         self._replay = replay
         self._replay_spec = replay_spec
         has_replay = replay is not None or replay_spec is not None
-        self._uses_replay = tuple(
-            has_replay and name in _REPLAY_STRATEGIES for name in self._effective
+        self._has_replay = has_replay
+        self._primary_name: str | None = self._effective[0] if self._effective else None
+        self._primary_numeric = self._primary_name in _REPLAY_STRATEGIES
+        self._primary_uses_replay = has_replay and self._primary_numeric
+        self._lex_tie_break = (
+            bool(self._effective)
+            and self._effective[-1] == "PARTITION_LEX"
+            and all(name in _REPLAY_STRATEGIES for name in self._effective[:-1])
+        )
+        # Once a nonnegative primary (NORMALIZED_PHI/PHI) hits exact 0.0, it can
+        # never decrease; if level 1 is SIGNED_NORMALIZED_PHI, prune against it
+        # incrementally to keep memory O(|tie set|) on reducible full sweeps.
+        self._sec_signed_on_zero = (
+            self._primary_name in ("NORMALIZED_PHI", "PHI")
+            and len(self._effective) >= 2
+            and self._effective[1] == "SIGNED_NORMALIZED_PHI"
         )
         self._default = default
-        self._winners: list[tuple[int, T]] = []
-        n_comp = len(self._effective)
-        self._best_keys: list[Any] = [None] * n_comp
-        self._best_raw_loss: scores.Loss | None = None
-        self._best_losses: list[scores.Loss | None] = [None] * n_comp
-        self._best_centers: list[float | None] = [None] * n_comp
+        self._best_entry: tuple[int, Any, T] | None = None
+        self._best_loss: scores.Loss | None = None
+        self._best_center: float | None = None
+        self._best_ceiling: scores.Loss | None = None
+        self._band: list[tuple[int, Any, T, scores.Loss | None]] = []
+        self._sec_best_fval: float | None = None
+        self._sec_best_item: T | None = None
+        self._sec_best_loss: scores.Loss | None = None
+        self._sec_best_center: float | None = None
+        self._sec_best_ceiling: scores.Loss | None = None
+        self._zero_lex_min: Any = None
+        self._zero_lex_entries: list[tuple[int, Any, T, scores.Loss | None]] = []
+        self._max_sel_known = False
+        self._max_sel: Fraction | None = None
         self._margin = (
-            _NormalizedMarginTracker(use_exact=has_replay) if track_margin else None
+            _NormalizedMarginTracker(use_exact=has_replay, relative_tie=True)
+            if track_margin
+            else None
         )
 
         self._track_runner_up = track_runner_up
@@ -767,22 +979,294 @@ class _ExactSelectionAccumulator[T]:
     def _replay_cand(self, cand: Any) -> scores.Loss:
         return self._get_replay()(cand.partition)
 
-    def _best_key_at(self, j: int) -> Any:
-        val: Any = self._best_keys[j]
-        if val is None and self._winners:
-            val = self._key_fns[j](self._winners[0][1])
-            self._best_keys[j] = val
-        return val
+    def _selectivity_floor(self) -> Fraction | None:
+        if not self._max_sel_known:
+            laws = self._get_replay().laws
+            self._max_sel = (
+                max(law.selectivity for law in laws) if len(laws) > 1 else None
+            )
+            self._max_sel_known = True
+        return self._max_sel
 
-    def _best_loss_at(self, j: int) -> scores.Loss:
-        loss = self._best_losses[j]
+    def _ensure_best_loss(self) -> scores.Loss:
+        loss = self._best_loss
         if loss is None:
-            if self._best_raw_loss is None:
-                self._best_raw_loss = self._replay_cand(self._winners[0][1])
-            loss = self._best_raw_loss.key(self._effective[j])
-            self._best_losses[j] = loss
-            self._best_centers[j] = loss.value()
+            assert self._best_entry is not None and self._primary_name is not None
+            loss = self._replay_cand(self._best_entry[2]).key(self._primary_name)
+            self._best_loss = loss
+            self._best_center = loss.value()
+            self._best_ceiling = loss.tie_ceiling()
         return loss
+
+    def _reset_secondary(self) -> None:
+        self._sec_best_fval = None
+        self._sec_best_item = None
+        self._sec_best_loss = None
+        self._sec_best_center = None
+        self._sec_best_ceiling = None
+        self._zero_lex_min = None
+        self._zero_lex_entries = []
+
+    def _clear_zero_lex(self) -> None:
+        self._zero_lex_min = None
+        self._zero_lex_entries = []
+
+    def _is_exact_zero_all(self, item: T, raw_loss: scores.Loss | None) -> bool:
+        if self._has_replay:
+            if raw_loss is None:
+                return False
+            return (
+                not raw_loss.selectivity
+                or raw_loss.ratio.numerator == raw_loss.ratio.denominator
+            )
+        for fn in self._key_fns[:-1]:
+            kv = fn(item)
+            if not isinstance(kv, Real) or float(kv) != 0.0:
+                return False
+        return True
+
+    def _append_to_band(
+        self,
+        idx: int,
+        val: Any,
+        item: T,
+        p_loss: scores.Loss | None,
+        raw_loss: scores.Loss | None,
+    ) -> None:
+        # When PARTITION_LEX ends a pure-numeric cascade, all exact-zero
+        # candidates have identical numeric keys (0.0); retain only those
+        # attaining the smallest lex key so reducible sweeps stay O(1).
+        if self._lex_tie_break and self._is_exact_zero_all(item, raw_loss):
+            part = cast(Any, item).partition
+            cand_lex = cast(bytes, part.lex_key())
+            if self._zero_lex_min is None or cand_lex < self._zero_lex_min:
+                self._zero_lex_min = cand_lex
+                self._zero_lex_entries = [(idx, val, item, p_loss)]
+            elif cand_lex == self._zero_lex_min:
+                self._zero_lex_entries.append((idx, val, item, p_loss))
+            return
+        self._band.append((idx, val, item, p_loss))
+
+    def _admit_zero_secondary(
+        self,
+        idx: int,
+        val: Any,
+        item: T,
+        p_loss: scores.Loss | None,
+        get_cand_loss: Callable[[], scores.Loss],
+    ) -> None:
+        """Prune level-1 SIGNED_NORMALIZED_PHI once nonnegative primary is 0."""
+        sval = self._key_fns[1](item)
+        if not isinstance(sval, Real):
+            self._append_to_band(idx, val, item, p_loss, None)
+            return
+        sv = float(sval)
+        if self._sec_best_fval is None:
+            self._sec_best_fval = sv
+            self._sec_best_item = item
+            self._append_to_band(
+                idx, val, item, p_loss, get_cand_loss() if self._has_replay else None
+            )
+            return
+        if self._has_replay:
+            sbv = (
+                self._sec_best_fval
+                if self._sec_best_center is None
+                else self._sec_best_center
+            )
+            sw = 2.0 * _GUARD * max(1.0, abs(sbv))
+            if sv > sbv + sw:
+                return
+            if sv < sbv - sw:
+                self._band = []
+                self._clear_zero_lex()
+                self._sec_best_fval = sv
+                self._sec_best_item = item
+                self._sec_best_loss = None
+                self._sec_best_center = None
+                self._sec_best_ceiling = None
+                self._append_to_band(idx, val, item, p_loss, None)
+                return
+            cand_raw = get_cand_loss()
+            c_sec = cand_raw.key("SIGNED_NORMALIZED_PHI")
+            b_sec = self._sec_best_loss
+            if b_sec is None:
+                assert self._sec_best_item is not None
+                b_sec = self._replay_cand(self._sec_best_item).key(
+                    "SIGNED_NORMALIZED_PHI"
+                )
+                self._sec_best_loss = b_sec
+                self._sec_best_center = b_sec.value()
+                self._sec_best_ceiling = b_sec.tie_ceiling()
+            cmp_s = c_sec.compare(b_sec)
+            sel_floor = self._selectivity_floor()
+            if cmp_s < 0:
+                new_sc = c_sec.tie_ceiling()
+                if not b_sec.ties_minimum(
+                    c_sec, ceiling=new_sc, selectivity_floor=sel_floor
+                ):
+                    self._band = []
+                else:
+                    self._band = [
+                        e
+                        for e in self._band
+                        if self._replay_cand(e[2])
+                        .key("SIGNED_NORMALIZED_PHI")
+                        .ties_minimum(c_sec, ceiling=new_sc, selectivity_floor=sel_floor)
+                    ]
+                self._clear_zero_lex()
+                self._sec_best_fval = sv
+                self._sec_best_item = item
+                self._sec_best_loss = c_sec
+                self._sec_best_center = c_sec.value()
+                self._sec_best_ceiling = new_sc
+                self._append_to_band(idx, val, item, p_loss, cand_raw)
+                return
+            sc = self._sec_best_ceiling
+            if sc is None:
+                sc = b_sec.tie_ceiling()
+                self._sec_best_ceiling = sc
+            if c_sec.ties_minimum(b_sec, ceiling=sc, selectivity_floor=sel_floor):
+                self._append_to_band(idx, val, item, p_loss, cand_raw)
+            return
+
+        sbv = self._sec_best_fval
+        if sv < sbv:
+            if not _float_ties_minimum(sbv, sv):
+                self._band = []
+            else:
+                self._band = [
+                    e
+                    for e in self._band
+                    if _float_ties_minimum(float(self._key_fns[1](e[2])), sv)
+                ]
+            self._clear_zero_lex()
+            self._sec_best_fval = sv
+            self._sec_best_item = item
+            self._append_to_band(idx, val, item, p_loss, None)
+        elif _float_ties_minimum(sv, sbv):
+            self._append_to_band(idx, val, item, p_loss, None)
+
+    def _migrate_band_to_zero_secondary(
+        self, get_cand_loss: Callable[[], scores.Loss] | None
+    ) -> None:
+        if self._sec_best_fval is not None or (
+            not self._band and not self._zero_lex_entries
+        ):
+            return
+        prev_band = [*self._band, *self._zero_lex_entries]
+        self._band = []
+        self._reset_secondary()
+        for pi, pv, pitem, pl in prev_band:
+            loss_fn = (
+                (lambda c=pitem: self._replay_cand(c))
+                if self._has_replay
+                else (get_cand_loss or (lambda c=pitem: self._replay_cand(c)))
+            )
+            self._admit_zero_secondary(pi, pv, pitem, pl, loss_fn)
+
+    def _update_winners_replay(
+        self,
+        idx: int,
+        v: float,
+        item: T,
+        get_cand_loss: Callable[[], scores.Loss],
+    ) -> None:
+        assert self._primary_name is not None and self._best_entry is not None
+        bv = (
+            float(self._best_entry[1])
+            if self._best_center is None
+            else self._best_center
+        )
+        window = 2.0 * _GUARD * max(1.0, abs(bv))
+        if v > bv + window:
+            return
+        if v < bv - window:
+            self._best_entry = (idx, v, item)
+            self._best_loss = None
+            self._best_center = None
+            self._best_ceiling = None
+            self._band = [(idx, v, item, None)]
+            self._reset_secondary()
+            return
+        cand_raw = get_cand_loss()
+        c_loss = cand_raw.key(self._primary_name)
+        b_loss = self._ensure_best_loss()
+        sel_floor = self._selectivity_floor()
+        if c_loss.compare(b_loss) < 0:
+            new_c = c_loss.tie_ceiling()
+            if not b_loss.ties_minimum(
+                c_loss, ceiling=new_c, selectivity_floor=sel_floor
+            ):
+                self._band = []
+                self._reset_secondary()
+            else:
+                kept: list[tuple[int, Any, T, scores.Loss | None]] = []
+                for e in self._band:
+                    el = (
+                        e[3]
+                        if e[3] is not None
+                        else self._replay_cand(e[2]).key(self._primary_name)
+                    )
+                    if el.ties_minimum(
+                        c_loss, ceiling=new_c, selectivity_floor=sel_floor
+                    ):
+                        kept.append((e[0], e[1], e[2], el))
+                self._band = kept
+                self._clear_zero_lex()
+            self._best_entry = (idx, v, item)
+            self._best_loss = c_loss
+            self._best_center = c_loss.value()
+            self._best_ceiling = new_c
+            if self._sec_signed_on_zero and (
+                not c_loss.selectivity or c_loss.ratio == 1
+            ):
+                self._admit_zero_secondary(idx, v, item, c_loss, get_cand_loss)
+            else:
+                self._append_to_band(idx, v, item, c_loss, cand_raw)
+            return
+        ceiling = self._best_ceiling
+        if ceiling is None:
+            ceiling = b_loss.tie_ceiling()
+            self._best_ceiling = ceiling
+        if c_loss.ties_minimum(b_loss, ceiling=ceiling, selectivity_floor=sel_floor):
+            if self._sec_signed_on_zero and (
+                not b_loss.selectivity or b_loss.ratio == 1
+            ):
+                self._migrate_band_to_zero_secondary(None)
+                self._admit_zero_secondary(idx, v, item, c_loss, get_cand_loss)
+            else:
+                self._append_to_band(idx, v, item, c_loss, cand_raw)
+
+    def _update_winners_float(
+        self,
+        idx: int,
+        v: float,
+        item: T,
+        get_cand_loss: Callable[[], scores.Loss],
+    ) -> None:
+        assert self._best_entry is not None
+        bv = float(self._best_entry[1])
+        if v < bv:
+            if not _float_ties_minimum(bv, v):
+                self._band = []
+                self._reset_secondary()
+            else:
+                self._band = [
+                    e for e in self._band if _float_ties_minimum(float(e[1]), v)
+                ]
+                self._clear_zero_lex()
+            self._best_entry = (idx, v, item)
+            if self._sec_signed_on_zero and v == 0.0:
+                self._admit_zero_secondary(idx, v, item, None, get_cand_loss)
+            else:
+                self._append_to_band(idx, v, item, None, None)
+        elif _float_ties_minimum(v, bv):
+            if self._sec_signed_on_zero and bv == 0.0:
+                self._migrate_band_to_zero_secondary(get_cand_loss)
+                self._admit_zero_secondary(idx, v, item, None, get_cand_loss)
+            else:
+                self._append_to_band(idx, v, item, None, None)
 
     def _update_winners(
         self,
@@ -791,57 +1275,40 @@ class _ExactSelectionAccumulator[T]:
         get_cand_loss: Callable[[], scores.Loss],
     ) -> None:
         if not self._effective:
-            self._winners.append((idx, item))
-            return
-        if not self._winners:
-            self._winners.append((idx, item))
-            self._best_keys[0] = self._key_fns[0](item)
+            self._band.append((idx, None, item, None))
             return
 
-        n_comp = len(self._effective)
-        computed_keys: list[Any] = [None] * n_comp
-        computed_losses: list[scores.Loss | None] = [None] * n_comp
-        cand_raw: scores.Loss | None = None
-
-        for j in range(n_comp):
-            val: Any = self._key_fns[j](item)
-            computed_keys[j] = val
-            best_val = self._best_key_at(j)
-            if self._uses_replay[j] and val is not None and best_val is not None:
-                v = float(val)
-                center = self._best_centers[j]
-                bv = float(best_val) if center is None else center
-                window = 2.0 * _GUARD * max(1.0, abs(bv))
-                if v > bv + window:
-                    return
-                if v < bv - window:
-                    order = -1
-                else:
-                    if cand_raw is None:
-                        cand_raw = get_cand_loss()
-                    c_loss = cand_raw.key(self._effective[j])
-                    computed_losses[j] = c_loss
-                    order = c_loss.compare(self._best_loss_at(j))
-            elif val < best_val:
-                order = -1
-            elif val > best_val:
-                order = 1
+        val: Any = self._key_fns[0](item)
+        if self._best_entry is None:
+            self._best_entry = (idx, val, item)
+            if self._primary_uses_replay:
+                self._band.append((idx, val, item, None))
+            elif (
+                self._sec_signed_on_zero and isinstance(val, Real) and float(val) == 0.0
+            ):
+                self._admit_zero_secondary(idx, val, item, None, get_cand_loss)
             else:
-                order = 0
+                self._append_to_band(idx, val, item, None, None)
+            return
 
-            if order > 0:
-                return
-            if order < 0:
-                self._winners = [(idx, item)]
-                self._best_keys = computed_keys
-                self._best_raw_loss = cand_raw
-                self._best_losses = computed_losses
-                self._best_centers = [
-                    None if loss is None else loss.value() for loss in computed_losses
-                ]
-                return
+        if (
+            not self._primary_numeric
+            or not isinstance(val, Real)
+            or not isinstance(self._best_entry[1], Real)
+        ):
+            best_val = self._best_entry[1]
+            if val < best_val:
+                self._best_entry = (idx, val, item)
+                self._band = [(idx, val, item, None)]
+            elif val == best_val:
+                self._band.append((idx, val, item, None))
+            return
 
-        self._winners.append((idx, item))
+        v = float(val)
+        if self._primary_uses_replay:
+            self._update_winners_replay(idx, v, item, get_cand_loss)
+        else:
+            self._update_winners_float(idx, v, item, get_cand_loss)
 
     def add(self, item: T, index: int) -> None:
         cand_raw_cache: list[scores.Loss] = []
@@ -872,7 +1339,12 @@ class _ExactSelectionAccumulator[T]:
                 index=index,
             )
             if isinstance(self._runner_tracker, _ExactRunnerUpTracker):
-                self._runner_tracker.add(rec, get_cand_loss, self._replay_cand)
+                self._runner_tracker.add(
+                    rec,
+                    get_cand_loss,
+                    self._replay_cand,
+                    selectivity_floor=self._selectivity_floor(),
+                )
             elif isinstance(self._runner_tracker, _TolerantRunnerUpTracker):
                 self._runner_tracker.update_min(rec.score)
                 self._runner_tracker.offer(rec)
@@ -880,8 +1352,15 @@ class _ExactSelectionAccumulator[T]:
                 assert self._runner_records is not None
                 self._runner_records.append(rec)
 
+    def _all_entries(self) -> list[tuple[int, Any, T, scores.Loss | None]]:
+        if not self._zero_lex_entries:
+            return self._band
+        if not self._band:
+            return self._zero_lex_entries
+        return [*self._band, *self._zero_lex_entries]
+
     def indexed_survivors(self) -> list[tuple[int, T]]:
-        return list(self._winners)
+        return [(idx, item) for idx, _, item, _ in self._all_entries()]
 
     def summary(self) -> _ExactSelectionSummary[T]:
         runner_summary: Any = None
@@ -890,7 +1369,7 @@ class _ExactSelectionAccumulator[T]:
         elif self._runner_records is not None:
             runner_summary = tuple(self._runner_records)
         return _ExactSelectionSummary(
-            winners=tuple(self._winners),
+            winners=tuple((idx, item) for idx, _, item, _ in self._all_entries()),
             margin=None if self._margin is None else self._margin.summary(),
             runner_up=runner_summary,
         )
@@ -916,24 +1395,47 @@ class _ExactSelectionAccumulator[T]:
 
         if self._track_runner_up and summary.runner_up is not None:
             if isinstance(self._runner_tracker, _ExactRunnerUpTracker):
-                self._runner_tracker.merge(summary.runner_up, self._replay_cand)
+                self._runner_tracker.merge(
+                    summary.runner_up,
+                    self._replay_cand,
+                    selectivity_floor=self._selectivity_floor(),
+                )
             elif isinstance(self._runner_tracker, _TolerantRunnerUpTracker):
                 self._runner_tracker.merge(summary.runner_up)
             elif self._runner_records is not None:
                 self._runner_records.extend(summary.runner_up)
 
     def finish(self, *, complete: bool, evaluated: int) -> SelectionResult[T]:
-        if not self._winners:
+        all_entries = self._all_entries()
+        if not all_entries:
             ties: tuple[T, ...] = (self._default,) if self._default is not None else ()
             return SelectionResult(ties=ties, complete=complete, evaluated=evaluated)
 
-        ties = tuple(item for _, item in self._winners)
-        winner_idx, winner = self._winners[0]
+        entries = sorted(all_entries, key=lambda e: e[0])
+        candidates = [item for _, _, item, _ in entries]
+        index_of = {id(item): idx for idx, _, item, _ in entries}
         replay = (
             self._get_replay()
             if (self._replay is not None or self._replay_spec is not None)
             else None
         )
+        strategy_arg: str | list[str] = (
+            "NONE" if self._strategy == ("NONE",) else list(self._strategy)
+        )
+        ties = tuple(
+            resolve_ties.resolve(
+                candidates,
+                strategy_arg,
+                operation=min,
+                default=self._default,
+                exact_partition=True,
+                partition_replay=replay,
+            )
+        )
+        if not ties:
+            return SelectionResult(ties=(), complete=complete, evaluated=evaluated)
+        winner = ties[0]
+        winner_idx = index_of[id(winner)]
 
         margin: float | None = None
         if complete and evaluated >= 2 and self._margin is not None:
@@ -999,7 +1501,13 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
         self._track_margin = track_margin
         self._track_runner_up = track_runner_up
         effective = tuple(name for name in self._strategy if name != "NONE")
-        self.combine_in_worker = bool(effective) and _is_builtin_strategy(self._strategy)
+        # A live Replay object is not picklable; without a ReplaySpec, workers
+        # cannot reproduce Replay-backed tie/runner-up tracking, so fold on parent.
+        self.combine_in_worker = (
+            bool(effective)
+            and _is_builtin_strategy(self._strategy)
+            and not (self._replay is not None and self._replay_spec is None)
+        )
 
     def create(self) -> _ExactSelectionAccumulator[T]:
         return _ExactSelectionAccumulator(
@@ -1650,13 +2158,24 @@ class _StrideSummaryAccumulator[T]:
             if best is not None:
                 if isinstance(val, Real) and isinstance(best, Real):
                     fv = float(val)
-                    if not numerics.eq(fv, float(best), precision=self._precision):
+                    fb = float(best)
+                    close = numerics.eq(fv, fb, precision=self._precision) or (
+                        self._iit4
+                        and math.isclose(fv, fb, rel_tol=_GUARD, abs_tol=_GUARD)
+                    )
+                    if not close:
                         self._primary_contenders.clear()
                     else:
                         self._primary_contenders = [
                             e
                             for e in self._primary_contenders
                             if numerics.eq(float(e[1]), fv, precision=self._precision)
+                            or (
+                                self._iit4
+                                and math.isclose(
+                                    float(e[1]), fv, rel_tol=_GUARD, abs_tol=_GUARD
+                                )
+                            )
                         ]
                 else:
                     self._primary_contenders.clear()
@@ -1664,7 +2183,15 @@ class _StrideSummaryAccumulator[T]:
         elif val == best or (
             isinstance(val, Real)
             and isinstance(best, Real)
-            and numerics.eq(float(val), float(best), precision=self._precision)
+            and (
+                numerics.eq(float(val), float(best), precision=self._precision)
+                or (
+                    self._iit4
+                    and math.isclose(
+                        float(val), float(best), rel_tol=_GUARD, abs_tol=_GUARD
+                    )
+                )
+            )
         ):
             self._primary_contenders.append((global_idx, val, item))
 
@@ -1785,6 +2312,17 @@ class _StrideSummaryAccumulator[T]:
                 for gidx, _, cand in self._primary_contenders
                 if id(cand) in kept_ids
             ]
+            if self._iit4 and isinstance(self._primary_best, Real):
+                pfloor = float(self._primary_best)
+                pceil = pfloor + _GUARD * max(1.0, abs(pfloor))
+                seen_p = {gidx for gidx, _ in selectable}
+                selectable.extend(
+                    (gidx, cand)
+                    for gidx, pval, cand in self._primary_contenders
+                    if gidx not in seen_p
+                    and isinstance(pval, Real)
+                    and float(pval) <= pceil
+                )
 
         if self._iit4 and self._min_norm is not None:
             ceil = self._min_norm + _GUARD * max(1.0, abs(self._min_norm))

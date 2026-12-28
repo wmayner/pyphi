@@ -2390,9 +2390,13 @@ def _find_mip_for_fixed_state(
             )
         others = [candidate for candidate in candidates if candidate is not mip_sia]
         if others and complete_sweep:
+            w = float(mip_sia.normalized_phi)
             # numerics: exact — reported margin, not a selection.
-            gap = min(float(c.normalized_phi) for c in others) - float(
-                mip_sia.normalized_phi
+            min_other = min(float(c.normalized_phi) for c in others)
+            gap = (
+                0.0
+                if _partition_scores.float_ties_minimum(min_other, w)
+                else min_other - w
             )
             _set(
                 mip_sia,

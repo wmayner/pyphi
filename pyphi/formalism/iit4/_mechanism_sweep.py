@@ -159,16 +159,15 @@ def repeated_scores(
         return ps.Loss(ratios[code // width], law.selectivity, 1 << (1 + code % width))
 
     def least(options: list[int], key: str) -> list[int]:
-        best = None
-        chosen = []
-        for code in options:
-            score = loss(code).key(key)
-            order = -1 if best is None else score.compare(best)
-            if order < 0:
-                best, chosen = score, [code]
-            elif order == 0:
-                chosen.append(code)
-        return chosen
+        keyed = [(code, loss(code).key(key)) for code in options]
+        best = keyed[0][1]
+        for _, score in keyed[1:]:
+            if score.compare(best) < 0:
+                best = score
+        ceiling = best.tie_ceiling()
+        return [
+            code for code, score in keyed if score.ties_minimum(best, ceiling=ceiling)
+        ]
 
     ranked = least(present.tolist(), "NORMALIZED_PHI")
     selected = least(ranked, "NEGATIVE_PHI")

@@ -960,7 +960,11 @@ def resolve[T](
     partition_replay : callable, optional
         Reconstruct ambiguous IIT 4.0 scores from the fixed-state law.
     exact_partition : bool, optional
-        Compare supplied partition scores directly when no law is available.
+        Apply IIT 4.0 partition tie rules when no fixed-state law is
+        available: exact zero never ties a nonzero score, while nonzero
+        numeric partition scores within ``1e-14`` relative (and a capped
+        ``5e-16 * selectivity`` log-ratio floor when replayed) of the minimum
+        tie. Non-numeric keys compare exactly.
 
     Yields
     ------
@@ -1011,9 +1015,32 @@ def resolve[T](
             )
             survivors = [survivors[i] for i in rows]
         elif exact_partition:
-            survivors = [
-                obj for obj, key in zip(survivors, keys, strict=True) if key == extremum
-            ]
+            if (
+                operation is min
+                and name
+                in {
+                    "PHI",
+                    "NEGATIVE_PHI",
+                    "NORMALIZED_PHI",
+                    "NEGATIVE_NORMALIZED_PHI",
+                    "SIGNED_NORMALIZED_PHI",
+                }
+                and isinstance(extremum, Real)
+            ):
+                from .formalism.iit4._partition_scores import float_ties_minimum
+
+                min_val = float(extremum)
+                survivors = [
+                    obj
+                    for obj, key in zip(survivors, keys, strict=True)
+                    if isinstance(key, Real) and float_ties_minimum(float(key), min_val)
+                ]
+            else:
+                survivors = [
+                    obj
+                    for obj, key in zip(survivors, keys, strict=True)
+                    if key == extremum
+                ]
         else:
             survivors = list(_tied_with_extremum(survivors, keys, extremum))
             if (

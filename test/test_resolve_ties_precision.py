@@ -1,8 +1,10 @@
 """Precision-awareness of the resolve_ties selection engine.
 
-Ordinary tolerant comparisons cluster small float differences. IIT 4.0
-partitions compare available scores directly, refining from the original
-probabilities when a fixed-state law is available.
+Ordinary tolerant comparisons cluster float differences at the configured
+``precision``. IIT 4.0 partitions keep exact zero strictly separated from
+every nonzero score and treat nonzero scores within ``REL_TIE_TOL`` (1e-14)
+as tied, refining from the original probabilities when a fixed-state law is
+available.
 """
 
 import itertools
@@ -35,7 +37,8 @@ class FakeMIP:
     purview: tuple = field(default=(0,))
 
 
-NOISE = 5.6e-16  # the observed mirror-isomorphic candidate gap
+NOISE = 5.6e-16  # observed binary64 representation gap (rel ~3.7e-15 on 0.15)
+SEPARABLE = 1e-13  # outside IIT 4.0 REL_TIE_TOL (1e-14), inside IIT 3.0 tol
 
 
 def _mips(*specs):
@@ -48,11 +51,19 @@ def _mips(*specs):
 
 class TestResolveClustering:
     def test_partition_precision_depends_on_formalism(self):
+        # Sub-1e-14 relative noise ties under both IIT 3.0 and IIT 4.0.
         a, b = _mips((0.3, 0.15, 1), (0.3 + NOISE, 0.15 + NOISE, 2))
         with IIT_3_CONFIG:
             assert set(resolve_ties.partitions([a, b], strategy="PHI")) == {a, b}
         with IIT_4_CONFIG:
-            assert list(resolve_ties.partitions([a, b])) == [a]
+            assert set(resolve_ties.partitions([a, b])) == {a, b}
+        # A gap outside REL_TIE_TOL (1e-14) separates under IIT 4.0 even while
+        # IIT 3.0's coarser precision=6 tolerance still treats it as tied.
+        a2, c = _mips((0.3, 0.15, 1), (0.3 + SEPARABLE, 0.15 + SEPARABLE, 2))
+        with IIT_3_CONFIG:
+            assert set(resolve_ties.partitions([a2, c], strategy="PHI")) == {a2, c}
+        with IIT_4_CONFIG:
+            assert list(resolve_ties.partitions([a2, c])) == [a2]
 
     def test_genuine_difference_still_selects(self):
         a, b = _mips((0.3, 0.15, 1), (0.4, 0.2, 2))
@@ -60,9 +71,14 @@ class TestResolveClustering:
         assert survivors == [a]  # min normalized_phi
 
     def test_small_normalized_advantage_precedes_larger_raw_loss(self):
-        a, b = _mips((0.5, 0.15 + NOISE, 1), (0.2, 0.15, 2))
+        # Outside REL_TIE_TOL: smaller normalized loss beats larger raw loss.
+        a, b = _mips((0.5, 0.15 + SEPARABLE, 1), (0.2, 0.15, 2))
         with IIT_4_CONFIG:
             assert list(resolve_ties.partitions([a, b])) == [b]
+        # Inside REL_TIE_TOL: normalized scores tie, so larger raw loss wins.
+        a_tie, b_tie = _mips((0.5, 0.15 + NOISE, 1), (0.2, 0.15, 2))
+        with IIT_4_CONFIG:
+            assert list(resolve_ties.partitions([a_tie, b_tie])) == [a_tie]
 
     def test_permutation_invariance_exhaustive(self):
         mips = _mips(

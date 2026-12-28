@@ -776,8 +776,13 @@ def test_crowded_normalized_ties_require_an_exact_rate(direction, monkeypatch) -
                 values, direction, 1e-13, False, None, strategy=("NORMALIZED_PHI",)
             )
 
-        # A single representable step invalidates the common rate.
+        # A single ULP step stays within REL_TIE_TOL, so all cuts still tie
+        # on normalized φ and the uniform-rate certificate matches tabulated.
         f[0, 1] = np.nextafter(0.25, 1.0)
+        _compare_result_against_tabulated(values, direction, m, z, False)
+
+        # A perturbation outside REL_TIE_TOL invalidates the common rate.
+        f[0, 1] = 0.25 * (1.0 + 1e-13)
         with pytest.raises(_separable_mip.TooManyPartitions):
             lag.search(values, direction, 1e-13, False, None)
 

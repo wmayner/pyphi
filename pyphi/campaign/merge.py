@@ -154,6 +154,15 @@ def _refined_margin(
         peers = [c for _, c in indexed if c is not winner]
         if peers:
             return replay.margin(winner, peers)
+    if (
+        replay is None
+        and gap is not None
+        and config.formalism.iit.version != "IIT_3_0"
+        and winner.normalized_phi is not None
+    ):
+        w = float(winner.normalized_phi)
+        if scores.float_ties_minimum(w + gap, w):
+            return 0.0
     return gap
 
 
