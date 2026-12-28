@@ -725,6 +725,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         -------
         list[SystemIrreducibilityAnalysis]
             The analysis of each system.
+
+        Raises
+        ------
+        ~pyphi.exceptions.StateUnreachableError
+            If no previous state of the substrate can lead to ``state``.
         """
         return all_sias(
             self,
@@ -798,6 +803,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             A tuple of the complexes, from the largest φₛ to the smallest. It is empty if
             no system has φₛ > 0. Its ``ties`` attribute lists systems that share units
             and tied, so that none of them is a complex.
+
+        Raises
+        ------
+        ~pyphi.exceptions.StateUnreachableError
+            If no previous state of the substrate can lead to ``state``.
 
         Notes
         -----

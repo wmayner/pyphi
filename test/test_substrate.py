@@ -332,6 +332,16 @@ def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
         substrate.all_sias(state, candidates=[system], formalism="IIT_3_0")
 
 
+@pytest.mark.parametrize(
+    "search", ["all_sias", "irreducible_sias", "complexes", "maximal_complex"]
+)
+def test_a_state_that_cannot_occur_is_an_error(search):
+    """An empty result would mean that no system of the substrate is irreducible."""
+    always_off = Substrate([[0.0], [0.0]])
+    with pytest.raises(exceptions.StateUnreachableForwardsError):
+        getattr(always_off, search)((1,))
+
+
 def test_a_duplicate_candidate_system_in_another_state_is_rejected():
     """The state check runs before duplicates are skipped."""
 
