@@ -163,8 +163,7 @@ partitions to find it. {func}`pyphi.analyze` stops at the first partition with a
 zero or less, so its `signed_phi` can differ unless you set `shortcircuit_sia=False`.
 
 **IIT 3.0.** `regime` then depends only on the partition of the system, and the purviews of
-the concepts can change within a regime. Φ is rounded to six decimal places, so use a
-larger step in `perturb`, such as `h=1e-3`.
+the concepts can change within a regime.
 :::
 
 ## Where to go next

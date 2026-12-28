@@ -121,7 +121,7 @@ the three units (0 is OFF and 1 is ON), and gives each unit's probability of bei
 step later:
 
 ```{code-cell} python
-substrate.tpm.to_pandas().rename_axis(index=list("ABC")).round(2)
+substrate.tpm.to_pandas().round(2)
 ```
 
 ## What the pair specifies (Figure 1B and C)

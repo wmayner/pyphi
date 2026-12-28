@@ -152,7 +152,7 @@ message.
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` |
 | `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
 | `pyphi.convert.state_by_node2state_by_state`, `state_by_state2state_by_node` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
-| `pyphi.convert.nodes2indices`, `nodes2state` | `units2indices`, `units2state` |
+| `pyphi.convert.nodes2indices`, `nodes2state` | `system.unit_indices`, `system.state` |
 | `pyphi.partition.mip_partitions`, `mip_bipartitions`, `wedge_partitions`, `all_partitions` | `mechanism_partitions`, `joint_bipartitions`, `wedge_tripartitions`, `all_joint_partitions` |
 | `pyphi.tpm.infer_cm(tpm)` | `pyphi.Substrate(tpm).tpm.infer_cm()` |
 | `pyphi.actual.events(network, previous_state, current_state, next_state, nodes)`; `indices=` on `true_events` and `extrinsic_events` | `pyphi.actual.events(substrate, previous_state, current_state, next_state, subset=nodes)`; `subset=` on all three |
@@ -280,7 +280,7 @@ These values changed as well:
 | `PARALLEL_COMPLEX_EVALUATION = True` | `pyphi.config.parallel = True` turns on every recommended level. {doc}`/howto/parallel` explains how to set them one by one |
 | `PARALLEL_CUT_EVALUATION = False` and the like | delete the line. PyPhi uses one core unless you ask for more |
 | `MEASURE = "PSQ2"`, `"MP2Q"` | the same names, but the values are 1.44 times as large, because the logarithm now has base 2 |
-| `MEASURE = "KLM"`, `"BLD"` | not available for IIT 3.0 |
+| `MEASURE = "KLM"`, `"BLD"` | `"AID"`, the same measure under another name. Its values are 1.44 times as large, for the same reason |
 
 ## Saved results
 
@@ -301,7 +301,7 @@ substrate = pyphi.Substrate(data["tpm"], cm=data["cm"])
 ## Comparing values of φ
 
 PyPhi 1.x rounded φ to `config.PRECISION` decimal places, so `==` also worked for values that
-differed only by a rounding error. IIT 4.0 values aren't rounded, and `==` is exact. Use
+differed only by a rounding error. PyPhi 2.0 doesn't round them, and `==` is exact. Use
 {mod}`pyphi.numerics` to compare within `config.numerics.precision`:
 
 ```python
