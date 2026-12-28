@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
-from more_itertools import unique_everseen
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
@@ -633,10 +632,12 @@ class RepertoireIrreducibilityAnalysis(
         # RIA equality deliberately ignores the partition, so deduplication
         # must key on (RIA, partition) or co-optimal MIPs with distinct
         # partitions would collapse to one tie.
-        return unique_everseen(
-            chain.from_iterable([self.state_ties, self.partition_ties]),
-            key=lambda ria: (ria, ria.partition),
-        )
+        seen = set()
+        for ria in chain(self.state_ties, self.partition_ties):
+            key = (ria, ria.partition)
+            if key not in seen:
+                seen.add(key)
+                yield ria
 
     @property
     def num_state_ties(self):
@@ -676,9 +677,9 @@ class RepertoireIrreducibilityAnalysis(
         return numerics.is_positive(self.phi, precision=self.precision)
 
     def __hash__(self) -> int:
-        # specified_state must be in __hash__ (not just __eq__): RIA.ties uses
-        # unique_everseen (set-backed) to distinguish state-ties that share
-        # (direction, mechanism, purview) but differ in specified_state.
+        # Analyses that tie in state share their direction, mechanism and purview.
+        # With the specified state in the hash, ``ties`` can tell them apart
+        # without comparing them.
         return hash(
             (
                 self.direction,

@@ -42,7 +42,6 @@ classifiers = [
 # function that Python 3.12 deprecated.
 dependencies = [
     "joblib>=1.5.0",
-    "more_itertools>=8.13.0",
     "msgspec>=0.19",
     "numpy>=2.1",
     "pandas>=2.2.3",
@@ -76,7 +75,7 @@ emd = ["pot>=0.9.6"]
 xarray = ["xarray>=2024.2"]
 # Parquet files: `save_dataframe`, and saving or loading sweep and optimization
 # results, whose tables are stored as parquet.
-parquet = ["pyarrow>=25.0"]
+parquet = ["pyarrow>=18.1"]
 # Model Context Protocol server exposing PyPhi to AI agents (`pyphi-mcp`).
 # Capped below 2.0, which removes the `mcp.server.fastmcp` module the server
 # is built on. mcp before 1.22 fails to import with pydantic 2.14, and before
