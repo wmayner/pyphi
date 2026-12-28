@@ -149,19 +149,6 @@ def _active_formalism(version: str) -> Any:
     return registry.store.get(version)
 
 
-def _compatible_measures(version: str) -> frozenset[str] | None | object:
-    """Return the measures that ``version`` accepts.
-
-    If there is no formalism object for it, return what
-    :func:`_active_formalism` returns.
-    """
-    formalism = _active_formalism(version)
-    if formalism is None or formalism is _FORMALISM_UNAVAILABLE:
-        return formalism
-    measures = formalism.compatible_measures
-    return measures if type(measures) is frozenset else frozenset(measures)
-
-
 def _strategy_components(strategy: Any) -> tuple[str, ...] | None:
     """Return the rules in the value of a tie-resolution option.
 
