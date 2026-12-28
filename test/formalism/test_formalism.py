@@ -10,8 +10,13 @@ from __future__ import annotations
 
 import pytest
 
+import pyphi
+from pyphi import config
+from pyphi import examples
+from pyphi.conf import presets
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import FormalismRegistry
+from pyphi.formalism import IIT4_2023Formalism
 from pyphi.formalism import PhiFormalism
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
@@ -113,17 +118,42 @@ def test_concrete_formalisms_satisfy_protocol():
 
 def test_registered_version_gives_the_analysis_of_its_module():
     """The registered object calls ``iit4.sia`` with the configured measures."""
-    from pyphi import config as _config
-    from pyphi import examples
     from pyphi.formalism import iit4
 
     s = examples.basic_system()
     direct = iit4.sia(
         s,
-        system_measure=resolve_system_measure(_config.formalism.iit.system_phi_measure),
+        system_measure=resolve_system_measure(config.formalism.iit.system_phi_measure),
         specification_measure=resolve_mechanism_measure(
-            _config.formalism.iit.specification_measure
+            config.formalism.iit.specification_measure
         ),
     )
     via_formalism = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
     assert direct == via_formalism
+
+
+@pytest.fixture
+def bipartitions_only():
+    """A version of IIT that evaluates only bipartitions of the system."""
+
+    class BipartitionFormalism(IIT4_2023Formalism):
+        name = "BIPARTITIONS"
+
+        def evaluate_system(self, system, **kwargs):
+            kwargs["partition_scheme"] = "DIRECTED_BIPARTITION"
+            return super().evaluate_system(system, **kwargs)
+
+    FORMALISM_REGISTRY.register("BIPARTITIONS", BipartitionFormalism())
+    with config.override(**presets.iit4_2023):
+        with config.override({"iit.version": "BIPARTITIONS"}):
+            yield
+        del FORMALISM_REGISTRY.store["BIPARTITIONS"]
+
+
+def test_a_structure_has_the_analysis_of_a_registered_version(bipartitions_only):
+    """φₛ of three XOR gates is 0.5 over bipartitions and 1.5 over all partitions."""
+    system = examples.xor_system()
+    sia = system.sia()
+    assert sia.phi == 0.5
+    assert system.ces().sia == sia
+    assert pyphi.analyze(system.substrate, system.state).phi == 0.5

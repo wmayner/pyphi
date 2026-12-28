@@ -62,6 +62,7 @@ from pyphi.formalism._partition_ranges import search_partitions
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
 from pyphi.formalism._zero_phi import reason_for_zero_phi
+from pyphi.formalism.base import FORMALISM_REGISTRY
 from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -2816,13 +2817,12 @@ def _ces(
                     "a cause-effect structure requires both cause and effect"
                 )
             sia_kwargs = {**sia_kwargs, "directions": directions}
-        # The structure has already checked the system and its measures.
-        # Only explicit SIA options need the public argument checks.
-        search = sia if sia_kwargs else _sia
         from . import _escalation
 
+        # A registered version of IIT can define this analysis in its own way.
+        formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
         with _escalation.capture(system) as captured:
-            analysis = search(
+            analysis = formalism.evaluate_system(
                 system,
                 system_measure=system_measure,
                 specification_measure=specification_measure,
