@@ -1313,18 +1313,15 @@ class EvaluationRecord:
     system : MacroSystem
         The candidate system.
     phi : float or None
-        φₛ, or ``None`` if ``gated`` is true.
+        φₛ, or ``None`` if it was not computed, because its upper bound is below the
+        φₛ of an overlapping complex.
     ii_ceiling : float or None
         An upper bound on φₛ, if the search computed one.
-    gated : bool
-        Whether φₛ was not computed, because its upper bound is below the φₛ of an
-        overlapping complex.
     """
 
     system: MacroSystem
     phi: float | None
     ii_ceiling: float | None = None
-    gated: bool = False
 
 
 @dataclass(frozen=True, repr=False)
@@ -1435,13 +1432,13 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         from pyphi.conf.formalism import IITConfig
 
         cls = type(self).__name__
-        n_gated = sum(record.gated for record in self.records)
+        not_computed = sum(record.phi is None for record in self.records)
         rows = [
             Row("Complexes", len(self.complexes)),
             Row("Candidate systems", len(self.records)),
         ]
-        if n_gated:
-            rows.append(Row("Ruled out by a bound on φ_s", n_gated))
+        if not_computed:
+            rows.append(Row("Ruled out by a bound on φ_s", not_computed))
         rows.append(Row("Unresolved ties", len(self.ties)))
         # As on an Analysis card, the version of IIT is shown only when it is
         # not the default. It is read from the complexes' analyses, so a
@@ -1569,8 +1566,8 @@ def complexes(
     complex. If Φ is the same too, none of them is, and they are listed in ``ties``.
 
     If ``prune`` is ``"certified"``, the candidates in ``records``, and in the
-    ``excluded`` of a complex, include some whose φₛ was not computed. They have
-    ``gated=True`` and an upper bound, and their φₛ might be 0.
+    ``excluded`` of a complex, include some whose φₛ was not computed. Their ``phi`` is
+    ``None``, they have an upper bound, and their φₛ might be 0.
 
     The number of candidates grows extremely fast with the size of the substrate. Count
     them first with :func:`~pyphi.macro.estimate.estimate_search`.
@@ -1618,7 +1615,6 @@ def complexes(
                 system=system,
                 phi=candidate.phi,
                 ii_ceiling=None if candidate.ceiling == math.inf else candidate.ceiling,
-                gated=candidate.phi is None,
             )
             for candidate, system in zip(candidates, systems, strict=True)
         ),

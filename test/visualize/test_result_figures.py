@@ -572,12 +572,12 @@ def test_complexes_show_every_candidate(grains):
         for kind in ("complex", "not a complex", bound)
     }
     found = [complex_.phi for complex_ in grains.complexes]
-    computed = [record.phi for record in grains.records if not record.gated]
+    computed = [record.phi for record in grains.records if record.phi is not None]
     assert values["complex"] == sorted(found)
     assert values["complex"] + values["not a complex"] == pytest.approx(
         sorted(found) + sorted(phi for phi in computed if phi not in found)
     )
-    assert values[bound] == sorted(r.ii_ceiling for r in grains.records if r.gated)
+    assert values[bound] == sorted(r.ii_ceiling for r in grains.records if r.phi is None)
     # Systems of the same units with another mapping are other systems.
     assert len({name for name, *_ in rows}) == len(rows) == len(grains.records)
     assert [name for name, kind, _ in rows if kind == "complex"] == [
@@ -596,7 +596,7 @@ def test_complexes_say_how_many_candidates_are_left_out(grains):
     assert fig.layout.title.text == title
     # The highest values are shown, and all complexes, however many there are.
     (rest,) = (trace.x for trace in fig.data if trace.name == "not a complex")
-    phis = sorted((r.phi for r in grains.records if not r.gated), reverse=True)
+    phis = sorted((r.phi for r in grains.records if r.phi is not None), reverse=True)
     assert list(rest) == [phi for phi in phis if phi not in set(fig.data[0].x)][:3]
     for options in ({"max_candidates": 1}, {"show_candidates": False}):
         kinds = [kind for _, kind, _ in systems_in(grains.plot(**options))]

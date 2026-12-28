@@ -53,8 +53,8 @@ BOTH_ON = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
 def _twins():
     """Three one-unit systems over the exchangeable pair, both units OFF.
 
-    The first two read out one partner each and have one kernel. The
-    third has another mapping, another kernel and another φₛ.
+    The first two read out one partner each and have the same TPMs. The
+    third has another mapping, other TPMs and another φₛ.
     """
     return [
         MacroSystem.from_micro(exchangeable_pair(), (unit,), (PAIR_STATE,))
@@ -76,14 +76,14 @@ def analyzed(monkeypatch):
     return calls
 
 
-def test_twins_are_distinct_systems_with_one_kernel():
+def test_twins_are_distinct_systems_with_the_same_tpms():
     first, second, other = _twins()
     assert first != second
     assert first._fingerprint == second._fingerprint
     assert first._fingerprint != other._fingerprint
     with config.override(**presets.iit4_2023):
         phi_twins, phi_other = float(first.sia().phi), float(other.sia().phi)
-    # A φₛ taken from the wrong kernel would show.
+    # A φₛ taken from the wrong system would show.
     assert phi_twins > 0
     assert abs(phi_twins - phi_other) > 0.1
 
@@ -101,7 +101,7 @@ def _new_search():
 
 
 class TestEvaluate:
-    def test_one_analysis_per_kernel(self, analyzed):
+    def test_systems_with_the_same_tpms_are_analyzed_once(self, analyzed):
         first, second, other = _twins()
         with config.override(**presets.iit4_2023):
             reference = [float(s.sia().phi) for s in (first, second, other)]
@@ -111,12 +111,12 @@ class TestEvaluate:
                 *reference,
                 reference[0],
             ]
-            # Only the first system of each kernel was analyzed.
+            # Only the first of the systems with the same TPMs was analyzed.
             assert analyzed == [first, other]
             assert search.evaluate([other, second]) == [reference[2], reference[1]]
         assert analyzed == [first, other]
 
-    def test_kernel_reused_across_batches(self, analyzed):
+    def test_phi_is_reused_across_batches(self, analyzed):
         first, second, _other = _twins()
         with config.override(**presets.iit4_2023):
             search = _new_search()
@@ -178,7 +178,9 @@ class TestEvaluate:
         assert settings == [each_in_parallel] * 2
 
     @pytest.mark.parametrize("backend", ["local", "thread"])
-    def test_workers_receive_one_system_per_kernel(self, backend, monkeypatch):
+    def test_workers_receive_only_systems_with_different_tpms(
+        self, backend, monkeypatch
+    ):
         systems = _twins()
         dispatched = []
         map_reduce = search.map_reduce
@@ -244,18 +246,16 @@ SEARCHES = {
 
 
 @pytest.mark.parametrize("name", ["exchangeable pair", "dancing couples", "example 1"])
-def test_search_analyzes_each_kernel_once(name, analyzed):
+def test_search_analyzes_systems_with_the_same_tpms_once(name, analyzed):
     factory, history, bounds = SEARCHES[name]
     with config.override(**presets.iit4_2023):
         result = complexes(factory(), history, bounds=bounds, prune="off")
     evaluated = [record.system for record in result.records]
-    kernels = {system._fingerprint for system in evaluated}
+    different = {system._fingerprint for system in evaluated}
     if name == "exchangeable pair":
-        # Its twins share a kernel by exact arithmetic. On the other
-        # substrates shared kernels depend on how sums happen to round.
-        assert len(kernels) < len(evaluated)
-    # One analysis per kernel, and one more for each complex's own record.
-    assert len(analyzed) == len(kernels) + len(result.complexes)
+        assert len(different) < len(evaluated)
+    # One analysis for each, and one more for each complex's own record.
+    assert len(analyzed) == len(different) + len(result.complexes)
 
 
 def _hex(value):
@@ -277,14 +277,13 @@ def _complexes_record(result):
                         _hex(e.phi),
                         e.macro_units,
                         _hex(e.ii_ceiling),
-                        e.gated,
                     )
                     for e in c.excluded
                 ],
             )
             for c in result.complexes
         ],
-        [(r.system, _hex(r.phi), _hex(r.ii_ceiling), r.gated) for r in result.records],
+        [(r.system, _hex(r.phi), _hex(r.ii_ceiling)) for r in result.records],
         result.ties,
     )
 

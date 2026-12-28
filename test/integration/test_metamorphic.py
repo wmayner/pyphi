@@ -774,8 +774,7 @@ def _grain_form(result, p):
             "margin": c.exclusion_margin,
             "excluded": {
                 (_back(e.unit_indices, p), _units_key(e.macro_units, p)): (
-                    None if e.phi is None else float(e.phi),
-                    bool(e.gated),
+                    None if e.phi is None else float(e.phi)
                 )
                 for e in c.excluded
             },
@@ -784,7 +783,6 @@ def _grain_form(result, p):
         out["records"][_units_key(r.system.macro_units, p)] = (
             r.phi,
             r.ii_ceiling,
-            r.gated,
         )
     for clique in result.ties:
         out["ties"].add(frozenset(_units_key(s.macro_units, p) for s in clique))
@@ -857,13 +855,13 @@ def test_grain_search_is_invariant_under_unit_permutation(
         assert c["units"] == d["units"], footprint
         assert close(c["margin"], d["margin"]), footprint
         assert set(c["excluded"]) == set(d["excluded"]), footprint
-        for key, (phi, gated) in c["excluded"].items():
-            assert close(phi, d["excluded"][key][0]) and gated == d["excluded"][key][1]
+        for key, phi in c["excluded"].items():
+            assert close(phi, d["excluded"][key])
     assert x["ties"] == y["ties"]
     assert set(x["records"]) == set(y["records"])
-    for key, (phi, ceiling, gated) in x["records"].items():
+    for key, (phi, ceiling) in x["records"].items():
         other = y["records"][key]
-        assert close(phi, other[0]) and close(ceiling, other[1]) and gated == other[2]
+        assert close(phi, other[0]) and close(ceiling, other[1])
 
 
 # Unit permutation of actual causation ---------------------------------------

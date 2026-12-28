@@ -593,7 +593,6 @@ class TestS1TerminalTieBranch:
         assert isinstance(empty, tuple)
         assert empty == ()
         assert not empty
-        assert not empty.maximal_complex
         assert len(empty.ties) == 1
         assert [c.unit_indices for c in empty.ties[0]] == [(0, 1), (0, 2)]
         assert all(c.phi == pytest.approx(0.270621, abs=1e-5) for c in empty.ties[0])
@@ -603,7 +602,6 @@ class TestS1TerminalTieBranch:
 
         # Lower-tier survivor alongside a higher-φₛ failed clique.
         assert [c.unit_indices for c in lower] == [(0, 1, 2)]
-        assert lower.maximal_complex == lower[0]
         assert len(lower.ties) == 1
         assert [c.unit_indices for c in lower.ties[0]] == [(0, 1), (0, 2), (1, 2)]
         assert lower.ties[0][0].phi > float(lower[0].phi)

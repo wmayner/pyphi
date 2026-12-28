@@ -1013,10 +1013,10 @@ def plot_complexes(
     rows = []
     for record in result.records:
         units = frozenset(record.system.macro_units)
-        value = record.ii_ceiling if record.gated else record.phi
+        value = record.ii_ceiling if record.phi is None else record.phi
         if units in complexes:
             kind = "complex"
-        elif record.gated:
+        elif record.phi is None:
             kind = "upper bound"
         else:
             kind = "tied" if units in tied else "not a complex"

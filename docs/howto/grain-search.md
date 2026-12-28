@@ -93,7 +93,7 @@ To see how clear the outcome is, compare the complex with the systems that it ex
 ```{code-cell} python
 print("Margin:", round(best.exclusion_margin, 4))
 
-others = [system for system in best.excluded if not system.gated]
+others = [system for system in best.excluded if system.phi is not None]
 for system in sorted(others, key=lambda system: system.phi, reverse=True)[:3]:
     units = [(unit.constituents, unit.mapping) for unit in system.macro_units]
     print(round(float(system.phi), 4), units)

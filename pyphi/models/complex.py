@@ -70,17 +70,10 @@ class ExcludedCandidate(Displayable, cmp.EqualByFields, ToPandasMixin):
     macro_units: tuple[MacroUnit, ...] | None = None
     ii_ceiling: float | None = field(default=None, hash=False)
 
-    @property
-    def gated(self) -> bool:
-        """Whether φₛ was not computed, because an upper bound was enough."""
-        return self.phi is None
-
     def _pandas_record(self) -> dict[str, Any]:
         record = plain_record(unit_indices=self.unit_indices, phi=self.phi)
         if self.ii_ceiling is not None:
             record["ii_ceiling"] = self.ii_ceiling
-        if self.gated:
-            record["gated"] = True
         if self.macro_units is not None:
             record["macro_units"] = self.macro_units
         return record
@@ -140,7 +133,7 @@ class Complex(
     excluded : tuple[ExcludedCandidate, ...]
         The other candidate systems with φₛ > 0 that share units with it. A
         grain search can also list candidates whose φₛ was not computed
-        (``gated``), which might turn out to be 0.
+        (``None``), which might turn out to be 0.
     macro_units : tuple[MacroUnit, ...] or None
         The units of the complex, each with its constituents and grain, if it comes
         from a grain search. A micro unit is then a unit with a single constituent.
@@ -269,7 +262,7 @@ class Complex(
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        num_gated = sum(c.gated for c in self.excluded)
+        not_computed = sum(c.phi is None for c in self.excluded)
         phi_label = system_phi_label(self.sia.config, self.sia)
         rows = [
             Row(phi_label, self.phi),
@@ -279,10 +272,10 @@ class Complex(
             rows.append(Row("Macro units", len(self.macro_units)))
         if self.unit_indices:
             rows.append(Row("Maximal complex", self.is_maximal))
-        rows.append(Row("Excluded candidates", len(self.excluded) - num_gated))
-        if num_gated:
+        rows.append(Row("Excluded candidates", len(self.excluded) - not_computed))
+        if not_computed:
             # Listed apart from the others, because some may have φₛ = 0.
-            rows.append(Row("Ruled out by a bound on φ_s", num_gated))
+            rows.append(Row("Ruled out by a bound on φ_s", not_computed))
         margin = self.exclusion_margin
         if margin is not None:
             rows.append(Row("Selection margin", margin))
@@ -336,11 +329,6 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
         dict[str, tuple[tuple[ExcludedCandidate, ...], ...]],
     ]:
         return (tuple(self),), {"ties": self.ties}
-
-    @property
-    def maximal_complex(self) -> Complex | None:
-        """The φₛ-maximal complex, or ``None`` when no complex exists."""
-        return self[0] if self else None
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Complexes):

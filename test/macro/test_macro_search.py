@@ -618,12 +618,11 @@ class TestMinDriver:
         # singletons have φ_s = 0, so they are reducible and not rivals.
         assert len(winner.excluded) == 7
         if prune == "off":
-            assert all(not e.gated and e.phi > 0 for e in winner.excluded)
+            assert all(e.phi is not None and e.phi > 0 for e in winner.excluded)
         else:
-            assert any(e.gated for e in winner.excluded)
+            assert any(e.phi is None for e in winner.excluded)
             assert all(
-                (e.phi is None and e.ii_ceiling > 0) if e.gated else (e.phi > 0)
-                for e in winner.excluded
+                (e.ii_ceiling if e.phi is None else e.phi) > 0 for e in winner.excluded
             )
         assert any(
             e.unit_indices == (0, 1)
@@ -800,8 +799,8 @@ def _results_equal(a, b):
     assert [None if r.phi is None else float(r.phi) for r in a.records] == [
         None if r.phi is None else float(r.phi) for r in b.records
     ]
-    assert [(r.gated, r.ii_ceiling) for r in a.records] == [
-        (r.gated, r.ii_ceiling) for r in b.records
+    assert [(r.phi is None, r.ii_ceiling) for r in a.records] == [
+        (r.phi is None, r.ii_ceiling) for r in b.records
     ]
 
 
@@ -1324,11 +1323,11 @@ class TestCertifiedComplexes:
             substrate = tie_substrate()  # 3 units, symmetric A <-> C
             off, on = self._run(substrate, (0, 0, 0))
             _complexes_equal(off, on)
-            # Tie members are never gated: every tied system was evaluated.
+            # φₛ of every tied system was computed.
             for clique in on.ties:
                 for system in clique:
                     matching = [
-                        r for r in on.records if r.system == system and not r.gated
+                        r for r in on.records if r.system == system and r.phi is not None
                     ]
                     assert matching
 
@@ -1359,25 +1358,24 @@ class TestCertifiedComplexes:
             _complexes_equal(off, on)
             reducible = [r for r in on.records if r.ii_ceiling == 0]
             assert reducible
-            assert all(r.phi == 0 and not r.gated for r in reducible)
+            assert all(r.phi == 0 for r in reducible)
             listed = {e.unit_indices for e in on.complexes[0].excluded}
             assert listed.isdisjoint(r.system.unit_indices for r in reducible)
-            # A candidate gated without its φₛ ever being computed.
+            # A candidate whose φₛ isn't computed.
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
         excluded = on.complexes[0].excluded
-        assert any(e.gated for e in excluded)
-        assert all(e.ii_ceiling > 0 for e in excluded if e.gated)
-        # The card counts gated candidates apart from evaluated rivals,
-        # since a gated candidate's φₛ was never computed and may be 0.
+        assert any(e.phi is None for e in excluded)
+        assert all(e.ii_ceiling > 0 for e in excluded if e.phi is None)
+        # The card counts them apart, because their φₛ may be 0.
         rows = {
             r.label: r.value
             for sec in on.complexes[0]._describe(2).sections
             for r in sec.rows
         }
-        num_gated = sum(e.gated for e in excluded)
-        assert rows["Ruled out by a bound on φ_s"] == num_gated
-        assert rows["Excluded candidates"] == len(excluded) - num_gated
+        not_computed = sum(e.phi is None for e in excluded)
+        assert rows["Ruled out by a bound on φ_s"] == not_computed
+        assert rows["Excluded candidates"] == len(excluded) - not_computed
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_candidates_that_are_not_strongly_connected_have_zero_phi(self, preset):
@@ -1396,14 +1394,13 @@ class TestCertifiedComplexes:
         assert phis == [0.0] * 34
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-    def test_gated_record_invariants(self, preset):
+    def test_phi_is_missing_only_below_the_phi_of_a_complex(self, preset):
         with config.override(**preset):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
             accepted = {c.unit_indices: float(c.sia.phi) for c in on.complexes}
             for record in on.records:
-                assert (record.phi is None) == record.gated
-                if record.gated:
+                if record.phi is None:
                     assert record.ii_ceiling is not None
                     fp = set(_system_micro_indices(record.system.macro_units))
                     below_some_winner = any(
@@ -1413,27 +1410,23 @@ class TestCertifiedComplexes:
                     assert below_some_winner
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-    def test_gate_bites_on_example_1(self, preset):
+    def test_the_bound_saves_analyses_in_example_1(self, preset):
         with config.override(**preset):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             off, on = self._run(substrate, (0, 0, 0, 0))
-            evaluated = [r for r in on.records if not r.gated]
-            gated = [r for r in on.records if r.gated]
-            assert gated  # the gate actually fires
-            assert len(evaluated) < len(off.records)
+            evaluated = [r for r in on.records if r.phi is not None]
+            assert len(evaluated) < len(on.records) == len(off.records)
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-    def test_gated_exclusion_records_present(self, preset):
+    def test_excluded_candidates_without_phi_have_a_bound(self, preset):
         with config.override(**preset):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
-            gated_excl = [
-                excl for c in on.complexes for excl in c.excluded if excl.gated
-            ]
-            for excl in gated_excl:
-                assert excl.phi is None
-                assert excl.ii_ceiling is not None
-                repr(excl)  # display must not crash on a gated record
+            excluded = [e for c in on.complexes for e in c.excluded if e.phi is None]
+            assert excluded
+            for candidate in excluded:
+                assert candidate.ii_ceiling is not None
+                assert "φ ≤" in repr(candidate)
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_off_matches_prior_shape(self, preset):
@@ -1442,7 +1435,6 @@ class TestCertifiedComplexes:
             off = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(), prune="off")
             for record in off.records:
                 assert record.phi is not None
-                assert not record.gated
 
     def test_perturbation_bound_beats_ii_on_weakly_coupled_units(self, monkeypatch):
         """On Marshall Fig. 2B (dancing_couples(0.01)), the perturbation ceiling
@@ -1454,11 +1446,11 @@ class TestCertifiedComplexes:
         with config.override(**presets.iit4_2023):
             off23, on23 = self._run(substrate, SF_STATE)
             _complexes_equal(off23, on23)
-            assert any(r.gated for r in on23.records)
+            assert any(r.phi is None for r in on23.records)
         with config.override(**presets.iit4_2026):
             off26, on26 = self._run(substrate, SF_STATE)
             _complexes_equal(off26, on26)
-            assert any(r.gated for r in on26.records)
+            assert any(r.phi is None for r in on26.records)
             sys3 = MacroSystem.from_micro(
                 substrate, (micro_unit(0), micro_unit(1), micro_unit(2)), (SF_STATE,)
             )
@@ -1472,7 +1464,9 @@ class TestCertifiedComplexes:
             )
             ii_only = complexes(substrate, SF_STATE, prune="certified")
         _complexes_equal(off26, ii_only)
-        assert sum(r.gated for r in ii_only.records) < sum(r.gated for r in on26.records)
+        assert sum(r.phi is None for r in ii_only.records) < sum(
+            r.phi is None for r in on26.records
+        )
 
 
 # Minimal n = 2 witness refuting min(ii_c, ii_e) >= phi_s under the 2023
@@ -1527,7 +1521,7 @@ class TestCertifiedGateSoundnessGuard:
             result = complexes(substrate, (0, 1), bounds=SearchBounds())
             for record in result.records:
                 assert record.phi is not None
-                assert not record.gated
+                assert record.phi is not None
 
 
 class TestCertifiedParallelEquivalence:
@@ -1609,8 +1603,10 @@ def test_macro_units_are_labelled_by_their_joined_micro_labels():
 def test_certified_prune_reports_exact_exclusion_margins(
     seed, n, extreme, state, bounds
 ):
-    """A gated rival that could set a complex's margin is evaluated, so the
-    margin equals the full evaluation's."""
+    """The margin of a complex is the same as if φₛ of every candidate were known.
+
+    A candidate that could set the margin is therefore evaluated in any case.
+    """
     from test.hypothesis_utils import random_substrate
 
     substrate = random_substrate(seed, n, extreme=extreme)
