@@ -56,10 +56,9 @@ class TestNestedYAMLLoader:
             config.alpha_measure = original
 
     def test_load_colliding_subnamespace_fields_route_by_nesting(self, tmp_path):
-        # ``version`` and ``mechanism_partition_scheme`` exist in both the
-        # iit and actual_causation sub-namespaces. A nested YAML must route
-        # each to the sub-namespace it is nested under, not raise on the
-        # ambiguous bare name.
+        # ``mechanism_partition_scheme`` exists in both the iit and
+        # actual_causation sub-namespaces. A nested YAML must route it to the
+        # sub-namespace it is nested under, not raise on the ambiguous bare name.
         path = tmp_path / "config.yml"
         path.write_text(
             textwrap.dedent("""\
@@ -77,8 +76,6 @@ class TestNestedYAMLLoader:
             config.load_yaml(str(path))
             assert config.formalism.iit.version == "IIT_3_0"
             assert config.formalism.iit.mechanism_partition_scheme == "JOINT_BIPARTITION"
-            # The AC sub-namespace keeps its default version.
-            assert config.formalism.actual_causation.version == "AC_2019"
         finally:
             config.install_snapshot(original)
 
@@ -623,6 +620,7 @@ class TestRemovedOptions:
     LEGACY = textwrap.dedent("""\
         formalism:
           actual_causation:
+            version: AC_2019
             background_scheme: UNIFORM
             alpha_aggregation: SUBTRACTIVE
             alpha_measure: WPMI
@@ -697,9 +695,9 @@ class TestRemovedOptions:
         from pyphi.conf._field_routing import IGNORED_OPTIONS
         from pyphi.conf._field_routing import REMOVED_FIELDS
 
-        assert {path.rsplit(".", 1)[-1] for path in IGNORED_OPTIONS} <= set(
-            REMOVED_FIELDS
-        )
+        # IIT still has an option called ``version``.
+        names = {path.rsplit(".", 1)[-1] for path in IGNORED_OPTIONS}
+        assert names - set(REMOVED_FIELDS) == {"version"}
         assert not IGNORED_OPTIONS & set(config)
 
     def test_a_written_file_does_not_contain_them(self, tmp_path):
@@ -709,7 +707,6 @@ class TestRemovedOptions:
         config.to_yaml(path)
         written = yaml.safe_load(path.read_text())
         assert set(written["formalism"]["actual_causation"]) == {
-            "version",
             "alpha_measure",
             "mechanism_partition_scheme",
             "partitioned_repertoire_scheme",

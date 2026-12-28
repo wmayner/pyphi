@@ -52,7 +52,6 @@ REGISTRIES: dict[str, dict[str, _Registries]] = {
         "sia_tie_resolution": _TIE_RULES,
     },
     "actual_causation": {
-        "version": (("pyphi.formalism.base", "ACTUAL_CAUSATION_FORMALISM_REGISTRY"),),
         "alpha_measure": (("pyphi.measures.distribution", "actual_causation_measures"),),
         "mechanism_partition_scheme": _MECHANISM_PARTITIONS,
         "partitioned_repertoire_scheme": (

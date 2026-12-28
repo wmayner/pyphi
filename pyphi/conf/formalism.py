@@ -291,16 +291,13 @@ class ActualCausationConfig:
         with pyphi.config.override(alpha_measure="WPMI"):
             account = pyphi.actual.account(transition)
 
-    ``version`` and ``mechanism_partition_scheme`` are also the names of options
-    of IIT, so they are set by their path, as in
+    ``mechanism_partition_scheme`` is also the name of an option of IIT, so it is
+    set by its path, as in
     ``pyphi.config["actual_causation.mechanism_partition_scheme"]``.
 
     See :doc:`/reference/configuration` for what each option does.
     """
 
-    version: str = "AC_2019"
-    """The version of actual causation. The only one is ``"AC_2019"`` (Albantakis
-    et al. 2019)."""
     alpha_measure: str = "PMI"
     """The measure that gives the strength α of a causal link. ``"PMI"`` (default,
     the published definition) is log₂(p / q), where p is the probability that an

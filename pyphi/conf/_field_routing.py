@@ -103,6 +103,7 @@ IGNORED_OPTIONS = frozenset(
     {
         "formalism.actual_causation.alpha_aggregation",
         "formalism.actual_causation.background_scheme",
+        "formalism.actual_causation.version",
         "infrastructure.cache_potential_purviews",
     }
 )
@@ -166,7 +167,7 @@ def colliding_formalism_fields() -> set[str]:
     """Return the option names that IIT and actual causation both have.
 
     These options are read and set by their path, as in
-    ``pyphi.config["iit.version"]``.
+    ``pyphi.config["iit.mechanism_partition_scheme"]``.
     """
     return set(_COLLIDING_FORMALISM_FIELDS)
 

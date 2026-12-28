@@ -92,7 +92,6 @@ class TestActualCausationConfig:
         from dataclasses import fields
 
         assert [f.name for f in fields(ActualCausationConfig)] == [
-            "version",
             "alpha_measure",
             "mechanism_partition_scheme",
             "partitioned_repertoire_scheme",

@@ -357,9 +357,7 @@ actual_causation_measures = MeasureRegistry("measures of causal strength")
 """The registered measures of causal strength for actual causation.
 
 A measure takes two probabilities ``p`` and ``q`` and returns a ``float``. The option
-``config.formalism.actual_causation.alpha_measure`` takes its value from this registry,
-but accepts only the measures that the selected version of actual causation defines:
-``PMI`` and ``WPMI`` for ``AC_2019``. Others can be called directly.
+``config.formalism.actual_causation.alpha_measure`` takes its value from this registry.
 """
 
 

@@ -15,8 +15,6 @@ measures and partitions that the version needs; see
 """
 
 from . import actual_causation as actual_causation
-from .actual_causation import AC2019Formalism
-from .base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from .base import FORMALISM_REGISTRY
 from .base import FormalismRegistry
 from .base import PhiFormalism
@@ -31,9 +29,7 @@ FORMALISM_REGISTRY.register("IIT_4_0_2023", IIT4_2023Formalism())
 FORMALISM_REGISTRY.register("IIT_4_0_2026", IIT4_2026Formalism())
 
 __all__ = [
-    "ACTUAL_CAUSATION_FORMALISM_REGISTRY",
     "FORMALISM_REGISTRY",
-    "AC2019Formalism",
     "FormalismRegistry",
     "IIT3Formalism",
     "IIT4_2023Formalism",

@@ -30,7 +30,6 @@ def ac_2019():
         IIT_4_CONFIG,
         config.override(
             {
-                "actual_causation.version": "AC_2019",
                 "actual_causation.alpha_measure": "PMI",
                 "actual_causation.mechanism_partition_scheme": "JOINT_PARTITION_ALL",
                 "actual_causation.partitioned_repertoire_scheme": "PRODUCT",

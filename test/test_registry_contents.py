@@ -58,7 +58,6 @@ EXPECTED_REGISTRY_CONTENTS = {
     "measures.distribution.actual_causation_measures": {"PMI", "WPMI"},
     "formalism.actual_causation.compute.partitioned_repertoire_schemes": {"PRODUCT"},
     "formalism.FORMALISM_REGISTRY": {"IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"},
-    "formalism.ACTUAL_CAUSATION_FORMALISM_REGISTRY": {"AC_2019"},
 }
 
 

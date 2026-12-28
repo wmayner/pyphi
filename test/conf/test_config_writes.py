@@ -32,7 +32,7 @@ def test_unknown_version_raises_at_assignment():
         pyphi.config["iit.version"] = "IIT4"
 
 
-def test_ambiguity_message_recommends_a_preset():
+def test_the_error_for_a_version_alone_recommends_a_preset():
     with pytest.raises(ConfigurationError, match=r"iit4_2023|formalism="):
         pyphi.config.version = "IIT_4_0_2023"
 
@@ -247,7 +247,6 @@ class TestValuesThatWouldFailLaterAreRejected:
     @pytest.mark.parametrize(
         ("path", "value", "match"),
         [
-            ("actual_causation.version", "NOPE", "not a registered name"),
             ("actual_causation.alpha_measure", "NOPE", "not a registered name"),
             ("actual_causation.alpha_measure", "KLD", "not a registered name"),
             ("infrastructure.parallel_workers", 0, "must not be 0"),

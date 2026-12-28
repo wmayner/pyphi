@@ -16,8 +16,8 @@ examples consistent with any new options.
 - **Writes.** `config.precision = 6`, `config["iit.version"] = ...`,
   `config.override(...)` (context manager or decorator, taking keywords or a
   dict of dotted paths), and `config.load_yaml(path)`. The layer objects
-  themselves are read-only. `version` and `mechanism_partition_scheme` exist
-  in both formalism sub-namespaces, so they are written by dotted path only.
+  themselves are read-only. `mechanism_partition_scheme` exists in both
+  formalism sub-namespaces, so it is written by dotted path only.
 - **Checks on every write.** Each layer's `__post_init__` checks types and
   the options that have a fixed set of values (`background_conditioning`,
   `parallel_backend`). `constraints.py` checks every option whose value names
@@ -44,8 +44,8 @@ examples consistent with any new options.
   `distinction_phi_normalization`
   (`pyphi.models.state_specification.distinction_phi_normalizations`),
   `relation_computation` (`pyphi.relations.relation_computations`), and under
-  `actual_causation`: `version`, `alpha_measure`, `mechanism_partition_scheme`
-  and `partitioned_repertoire_scheme`
+  `actual_causation`: `alpha_measure`, `mechanism_partition_scheme` and
+  `partitioned_repertoire_scheme`
   (`pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes`).
   The registries live in modules that import `pyphi.conf`, so they are imported
   inside the check. A new option of this kind goes in `registered.REGISTRIES`,
