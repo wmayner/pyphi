@@ -217,6 +217,24 @@
       "weight": 1.0
     },
     {
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "relation": "implements",
+      "source": "formalism_ranking_mechanism_criterion",
+      "source_file": "pyphi/formalism/_ranking.py",
+      "target": "papers_2023_iit_4_0_s1_tie_resolution",
+      "weight": 1.0
+    },
+    {
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "relation": "implements",
+      "source": "formalism_ranking_system_criterion",
+      "source_file": "pyphi/formalism/_ranking.py",
+      "target": "papers_2023_iit_4_0_s1_tie_resolution",
+      "weight": 1.0
+    },
+    {
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "cites",
@@ -400,7 +418,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "iit4_init_find_mip_for_fixed_state",
+      "source": "iit4_init_find_mip",
       "source_file": "pyphi/formalism/iit4/__init__.py",
       "target": "papers_2023_system_integrated_information_phi_s",
       "weight": 1.0
@@ -517,24 +535,6 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "cites",
-      "source": "iit4_kernels",
-      "source_file": "pyphi/formalism/iit4/_kernels.py",
-      "target": "papers_2024_upper_bounds_cite_iit40",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.95,
-      "relation": "implements",
-      "source": "iit4_kernels_factor_tables",
-      "source_file": "pyphi/formalism/iit4/_kernels.py",
-      "target": "papers_cause_effect_repertoire",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "relation": "cites",
       "source": "iit4_mechanism_mip",
       "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
       "target": "papers_2024_upper_bounds_cite_iit40",
@@ -547,6 +547,24 @@
       "source": "iit4_mechanism_mip_find_mip",
       "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
       "target": "papers_2021_mechanism_integrated_information_phi",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_phi_terms",
+      "source_file": "pyphi/formalism/iit4/_phi_terms.py",
+      "target": "papers_2024_upper_bounds_cite_iit40",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.95,
+      "relation": "implements",
+      "source": "iit4_phi_terms_targetfactors_table",
+      "source_file": "pyphi/formalism/iit4/_phi_terms.py",
+      "target": "papers_cause_effect_repertoire",
       "weight": 1.0
     },
     {
@@ -1883,25 +1901,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_resolve_ties_partitions",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_tie_resolution",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
       "source": "pyphi_resolve_ties_purviews",
-      "source_file": "pyphi/resolve_ties.py",
-      "target": "papers_2023_iit_4_0_s1_tie_resolution",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "pyphi_resolve_ties_sias",
       "source_file": "pyphi/resolve_ties.py",
       "target": "papers_2023_iit_4_0_s1_tie_resolution",
       "weight": 1.0
@@ -2320,6 +2320,24 @@
     },
     {
       "_origin": "ast",
+      "community": 146,
+      "file_type": "code",
+      "id": "formalism_ranking_mechanism_criterion",
+      "label": "mechanism_criterion()",
+      "norm_label": "mechanism_criterion()",
+      "source_file": "pyphi/formalism/_ranking.py"
+    },
+    {
+      "_origin": "ast",
+      "community": 146,
+      "file_type": "code",
+      "id": "formalism_ranking_system_criterion",
+      "label": "system_criterion()",
+      "norm_label": "system_criterion()",
+      "source_file": "pyphi/formalism/_ranking.py"
+    },
+    {
+      "_origin": "ast",
       "community": 35,
       "file_type": "code",
       "id": "iit4_bounds",
@@ -2475,9 +2493,9 @@
       "_origin": "ast",
       "community": 20,
       "file_type": "code",
-      "id": "iit4_init_find_mip_for_fixed_state",
-      "label": "_find_mip_for_fixed_state()",
-      "norm_label": "_find_mip_for_fixed_state()",
+      "id": "iit4_init_find_mip",
+      "label": "_find_mip()",
+      "norm_label": "_find_mip()",
       "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
@@ -2577,24 +2595,6 @@
     },
     {
       "_origin": "ast",
-      "community": 53,
-      "file_type": "code",
-      "id": "iit4_kernels",
-      "label": "_kernels.py",
-      "norm_label": "_kernels.py",
-      "source_file": "pyphi/formalism/iit4/_kernels.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 53,
-      "file_type": "code",
-      "id": "iit4_kernels_factor_tables",
-      "label": "factor_tables()",
-      "norm_label": "factor_tables()",
-      "source_file": "pyphi/formalism/iit4/_kernels.py"
-    },
-    {
-      "_origin": "ast",
       "community": 25,
       "file_type": "code",
       "id": "iit4_mechanism_mip",
@@ -2610,6 +2610,25 @@
       "label": "find_mip()",
       "norm_label": "find_mip()",
       "source_file": "pyphi/formalism/iit4/_mechanism_mip.py"
+    },
+    {
+      "_origin": "ast",
+      "community": 53,
+      "file_type": "code",
+      "id": "iit4_phi_terms",
+      "label": "_phi_terms.py",
+      "norm_label": "_phi_terms.py",
+      "source_file": "pyphi/formalism/iit4/_phi_terms.py"
+    },
+    {
+      "_origin": "ast",
+      "community": 53,
+      "file_type": "code",
+      "id": "iit4_phi_terms_targetfactors_table",
+      "label": ".table()",
+      "norm_label": ".table()",
+      "source_file": "pyphi/formalism/iit4/_phi_terms.py",
+      "symbol": "TargetFactors.table"
     },
     {
       "_origin": "ast",
@@ -4546,27 +4565,9 @@
       "_origin": "ast",
       "community": 146,
       "file_type": "code",
-      "id": "pyphi_resolve_ties_partitions",
-      "label": "partitions()",
-      "norm_label": "partitions()",
-      "source_file": "pyphi/resolve_ties.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 146,
-      "file_type": "code",
       "id": "pyphi_resolve_ties_purviews",
       "label": "purviews()",
       "norm_label": "purviews()",
-      "source_file": "pyphi/resolve_ties.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 146,
-      "file_type": "code",
-      "id": "pyphi_resolve_ties_sias",
-      "label": "sias()",
-      "norm_label": "sias()",
       "source_file": "pyphi/resolve_ties.py"
     },
     {

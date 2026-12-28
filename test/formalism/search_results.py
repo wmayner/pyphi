@@ -1,26 +1,37 @@
 """Comparison of the results that different searches find."""
 
+import numpy as np
 import pytest
 
 from pyphi import serialize
-from pyphi.formalism._partition_ranges import combine_ranges
-from pyphi.formalism._partition_ranges import evaluate_range
+from pyphi.formalism._partition_search import combine_ranges
+from pyphi.formalism._partition_search import evaluate_range
 
 VALUES = ("phi", "normalized_phi", "signed_phi", "signed_normalized_phi")
 
 
 def assert_same_margin(actual, expected):
-    """Compare two margins, or φ over two runners-up, up to rounding."""
+    """Compare two margins up to rounding."""
     if actual is None or expected is None:
         assert actual is expected
     else:
         assert float(actual) == pytest.approx(float(expected), rel=1e-12, abs=1e-14)
 
 
+def assert_same_value(actual, expected):
+    """Compare two values of φ over a partition up to rounding.
+
+    Rounding can't change whether such a value is zero, or its sign.
+    """
+    assert_same_margin(actual, expected)
+    if actual is not None:
+        assert np.sign(float(actual)) == np.sign(float(expected))
+
+
 def _assert_same_minimum(actual, expected, ties):
     """Compare the minimum partition, all that tie with it, and φ over them."""
     for name in VALUES:
-        assert getattr(actual, name, None) == getattr(expected, name, None), name
+        assert_same_value(getattr(actual, name, None), getattr(expected, name, None))
     assert actual.partition == expected.partition
     assert [tie.partition for tie in getattr(actual, ties)] == [
         tie.partition for tie in getattr(expected, ties)
@@ -34,7 +45,7 @@ def assert_same_runner_up(actual, expected):
         return
     assert actual.partition == expected.partition
     for name in ("phi", "normalized_phi", "gap"):
-        assert_same_margin(getattr(actual, name), getattr(expected, name))
+        assert_same_value(getattr(actual, name), getattr(expected, name))
 
 
 def assert_same_mip(actual, expected, *, same_zero=True):
@@ -64,7 +75,7 @@ def assert_same_mip(actual, expected, *, same_zero=True):
             assert len(one.partition_ties) == len(other.partition_ties) == 1
             if one.partition_margin is None or other.partition_margin is None:
                 continue
-        assert_same_margin(one.partition_margin, other.partition_margin)
+        assert_same_value(one.partition_margin, other.partition_margin)
 
 
 def assert_same_mice(actual, expected, *, same_zero=True):
@@ -90,10 +101,10 @@ def assert_same_sia(actual, expected, *, same_zero=True):
         assert actual.phi == expected.phi == 0
         assert len(actual.ties) == len(expected.ties) == 1
         if None not in (actual.partition_margin, expected.partition_margin):
-            assert_same_margin(actual.partition_margin, expected.partition_margin)
+            assert_same_value(actual.partition_margin, expected.partition_margin)
         return
     _assert_same_minimum(actual, expected, "ties")
-    assert_same_margin(
+    assert_same_value(
         getattr(actual, "partition_margin", None),
         getattr(expected, "partition_margin", None),
     )

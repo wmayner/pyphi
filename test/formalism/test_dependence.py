@@ -9,6 +9,7 @@ searches with the same searches when the filter is off.
 from __future__ import annotations
 
 import itertools
+import math
 import tracemalloc
 from collections import Counter
 from collections import defaultdict
@@ -29,8 +30,8 @@ from pyphi.core import repertoire_algebra as ra
 from pyphi.core.tpm import _dyadic
 from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _dependence
-from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _purview_search
+from pyphi.formalism.iit4 import _tables
 from pyphi.macro import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
@@ -219,7 +220,7 @@ def test_skipped_pairs_have_no_phi_in_any_state(seed, sizes, subset):
             assert left_out == (len(kept) < len(every))
             for purview in set(every) - set(kept):
                 skipped += 1
-                with _kernels.disabled():
+                with _tables.disabled():
                     ria = system.find_mip(direction, mechanism, purview)
                     assert ria.phi == 0.0
                     for state in itertools.product(*(range(sizes[u]) for u in purview)):
@@ -245,7 +246,7 @@ def test_skipped_xor_ring_pairs_have_no_phi_in_any_state():
             assert left_out == (len(kept) < len(every))
             for purview in set(every) - set(kept):
                 skipped += 1
-                with _kernels.disabled():
+                with _tables.disabled():
                     ria = system.find_mip(direction, mechanism, purview)
                     assert ria.phi == 0.0
         assert skipped > 20
@@ -282,54 +283,37 @@ def causal_marginalization():
 
 
 @pytest.mark.usefixtures("causal_marginalization")
-def test_exact_averages_keep_a_dependence_the_table_rounds_away(monkeypatch):
+def test_dependence_smaller_than_the_rounding_of_an_average():
     substrate = with_background(lambda b, k: 0.75 if k else 0.25 + b * 2.0**-54)
-
-    def system():
-        return System(substrate, (1, 0, 0), subset=(0, 1))
-
-    rounded = system()
-    tables = _kernels.factor_tables(rounded)
-    assert len(np.unique(tables.cause_likelihood(0))) == 1
-    kept, _ = _dependence.candidate_purviews(rounded, CAUSE, (0,))
+    system = System(substrate, (1, 0, 0), subset=(0, 1))
+    averages = system.cause_marginal.compact_factor(0)[..., 1]
+    assert len(np.unique(averages)) == 1
+    kept, _ = _dependence.candidate_purviews(system, CAUSE, (0,))
     assert kept == ((1,),)
-    mice = system().mic((0,))
-    assert mice.purview == (1,)
-    assert 0 < mice.phi < 1e-17
-    # From rounded averages the filter would report φ = 0.
-    monkeypatch.setattr(_kernels, "_background_weights", lambda *_: None)
-    assert _dependence.candidate_purviews(system(), CAUSE, (0,)) == ((), True)
+    cause = system.mic((0,))
+    assert cause.purview == (1,)
+    assert 0 < cause.phi < 1e-17
 
 
 @pytest.mark.usefixtures("causal_marginalization")
-def test_unrounded_tails_keep_a_dependence_that_underflows(monkeypatch):
+def test_dependence_between_probabilities_too_small_for_a_float():
+    """The states of the background have weights 3 and 4, and the averages 11/7 and 2.
+
+    Both round to twice the smallest float.
+    """
     least = 2.0**-1074
     substrate = with_background(lambda b, k: least * (1 if (b, k) == (0, 0) else 2))
-
-    def system():
-        return System(substrate, (1, 0, 0), subset=(0, 1))
-
-    def zeros(*, tails=True):
-        fresh = system()
-        tables = _kernels.factor_tables(fresh)
-        assert len(np.unique(tables.cause_likelihood(0))) == 1
-        assert 0 in tables.cause_tails
-        if not tails:
-            tables.cause_tails.clear()
-        found = _dependence.certain_zeros(
-            fresh, CAUSE, (0,), masks(fresh, [(0,), (1,), (0, 1)])
-        )
-        return found.tolist()
-
-    assert zeros(tails=False) == [True, False, False]
-    with monkeypatch.context() as patch:
-        # Averages that are too large to compute exactly.
-        patch.setattr(_kernels, "_background_weights", lambda *_: None)
-        assert zeros() == [True, False, False]
-        assert zeros(tails=False) == [True, True, True]
-    # The search still refuses to report a score it cannot represent.
-    with pytest.raises(FloatingPointError, match="smallest normal"):
-        system().mic((0,))
+    system = System(substrate, (1, 0, 0), subset=(0, 1))
+    averages = system.cause_marginal.compact_factor(0)[..., 1]
+    assert np.unique(averages).tolist() == [2 * least]
+    zeros = _dependence.certain_zeros(
+        system, CAUSE, (0,), masks(system, [(0,), (1,), (0, 1)])
+    )
+    assert zeros.tolist() == [True, False, False]
+    cause = system.mic((0,))
+    assert cause.purview == (1,)
+    assert cause.specified_state.state == (1,)
+    assert cause.phi == pytest.approx(14 / 25 * math.log2(28 / 25), rel=1e-12)
 
 
 def test_oversize_table_does_not_allocate_integer_likelihoods(monkeypatch):
@@ -338,8 +322,8 @@ def test_oversize_table_does_not_allocate_integer_likelihoods(monkeypatch):
 
     with IIT_4_CONFIG:
         system = System(xor_ring(4, dense=True), (0,) * 4)
-        monkeypatch.setattr(_dependence, "MAX_CELLS", 8)
-        monkeypatch.setattr(_dependence, "_likelihoods", unexpected)
+        monkeypatch.setattr(_dependence, "MAX_CELLS", 4)
+        monkeypatch.setattr(_dyadic, "integers", unexpected)
         for direction in Direction.both():
             assert not _dependence.certain_zeros(
                 system, direction, (0,), masks(system, [(0,), (1,)])
@@ -690,7 +674,7 @@ def test_filter_is_off_outside_the_factor_tables():
         every = ra.potential_purviews(system, EFFECT, (0,)), False
         assert every[0]
         assert _queries._candidate_purviews(system, EFFECT, (0,))[:2] == ((), True)
-        with _kernels.disabled():
+        with _tables.disabled():
             assert not _dependence.applies(system)
             assert _queries._candidate_purviews(system, EFFECT, (0,))[:2] == every
         with IIT_3_CONFIG:
@@ -721,9 +705,9 @@ def test_dependence_tables_are_computed_once_per_unit(monkeypatch):
     listed = Counter()
     compute, every = _dependence._compute_reads, _dependence._all_candidates
 
-    def counted_reads(system, tables, unit, direction):
+    def counted_reads(system, direction, unit):
         built[direction, unit] += 1
-        return compute(system, tables, unit, direction)
+        return compute(system, direction, unit)
 
     def counted_candidates(system, direction, mechanism):
         listed[direction, mechanism] += 1
@@ -782,9 +766,8 @@ def test_reducible_mechanism_needs_no_search(direction, monkeypatch):
 
     with IIT_4_CONFIG, config.override(**QUIET):
         system = System(all_xor, (0,) * (n + 1), subset=tuple(range(n)))
-        _kernels.factor_tables(system)
         monkeypatch.setattr(_purview_search, "find_mice", unexpected)
-        monkeypatch.setattr(_queries, "map_fold", unexpected)
+        monkeypatch.setattr(_queries, "map_reduce", unexpected)
         tracemalloc.start()
         try:
             mice = _queries.find_mice(system, direction, (0, 3))
@@ -820,7 +803,7 @@ def test_unused_cm_edge_to_constant_unit_does_not_change_phi_issue_164(preset):
             assert tuple(d.effect.purview) == (1,)
             assert [tuple(t.purview) for t in d.effect.purview_ties] == [(1,)]
         # General partition path (kernels disabled) matches exactly.
-        with _kernels.disabled():
+        with _tables.disabled():
             analysis = pyphi.analyze(Substrate(tpm, cm=None), (0, 0, 0))
             assert float(analysis.big_phi) == pytest.approx(2.330075, abs=1e-6)
 

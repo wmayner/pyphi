@@ -49,7 +49,8 @@ expected_purview_indices = {
             (0, 1, 2): (),
         },
         Direction.EFFECT: {
-            (1,): (2,),
+            # φ = 0 over the only purview that is still connected.
+            (1,): (),
             (2,): (1,),
             (0, 1): (2,),
             (0, 1, 2): (),

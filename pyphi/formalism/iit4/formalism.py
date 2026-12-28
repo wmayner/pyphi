@@ -14,20 +14,22 @@ Distinctions and relations have the same φ under both. To select a version, use
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass
-from sys import float_info
+from functools import partial
 from typing import Any
 from typing import ClassVar
 from typing import Literal
 
 import numpy as np
 
-from pyphi._selection import state_selection_fold
+from pyphi import numerics
+from pyphi import resolve_ties
 from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.formalism._partition_ranges import is_divided
+from pyphi.formalism._partition_search import is_divided
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
@@ -36,15 +38,14 @@ from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.models.state_specification import normalization_factor
-from pyphi.parallel import map_fold
+from pyphi.parallel import map_reduce
 from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
-from . import _kernels
 from . import _mechanism_mip
-from . import _partition_scores as scores
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
+from ._phi_terms import exact_phi
 
 # The measures that give φ of a mechanism over a purview under IIT 4.0.
 _MECHANISM_MEASURES: frozenset[str] = frozenset({"GENERALIZED_INTRINSIC_DIFFERENCE"})
@@ -66,15 +67,19 @@ def _evaluate_partition_iit4(
     repertoire: Any = None,
     partitioned_repertoire: Any = None,
     system_partition: bool = False,
+    signed_phi: float | None = None,
 ) -> Any:
     """Return φ over one partition for one specified state, in one direction.
 
     This is the integrated information of a mechanism over a purview (Albantakis et
     al. 2023, Eqs. 41 and 44), or with ``system_partition`` that of a system (Eqs. 19
     and 20). The measure compares one forward probability in the intact and in the
-    partitioned system, and weights the comparison by the selectivity. When φ is so
-    close to zero that rounding could decide its sign, it is computed again from the
-    probabilities of the single units.
+    partitioned system, and weights the comparison by the selectivity.
+
+    Rounding could decide the sign of a small φ. So with the generalized intrinsic
+    difference, φ is computed from exact fractions, or it is ``signed_phi`` if that is
+    given. The result should be that of the measure up to rounding. A warning says so if
+    it isn't.
 
     Over units that are not all binary, the normalized φ of the returned analysis is φ
     divided by the partition's maximum possible φ (see
@@ -87,86 +92,70 @@ def _evaluate_partition_iit4(
     # The kernel directly: units here are already sorted index tuples, so
     # the System methods' coercion would only cost time in this inner loop.
     if repertoire is None:
-        repertoire = (
-            ra.compact_repertoire(system, direction, mechanism, purview)
-            if len(system.substrate.factored_tpm.alphabet_sizes)
-            > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
-            else ra.repertoire(system, direction, mechanism, purview)
-        )
+        repertoire = ra.repertoire(system, direction, mechanism, purview)
 
     assert not isinstance(repertoire, (int, float)), "GID requires full repertoire"
 
     specified_state = state.state
     selectivity = float(repertoire.squeeze()[specified_state])
+    # A probability given by the caller belongs to the system's own partition, or to
+    # something that only the caller knows.
+    exact = mechanism_measure is generalized_intrinsic_difference and (
+        system_partition or partitioned_repertoire is None
+    )
     forward = (
-        ra.forward_probability if system_partition else ra.checked_forward_probability
+        ra.forward_probability
+        if exact or system_partition
+        else ra.checked_forward_probability
     )
     forward_pr = forward(system, direction, mechanism, purview, specified_state)
-    if partitioned_repertoire is None:
-        # The specified state has already been checked or computed.
-        partitioned_pr = ra.partitioned_repertoire(
-            system,
-            direction,
-            partition,
-            mechanism_measure=mechanism_measure,
-            state=specified_state,
-        )
-    else:
-        partitioned_pr = partitioned_repertoire
-
-    if (
-        system_partition
-        and mechanism_measure is generalized_intrinsic_difference
-        and (forward_pr < float_info.min or partitioned_pr < float_info.min)
-    ):
-        phi: Any = selectivity * _kernels.system_log_ratio(
-            system, direction, specified_state, partition
-        )
-    else:
-        phi = mechanism_measure(
+    partitioned_pr = partitioned_repertoire
+    if partitioned_pr is None:
+        try:
+            # The specified state has already been checked or computed.
+            partitioned_pr = ra.partitioned_repertoire(
+                system,
+                direction,
+                partition,
+                mechanism_measure=mechanism_measure,
+                state=specified_state,
+            )
+        except FloatingPointError:
+            if not exact:
+                raise
+            # It is positive, but too small for a float.
+            partitioned_pr = 0.0
+    phi = float(
+        mechanism_measure(
             forward_repertoire=forward_pr,
             partitioned_forward_repertoire=partitioned_pr,
             selectivity_repertoire=selectivity,
         )
-
-    if (
-        mechanism_measure is generalized_intrinsic_difference
-        # numerics: exact — screen for recomputation, never classify a tie.
-        and abs(float(phi)) <= max(scores.GUARD, scores.REPORT_GUARD * selectivity)
-        and selectivity
-        and (system_partition or partitioned_repertoire is None)
-        and hasattr(partition, "removed_edges")
-    ):
-        tables = _kernels.factor_tables(system)
-        if not tables.exact_products:
-            removed = partition.removed_edges()
-            cause = direction == Direction.CAUSE
-            sources, targets = (purview, mechanism) if cause else (mechanism, purview)
-            inputs_map = tables.cause_inputs if cause else tables.effect_inputs
-            reverse = cause and not system_partition
-            active_severed = False
-            for target in targets:
-                inputs = inputs_map[target]
-                for source in sources:
-                    if source in inputs:
-                        edge = (target, source) if reverse else (source, target)
-                        if edge in removed:
-                            active_severed = True
-                            break
-                if active_severed:
-                    break
-            if not active_severed:
-                phi = 0.0
-            else:
-                law = scores.DirectionLaw(
-                    system, direction, mechanism, purview, specified_state, selectivity
-                )
-                phi = law.loss(removed, reverse=reverse).raw_value()
+    )
+    if exact:
+        if signed_phi is None:
+            severed = partition.removed_edges()
+            if direction == Direction.CAUSE and not system_partition:
+                # A mechanism's partition lists each connection as (mechanism unit,
+                # purview unit), and here the purview is earlier.
+                severed = {(source, target) for target, source in severed}
+            signed_phi = exact_phi(
+                system,
+                direction,
+                mechanism,
+                purview,
+                specified_state,
+                selectivity,
+                severed,
+            )
+        if min(forward_pr, partitioned_pr) >= numerics.SMALLEST_NORMAL:
+            _check_agreement(partition, signed_phi, phi)
+        phi = signed_phi
 
     return RepertoireIrreducibilityAnalysis(
         signed_phi=phi,
         signed_normalized_phi=signed_normalized_phi(
-            float(phi), partition, direction, _alphabet_sizes_unless_binary(system)
+            phi, partition, direction, _alphabet_sizes_unless_binary(system)
         ),
         direction=direction,
         mechanism=mechanism,
@@ -180,6 +169,17 @@ def _evaluate_partition_iit4(
         unit_labels=system.unit_labels,
         selectivity=selectivity,
     )
+
+
+def _check_agreement(partition: Any, exact: float, rounded: float) -> None:
+    """Warn if two ways to compute φ over a partition differ by more than rounding."""
+    if not math.isclose(exact, rounded, rel_tol=1e-11, abs_tol=1e-11):
+        warnings.warn(
+            f"Two ways to compute φ over {partition} differ: {exact} and {rounded}. The "
+            "first is used. This is an error in PyPhi. Please report it.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
 
 def signed_normalized_phi(
@@ -238,17 +238,19 @@ def _given_or_configured(measure: Any, option: str) -> Any:
     return resolve(getattr(config.formalism.iit, option))
 
 
-def _find_mip_single_state_from_tables(
-    system: Any, specified_state: Any, *, known: Any = None, **kwargs: Any
+def _find_mip_from_tables(
+    system: Any, specified_state: Any, *, known: dict[Any, Any] | None, **kwargs: Any
 ) -> Any:
     """Find a mechanism's minimum partition for one specified state by the exact search
     of :mod:`~pyphi.formalism.iit4._mechanism_mip`.
 
-    If that search gives no answer, evaluates every partition with
+    If so many partitions tie that this search gives up, evaluates every partition with
     :func:`pyphi.formalism._queries.find_mip_by_enumeration`, whose keyword arguments
-    this function takes. A ``MechanismFallbackWarning`` says so if there are many.
-    ``known`` keeps results to share among tied states.
+    this function takes. A ``MechanismFallbackWarning`` says so. ``known`` keeps results
+    to share among tied states.
     """
+    from pyphi.formalism._queries import find_mip_by_enumeration
+
     direction = kwargs["direction"]
     mechanism, purview = kwargs["mechanism"], kwargs["purview"]
     mip = _mechanism_mip.find_mip(
@@ -261,21 +263,18 @@ def _find_mip_single_state_from_tables(
         kwargs["mechanism_measure"],
         known=known,
     )
-    if mip is None:
-        from pyphi.formalism._queries import find_mip_by_enumeration
-
-        if _mechanism_mip.solver(len(mechanism), len(purview), direction) == "searched":
-            count = joint_partition_count(len(mechanism), len(purview))
-            warnings.warn(
-                "The exact search did not find the minimum partition of a "
-                f"{direction.name.lower()} with {len(mechanism)} mechanism units and "
-                f"{len(purview)} purview units. Evaluating up to {count:,} partitions "
-                "for this specified state instead.",
-                MechanismFallbackWarning,
-                stacklevel=2,
-            )
-        mip = find_mip_by_enumeration(system, specified_state, **kwargs)
-    return mip
+    if mip is not None:
+        return mip
+    count = joint_partition_count(len(mechanism), len(purview))
+    warnings.warn(
+        "The exact search did not find the minimum partition of a "
+        f"{direction.name.lower()} with {len(mechanism)} mechanism units and "
+        f"{len(purview)} purview units. Evaluating up to {count:,} partitions "
+        "for this specified state instead.",
+        MechanismFallbackWarning,
+        stacklevel=2,
+    )
+    return find_mip_by_enumeration(system, specified_state, **kwargs)
 
 
 def _find_mip_iit4(
@@ -316,47 +315,39 @@ def _find_mip_iit4(
     if partitions is not None and len(specified_states) > 1:
         partitions = tuple(partitions)
 
-    from functools import partial
-
     from pyphi.formalism._queries import find_mip_by_enumeration
 
-    # The scheme's own partitions over a pair that the factor tables cover
-    # are searched from the tables; any other search evaluates one partition
-    # at a time. The choice is made here, before the map, so that it holds
-    # for states dispatched to workers.
-    find_single_state: Any = find_mip_by_enumeration
-    if partitions is None and _mechanism_mip.applicable(
-        system, direction, mechanism, purview, mechanism_measure
-    ):
+    # The choice is made here, before the map, so that it holds for states that are
+    # dispatched to workers.
+    find_mip_for_state: Any = find_mip_by_enumeration
+    solver = _mechanism_mip.solver(
+        len(mechanism), len(purview), direction, mechanism_measure
+    )
+    if partitions is None and solver != "enumerated":
+        # Tied states can have the same minimum partition.
         known: dict[Any, Any] | None = {} if len(specified_states) > 1 else None
-        find_single_state = partial(_find_mip_single_state_from_tables, known=known)
+        find_mip_for_state = partial(_find_mip_from_tables, known=known)
 
     state_parallel_kwargs = dict(parallel_kwargs)
     if is_divided("mechanism"):
         state_parallel_kwargs["parallel"] = False
-    strategy = config.formalism.iit.state_tie_resolution
-    assert strategy is not None, "STATE_TIE_RESOLUTION config must be set"
-    selection = map_fold(
-        partial(find_single_state, system),
-        specified_states,
-        folder=state_selection_fold(
-            strategy=strategy,
-            positive_beats_zero=config.formalism.iit.version != "IIT_3_0",
-        ),
-        map_kwargs={
-            "direction": direction,
-            "mechanism": mechanism,
-            "purview": purview,
-            "repertoire": repertoire,
-            "partitions": partitions,
-            "parallel_kwargs": parallel_kwargs,
-            "mechanism_measure": mechanism_measure,
-        },
-        desc="Finding MIP for each specified state",
-        **state_parallel_kwargs,
+    ties = resolve_ties.states(
+        map_reduce(
+            partial(find_mip_for_state, system),
+            specified_states,
+            map_kwargs={
+                "direction": direction,
+                "mechanism": mechanism,
+                "purview": purview,
+                "repertoire": repertoire,
+                "partitions": partitions,
+                "parallel_kwargs": parallel_kwargs,
+                "mechanism_measure": mechanism_measure,
+            },
+            desc="Finding MIP for each specified state",
+            **state_parallel_kwargs,
+        )
     )
-
-    ties = selection.ties
     for tie in ties:
         tie.set_state_ties(ties)
     return ties[0]
@@ -450,6 +441,7 @@ class _IIT4Formalism:
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
         system_partition: bool = False,
+        signed_phi: float | None = None,
     ) -> Any:
         """Return φ of a mechanism over a purview for one given partition.
 
@@ -478,6 +470,9 @@ class _IIT4Formalism:
         system_partition : bool, optional
             Whether the partition is one of the whole system, which is then both the
             mechanism and the purview (Eqs. 19 and 20).
+        signed_phi : float, optional
+            φ over the partition by the generalized intrinsic difference, before a
+            negative value is set to zero, if a search has computed it.
 
         Returns
         -------
@@ -498,6 +493,7 @@ class _IIT4Formalism:
             repertoire=repertoire,
             partitioned_repertoire=partitioned_repertoire,
             system_partition=system_partition,
+            signed_phi=signed_phi,
         )
 
     def evaluate_system(

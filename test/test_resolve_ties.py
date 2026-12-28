@@ -1,5 +1,13 @@
+"""How PyPhi chooses between states and between purviews, and the rules it can use."""
+
+import itertools
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 from pyphi import config
 from pyphi import resolve_ties
@@ -8,7 +16,12 @@ from pyphi.direction import Direction
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import NullCut
+from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.hypothesis_utils import example_budget
+
+NOISE = 5.6e-16
+"""A rounding error that occurs in φ."""
 
 
 class DummyPhiObject:
@@ -16,6 +29,9 @@ class DummyPhiObject:
         self.phi = phi
         self.purview = purview
         self.normalized_phi = phi if normalized_phi is None else normalized_phi
+
+    def __bool__(self):
+        return self.phi > 0
 
 
 @pytest.mark.parametrize("kind", ["state", "mip", "purview", "sia"])
@@ -29,49 +45,94 @@ def test_every_rule_has_to_compare_something(kind, value):
         assert repr(rule) in str(raised.value)
 
 
-def test_resolve_max_phi_ties():
+def test_candidates_with_the_largest_value_are_kept():
     low = DummyPhiObject(1.0, (0,))
     high_a = DummyPhiObject(2.0, (0, 1))
     high_b = DummyPhiObject(2.0, (1, 2))
-    resolved = list(resolve_ties.resolve([low, high_a, high_b], "PHI", operation=max))
-    assert resolved == [high_a, high_b]
+    assert resolve_ties.resolve([low, high_a, high_b], "PHI") == (high_a, high_b)
+    with pytest.raises(ValueError, match="empty"):
+        resolve_ties.resolve([], "PHI")
 
 
-def test_resolve_multiple_strategies_selects_smallest_purview():
+def test_each_rule_decides_between_what_ties_under_the_one_before():
     larger = DummyPhiObject(1.0, (0, 1))
     smaller = DummyPhiObject(1.0, (0,))
-    resolved = list(
-        resolve_ties.resolve(
-            [larger, smaller],
-            ["PHI", "NEGATIVE_PURVIEW_SIZE"],
-            operation=max,
-        )
+    lower = DummyPhiObject(0.5, ())
+    rules = ["PHI", "NEGATIVE_PURVIEW_SIZE"]
+    assert resolve_ties.resolve([larger, smaller, lower], rules) == (smaller,)
+
+
+@pytest.mark.parametrize("kind", ["state", "purview"])
+def test_configured_rules_are_the_default(kind):
+    larger = DummyPhiObject(1.0, (0, 1))
+    smaller = DummyPhiObject(1.0, (0,))
+    choose = getattr(resolve_ties, f"{kind}s")
+    for rules, expected in [
+        ("PHI", (larger, smaller)),
+        (["PHI", "PURVIEW_SIZE"], (larger,)),
+        (["PHI", "NEGATIVE_PURVIEW_SIZE"], (smaller,)),
+    ]:
+        with config.override({f"iit.{kind}_tie_resolution": rules}):
+            assert choose([larger, smaller]) == expected
+
+
+def test_one_purview_is_reported_if_phi_is_zero():
+    first, second = DummyPhiObject(0.0, (0,)), DummyPhiObject(0.0, (1,))
+    with IIT_4_CONFIG:
+        assert resolve_ties.purviews([first, second]) == (first,)
+        assert resolve_ties.states([first, second]) == (first, second)
+
+
+@pytest.mark.parametrize("rule", ["PHI", "NORMALIZED_PHI"])
+def test_positive_phi_beats_zero_only_in_iit4(rule):
+    zero, tiny = DummyPhiObject(0.0, (0,)), DummyPhiObject(1e-9, (1,))
+    for candidates in ([zero, tiny], [tiny, zero]):
+        with IIT_4_CONFIG:
+            assert resolve_ties.resolve(candidates, rule) == (tiny,)
+        with IIT_3_CONFIG:
+            assert resolve_ties.resolve(candidates, rule) == tuple(candidates)
+
+
+@settings(max_examples=example_budget(100), deadline=None)
+@given(
+    base=st.floats(min_value=0.01, max_value=10.0),
+    n_tied=st.integers(min_value=2, max_value=5),
+    n_others=st.integers(min_value=0, max_value=4),
+    data=st.data(),
+)
+def test_rounding_and_order_do_not_decide(base, n_tied, n_others, data):
+    tied = [DummyPhiObject(base + i * NOISE, (i,)) for i in range(n_tied)]
+    others = [DummyPhiObject(base - i * 1e-4, (9,)) for i in range(1, n_others + 1)]
+    candidates = data.draw(st.permutations(tied + others))
+    with config.override(precision=6):
+        assert set(resolve_ties.resolve(candidates, "PHI")) == set(tied)
+
+
+class TestTiedKeys:
+    """What rules compare can be numbers of different types, or something else.
+
+    An exact zero is often the integer 0, next to floats with a rounding error.
+    """
+
+    @pytest.mark.parametrize(
+        ("keys", "expected"),
+        [
+            # The extremum can be the integer or a float.
+            ([0, NOISE, 0.5], "ab"),
+            ([-NOISE, 0, 0.5], "ab"),
+            ([np.int64(0), np.float64(NOISE), np.float64(0.5)], "ab"),
+            # As floats these numbers would be equal.
+            ([10**20, 10**20 + 1], "a"),
+            ([b"\x01", b"\x01", b"\x02"], "ab"),
+            ([(0, 1), (0, 1), (0, 2)], "ab"),
+        ],
     )
-    assert resolved == [smaller]
-
-
-def test_states_uses_config_default():
-    low = DummyPhiObject(1.0, (0,))
-    high = DummyPhiObject(2.0, (0, 1))
-    with config.override(state_tie_resolution="PHI"):
-        resolved = list(resolve_ties.states([low, high]))
-    assert resolved == [high]
-
-
-def test_partitions_uses_min_operation():
-    low = DummyPhiObject(1.0, (0,))
-    high = DummyPhiObject(2.0, (0, 1))
-    with config.override(mip_tie_resolution="PHI"):
-        resolved = list(resolve_ties.partitions([low, high]))
-    assert resolved == [low]
-
-
-def test_purviews_uses_max_operation():
-    low = DummyPhiObject(1.0, (0,))
-    high = DummyPhiObject(2.0, (0, 1))
-    with config.override(purview_tie_resolution="PHI"):
-        resolved = list(resolve_ties.purviews([low, high]))
-    assert resolved == [high]
+    def test_which_objects_tie(self, keys, expected):
+        for order in itertools.permutations(range(len(keys))):
+            objects = ["abc"[i] for i in order]
+            shuffled = [keys[i] for i in order]
+            tied = resolve_ties._tied_with_extremum(objects, shuffled, min(shuffled))
+            assert set(tied) == set(expected)
 
 
 def test_lex_key_nullcut_is_empty_bytes():
@@ -133,124 +194,10 @@ def test_lex_key_directed_set_partition_matches_induced_cut():
     assert sp.lex_key() == expected.tobytes()
 
 
-class DummySia:
-    """Minimal SIA-shaped object for resolve_ties.sias tests."""
-
-    def __init__(self, normalized_phi, phi, partition):
-        self.normalized_phi = normalized_phi
-        self.phi = phi
-        self.partition = partition
-
-
 def test_partition_lex_strategy_returns_partition_bytes():
-    bp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-    sia = DummySia(normalized_phi=0.0, phi=0.0, partition=bp)
-    key_fn = resolve_ties.phi_object_tie_resolution_strategies["PARTITION_LEX"]
-    assert key_fn(sia) == bp.lex_key()
-
-
-def test_sias_resolves_partition_lex_tertiary_tiebreak():
-    """When (normalized_phi, -phi) ties, PARTITION_LEX picks the smallest lex key."""
-    bp_hi = DirectedBipartition(
-        Direction.EFFECT, (0,), (2,)
-    )  # larger lex_key (0→2 at index 2)
-    bp_lo = DirectedBipartition(
-        Direction.EFFECT, (1,), (2,)
-    )  # smaller lex_key (1→2 at index 5)
-    assert bp_lo.lex_key() < bp_hi.lex_key()
-    a = DummySia(normalized_phi=0.5, phi=1.0, partition=bp_lo)
-    b = DummySia(normalized_phi=0.5, phi=1.0, partition=bp_hi)
-    with config.override(
-        sia_tie_resolution=["NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"]
-    ):
-        resolved = list(resolve_ties.sias([b, a]))  # b first to exercise ordering
-    assert resolved == [a]
-
-
-def test_sias_falls_through_to_secondary_when_normalized_phi_differs():
-    bp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-    smaller = DummySia(normalized_phi=0.3, phi=1.0, partition=bp)
-    larger = DummySia(normalized_phi=0.5, phi=1.0, partition=bp)
-    with config.override(
-        sia_tie_resolution=["NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"]
-    ):
-        resolved = list(resolve_ties.sias([smaller, larger]))
-    assert resolved == [smaller]
-
-
-def test_sias_secondary_prefers_larger_unnormalized_phi():
-    """At equal normalized_phi, NEGATIVE_PHI minimised picks larger phi."""
-    bp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-    lower_phi = DummySia(normalized_phi=0.5, phi=1.0, partition=bp)
-    higher_phi = DummySia(normalized_phi=0.5, phi=2.0, partition=bp)
-    with config.override(
-        sia_tie_resolution=["NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"]
-    ):
-        resolved = list(resolve_ties.sias([lower_phi, higher_phi]))
-    assert resolved == [higher_phi]
-
-
-class DummyClampedMip:
-    """MIP-shaped object with both clamped ``phi`` and raw ``signed_phi``.
-
-    Mirrors the post-clamp shape of ``RepertoireIrreducibilityAnalysis``
-    and ``SystemIrreducibilityAnalysis`` for partitions whose raw
-    integration value is non-positive.
-    """
-
-    def __init__(self, phi, normalized_phi, signed_phi, partition):
-        self.phi = phi
-        self.normalized_phi = normalized_phi
-        self.signed_phi = signed_phi
-        self.partition = partition
-
-
-def test_default_mip_tie_resolution_does_not_consult_signed_phi():
-    """Two MIP candidates clamped to phi=0 with differing signed_phi tie.
-
-    The ``|·|+`` clamp (Eqs 19-20) maps any non-positive integration
-    value to zero. The default ``mip_tie_resolution`` chain keys on the
-    clamped ``phi`` only, so partitions whose raw ``signed_phi`` differs
-    but whose clamped ``phi`` matches surface as a tied set; their
-    signed value is preserved as diagnostic metadata, not as a
-    tie-break key.
-    """
-    bp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-    less_negative = DummyClampedMip(
-        phi=0.0, normalized_phi=0.0, signed_phi=-0.5, partition=bp
-    )
-    more_negative = DummyClampedMip(
-        phi=0.0, normalized_phi=0.0, signed_phi=-1.0, partition=bp
-    )
-    with IIT_4_CONFIG:
-        resolved = list(resolve_ties.partitions([less_negative, more_negative]))
-    assert resolved == [less_negative, more_negative]
-
-
-def test_default_mip_tie_chain_does_not_register_signed_phi_strategy():
-    """``signed_phi`` has no registered phi-object tie-resolution strategy.
-
-    The Q3 design decision is that signed_phi is diagnostic-only: no
-    strategy keys on it, and the default tie chain falls through to
-    deterministic lex-canonical resolution at higher cascade levels
-    rather than preferring a less-negative raw integration.
-    """
-    assert "NEGATIVE_SIGNED_PHI" not in resolve_ties.phi_object_tie_resolution_strategies
-    assert "SIGNED_PHI" not in resolve_ties.phi_object_tie_resolution_strategies
-    default_chain = config.formalism.iit.mip_tie_resolution
-    assert all("SIGNED" not in s for s in default_chain)
-
-
-def test_sias_without_signed_normalized_phi_break_clamped_ties_by_partition():
-    """Absent signed normalized scores fall back to the clamped normalized scores."""
-    bp_hi = DirectedBipartition(Direction.EFFECT, (0,), (2,))
-    bp_lo = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-    assert bp_lo.lex_key() < bp_hi.lex_key()
-    # The raw signed score would favor the lexicographically larger cut.
-    hi = DummyClampedMip(phi=0.0, normalized_phi=0.0, signed_phi=-1.0, partition=bp_hi)
-    lo = DummyClampedMip(phi=0.0, normalized_phi=0.0, signed_phi=-0.5, partition=bp_lo)
-    with IIT_4_CONFIG:
-        assert list(resolve_ties.sias([hi, lo])) == [lo]
+    cut = DirectedBipartition(Direction.EFFECT, (1,), (2,))
+    value = resolve_ties.phi_object_tie_resolution_strategies["PARTITION_LEX"]
+    assert value(SimpleNamespace(partition=cut)) == cut.lex_key()
 
 
 def test_iit3_sia_consults_sia_tie_resolution():
@@ -338,14 +285,3 @@ def test_iit3_default_mip_tie_resolution_is_raw_phi():
     from pyphi.conf import presets
 
     assert presets.iit3["iit"].mip_tie_resolution == ("PHI", "PARTITION_LEX")
-
-
-def test_purviews_reads_config_eagerly_at_call_time():
-    """purviews() resolves its default strategy at call time inside config.override,
-    matching states(), partitions(), and sias()."""
-    larger = DummyPhiObject(1.0, (0, 1))
-    smaller = DummyPhiObject(1.0, (0,))
-    with config.override(purview_tie_resolution=["PHI", "NEGATIVE_PURVIEW_SIZE"]):
-        it = resolve_ties.purviews([larger, smaller])
-    # Iterating outside the override must still apply NEGATIVE_PURVIEW_SIZE.
-    assert list(it) == [smaller]

@@ -9,10 +9,10 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi.combinatorics import set_partitions
+from pyphi.formalism._ranking import ties
 from pyphi.formalism.iit4 import _search as search
 from pyphi.formalism.iit4._phi_terms import PartitionPhi
 from pyphi.formalism.iit4._phi_terms import PhiTerms
-from pyphi.formalism.iit4._ranking import ties
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from test.hypothesis_utils import example_budget

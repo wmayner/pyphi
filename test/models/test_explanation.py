@@ -4,7 +4,6 @@ import pytest
 
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import binding_direction_finding
-from pyphi.models.explanation import runner_up_from_candidates
 from test.conftest import IIT_4_CONFIG
 
 
@@ -269,124 +268,6 @@ class TestBindingDirectionTies:
     def test_finding_reports_effect_when_strictly_smaller(self):
         finding = binding_direction_finding(0.3, 0.2)
         assert finding.value == "EFFECT"
-
-
-class TestRunnerUpTieBreak:
-    def test_equal_runner_ups_pick_lex_smallest_partition(self):
-        from dataclasses import dataclass
-
-        @dataclass(frozen=True)
-        class P:
-            key: bytes
-
-            def lex_key(self):
-                return self.key
-
-        @dataclass(frozen=True)
-        class C:
-            phi: float
-            partition: P
-
-        mip = C(0.1, P(b"\x00"))
-        r1 = C(0.5 + NOISE, P(b"\x02"))
-        r2 = C(0.5, P(b"\x01"))
-        out_a = runner_up_from_candidates([mip, r1, r2], mip.phi)
-        out_b = runner_up_from_candidates([mip, r2, r1], mip.phi)
-        assert out_a.partition == out_b.partition == P(b"\x01")
-
-    def test_approximate_tie_chain_uses_one_anchor_in_every_order(self):
-        from itertools import permutations
-        from types import SimpleNamespace
-
-        from pyphi import config
-
-        def rival(value, key):
-            return SimpleNamespace(
-                phi=value, partition=SimpleNamespace(lex_key=lambda: key)
-            )
-
-        # Adjacent scores tie but the endpoints differ. The last partition
-        # has the smallest key and lies outside the minimum's tie group.
-        candidates = (rival(0.1, b"z"), rival(0.100075, b"m"), rival(0.10015, b"a"))
-        with config.override(precision=4):
-            for order in permutations(candidates):
-                result = runner_up_from_candidates(iter(order), 0.0)
-                assert result.partition is candidates[1].partition
-                assert result.gap == candidates[1].phi
-
-
-class TestRunnerUpRankingKey:
-    """The runner-up must be ranked by the same quantity that selects the
-    MIP (``sia_tie_resolution``'s primary φ-valued component), not always
-    by raw φ."""
-
-    def _candidates(self):
-        from dataclasses import dataclass
-
-        @dataclass(frozen=True)
-        class P:
-            key: bytes
-
-            def lex_key(self):
-                return self.key
-
-        @dataclass(frozen=True)
-        class C:
-            phi: float
-            normalized_phi: float
-            partition: P
-
-        mip = C(phi=0.3, normalized_phi=0.1, partition=P(b"\x00"))
-        # Nearest competitor by raw φ, but farthest by normalized φ.
-        raw_nearest = C(phi=0.4, normalized_phi=0.9, partition=P(b"\x01"))
-        # Nearest competitor by normalized φ, but farthest by raw φ.
-        norm_nearest = C(phi=0.8, normalized_phi=0.2, partition=P(b"\x02"))
-        return mip, raw_nearest, norm_nearest
-
-    def test_default_key_ranks_by_raw_phi(self):
-        mip, raw_nearest, norm_nearest = self._candidates()
-        out = runner_up_from_candidates([mip, raw_nearest, norm_nearest], mip.phi)
-        assert out.partition == raw_nearest.partition
-        assert out.normalized_phi is None
-
-    def test_normalized_key_ranks_by_normalized_phi(self):
-        from pyphi.models.explanation import sia_runner_up_key
-
-        key, normalized = sia_runner_up_key(("NORMALIZED_PHI", "NEGATIVE_PHI"))
-        assert normalized
-        mip, raw_nearest, norm_nearest = self._candidates()
-        out = runner_up_from_candidates(
-            [mip, raw_nearest, norm_nearest],
-            key(mip),
-            key=key,
-            normalized=normalized,
-        )
-        assert out.partition == norm_nearest.partition
-        assert out.phi == norm_nearest.phi
-        assert out.normalized_phi == norm_nearest.normalized_phi
-
-    def test_non_phi_strategy_falls_back_to_raw_phi(self):
-        from pyphi.models.explanation import sia_runner_up_key
-
-        key, normalized = sia_runner_up_key(("PARTITION_LEX",))
-        assert not normalized
-        mip, raw_nearest, norm_nearest = self._candidates()
-        out = runner_up_from_candidates(
-            [mip, raw_nearest, norm_nearest],
-            key(mip),
-            key=key,
-            normalized=normalized,
-        )
-        assert out.partition == raw_nearest.partition
-        assert out.normalized_phi is None
-
-    def test_string_strategy_accepted(self):
-        from pyphi.models.explanation import sia_runner_up_key
-
-        key, normalized = sia_runner_up_key("PHI")
-        assert not normalized
-        _mip, raw_nearest, _ = self._candidates()
-        assert float(key(raw_nearest)) == raw_nearest.phi
 
 
 class TestRequirementBindingFinding:

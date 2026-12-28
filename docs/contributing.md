@@ -50,9 +50,9 @@ Repertoires, `core/repertoire_algebra.py`
 : They agree with an independent calculation.\
   `test/integration/test_iit4_reference.py::test_severed_connections`
 
-Partitions of a system, `formalism/iit4/_partition_scores.py`
+Partitions of a system, `formalism/iit4/_system_mip.py`
 : Stopping early or relabeling the units doesn't change which partitions qualify.\
-  `test/formalism/test_partition_scores.py::test_eligibility_survives_early_stop_and_relabeling`
+  `test/formalism/test_minimum_partitions.py::test_eligibility_survives_early_stop_and_relabeling`
 
 Distinctions, `models/_composition.py`
 : The best combination of tied distinctions is the one found by trying them all.\

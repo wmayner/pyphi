@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from itertools import chain
 from typing import Any
 
@@ -105,6 +106,45 @@ def marginalize_out(
             array = sum_input(array, axis)
         array /= width
     return array
+
+
+def subset_table(
+    array: NDArray[np.float64], states: Sequence[int]
+) -> NDArray[np.float64]:
+    """Average one unit's transition probabilities over every subset of its inputs.
+
+    Parameters
+    ----------
+    array : numpy.ndarray
+        One unit's transition probabilities, whose first ``len(states)`` axes index the
+        states of its inputs. Any other axes are kept.
+    states : sequence of int
+        The state in which to hold each input when it is not averaged over.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array of shape ``(2**m, ...)`` for m inputs. In entry ``kept``, the inputs
+        whose bits are set in ``kept`` are in their states. The others are averaged over,
+        in the same way as by :func:`marginalize_out`.
+    """
+    table = np.asarray(array, dtype=np.float64)
+    for axis, state in enumerate(states):
+        if table.shape[axis] == 2:
+            # Keep the axis, so that the sum is an array and can be halved in place.
+            pair = table.swapaxes(0, axis)
+            table = np.empty_like(table)
+            result = table.swapaxes(0, axis)
+            np.add(pair[:1], pair[1:], out=result[:1])
+            result[:1] *= 0.5
+            result[1] = pair[state]
+        else:
+            averaged = marginalize_out(table, (axis,))
+            table = np.concatenate((averaged, table.take([state], axis=axis)), axis=axis)
+    # Reverse the inputs, so that the first one is the least significant bit.
+    n = len(states)
+    order = (*reversed(range(n)), *range(n, table.ndim))
+    return np.ascontiguousarray(table.transpose(order).reshape(2**n, *table.shape[n:]))
 
 
 def resolve_unit_index(

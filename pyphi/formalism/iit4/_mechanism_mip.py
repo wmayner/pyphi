@@ -15,9 +15,8 @@ Here the *sources* of a pair are the units at the earlier end of its connections
 are the mechanism for effects and the purview for causes. The *targets* are the units at
 the later end.
 
-The partitions that are found are then evaluated in the same way as in the general
-search. The analysis that is returned has the values of that evaluation, and a
-disagreement with the tables would be noticed.
+The analysis that is returned is built as in the general search, with the φ that was
+found here.
 
 If φ is zero over some partition, the mechanism is reducible over the purview, and any
 such partition shows it. Which one is returned depends on the method: the first of the
@@ -27,7 +26,6 @@ enumeration for a small pair, and the first that the search finds for a larger o
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
 from collections.abc import Hashable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -37,12 +35,16 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
+from pyphi import resolve_ties
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._queries import evaluate_partition
+from pyphi.formalism._ranking import Rule
+from pyphi.formalism._ranking import mechanism_criterion
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.partition import _joint_assignments
@@ -51,12 +53,13 @@ from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
 from . import _dependence
-from . import _kernels
+from . import _tables
+from ._minimum import PARTITION_RULES
+from ._minimum import MinimumPartition
+from ._minimum import prefers_largest_phi
 from ._phi_terms import PartitionPhi
-from ._ranking import PARTITION_RULES
-from ._ranking import MinimumPartition
-from ._ranking import Ranking
-from ._ranking import prefers_largest_phi
+from ._phi_terms import phi_terms
+from ._phi_terms import severed_weight
 from ._search import MechanismPartitions
 from ._search import TooManyPartitions
 from ._search import minimum_partitions
@@ -74,11 +77,6 @@ MAX_TABULATED_PARTITIONS = 50_000
 MAX_SOURCES = 16
 """Largest number of sources in a search, which needs a number for every set of them."""
 
-_NO_EFFECT = frozenset({"PURVIEW_SIZE", "NEGATIVE_PURVIEW_SIZE"})
-"""Rules for ties that decide nothing here: every partition has the same purview."""
-
-type _Parts = tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
-
 
 class BelowCutoff(Exception):
     """φ over the minimum partition is shown not to exceed the cutoff."""
@@ -88,44 +86,43 @@ class BelowCutoff(Exception):
 
 
 def partition_rules() -> tuple[str, ...]:
-    """Return the configured rules for ties between partitions that can decide one."""
-    strategy = config.formalism.iit.mip_tie_resolution
-    rules = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    return tuple(rule for rule in rules if rule not in _NO_EFFECT)
+    """Return the configured rules for ties between partitions."""
+    return resolve_ties.rules(config.formalism.iit.mip_tie_resolution)
 
 
-def _configuration_is_reproduced(mechanism_measure: Any) -> bool:
-    """Whether the tables give what the configuration asks for."""
+def applies(measure: Any = None) -> bool:
+    """Whether the configuration allows this module to be used.
+
+    It does if all joint partitions are compared by the generalized intrinsic difference,
+    normalized by the number of connections cut, and the rules for ties are built-in ones
+    about φ or the partition.
+
+    Parameters
+    ----------
+    measure : callable, optional
+        The measure of φ. By default, the configured one.
+    """
     iit = config.formalism.iit
+    if not _tables.enabled():
+        return False
+    if measure is None:
+        measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
     return (
         iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         and partition_types["JOINT_PARTITION_ALL"] is all_joint_partitions
-        and mechanism_measure is generalized_intrinsic_difference
+        and measure is generalized_intrinsic_difference
         and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
         and PARTITION_RULES.issuperset(partition_rules())
     )
 
 
-def config_uses_fast_mechanism_kernel() -> bool:
-    """Whether the active configuration allows this module to be used.
-
-    Lets :mod:`pyphi.cost` and :mod:`pyphi.campaign.shards` estimate the work without
-    constructing a system.
-    """
-    iit = config.formalism.iit
-    return (
-        iit.version.startswith("IIT_4_0")
-        and _kernels.enabled()
-        and _configuration_is_reproduced(
-            _kernels.partition_measure(iit.mechanism_phi_measure)
-        )
-    )
-
-
-def solver(n_mechanism: int, n_purview: int, direction: Direction | None = None) -> str:
+def solver(
+    n_mechanism: int,
+    n_purview: int,
+    direction: Direction | None = None,
+    measure: Any = None,
+) -> str:
     """Name the method that finds the minimum partition of a pair.
-
-    Whether the configuration and the system allow it is not checked here.
 
     Parameters
     ----------
@@ -134,12 +131,21 @@ def solver(n_mechanism: int, n_purview: int, direction: Direction | None = None)
     direction : Direction, optional
         Whether the pair is a cause or an effect. By default, the one with more sources
         is assumed.
+    measure : callable, optional
+        The measure of φ. By default, the configured one.
 
     Returns
     -------
     str
         ``"tabulated"``, ``"searched"``, or ``"enumerated"`` for the general search.
     """
+    if not applies(measure):
+        return "enumerated"
+    return _solver(n_mechanism, n_purview, direction)
+
+
+def _solver(n_mechanism: int, n_purview: int, direction: Direction | None) -> str:
+    """Name the method for a pair, given that this module applies."""
     if direction is None:
         n_targets, n_sources = sorted((n_mechanism, n_purview))
     else:
@@ -151,50 +157,6 @@ def solver(n_mechanism: int, n_purview: int, direction: Direction | None = None)
     ):
         return "tabulated" if count * n_targets <= MAX_TABULATED_ENTRIES else "searched"
     return "tabulated" if count <= MAX_TABULATED_PARTITIONS else "enumerated"
-
-
-def _is_ascending_within(units: Sequence[int], system: Any) -> bool:
-    """Whether ``units`` is a nonempty ascending selection of system units."""
-    return (
-        bool(units)
-        and list(units) == sorted(set(units))
-        and set(units) <= set(system.unit_indices)
-    )
-
-
-def supports(system: Any, mechanism: Sequence[int], mechanism_measure: Any) -> bool:
-    """Whether the tables give the results of the general search for a mechanism.
-
-    They do for an unpartitioned system and a nonempty mechanism in ascending order, if
-    all joint partitions are compared by the generalized intrinsic difference, normalized
-    by the number of connections cut, and the rules for ties are built-in ones. Whether a
-    purview is too large is up to :func:`solver`.
-    """
-    return (
-        _kernels.enabled()
-        and _configuration_is_reproduced(mechanism_measure)
-        and _kernels.supports(system)
-        and _is_ascending_within(mechanism, system)
-    )
-
-
-def applicable(
-    system: Any,
-    direction: Direction,
-    mechanism: Sequence[int],
-    purview: Sequence[int],
-    mechanism_measure: Any,
-) -> bool:
-    """Whether this module gives the result of the general search for a pair.
-
-    See :func:`supports` and :func:`solver`. The purview must be nonempty and in
-    ascending order.
-    """
-    return (
-        supports(system, mechanism, mechanism_measure)
-        and _is_ascending_within(purview, system)
-        and solver(len(mechanism), len(purview), direction) != "enumerated"
-    )
 
 
 # ---- tabulated partitions ----
@@ -278,7 +240,10 @@ def _units(mask: int) -> tuple[int, ...]:
 
 @dataclass(frozen=True)
 class Pair:
-    """A mechanism and a purview in one direction, with the purview's specified state."""
+    """A mechanism and a purview in one direction, with the purview's specified state.
+
+    A partition is given by the sources that each target keeps, as bitmasks.
+    """
 
     system: Any
     direction: Direction
@@ -286,19 +251,17 @@ class Pair:
     purview: tuple[int, ...]
     state: tuple[int, ...]
 
-    def parts(self, kept: Sequence[int]) -> tuple[Hashable, _Parts]:
-        """Return a partition's place in the enumeration, and its parts.
-
-        Parameters
-        ----------
-        kept : Sequence[int]
-            The sources that each target keeps, as bitmasks.
+    def _parts(
+        self, kept: Sequence[int]
+    ) -> tuple[Any, tuple[Any, ...], tuple[Any, ...]]:
+        """Return the parts of a partition.
 
         Returns
         -------
-        tuple
-            A key that orders partitions as :func:`pyphi.partition.all_joint_partitions`
-            does, and the units of the mechanism and of the purview in each part.
+        order : object
+            Orders the ways to divide the mechanism.
+        mechanism, purview : tuple[tuple[int, ...], ...]
+            The positions of the units in each part.
         """
         n_mechanism, n_purview = len(self.mechanism), len(self.purview)
         if self.direction == Direction.EFFECT:
@@ -311,40 +274,31 @@ class Pair:
         assigned = [kept[block[0]] for block in blocks]
         # The mechanism's parts take no purview unit twice, and the rest are alone.
         assigned.append((1 << n_purview) - 1 - sum(assigned))
-        arrangement = tuple(map(_units, assigned))
-        nonempty = tuple(sorted(filter(None, arrangement)))
-        place = (
-            order,
-            len(nonempty),
-            _k_partition_key(nonempty, n_purview),
-            arrangement,
-        )
-        parts = tuple(
-            (
-                tuple(self.mechanism[i] for i in block),
-                tuple(self.purview[j] for j in assigned_units),
-            )
-            for block, assigned_units in zip((*blocks, ()), arrangement, strict=True)
-        )
-        return place, parts
+        return order, (*blocks, ()), tuple(map(_units, assigned))
 
-    def partition(self, parts: _Parts) -> JointPartition:
-        """Return the partition with the given parts."""
+    def place(self, kept: Sequence[int]) -> tuple[Any, ...]:
+        """Return a key that orders partitions as the enumeration does.
+
+        That is the order of :func:`pyphi.partition.all_joint_partitions`.
+        """
+        order, _, assigned = self._parts(kept)
+        nonempty = tuple(sorted(filter(None, assigned)))
+        key = _k_partition_key(nonempty, len(self.purview))
+        return order, len(nonempty), key, assigned
+
+    def partition(self, kept: Sequence[int]) -> JointPartition:
+        """Return the partition."""
+        _, blocks, assigned = self._parts(kept)
         labels = self.system.unit_labels
-        return JointPartition(
-            *(Part(*part, unit_labels=labels) for part in parts), unit_labels=labels
+        parts = (
+            Part(
+                tuple(self.mechanism[i] for i in block),
+                tuple(self.purview[j] for j in units),
+                unit_labels=labels,
+            )
+            for block, units in zip(blocks, assigned, strict=True)
         )
-
-    def canonical_key(self) -> Callable[[Any], Any]:
-        """Return the key by which ``PARTITION_LEX`` orders partitions."""
-        from pyphi.automorphism import canonical_partition_key_fn
-
-        return canonical_partition_key_fn(
-            self.system,
-            mechanism=self.mechanism,
-            purview=self.purview,
-            specified_state=self.state,
-        )
+        return JointPartition(*parts, unit_labels=labels)
 
 
 def minimum_partition(
@@ -366,7 +320,8 @@ def minimum_partition(
     direction : Direction
         ``CAUSE`` or ``EFFECT``.
     mechanism, purview : tuple[int, ...]
-        A pair for which :func:`applicable` holds.
+        A mechanism and a purview for which :func:`solver` names one of the methods of
+        this module.
     state : tuple[int, ...]
         The specified state of the purview.
     selectivity : float
@@ -377,50 +332,44 @@ def minimum_partition(
     Returns
     -------
     MinimumPartition or None
-        ``None`` if a probability is too small for a float to hold in full, or if too
-        many partitions tie. The caller then runs the general search.
+        ``None`` if too many partitions tie. The caller then runs the general search.
 
     Raises
     ------
     BelowCutoff
         If the search finds that φ doesn't exceed a positive ``phi_cutoff``.
     """
-    terms = _kernels.phi_terms(system, direction, mechanism, purview, state, selectivity)
-    if terms is None:
-        return None
-    sources, _ = direction.order(mechanism, purview)
-    sizes = tuple(
-        int(system.substrate.factored_tpm.alphabet_sizes[unit]) for unit in sources
+    pair = Pair(system, direction, mechanism, purview, state)
+    criterion = mechanism_criterion(system, mechanism, purview, state, selectivity)
+    sizes = [int(size) for size in system.substrate.factored_tpm.alphabet_sizes]
+    sources, targets = direction.order(mechanism, purview)
+    sizes = tuple(sizes[unit] for unit in sources)
+    values = PartitionPhi(
+        [phi_terms(system, direction, mechanism, purview, state, selectivity)],
+        severed_weight(sizes),
     )
-    values = PartitionPhi([terms], _kernels.severed_weight(sizes))
-    rules = partition_rules()
-    n_mechanism, n_purview = len(mechanism), len(purview)
-    if solver(n_mechanism, n_purview, direction) == "tabulated":
-        table = joint_partition_table(n_mechanism, n_purview)
-        binary = all(size == 2 for size in sizes)
-        ranking = Ranking.of_table(
+    if _solver(len(mechanism), len(purview), direction) == "tabulated":
+        table = joint_partition_table(len(mechanism), len(purview))
+        return MinimumPartition.of_table(
+            pair,
             values,
             table.kept(direction),
-            table.n_severed if binary else None,
-            stop=bool(config.formalism.iit.shortcircuit_sia),
+            criterion,
+            table.n_severed if set(sizes) == {2} else None,
+            stop=config.formalism.iit.shortcircuit_sia,
         )
-    else:
-        found = _searched(values, len(terms.table), direction, rules, phi_cutoff)
-        if found is None:
-            return None
-        ranking = found
-    pair = Pair(system, direction, mechanism, purview, state)
-    return MinimumPartition(pair, ranking, rules)
+    rows = _searched(values, direction, len(targets), criterion.rules, phi_cutoff)
+    return None if rows is None else MinimumPartition(pair, values, rows, criterion)
 
 
 def _searched(
     values: PartitionPhi,
-    n_targets: int,
     direction: Direction,
-    rules: tuple[str, ...],
+    n_targets: int,
+    rules: tuple[Rule, ...],
     phi_cutoff: float,
-) -> Ranking | None:
-    """Rank the partitions up to the runner-up, or those that settle the result."""
+) -> NDArray[np.intp] | None:
+    """List the partitions up to the runner-up, or those that settle the result."""
     n_sources = len(values.weight).bit_length() - 1
     partitions = MechanismPartitions(
         n_targets, n_sources, cause=direction == Direction.CAUSE
@@ -441,7 +390,7 @@ def _searched(
         return None
     if floor and not complete and len(rows) == 1:
         raise BelowCutoff
-    return Ranking(values, rows)
+    return rows
 
 
 # ---- the analysis of the minimum partition ----
@@ -452,8 +401,8 @@ def analysis(
     specified_state: Any,
     repertoire: Any,
     mechanism_measure: Any,
-) -> Any | None:
-    """Evaluate the minimum partition and its ties in full, and check them.
+) -> Any:
+    """Return the full analysis of the minimum partition, with its ties.
 
     Parameters
     ----------
@@ -468,15 +417,13 @@ def analysis(
 
     Returns
     -------
-    RepertoireIrreducibilityAnalysis or None
-        The analysis, or ``None``, with a ``RuntimeWarning``, if φ differs from the value
-        that was found from the tables.
+    RepertoireIrreducibilityAnalysis
+        The analysis.
     """
     pair = minimum.of
     assert isinstance(pair, Pair)
-
-    def evaluate(partition: JointPartition) -> Any:
-        return evaluate_partition(
+    ties = tuple(
+        evaluate_partition(
             pair.system,
             pair.direction,
             pair.mechanism,
@@ -485,13 +432,13 @@ def analysis(
             repertoire=repertoire,
             state=specified_state,
             mechanism_measure=mechanism_measure,
+            signed_phi=phi,
         )
-
-    ties = minimum.evaluated(evaluate)
-    if ties is None:
-        return None
+        for partition, (phi,) in minimum.ties
+    )
+    margin = minimum.margin
     for tie in ties:
-        tie.set_partition_ties(ties, minimum.margin)
+        tie.set_partition_ties(ties, margin)
     return ties[0]
 
 
@@ -508,8 +455,8 @@ def find_mip(
 ) -> Any | None:
     """Find the minimum partition for one specified state, and evaluate it.
 
-    The counterpart of :func:`pyphi.formalism._queries.find_mip_by_enumeration` for a
-    pair for which :func:`applicable` holds.
+    This gives the result of :func:`pyphi.formalism._queries.find_mip_by_enumeration`
+    without evaluating every partition.
 
     Parameters
     ----------
@@ -534,7 +481,7 @@ def find_mip(
     -------
     RepertoireIrreducibilityAnalysis or None
         The analysis of the minimum partition, or ``None`` if the caller has to run the
-        general search (see :func:`minimum_partition` and :func:`analysis`).
+        general search (see :func:`minimum_partition`).
     """
     state = tuple(specified_state.state)
     selectivity = float(np.asarray(repertoire).squeeze()[state])

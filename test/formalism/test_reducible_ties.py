@@ -16,7 +16,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import numerics
 from pyphi.conf import presets
-from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism.iit4 import _tables
 from pyphi.partition import mechanism_partitions
 from pyphi.utils import all_states
 
@@ -25,7 +25,7 @@ GROUPS = [(0, 1), (1, 2), (0, 1, 2)]
 
 def _search(name):
     """Use the tables of the fast searches, or evaluate partitions one by one."""
-    return _kernels.disabled() if name == "one_by_one" else nullcontext()
+    return _tables.disabled() if name == "one_by_one" else nullcontext()
 
 
 @pytest.mark.parametrize("stop", [True, False], ids=["stop", "complete"])

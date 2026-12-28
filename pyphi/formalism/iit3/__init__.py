@@ -26,12 +26,13 @@ from typing import cast
 
 from pyphi import conf
 from pyphi import numerics
-from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.conf.constraints import incompatibility
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism._partition_search import search_partitions
 from pyphi.formalism._queries import distinction
+from pyphi.formalism._ranking import system_criterion
 from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.base import FORMALISM_REGISTRY
 from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
@@ -428,6 +429,11 @@ def sia_partitions(
     return list(scheme_fn(nodes, unit_labels=unit_labels))
 
 
+def _absolute_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> float:
+    """Return how far Φ is from 0 for a partition."""
+    return abs(analysis.phi)
+
+
 def _has_zero_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> bool:
     """Return whether Φ is 0 up to rounding error for a partition."""
     return numerics.eq(analysis.phi, 0)
@@ -464,9 +470,16 @@ def _sia_map_reduce(
 
     Notes
     -----
-    The search stops at the first partition with Φ = 0, because no other can be
-    closer to 0. It does not stop at a negative Φ, which is possible with
-    ``ces_measure="SUM_SMALL_PHI"``.
+    Oizumi et al. (2014) define Φ as a distance between cause-effect structures, which
+    is never negative. It can be negative only with ``ces_measure="SUM_SMALL_PHI"``, the
+    summed φ of the whole system's cause-effect structure minus that of the partitioned
+    one, if a partition increases the summed φ. This is the measure of Gómez et al.
+    (2020, Section 5.2), who evaluate Φ from "the absolute sum of ϕ lost". So partitions
+    are compared by the absolute value, and the reported Φ keeps its sign. PyPhi 1.x
+    minimized the signed value, so it can select a different partition.
+
+    The search stops at the first partition with Φ = 0, because no other can be closer
+    to 0.
     """
     options = conf.parallel_kwargs(
         config.infrastructure.parallel_partition_evaluation, **kwargs
@@ -475,46 +488,40 @@ def _sia_map_reduce(
     # enough work for a process, and a few of them are worth distributing.
     options["chunksize"] = 1
     options["sequential_threshold"] = min(options["sequential_threshold"], 8)
-    null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
-    total = len(cuts) if isinstance(cuts, Sequence) else None
-    strategy = config.formalism.iit.sia_tie_resolution
-    strategy_names = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    lex_key = None
-    if "PARTITION_LEX" in strategy_names:
-        from pyphi.automorphism import canonical_partition_key_fn
-
-        lex_key = canonical_partition_key_fn(system)
-    fold = iit3_system_partition_fold(
-        strategy=strategy,
-        default=null,
-        lex_key=lex_key,
-    )
-    selection = map_fold(
+    criterion = system_criterion(system)
+    found = search_partitions(
+        "system",
         evaluate_partition,
         cuts,
-        folder=fold,
+        criterion=replace(
+            criterion, rules=(_absolute_phi, *criterion.rules), margin_rule=None
+        ),
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
             "parallel": kwargs.get("parallel"),
         },
-        total=total,
+        total=len(cuts) if isinstance(cuts, Sequence) else None,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
         **options,
     )
+    if not len(found):
+        return _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
     # The concepts of the whole system do not depend on the partition. They are added
     # here, so that each process does not have to send a copy with every analysis.
-    completed = {
-        id(analysis): replace(
-            analysis, distinctions=unpartitioned_ces, runner_up=selection.runner_up
+    tied = found.least(_absolute_phi).tolist()
+    ties = tuple(
+        replace(
+            found.analyses[row],
+            distinctions=unpartitioned_ces,
+            runner_up=found.runner_up,
         )
-        for analysis in selection.phi_ties or selection.ties
-    }
-    ties = tuple(completed.values())
+        for row in tied
+    )
     for analysis in ties:
         analysis.set_ties(ties)
-    return completed[id(selection.ties[0])]
+    return ties[tied.index(found.minimum[0])]
 
 
 def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:

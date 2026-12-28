@@ -209,6 +209,5 @@ def test_average_below_the_smallest_float_is_kept_exactly():
     marginals = marginalization.cause_marginal(substrate.factored_tpm, (0, 0), (0,))
     assert marginals.compact_factor(0).tolist() == [1, 0]
     numerators, divisor = marginals.exact[0]
-    # Eq. 4, with the weights 1, 1 and 1 - tiny that unit 0 being OFF gives
-    tiny = Fraction(tiny)
-    assert Fraction(int(numerators[1]), int(divisor)) == tiny * (1 - tiny) / (3 - tiny)
+    # Eq. 4. In each state of unit 1, unit 0 is OFF with a probability that rounds to 1.
+    assert Fraction(int(numerators[1]), int(divisor)) == Fraction(tiny) / 3

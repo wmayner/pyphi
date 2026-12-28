@@ -21,16 +21,18 @@ Bayes' rule (:func:`pyphi.core.repertoire_algebra.cause_repertoire`).
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from collections.abc import Collection
+from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from functools import partial
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import exceptions
-from pyphi.core import _elimination
 from pyphi.numerics import SMALLEST_NORMAL
 
 from . import _dyadic
@@ -52,7 +54,7 @@ _SMALL_PRODUCT = 2**12
 type _Table = tuple[NDArray[Any], tuple[int, ...]]
 """An array, and the units whose states its axes stand for, in ascending order."""
 
-type ExactTable = tuple[NDArray[np.object_], int]
+type ExactTable = tuple[NDArray[Any], int]
 """Probabilities as exact integers, and the integer to divide them by."""
 
 
@@ -77,9 +79,22 @@ class CauseMarginals:
     exact : mapping of int to tuple, optional
         The probabilities of those units for which some are too small to be stored
         accurately as floats, as integers and their common divisor.
+    average : callable, optional
+        Returns the tables that are averages over the background units in the form of
+        ``exact``. It is called when :meth:`exact_factor` first needs one of them.
+    roundings : int, optional
+        The largest number of rounded operations by which such an average was computed.
     """
 
-    __slots__ = ("_n_units", "_parents", "_tables", "exact")
+    __slots__ = (
+        "_average",
+        "_averages",
+        "_n_units",
+        "_parents",
+        "_tables",
+        "exact",
+        "roundings",
+    )
 
     def __init__(
         self,
@@ -87,11 +102,16 @@ class CauseMarginals:
         parents: Mapping[int, tuple[int, ...]],
         n_units: int,
         exact: Mapping[int, ExactTable] | None = None,
+        average: Callable[[], Mapping[int, ExactTable]] | None = None,
+        roundings: int = 0,
     ) -> None:
         self._tables = dict(tables)
         self._parents = dict(parents)
         self._n_units = n_units
         self.exact = dict(exact or {})
+        self.roundings = roundings
+        self._average = average
+        self._averages: Mapping[int, ExactTable] = {}
 
     @property
     def indices(self) -> tuple[int, ...]:
@@ -129,6 +149,35 @@ class CauseMarginals:
             and a last axis for unit ``i``'s own state.
         """
         return self._tables[i]
+
+    def exact_factor(self, i: int) -> ExactTable:
+        """Return unit ``i``'s probabilities without the rounding of any average.
+
+        Parameters
+        ----------
+        i : int
+            The index of the unit, one of :attr:`indices`.
+
+        Returns
+        -------
+        table : numpy.ndarray
+            The probabilities, multiplied by the divisor and laid out as in
+            :meth:`compact_factor`. Averages over the background are integers. If their
+            exact sums would be too large, and if there is nothing to average, this is
+            the table of floats.
+        divisor : int
+            The number to divide the entries by.
+        """
+        if i in self.exact:
+            return self.exact[i]
+        average = self._average
+        if average is not None:
+            try:
+                self._averages = average()
+            except exceptions.IntractableCauseInversionError:
+                self._averages = {}
+            self._average = None
+        return self._averages.get(i, (self._tables[i], 1))
 
     def factor(self, i: int) -> NDArray[np.float64]:
         """Return unit ``i``'s probabilities given the previous state of the system.
@@ -342,15 +391,56 @@ def _weighted_sums(
     return sums
 
 
-def _integers(table: NDArray[np.float64], value: int | None = None) -> ExactTable:
-    """Return a unit's transition probabilities as exact integers.
+def _observed(
+    parents: Mapping[int, tuple[int, ...]], units: Iterable[int], system: Collection[int]
+) -> list[int]:
+    """Return the units whose current state bears on the background inputs of ``units``.
 
-    ``value`` chooses one of the unit's next states. The larger probability of a binary
-    unit is taken as one minus the smaller, which is more precise than the float.
+    Any other would multiply the weights of all background states by the same factor.
     """
-    if table.shape[-1] == 2:
-        return _dyadic.integers(_dyadic.binary(table, value))
-    return _dyadic.integers(table if value is None else table[..., value])
+    inputs = {p for i in units for p in parents[i] if p not in system}
+    return _dyadic.connected_outputs(parents.values(), tuple(inputs))
+
+
+def _count_roundings(tpm: FactoredTPM, system: Collection[int]) -> int:
+    """Return how many rounded operations an average over the background takes at most.
+
+    The average is a weighted sum divided by the sum of the weights. To compute the
+    weights, one probability of each unit is multiplied into a product, and the states of
+    each unit are summed over. The errors of the weights count in both sums. The weights
+    are summed in blocks of 128 numbers, in eight running sums each, and the blocks in
+    pairs.
+    """
+    sizes = tpm.alphabet_sizes
+    states = math.prod(size for i, size in enumerate(sizes) if i not in system)
+    weights = sum(size + 1 for size in sizes)
+    total = min(states - 1, 24 + states.bit_length())
+    return 2 * weights + sum(sizes) + total + 2
+
+
+def _exact_averages(
+    tpm: FactoredTPM,
+    state: tuple[int, ...],
+    units: Sequence[int],
+    system: Collection[int],
+) -> dict[int, ExactTable]:
+    """Average units' tables over their background inputs without rounding.
+
+    This is :func:`_average_background` with exact integers.
+    """
+    parents = {i: tpm.parents(i) for i in range(tpm.n_units)}
+    tables = {i: _dyadic.integers(tpm.compact_factor(i)) for i in units}
+    observed = {
+        k: tpm.compact_factor(k)[..., state[k]]
+        for k in _observed(parents, units, system)
+    }
+    sums = _weighted_sums(
+        {i: table for i, (table, _) in tables.items()},
+        [(_dyadic.integers(table)[0], parents[k]) for k, table in observed.items()],
+        parents,
+        system,
+    )
+    return {i: (total, tables[i][1] * weight) for i, (total, weight) in sums.items()}
 
 
 def _average_background(
@@ -373,16 +463,7 @@ def _average_background(
         All averages of those units for which one is too small for a float.
     """
     parents = {i: tpm.parents(i) for i in range(tpm.n_units)}
-
-    def observed(units: Sequence[int]) -> list[int]:
-        """The units whose current state bears on the background inputs of ``units``.
-
-        Any other would multiply all weights by the same factor.
-        """
-        inputs = {p for i in units for p in parents[i] if p not in system}
-        return _dyadic.connected_outputs(parents.values(), tuple(inputs))
-
-    outputs = observed(units)
+    outputs = _observed(parents, units, system)
     underflow: list[str] = []
     averages: dict[int, NDArray[np.float64]] = {}
     doubtful: list[int] = []
@@ -418,18 +499,7 @@ def _average_background(
         return averages, {}
 
     exact: dict[int, ExactTable] = {}
-    tables = {i: _integers(tpm.compact_factor(i)) for i in doubtful}
-    sums = _weighted_sums(
-        {i: table for i, (table, _) in tables.items()},
-        [
-            (_integers(tpm.compact_factor(k), state[k])[0], parents[k])
-            for k in observed(doubtful)
-        ],
-        parents,
-        system,
-    )
-    for i, (total, weight) in sums.items():
-        divisor = tables[i][1] * weight
+    for i, (total, divisor) in _exact_averages(tpm, state, doubtful, system).items():
         average = averages[i] = np.asarray(total / divisor, dtype=np.float64)
         if ((average < SMALLEST_NORMAL) & (total != 0)).any():
             exact[i] = total, divisor
@@ -484,13 +554,19 @@ def cause_marginal(
     require_predecessor(tpm, state)
     system = frozenset(unit_indices)
     tables = {i: tpm.compact_factor(i) for i in unit_indices}
-    exact: dict[int, ExactTable] = {}
-    affected = [i for i in unit_indices if not system.issuperset(tpm.parents(i))]
-    if affected:
-        averages, exact = _average_background(tpm, state, affected, system)
-        tables.update(averages)
     parents = {i: tuple(p for p in tpm.parents(i) if p in system) for i in unit_indices}
-    return CauseMarginals(tables, parents, tpm.n_units, exact)
+    affected = [i for i in unit_indices if not system.issuperset(tpm.parents(i))]
+    if not affected:
+        return CauseMarginals(tables, parents, tpm.n_units)
+    averages, exact = _average_background(tpm, state, affected, system)
+    return CauseMarginals(
+        {**tables, **averages},
+        parents,
+        tpm.n_units,
+        exact,
+        average=partial(_exact_averages, tpm, state, affected, system),
+        roundings=_count_roundings(tpm, system),
+    )
 
 
 def cause_conditioned(
@@ -526,8 +602,3 @@ def cause_conditioned(
         {i: conditioned.parents(i) for i in unit_indices},
         tpm.n_units,
     )
-
-
-# Read by the searches of IIT 4.0.
-_frexp_sum = _elimination._frexp_sum  # pyright: ignore[reportPrivateUsage]
-_frexp_sum_all = _elimination._frexp_sum_all  # pyright: ignore[reportPrivateUsage]

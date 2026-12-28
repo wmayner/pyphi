@@ -368,9 +368,11 @@ class TestMicroReductionWithBackground:
             (effect, system.proper_effect_marginal),
         ):
             for k in range(len(subset)):
-                np.testing.assert_allclose(
-                    built.factor(k), reference.factor(k), rtol=1e-13, atol=0
+                # An axis has length 1 if the unit doesn't depend on that input.
+                actual, expected = np.broadcast_arrays(
+                    built.factor(k), reference.factor(k)
                 )
+                np.testing.assert_allclose(actual, expected, rtol=1e-13, atol=0)
 
     @settings(max_examples=example_budget(15), deadline=None)
     @given(data=st.data())

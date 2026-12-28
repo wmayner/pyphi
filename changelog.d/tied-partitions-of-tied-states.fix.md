@@ -1,0 +1,1 @@
+If several specified states of a system tie, `sia.ties` now has every tied partition of each of them. Partitions that tied in only one of the states, or in all but the first, could be missing. Every analysis in `sia.ties` also has the margin and the runner-up.

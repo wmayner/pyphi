@@ -20,7 +20,6 @@ from typing import Any
 
 import pandas as pd
 
-from pyphi import resolve_ties
 from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
@@ -266,20 +265,22 @@ def _best_purview(found: Sequence[Any], purviews: Sequence[tuple[int, ...]]) -> 
     MaximallyIrreducibleCauseOrEffect
         The cause or effect over the best purview.
     """
+    from pyphi.formalism._queries import best_purviews
+
     order = {purview: index for index, purview in enumerate(purviews)}
     candidates = sorted(
         (tie for best in found for tie in best.purview_ties),
         # If φ is certain to be 0 over all purviews of a task, its result has none.
         key=lambda tie: order.get(tie.purview, len(order)),
     )
-    ties = tuple(resolve_ties.purviews(candidates))
-    winner = ties[0]
-    margins = [winner.phi - rival.phi for rival in candidates if rival is not winner]
-    if winner.purview_margin is not None:
-        margins.append(winner.purview_margin)
-    # numerics: exact — a reported distance, not a choice between purviews.
-    margin = max(0.0, float(min(margins))) if margins else None
-    return type(winner).from_analysis(winner, ties, margin)
+    # φ over the closest other purview that each task searched.
+    others = [
+        best.phi - best.purview_margin
+        for best in found
+        if best.purview_margin is not None
+    ]
+    ties, margin = best_purviews(candidates, others)
+    return type(ties[0]).from_analysis(ties[0], ties, margin)
 
 
 def _merge_distinctions(
@@ -304,7 +305,7 @@ def _merge_distinctions(
     """
     from pyphi.direction import Direction
     from pyphi.formalism import _queries
-    from pyphi.formalism._partition_ranges import combine_ranges
+    from pyphi.formalism._partition_search import combine_ranges
     from pyphi.models import Distinction
 
     computed: dict[tuple[int, ...], Any] = {}
@@ -373,7 +374,7 @@ def _merge_cell(
 ) -> tuple[Any, ScopeReport, float]:
     """Combine one cell's outputs into its structure or distinctions, with a report."""
     from pyphi.formalism import _queries
-    from pyphi.formalism._partition_ranges import combine_ranges
+    from pyphi.formalism._partition_search import combine_ranges
     from pyphi.models.distinctions import UnresolvedDistinctions
 
     if sia_override is not None or resolution_state_override is not None:

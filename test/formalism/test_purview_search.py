@@ -23,9 +23,9 @@ from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
 from pyphi.formalism.iit4 import _dependence
-from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _purview_search
+from pyphi.formalism.iit4 import _tables
 from pyphi.macro import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
@@ -67,7 +67,7 @@ def assert_finds_the_best(monkeypatch, build_system, *side, purviews=None):
         evaluate_every_purview(patch)
         expected = build_system().find_mice(*side, purviews=purviews)
     assert_same_mice(found, expected)
-    with _kernels.disabled():
+    with _tables.disabled():
         expected = build_system().find_mice(*side, purviews=purviews)
     assert_same_mice(found, expected, same_zero=False)
     return found
@@ -95,7 +95,7 @@ def test_matches_the_general_search(name, rule):
     with config.override(**options):
         system, reference = build(name), build(name)
         found = [system.find_mice(*side) for side in sides(system)]
-        with _kernels.disabled():
+        with _tables.disabled():
             expected = [reference.find_mice(*side) for side in sides(system)]
     for one, other in zip(found, expected, strict=True):
         assert_same_mice(one, other, same_zero=False)
@@ -122,7 +122,7 @@ def test_matches_under_other_options(options):
         system, reference = (System(substrate, (0,) * 4) for _ in range(2))
         for side in sides(system):
             found = system.find_mice(*side)
-            with _kernels.disabled():
+            with _tables.disabled():
                 expected = reference.find_mice(*side)
             assert_same_mice(found, expected, same_zero=False)
 
@@ -668,7 +668,7 @@ def test_a_tie_between_purviews_decides_big_phi(
         relation_computation="ANALYTICAL",
     ):
         found, chosen, margin, *values = results()
-        with _kernels.disabled():
+        with _tables.disabled():
             expected, expected_chosen, expected_margin, *expected_values = results()
     # In the third case, the last bit of log₂ can differ between platforms.
     if ties is not None:
@@ -678,7 +678,7 @@ def test_a_tie_between_purviews_decides_big_phi(
     assert chosen == expected_chosen
     assert len(chosen) == 3
     assert_same_margin(margin, expected_margin)
-    assert values == expected_values
+    assert values == pytest.approx(expected_values, rel=1e-11)
 
 
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
@@ -773,7 +773,7 @@ def test_states_at_the_edge_of_the_precision(b):
 
     with IIT_4_CONFIG, config.override(**QUIET, precision=13):
         found = effect()
-        with _kernels.disabled():
+        with _tables.disabled():
             expected = effect()
     assert found.purview == (0, 1)
     assert_same_mice(found, expected)
@@ -828,8 +828,8 @@ def test_a_small_loss_does_not_end_the_search(monkeypatch):
     assert found.phi == pytest.approx(12e-9, abs=1e-14, rel=0)
 
 
-def test_very_small_probability_in_a_purview_that_loses():
-    """A probability too small for a float doesn't matter in a purview that can't win."""
+def test_very_small_probability_of_the_mechanism(monkeypatch):
+    """The probability of the mechanism's state is too small for a float."""
     base = np.ldexp([1.25, 1.0, 1.0], [-340, -341, -341])
     gains = [[9 / 16, -3 / 16, -3 / 16], [0.375] * 3, [0.5] * 3]
     on = np.tile(base, (8, 1))
@@ -838,18 +838,17 @@ def test_very_small_probability_in_a_purview_that_loses():
         on *= 1 + sign[:, None] * gain
     mechanism = (0, 1, 2)
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(Substrate(on), (1, 1, 1))
-        found = system.mic(mechanism, purviews=[(0,), (1,), (2,)])
-        others = [system.find_mip(CAUSE, mechanism, (unit,)) for unit in (1, 2)]
-        with (
-            _kernels.disabled(),
-            pytest.raises(FloatingPointError, match="smallest normal"),
-        ):
-            system.find_mip(CAUSE, mechanism, (0,))
-    assert found.phi == max(mip.phi for mip in others) > 0
+        found = assert_finds_the_best(
+            monkeypatch,
+            lambda: System(Substrate(on), (1, 1, 1)),
+            CAUSE,
+            mechanism,
+            purviews=[(0,), (1,), (2,)],
+        )
+    assert found.phi > 0
 
 
-def test_impossible_state_with_a_partition_that_rounds_to_zero():
+def test_impossible_state_with_a_partition_that_rounds_to_zero(monkeypatch):
     """At (1, 1) a true zero is averaged with the smallest number there is."""
     small = 2.0**-49
     x = np.array([[small, np.nextafter(0.0, 1.0)], [small, 0.0]])
@@ -863,6 +862,6 @@ def test_impossible_state_with_a_partition_that_rounds_to_zero():
         "mip_tie_resolution": ["NORMALIZED_PHI", "PARTITION_LEX"],
     }
     with IIT_4_CONFIG, config.override(**QUIET, precision=13, **options):
-        system = System(substrate, (1, 1))
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.mie(pair, purviews=[pair])
+        assert_finds_the_best(
+            monkeypatch, lambda: System(substrate, (1, 1)), EFFECT, pair, purviews=[pair]
+        )

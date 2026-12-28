@@ -1,3 +1,4 @@
+import functools
 import importlib.util
 import socket
 from concurrent.futures import wait
@@ -82,7 +83,7 @@ def _forced_dispatch(
     chunksize=1,
 ):
     """Require the chosen backend to submit work at the requested level."""
-    from pyphi.formalism.iit4 import _kernels
+    from pyphi.formalism.iit4 import _tables
     from pyphi.parallel import _workers
 
     workers = {
@@ -102,7 +103,10 @@ def _forced_dispatch(
     submit = workers.submit
 
     def recorded_start(self, job):
-        functions.append(getattr(job.task.fn, "__name__", "").lstrip("_"))
+        fn = job.task.fn
+        while isinstance(fn, functools.partial):
+            fn = fn.func
+        functions.append(getattr(fn, "__name__", "").lstrip("_"))
         start(self, job)
 
     def recorded_submit(self, chunk):
@@ -121,7 +125,7 @@ def _forced_dispatch(
     # general partition search that actually has a worker dispatch path.
     with (
         pytest.MonkeyPatch.context() as patch,
-        _kernels.disabled(),
+        _tables.disabled(),
         config.override(
             parallel=not via_argument,
             parallel_backend=backend,

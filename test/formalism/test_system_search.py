@@ -23,13 +23,14 @@ from pyphi import config
 from pyphi.direction import Direction
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.formalism import iit4
-from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _system_mip
+from pyphi.formalism.iit4 import _tables
 from pyphi.formalism.iit4 import bounds
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import directed_set_partitions
 from test.example_substrates import noisy_copy_ring
 from test.formalism.search_results import assert_same_sia
+from test.formalism.search_results import assert_same_value
 from test.formalism.search_systems import SEED
 from test.formalism.search_systems import SYSTEMS
 from test.formalism.search_systems import WITH_BACKGROUND
@@ -55,13 +56,13 @@ def _assert_agree(actual, expected, *, same_zero):
     assert_same_sia(actual, expected, same_zero=same_zero)
     iit = config.formalism.iit
     if not iit.shortcircuit_sia and "SIGNED_NORMALIZED_PHI" in iit.sia_tie_resolution:
-        assert actual.signed_normalized_phi == expected.signed_normalized_phi
+        assert_same_value(actual.signed_normalized_phi, expected.signed_normalized_phi)
 
 
 def _assert_matches(method, create, **kwargs):
     """Compare one of the methods with the general search."""
     actual = create().sia(**kwargs)
-    with _kernels.disabled():
+    with _tables.disabled():
         expected = create().sia(**kwargs)
     _assert_agree(actual, expected, same_zero=method == "tabulated")
 
@@ -272,7 +273,7 @@ def test_reducible_ring(n_units, monkeypatch):
     def unexpected(*_args, **_kwargs):
         pytest.fail("The general search isn't needed.")
 
-    monkeypatch.setattr(iit4, "_find_mip_for_fixed_state", unexpected)
+    monkeypatch.setattr(iit4, "search_partitions", unexpected)
     with config.override(**settings("iit4_2026", True)):
         sia = System(_reducible_ring(n_units), (0,) * n_units).sia()
     assert sia.phi == 0
@@ -356,7 +357,6 @@ def test_probabilities_that_differ_too_much():
     options = settings("iit4_2023", True, system_partition_include_total=True)
     with config.override(**options):
         system = System(Substrate(tpm), (1, 1))
-        assert _system_mip.minimum_partition(system, {CAUSE: (1, 1)}) is None
         sia = system.sia(directions=[CAUSE])
     assert sia.cause.signed_phi == 2 * (2 - 1074)
 
@@ -386,9 +386,8 @@ def test_table_is_pyphis_enumeration(n_units):
             sum(1 << source for source in units if not severed[source, target])
             for target in units
         ]
-        place, parts = specified.parts(kept)
-        places.append(place)
-        assert specified.partition(parts) == partition
+        places.append(specified.place(kept))
+        assert specified.partition(kept) == partition
     assert places == sorted(places)
     assert len(set(places)) == len(places)
 
@@ -398,7 +397,6 @@ def test_table_is_pyphis_enumeration(n_units):
 
 def test_choice_of_method():
     with config.override(**settings("iit4_2026", True)):
-        assert _system_mip.config_uses_fast_system_kernel()
         methods = {n: _system_mip.solver(n) for n in (1, 7, 8, 20, 21)}
     assert methods == {
         1: "tabulated",
@@ -412,24 +410,17 @@ def test_choice_of_method():
         assert _system_mip.solver(9) == "enumerated"
 
 
-def test_declines_what_it_does_not_reproduce():
+def test_general_search_runs_for_other_measures_and_schemes():
     measure = generalized_intrinsic_difference
     with config.override(**settings("iit4_2026", True)):
-        for n_units, expected in ((20, True), (21, False)):
-            system = System(_reducible_ring(n_units), (0,) * n_units)
-            assert (
-                _system_mip.applicable(system, "DIRECTED_SET_PARTITION", measure)
-                is expected
-            )
-        system = build("binary")
-        assert _system_mip.applicable(system, "DIRECTED_SET_PARTITION", measure)
-        assert not _system_mip.applicable(
-            system, "DIRECTED_SET_PARTITION", lambda *_args: None
-        )
-        assert not _system_mip.applicable(system, "TEMPORAL_DIRECTED_BI", measure)
-        with _kernels.disabled():
-            assert not _system_mip.applicable(system, "DIRECTED_SET_PARTITION", measure)
-            assert not _system_mip.config_uses_fast_system_kernel()
+        assert _system_mip.solver(2, "DIRECTED_SET_PARTITION", measure) == "tabulated"
+        for scheme, other in [
+            ("DIRECTED_SET_PARTITION", lambda *_args: None),
+            ("TEMPORAL_DIRECTED_BI", measure),
+        ]:
+            assert _system_mip.solver(2, scheme, other) == "enumerated"
+        with _tables.disabled():
+            assert _system_mip.solver(2) == "enumerated"
 
 
 @pytest.mark.parametrize("general", [False, True])
@@ -450,7 +441,7 @@ def test_only_results_are_evaluated_and_annotated(general, method, monkeypatch):
     n_partitions = combinatorics.directed_set_partition_count(4)
     with config.override(**settings("iit4_2023", False)):
         if general:
-            with _kernels.disabled():
+            with _tables.disabled():
                 sia = build("binary4").sia()
             assert calls["evaluate_partition"] >= n_partitions
         else:

@@ -130,14 +130,28 @@ def test_cause_repertoire_is_exact_when_the_likelihood_product_is_subnormal(
     assert repertoire.sum() == pytest.approx(1.0, abs=1e-14)
 
 
-def test_unrepresentable_partitioned_probability_raises_instead_of_zero() -> None:
-    # The probability of (ON, ON) after the state (ON, ON) is 6e-320:
-    # positive, but below the smallest normal float. Reported as an ordinary
-    # number it would be compared by ratio with only a few significant bits.
+@pytest.mark.parametrize("scale", [1e-3, 1e-160])
+def test_effect_of_an_improbable_state(scale: float) -> None:
+    # At the smaller scale, the state (ON, ON) has the probability 6e-320 after itself.
+    # A float this small has only a few significant digits.
     with IIT_4_CONFIG:
-        system = System(_improbable_state_substrate(1e-160), (1, 1))
-        with pytest.raises(FloatingPointError, match="smallest normal float"):
-            system.find_mip(Direction.EFFECT, (0, 1), (0, 1))
+        system = System(_improbable_state_substrate(scale), (1, 1))
+        # Neither unit affects the other one.
+        both = system.find_mip(Direction.EFFECT, (0, 1), (0, 1))
+        state = system.intrinsic_specification(
+            Direction.EFFECT,
+            (0, 1),
+            (0, 1),
+            specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+            states=[(1, 1)],
+        )
+        severed = JointPartition(Part((), (0, 1)), Part((0, 1), ()))
+        whole = system.evaluate_partition(
+            Direction.EFFECT, (0, 1), (0, 1), severed, state=state
+        )
+    assert both.phi == 0
+    # On average, the factors are 3/2 and 2 times the scale instead of 2 and 3 times.
+    assert whole.phi == pytest.approx(6 * scale**2, rel=1e-3)
 
 
 def _rare_pair(k: int) -> System:
@@ -213,25 +227,24 @@ def test_noising_an_input_preserves_support_at_the_least_subnormal(weights):
                     ra.checked_forward_probability(system, cause, pair, pair, (state,))
                     == 0.0
                 )
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(cause, pair, pair)
+        mip = system.find_mip(cause, pair, pair)
     np.testing.assert_array_equal(repertoire.squeeze(), expected)
     assert spec.state == (int(expected.argmax()),)
-    assert spec.intrinsic_specification == pytest.approx(
-        expected.max() * math.log2(2 * expected.max())
-    )
+    # The only partition severs the unit from its only possible cause.
+    for value in (spec.intrinsic_specification, mip.phi):
+        assert value == pytest.approx(expected.max() * math.log2(2 * expected.max()))
 
 
-def test_underflow_does_not_create_a_spurious_zero_mip():
+@pytest.mark.parametrize("k", [3, 537, 538, 700])
+def test_phi_of_a_cause_does_not_depend_on_how_rare_the_state_is(k):
     pair = (0, 1)
     with IIT_4_CONFIG:
-        normal = _rare_pair(3).find_mip(Direction.CAUSE, pair, pair)
-        assert normal.phi == pytest.approx(4 / 7 * math.log2(64 / 25))
-        system = _rare_pair(700)
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(Direction.CAUSE, pair, pair)
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.mic(pair, purviews=[(0,), (1,), pair])
+        system = _rare_pair(k)
+        mip = system.find_mip(Direction.CAUSE, pair, pair)
+        cause = system.mic(pair, purviews=[(0,), (1,), pair])
+    assert mip.phi == pytest.approx(4 / 7 * math.log2(64 / 25))
+    assert cause.purview == pair
+    assert cause.phi == mip.phi
 
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
@@ -328,11 +341,11 @@ def test_cause_ratios_survive_rounding_the_background_marginal(n, mode):
         np.testing.assert_allclose(repertoire, [0.25, 0.75], atol=1e-15, rtol=0)
         with pytest.raises(FloatingPointError, match="smallest normal"):
             ra.checked_forward_probability(system, cause, unit, unit, (0,))
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(cause, unit, unit)
+        mip = system.find_mip(cause, unit, unit)
         result = system.sia(directions=[cause])
-    assert result.system_state.cause.state == (1,)
-    assert result.phi == pytest.approx(0.75 * math.log2(1.5), abs=1e-14, rel=0)
+    assert result.system_state.cause.state == mip.specified_state.state == (1,)
+    for value in (mip.phi, result.phi):
+        assert value == pytest.approx(0.75 * math.log2(1.5), abs=1e-14, rel=0)
 
 
 @pytest.mark.parametrize("cut", [False, True])

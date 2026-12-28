@@ -9,11 +9,12 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import config
 from pyphi.core.tpm._unit_ops import marginalize_out
+from pyphi.core.tpm._unit_ops import subset_table
 from pyphi.direction import Direction
-from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _system_mip
 from pyphi.formalism.iit4._phi_terms import _distinct_rows
+from pyphi.formalism.iit4._phi_terms import phi_terms
 from test.formalism.search_systems import SEED
 from test.formalism.search_systems import SYSTEMS
 from test.formalism.search_systems import WITH_BACKGROUND
@@ -33,7 +34,7 @@ def _assert_exact(system, direction, mechanism, purview, state, rows, selectivit
     if not all(row[-1] for row in factors):
         # The state is impossible.
         selectivity = 0.0
-    terms = _kernels.phi_terms(system, direction, mechanism, purview, state, selectivity)
+    terms = phi_terms(system, direction, mechanism, purview, state, selectivity)
     if not selectivity:
         assert not terms.exact_phi(rows).any()
         return
@@ -106,8 +107,8 @@ def test_a_dependence_that_the_connectivity_omits():
         for direction in Direction.both():
             for state in _states(system, units):
                 arguments = direction, units, units, state, 0.5
-                found = _kernels.phi_terms(system, *arguments).exact_phi(rows)
-                known = _kernels.phi_terms(expected, *arguments).exact_phi(rows)
+                found = phi_terms(system, *arguments).exact_phi(rows)
+                known = phi_terms(expected, *arguments).exact_phi(rows)
                 np.testing.assert_array_equal(found, known)
 
 
@@ -127,7 +128,7 @@ def test_rounding_of_a_large_background(n_background):
 
 @pytest.mark.parametrize("exponent", [300, 700, 1040, 1074])
 def test_probabilities_near_the_smallest_float(exponent):
-    """Factors are scaled up before they are averaged, so that none is rounded."""
+    """Factors that are too small for a float are computed from exact fractions."""
     tpm = np.random.default_rng(SEED).integers(1, 9, (8, 3)) * 2.0**-1074
     tpm = np.ldexp(tpm, 1074 - exponent)
     units = (0, 1, 2)
@@ -145,7 +146,7 @@ def test_impossible_state():
     units, rows = (0, 1), _system_mip.partition_table(2)
     with config.override(**settings("iit4_2026", True)):
         system = System(substrate, (1, 0))
-        terms = _kernels.phi_terms(system, Direction.EFFECT, units, units, (0, 1), 0.0)
+        terms = phi_terms(system, Direction.EFFECT, units, units, (0, 1), 0.0)
     assert not terms.phi(rows).any()
     assert not terms.exact_phi(rows).any()
     assert terms.rounding == 0
@@ -182,15 +183,15 @@ def test_distinct_rows_with_large_entries(bound, rows):
 @pytest.mark.parametrize("n_outputs", [1, 4])
 @pytest.mark.parametrize("size", [3, 8, 9])
 def test_subset_table(size, n_outputs, deterministic):
-    """Each entry averages the inputs whose bits are set, one after the other."""
+    """Each entry averages the inputs whose bits aren't set, one after the other."""
     cells = np.random.default_rng(SEED).random((2, size, 3, n_outputs))
     if deterministic:
         cells = (cells < 0.5).astype(int)
     state = (1, 2, 0)
-    table = _kernels.subset_table(cells, state)
+    table = subset_table(cells, state)
     assert len(table) == 8
-    for averaged, found in enumerate(table):
-        axes = [axis for axis in range(3) if averaged >> axis & 1]
+    for kept, found in enumerate(table):
+        axes = [axis for axis in range(3) if not kept >> axis & 1]
         expected = marginalize_out(cells.astype(float), axes)
         index = tuple(0 if axis in axes else state[axis] for axis in range(3))
         np.testing.assert_array_equal(found, expected[index])

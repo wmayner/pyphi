@@ -1,6 +1,8 @@
 """Check the choice of the minimum partition, its ties, margin and runner-up."""
 
+import functools
 import math
+from dataclasses import dataclass
 from fractions import Fraction
 
 import numpy as np
@@ -9,11 +11,12 @@ from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi.formalism._ranking import Criterion
+from pyphi.formalism._ranking import ties
+from pyphi.formalism.iit4._minimum import MinimumPartition
+from pyphi.formalism.iit4._minimum import prefers_largest_phi
 from pyphi.formalism.iit4._phi_terms import PartitionPhi
 from pyphi.formalism.iit4._phi_terms import PhiTerms
-from pyphi.formalism.iit4._ranking import Ranking
-from pyphi.formalism.iit4._ranking import prefers_largest_phi
-from pyphi.formalism.iit4._ranking import ties
 from pyphi.formalism.iit4._search import minimum_partitions
 from test.formalism.test_search import CASES
 from test.formalism.test_search import SYSTEMS
@@ -79,16 +82,51 @@ def test_when_the_largest_phi_decides(rules, decides):
     assert prefers_largest_phi(rules) is decides
 
 
-def _reference(scores, winner_of, selectivity):
+@dataclass(frozen=True)
+class _Partition:
+    """A partition with a number, and the order of the numbers from last to first."""
+
+    number: int
+
+    def lex_key(self):
+        return -self.number
+
+
+class _Partitioned:
+    """Numbers the partitions by their place in a table."""
+
+    def __init__(self, table):
+        self._numbers = {tuple(row): i for i, row in enumerate(table.tolist())}
+
+    def place(self, kept):
+        return self._numbers[tuple(kept)]
+
+    def partition(self, kept):
+        return _Partition(self.place(kept))
+
+
+def _minimum_partition(phi, rows, rules, table=None, *, stop=False):
+    """Rank some of the partitions of a table, by default all of them."""
+    return MinimumPartition.of_table(
+        _Partitioned(rows if table is None else table),
+        phi,
+        rows,
+        Criterion(rules, functools.partial(ties, selectivity=phi.selectivity)),
+        stop=stop,
+    )
+
+
+def _reference(scores, rules, selectivity):
     """The minimum partitions, with every value exact."""
     rows = np.arange(len(scores["PHI"]))
-    for rule in winner_of:
+    for rule in rules:
         if rule == "PARTITION_LEX":
-            rows = rows[-1:]  # the key below orders partitions from last to first
+            rows = rows[-1:]
             continue
         values = scores[rule][rows]
         rows = rows[ties(values, values.min(), selectivity)]
-    return rows
+    # Any one of them shows that φ is zero.
+    return rows if scores["PHI"][rows[0]] else rows[:1]
 
 
 def _scores(phi, maximum):
@@ -101,49 +139,46 @@ def _scores(phi, maximum):
     }
 
 
-def _from_last_to_first(rows):
-    return [-int(row) for row in rows]
-
-
 def _assert_ranks(phi, rows, exact, rules):
-    """Ranking agrees with the reference, and with a search for what it needs."""
-    maximum = phi.maximum(rows)
-    scores = _scores(exact, maximum)
+    """The result agrees with the reference, and with a search for what it needs."""
+    scores = _scores(exact, phi.maximum(rows))
     expected = _reference(scores, rules, phi.selectivity)
-    ranking = Ranking(phi, rows)
-    found = ranking.minimum(rules, _from_last_to_first)
-    np.testing.assert_array_equal(found, expected)
+    found = _minimum_partition(phi, rows, rules)
+    np.testing.assert_array_equal(found.minimum, expected)
+    assert [partition.number for partition, _ in found.ties] == expected.tolist()
 
-    first = np.flatnonzero(exact <= 0)
-    reducible = Ranking(phi, rows).first_reducible()
-    assert reducible == (first[0] if len(first) else None)
+    stopped = _minimum_partition(phi, rows, rules, stop=True)
+    reducible = np.flatnonzero(exact <= 0)
+    if len(reducible) and reducible[0] < len(rows) - 1:
+        assert len(stopped) == 1
+        assert stopped.partition.number == reducible[0]
+    else:
+        assert len(stopped) == len(rows)
 
-    winner = int(found[0])
+    winner = int(expected[0])
     values = scores["NORMALIZED_PHI"]
     others = np.delete(values, winner)
-    margin = ranking.margin(winner)
     if not len(others):
-        assert margin is None
+        assert found.margin is None
     elif others.min() <= values[winner] or ties(
         others.min(), values[winner], phi.selectivity
     ):
-        assert margin == 0
+        assert found.margin == 0
     else:
-        assert margin == pytest.approx(others.min() - values[winner], rel=1e-9)
+        assert found.margin == pytest.approx(others.min() - values[winner], rel=1e-9)
 
-    rule = rules[0]
-    values = scores[rule]
+    values = scores[rules[0]]
     above = np.flatnonzero(
         (values > values.min()) & ~ties(values, values.min(), phi.selectivity)
     )
-    runner_up = ranking.runner_up(winner, rule, lambda row: -row)
-    if not len(above):
-        assert runner_up is None
+    if not len(above) or not scores["PHI"][winner]:
+        assert found.runner_up is None
         return
-    row, gap = runner_up
     tied = above[ties(values[above], values[above].min(), phi.selectivity)]
-    assert row == tied[-1]
-    assert gap == pytest.approx(values[row] - values[winner], rel=1e-9)
+    row = tied[-1]
+    assert found.runner_up.partition.number == row
+    assert found.runner_up.phi == pytest.approx(scores["PHI"][row], rel=1e-9)
+    assert found.runner_up.gap == pytest.approx(values[row] - values[winner], rel=1e-9)
 
 
 @settings(max_examples=example_budget(200), deadline=None)
@@ -194,17 +229,10 @@ def test_search_lists_what_the_ranking_needs(case, rules):
         assert phi.phi(listed).tolist() == [0]
         return
 
-    def summary(rows):
+    def summary(some):
         """The minimum partitions, the margin and the runner-up."""
-        rows = rows[np.lexsort(rows.T)]
-        ranking = Ranking(phi, rows)
-        minimum = ranking.minimum(rules, _from_last_to_first)
-        winner = int(minimum[0])
-        runner_up = ranking.runner_up(winner, rules[0], lambda row: -row)
-        if runner_up is not None:
-            row, gap = runner_up
-            runner_up = rows[row].tolist(), gap
-        return rows[minimum].tolist(), ranking.margin(winner), runner_up
+        found = _minimum_partition(phi, some, rules, rows)
+        return found.ties, found.margin, found.runner_up
 
     assert summary(listed) == summary(rows)
 
@@ -218,9 +246,9 @@ def test_exact_value_decides_zero():
     table = np.zeros((1, 2))
     for numerator, sign in [(2**80 + 1, 1), (2**80, 0), (2**80 - 1, -1)]:
         terms = PhiTerms(table, 1.0, 1e-15, lambda *_, n=numerator: (n, 2**80))
-        ranking = Ranking(PartitionPhi([terms], np.array([1.0, 0.0])), ROW)
-        assert ranking.first_reducible() == (None if sign > 0 else 0)
-        assert math.copysign(bool(ranking.phi[0]), ranking.phi[0]) == sign
+        phi = PartitionPhi([terms], np.array([1.0, 0.0]))
+        found = _minimum_partition(phi, ROW, RULES[0]).signed_phi
+        assert math.copysign(bool(found), found) == sign
 
 
 def test_exact_phi_of_large_ratios():

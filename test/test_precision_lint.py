@@ -4,7 +4,7 @@ A comparison, min/max/sorted call, or isclose/allclose call whose operand
 mentions an attribute named like a φ magnitude — directly (``x.phi``) or
 wrapped (``float(x.phi)``, ``round(x.phi, 4)``, ``-x.phi``, ``x.phi + y``)
 — must route through pyphi.numerics, pyphi.resolve_ties or the ranking of
-partitions (pyphi.formalism.iit4._ranking and _search), or carry an
+partitions (pyphi.formalism._ranking and iit4._search), or carry an
 explicit waiver comment (``# numerics: exact — <reason>``) on its line or
 the line above.
 
@@ -37,7 +37,7 @@ PHI_ATTRS = {
 ALLOWED_MODULES = {
     "pyphi/numerics.py",
     "pyphi/resolve_ties.py",
-    "pyphi/formalism/iit4/_ranking.py",
+    "pyphi/formalism/_ranking.py",
     "pyphi/formalism/iit4/_search.py",
 }
 # isclose/allclose carry their own default tolerances, which are not

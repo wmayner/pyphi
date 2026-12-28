@@ -19,9 +19,9 @@ or ``"PURVIEW_SIZE"`` for the number of units in the purview.
 option can hold several names: the candidates that are best by the first are
 compared by the second, and so on. If several remain at the end, the first in
 PyPhi's fixed order is used, and the result records them all (for example in
-``mice.purview_ties``). The exception is a minimum partition with φ = 0. One such
-partition shows that the mechanism or system is reducible, so only the first is
-recorded.
+``mice.purview_ties``). There is an exception if φ = 0. One partition over which φ is
+0 shows that the mechanism or system is reducible, so only one is recorded, and likewise
+one purview if φ is 0 over all of them.
 
 Other ties follow a fixed rule. Tied specified states of a system are compared
 by φₛ and then by Φ. In a cause-effect structure, the causes or effects of a
@@ -31,24 +31,15 @@ the whole structure is largest (Albantakis et al. 2023, S1 Text).
 See :doc:`/howto/tie-breaking` for worked examples.
 """
 
-from collections.abc import Callable
 from collections.abc import Iterable
-from collections.abc import Iterator
 from collections.abc import Sequence
 from numbers import Integral
 from numbers import Real
 from typing import Any
-from typing import TypeVar
-from typing import cast
 
 from . import numerics
 from .conf import config
-from .conf import fallback
 from .registry import Registry
-from .utils import NO_DEFAULT
-from .utils import iter_with_default
-
-T = TypeVar("T")
 
 PHI_STRATEGIES = frozenset(
     {
@@ -222,243 +213,95 @@ def _(m):
     return m.partition.lex_key()
 
 
-def resolve[T](
-    objects: Iterable[T],
-    strategy: str | list[str],
-    operation: Callable[..., Any],
-    default: Any = NO_DEFAULT,
-    *,
-    partition_replay: Any = None,
-    exact_partition: bool = False,
-    lex_key: Callable[[Any], Any] | None = None,
-) -> Iterator[T]:
-    """Yield the candidates that are best by one or more strategies.
-
-    :func:`states`, :func:`purviews`, :func:`partitions` and :func:`sias` call this
-    with the configured strategies. The candidates that are best by the first
-    strategy are compared by the second, and so on. The order of the candidates
-    does not affect which are kept.
+def rules(strategy: str | Sequence[str]) -> tuple[str, ...]:
+    """Return the names in the value of an option, which can be a single name.
 
     Parameters
     ----------
-    objects : Iterable
+    strategy : str or Sequence[str]
+        The value of one of the options that this module describes.
+    """
+    return (strategy,) if isinstance(strategy, str) else tuple(strategy)
+
+
+def resolve[T](candidates: Iterable[T], strategy: str | Sequence[str]) -> tuple[T, ...]:
+    """Return the candidates with the largest value by one or more strategies.
+
+    :func:`states` and :func:`purviews` call this with the configured strategies. The
+    candidates that are best by the first strategy are compared by the second, and so
+    on. The order of the candidates does not affect which are kept.
+
+    Parameters
+    ----------
+    candidates : Iterable
         The candidates.
-    strategy : str or list of str
+    strategy : str or Sequence[str]
         One or more names from :data:`phi_object_tie_resolution_strategies`.
-    operation : callable
-        :func:`max` to keep the largest values, or :func:`min` for the smallest.
-    default : Any, optional
-        What to yield when there are no candidates.
-    partition_replay : callable, optional
-        For fixed-state IIT 4.0 partitions, a function of a partition that returns
-        the probabilities needed to compute its φ. When given, values too close to
-        tell apart in floating point are compared from these.
-    exact_partition : bool, optional
-        Whether to compare as IIT 4.0 compares partitions of a given state. A value
-        of exactly 0 then ties only with 0, and other values tie if they differ by no
-        more than rounding explains, whatever ``config.numerics.precision`` is. By
-        default, floating-point values tie at ``config.numerics.precision``.
-    lex_key : callable, optional
-        A function of a partition that returns its place in the order used by
-        ``"PARTITION_LEX"``. By default this is the partition's own order, which
-        depends on how the units are numbered.
 
     Raises
     ------
     ValueError
-        If there are no candidates and no ``default``.
+        If there are no candidates.
 
     Notes
     -----
-    Under IIT 4.0, a positive value of ``"PHI"`` or ``"NORMALIZED_PHI"`` never ties
-    with zero when the largest is kept.
+    Floating-point values tie up to ``config.numerics.precision``. Under IIT 4.0, a
+    positive value of ``"PHI"`` or ``"NORMALIZED_PHI"`` never ties with zero.
     """
-    if isinstance(strategy, str):
-        strategy = [strategy]
-    survivors = list(objects)
-    if not survivors:
-        yield from iter_with_default(survivors, default=default)
-        return
-    for name in strategy:
-        if len(survivors) == 1:
+    best = tuple(candidates)
+    for name in rules(strategy):
+        if len(best) == 1:
             break
-        if name == "PARTITION_LEX" and lex_key is not None:
-
-            def key_function(obj: Any, _lk: Callable[[Any], Any] = lex_key) -> Any:
-                return _lk(obj.partition)
-
-        else:
-            key_function = phi_object_tie_resolution_strategies[name]
-        keys = [key_function(obj) for obj in survivors]
-        extremum = operation(keys)
+        value = phi_object_tie_resolution_strategies[name]
+        values = [value(candidate) for candidate in best]
+        largest = max(values)
+        best = _tied_with_extremum(best, values, largest)
         if (
-            partition_replay is not None
-            and name in PHI_STRATEGIES
-            and extremum is not None
+            name in POSITIVE_BEATS_ZERO
+            and config.formalism.iit.version != "IIT_3_0"
+            and largest > 0
         ):
-            import numpy as np
-
-            from .formalism.iit4._partition_scores import refine_minimum
-
-            rows = refine_minimum(
-                np.arange(len(keys)),
-                np.asarray(keys, dtype=float),
-                name,
-                lambda row, pool=survivors: partition_replay(
-                    cast(Any, pool[row]).partition
-                ),
-            )
-            survivors = [survivors[i] for i in rows]
-        elif exact_partition:
-            if (
-                operation is min
-                and name in PHI_STRATEGIES
-                and isinstance(extremum, Real)
-            ):
-                from .formalism.iit4._partition_scores import float_ties_minimum
-
-                min_val = float(extremum)
-                survivors = [
-                    obj
-                    for obj, key in zip(survivors, keys, strict=True)
-                    if isinstance(key, Real) and float_ties_minimum(float(key), min_val)
-                ]
-            else:
-                survivors = [
-                    obj
-                    for obj, key in zip(survivors, keys, strict=True)
-                    if key == extremum
-                ]
-        else:
-            survivors = list(_tied_with_extremum(survivors, keys, extremum))
-            if (
-                operation is max
-                and name in POSITIVE_BEATS_ZERO
-                and config.formalism.iit.version != "IIT_3_0"
-                and extremum > 0
-            ):
-                # An irreducible state or purview cannot tie a reducible one.
-                survivors = [obj for obj in survivors if key_function(obj) > 0]
-    yield from survivors
+            best = tuple(candidate for candidate in best if value(candidate) > 0)
+    return best
 
 
 def states[T](
-    rias: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
-) -> Iterator[T]:
-    """Yield the best analyses among those that specify different states.
+    rias: Iterable[T], strategy: str | Sequence[str] | None = None
+) -> tuple[T, ...]:
+    """Return the best analyses among those that specify different states.
 
     Parameters
     ----------
     rias : Iterable
         The analyses of one mechanism and purview, one for each candidate state.
-    strategy : str or list of str, optional
+    strategy : str or Sequence[str], optional
         How to choose; see :class:`PhiObjectTieResolutionRegistry`. The largest
         values are kept. Defaults to ``config.formalism.iit.state_tie_resolution``.
-    **kwargs
-        Passed to :func:`resolve`.
     """
-    strategy = fallback(strategy, config.formalism.iit.state_tie_resolution)
-    assert strategy is not None, "STATE_TIE_RESOLUTION config must be set"
-    return resolve(rias, strategy, operation=max, **kwargs)
-
-
-def one_if_reducible[T](ties: Iterable[T]) -> Iterator[T]:
-    """Yield tied candidates, or only the first if φ is 0.
-
-    A single partition that makes no difference shows that a mechanism or system
-    is reducible, however many others there are. And if φ is 0 over every purview,
-    the mechanism specifies no cause or effect that a tie could leave undecided.
-
-    Parameters
-    ----------
-    ties : Iterable
-        The analyses that tie. Each is true if its φ is positive.
-    """
-    for analysis in ties:
-        yield analysis
-        if not analysis:
-            return
-
-
-def partitions[T](
-    mips: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
-) -> Iterator[T]:
-    """Yield the analyses of the minimum partition of a mechanism.
-
-    If φ is 0, only the first is yielded.
-
-    Parameters
-    ----------
-    mips : Iterable
-        The analyses of one mechanism and purview, one for each partition.
-    strategy : str or list of str, optional
-        How to choose; see :class:`PhiObjectTieResolutionRegistry`. The smallest
-        values are kept. Defaults to ``config.formalism.iit.mip_tie_resolution``.
-    **kwargs
-        Passed to :func:`resolve`.
-    """
-    strategy = fallback(strategy, config.formalism.iit.mip_tie_resolution)
-    assert strategy is not None, "MIP_TIE_RESOLUTION config must be set"
-    return one_if_reducible(
-        resolve(
-            mips,
-            strategy,
-            operation=min,
-            exact_partition=config.formalism.iit.version != "IIT_3_0",
-            **kwargs,
-        )
-    )
+    if strategy is None:
+        strategy = config.formalism.iit.state_tie_resolution
+    return resolve(rias, strategy)
 
 
 def purviews[T](
-    mice: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
-) -> Iterator[T]:
-    """Yield the best causes or effects of a mechanism among different purviews.
+    mice: Iterable[T], strategy: str | Sequence[str] | None = None
+) -> tuple[T, ...]:
+    """Return the best causes or effects of a mechanism among different purviews.
 
-    If φ is 0 over every purview, only the first is yielded.
+    If φ is 0 over every purview, only the first is returned, because the mechanism then
+    has no cause or effect that a tie could leave undecided.
 
     Parameters
     ----------
     mice : Iterable
-        The causes or the effects of one mechanism, one for each purview.
-    strategy : str or list of str, optional
+        The causes or the effects of one mechanism, one for each purview. Each is true
+        if its φ is positive.
+    strategy : str or Sequence[str], optional
         How to choose; see :class:`PhiObjectTieResolutionRegistry`. The largest
         values are kept. Defaults to
         ``config.formalism.iit.purview_tie_resolution``.
-    **kwargs
-        Passed to :func:`resolve`.
     """
-    strategy = fallback(strategy, config.formalism.iit.purview_tie_resolution)
-    assert strategy is not None, "purview_tie_resolution config must be set"
-    return one_if_reducible(resolve(mice, strategy, operation=max, **kwargs))
-
-
-def sias[T](
-    analyses: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
-) -> Iterator[T]:
-    """Yield the analyses of the minimum partition of a system.
-
-    If φ is 0, only the first is yielded. IIT 3.0 first keeps the partitions whose Φ is
-    closest to 0, which matters if Φ can be negative. This function does not do that.
-
-    Parameters
-    ----------
-    analyses : Iterable
-        The analyses of one system, one for each partition.
-    strategy : str or list of str, optional
-        How to choose; see :class:`PhiObjectTieResolutionRegistry`. The smallest
-        values are kept. Defaults to ``config.formalism.iit.sia_tie_resolution``.
-    **kwargs
-        Passed to :func:`resolve`.
-    """
-    strategy = fallback(strategy, config.formalism.iit.sia_tie_resolution)
-    assert strategy is not None, "sia_tie_resolution config must be set"
-    return one_if_reducible(
-        resolve(
-            analyses,
-            strategy,
-            operation=min,
-            exact_partition=config.formalism.iit.version != "IIT_3_0",
-            **kwargs,
-        )
-    )
+    if strategy is None:
+        strategy = config.formalism.iit.purview_tie_resolution
+    ties = resolve(mice, strategy)
+    return ties if ties[0] else ties[:1]

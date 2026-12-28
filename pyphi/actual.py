@@ -54,7 +54,6 @@ from . import connectivity
 from . import exceptions
 from . import utils
 from . import validate
-from ._selection import AlphaTies
 from ._units import NonemptySubsets
 from ._units import coerce_units
 from ._units import unit_groups
@@ -62,6 +61,7 @@ from .conf import config
 from .core import repertoire_algebra
 from .direction import Direction
 from .formalism.actual_causation import _probability
+from .formalism.actual_causation._ties import AlphaTies
 from .formalism.actual_causation.compute import _configured_repertoire_scheme
 from .formalism.actual_causation.compute import _partitioned_repertoire_product
 from .formalism.actual_causation.compute import probability_distance

@@ -337,32 +337,6 @@ def test_arguments_of_a_call_take_precedence_unless_they_are_none():
         assert options["chunksize"] == 3
 
 
-def test_the_order_of_the_results_does_not_change_which_purview_is_chosen(monkeypatch):
-    """The purviews are not evaluated in their order, and here two of them tie."""
-    from pyphi import examples
-    from pyphi.direction import Direction
-    from pyphi.formalism import _queries
-
-    def in_reverse(fn, items, *, folder, **_):
-        accumulator = folder.create()
-        for index, item in reversed(list(enumerate(items))):
-            accumulator.add(fn(item), index)
-        return accumulator.finish(complete=True, evaluated=len(items))
-
-    system = examples.iit4_2023_fig6a_system()
-    with config.override(**presets.iit4_2026):
-        expected = system.find_mice(Direction.CAUSE, (0,), parallel=False)
-        monkeypatch.setattr(_queries, "map_fold", in_reverse)
-        actual = system.find_mice(
-            Direction.CAUSE, (0,), parallel=True, sequential_threshold=1
-        )
-    assert len(expected.purview_ties) >= 2
-    assert actual.purview == expected.purview
-    assert {mice.purview for mice in actual.purview_ties} == {
-        mice.purview for mice in expected.purview_ties
-    }
-
-
 def test_the_faster_search_is_used_below_the_threshold(monkeypatch):
     """``parallel=True`` must not make the search for a few purviews slower."""
     from pyphi import examples

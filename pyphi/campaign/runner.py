@@ -129,7 +129,7 @@ def _run_ces_shard(
 ) -> list[CellOutput]:
     from pyphi.direction import Direction
     from pyphi.formalism import _queries
-    from pyphi.formalism._partition_ranges import evaluate_range
+    from pyphi.formalism._partition_search import evaluate_range
     from pyphi.system import System
 
     spec = task.spec

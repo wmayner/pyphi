@@ -22,6 +22,7 @@ dimensions.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -575,11 +576,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     __slots__ = (
         "_alphabet_sizes",
-        "_canonical_hash",
         "_compact",
+        "_essential_tpm",
         "_flat",
         "_hash",
-        "_inferred_cm",
+        "_is_essential",
         "_lookup",
         "_parents",
         "_state_space",
@@ -588,11 +589,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
     )
 
     _alphabet_sizes: tuple[int, ...]
-    _canonical_hash: int | None
     _compact: tuple[NDArray[np.float64], ...]
+    _essential_tpm: FactoredTPM | None
     _flat: NDArray[np.float64]
     _hash: int | None
-    _inferred_cm: NDArray[np.int_] | None
+    _is_essential: bool | None
     _lookup: tuple[Any, ...] | None
     _unit_labels: tuple[str, ...] | None
     _parents: tuple[tuple[int, ...], ...]
@@ -657,8 +658,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._views = [None] * len(tables)
         self._lookup = None
         self._hash = None
-        self._canonical_hash = None
-        self._inferred_cm = None
+        self._essential_tpm = None
+        self._is_essential = None
 
     def _derive(
         self,
@@ -1498,23 +1499,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             next-state distributions. The probabilities are compared exactly,
             without a tolerance.
         """
-        return self._effective_cm_array().copy()
-
-    def _effective_cm_array(self) -> NDArray[np.int_]:
-        """Cached read-only connectivity matrix implied by this TPM."""
-        cached = self._inferred_cm
-        if cached is not None:
-            return cached
-        n = self.n_units
-        cm = np.zeros((n, n), dtype=int)
-        for b in range(n):
-            table = self._compact[b]
-            for axis, a in enumerate(self._parents[b]):
-                if self._varies_along_axis(table, axis):
-                    cm[a, b] = 1
-        cm.setflags(write=False)
-        self._inferred_cm = cm
-        return cm
+        return self._essential().parents_cm()
 
     def parents_cm(self) -> NDArray[np.int_]:
         """Return the connectivity matrix of the declared parents.
@@ -1642,56 +1627,31 @@ class FactoredTPM(Displayable, ToPandasMixin):
             )
         return value
 
-    def _essential_factors(
-        self,
-    ) -> tuple[tuple[tuple[int, ...], ...], tuple[NDArray[np.float64], ...]]:
-        """Return each unit's parents and table without the parents that have no effect.
+    def _essential(self) -> FactoredTPM:
+        """Return the TPM without the parents that have no effect on a unit.
 
-        Two TPMs give the same probabilities if and only if they have the same numbers of
-        states and the same result here.
+        Two TPMs give the same probabilities in every state if and only if these are
+        equal. The tables can be much smaller: if the connections of a substrate are not
+        given, every unit is declared to depend on every other.
         """
-        ess_parents: list[tuple[int, ...]] = []
-        reduced: list[NDArray[np.float64]] = []
-        for table, unit_parents in zip(self._compact, self._parents, strict=True):
-            keep: list[int] = []
-            index: list[slice | int] = []
-            for axis, parent in enumerate(unit_parents):
-                if not self._varies_along_axis(table, axis):
-                    index.append(0)
-                else:
-                    keep.append(parent)
-                    index.append(slice(None))
-            ess_parents.append(tuple(keep))
-            reduced.append(
-                table[tuple(index)] if len(keep) < len(unit_parents) else table
-            )
-        return tuple(ess_parents), tuple(reduced)
-
-    def _same_dynamics(self, other: FactoredTPM) -> bool:
-        """Return whether another TPM gives the same probabilities in every state.
-
-        Parents that are declared but have no effect are ignored.
-        """
-        if self._alphabet_sizes != other._alphabet_sizes:
-            return False
-        if self._parents == other._parents:
-            return bool(np.array_equal(self._flat, other._flat))
-        p1, t1 = self._essential_factors()
-        p2, t2 = other._essential_factors()
-        return p1 == p2 and all(
-            np.array_equal(a, b) for a, b in zip(t1, t2, strict=True)
-        )
-
-    def _canonical_dynamics_hash(self) -> int:
-        """Return a hash of the probabilities that ignores parents without an effect."""
-        value = self._canonical_hash
-        if value is None:
-            ess_parents, tables = self._essential_factors()
-            parts = [np.ascontiguousarray(t + 0.0).tobytes() for t in tables]
-            value = self._canonical_hash = hash(
-                (self._alphabet_sizes, ess_parents, b"".join(parts))
-            )
-        return value
+        if self._is_essential:
+            return self
+        if self._essential_tpm is None:
+            tables = []
+            parents = []
+            for table, unit_parents in zip(self._compact, self._parents, strict=True):
+                varies = [
+                    self._varies_along_axis(table, axis)
+                    for axis in range(len(unit_parents))
+                ]
+                tables.append(table[tuple(slice(None) if v else 0 for v in varies)])
+                parents.append(tuple(itertools.compress(unit_parents, varies)))
+            if tuple(parents) == self._parents:
+                self._is_essential = True
+                return self
+            self._essential_tpm = self._derive(tables, parents)
+            self._essential_tpm._is_essential = True
+        return self._essential_tpm
 
     def unit_labels_for_display(self) -> list[str]:
         """Return the units' labels, or their indices as strings if they have none."""

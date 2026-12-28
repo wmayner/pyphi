@@ -10,16 +10,12 @@ partitions, a :class:`NullResultReason` says why.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from enum import auto
 from enum import unique
 from typing import Any
-
-import numpy as np
-from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi.display import Description
@@ -205,121 +201,6 @@ class RunnerUp:
     phi: Any
     normalized_phi: Any = None
     gap: float | None = None
-
-
-_NORMALIZED_STRATEGIES = frozenset({"NORMALIZED_PHI", "NEGATIVE_NORMALIZED_PHI"})
-_PHI_VALUED_STRATEGIES = _NORMALIZED_STRATEGIES | {"PHI", "NEGATIVE_PHI"}
-
-
-def sia_runner_up_strategy(strategy: Any) -> str:
-    """Return the name of the quantity that ranks the runner-up partition.
-
-    Parameters
-    ----------
-    strategy : str or Sequence[str]
-        A tie-resolution setting, such as
-        ``config.formalism.iit.sia_tie_resolution``.
-
-    Returns
-    -------
-    str
-        The first name in ``strategy`` that stands for φ or normalized φ, or
-        ``"PHI"`` if there is none.
-    """
-    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    return next((name for name in components if name in _PHI_VALUED_STRATEGIES), "PHI")
-
-
-def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
-    """Return the function that ranks partitions to find the runner-up.
-
-    Parameters
-    ----------
-    strategy : str or Sequence[str]
-        A tie-resolution setting, such as
-        ``config.formalism.iit.sia_tie_resolution``.
-
-    Returns
-    -------
-    key : Callable
-        A function from an analysis to the value by which its partition is
-        ranked; see :func:`sia_runner_up_strategy`.
-    normalized : bool
-        Whether that value is normalized φ.
-    """
-    from pyphi.resolve_ties import phi_object_tie_resolution_strategies
-
-    name = sia_runner_up_strategy(strategy)
-    return phi_object_tie_resolution_strategies[name], name in _NORMALIZED_STRATEGIES
-
-
-def _runner_up_index(
-    values: NDArray[np.float64], mip: float, lex_key: Callable[[int], bytes]
-) -> int | None:
-    """Return the position of the smallest value above ``mip``, or ``None``.
-
-    Values that tie with ``mip`` are left out. Among values that tie for the
-    smallest, the one whose partition has the smallest key is chosen.
-    """
-    # A sequence of pairwise close values need not tie at its endpoints.
-    # Compare each eligible row with the same extremum, as resolve_ties does.
-    eligible = np.flatnonzero((values > mip) & ~numerics.eq_mask(values, mip))
-    if not eligible.size:
-        return None
-    scores = values[eligible]
-    tied = eligible[numerics.eq_mask(scores, float(scores.min()))]
-    if tied.size == 1:
-        return int(tied[0])
-    return min(map(int, tied), key=lex_key)
-
-
-def runner_up_from_candidates(
-    candidates: Any,
-    mip_value: Any,
-    key: Any = None,
-    normalized: bool = False,
-) -> RunnerUp | None:
-    """Return the partition that comes second to the minimum partition.
-
-    Parameters
-    ----------
-    candidates : Iterable
-        Analyses of the system or mechanism, each over one partition.
-    mip_value : float
-        The value of the minimum partition, in the quantity given by ``key``.
-    key : Callable, optional
-        A function from an analysis to the value by which partitions are
-        compared. By default, its ``phi``. :func:`sia_runner_up_key` returns
-        the one that matches a tie-resolution setting.
-    normalized : bool, optional
-        Whether that value is normalized φ, which is then recorded.
-
-    Returns
-    -------
-    RunnerUp or None
-        The partition with the smallest value above ``mip_value``, or
-        ``None`` if there is none. Partitions that tie with the minimum
-        partition are not runners-up. If several tie for second, the first in
-        a fixed order of partitions is returned.
-    """
-    if key is None:
-        key = lambda c: c.phi  # noqa: E731
-    mip = float(mip_value)
-    if not isinstance(candidates, (list, tuple)):
-        candidates = tuple(candidates)
-    values = np.fromiter(
-        (key(c) for c in candidates), dtype=float, count=len(candidates)
-    )
-    row = _runner_up_index(values, mip, lambda i: candidates[i].partition.lex_key())
-    if row is None:
-        return None
-    best = candidates[row]
-    return RunnerUp(
-        partition=best.partition,
-        phi=best.phi,
-        normalized_phi=getattr(best, "normalized_phi", None) if normalized else None,
-        gap=float(values[row]) - mip,
-    )
 
 
 @dataclass(frozen=True)

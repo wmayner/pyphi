@@ -39,7 +39,6 @@ from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.core import repertoire_algebra as ra
-from pyphi.core._unit_factors import unit_factors
 from pyphi.core._unit_tables import UnitTables
 from pyphi.core.tpm import _display
 from pyphi.core.tpm.factored import FactoredTPM
@@ -60,8 +59,8 @@ from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.pandas import ToPandasMixin
-from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import NullCut
+from pyphi.models.partitions import SystemPartition
 from pyphi.models.partitions import concise_partition
 from pyphi.models.state_specification import UnitState
 from pyphi.partition import system_partition_types
@@ -257,7 +256,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     _: KW_ONLY
     subset: InitVar[Iterable[int | str] | None] = None
     # ``None`` defaults are replaced in ``__post_init__``.
-    partition: DirectedBipartition | NullCut = field(default=None)  # pyright: ignore[reportAssignmentType]
+    partition: SystemPartition = field(default=None)  # pyright: ignore[reportAssignmentType]
     external_indices: tuple[int, ...] = field(default=None)  # pyright: ignore[reportAssignmentType]
     background_conditioning: str | None = field(default=None)
     background_state: tuple[Any, ...] | None = field(default=None)
@@ -529,12 +528,12 @@ class System(Displayable, ToPandasMixin, Serializable):
             # Called only when normal attribute lookup fails.
             return utils.missing_attribute(self, name, _REPLACEMENTS)
 
-    def apply_partition(self, partition: DirectedBipartition) -> System:
+    def apply_partition(self, partition: SystemPartition | None) -> System:
         """Return this system with a partition that cuts some of its connections.
 
         Parameters
         ----------
-        partition : DirectedBipartition or None
+        partition : DirectedBipartition, EdgeCut, NullCut or None
             The partition. ``None`` restores all connections.
 
         Returns
@@ -629,9 +628,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         return utils.state_of(self.unit_indices, self.state)
 
     @cached_property
-    def _typed_tpm(self) -> Any:
-        """The transition probabilities of the substrate."""
-        return self.substrate.factored_tpm
+    def _typed_tpm(self) -> FactoredTPM:
+        """The transition probabilities of the substrate.
+
+        A unit's table has an axis only for the units that it depends on, even if others
+        are declared as its inputs.
+        """
+        return self.substrate.factored_tpm._essential()
 
     def _resolved_background_conditioning(self) -> str:
         """Return how the background is treated, by this system or by default."""
@@ -838,16 +841,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         subset of the units is checked, so the time taken doubles with each unit.
         """
         return tuple(self.partition.all_cut_mechanisms())
-
-    @property
-    def _index2unit(self) -> dict[int, Any]:
-        """The factors of each unit for the current treatment of the background."""
-        return unit_factors(self)
-
-    @property
-    def _cause_tails(self) -> Any:
-        """Units with cause probabilities that are too small for a float."""
-        return getattr(self.cause_marginal, "exact", {})
 
     @cached_property
     def null_distinction(self) -> Any:

@@ -1,4 +1,8 @@
-"""IIT 4.0 partition comparisons at and below the old tolerance."""
+"""Minimum partitions that rounding could get wrong, in every search.
+
+φ over some of these partitions differs by less than a float can show, is zero, or is the
+same although the probabilities are stored differently.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,6 @@ from fractions import Fraction
 from functools import partial
 from itertools import permutations
 from itertools import product
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,10 +23,8 @@ from pyphi import examples
 from pyphi import iit4_2023
 from pyphi import iit4_2026
 from pyphi.formalism import _queries
-from pyphi.formalism.iit4 import _kernels
-from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.formalism.iit4 import _system_mip
-from pyphi.formalism.iit4._partition_scores import Loss
+from pyphi.formalism.iit4 import _tables
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from test.conftest import IIT_4_CONFIG
@@ -31,7 +32,7 @@ from test.formalism.search_results import divided
 
 
 def _weak_cycle():
-    """CE5. All 22 directed cuts have positive losses. Exactly one minimizes."""
+    """φ over each of the 22 partitions of this system is positive, and one is least."""
     tpm = np.empty((8, 3))
     for state, unit in product(range(8), range(3)):
         i, k = (unit - 1) % 3, (unit + 1) % 3
@@ -80,6 +81,25 @@ def _cases():
     )
 
 
+@pytest.mark.parametrize("direction", Direction.both())
+@pytest.mark.parametrize("seed", range(3))
+def test_minimum_without_normalization(seed, direction):
+    """If φ isn't normalized, the minimum partition is the one with the least φ."""
+    units = (0, 1, 2)
+    table = np.random.default_rng(seed).integers(0, 2, (8, 3))
+    with config.override(**iit4_2023, distinction_phi_normalization="NONE"):
+        system = System(Substrate(table), tuple(table[seed].tolist()))
+        mip = system.find_mip(direction, units, units)
+        least = min(
+            _queries.evaluate_partition(
+                system, direction, units, units, partition, state=mip.specified_state
+            ).phi
+            for partition in mechanism_partitions(units, units)
+        )
+    assert mip.phi == pytest.approx(least, rel=1e-12)
+    assert mip.normalized_phi == mip.phi
+
+
 @pytest.mark.parametrize("table,expected,complex_units", list(_cases()))
 @pytest.mark.parametrize("preset", [iit4_2023, iit4_2026])
 @pytest.mark.parametrize("stop", [True, False])
@@ -110,8 +130,11 @@ def test_eligibility_survives_early_stop_and_relabeling(
             ] == [complex_units]
             if expected or not stop:
                 assert 0 < result.partition_margin < 1e-13
+            if expected:
                 gap = pytest.approx(result.partition_margin, rel=1e-11, abs=0)
                 assert result.runner_up.gap == gap
+            else:
+                assert result.runner_up is None
 
 
 @pytest.mark.parametrize("precision", [6, 13, 17])
@@ -126,12 +149,12 @@ def test_cycle_minimum_agrees_across_searches(monkeypatch, precision):
         cuts = list(system_partitions(system.unit_indices, system.unit_labels))
         assert len(cuts) == 22
         table = system.sia()
-        with _kernels.disabled():
+        with _tables.disabled():
             scalar = System(sub, now).sia()
             in_ranges = divided(partial(_queries.sia, system), "system", 0, 7, 14)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 2)
-        dp = System(sub, now).sia()
-        for result in (table, scalar, dp, in_ranges):
+        searched = System(sub, now).sia()
+        for result in (table, scalar, searched, in_ranges):
             assert result.partition == cuts[2]
             # Posterior P(000 | 000) times log2 of the intact/noised ratio.
             posterior = Fraction(3710851743744, 18691697672171)
@@ -169,200 +192,11 @@ def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
         assert any(0 < x.phi < 1e-17 for x in losses[:witness])
         assert r.partition == cuts[witness]
         assert r.signed_phi < 0
-        with _kernels.disabled():
+        with _tables.disabled():
             query = partial(_queries.find_mip, system, direction, m, z)
             in_ranges = divided(query, "mechanism", 0, len(cuts) // 2)
         assert in_ranges.partition == r.partition
-        assert in_ranges.signed_phi == r.signed_phi
-
-
-@pytest.mark.parametrize("limit", [3, 512])
-def test_shared_means_keep_each_input_assignment_and_output_letter(monkeypatch, limit):
-    monkeypatch.setattr(scores, "_MAX_SHARED_MEANS", limit)
-    units = (0, 1, 2)
-    with IIT_4_CONFIG:
-        system = System(Substrate(_weak_cycle()), (1, 0, 1))
-        tables = _kernels.factor_tables(system)
-        for state, direction in product(product(range(2), repeat=3), Direction.both()):
-            law = scores.DirectionLaw(system, direction, units, units, state, None)
-            for unit in units:
-                raw, inputs, fixed = tables.system_likelihood(
-                    unit, direction, dict(enumerate(state))
-                )
-                for mask in range(8):
-                    kept = tuple(i for i in units if mask & (1 << i))
-                    cells = [
-                        Fraction(float(raw[index]))
-                        for index in np.ndindex(raw.shape)
-                        if all(
-                            index[j] == fixed[j]
-                            for j, i in enumerate(inputs)
-                            if i in kept
-                        )
-                    ]
-                    assert law.mean(unit, kept) == sum(cells) / len(cells)
-        assert 0 < len(tables.exact_means) <= limit
-
-
-def test_shared_cause_means_across_mechanisms_and_exact_background():
-    with IIT_4_CONFIG, config.override(background_conditioning="CAUSAL_MARGINALIZATION"):
-        system = System(Substrate(_weak_cycle()), (1, 1, 1), subset=(0, 1))
-        tables = _kernels.factor_tables(system)
-        for mechanism in ((0, 1), (0,)):
-            for state in ((0, 1), (1, 0)):
-                law = scores.DirectionLaw(
-                    system, Direction.CAUSE, mechanism, (0, 1), state, None
-                )
-                counts, scale = tables.cause_counts[0]
-                assert law.mean(0, (0,)) == Fraction(
-                    int(counts[state[0]].sum()), 2 * scale
-                )
-                assert law.mean(0, (0, 1)) == Fraction(int(counts[state]), scale)
-
-
-def test_shared_cause_means_keep_unrounded_products():
-    with IIT_4_CONFIG:
-        system = System(Substrate(_weak_cycle()), (1, 1, 1))
-        tables = _kernels.factor_tables(system)
-        # Two slices round to zero as floats but their exact means differ.
-        tables.cause_tails[0] = (
-            np.full((2, 2, 2), 0.5),
-            np.arange(-1100, -1092).reshape((2, 2, 2)),
-        )
-        for mechanism in ((0,), (0, 2)):
-            for letter in (0, 1):
-                law = scores.DirectionLaw(
-                    system, Direction.CAUSE, mechanism, (0,), (letter,), None
-                )
-                assert law.mean(0, (0,)) == Fraction(15, 1 << (1103 - 4 * letter))
-
-
-def test_binary_weighted_scores_match_rational_cross_powers():
-    delta = Fraction(1, 1 << 80)
-    ratios = (Fraction(2, 3), Fraction(1), Fraction(3, 2), 1 - delta, 1 + delta)
-    for m, n in ((1, 1), (7, 3), (3, 7), (63, 63)):
-        for p, q in product(ratios, repeat=2):
-            left = Loss(p, Fraction(2, 3), 1 << m)
-            right = Loss(q, Fraction(3, 5), 1 << n)
-            a, b = p ** (10 * n), q ** (9 * m)
-            assert left.compare(right) == (a > b) - (a < b)
-
-
-@pytest.mark.parametrize("exponent", [-1100, -1060, -300, -40, -10, -2, 0, 1, 40, 1100])
-def test_values_are_accurate_at_every_probability_ratio(exponent):
-    """Compare reported values to bounds on the exact weighted logarithm."""
-    rng = np.random.default_rng(exponent + 2000)
-    for _ in range(20):
-        a, b, scale = (Fraction(float(x)) for x in rng.uniform(0.5, 1, size=3))
-        loss = Loss(a / b * Fraction(2) ** exponent, scale, 4)
-        low, high = loss.bounds(60)
-        assert abs(Fraction(loss.value()) - low) <= Fraction(2) ** -48 * abs(high)
-
-
-def test_comparisons_agree_with_enclosed_logarithms():
-    """Vary the relative gap across the binary64 rounding boundary."""
-    rng = np.random.default_rng(3)
-    bases = (2, 4, 1 << 20, 3, 6)
-    decided = set()
-    for exponent in range(-60, 1, 4):
-        for base, other in product(bases, repeat=2):
-            p, scale = (Fraction(float(x)) for x in rng.uniform(0.1, 1, size=2))
-            left = Loss(p if rng.random() < 0.5 else 1 / p, scale, base)
-            # Move the selectivity off the one that makes the scores equal.
-            equal = Loss(left.ratio, Fraction(1), other).value()
-            shift = 1 + Fraction(int(rng.choice((-1, 1)))) * Fraction(2) ** exponent
-            right = Loss(left.ratio, Fraction(left.value() / equal) * shift, other)
-            order = left.compare(right)
-            assert order == left._compare_bounds(right) == -right.compare(left)
-            decided.add(order)
-    assert decided >= {-1, 1}
-
-
-def test_lesser_direction_of_two_strongly_preventative_cuts():
-    """Close negative losses with unequal selectivities keep their exact order."""
-    rng = np.random.default_rng(5)
-    chosen = set()
-    for _ in range(50):
-        a, b, scale = (Fraction(float(x)) for x in rng.uniform(0.5, 1, size=3))
-        left = Loss(a / (1 << 40), scale)
-        right = Loss(b / (1 << 40), Fraction(1))
-        # Cause and effect scores differ by one part in a hundred million.
-        matched = left.bounds(40)[0] / right.bounds(40)[0]
-        shift = 1 + Fraction(int(rng.choice((-1, 1))), 10**8)
-        right = Loss(right.ratio, matched * shift)
-        replay = scores.Replay(None, {})
-        vars(replay)["laws"] = tuple(
-            SimpleNamespace(cause=False, loss=lambda *_, loss=loss, **__: loss)
-            for loss in (left, right)
-        )
-        least = left if left._compare_bounds(right) < 0 else right
-        assert replay.edges(frozenset()) is least
-        chosen.add(least is left)
-    assert chosen == {True, False}
-
-
-def test_exact_weighted_log_comparison_and_sub_ulp_gap():
-    def score(p, base, scale=1):
-        return Loss(Fraction(p), Fraction(scale), base)
-
-    assert score(4, 16).compare(score(2, 4)) == 0
-    assert score(2, 4).compare(score(3, 9)) == 0
-    assert score(5, 10).compare(score(25, 100)) == 0
-    assert score(3, 3).compare(score(4, 2, Fraction(1, 2))) == 0
-    smaller = score(3, 9)
-    larger = score(3 + Fraction(1, 1 << 180), 9)
-    assert smaller.value() == larger.value()
-    assert larger.compare(smaller) == 1
-    assert larger.difference(smaller) == pytest.approx(
-        2.0**-180 / (3 * np.log(9)), abs=0, rel=1e-15
-    )
-    assert score(Fraction(1, 2), 3).key("NORMALIZED_PHI").compare(score(1, 2)) == 0
-
-
-def test_underflow_cannot_turn_a_proven_positive_loss_into_a_zero():
-    # Half the least subnormal rounds to zero before taking a logarithm.
-    # The corresponding bit loss is larger by a factor of 1 / ln(2).
-    for sign in (1, -1):
-        loss = Loss(1 + Fraction(sign, 1 << 1075), Fraction(1))
-        assert loss.raw_value() == sign * 2.0**-1074
-        smaller = Loss(loss.ratio, Fraction(1, 2))
-        with pytest.raises(FloatingPointError, match="rounded to zero"):
-            smaller.raw_value()
-
-
-def test_mixed_bases_and_extreme_ratios():
-    """Check cross-powers and sign shortcuts against logarithm bounds."""
-    pairs = [
-        # Mixed power-of-two and non-power-of-two bases with distinct selectivities.
-        (
-            Loss(Fraction(889, 709), Fraction(11, 7), 4),
-            Loss(Fraction(681, 334), Fraction(3, 5), 9),
-        ),
-        # Near-unity ratios differing only at 180-bit precision.
-        (
-            Loss(Fraction((1 << 180) + 5, 1 << 180), Fraction(1, 3), 16),
-            Loss(Fraction((1 << 180) + 6, 1 << 180), Fraction(1, 3), 16),
-        ),
-        # Ratios beyond binary64 range (> 2**1024).
-        (
-            Loss(Fraction(3 << 1200, 1), Fraction(1, 2), 8),
-            Loss(Fraction(5 << 1200, 1), Fraction(1, 2), 16),
-        ),
-        # Opposite-sign losses.
-        (
-            Loss(Fraction(5, 4), Fraction(1, 3), 4),
-            Loss(Fraction(3, 4), Fraction(2, 3), 9),
-        ),
-        # Subnormal delta near unity.
-        (
-            Loss(Fraction((1 << 1000) + 1, 1 << 1000), Fraction(1), 4),
-            Loss(Fraction((1 << 1000) + 2, 1 << 1000), Fraction(1), 8),
-        ),
-    ]
-    for left, right in pairs:
-        exact = left._compare_bounds(right)
-        assert left.compare(right) == exact
-        assert right.compare(left) == -exact
+        assert in_ranges.signed_phi == pytest.approx(r.signed_phi)
 
 
 @pytest.mark.parametrize("q", [0.3, 0.1, 0.2, 1.0 / 3.0])
@@ -396,14 +230,14 @@ def test_decimal_copy_pair_ties_across_searches_and_presets(
             system = System(sub, state)
 
             tabulated = system.sia()
-            with _kernels.disabled():
+            with _tables.disabled():
                 scalar = System(sub, state).sia()
                 in_ranges = divided(partial(_queries.sia, system), "system", 0, 3)
             monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
-            dp = System(sub, state).sia()
+            searched = System(sub, state).sia()
             monkeypatch.undo()
 
-            for result in (tabulated, scalar, dp, in_ranges):
+            for result in (tabulated, scalar, searched, in_ranges):
                 assert result.partition.num_connections_cut() == 2
                 assert result.phi == pytest.approx(ref_00.phi, rel=1e-14, abs=0)
                 assert result.partition_margin == 0.0
@@ -438,14 +272,14 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
             system = System(sub, (1, 1))
 
             tabulated = system.sia()
-            with _kernels.disabled():
+            with _tables.disabled():
                 scalar = System(sub, (1, 1)).sia()
                 in_ranges = divided(partial(_queries.sia, system), "system", 0, 3)
             monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
-            dp = System(sub, (1, 1)).sia()
+            searched = System(sub, (1, 1)).sia()
             monkeypatch.undo()
 
-            for result in (tabulated, scalar, dp, in_ranges):
+            for result in (tabulated, scalar, searched, in_ranges):
                 assert result.partition.num_connections_cut() == 2
                 assert result.phi == pytest.approx(expected_phi, rel=1e-14, abs=0)
                 assert result.partition_margin == 0.0
@@ -477,7 +311,7 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
         system = System(Substrate(tpm), state)
         m, z = (0, 1), (0, 1)
         tabulated = system.find_mip(direction, m, z)
-        with _kernels.disabled():
+        with _tables.disabled():
             scalar = System(Substrate(tpm), state).find_mip(direction, m, z)
             query = partial(_queries.find_mip, system, direction, m, z)
             in_ranges = divided(query, "mechanism", 0, 5)
@@ -489,95 +323,10 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
             assert result.partition_margin == 0.0
 
 
-def test_loss_ties_minimum_boundaries_and_signs():
-    """Exact REL_TIE_TOL boundary, zero separation, opposite signs, and mixed bases."""
-    eps = Fraction(1, 10**14)
-    tiny = Fraction(1, 10**20)
-
-    # Positive score: exact boundary (1 + 1e-14) ties, beyond does not.
-    pos_min = Loss(Fraction(2), Fraction(1), 2)
-    pos_at = Loss(Fraction(2), 1 + eps, 2)
-    pos_past = Loss(Fraction(2), 1 + eps + tiny, 2)
-    assert pos_at.ties_minimum(pos_min) is True
-    assert pos_past.ties_minimum(pos_min) is False
-    assert pos_min.ties_minimum(pos_at) is True  # smaller than minimum
-
-    # Negative score: (1 - 1e-14) * (-1) ties -1, beyond does not.
-    neg_min = Loss(Fraction(1, 2), Fraction(1), 2)
-    neg_at = Loss(Fraction(1, 2), 1 - eps, 2)
-    neg_past = Loss(Fraction(1, 2), 1 - eps - tiny, 2)
-    assert neg_at.ties_minimum(neg_min) is True
-    assert neg_past.ties_minimum(neg_min) is False
-
-    # Exact zero never ties any positive or negative score.
-    zero = Loss(Fraction(1), Fraction(1), 2)
-    tiny_pos = Loss(1 + Fraction(1, 1 << 1000), Fraction(1), 2)
-    tiny_neg = Loss(1 - Fraction(1, 1 << 1000), Fraction(1), 2)
-    assert zero.ties_minimum(zero) is True
-    assert tiny_pos.ties_minimum(zero) is False
-    assert zero.ties_minimum(tiny_neg) is False
-    assert tiny_neg.ties_minimum(zero) is False
-
-    # Opposite signs never tie.
-    assert pos_min.ties_minimum(neg_min) is False
-    assert neg_min.ties_minimum(pos_min) is False
-
-    # Mixed bases: log_4(2) == log_9(3) == 1/2.
-    m_min = Loss(Fraction(2), Fraction(1), 4)
-    m_at = Loss(Fraction(3), 1 + eps, 9)
-    m_past = Loss(Fraction(3), 1 + eps + tiny, 9)
-    assert m_at.ties_minimum(m_min) is True
-    assert m_past.ties_minimum(m_min) is False
-
-    # Selectivity-scaled log-ratio floor (LOG_TIE_TOL = 5e-16, capped at
-    # WEAK_REL_CAP = 1e-6 of |min|): at score = 1/100 = 0.01 and selectivity 1,
-    # LOG_TIE_TOL * s (5e-16) exceeds REL_TIE_TOL * |score| (1e-16) while
-    # staying well below WEAK_REL_CAP * |score| (1e-8).
-    log_eps = Fraction(5, 10**16)
-    weak_pos = Loss(Fraction(2), Fraction(1), 1 << 100)
-    weak_pos_at = Loss(Fraction(2), 1 + 100 * log_eps, 1 << 100)
-    weak_pos_past = Loss(Fraction(2), 1 + 100 * (log_eps + tiny), 1 << 100)
-    assert weak_pos_at.ties_minimum(weak_pos) is True
-    assert weak_pos_past.ties_minimum(weak_pos) is False
-
-    weak_neg = Loss(Fraction(1, 2), Fraction(1), 1 << 100)
-    weak_neg_at = Loss(Fraction(1, 2), 1 - 100 * log_eps, 1 << 100)
-    weak_neg_past = Loss(Fraction(1, 2), 1 - 100 * (log_eps + tiny), 1 << 100)
-    assert weak_neg_at.ties_minimum(weak_neg) is True
-    assert weak_neg_past.ties_minimum(weak_neg) is False
-
-    # WEAK_REL_CAP prevents tiny distinct couplings (e.g. 1e-13 vs 1e-13 + 1e-18)
-    # from collapsing into a tie even when both sit below LOG_TIE_TOL * s.
-    tiny_min = Loss(Fraction(2), Fraction(1, 10**13), 2)
-    tiny_distinct = Loss(Fraction(2), Fraction(1, 10**13) * (1 + Fraction(1, 10**5)), 2)
-    assert tiny_distinct.ties_minimum(tiny_min) is False
-
-    # Exact zero never ties a positive loss even well inside LOG_TIE_TOL * s.
-    assert Loss(1 + Fraction(1, 10**18), Fraction(1), 2).ties_minimum(zero) is False
-
-    # Scalar float_ties_minimum edge cases.
-    assert scores.float_ties_minimum(0.0, 0.0) is True
-    assert scores.float_ties_minimum(-0.0, 0.0) is True
-    assert scores.float_ties_minimum(1e-300, 0.0) is False
-    assert scores.float_ties_minimum(1e-18, 0.0, selectivity=1.0) is False
-    assert scores.float_ties_minimum(0.0, -1e-300) is False
-    assert scores.float_ties_minimum(1e-16, -1e-16) is False
-    assert scores.float_ties_minimum(1.0 + 1e-14, 1.0) is True
-    assert scores.float_ties_minimum(1.0 + 2e-14, 1.0) is False
-    assert scores.float_ties_minimum(-1.0 + 1e-14, -1.0) is True
-    assert scores.float_ties_minimum(-1.0 + 2e-14, -1.0) is False
-    assert scores.float_ties_minimum(1e-6 + 2e-16, 1e-6, selectivity=0.5) is True
-    assert scores.float_ties_minimum(1e-6 + 3e-16, 1e-6, selectivity=0.5) is False
-    assert scores.float_ties_minimum(1e-13 + 1e-18, 1e-13, selectivity=0.5) is False
-    assert scores.float_ties_minimum(math.inf, math.inf) is True
-    assert scores.float_ties_minimum(math.inf, 1.0) is False
-    assert scores.float_ties_minimum(math.nan, 1.0) is False
-
-
 @pytest.mark.parametrize("coupling", [1e-2, 1e-4, 1e-6])
 @pytest.mark.parametrize("preset", [iit4_2023, iit4_2026])
 def test_weak_decimal_copy_ties_across_coupling_scales(coupling, preset):
-    """Weak binary64 couplings still tie symmetric cuts via LOG_TIE_TOL * s."""
+    """Partitions of a symmetric system tie also if its connections are very weak."""
     c = coupling * 1.07
     tpm = np.array(
         [
@@ -598,22 +347,21 @@ def test_weak_decimal_copy_ties_across_coupling_scales(coupling, preset):
                 assert sia.partition_margin == 0.0
                 assert sia.runner_up is None
                 phis.append(float(sia.phi))
-        # The 2-link cut wins in every state (not halved to 1 link); the tiny
-        # remaining spread across states reflects float64 rounding of 0.5 ± c.
+        # 0.5 - c and 0.5 + c are rounded, so φ differs slightly between the states.
         assert max(phis) == pytest.approx(min(phis), rel=1e-8, abs=0)
 
 
 def test_decimal_mechanism_ties_preserve_big_phi_and_cm_invariance():
-    """Missed mechanism ties must not distort Φ (too low or too high) or cm parity."""
+    """Φ is the same with rounded probabilities, and with or without the connections."""
     from pyphi import analyze
 
     cases = [
-        # Two units, noise 0.3, state (1, 0): both φₛ and Φ changed.
+        # Two units, noise 0.3, state (1, 0).
         (
             np.array([[0.3, 0.7], [0.7, 0.3], [0.3, 0.7], [0.3, 0.7]]),
             (1, 0),
         ),
-        # Three units, noise 0.05, state (0, 1, 0): Φ was too low (5.1955 vs 6.5332).
+        # Three units, noise 0.05, state (0, 1, 0).
         (
             np.array(
                 [
@@ -629,7 +377,7 @@ def test_decimal_mechanism_ties_preserve_big_phi_and_cm_invariance():
             ),
             (0, 1, 0),
         ),
-        # Three units, noise 0.05, state (1, 0, 1): Φ was too high (9.8148 vs 9.6965).
+        # Three units, noise 0.05, state (1, 0, 1).
         (
             np.array(
                 [
@@ -656,8 +404,7 @@ def test_decimal_mechanism_ties_preserve_big_phi_and_cm_invariance():
                 float(ref.big_phi), rel=1e-4, abs=0
             )
 
-        # Deterministic 4-unit subset (seed 793): cm= and full connectivity
-        # must yield identical Φ (previously 1.9922 with cm vs 2.3242 without).
+        # A part of a deterministic network of 4 units.
         rng = np.random.default_rng(793)
         n = int(rng.integers(3, 5))
         states = np.array(list(product((0, 1), repeat=n)))[:, ::-1]

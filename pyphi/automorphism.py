@@ -579,12 +579,12 @@ def _effect_perms(system: System) -> tuple[tuple[int, ...], ...] | None:
     Returns ``None`` if there are more than ``_MAX_TIE_RELABELINGS``, or if the TPM is
     too large.
     """
-    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
+    from pyphi.core.repertoire_algebra import MAX_FORWARD_ARRAY_ENTRIES
     from pyphi.substrate import Substrate
 
     units = system.unit_indices
     sizes = system.substrate.factored_tpm.alphabet_sizes
-    if not units or math.prod(sizes[u] for u in units) > _MAX_FORWARD_ARRAY_ENTRIES:
+    if not units or math.prod(sizes[u] for u in units) > MAX_FORWARD_ARRAY_ENTRIES:
         return None
     tpm = system.proper_effect_marginal
     substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())

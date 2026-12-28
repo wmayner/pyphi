@@ -1125,7 +1125,7 @@ def all_edge_cuts(
     Yields
     ------
     EdgeCut
-        A partition. There are :func:`num_edge_cuts` in total.
+        A partition. There are 2 to the power n(n − 1) in total for n units.
     """
     yield TotalCut(unit_indices, unit_labels=unit_labels)
     for cut_matrix in _cut_matrices(len(unit_indices)):
@@ -1135,19 +1135,6 @@ def all_edge_cuts(
 # Single-edge cuts need not disconnect the system, so SIA searches must
 # filter these schemes' output to disconnecting cuts (IIT 4.0 Eqs. 14-16).
 all_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess]
-
-
-def num_edge_cuts(n: int) -> int:
-    """Return the number of partitions that :func:`all_edge_cuts` yields.
-
-    This is 2 to the power n(n − 1) for n units.
-
-    Parameters
-    ----------
-    n : int
-        The number of units.
-    """
-    return 2 ** (n**2 - n)
 
 
 @system_partition_types.register("EDGE_CUT_BIDIRECTIONAL")
@@ -1313,7 +1300,11 @@ def directed_set_partitions(
                 )
 
 
-def system_partitions(nodes, unit_labels=None, partition_scheme=None):
+def system_partitions(
+    nodes: Sequence[int],
+    unit_labels: Any = None,
+    partition_scheme: str | None = None,
+) -> Iterable[Any]:
     """Return the partitions of a system.
 
     Parameters
@@ -1332,7 +1323,6 @@ def system_partitions(nodes, unit_labels=None, partition_scheme=None):
     Iterable
         The partitions.
     """
-    partition_scheme = fallback(
-        partition_scheme, config.formalism.iit.system_partition_scheme
-    )
+    if partition_scheme is None:
+        partition_scheme = config.formalism.iit.system_partition_scheme
     return system_partition_types[partition_scheme](nodes, unit_labels=unit_labels)

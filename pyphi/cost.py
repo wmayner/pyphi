@@ -355,11 +355,7 @@ def _pair_seconds(
     """
     from pyphi.formalism.iit4 import _mechanism_mip
 
-    if (
-        _mechanism_mip.config_uses_fast_mechanism_kernel()
-        and _mechanism_mip.solver(mechanism_size, purview_size, direction)
-        != "enumerated"
-    ):
+    if _mechanism_mip.solver(mechanism_size, purview_size, direction) != "enumerated":
         return 5e-4 * min(mechanism_size, purview_size)
     if partitions is None:
         partitions = partition_sweep_count(mechanism_size, purview_size)
@@ -788,15 +784,13 @@ def _system_solver(n_units: int, eliminates: bool) -> str:
     """
     from pyphi.conf import config
     from pyphi.formalism.iit4 import _system_mip
-    from pyphi.formalism.iit4._upper_bound_mip import config_uses_upper_bound
+    from pyphi.formalism.iit4 import _upper_bound_mip
 
     if config.formalism.iit.version == "IIT_3_0":
         return "iit3"
-    if config_uses_upper_bound(n_units):
+    if _upper_bound_mip.applies(n_units):
         return "upper_bound_factored" if eliminates else "upper_bound"
-    if _system_mip.config_uses_fast_system_kernel():
-        return _system_mip.solver(n_units)
-    return "enumerated"
+    return _system_mip.solver(n_units)
 
 
 def _walk(
@@ -954,7 +948,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     """Count the work of one analysis under the active configuration."""
     from pyphi.conf import config
     from pyphi.formalism._zero_phi import reason_for_zero_phi
-    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
+    from pyphi.formalism.iit4 import _mechanism_mip
 
     substrate, indices = request.substrate, request.subset
     m = len(indices)
@@ -1070,7 +1064,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             None
             if not counts_distinctions
             else "fast"
-            if config_uses_fast_mechanism_kernel()
+            if _mechanism_mip.applies()
             else "enumerated"
         ),
         system_partition_seconds=partition_seconds,
