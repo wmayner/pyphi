@@ -235,6 +235,31 @@ def test_a_noisy_system_has_too_many_states_to_evaluate():
     assert found.effect.state_margin is None
 
 
+@pytest.mark.parametrize("first", [0, 7, 33])
+def test_every_unit_of_an_uncertain_effect_state_is_changed(first):
+    """The state in which all units are ON isn't among the most probable ones.
+
+    Each unit of this ring copies the one before it. Seven are ON with probability 0.45
+    after this, and the others are nearly always ON. The ring is numbered from different
+    units.
+    """
+    n_units = 40
+    p_on = [(0.01, 0.45)] * 7 + [(0.97, 0.99)] * 33
+    p_on = np.array(p_on[first:] + p_on[:first])
+    substrate = Substrate.from_factors(
+        np.stack([1 - p_on, p_on], axis=-1),
+        [((unit - 1) % n_units,) for unit in range(n_units)],
+    )
+    system = System(substrate, (1,) * n_units)
+    states, certain = _specified(system, (EFFECT,))
+    assert not certain
+    assert states.effect.state == (1,) * n_units
+    bits = 7 * math.log2(0.45 / 0.23) + 33 * math.log2(0.99 / 0.98)
+    assert states.effect.intrinsic_specification == pytest.approx(
+        0.45**7 * 0.99**33 * bits, rel=1e-12
+    )
+
+
 def test_uncertain_states_are_accepted_only_by_the_faster_search(monkeypatch):
     substrate, state = majority_ring_substrate(8, beta=0.02), (1,) * 8
     monkeypatch.setattr(_large_systems, "MAX_COMPARED_STATES", 1)

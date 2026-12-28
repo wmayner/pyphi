@@ -51,9 +51,6 @@ MAX_COMPARED_STATES = 2**20
 MAX_LISTED_STATES = 64
 """How many effect states are evaluated in the order of their probability."""
 
-MAX_CHANGED_UNITS = 32
-"""How many units are changed to improve an effect state."""
-
 _LN2 = math.log(2)
 
 
@@ -374,7 +371,7 @@ def _effect(system: Any, factors: _Factors) -> tuple[StateSpecification, bool]:
         max(limit, second.specification if second else 0.0), best.specification
     )
     if not certain:
-        for place, chance in enumerate(chances[:MAX_CHANGED_UNITS]):
+        for place, chance in enumerate(chances):
             for own in np.flatnonzero(chance > -math.inf).tolist():
                 state = (*best.state[:place], own, *best.state[place + 1 :])
                 other = evaluate(state)
