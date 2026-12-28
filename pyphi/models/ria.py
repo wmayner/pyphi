@@ -101,12 +101,12 @@ class RepertoireIrreducibilityAnalysis(
 ):
     """The irreducibility of a mechanism over one purview, in one direction.
 
-    ``distinction.cause.ria`` and ``distinction.effect.ria`` are the analyses
-    behind a distinction, and
     :meth:`System.find_mip() <pyphi.system.System.find_mip>` returns one for any
-    mechanism and purview. ``sia.cause`` and ``sia.effect`` are the same analysis
-    for a system as a whole: its mechanism and purview are all of the system's
-    units, and its partition is the system's minimum partition.
+    mechanism and purview. ``distinction.cause`` and ``distinction.effect`` are the
+    analyses over the purviews that were chosen for a mechanism. ``sia.cause`` and
+    ``sia.effect`` are the same analysis for a system as a whole: its mechanism and
+    purview are all of the system's units, and its partition is the system's minimum
+    partition.
 
     Attributes
     ----------
@@ -273,16 +273,33 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether the partition or the specified state was chosen from a tie.
+        """Whether anything here was chosen from a tie.
 
-        True if some alternative scores the same as the one chosen, at the
-        precision of the analysis.
+        True if another partition or another specified state scores the same as the
+        one chosen, at the precision of the analysis. For a maximally irreducible
+        cause or effect, also if another purview does.
         """
         return any(
-            margin is not None
-            and numerics.eq(float(margin), 0.0, precision=self.precision)
-            for margin in (self.partition_margin, self.state_margin)
+            margin.value is not None
+            and numerics.eq(margin.value, 0.0, precision=self.precision)
+            for margin in self._margins()
         )
+
+    def _margins(self) -> list[Finding]:
+        """Return the margin of each choice behind this analysis, or ``None`` for it."""
+        return [
+            Finding(
+                kind="partition_margin",
+                label="MIP selection margin (normalized φ)",
+                value=self.partition_margin,
+            ),
+            Finding(
+                kind="state_margin",
+                label="Specified-state margin (i_spec)",
+                value=self.state_margin,
+                tone=tone_of(self.direction),
+            ),
+        ]
 
     def _findings(self) -> tuple[Finding, ...]:
         findings = [
@@ -301,31 +318,14 @@ class RepertoireIrreducibilityAnalysis(
                     value=concise_partition(self.partition),
                 )
             )
-        if self.partition_margin is not None:
-            findings.append(
-                Finding(
-                    kind="partition_margin",
-                    label="MIP selection margin (normalized φ)",
-                    value=self.partition_margin,
-                )
+        margins = [margin for margin in self._margins() if margin.value is not None]
+        if margins:
+            tied = Finding(
+                kind="effectively_tied",
+                label="Selection effectively tied",
+                value=self.effectively_tied,
             )
-        if self.state_margin is not None:
-            findings.append(
-                Finding(
-                    kind="state_margin",
-                    label="Specified-state margin (i_spec)",
-                    value=self.state_margin,
-                    tone=tone_of(self.direction),
-                )
-            )
-        if self.partition_margin is not None or self.state_margin is not None:
-            findings.append(
-                Finding(
-                    kind="effectively_tied",
-                    label="Selection effectively tied",
-                    value=self.effectively_tied,
-                )
-            )
+            findings += [*margins, tied]
         return tuple(findings)
 
     def explain(self) -> Explanation:
@@ -546,17 +546,14 @@ class RepertoireIrreducibilityAnalysis(
         )
         sections.append(Section(label="MIP", rows=tuple(mip_rows), body=mip_body))
 
-        sections.append(self._ties_section())
+        sections.append(Section(label="Ties", rows=self._ties_rows(verbosity)))
 
         return Description(title=cls, sections=tuple(sections), compact=compact)
 
-    def _ties_section(self) -> Section:
-        return Section(
-            label="Ties",
-            rows=(
-                Row("State ties", self.num_state_ties),
-                Row("Partition ties", self.num_partition_ties),
-            ),
+    def _ties_rows(self, verbosity: int) -> tuple[Row, ...]:  # noqa: ARG002
+        return (
+            Row("State ties", self.num_state_ties),
+            Row("Partition ties", self.num_partition_ties),
         )
 
     def _repertoire_section(self) -> Section:

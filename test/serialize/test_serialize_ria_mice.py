@@ -103,43 +103,22 @@ def test_xor_alternative_keeps_its_own_partitions_and_the_winning_purview(fmt):
     loaded = round_trip(original, fmt)
     assert [t.specified_state.state for t in loaded.state_ties] == [(0, 0, 0), (1, 1, 1)]
     for source, result in zip(original.state_ties, loaded.state_ties, strict=True):
+        assert type(result) is MaximallyIrreducibleCause
         assert result.num_purview_ties == 0
-        assert result.purview_ties[0] is loaded
-        assert result.ria.state_ties is loaded.ria.state_ties
-        assert len(result.ria.partition_ties) == 2
-        assert [p.partition for p in result.ria.partition_ties] == [
-            p.partition for p in source.ria.partition_ties
+        assert result.state_ties is loaded.state_ties
+        assert len(result.partition_ties) == 2
+        assert [p.partition for p in result.partition_ties] == [
+            p.partition for p in source.partition_ties
         ]
-        for peer in result.ria.partition_ties:
+        for peer in result.partition_ties:
             assert peer.specified_state is result.specified_state
-            assert peer.state_ties is loaded.ria.state_ties
+            assert peer.state_ties is loaded.state_ties
         assert result.specified_state.ties is loaded.specified_state.ties
-    assert loaded.partition_ties[1].ria is loaded.ria.partition_ties[1]
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_wrappers_preserve_distinct_links_and_shared_rias(fmt):
-    a = MaximallyIrreducibleCause(make_ria())
-    b = MaximallyIrreducibleCause(a.ria)
-    c = MaximallyIrreducibleCause(make_ria())
-    c.purview_margin = 0.125
-    a._state_ties = (a, b)
-    a._partition_ties = (c, a)
-    c._purview_ties = b._purview_ties = (c,)
-    assert b._partition_ties is None
-    restored = round_trip(a, fmt)
-    assert b._partition_ties is None  # saving must not materialize lazy peers
-    peer = restored.state_ties[1]
-    assert peer is not restored and peer.ria is restored.ria
-    assert peer._partition_ties is None
-    assert peer.purview_ties[0] is restored.partition_ties[0]
-    assert peer.purview_ties[0].purview_margin == 0.125
-    assert restored.purview_ties is None
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_mic_round_trips(fmt):
-    obj = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
+    obj = MaximallyIrreducibleCause.from_analysis(make_ria(Direction.CAUSE))
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert type(restored) is MaximallyIrreducibleCause
@@ -147,7 +126,7 @@ def test_mic_round_trips(fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_mie_round_trips(fmt):
-    obj = MaximallyIrreducibleEffect(make_ria(Direction.EFFECT))
+    obj = MaximallyIrreducibleEffect.from_analysis(make_ria(Direction.EFFECT))
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert type(restored) is MaximallyIrreducibleEffect
@@ -208,134 +187,31 @@ def test_ria_loads_without_new_fields():
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_mice_preserves_purview_ties(fmt):
-    a = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    b = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    tied = (a, b)
-    a._purview_ties = tied
-    b._purview_ties = tied
-    assert a.num_purview_ties == 1
-    restored = round_trip(a, fmt)
-    assert restored.num_purview_ties == 1
-    peers = [t for t in restored._purview_ties if t is not restored]
-    assert len(peers) == 1
-    assert peers[0]._purview_ties is restored._purview_ties
+    a, b, tied_state = make_ria(), make_ria(), make_ria()
+    for tie in (a, tied_state):
+        tie.set_state_ties((a, tied_state))
+    cause = MaximallyIrreducibleCause.from_analysis(a, (a, b), 0.0)
+    for obj, position in ((cause, 0), (cause.state_ties[1], 1)):
+        restored = round_trip(obj, fmt)
+        assert restored.num_purview_ties == 1
+        assert restored.purview_margin == 0.0
+        # Both tied states have the tied purviews of the one that was chosen.
+        first, second = restored.purview_ties
+        assert first.state_ties[position] is restored
+        assert first.purview_ties is second.purview_ties is restored.purview_ties
 
 
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_mice_nonmember_tie_tuple_round_trips(fmt):
-    # set_purview_ties assigns the winner's tie tuple to state- and
-    # partition-tie MICE that are not members of it; the round trip must
-    # preserve the tuple instead of grafting the non-member in.
-    winner = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    other = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    other._purview_ties = (winner,)  # `other` is not a member
-    assert other.num_purview_ties == 0
-    restored = round_trip(other, fmt)
-    assert restored.num_purview_ties == 0
-    assert len(restored._purview_ties) == 1
-    assert all(t is not restored for t in restored._purview_ties)
-
-
-def test_ces_purview_tie_counts_survive_round_trip():
-    # End-to-end: in the basic system under the 2023 preset, the (2,) cause
-    # carries the winner's tie tuple without being a member of it; its
-    # num_purview_ties must not change from 0 to 1 across save/load.
-    import pyphi
-    from pyphi import examples
-    from pyphi.conf import presets
-
-    with pyphi.config.override(**presets.iit4_2023):
+@pytest.mark.parametrize("preset", [presets.iit3, presets.iit4_2023, presets.iit4_2026])
+def test_ties_of_a_structure_survive_a_round_trip(preset):
+    with config.override(**preset):
         ces = examples.basic_system().ces()
-    restored = round_trip(ces, "msgpack")
-    checked_nonmember = False
-    for d, d2 in zip(ces.distinctions, restored.distinctions, strict=True):
-        for side in ("cause", "effect"):
-            m = getattr(d, side)
-            m2 = getattr(d2, side)
-            if m._purview_ties is None:
-                assert m2._purview_ties is None
-                continue
-            assert len(m2._purview_ties) == len(m._purview_ties), (
-                d.mechanism,
-                side,
-            )
-            assert m2.num_purview_ties == m.num_purview_ties, (d.mechanism, side)
-            if not any(t is m for t in m._purview_ties):
-                checked_nonmember = True
-    assert checked_nonmember, (
-        "fixture no longer exercises a non-member tie tuple; "
-        "pick a scenario where set_purview_ties assigns the winner's tuple"
-    )
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_mice_not_computed_ties_round_trip(fmt):
-    obj = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    assert obj._purview_ties is None
-    assert np.isnan(obj.num_purview_ties)
-    restored = round_trip(obj, fmt)
-    assert restored._purview_ties is None
-    assert np.isnan(restored.num_purview_ties)
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_mice_computed_no_ties_round_trip(fmt):
-    obj = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    obj._purview_ties = (obj,)
-    restored = round_trip(obj, fmt)
-    assert restored._purview_ties == (restored,)
-    assert restored.num_purview_ties == 0
-    assert restored._state_ties is restored._partition_ties is None
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_mice_materialized_singletons_are_independent_of_ria_ties(fmt):
-    obj = MaximallyIrreducibleCause(make_ria())
-    obj.set_purview_ties((obj,))
-    # The wrapper has already materialized all three singleton groups.
-    # A later RIA tie must not be used to reconstruct any of them.
-    obj.ria.set_state_ties((obj.ria, make_ria()))
-    restored = round_trip(obj, fmt)
-    assert len(restored.ria.state_ties) == 2
-    for group in (
-        restored._state_ties,
-        restored._partition_ties,
-        restored._purview_ties,
+    for distinction, restored in zip(
+        ces.distinctions, round_trip(ces, "msgpack").distinctions, strict=True
     ):
-        assert isinstance(group, tuple)
-        assert len(group) == 1 and group[0] is restored
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_mice_preserves_list_group_even_with_one_member(fmt):
-    obj = MaximallyIrreducibleCause(make_ria())
-    obj.set_purview_ties([obj])
-    assert isinstance(obj.purview_ties, list)
-    restored = round_trip(obj, fmt)
-    assert isinstance(restored.purview_ties, list)
-    assert restored.purview_ties[0] is restored
-
-
-def test_mice_loads_without_tie_field_as_not_computed():
-    # A payload without the field decodes as "ties not computed", not as
-    # a claim of zero ties.
-    obj = MaximallyIrreducibleCause(make_ria(Direction.CAUSE))
-    obj._purview_ties = (obj,)
-    data = json.loads(serialize.dumps(obj, format="json"))
-
-    def strip(o):
-        if isinstance(o, dict):
-            o.pop("purview_tie_peers", None)
-            for v in o.values():
-                strip(v)
-        elif isinstance(o, list):
-            for item in o:
-                strip(item)
-
-    strip(data)
-    restored = serialize.loads(json.dumps(data).encode(), format="json")
-    assert restored._purview_ties is None
-    assert np.isnan(restored.num_purview_ties)
+        for direction in Direction.both():
+            a, b = distinction.mice(direction), restored.mice(direction)
+            for ties in ("purview_ties", "state_ties", "partition_ties"):
+                assert getattr(a, ties) == getattr(b, ties)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -350,7 +226,7 @@ def test_legacy_normalization_requires_a_stored_rule(fmt, reader):
             cause = distinctions[(0, 1)].cause
             assert cause.signed_phi == 0.5
             assert cause.normalized_phi is cause.signed_normalized_phi is None
-            assert relabel_ria(cause.ria, {0: 0, 1: 1, 2: 2}).normalized_phi is None
+            assert relabel_ria(cause, {0: 0, 1: 1, 2: 2}).normalized_phi is None
         for structure in (full, round_trip(full, fmt)):
             cause = structure[(0, 1)].cause
             assert cause.signed_phi == 0.5

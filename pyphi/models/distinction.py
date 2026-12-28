@@ -191,7 +191,7 @@ class Distinction(
         """
         assert self.cause is not None
         assert self.effect is not None
-        precision = self.cause.ria.precision
+        precision = self.cause.precision
         binding = (
             self.cause
             if numerics.le(

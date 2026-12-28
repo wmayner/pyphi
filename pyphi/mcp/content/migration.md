@@ -43,6 +43,7 @@ for the 2.0 release candidates. Their markdown sources are under
 | `pyphi.utils.eq` / `is_positive` / `is_nonpositive` | `pyphi.numerics.eq` / `is_positive` / `is_nonpositive` |
 | `pyphi.config.IIT_VERSION` (4.0 branch) | `pyphi.config.formalism.iit.version` |
 | `ria.purview_state`, `mice.purview_state` (4.0 branch) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` |
+| `concept.cause.ria`, `concept.effect.ria` | `distinction.cause`, `distinction.effect`, each of which is itself the analysis |
 | `state_specification.intrinsic_information` (4.0 branch) | `state_specification.intrinsic_specification` (`sia.intrinsic_information` is a different quantity, ii(s), and keeps its name) |
 | `subsystem.intrinsic_information(direction, mechanism, purview, ...)` (4.0 branch) | `system.intrinsic_specification(direction, mechanism, purview, ...)` |
 | `pyphi.models.SystemIrreducibilityAnalysis` | `pyphi.formalism.iit4.SystemIrreducibilityAnalysis` (IIT 4.0) or `pyphi.models.IIT3SystemIrreducibilityAnalysis` (IIT 3.0) |

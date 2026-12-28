@@ -331,12 +331,12 @@ def _pair_minima(system, direction, side):
     scores = {}
     for part in mechanism_partitions(pair, side.purview):
         ria = system.evaluate_partition(
-            direction, pair, side.purview, part, state=side.ria.specified_state
+            direction, pair, side.purview, part, state=side.specified_state
         )
         scores[part.removed_edges()] = float(ria.normalized_phi)
     assert len(scores) == 3 ** len(side.purview)
     best = min(scores.values())
-    assert float(side.ria.normalized_phi) == pytest.approx(best, abs=1e-13)
+    assert float(side.normalized_phi) == pytest.approx(best, abs=1e-13)
     return sorted(
         len(cut)
         for cut, score in scores.items()
@@ -387,8 +387,8 @@ def test_bound_iii_three_unit_pair_counterexamples(
         (dist.cause, other.cause, cause_counts, expected_cause),
     ):
         assert side.purview == alt.purview == pair
-        assert len(side.ria.partition.removed_edges()) == max(counts)
-        assert len(alt.ria.partition.removed_edges()) == min(counts)
+        assert len(side.partition.removed_edges()) == max(counts)
+        assert len(alt.partition.removed_edges()) == min(counts)
         assert float(side.phi) == pytest.approx(expected, abs=1e-13)
         assert float(alt.phi) == pytest.approx(
             expected * min(counts) / max(counts), abs=1e-13
@@ -417,7 +417,7 @@ def test_bound_iii_strict_pair_winner(preset):
         ):
             assert side.purview == (0, 1)
             assert _pair_minima(system, direction, side) == [3]
-            assert side.ria.partition.removed_edges() == {(0, 0), (0, 1), (1, 0)}
+            assert side.partition.removed_edges() == {(0, 0), (0, 1), (1, 0)}
             assert float(side.phi) == pytest.approx(-math.log2(65 / 128), abs=1e-13)
     assert float(dist.phi) > -math.log2(9 / 16)
 

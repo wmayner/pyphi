@@ -255,14 +255,14 @@ def basic_mice_cause():
 def test_ria_partition_margin_none_without_competitor(basic_mice_effect):
     # Mechanism (2,) over its winning purview (1,) admits exactly one
     # partition, so there is no competitor and no margin.
-    ria = basic_mice_effect.ria
+    ria = basic_mice_effect
     assert len(list(mechanism_partitions(ria.mechanism, ria.purview, None))) == 1
     assert ria.partition_margin is None
 
 
 def test_tied_partitions_have_the_same_margin():
     with pyphi.config.override(**pyphi.iit4_2026):
-        ties = examples.xor_system().mic((0, 1)).ria.partition_ties
+        ties = examples.xor_system().mic((0, 1)).partition_ties
     assert len(ties) > 1
     assert [tie.partition_margin for tie in ties] == [0.0] * len(ties)
 
@@ -277,12 +277,13 @@ def test_mice_purview_margin_zero_on_purview_tie(basic_mice_effect):
 
 
 def test_tied_purviews_are_reported_wherever_the_tie_is_shown():
-    # Every state of the purview has a different probability and one partition is
-    # clearly the minimum, so only the purview is chosen from a tie.
+    # Every state of the purview has a different probability and there is only one
+    # partition, so only the purview is chosen from a tie.
     substrate = Substrate([[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]])
     cause = System(substrate, (0, 0)).mic((0,), purviews=[(0,), (1,)])
     assert cause.effectively_tied
-    assert not cause.ria.effectively_tied
+    assert cause.purview_margin == 0 < cause.state_margin
+    assert cause.partition_margin is None
     tied = _findings_by_kind(cause.explain())["effectively_tied"]
     assert [finding.value for finding in tied] == [True]
     rows = [
@@ -295,7 +296,7 @@ def test_tied_purviews_are_reported_wherever_the_tie_is_shown():
 
 
 def test_ria_state_margin_reads_specified_state(basic_mice_effect):
-    ria = basic_mice_effect.ria
+    ria = basic_mice_effect
     if ria.specified_state is None or ria.specified_state.state_margin is None:
         pytest.skip("no state competitor for this mechanism")
     assert float(ria.state_margin) == pytest.approx(
@@ -352,8 +353,8 @@ def test_mechanism_margins_round_trip(basic_mice_cause):
     assert float(restored.purview_margin) == pytest.approx(
         float(basic_mice_cause.purview_margin)
     )
-    assert float(restored.ria.partition_margin) == pytest.approx(
-        float(basic_mice_cause.ria.partition_margin)
+    assert float(restored.partition_margin) == pytest.approx(
+        float(basic_mice_cause.partition_margin)
     )
 
 
@@ -377,7 +378,7 @@ def test_mechanism_margins_absent_in_old_payloads(basic_mice_cause):
     strip(data)
     restored = serialize.loads(json.dumps(data).encode(), format="json")
     assert restored.purview_margin is None
-    assert restored.ria.partition_margin is None
+    assert restored.partition_margin is None
     assert not restored.effectively_tied
 
 
@@ -385,12 +386,13 @@ def test_relabel_preserves_mechanism_margins(basic_mice_cause):
     from pyphi import relabel as relabel_mod
 
     mapping = {0: 2, 1: 0, 2: 1}
-    relabeled = relabel_mod.relabel_mice(basic_mice_cause, mapping)
+    relabeled = relabel_mod.relabel_ria(basic_mice_cause, mapping)
+    assert type(relabeled) is type(basic_mice_cause)
     assert float(relabeled.purview_margin) == pytest.approx(
         float(basic_mice_cause.purview_margin)
     )
-    assert float(relabeled.ria.partition_margin) == pytest.approx(
-        float(basic_mice_cause.ria.partition_margin)
+    assert float(relabeled.partition_margin) == pytest.approx(
+        float(basic_mice_cause.partition_margin)
     )
 
 

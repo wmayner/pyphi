@@ -40,6 +40,7 @@ import numpy as np
 from pyphi import utils
 from pyphi._composition_evidence import CompositionEvidence
 from pyphi._composition_evidence import Pair
+from pyphi._composition_evidence import Reading
 from pyphi._composition_evidence import ReadingOptions
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -634,9 +635,16 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 type _Pair = tuple[MaximallyIrreducibleCause, MaximallyIrreducibleEffect]
 
 
+def _purview_and_state(mice: MaximallyIrreducibleCauseOrEffect) -> Reading:
+    """Return the purview of a cause or effect, and the state it specifies for it."""
+    assert mice.specified_state is not None
+    return tuple(map(int, mice.purview)), mice.specified_state.state
+
+
 def _reading_key(mice: MaximallyIrreducibleCauseOrEffect) -> tuple:
     """Return the sort key of a cause or effect: its purview, then its state."""
-    return tuple(mice.purview), repr(mice.specified_state.state)
+    purview, state = _purview_and_state(mice)
+    return purview, repr(state)
 
 
 def _congruent_pairs(
@@ -680,14 +688,8 @@ def _contribution(
 
 def _reading(pair: _Pair) -> Pair:
     """Return the purviews and states of a cause and an effect."""
-    cause, effect = (
-        (
-            tuple(map(int, mice.purview)),
-            tuple(map(int, mice.specified_state.state)),
-        )
-        for mice in pair
-    )
-    return cause, effect
+    cause, effect = pair
+    return _purview_and_state(cause), _purview_and_state(effect)
 
 
 def _unit_profiles(distinctions: list[Distinction]) -> list:

@@ -77,7 +77,7 @@ def assert_same_mice(actual, expected, *, same_zero=True):
     ]
     assert_same_margin(actual.purview_margin, expected.purview_margin)
     assert_same_margin(actual.state_margin, expected.state_margin)
-    assert_same_mip(actual.ria, expected.ria, same_zero=same_zero)
+    assert_same_mip(actual, expected, same_zero=same_zero)
 
 
 def assert_same_sia(actual, expected, *, same_zero=True):

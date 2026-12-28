@@ -3465,8 +3465,12 @@ def null_distinction(cs: Any) -> Any:
     """
     cause_rep = cause_repertoire(cs, (), ())
     effect_rep = effect_repertoire(cs, (), ())
-    cause = MaximallyIrreducibleCause(_null_ria(Direction.CAUSE, (), (), cause_rep))
-    effect = MaximallyIrreducibleEffect(_null_ria(Direction.EFFECT, (), (), effect_rep))
+    cause = MaximallyIrreducibleCause.from_analysis(
+        _null_ria(Direction.CAUSE, (), (), cause_rep)
+    )
+    effect = MaximallyIrreducibleEffect.from_analysis(
+        _null_ria(Direction.EFFECT, (), (), effect_rep)
+    )
     return Distinction(mechanism=(), cause=cause, effect=effect)
 
 

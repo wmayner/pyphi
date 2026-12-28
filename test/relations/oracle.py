@@ -64,10 +64,10 @@ def make_distinction(mechanism, phi, cause, effect, n_units=8):
     labels = UnitLabels(tuple(f"n{i}" for i in range(n_units)), tuple(range(n_units)))
     return Distinction(
         mechanism=tuple(mechanism),
-        cause=MaximallyIrreducibleCause(
+        cause=MaximallyIrreducibleCause.from_analysis(
             _ria(Direction.CAUSE, mechanism, cause, phi, labels)
         ),
-        effect=MaximallyIrreducibleEffect(
+        effect=MaximallyIrreducibleEffect.from_analysis(
             _ria(Direction.EFFECT, mechanism, effect, phi, labels)
         ),
     )

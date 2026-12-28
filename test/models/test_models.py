@@ -43,17 +43,17 @@ def ria(
 
 def mice(**kwargs):
     """Build a ``MaximallyIrreducibleCauseOrEffect``."""
-    return models.MaximallyIrreducibleCauseOrEffect(ria(**kwargs))
+    return models.MaximallyIrreducibleCauseOrEffect.from_analysis(ria(**kwargs))
 
 
 def mic(**kwargs):
     """Build a ``MIC``."""
-    return models.MaximallyIrreducibleCause(ria(**kwargs))
+    return models.MaximallyIrreducibleCause.from_analysis(ria(**kwargs))
 
 
 def mie(**kwargs):
     """Build a ``MIE``."""
-    return models.MaximallyIrreducibleEffect(ria(**kwargs))
+    return models.MaximallyIrreducibleEffect.from_analysis(ria(**kwargs))
 
 
 def concept(
@@ -1294,17 +1294,24 @@ def test_iit3_sia_hash_stable_across_distinctions_backfill():
     assert hash(sia) == before
 
 
-def test_mice_set_purview_ties_materializes_generator_for_peers():
-    r1 = ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=(1,))
-    r2 = ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=(2,))
-    r1.set_state_ties([r1, r2])
-    m1 = models.MaximallyIrreducibleCause(r1)
-    m2 = models.MaximallyIrreducibleCause(r2)
-    # Pass a single-use generator; both self and peers must receive the tuple.
-    m1.set_purview_ties(t for t in (m1, m2))
-    assert m1.purview_ties == (m1, m2)
-    for peer in m1.state_ties:
-        assert peer.purview_ties == (m1, m2)
+def test_analyses_that_tie_become_causes_with_the_same_purview_ties():
+    chosen, other_state, other_purview = (
+        ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=purview)
+        for purview in ((1,), (1,), (2,))
+    )
+    states = (chosen, other_state)
+    for tie in states:
+        tie.set_state_ties(states)
+    ties = (chosen, other_purview)
+    cause = models.MaximallyIrreducibleCause.from_analysis(chosen, iter(ties), 0.0)
+    assert [tie.purview for tie in cause.purview_ties] == [(1,), (2,)]
+    assert cause.purview_ties[0] is cause.state_ties[0] is cause
+    for tie in (*cause.state_ties, *cause.purview_ties):
+        assert type(tie) is models.MaximallyIrreducibleCause
+        assert tie.purview_ties is cause.purview_ties
+        assert tie.num_purview_ties == 1
+        assert tie.purview_margin == 0.0
+    assert cause.state_ties[1].state_ties is cause.state_ties
 
 
 def test_numpy_aware_eq_bytes_nan_and_containers():

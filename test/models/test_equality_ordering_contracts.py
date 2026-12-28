@@ -54,7 +54,7 @@ def _results(substrate, state, *, with_actual_causation=True):
         out["distinction"] = distinction
         out["mic"] = distinction.cause
         out["mie"] = distinction.effect
-        out["ria"] = distinction.cause.ria
+        out["ria"] = analysis.sia.cause
         out["partition"] = analysis.sia.partition
         out["specified_state"] = analysis.sia.system_state.cause
         out["system_state"] = analysis.sia.system_state
@@ -329,12 +329,12 @@ def test_ordering_families(abc, other):
     from pyphi.models.ces import InducedSubstructure
     from pyphi.models.ces import PhiFold
     from pyphi.models.distinctions import Distinctions
-    from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
+    from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
-    # A cause is ordered against an effect, a null analysis against an
-    # analysis, a view against a structure.
+    # A cause is ordered against an effect and against the analysis of any
+    # purview, a null analysis against an analysis, a view against a structure.
     assert _family(abc["mic"]) is _family(abc["mie"])
-    assert _family(abc["mic"]) is MaximallyIrreducibleCauseOrEffect
+    assert _family(abc["mic"]) is RepertoireIrreducibilityAnalysis
     assert NullSystemIrreducibilityAnalysis._ordering_family is (
         SystemIrreducibilityAnalysis
     )
@@ -362,6 +362,9 @@ def test_ordering_families(abc, other):
             {"mic", "mie"},
             {"mic", "iit3_mic"},
             {"mie", "iit3_mic"},
+            {"mic", "ria"},
+            {"mie", "ria"},
+            {"iit3_mic", "ria"},
             {"ces", "iit3_ces"},
             {"distinction", "iit3_distinction"},
         )

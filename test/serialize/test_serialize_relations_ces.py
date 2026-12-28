@@ -42,11 +42,15 @@ def make_ria(direction, node):
     )
 
 
-def make_distinction(node=0):
+def make_distinction(node=0, purview_margin=None):
     return Distinction(
         mechanism=(node,),
-        cause=MaximallyIrreducibleCause(make_ria(Direction.CAUSE, node)),
-        effect=MaximallyIrreducibleEffect(make_ria(Direction.EFFECT, node)),
+        cause=MaximallyIrreducibleCause.from_analysis(
+            make_ria(Direction.CAUSE, node), purview_margin=purview_margin
+        ),
+        effect=MaximallyIrreducibleEffect.from_analysis(
+            make_ria(Direction.EFFECT, node)
+        ),
     )
 
 
@@ -68,8 +72,7 @@ def test_concrete_relations_round_trips(fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_standalone_relations_share_a_table_by_identity(fmt):
-    d, separate = make_distinction(0), make_distinction(0)
-    separate.cause.purview_margin = 0.5
+    d, separate = make_distinction(0), make_distinction(0, purview_margin=0.5)
     assert d == separate
     other = make_distinction(1)
     rs = ConcreteRelations(

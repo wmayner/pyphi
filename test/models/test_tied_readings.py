@@ -14,6 +14,7 @@ from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.distinctions import _congruent_pairs
+from pyphi.models.mice import MaximallyIrreducibleEffect
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
 from pyphi.relations import AnalyticalRelations
@@ -52,10 +53,9 @@ def _distinction(mechanism, cause, effects):
         for effect, phi in effects.items()
     ]
     ties = [reading.effect for reading in readings]
-    for tie in ties:
-        tie.set_purview_ties(ties)
+    effect = MaximallyIrreducibleEffect.from_analysis(ties[0], ties)
     strongest = max(readings, key=lambda reading: reading.phi)
-    return Distinction(mechanism, strongest.cause, ties[0])
+    return Distinction(mechanism, strongest.cause, effect)
 
 
 def _resolve(*distinctions):

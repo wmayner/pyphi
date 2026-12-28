@@ -130,7 +130,7 @@ def _cards(substrate, state=(0, 1, 1)):
         "distinction": distinction,
         "relations": analysis.ces.relations,
         "mice": distinction.cause,
-        "ria": distinction.cause.ria,
+        "ria": analysis.sia.cause,
         "partition": analysis.sia.partition,
         "system_state": analysis.sia.system_state,
         "fold": analysis.ces.fold([distinction]),

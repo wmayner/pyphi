@@ -231,7 +231,7 @@ def test_mechanism_decisions_keep_precision():
     with config.override(precision=6):
         for ces in [result, serialize.loads(payload)]:
             distinction = ces.distinctions[0]
-            assert distinction and distinction.cause and distinction.cause.ria
+            assert distinction and distinction.cause
 
 
 def test_pickle_discards_process_hashes_and_preserves_read_only_cm():

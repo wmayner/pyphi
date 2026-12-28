@@ -233,9 +233,9 @@ def test_explain_is_total(s):
     with pyphi.config.override(**presets.iit3):
         results.append(iit3.sia(s))  # IIT3SystemIrreducibilityAnalysis
         distinction = iit3.concept(s, (1,))  # Distinction
+        results.append(s.find_mip(Direction.CAUSE, (1,), (0,)))  # RIA
     results.append(distinction)
     results.append(distinction.cause)  # MICE
-    results.append(distinction.cause.ria)  # RIA
 
     transition = examples.prevention_transition()
     account = actual.account(transition, Direction.BIDIRECTIONAL)

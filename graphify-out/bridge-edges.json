@@ -1237,15 +1237,6 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "models_mice_maximallyirreduciblecauseoreffect_phi",
-      "source_file": "pyphi/models/mice.py",
-      "target": "papers_small_phi_integration",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
       "source": "models_mice_maximallyirreducibleeffect",
       "source_file": "pyphi/models/mice.py",
       "target": "papers_mice",
@@ -3203,16 +3194,6 @@
       "label": "MaximallyIrreducibleCauseOrEffect",
       "norm_label": "maximallyirreduciblecauseoreffect",
       "source_file": "pyphi/models/mice.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 59,
-      "file_type": "code",
-      "id": "models_mice_maximallyirreduciblecauseoreffect_phi",
-      "label": ".phi()",
-      "norm_label": ".phi()",
-      "source_file": "pyphi/models/mice.py",
-      "symbol": "MaximallyIrreducibleCauseOrEffect.phi"
     },
     {
       "_origin": "ast",

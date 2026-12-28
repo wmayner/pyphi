@@ -86,9 +86,9 @@ class TestTransitionLabelParity:
 
 
 class TestMiceDistinctionSiaAndPhiFoldParity:
-    """MICE __bool__/signed_phi, Direction indexing, PhiFold.plot, Relations."""
+    """MICE __bool__, Direction indexing, PhiFold.plot, Relations."""
 
-    def test_mice_bool_and_signed_phi_forwarding(self):
+    def test_mice_is_true_if_phi_is_positive(self):
         sub = examples.basic_substrate()
         with config.override(**pyphi.iit4_2026, progress_bars=False):
             sys = pyphi.System(sub, (1, 0, 0))
@@ -96,12 +96,7 @@ class TestMiceDistinctionSiaAndPhiFoldParity:
             pos_mic = sys.mic((1,))
             assert zero_mie.phi == 0.0
             assert bool(zero_mie) is False
-            assert bool(zero_mie.ria) is False
             assert bool(pos_mic) is True
-            assert zero_mie.signed_phi == zero_mie.ria.signed_phi
-            assert zero_mie.signed_normalized_phi == zero_mie.ria.signed_normalized_phi
-            assert pos_mic.signed_phi == pos_mic.ria.signed_phi
-            assert pos_mic.signed_normalized_phi == pos_mic.ria.signed_normalized_phi
 
     def test_direction_indexing_on_distinction_and_sia(self):
         sub = examples.basic_substrate()

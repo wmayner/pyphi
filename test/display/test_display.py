@@ -424,7 +424,9 @@ def _basic_mic():
 
 
 def _basic_ria():
-    return _basic_mic().ria
+    mic = _basic_mic()
+    system = pyphi.examples.basic_system()
+    return system.find_mip(mic.direction, mic.mechanism, mic.purview)
 
 
 def test_ria_describe_structure():

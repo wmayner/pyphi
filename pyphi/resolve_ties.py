@@ -156,18 +156,12 @@ def congruent_distinction_readings[V: _CongruentMice](
     list
         The congruent causes (or effects), each listed once.
     """
-    # The supplied state ties already enumerate one purview. Expanding
-    # each of them again would create a quadratic number of MICE wrappers.
     peers = (
         reading
         for mice in purview_ties or ()
         for reading in getattr(mice, "state_ties", None) or (mice,)
     )
-    candidates: dict[int, V] = {}
-    for reading in chain(state_ties or (), peers):
-        # Separate wrappers can refer to the same underlying analysis.
-        # Keep the first representative, including its selection margins.
-        candidates.setdefault(id(getattr(reading, "ria", reading)), reading)
+    candidates = {id(reading): reading for reading in chain(state_ties or (), peers)}
     return [m for m in candidates.values() if m.is_congruent(system_state_spec)]
 
 

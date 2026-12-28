@@ -81,11 +81,8 @@ def test_xor_disk_hit_preserves_alternative_partition_groups(tmp_path, monkeypat
         cause = ces[(0, 1)].cause
         other = next(t for t in cause.state_ties if t.specified_state.state == (1, 1, 1))
         assert other.num_purview_ties == 0
-        assert other.purview_ties[0] is cause
-        assert len(other.ria.partition_ties) == 2
-        assert all(
-            t.specified_state.state == (1, 1, 1) for t in other.ria.partition_ties
-        )
+        assert len(other.partition_ties) == 2
+        assert all(t.specified_state.state == (1, 1, 1) for t in other.partition_ties)
 
 
 def test_kwargs_bypass_the_cache(tmp_path, monkeypatch):

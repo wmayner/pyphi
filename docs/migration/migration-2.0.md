@@ -138,6 +138,7 @@ message.
 | `subsystem.network` | `system.substrate` |
 | `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `partition_indices`, `partition_unit_labels`, `partitioned_mechanisms` |
 | `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_repertoire(direction, repertoire)`, with `distinction.cause_repertoire` or `distinction.effect_repertoire` |
+| `concept.cause.ria`, `concept.effect.ria` | `distinction.cause`, `distinction.effect`. Each is itself the analysis of the mechanism over its purview |
 | `concept.subsystem`, `sia.subsystem` | removed. Keep the `System`, or use `analysis.system` |
 | `concept.time`, `sia.time`, `sia.small_phi_time` | removed |
 | `concept.cause.damaged_by_cut(subsystem)` | removed. Ask the partition with `partition.splits_mechanism(mechanism)` and `partition.cuts_connections(from_units, to_units)` |

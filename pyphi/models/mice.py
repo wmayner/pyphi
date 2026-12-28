@@ -11,35 +11,25 @@ hold these; together they make up a
 
 from __future__ import annotations
 
-from dataclasses import replace
-from itertools import chain
+from collections.abc import Iterable
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import fields
+from typing import Self
 
-import numpy as np
-
-from pyphi import numerics
 from pyphi.direction import Direction
-from pyphi.display import LOW
-from pyphi.display import Description
-from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import tone_of
 from pyphi.display.mixin import FULL
-from pyphi.display.numbers import format_value
 from pyphi.exceptions import WrongDirectionError
-from pyphi.models import fmt
 from pyphi.models.explanation import Finding
-from pyphi.serializable import Serializable
 
-from . import cmp
-from .pandas import ToPandasMixin
+from .frozen import set_fields
+from .ria import RepertoireIrreducibilityAnalysis
 
 
-class MaximallyIrreducibleCauseOrEffect(
-    Displayable,
-    cmp.Orderable,
-    ToPandasMixin,
-    Serializable,
-):
+@dataclass(frozen=True, eq=False, repr=False, kw_only=True)
+class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
     """The cause or the effect that a mechanism specifies.
 
     This is the base class of :class:`MaximallyIrreducibleCause` and
@@ -48,488 +38,190 @@ class MaximallyIrreducibleCauseOrEffect(
     :meth:`System.mic() <pyphi.system.System.mic>` and
     :meth:`System.mie() <pyphi.system.System.mie>` compute one by itself.
 
-    Its properties are those of the analysis (:attr:`ria`) of the purview that
-    was chosen. It adds the purviews that tied for the choice
-    (:attr:`purview_ties`) and the margin by which the purview was chosen
-    (:attr:`purview_margin`).
+    It is the :class:`analysis <pyphi.models.ria.RepertoireIrreducibilityAnalysis>` of
+    the mechanism over the purview with the greatest φ, and has all the attributes
+    listed there, such as ``phi`` and ``purview``. It adds how that purview was
+    chosen: the purviews that tied (:attr:`purview_ties`) and the margin.
 
-    Notes
-    -----
-    A cause or effect is true in a boolean test when its φ > 0. ``<``, ``>`` and
-    ``max()`` compare φ.
-    """
-
-    def __init__(self, ria):
-        self._ria = ria
-        self._state_ties = None
-        self._partition_ties = None
-        self._purview_ties = None
-        self._purview_margin = None
-
-    @property
-    def phi(self):
-        """φ, the integrated information of this cause or effect.
-
-        How much the mechanism's minimum partition reduces what the mechanism
-        specifies about the purview.
-        """
-        return self._ria.phi
-
-    @property
-    def signed_phi(self):
-        """φ before negative values are set to 0.
-
-        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
-        """
-        return self._ria.signed_phi
-
-    @property
-    def normalized_phi(self):
-        """φ divided by the capacity of the connections that the partition cuts.
-
-        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
-        """
-        return self._ria.normalized_phi
-
-    @property
-    def signed_normalized_phi(self):
-        """Normalized φ before negative values are set to 0, or ``None`` if unknown."""
-        return self._ria.signed_normalized_phi
-
-    @property
-    def direction(self):
-        """``Direction.CAUSE`` or ``Direction.EFFECT``."""
-        return self._ria.direction
-
-    @property
-    def mechanism(self):
-        """The mechanism, as unit indices."""
-        return self._ria.mechanism
-
-    @property
-    def mechanism_label(self):
-        """The labels of the mechanism, showing the current state of each unit."""
-        return self._ria.mechanism_label
-
-    @property
-    def mechanism_state(self):
-        """The current state of each unit in the mechanism."""
-        return self._ria.mechanism_state
-
-    @property
-    def purview(self):
-        """The purview with the greatest φ, as unit indices."""
-        return self._ria.purview
-
-    @property
-    def purview_label(self):
-        """The labels of the purview, showing the state specified for each unit."""
-        return self.ria.purview_label
-
-    @property
-    def purview_units(self):
-        """The units of the purview in their specified states.
-
-        A frozen set of :class:`~pyphi.models.state_specification.UnitState`.
-        """
-        return self.ria.purview_units
-
-    @property
-    def current_state(self):
-        """The current state of each unit in the purview.
-
-        It can differ from the state that the mechanism specifies for them,
-        which is ``specified_state.state``.
-        """
-        return self._ria.current_state
-
-    @property
-    def mip(self):
-        """The minimum partition of the mechanism and purview.
-
-        It is the partition that makes the least difference to what the
-        mechanism specifies about the purview. The same as :attr:`partition`.
-        """
-        return self._ria.partition
-
-    @property
-    def repertoire(self):
-        """The unpartitioned probabilities that φ is computed from.
-
-        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
-        """
-        return self._ria.repertoire
-
-    @property
-    def partitioned_repertoire(self):
-        """The same probabilities as :attr:`repertoire`, under the minimum partition."""
-        return self._ria.partitioned_repertoire
-
-    @property
-    def selectivity(self):
-        """The probability of the specified state, given the mechanism's state."""
-        return self._ria.selectivity
-
-    @property
-    def specified_state(self):
-        """The purview state that the mechanism specifies.
-
-        A :class:`~pyphi.models.state_specification.StateSpecification`. The
-        state itself is ``specified_state.state``, and the states that tie with
-        it are in ``specified_state.ties``. ``None`` under IIT 3.0, which
-        specifies no states.
-        """
-        return self._ria.specified_state
-
-    @property
-    def ria(self):
-        """The analysis of the mechanism over the chosen purview."""
-        return self._ria
-
-    @property
-    def unit_labels(self):
-        """The labels of the units, as a :class:`~pyphi.labels.UnitLabels`."""
-        return self.ria.unit_labels
-
-    @property
-    def partition(self):
-        """The minimum partition of the mechanism and purview."""
-        return self.ria.partition
-
-    @property
-    def reasons(self):
-        """Why φ is 0 without a full search, or ``None``.
-
-        One or more :class:`~pyphi.models.explanation.NullResultReason`.
-        """
-        return self.ria.reasons
-
-    @property
-    def purview_margin(self):
-        """How far the nearest competing purview was from being chosen instead.
-
-        The difference between φ here and the largest φ of any other candidate. If
-        it is small, a slight change in the transition probabilities could change
-        the purview, and with it the relations, while φ hardly changes.
+    Attributes
+    ----------
+    purview_margin : float or None
+        How far the nearest competing purview was from being chosen instead: the
+        difference between φ here and the largest φ of any other candidate. If it is
+        small, a slight change in the transition probabilities could change the
+        purview, and with it the relations, while φ hardly changes.
 
         It is 0 when another candidate has the same φ, even if a further rule then
         decided between them, as under IIT 3.0, which prefers the larger purview.
         ``None`` when there was no other candidate, or when
-        ``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``. The margin is
-        ignored when comparing objects for equality.
+        ``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``.
 
         By default, a purview with a unit that has no connection with the mechanism
         is not a candidate, because φ is at least as large without this unit. Its φ
         can still be larger than that of the nearest competing candidate.
         :meth:`System.find_mip() <pyphi.system.System.find_mip>` computes φ for any
         purview.
-        """
-        return self._purview_margin
 
-    @purview_margin.setter
-    def purview_margin(self, value):
-        self._purview_margin = None if value is None else float(value)
+    Notes
+    -----
+    A cause or effect is true in a boolean test when its φ > 0. ``<``, ``>`` and
+    ``max()`` compare φ. Two of them are equal when their analyses are; ties and
+    margins are not compared.
+    """
 
-    @property
-    def partition_margin(self):
-        """How far the nearest competing partition was from being chosen instead.
+    purview_margin: float | None = field(default=None, compare=False)
+    _purview_ties: tuple[MaximallyIrreducibleCauseOrEffect, ...] | None = field(
+        default=None, init=False, compare=False
+    )
 
-        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
-        """
-        return self.ria.partition_margin
-
-    @property
-    def state_margin(self):
-        """How far the nearest competing state was from being specified instead.
-
-        See :attr:`StateSpecification.state_margin
-        <pyphi.models.state_specification.StateSpecification.state_margin>`.
-        """
-        return self.ria.state_margin
-
-    @property
-    def effectively_tied(self):
-        """Whether the purview, state or partition was chosen from a tie.
-
-        True if some alternative scores the same as the one chosen, at the
-        precision of the analysis.
-        """
-        return (
-            self.purview_margin is not None
-            and numerics.eq(
-                float(self.purview_margin), 0.0, precision=self.ria.precision
-            )
-        ) or self.ria.effectively_tied
-
-    def explain(self):
-        """Explain what determined φ.
-
-        Returns
-        -------
-        Explanation
-            The purview, minimum partition and margins, or why the result is
-            null.
-        """
-        explanation = self.ria.explain()
-        if self.purview_margin is None:
-            return explanation
-        margin = Finding(
-            kind="purview_margin",
-            label="Purview selection margin (φ)",
-            value=self.purview_margin,
-            tone=tone_of(self.direction),
-        )
-        # The analysis of the purview doesn't know about the other purviews.
-        tied = Finding(
-            kind="effectively_tied",
-            label="Selection effectively tied",
-            value=self.effectively_tied,
-        )
-        findings = [f for f in explanation.findings if f.kind != tied.kind]
-        return replace(explanation, findings=(*findings, margin, tied))
-
-    def diff(self, other):
-        """Compare this cause or effect with another and return what changed.
+    @classmethod
+    def from_analysis(
+        cls,
+        analysis: RepertoireIrreducibilityAnalysis,
+        purview_ties: Iterable[RepertoireIrreducibilityAnalysis] = (),
+        purview_margin: float | None = None,
+    ) -> Self:
+        """Return the cause or effect that the analysis of the chosen purview gives.
 
         Parameters
         ----------
-        other : MaximallyIrreducibleCauseOrEffect or RepertoireIrreducibilityAnalysis
-            The cause or effect to compare with.
+        analysis : RepertoireIrreducibilityAnalysis
+            The analysis of the mechanism over the chosen purview.
+        purview_ties : Iterable[RepertoireIrreducibilityAnalysis], optional
+            The analyses of all purviews that tie, including the chosen one. By
+            default there is no tie.
+        purview_margin : float, optional
+            The ``purview_margin``.
 
         Returns
         -------
-        ResultDiff
-            The change in φ from this object to ``other`` (``delta_phi``), and
-            whether the purview and the minimum partition changed.
+        MaximallyIrreducibleCauseOrEffect
+            The cause or effect. The analyses that tie with it in state, partition
+            or purview become causes or effects too, with the same margin.
 
         Raises
         ------
-        TypeError
-            If ``other`` is neither of these types.
+        WrongDirectionError
+            If this is called for a cause and the analysis is of an effect, or the
+            other way around.
         """
-        other_ria = other.ria if hasattr(other, "ria") else other
-        return self.ria.diff(other_ria)
-
-    @property
-    def state_ties(self):
-        """This cause or effect, and one for each other state that ties with its own.
-
-        They have the same purview. States tie when the mechanism specifies them
-        equally strongly and with the same φ.
-        """
-        if self._state_ties is None:
-            self._state_ties = (
-                self,
-                *tuple(
-                    type(self)(tie) for tie in self.ria.state_ties if tie is not self.ria
-                ),
+        names = [f.name for f in fields(RepertoireIrreducibilityAnalysis) if f.init]
+        purviews = tuple(purview_ties)
+        # Tied analyses refer to each other, through tuples that they share.
+        groups = {id(purviews): purviews}
+        converted = {}
+        remaining = [analysis, *purviews]
+        while remaining:
+            ria = remaining.pop()
+            if id(ria) in converted:
+                continue
+            values = {name: getattr(ria, name) for name in names}
+            converted[id(ria)] = ria, cls(**values, purview_margin=purview_margin)
+            for ties in (ria._state_ties, ria._partition_ties):
+                if ties is not None and id(ties) not in groups:
+                    groups[id(ties)] = ties
+                    remaining.extend(ties)
+        shared = {
+            key: tuple(converted[id(ria)][1] for ria in ties)
+            for key, ties in groups.items()
+        }
+        for ria, result in converted.values():
+            set_fields(
+                result,
+                _state_ties=shared.get(id(ria._state_ties)),
+                _partition_ties=shared.get(id(ria._partition_ties)),
+                _purview_ties=shared[id(purviews)] if len(purviews) > 1 else None,
             )
-        return self._state_ties
+        return converted[id(analysis)][1]
 
     @property
-    def num_state_ties(self):
-        """How many other states tie with the one shown."""
-        return self.ria.num_state_ties
+    def mip(self):
+        """The minimum partition of the mechanism and purview.
 
-    @property
-    def partition_ties(self):
-        """This cause or effect, and one for each other partition that ties with its own.
-
-        See :attr:`RepertoireIrreducibilityAnalysis.partition_ties
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.partition_ties>`.
+        It is the partition that makes the least difference to what the
+        mechanism specifies about the purview. The same as ``partition``.
         """
-        if self._partition_ties is None:
-            self._partition_ties = (
-                self,
-                *tuple(
-                    type(self)(tie)
-                    for tie in self.ria.partition_ties
-                    if tie is not self.ria
-                ),
-            )
-        return self._partition_ties
+        return self.partition
 
     @property
-    def num_partition_ties(self):
-        """How many other partitions tie with the one shown."""
-        return self.ria.num_partition_ties
-
-    @property
-    def purview_ties(self):
+    def purview_ties(self) -> tuple[MaximallyIrreducibleCauseOrEffect, ...]:
         """This cause or effect, and one for each other purview that ties with its own.
 
         These are the purviews that remain tied after every rule in
         ``config.formalism.iit.purview_tie_resolution``. A purview with the same
         φ that one of the rules excluded is not listed, although it makes
-        :attr:`purview_margin` 0. ``None`` if ties were not recorded.
+        ``purview_margin`` 0.
         """
-        return self._purview_ties
-
-    def set_purview_ties(self, ties, margin=None):
-        """Record the tied purviews and the margin of the choice among purviews.
-
-        Both are also recorded on the other states and partitions that tie with
-        this one, because they have the same purview and the same φ.
-
-        Parameters
-        ----------
-        ties : Iterable[MaximallyIrreducibleCauseOrEffect]
-            The whole group, including this object.
-        margin : float, optional
-            The :attr:`purview_margin`.
-        """
-        ties = ties if isinstance(ties, list) else tuple(ties)
-        for tie in chain(self.state_ties, self.partition_ties):
-            tie._purview_ties = ties
-            tie.purview_margin = margin
+        return (self,) if self._purview_ties is None else self._purview_ties
 
     @property
-    def num_purview_ties(self):
-        """How many other purviews tie with the one shown.
+    def num_purview_ties(self) -> int:
+        """How many other purviews tie with the one shown."""
+        return 0 if self._purview_ties is None else len(self._purview_ties) - 1
 
-        NaN if ties were not recorded.
-        """
-        ties = self.purview_ties
-        return np.nan if ties is None else len(ties) - 1
-
-    def is_congruent(self, specified_state):
-        """Return whether the specified state agrees with another specified state.
-
-        Parameters
-        ----------
-        specified_state : StateSpecification
-            A specified state in the same direction, such as
-            ``sia.system_state.cause`` for a cause.
-
-        Returns
-        -------
-        bool
-            True if the two have the same direction and give the same state to
-            every unit that they share.
-        """
-        return self.ria.is_congruent(specified_state)
-
-    def _describe(self, verbosity: int) -> Description:
-        direction_label = (
-            self.direction.name.title() if self.direction is not None else ""
+    def _margins(self) -> list[Finding]:
+        purview = Finding(
+            kind="purview_margin",
+            label="Purview selection margin (φ)",
+            value=self.purview_margin,
+            tone=tone_of(self.direction),
         )
-        title = f"MaximallyIrreducible{direction_label}"
-        compact = f"{title}({fmt.SMALL_PHI}={format_value(self.phi)})"
-        if verbosity == LOW:
-            return Description(title=title, compact=compact)
-        # The sections of the analysis, with what the choice among purviews adds.
-        sections = []
-        for section in self.ria._describe(verbosity).sections:
-            rows = [
-                replace(row, value=self.effectively_tied)
-                if row.label == "Effectively tied"
-                else row
-                for row in section.rows
-            ]
-            if section.label == "Ties":
-                rows.append(Row("Purview ties", self.num_purview_ties))
-                if verbosity >= FULL and self.purview_margin is not None:
-                    rows.append(Row("Purview margin", self.purview_margin))
-            sections.append(replace(section, rows=tuple(rows)))
-        return Description(title=title, sections=tuple(sections), compact=compact)
+        return [*super()._margins(), purview]
 
-    def order_by(self):
-        """Return the value that comparison operators use, which is φ."""
-        return self.ria.order_by()
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, MaximallyIrreducibleCauseOrEffect):
-            return NotImplemented
-        return self.ria == other.ria
-
-    def __hash__(self):
-        return hash(self._ria)
-
-    def __bool__(self) -> bool:
-        """A MICE is ``True`` if φ > 0."""
-        return bool(self.ria)
-
-    def to_dict(self):
-        """Return the attributes of the cause or effect as a dictionary.
-
-        Returns
-        -------
-        dict[str, Any]
-            The attributes of :attr:`ria` and the :attr:`purview_margin`.
-        """
-        return {**self.ria.to_dict(), "purview_margin": self.purview_margin}
+    def _ties_rows(self, verbosity: int) -> tuple[Row, ...]:
+        rows = [
+            *super()._ties_rows(verbosity),
+            Row("Purview ties", self.num_purview_ties),
+        ]
+        if verbosity >= FULL and self.purview_margin is not None:
+            rows.append(Row("Purview margin", self.purview_margin))
+        return tuple(rows)
 
     def _pandas_record(self):
-        record = self.ria._pandas_record()
-        record["purview_margin"] = (
-            None if self.purview_margin is None else float(self.purview_margin)
-        )
-        record["effectively_tied"] = self.effectively_tied
-        return record
+        return {**super()._pandas_record(), "purview_margin": self.purview_margin}
 
 
+@dataclass(frozen=True, eq=False, repr=False, kw_only=True)
 class MaximallyIrreducibleCause(MaximallyIrreducibleCauseOrEffect):
     """The maximally irreducible cause (MIC) that a mechanism specifies.
 
     It is the cause purview with the greatest φ, in the state that the mechanism
     specifies for it. ``distinction.cause`` holds one, and
-    :meth:`System.mic() <pyphi.system.System.mic>` computes one by itself.
-
-    Parameters
-    ----------
-    ria : RepertoireIrreducibilityAnalysis
-        The analysis of the mechanism over that purview, in the cause direction.
+    :meth:`System.mic() <pyphi.system.System.mic>` computes one by itself. Its
+    attributes are those of :class:`MaximallyIrreducibleCauseOrEffect`.
 
     Raises
     ------
     WrongDirectionError
-        If ``ria`` is in the effect direction.
+        If ``direction`` is not ``Direction.CAUSE``.
     """
 
-    def __init__(self, ria):
-        if ria.direction != Direction.CAUSE:
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.direction != Direction.CAUSE:
             raise WrongDirectionError(
-                "A MIC must be initialized with a RIA in the cause direction."
+                "a maximally irreducible cause must have the direction CAUSE"
             )
-        super().__init__(ria)
-
-    def order_by(self):
-        """Return the value that comparison operators use, which is φ."""
-        return self.ria.order_by()
-
-    @property
-    def direction(self):
-        """``Direction.CAUSE``."""
-        return self._ria.direction
 
 
+@dataclass(frozen=True, eq=False, repr=False, kw_only=True)
 class MaximallyIrreducibleEffect(MaximallyIrreducibleCauseOrEffect):
     """The maximally irreducible effect (MIE) that a mechanism specifies.
 
     It is the effect purview with the greatest φ, in the state that the
     mechanism specifies for it. ``distinction.effect`` holds one, and
-    :meth:`System.mie() <pyphi.system.System.mie>` computes one by itself.
-
-    Parameters
-    ----------
-    ria : RepertoireIrreducibilityAnalysis
-        The analysis of the mechanism over that purview, in the effect
-        direction.
+    :meth:`System.mie() <pyphi.system.System.mie>` computes one by itself. Its
+    attributes are those of :class:`MaximallyIrreducibleCauseOrEffect`.
 
     Raises
     ------
     WrongDirectionError
-        If ``ria`` is in the cause direction.
+        If ``direction`` is not ``Direction.EFFECT``.
     """
 
-    def __init__(self, ria):
-        if ria.direction != Direction.EFFECT:
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.direction != Direction.EFFECT:
             raise WrongDirectionError(
-                "A MIE must be initialized with a RIA in the effect direction."
+                "a maximally irreducible effect must have the direction EFFECT"
             )
-        super().__init__(ria)
-
-    @property
-    def direction(self):
-        """``Direction.EFFECT``."""
-        return self._ria.direction

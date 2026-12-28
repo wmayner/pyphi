@@ -152,6 +152,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `StateSpecification.intrinsic_information`, `runner_up_intrinsic_information` | `intrinsic_specification`, `runner_up_intrinsic_specification` |
 | `System.intrinsic_information(...)`, `pyphi.core.repertoire_algebra.intrinsic_information`, `pyphi.formalism.iit4.system_intrinsic_information` | `System.intrinsic_specification`, `repertoire_algebra.intrinsic_specification`, `iit4.system_intrinsic_specification` |
 | `ria.purview_state`, `mice.purview_state`, and the `purview_state` column of `to_pandas()` | `current_state` |
+| `distinction.cause.ria`, `distinction.effect.ria` | `distinction.cause`, `distinction.effect`. Each is itself a `RepertoireIrreducibilityAnalysis` |
+| `MaximallyIrreducibleCause(ria)`, `MaximallyIrreducibleEffect(ria)` | `MaximallyIrreducibleCause.from_analysis(ria)`, `MaximallyIrreducibleEffect.from_analysis(ria)` |
 | `Distinctions(concepts=...)`, `.concepts` | `Distinctions(distinctions=...)`; the object is a sequence of distinctions, so iterate or index it |
 | `analysis.ces` under IIT 3.0 was a `ResolvedDistinctions` (`len(analysis.ces)`, `analysis.ces.phis`) | always a `CauseEffectStructure`; the distinctions are `analysis.ces.distinctions` |
 | `pyphi.models.Concept`, `System.null_concept`, and the short `pyphi.convert` names (`b2l`, `sbn2sbs`, ...), which rc3 kept as aliases | removed. {doc}`migration-2.0` has the new names |
