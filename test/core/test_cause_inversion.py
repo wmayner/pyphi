@@ -16,6 +16,7 @@ from pyphi.core.tpm.marginalization import cause_marginal
 from pyphi.macro import macro_tpms
 from pyphi.macro import micro_unit
 from pyphi.substrate import Substrate
+from test.example_substrates import noisy_copy_grid
 
 from .inversion_oracle import dense_cause_marginal_reference as _dense_factors
 
@@ -323,6 +324,22 @@ def test_intractable_contraction_is_refused_before_it_starts(monkeypatch):
     monkeypatch.setattr(marginalization, "_multiply", no_product)
     with pytest.raises(exceptions.IntractableCauseInversionError, match="more than 8 n"):
         cause_marginal(tpm, state=(0,) * 6, unit_indices=(0,))
+
+
+def test_the_order_of_the_sums_does_not_change_the_average(monkeypatch):
+    """A grid of 6 by 6 units with inputs from themselves and the four next to them."""
+    rng = np.random.default_rng(8)
+    parents = [noisy_copy_grid(6)[0].tpm.parents(unit) for unit in range(36)]
+    tables = [_normalized(rng.random((2,) * (len(p) + 1)) + 1e-3) for p in parents]
+    tpm = FactoredTPM.from_factors(tables, parents)
+    expected = cause_marginal(tpm, state=(0,) * 36, unit_indices=(0, 1))
+    # Only the order from the ends of the grid keeps the tables so small.
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 2**13)
+    actual = cause_marginal(tpm, state=(0,) * 36, unit_indices=(0, 1))
+    for unit in (0, 1):
+        np.testing.assert_allclose(
+            actual.compact_factor(unit), expected.compact_factor(unit), rtol=1e-13
+        )
 
 
 def test_cause_marginals_value_semantics():

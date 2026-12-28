@@ -12,6 +12,7 @@ from pyphi.core._elimination import elimination_order
 from pyphi.core._elimination import log_probability
 from pyphi.core._elimination import log_sum
 from pyphi.core._elimination import most_probable
+from test.example_substrates import noisy_copy_grid
 
 
 def test_order_of_a_chain_starts_at_an_end():
@@ -23,21 +24,38 @@ def test_order_of_a_chain_starts_at_an_end():
     )
 
 
-def test_order_by_the_second_rule_if_the_first_makes_a_large_table(monkeypatch):
-    """Four units in a ring, with 3, 2, 3 and 4 states.
+@pytest.mark.parametrize(
+    ("states", "first", "best"),
+    [
+        # The second rule. Unit 1 connects the fewest states, those of units 0 and 2.
+        (
+            (2, 3, 3, 3),
+            [(0, 18), (1, 27), (2, 9), (3, 3)],
+            [(1, 18), (0, 18), (2, 9), (3, 3)],
+        ),
+        # The third rule. The row is 0, 1, 3, 2, and unit 2 is the farthest from unit 0.
+        (
+            (3, 2, 3, 4),
+            [(1, 18), (0, 36), (2, 12), (3, 4)],
+            [(2, 24), (3, 24), (1, 6), (0, 3)],
+        ),
+    ],
+)
+def test_other_orders_if_the_first_makes_a_large_table(monkeypatch, states, first, best):
+    """Four units in a ring, and the entries of each unit's table.
 
-    The smallest table is that of unit 1 with 3 * 2 * 3 entries. After that, one of
-    3 * 3 * 4 is needed. Unit 0 connects fewer states: those of units 1 and 3.
+    The unit with the smallest table connects two others that have many states.
     """
     scopes = [(0, 1), (1, 2), (2, 3), (3, 0)]
-    sizes = {0: 3, 1: 2, 2: 3, 3: 4}
-    assert elimination_order(scopes, sizes, 36) == ((1, 0, 2, 3), 18 + 36 + 12 + 4)
-    assert elimination_order(scopes, sizes, 35) == ((0, 1, 2, 3), 24 + 24 + 12 + 4)
-    assert elimination_order(scopes, sizes, 24) is not None
-    assert elimination_order(scopes, sizes, 23) is None
-    # If there are many entries, the order with fewer of them is used.
-    monkeypatch.setattr(_elimination, "_FEW_ENTRIES", 69)
-    assert elimination_order(scopes, sizes, 36) == ((0, 1, 2, 3), 24 + 24 + 12 + 4)
+    sizes = dict(enumerate(states))
+    (first, large), (best, small) = (zip(*order, strict=True) for order in (first, best))
+    assert elimination_order(scopes, sizes, max(large)) == (first, sum(large))
+    assert elimination_order(scopes, sizes, max(large) - 1) == (best, sum(small))
+    assert elimination_order(scopes, sizes, max(small)) == (best, sum(small))
+    assert elimination_order(scopes, sizes, max(small) - 1) is None
+    # If there are many entries, the order with the fewest of them is used.
+    monkeypatch.setattr(_elimination, "_FEW_ENTRIES", sum(large) - 1)
+    assert elimination_order(scopes, sizes, max(large)) == (best, sum(small))
 
 
 def test_units_that_are_kept():
@@ -48,6 +66,19 @@ def test_units_that_are_kept():
     order = elimination_order(scopes, sizes, keep=(0, 4))
     assert order == ((1, 2, 3), 2 * 2 * 3 + 2 * 3 * 2 + 2 * 2 * 2)
     assert elimination_order(scopes, sizes, keep=range(5)) == ((), 0)
+
+
+def test_a_grid_is_eliminated_from_its_ends():
+    """Units on a grid of 10 by 10, with inputs from themselves and the four next to them.
+
+    Then no table has more than 2²¹ entries. The other rules need one with 2²⁸.
+    """
+    grid, _ = noisy_copy_grid(10)
+    scopes = [grid.tpm.parents(unit) for unit in range(100)]
+    keep = scopes[55]
+    order = elimination_order(scopes, dict.fromkeys(range(100), 2), 2**21, keep)
+    assert order is not None
+    assert sorted(order.units) == [i for i in range(100) if i not in keep]
 
 
 def random_product(rng, values):

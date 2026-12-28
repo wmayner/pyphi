@@ -1,0 +1,1 @@
+IIT 4.0 can analyze larger grids. The average over the previous states of the units outside a system is now possible in a grid of 12 by 12 units in which each unit has inputs from itself and the four next to it, and `mip_search="UPPER_BOUND"` can search all units of a grid of 10 by 10. Before, a grid of 10 by 10 was too much for both.
