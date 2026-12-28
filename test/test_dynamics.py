@@ -23,11 +23,18 @@ from pyphi.exceptions import NonConvergenceError
 
 @pytest.mark.parametrize("layout,seed", [("state-by-unit", 42), ("state-by-state", 0)])
 def test_simulate_reproduces_ising_stationary_distribution(layout, seed):
-    """Both independent binary draws and joint inverse-CDF draws must
-    reproduce the saved analytical distribution of this Ising system."""
-    joint = np.load("test/data/ising_tpm.npy")
-    expected = np.load("test/data/ising_stationary_distribution.npy")
-    states = list(utils.all_states(int(np.log2(len(joint)))))
+    """Both independent binary draws and joint inverse-CDF draws must reproduce the
+    distribution of a ring of four units that are updated together."""
+    ring = np.roll(np.eye(4), 1, axis=0)
+    weights = 0.6 * np.eye(4) + 0.5 * (ring + ring.T)
+    states = list(utils.all_states(4))
+    signs = 2 * np.array(states) - 1
+    fields = signs @ weights
+    on = 1 / (1 + np.exp(-fields))
+    joint = np.where(signs[None] > 0, on[:, None], 1 - on[:, None]).prod(axis=-1)
+    # With symmetric weights this satisfies detailed balance, p(x)p(y | x) = p(y)p(x | y).
+    expected = np.cosh(fields / 2).prod(axis=1)
+    expected /= expected.sum()
     if layout == "state-by-state":
         labels = pd.MultiIndex.from_tuples(states)
         tpm = pd.DataFrame(joint, index=labels, columns=labels)
@@ -38,7 +45,6 @@ def test_simulate_reproduces_ising_stationary_distribution(layout, seed):
     steps = 200_000
     path = simulate(tpm, initial_state=states[0], timesteps=steps, seed=seed)
     assert len(path) == steps
-    # The saved distribution uses little-endian state order.
     counts = Counter(path)
     assert counts.keys() <= set(states)
     empirical = np.array([counts[state] for state in states]) / steps
