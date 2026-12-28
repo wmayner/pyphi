@@ -529,9 +529,9 @@ def _sia(transition, direction, **options):
 
     𝒜 is the smallest value of :func:`account_distance` over the partitions, between
     the accounts before and after the partition. It is 0, and no partition is
-    evaluated, if the transition is empty, is not weakly connected or has no causal
-    links. With ``shortcircuit_sia``, the search stops at the first partition with a
-    value of 0 or less.
+    evaluated, if the transition is empty or has no causal links, and for both
+    directions together also if it is not weakly connected. With ``shortcircuit_sia``,
+    the search stops at the first partition with a value of 0 or less.
 
     Parameters
     ----------
@@ -553,11 +553,14 @@ def _sia(transition, direction, **options):
         log.info("Transition %s is empty; returning null SIA immediately.", transition)
         return _null_ac_sia(transition, direction, reasons=[NullResultReason.NO_SYSTEM])
 
-    if not connectivity.is_weak(transition.substrate.cm, transition.unit_indices):
-        log.info(
-            "%s is not strongly/weakly connected; returning null SIA immediately.",
-            transition,
-        )
+    # A partition of the causes or of the effects then separates the unconnected units
+    # and severs nothing. The partitions for one direction need not include it: they
+    # can't separate a unit that is only in the purviews (Albantakis et al. 2019,
+    # Eqs. A1-A3).
+    if direction is Direction.BIDIRECTIONAL and not connectivity.is_weak(
+        transition.substrate.cm, transition.unit_indices
+    ):
+        log.info("%s is not weakly connected; returning null SIA.", transition)
         return _null_ac_sia(
             transition, direction, reasons=[NullResultReason.NO_WEAK_CONNECTIVITY]
         )
