@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
+import pyphi
+from pyphi import Substrate
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -23,6 +26,19 @@ def test_sia_to_pandas_series_has_phi():
         sia = substrate.sia(state)
     s = _one_row(sia.to_pandas())
     assert float(s["phi"]) == float(sia.phi)
+
+
+def test_tables_of_several_analyses_can_be_joined():
+    """A missing number is NaN, so a column has the same type in every table."""
+    integrated = pyphi.System(examples.basic_substrate(), examples.basic_state())
+    reducible = pyphi.System(Substrate([[0.0, 0.0], [1.0, 1.0]] * 2), (1, 1))
+    with config.override(**presets.iit4_2026):
+        tables = [system.sia().to_pandas() for system in (integrated, reducible)]
+    assert tables[0].partition_margin[0] >= 0
+    # pandas warns if a missing number has another type, and warnings are errors here.
+    joined = pd.concat(tables)
+    assert joined.partition_margin.dtype == float
+    assert np.isnan(joined.partition_margin.iloc[1])
 
 
 def test_iit3_sia_to_pandas_series_has_phi():

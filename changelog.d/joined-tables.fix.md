@@ -1,0 +1,1 @@
+A missing number in the table of a result is `NaN`, also if its column has no other number. Before, joining the tables of an analysis with a partition margin and one without it gave a warning from pandas.

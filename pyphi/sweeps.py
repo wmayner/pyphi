@@ -40,6 +40,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
+from pyphi.models.pandas import NUMERIC_COLUMNS
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality
@@ -464,24 +465,6 @@ _DISTINCTIONS_COLUMNS = (
     "system_fingerprint",
     *ReadingQuality.__annotations__,
 )
-_NUMERIC_COLUMNS = frozenset(
-    {
-        "phi",
-        "normalized_phi",
-        "signed_phi",
-        "signed_normalized_phi",
-        "cause_phi",
-        "effect_phi",
-        "intrinsic_information",
-        "partition_margin",
-        "cause_state_margin",
-        "effect_state_margin",
-        "big_phi",
-        "n_distinctions",
-        "sum_phi_d",
-        "sum_phi_r",
-    }
-)
 
 
 def _columns(compute: Any) -> tuple[str, ...]:
@@ -554,7 +537,7 @@ def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
     for name, values in frame.items():
         if values.dtype != object:
             continue
-        if columns and name in _NUMERIC_COLUMNS:
+        if columns and name in NUMERIC_COLUMNS:
             frame[name] = values.astype(float)
         else:
             frame[name] = values.where(values.notna(), None)

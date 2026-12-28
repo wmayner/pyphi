@@ -84,6 +84,36 @@ def plain_record(**values: Any) -> dict[str, Any]:
 
 _DISTRIBUTION_COLUMNS = ["direction", "kind", "purview", "state", "probability"]
 
+_SIDE_NUMBERS = (
+    "phi",
+    "state_margin",
+    "intrinsic_specification",
+    "intrinsic_differentiation",
+)
+# The columns with numbers that can be missing.
+NUMERIC_COLUMNS = frozenset(
+    {
+        *_SIDE_NUMBERS,
+        *(f"{side}_{name}" for side in ("cause", "effect") for name in _SIDE_NUMBERS),
+        "normalized_phi",
+        "signed_phi",
+        "signed_normalized_phi",
+        "pre_specificity_phi",
+        "intrinsic_information",
+        "integrated_fraction",
+        "partition_margin",
+        "purview_margin",
+        "exclusion_margin",
+        "big_phi",
+        "n_distinctions",
+        "sum_phi_d",
+        "sum_phi_r",
+        "composition_gap_upper_bound",
+        "composition_search_nodes",
+        "composition_search_work",
+    }
+)
+
 
 def records_to_frame(
     rows: Iterable[Mapping[str, Any]],
@@ -91,6 +121,9 @@ def records_to_frame(
     columns: list[str] | None = None,
 ) -> pd.DataFrame:
     """Return a table with one row for each record.
+
+    A missing number is NaN, also if its column has no other number. The tables of
+    several results then have the same types of columns and can be joined.
 
     Parameters
     ----------
@@ -112,6 +145,9 @@ def records_to_frame(
     frame = pd.DataFrame(
         list(rows), columns=None if columns is None else pd.Index(columns)
     )
+    for name in NUMERIC_COLUMNS.intersection(frame.columns):
+        if frame[name].dtype == object:
+            frame[name] = frame[name].astype(float)
     if index is not None:
         frame = frame.set_index(index)
     return frame
@@ -223,9 +259,7 @@ class ToPandasMixin:
         return self._to_pandas()
 
     def _to_pandas(self) -> pd.DataFrame:
-        import pandas as pd
-
-        return pd.DataFrame([dict(self._pandas_record())])
+        return records_to_frame([self._pandas_record()])
 
     def _pandas_record(self) -> Mapping[str, Any]:
         raise NotImplementedError(type(self).__name__)
