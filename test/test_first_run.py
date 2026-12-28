@@ -95,11 +95,14 @@ def test_missing_pot_names_the_emd_extra(monkeypatch):
         backend.ot  # noqa: B018
 
 
-def test_pyphi_mcp_without_its_dependency_says_how_to_install_it(monkeypatch, capsys):
+@pytest.mark.parametrize("package", ["mcp", "anyio"])
+def test_pyphi_mcp_without_its_dependency_says_how_to_install_it(
+    package, monkeypatch, capsys
+):
     import pyphi.mcp
 
     monkeypatch.delitem(sys.modules, "pyphi.mcp.server", raising=False)
-    _without(monkeypatch, "mcp")
+    _without(monkeypatch, package)
     assert pyphi.mcp.main(["--help"]) == 1
     assert "pyphi[mcp]" in capsys.readouterr().err
 

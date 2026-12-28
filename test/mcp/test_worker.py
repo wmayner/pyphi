@@ -6,12 +6,12 @@ import sys
 import time
 from queue import LifoQueue
 
-import anyio
 import psutil
 import pytest
 
 pytest.importorskip("mcp")
 
+import anyio
 from mcp import McpError
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
