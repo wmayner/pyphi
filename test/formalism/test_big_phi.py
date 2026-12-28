@@ -249,6 +249,28 @@ def test_iit3_partitioned_distinctions_are_in_order():
         assert mechs == sorted(mechs, key=lambda m: (len(m), m))
 
 
+@pytest.mark.parametrize(("ignore_new", "phi"), [(False, 11 / 30), (True, 5 / 12)])
+def test_iit3_phi_with_and_without_new_concepts(ignore_new, phi):
+    """Some partitions of this system create a concept, which counts by default."""
+    tpm = [
+        [1, 0, 1],
+        [0, 0, 0],
+        [1, 0, 0],
+        [1, 0, 0],
+        [1, 1, 1],
+        [0, 1, 0],
+        [0, 0, 1],
+        [0, 1, 1],
+    ]
+    options = {
+        "ces_measure": "SUM_SMALL_PHI",
+        "assume_partitions_cannot_create_new_concepts": ignore_new,
+    }
+    with config.override({**presets.iit3, **options}):
+        sia = System(Substrate(tpm), (0, 1, 0)).sia()
+    assert float(sia.phi) == pytest.approx(phi, abs=1e-5)
+
+
 @skip_if_no_emd_backend
 @pytest.mark.parametrize(
     ("scheme", "phi"),

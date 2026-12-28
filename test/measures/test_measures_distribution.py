@@ -452,6 +452,16 @@ def test_absolute_intrinsic_difference(pq, answer):
     assert np.allclose(distribution.absolute_intrinsic_difference(*pq), answer)
 
 
+def test_absolute_intrinsic_difference_of_a_negative_term():
+    """The term of the first state is negative, and larger than the others."""
+    p = np.array([0.3] + 7 * [0.1])
+    q = np.array([0.86] + 7 * [0.02])
+    assert distribution.intrinsic_difference(p, q) == pytest.approx(0.1 * np.log2(5))
+    assert distribution.absolute_intrinsic_difference(p, q) == pytest.approx(
+        0.3 * np.log2(0.86 / 0.3)
+    )
+
+
 class TestDistanceResult:
     """Test suite for DistanceResult class and type preservation."""
 
