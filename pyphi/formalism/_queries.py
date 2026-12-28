@@ -493,17 +493,6 @@ def _check_bounds(result: MaximallyIrreducibleCauseOrEffect, system: System) -> 
 # ---- distinctions ----
 
 
-def directional_purviews(
-    system: System, purviews: Any, cause_purviews: Any, effect_purviews: Any
-) -> tuple[Any, Any]:
-    """Return the indices of the purviews to consider for causes and for effects."""
-    cause, effect = (
-        unit_groups(system._coerce_units, purviews if given is None else given)
-        for given in (cause_purviews, effect_purviews)
-    )
-    return cause, effect
-
-
 def distinction(
     system: System,
     mechanism: Any,
@@ -529,8 +518,9 @@ def distinction(
     mechanism = system._coerce_units(mechanism)
     if not mechanism:
         return ra.null_distinction(system)
-    causes, effects = directional_purviews(
-        system, purviews, cause_purviews, effect_purviews
+    causes, effects = (
+        unit_groups(system._coerce_units, purviews if given is None else given)
+        for given in (cause_purviews, effect_purviews)
     )
     effects = _candidate_purviews(system, Direction.EFFECT, mechanism, effects)
 

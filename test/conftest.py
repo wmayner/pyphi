@@ -95,7 +95,7 @@ def _forced_dispatch(
     # as evidence that partition evaluation reached the workers.
     operation = {
         "parallel_partition_evaluation": "evaluate_partition",
-        "parallel_distinction_evaluation": "compute_concept",
+        "parallel_distinction_evaluation": "find_distinction",
     }[level]
     functions = []
     process_futures = []

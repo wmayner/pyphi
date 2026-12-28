@@ -2,27 +2,23 @@
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import Iterable
 from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi import conf
-from pyphi import utils
 from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.formalism._queries import directional_purviews
 from pyphi.formalism._queries import distinction
 from pyphi.models import UnresolvedDistinctions
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
-from pyphi.parallel import map_reduce
+from pyphi.scope import CESScope
 from pyphi.scope import enumerate_scoped_mechanisms
 from pyphi.scope import resolve_scope
 from pyphi.types import Mechanism
-from pyphi.types import Purview
 
 if TYPE_CHECKING:
+    from pyphi.models import Distinction
     from pyphi.system import System
 
 
@@ -30,16 +26,26 @@ def _mech_cost(mechanism: Mechanism) -> int:
     return 1 << len(mechanism)
 
 
+def _find_distinction(
+    mechanism: Mechanism, *, system: System, scope: CESScope
+) -> Distinction | None:
+    """Return the distinction of a mechanism, or None if no purview is in the scope."""
+    purviews = {}
+    for direction, name in (
+        (Direction.CAUSE, "cause_purviews"),
+        (Direction.EFFECT, "effect_purviews"),
+    ):
+        axis = scope.purview_axis(direction, mechanism)
+        if axis.unconstrained:
+            continue
+        purviews[name] = axis.potential_purviews(system, direction, mechanism)
+        if not purviews[name]:
+            return None
+    return distinction(system, mechanism, **purviews, progress=False)
+
+
 def compute_distinctions(
-    system: System,
-    mechanisms: Iterable[Mechanism] | None = None,
-    purviews: Iterable[Purview] | None = None,
-    cause_purviews: Iterable[Purview] | None = None,
-    effect_purviews: Iterable[Purview] | None = None,
-    directions: Iterable[Direction] | None = None,
-    only_positive_phi: bool = True,
-    scope: Any | None = None,
-    **kwargs: Any,
+    system: System, *, scope: CESScope | None = None, **kwargs: Any
 ) -> UnresolvedDistinctions:
     """Return the distinctions of a system, without resolving ties.
 
@@ -50,25 +56,8 @@ def compute_distinctions(
     ----------
     system : System
         The system.
-    mechanisms : Iterable[Iterable[int or str]], optional
-        The mechanisms to consider, as unit indices or labels. By default, all
-        nonempty sets of the system's units.
-    purviews : Iterable[Iterable[int or str]], optional
-        The purviews to consider for every cause and effect. By default, all those
-        in the system.
-    cause_purviews : Iterable[Iterable[int or str]], optional
-        The purviews to consider for causes, in place of ``purviews``.
-    effect_purviews : Iterable[Iterable[int or str]], optional
-        The purviews to consider for effects, in place of ``purviews``.
-    directions : Iterable[Direction], optional
-        The directions in which ``scope`` applies. By default, both. Without
-        ``scope``, this has no effect. Each distinction has a cause and an effect in
-        any case.
-    only_positive_phi : bool, optional
-        Whether to leave out mechanisms with φ_d = 0, which do not specify a
-        distinction. True by default.
     scope : CESScope, optional
-        The mechanisms and purviews to consider, in place of the arguments above.
+        The mechanisms and purviews to consider. By default, all of them.
     **kwargs
         ``parallel``, ``progress`` and the other keys of
         ``config.infrastructure.parallel_distinction_evaluation`` override that
@@ -77,105 +66,34 @@ def compute_distinctions(
     Returns
     -------
     UnresolvedDistinctions
-        The distinctions. Under IIT 4.0, a cause or effect can still be tied with
-        others or be incongruent with the state that the system specifies.
+        The distinctions, which are the mechanisms with φ_d > 0. Under IIT 4.0, a cause
+        or effect can still be tied with others or be incongruent with the state that
+        the system specifies.
 
     Raises
     ------
-    ValueError
-        If ``scope`` is combined with mechanisms or purviews.
     TypeError
         If a name in ``kwargs`` is not an option of parallel computation.
     """
-    # Reuse the same filters for mechanism enumeration and every worker.
-    directions = Direction.both() if directions is None else tuple(directions)
-    if kwargs:
-        conf.reject_unknown_kwargs("distinctions", kwargs)
-    purview_scope: Any = None
-    total = None
+    conf.reject_unknown_kwargs("distinctions", kwargs)
     if scope is not None:
         scope = resolve_scope(scope, system.substrate.unit_labels)
-        if any(
-            arg is not None
-            for arg in (mechanisms, purviews, cause_purviews, effect_purviews)
-        ):
-            raise ValueError(
-                "scope cannot be combined with explicit mechanisms, purviews, "
-                "cause_purviews, or effect_purviews"
-            )
-        mechanisms = enumerate_scoped_mechanisms(
-            system,
-            scope,
-            directions=directions,
-            only_positive_phi=only_positive_phi,
-        )
-        total = len(mechanisms)
-        if not scope.purviews_unconstrained:
-            purview_scope = scope
-    elif mechanisms is None:
-        mechanisms = list(utils.powerset(system.unit_indices, nonempty=True))
-        total = len(mechanisms)
-    else:
-        with contextlib.suppress(TypeError):
-            # ``mechanisms`` may be a generator; the TypeError is suppressed.
-            total = len(mechanisms)  # pyright: ignore[reportArgumentType]
-
-    if purviews is not None or cause_purviews is not None or effect_purviews is not None:
-        cause_purviews, effect_purviews = directional_purviews(
-            system, purviews, cause_purviews, effect_purviews
-        )
-
-    def compute_concept(mechanism: Mechanism, **kw: Any) -> Any:
-        p_scope = kw.pop("purview_scope", None)
-        if p_scope is not None:
-            for direction, key in (
-                (Direction.CAUSE, "cause_purviews"),
-                (Direction.EFFECT, "effect_purviews"),
-            ):
-                if direction not in directions:
-                    continue
-                axis = p_scope.purview_axis(direction, mechanism)
-                if axis.unconstrained:
-                    continue
-                candidates = axis.potential_purviews(system, direction, mechanism)
-                if only_positive_phi and not candidates:
-                    return None
-                kw[key] = candidates
-        return distinction(system, mechanism, **kw, progress=False)
-
-    parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
+    searched = CESScope() if scope is None else scope
+    mechanisms = enumerate_scoped_mechanisms(system, searched)
+    concepts: Any = map_fold(
+        _find_distinction,
+        mechanisms,
+        folder=FilterFold(bool),
+        map_kwargs={"system": system, "scope": searched},
+        desc="Computing distinctions",
+        total=len(mechanisms),
+        # Larger mechanisms span larger cause/effect repertoires; a cheap
+        # directional proxy for per-mechanism cost.
+        size_func=_mech_cost,
+        **conf.parallel_kwargs(
+            config.infrastructure.parallel_distinction_evaluation, **kwargs
+        ),
     )
-    map_kwargs = {
-        "cause_purviews": cause_purviews,
-        "effect_purviews": effect_purviews,
-        "purview_scope": purview_scope,
-    }
-    if only_positive_phi:
-        concepts: Any = map_fold(
-            compute_concept,
-            mechanisms,
-            folder=FilterFold(bool),
-            map_kwargs=map_kwargs,
-            desc="Computing distinctions",
-            total=total,
-            # Larger mechanisms span larger cause/effect repertoires; a cheap
-            # directional proxy for per-mechanism cost.
-            size_func=_mech_cost,
-            **parallel_kwargs,
-        )
-    else:
-        concepts = map_reduce(
-            compute_concept,
-            mechanisms,
-            map_kwargs=map_kwargs,
-            desc="Computing distinctions",
-            total=total,
-            # Larger mechanisms span larger cause/effect repertoires; a cheap
-            # directional proxy for per-mechanism cost.
-            size_func=_mech_cost,
-            **parallel_kwargs,
-        )
     # ``find_mice`` may return tied specified states under the active
     # formalism (IIT 4.0 in particular), so the conservative answer is
     # ``UnresolvedDistinctions``. Callers in IIT 4.0 phi_structure

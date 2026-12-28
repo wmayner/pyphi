@@ -41,7 +41,6 @@ __all__ = [
     "AxisScope",
     "CESScope",
     "enumerate_scoped_mechanisms",
-    "enumerate_scoped_mechanisms_from_cm",
     "resolve_scope",
 ]
 
@@ -633,30 +632,6 @@ def _enumerate_connected_subgraphs(
                 stack.append((chosen | bit, border | new, seen | neighbors))
 
 
-def _enumerate_unpruned_combinations(
-    pool: tuple[int, ...],
-    lo: int,
-    hi: int,
-    req_units: tuple[int, ...],
-) -> tuple[tuple[int, ...], ...]:
-    """Enumerate all size-bounded combinations of ``pool`` containing ``req_units``."""
-    if not req_units:
-        return tuple(
-            m for k in range(lo, hi + 1) for m in itertools.combinations(pool, k)
-        )
-    req_set = frozenset(req_units)
-    rest = tuple(u for u in pool if u not in req_set)
-    mechs: list[tuple[int, ...]] = []
-    for k in range(max(lo, len(req_units)), hi + 1):
-        extra = k - len(req_units)
-        mechs.extend(
-            tuple(sorted((*req_units, *tail)))
-            for tail in itertools.combinations(rest, extra)
-        )
-    mechs.sort(key=lambda m: (len(m), m))
-    return tuple(mechs)
-
-
 def _connected_mechanism_adjacencies(
     cm: Any,
     sys_units: tuple[int, ...],
@@ -746,10 +721,14 @@ def _iter_scoped_mechanisms(
     unit_indices: Iterable[int],
     scope: CESScope,
     directions: Iterable[Direction] | None = None,
-    only_positive_phi: bool = True,
     on_step: Any | None = None,
 ) -> Iterator[tuple[int, ...]]:
-    """Yield what :func:`enumerate_scoped_mechanisms_from_cm` returns, in any order."""
+    """Yield what :func:`enumerate_scoped_mechanisms` returns, in any order.
+
+    ``cm`` is the connectivity matrix of the substrate, and ``unit_indices`` are the
+    units of the system. ``on_step`` is called for each step of the search, so that a
+    caller can limit it by raising an exception.
+    """
     mech_axis = scope.mechanisms
     sys_units = tuple(sorted(unit_indices))
 
@@ -773,13 +752,6 @@ def _iter_scoped_mechanisms(
         not frozenset(req_units) <= frozenset(pool) or len(req_units) > hi
     ):
         return
-    if not only_positive_phi:
-        for mechanism in _enumerate_unpruned_combinations(pool, lo, hi, req_units):
-            if on_step is not None:
-                on_step()
-            yield mechanism
-        return
-
     req_dirs = tuple(Direction.both()) if directions is None else tuple(directions)
     need_cause = Direction.CAUSE in req_dirs
     need_effect = Direction.EFFECT in req_dirs
@@ -816,60 +788,18 @@ def _iter_scoped_mechanisms(
         yield tuple(units)
 
 
-def enumerate_scoped_mechanisms_from_cm(
-    cm: Any,
-    unit_indices: Iterable[int],
-    scope: CESScope,
-    *,
-    directions: Iterable[Direction] | None = None,
-    only_positive_phi: bool = True,
-    on_step: Any | None = None,
-) -> tuple[tuple[int, ...], ...]:
-    """Return the mechanisms in a scope, given a connectivity matrix.
-
-    This is :func:`enumerate_scoped_mechanisms` without the need for a
-    :class:`~pyphi.system.System`, for example to estimate the cost of an analysis.
-
-    Parameters
-    ----------
-    cm : numpy.ndarray
-        The connectivity matrix of the substrate.
-    unit_indices : Iterable[int]
-        The indices of the units in the system.
-    scope : CESScope
-        The scope, with units given as indices (see :func:`resolve_scope`).
-    directions : Iterable[Direction], optional
-        As in :func:`enumerate_scoped_mechanisms`.
-    only_positive_phi : bool, optional
-        As in :func:`enumerate_scoped_mechanisms`.
-    on_step : Callable, optional
-        A function without arguments that is called for each step of the search.
-        It can raise an exception to stop a search that takes too long.
-
-    Returns
-    -------
-    tuple[tuple[int, ...], ...]
-        The unit indices of each mechanism, ordered by size and then by index.
-    """
-    found = _iter_scoped_mechanisms(
-        cm, unit_indices, scope, directions, only_positive_phi, on_step
-    )
-    return tuple(sorted(found, key=lambda mechanism: (len(mechanism), mechanism)))
-
-
 def enumerate_scoped_mechanisms(
     system: Any,
     scope: CESScope,
     *,
     directions: Iterable[Direction] | None = None,
-    only_positive_phi: bool = True,
 ) -> tuple[tuple[int, ...], ...]:
     """Return the mechanisms in a scope that could have a distinction.
 
-    By default this leaves out mechanisms that are reducible whatever the
-    transition probabilities, because their units fall into groups that have no
-    inputs in common (for causes) or no outputs in common (for effects).
-    Mechanisms listed in ``explicit`` are never left out.
+    This leaves out mechanisms that are reducible whatever the transition
+    probabilities, because their units fall into groups that have no inputs in
+    common (for causes) or no outputs in common (for effects). Mechanisms listed in
+    ``explicit`` are never left out.
 
     Parameters
     ----------
@@ -880,18 +810,11 @@ def enumerate_scoped_mechanisms(
     directions : Iterable[Direction], optional
         The directions in which a mechanism must be able to be irreducible. Both
         by default.
-    only_positive_phi : bool, optional
-        If False, return every mechanism in the scope.
 
     Returns
     -------
     tuple[tuple[int, ...], ...]
         The unit indices of each mechanism, ordered by size and then by index.
     """
-    return enumerate_scoped_mechanisms_from_cm(
-        system.cm,
-        system.unit_indices,
-        scope,
-        directions=directions,
-        only_positive_phi=only_positive_phi,
-    )
+    found = _iter_scoped_mechanisms(system.cm, system.unit_indices, scope, directions)
+    return tuple(sorted(found, key=lambda mechanism: (len(mechanism), mechanism)))

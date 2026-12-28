@@ -15,6 +15,9 @@ from pyphi.relations import AnalyticalRelations
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.scope import enumerate_scoped_mechanisms
+from pyphi.substrate_generator import random_substrate
+from pyphi.utils import powerset
+from test.conftest import IIT_4_CONFIG
 from test.example_substrates import noisy_copy_grid
 from test.example_substrates import noisy_copy_ring
 from test.golden.scale import scale_case
@@ -82,11 +85,7 @@ class TestConnectedMechanismEnumeration:
                 sys_obj = pyphi.System(pyphi.Substrate(tpm, cm=cm), (0,) * n)
                 for max_ord in (1, 2, 3, n):
                     scope = CESScope.up_to_order(max_ord)
-                    got = set(
-                        enumerate_scoped_mechanisms(
-                            sys_obj, scope, only_positive_phi=True
-                        )
-                    )
+                    got = set(enumerate_scoped_mechanisms(sys_obj, scope))
                     for k in range(1, max_ord + 1):
                         for mech in itertools.combinations(range(n), k):
                             if sys_obj.potential_purviews(
@@ -102,10 +101,7 @@ class TestConnectedMechanismEnumeration:
                 )
                 got_cw = set(
                     enumerate_scoped_mechanisms(
-                        sys_obj,
-                        sc_cw,
-                        directions=(Direction.CAUSE,),
-                        only_positive_phi=True,
+                        sys_obj, sc_cw, directions=(Direction.CAUSE,)
                     )
                 )
                 for k in (2, 3):
@@ -114,6 +110,29 @@ class TestConnectedMechanismEnumeration:
                             Direction.CAUSE, mech
                         ):
                             assert mech in got_cw
+
+    @pytest.mark.parametrize("formalism", ["IIT_3_0", "IIT_4_0_2026"])
+    def test_all_distinctions_are_those_of_every_set_of_units(self, formalism):
+        rng = np.random.default_rng(0)
+        subsets = tuple(powerset(range(4), nonempty=True))
+        left_out = 0
+        with pyphi.conf.presets.use(formalism):
+            for density in (0.25, 0.4, 0.6):
+                cm = (rng.random((4, 4)) < density).astype(int)
+                system = pyphi.System(random_substrate(4, seed=0, cm=cm), (0,) * 4)
+                expected = tuple(filter(None, map(system.distinction, subsets)))
+                assert tuple(system.all_distinctions()) == expected
+                assert expected
+                candidates = enumerate_scoped_mechanisms(system, CESScope())
+                left_out += len(subsets) - len(candidates)
+        assert left_out > 0
+
+    def test_all_distinctions_of_a_large_sparse_network(self):
+        """Only single units of a ring of copies share an input and an output."""
+        copies, inputs = [np.eye(2)] * 64, [((i - 1) % 64,) for i in range(64)]
+        ring = pyphi.Substrate.from_factors(copies, inputs)
+        found = pyphi.System(ring, (0,) * 64).all_distinctions()
+        assert found.mechanisms == tuple((i,) for i in range(64))
 
 
 class TestScopedAnalyzeAPI:
@@ -405,10 +424,7 @@ class TestScopedAnalyzeAPI:
         with pytest.raises(ValueError, match="function"):
             pyphi.analyze(sub, state, compute=lambda s: s.sia(), scope=scope)
 
-    def test_scope_applies_explicit_purviews_to_each_requested_direction(self):
-        from pyphi.formalism._distinctions import compute_distinctions
-        from test.conftest import IIT_4_CONFIG
-
+    def test_scope_applies_explicit_purviews_to_each_direction(self):
         axis = AxisScope(explicit=(("C",), (2,)))
         scope = CESScope(
             mechanisms=AxisScope(max_order=2),
@@ -417,12 +433,9 @@ class TestScopedAnalyzeAPI:
         )
         with IIT_4_CONFIG:
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
-            expected = system.all_distinctions(scope=scope)
-            assert expected.mechanisms == ((0, 1),)
-            assert all(side.purview == (2,) for side in expected.flat)
-            directions = iter(Direction.both())
-            found = compute_distinctions(system, scope=scope, directions=directions)
-            assert found == expected
+            found = system.all_distinctions(scope=scope)
+        assert found.mechanisms == ((0, 1),)
+        assert all(side.purview == (2,) for side in found.flat)
 
     def test_mcp_analyze_with_scope(self):
         pytest.importorskip("mcp")
