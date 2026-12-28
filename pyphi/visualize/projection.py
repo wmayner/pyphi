@@ -491,10 +491,7 @@ def project_ces(
     max_relations = _validated_max_relations(max_relations)
     distinctions = list(ces.distinctions)
     if not distinctions:
-        raise ValueError(
-            "cannot plot a cause-effect structure with no distinctions "
-            "(no mechanism specifies an irreducible cause and effect)"
-        )
+        raise ValueError("cannot plot a cause-effect structure with no distinctions")
     if unit_labels is None:
         unit_labels = cast(UnitLabels, distinctions[0].unit_labels)
     if max_relations is None and isinstance(ces.relations, AnalyticalRelations):
