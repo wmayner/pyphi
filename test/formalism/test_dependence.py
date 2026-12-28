@@ -37,7 +37,9 @@ from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.state_specification import SystemStateSpecification
 from pyphi.parallel import _workers
+from pyphi.relations import relations
 from pyphi.utils import powerset
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
@@ -861,3 +863,66 @@ def test_diagnostic_big_phi_flagged_when_phi_s_zero_and_states_tie():
         "n_tied_states": 2,
         "state_tie_status": "inapplicable",
     }
+
+
+@pytest.mark.parametrize(
+    ("tpm", "state", "reason", "n_causes", "n_effects"),
+    [
+        (
+            [
+                [1, 1, 1],
+                [1, 1, 1],
+                [1, 1, 1],
+                [1, 0, 1],
+                [1, 0, 1],
+                [1, 0, 1],
+                [1, 0, 0],
+                [1, 1, 0],
+            ],
+            (1, 0, 1),
+            NullResultReason.NO_STRONG_CONNECTIVITY,
+            3,
+            1,
+        ),
+        (
+            [[1, 0.25], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]],
+            (1, 1),
+            NullResultReason.NO_CAUSE,
+            4,
+            2,
+        ),
+    ],
+)
+def test_tied_states_are_recorded_without_a_partition_search(
+    tpm, state, reason, n_causes, n_effects, monkeypatch
+):
+    """φₛ is 0 without a search, but the structure depends on a choice among states."""
+    with config.override(**presets.iit4_2023, **QUIET):
+        system = System(Substrate(tpm), state)
+        ces = system.ces()
+        cause, effect = (
+            system.intrinsic_specification(
+                direction, system.unit_indices, system.unit_indices
+            )
+            for direction in Direction.both()
+        )
+        pairs = list(itertools.product(cause.ties, effect.ties))
+        big_phis = {}
+        for pair in pairs:
+            distinctions = system.all_distinctions().resolve_congruence(
+                SystemStateSpecification(*pair)
+            )
+            big_phi = distinctions.sum_phi() + relations(distinctions).sum_phi()
+            big_phis[tuple(spec.state for spec in pair)] = float(big_phi)
+        assert ces.sia == system.sia()
+        monkeypatch.setattr("pyphi.formalism.iit4.MAX_RECORDED_STATE_PAIRS", 2)
+        assert system.ces().sia.state_tie is None
+    assert ces.sia.reasons == [reason]
+    assert len(pairs) == n_causes * n_effects
+    tie = ces.sia.state_tie
+    assert tie.status == "inapplicable"
+    assert set(tie.alternatives) == set(big_phis)
+    assert ces.big_phi == pytest.approx(big_phis[tie.selected], abs=1e-12)
+    assert max(big_phis.values()) - min(big_phis.values()) > 0.1
+    assert f"{len(pairs)} states tie at φₛ = 0; Φ is for one of them" in str(ces)
+    assert "diagnostic_big_phi" in {f.kind for f in ces.explain().findings}

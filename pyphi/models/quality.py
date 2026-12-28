@@ -23,7 +23,8 @@ class SystemQuality(TypedDict):
         ``"nonunique"``: several do, and their structures differ in other ways, so
         φₛ is set to 0.
         ``"inapplicable"``: their Φ was not compared, for example because φₛ is 0.
-        ``None``: there was no tie.
+        ``None``: there was no tie, or φₛ is 0 for a reason that has nothing to do with
+        the specified states, so that they were not looked for.
     system_fingerprint : str or None
         Identifies the system that was analyzed.
     search_domain : str or None
