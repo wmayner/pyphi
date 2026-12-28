@@ -121,13 +121,21 @@ and still have a child that fails. In that case its reason is
 own verdict. The parent's score and number of competitors still describe
 the local comparison.
 
-A grouping cannot compete against itself. PyPhi matches its constituents
-to the generated units after ordering siblings and consistently relabeling
-binary states in every frame. For example, OR(OR(A, B), C) describes the
-same grouping after swapping A and B or replacing the inner OR by NOR
-and inverting that input to the parent. The update counts, grouping tree
-and background allocation at each level still matter. Equal transition
-tables alone do not identify two groupings.
+One unit can often be described in several ways. For example, "the state of A at
+the end of two updates" can be the state of a unit made of A and B, or of a unit
+made of a finer one that reads A at every update. Eq. 12 gives these different
+constituents, but the TPMs of a system do not depend on how its units are divided
+into constituents. They follow from the micro constituents of each unit, its grain
+in micro updates, its mapping from their states, and its background apportionment
+(Eqs. 26–40). PyPhi therefore counts two descriptions as one unit if they agree in
+these, up to which of its two states is called 1. The unit qualifies if one of the
+descriptions meets both criteria.
+
+In the same way, PyPhi counts two systems as one if they differ only in their
+background apportionment and have the same TPMs. It keeps the one with the fewest
+apportioned background units. Counted twice, a unit or a system would tie with
+itself, and neither copy could be part of a complex. Two different mappings of the
+same micro units are different units, even if their TPMs happen to be equal.
 
 The verdict is relative to the competitors that `bounds` generates.
 For example, you can supply a constituent with an A AND (NOT B) mapping

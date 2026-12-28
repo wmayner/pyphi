@@ -798,9 +798,14 @@ GRAIN_CASES = [
     ),
     pytest.param(
         {"seed": 58, "n": 3},
-        ((0, 1, 1),),
+        ((0, 0, 1), (0, 1, 1)),
         (1, 2, 0),
-        {"max_constituents": 2, "apportionment": "ENUMERATE", "max_background": 1},
+        {
+            "max_constituents": 2,
+            "max_update_grain": 2,
+            "apportionment": "ENUMERATE",
+            "max_background": 1,
+        },
         id="seed58-apportioned",
     ),
 ]

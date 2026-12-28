@@ -34,6 +34,16 @@ def _mixed_radix_digits(index, radices):
     return tuple(digits)
 
 
+def _canonical_table(table: tuple[int, ...]) -> tuple[int, ...]:
+    """The representative of a mapping and its opposite.
+
+    Which of the two states of a macro unit is called 1 is a convention, and the
+    analysis does not depend on it. The representative is the mapping that gives 0 when
+    everything it reads is 0 throughout.
+    """
+    return tuple(1 - entry for entry in table) if table[0] == 1 else table
+
+
 @dataclass(frozen=True)
 class MacroUnit(Serializable):
     """A unit made of finer units, whose state is a function of their states.
@@ -335,6 +345,25 @@ class MacroUnit(Serializable):
             history = tuple(digits[t * n : (t + 1) * n] for t in range(tau))
             table.append(self.state_from(history))
         return tuple(table)
+
+    @cached_property
+    def _micro_terms(self) -> tuple[tuple[int, ...], int, tuple[int, ...]]:
+        """(Uᴶ, τ_J, g_J): the unit in terms of its micro units and their updates.
+
+        The TPMs of a system depend on its units only through these and their background
+        apportionment (Marshall et al. 2026, Eqs. 26-40). They are the same for a unit
+        however it is divided into constituents, and whichever of its states is called 1.
+
+        If only the last micro update matters, g_J is given for that one alone. It then
+        has 2ⁿ entries, for n micro units, and not 2^(n·τ_J).
+        """
+        table = self._final_mapping or self.micro_mapping
+        # The states at the earlier updates vary fastest.
+        width = len(table) >> len(self.micro_constituents)
+        last = table[::width]
+        if all(entry == last[i // width] for i, entry in enumerate(table)):
+            table = last
+        return self.micro_constituents, self.micro_grain, _canonical_table(table)
 
 
 def micro_unit(index: int, background_apportionment=()) -> MacroUnit:

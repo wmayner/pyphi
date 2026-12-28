@@ -27,7 +27,6 @@ from pyphi.macro import coarse_grain
 from pyphi.macro.search import _decompositions
 from pyphi.macro.search import complexes
 from pyphi.macro.search import intrinsic_units
-from pyphi.macro.search import valid_systems
 from pyphi.macro.tpm import _background_weights_cause
 from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import micro_unit
@@ -35,7 +34,6 @@ from pyphi.models.partitions import DirectedSetPartition
 from pyphi.partition import mechanism_partitions
 from pyphi.substrate import possible_complexes
 from test.conftest import IIT_4_CONFIG
-from test.macro.test_macro_tpm import MIN_TPM
 
 
 @pytest.mark.parametrize("exp", [12, 26, 27, 28, 30, 53, 54, 60])
@@ -137,16 +135,29 @@ def test_background_weights_cause_normalizes_asymmetric_perturbed_rows():
 
 
 def test_recursive_search_skips_incompatible_background_claims():
-    sub = Substrate(np.column_stack([np.tile(MIN_TPM, (2, 1)), np.full(8, 0.5)]))
-    current = (0, 0, 0)
+    """A unit that has a background unit apportioned to it cannot be combined with that
+    background unit. The search skips such combinations."""
+    # Each unit tends to keep its state, and to take on that of the other one.
+    sub = Substrate(np.array([[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]))
+    history = ((0, 0),) * 4
     scope = SearchBounds(
-        max_constituents=3, max_depth=2, apportionment="ENUMERATE", max_background=1
+        max_constituents=2,
+        max_update_grain=2,
+        max_depth=2,
+        apportionment="ENUMERATE",
+        max_background=1,
     )
     with IIT_4_CONFIG:
-        assert len(intrinsic_units(sub, current, bounds=scope).units) == 13
-        assert len(valid_systems(sub, current, bounds=scope)) == 22
-        assert len(complexes(sub, current, bounds=scope).complexes) == 1
-        assert tuple(scope.estimate(sub).judgments_by_level) == (7, 15)
+        units = intrinsic_units(sub, history, bounds=scope).units
+        result = complexes(sub, history, bounds=scope)
+        estimate = scope.estimate(sub)
+    assert {
+        (unit.micro_constituents, unit.background_apportionment)
+        for unit in units
+        if unit.background_apportionment
+    } == {((0,), (1,)), ((1,), (0,))}
+    assert len(result.complexes) == 1
+    assert len(result.records) <= estimate.distinct_systems_upper_bound
 
 
 def test_nested_siblings_cannot_share_background():
