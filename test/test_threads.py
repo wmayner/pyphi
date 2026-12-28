@@ -3,6 +3,9 @@
 import subprocess
 import sys
 
+import pandas as pd
+import pytest
+
 import pyphi
 from pyphi import macro
 
@@ -77,6 +80,22 @@ threading.Thread(target=load_a_unit).start()
 pyphi.macro.MacroUnit
 """
 
+TABLES_IN_TWO_THREADS = """
+import threading
+
+import pyphi
+
+
+def in_a_thread(function, *args):
+    thread = threading.Thread(target=function, args=args)
+    thread.start()
+    thread.join()
+
+
+in_a_thread(lambda: pyphi.sweep)  # imports pandas, which imports pyarrow
+in_a_thread(pyphi.load, "table.json")
+"""
+
 
 def run(script, folder):
     """Run a script in a new process. No thread may end with an error."""
@@ -102,3 +121,10 @@ def test_a_result_can_be_loaded_while_its_package_is_imported(tmp_path):
     """The thread that loads it waits for the one that imports the package."""
     pyphi.save(macro.MacroUnit((0, 1), 1, (0, 0, 0, 1)), tmp_path / "unit.json")
     run(LOAD_DURING_AN_IMPORT, tmp_path)
+
+
+def test_a_table_can_be_loaded_after_the_first_thread_with_tables_has_ended(tmp_path):
+    """Some versions of pyarrow need the thread that has imported them."""
+    pytest.importorskip("pyarrow")
+    pyphi.save(pd.DataFrame({"phi": [0.5]}), tmp_path / "table.json")
+    run(TABLES_IN_TWO_THREADS, tmp_path)
