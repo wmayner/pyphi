@@ -366,6 +366,26 @@ def test_materialize_lists_only_the_relations_at_or_above_min_phi():
     assert sorted(len(relation) for relation in top) == [1, 1, 1, 2, 2, 2, 3]
 
 
+@pytest.mark.parametrize("relate", [enumerate_relations, relations.AnalyticalRelations])
+def test_min_phi_includes_relations_that_equal_it_up_to_rounding(relate):
+    related = relate(
+        make_distinctions(
+            [((i,), phi, {0: 0}, {0: 0}) for i, phi in enumerate((0.3, 0.3, 0.2))]
+        )
+    )
+    min_phi = 0.1 + 0.2
+    assert max(related.phi_histogram()) == 0.3 < min_phi
+    for found in (
+        related.strongest(min_phi=min_phi),
+        related.materialize(min_phi=min_phi),
+    ):
+        assert {frozenset(relation.mechanisms) for relation in found} == {
+            frozenset({(0,)}),
+            frozenset({(1,)}),
+            frozenset({(0,), (1,)}),
+        }
+
+
 def _same_purview(n):
     """Return ``n`` distinctions that are all related: they have 2ⁿ − 1 relations."""
     return make_distinctions([((i,), 1.0, {0: 0}, {0: 0}) for i in range(n)], n_units=n)

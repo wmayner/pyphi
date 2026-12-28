@@ -942,6 +942,18 @@ def test_ria_eq_outside_tolerance():
     assert a != b
 
 
+def test_a_cause_and_an_effect_state_are_never_congruent():
+    from pyphi.models.state_specification import StateSpecification
+
+    cause, effect = (
+        StateSpecification(direction, (0, 1), (0, 1), 1.0, None, None)
+        for direction in Direction.both()
+    )
+    assert cause.is_congruent(cause)
+    assert not cause.is_congruent(effect)
+    assert not effect.is_congruent(cause)
+
+
 def test_state_specification_eq_within_tolerance():
     """StateSpecification: intrinsic_specification ~1e-15 apart compare equal."""
     from pyphi.direction import Direction

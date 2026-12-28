@@ -124,6 +124,22 @@ def test_exchanging_units_exchanges_the_partitions_of_tied_states():
     assert cuts[1, 0] == {(1 - a, 1 - b) for a, b in cuts[0, 1]}
 
 
+def test_causes_tell_apart_states_that_are_the_same_for_the_effects():
+    """The state that is chosen moves along when the units are exchanged."""
+    on = np.random.default_rng(0).random((2, 2, 2, 3))
+    # While C is 0, A and B are interchangeable. C may have been 1 before, though, and
+    # then they weren't.
+    on[:, :, 0, 1] = on[:, :, 0, 0].T
+    system, exchanged = (
+        System(Substrate(probabilities), (0, 0, 0), subset=(0, 1))
+        for probabilities in (on, on.transpose(1, 0, 2, 3)[..., [1, 0, 2]])
+    )
+    assert auto._effect_perms(system) == ((0, 1), (1, 0))
+    states = [((0, 1), None), ((1, 0), None)]
+    chosen, _ = auto.canonical_state_pair(system, states)
+    assert auto.canonical_state_pair(exchanged, states) == (chosen[::-1], None)
+
+
 def test_the_order_for_tied_partitions_is_found_once_and_only_if_needed(monkeypatch):
     """It takes long to find, and most searches never compare tied partitions."""
     found = []

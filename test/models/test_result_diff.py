@@ -1,5 +1,6 @@
 """Tests for pyphi.models.diff (result.diff())."""
 
+import dataclasses
 import re
 
 import numpy as np
@@ -7,9 +8,13 @@ import pytest
 
 import pyphi
 from pyphi import Direction
+from pyphi import examples
 from pyphi.conf import presets
 from pyphi.models import Distinction
 from pyphi.partition import mechanism_partitions
+from pyphi.relations import AnalyticalRelations
+from test.relations.oracle import enumerate_relations
+from test.relations.oracle import make_distinctions
 
 
 def test_resultdiff_describe_and_pandas():
@@ -362,10 +367,61 @@ def test_ces_diff_relation_statistic_deltas_on_analytical():
     assert isinstance(a.relations, AnalyticalRelations)  # precondition
     rd = a.diff(b)
     kinds = {c.kind for c in rd.changes}
-    # At least one statistic delta is present, and no per-relation rows (the
-    # analytical backend is not enumerable).
-    assert kinds & {"relation_sum_phi", "relation_count", "relation_degree"}
+    # All three statistics differ, and no single relation is listed.
+    assert {"relation_sum_phi", "relation_count", "relation_degree"} <= kinds
     assert not (kinds & {"relation_gained", "relation_lost"})
+
+
+@pytest.fixture(scope="module")
+def structure_of():
+    """Return a structure of the given distinctions, with its relations listed or not."""
+    with pyphi.config.override(**presets.iit4_2023):
+        analyzed = examples.basic_substrate().ces(examples.basic_state())
+
+    def build(members, listed):
+        distinctions = make_distinctions(members)
+        relate = enumerate_relations if listed else AnalyticalRelations
+        return dataclasses.replace(
+            analyzed, distinctions=distinctions, relations=relate(distinctions)
+        )
+
+    return build
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_changes_of_the_relations_of_each_degree(structure_of, listed):
+    members = [((0,), 0.5, {0: 1}, {0: 1}), ((1,), 0.25, {0: 1}, {0: 1})]
+    before = structure_of(members, listed)
+    # The third distinction has no self-relation, because its purviews don't overlap.
+    after = structure_of([*members, ((2,), 0.5, {0: 1}, {1: 1})], listed)
+    changes = {
+        (change.kind, change.key): (change.a_value, change.b_value)
+        for change in before.diff(after).changes
+        if change.kind in ("relation_count", "relation_sum_phi", "relation_degree")
+    }
+    assert changes == {
+        ("relation_count", None): (3, 6),
+        ("relation_sum_phi", None): (1.0, 1.75),
+        ("relation_degree", 2): ((1, 0.25), (3, 0.75)),
+        ("relation_degree", 3): (None, (1, 0.25)),
+    }
+
+
+def test_a_relation_over_another_purview_is_a_change(structure_of):
+    """The relations of both structures are as many and as strong."""
+    before, after = (
+        structure_of([((i,), 0.5, {unit: 1}, {unit: 1}) for i in range(2)], listed=True)
+        for unit in (0, 1)
+    )
+    changes = [
+        (change.kind, change.key)
+        for change in before.diff(after).changes
+        if change.kind.startswith("relation")
+    ]
+    assert changes == [
+        ("relation_changed", mechanisms)
+        for mechanisms in (((0,),), ((1,),), ((0,), (1,)))
+    ]
 
 
 def test_mip_reshuffle_and_genuine_change_branches():
