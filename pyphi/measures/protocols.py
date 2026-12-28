@@ -4,8 +4,6 @@
 A measure is an ordinary function, and its parameters determine its kind:
 
 - :class:`DistributionMeasure` takes ``(p, q)`` and compares two distributions.
-- :class:`StateAwareMeasure` takes ``(p, state)`` and evaluates one distribution at
-  one state.
 - :class:`StatefulDistributionMeasure` takes ``(p, q, state)`` and compares two
   distributions at one state.
 - :class:`CompositeMeasure` takes the forward, partitioned and selectivity
@@ -56,21 +54,6 @@ class DistributionMeasure(Protocol):
     asymmetric: bool
 
     def __call__(self, p: ArrayLike, q: ArrayLike) -> float | DistanceResult: ...
-
-
-@runtime_checkable
-class StateAwareMeasure(Protocol):
-    """A measure of one distribution ``p`` at one of its states.
-
-    Attributes
-    ----------
-    name : str
-        The name it is registered under.
-    """
-
-    name: str
-
-    def __call__(self, p: ArrayLike, state: object) -> float | DistanceResult: ...
 
 
 @runtime_checkable
@@ -159,12 +142,6 @@ COMPOSITE_PARAMETERS = (
 def satisfies_distribution_measure(func: Callable[..., object]) -> bool:
     """Return whether a function's only required parameters are ``p`` and ``q``."""
     return _required_params(func) == ["p", "q"]
-
-
-@cache()
-def satisfies_state_aware_measure(func: Callable[..., object]) -> bool:
-    """Return whether a function's only required parameters are ``p`` and ``state``."""
-    return _required_params(func) == ["p", "state"]
 
 
 @cache()

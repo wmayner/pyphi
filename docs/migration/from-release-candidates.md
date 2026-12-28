@@ -173,6 +173,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.distribution.unflatten(repertoire, purview, n)` | `repertoire.reshape(pyphi.distribution.repertoire_shape(range(n), purview), order="F")` |
 | the measures `"KLM"` and `"BLD"` | `"AID"`, the same measure |
 | the measures `"IIT_4.0_SMALL_PHI"`, `"IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"` and `"APMI"`; `pyphi.measures.distribution.approximate_specified_state` | removed. No version of IIT uses them |
+| the measure `"INTRINSIC_DIFFERENTIATION"`, its registry `pyphi.measures.distribution.state_aware_measures`, and `pyphi.measures.protocols.StateAwareMeasure` | `pyphi.measures.distribution.intrinsic_differentiation(p, state)`. No version of IIT accepted it as a measure |
 
 ### Results and tables
 

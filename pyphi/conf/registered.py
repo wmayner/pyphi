@@ -25,7 +25,6 @@ type _Registries = tuple[tuple[str, str], ...]
 
 _MEASURES: _Registries = (
     ("pyphi.measures.distribution", "composite_measures"),
-    ("pyphi.measures.distribution", "state_aware_measures"),
     ("pyphi.measures.distribution", "stateful_distribution_measures"),
     ("pyphi.measures.distribution", "distribution_measures"),
 )

@@ -70,7 +70,6 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import cmp
@@ -156,10 +155,7 @@ def system_intrinsic_specification(
     system: System,
     *,
     specification_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
     directions: Iterable[Direction] | None = None,
 ) -> SystemStateSpecification:
@@ -233,10 +229,7 @@ def diagnostic_system_state(
     system: System,
     *,
     specification_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
 ) -> SystemStateSpecification:
     """Return one specified state for a system whose analysis records none.
@@ -1530,10 +1523,7 @@ def _apply_ii_cap(
 
 
 type _SpecificationMeasure = (
-    DistributionMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | CompositeMeasure
+    DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
 )
 
 
@@ -1591,10 +1581,7 @@ def sia(
     *,
     system_measure: CompositeMeasure,
     specification_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
     directions: Iterable[Direction] | None = None,
     partition_scheme: str | None = None,
@@ -2276,10 +2263,7 @@ def congruent_distinctions(
     system: System,
     *,
     specification_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
     **kwargs: Any,
 ) -> Distinctions:
@@ -2352,10 +2336,7 @@ def ces(
     *,
     system_measure: CompositeMeasure,
     specification_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
     sia: SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
