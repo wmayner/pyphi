@@ -249,7 +249,6 @@ class SearchBounds:
         substrate,
         *,
         formalism: str | None = None,
-        limit: int = 1_000_000,
     ) -> SearchEstimate:
         """Count the candidate systems within these bounds, without running the search.
 
@@ -264,8 +263,6 @@ class SearchBounds:
         formalism : str, optional
             The version of IIT to count for, such as ``"IIT_4_0_2023"``. By default, the
             configuration decides.
-        limit : int, optional
-            Stop counting soon after this many candidates. The default is 1,000,000.
 
         Returns
         -------
@@ -274,7 +271,7 @@ class SearchBounds:
         """
         from pyphi.macro.estimate import estimate_search
 
-        return estimate_search(substrate, bounds=self, formalism=formalism, limit=limit)
+        return estimate_search(substrate, bounds=self, formalism=formalism)
 
 
 _DEFAULT_BOUNDS = SearchBounds()
@@ -331,16 +328,27 @@ def candidate_mappings(
             for outputs in itertools.combinations(range(num_constituents), size):
                 add(blackbox(num_constituents, update_grain, outputs))
     else:  # EXHAUSTIVE
-        num_states = (2**num_constituents) ** update_grain
-        if num_states > bounds.exhaustive_cap:
-            raise ValueError(
-                f"EXHAUSTIVE mappings for {num_constituents} constituents "
-                f"at update grain {update_grain} require {num_states} "
-                f"sequence-states, above exhaustive_cap={bounds.exhaustive_cap}"
-            )
+        num_states = _num_sequences(num_constituents, update_grain, bounds)
         for index in range(1, 2**num_states - 1):
             add(tuple((index >> k) & 1 for k in range(num_states)))
     return tuple(tables)
+
+
+def _num_sequences(
+    num_constituents: int, update_grain: int, bounds: SearchBounds
+) -> int:
+    """Return the number of sequences of constituent states over one update of a unit.
+
+    Raises a ``ValueError`` if it is above ``bounds.exhaustive_cap``.
+    """
+    number = 2 ** (num_constituents * update_grain)
+    if number > bounds.exhaustive_cap:
+        raise ValueError(
+            f"EXHAUSTIVE mappings for {num_constituents} constituents "
+            f"at update grain {update_grain} require {number} "
+            f"sequence-states, above exhaustive_cap={bounds.exhaustive_cap}"
+        )
+    return number
 
 
 def _build(units, substrate, micro_history) -> MacroSystem | None:
@@ -592,19 +600,12 @@ def _competitor_members(pool, footprint, W, tau):
     ]
 
 
-def _update_grains(V, bounds: SearchBounds) -> range:
-    """The update grains a decomposition's variants take.
+def _update_grains(num_constituents: int, bounds: SearchBounds) -> range:
+    """The update grains to try for a unit with some number of constituents.
 
-    A single-constituent decomposition is pure grain raising, so its
-    variants start at update grain 2 (a grain-1 wrap is the constituent
-    relabeled).
+    A unit with a single constituent and an update grain of 1 would be that constituent.
     """
-    return range(2 if len(V) == 1 else 1, bounds.max_update_grain + 1)
-
-
-def _max_tau(V, bounds: SearchBounds) -> int:
-    """The largest micro grain τ_J among a decomposition's variants."""
-    return bounds.max_update_grain * V[0].micro_grain
+    return range(2 if num_constituents == 1 else 1, bounds.max_update_grain + 1)
 
 
 def _variants(V, W, bounds: SearchBounds, update_grain: int) -> list[MacroUnit]:
@@ -670,7 +671,7 @@ def _candidates(footprint, pool, n: int, bounds: SearchBounds):
     for V in _decompositions(footprint, pool, allow_singleton=temporal):
         inherited = set().union(*(unit.background_apportionment for unit in V))
         for W in _apportionments(n, footprint, inherited, bounds):
-            for update_grain in _update_grains(V, bounds):
+            for update_grain in _update_grains(len(V), bounds):
                 yield _Decomposition(V, W, update_grain)
 
 
