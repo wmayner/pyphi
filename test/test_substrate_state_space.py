@@ -35,6 +35,35 @@ def test_substrate_state_space_per_node_heterogeneous() -> None:
     assert sub.state_space == (("OFF", "ON"), ("LOW", "MID", "HIGH"))
 
 
+@pytest.mark.parametrize(
+    "state_space",
+    [
+        ["OFF", "ON"],
+        np.array(["OFF", "ON"]),
+        [["OFF", "ON"]] * 3,
+        (["OFF", "ON"], ("OFF", "ON"), ["OFF", "ON"]),
+        np.array([["OFF", "ON"]] * 3),
+    ],
+    ids=["list", "array", "lists", "mixed", "2d-array"],
+)
+@pytest.mark.parametrize("shape", [(8, 3), (2, 2, 2, 3)], ids=["2d", "multidimensional"])
+def test_state_space_can_be_any_sequence(state_space, shape) -> None:
+    sub = pyphi.Substrate(np.full(shape, 0.5), state_space=state_space)
+    assert sub.state_space == (("OFF", "ON"),) * 3
+    assert {type(label) for labels in sub.state_space for label in labels} == {str}
+
+
+@pytest.mark.parametrize("alphabet", [3, [3, 3], np.array([3, 3])])
+def test_a_2d_table_for_units_with_more_states_is_refused_with_the_right_forms(
+    alphabet,
+) -> None:
+    for rows in (4, 9):
+        with pytest.raises(ValueError, match="marginals="):
+            pyphi.Substrate(np.full((rows, 2), 0.5), alphabet=alphabet)
+    sub = pyphi.Substrate(marginals=_k3_marginals(), alphabet=alphabet)
+    assert sub.state_space == ((0, 1, 2), (0, 1, 2))
+
+
 def test_substrate_alphabet_shortcut() -> None:
     """alphabet=k is sugar for state_space=tuple(range(k))."""
     sub = pyphi.Substrate(marginals=_k3_marginals(), alphabet=3)

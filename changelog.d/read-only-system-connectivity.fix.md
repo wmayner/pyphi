@@ -1,0 +1,1 @@
+`System.cm` and `System.proper_cm` are now read-only, like `Substrate.cm`. Editing one of these arrays used to change φₛ and Φ of that system, and of every other system with the same contents, until the caches were cleared.

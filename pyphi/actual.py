@@ -318,9 +318,9 @@ class TransitionSystem(Serializable):
         return not isinstance(self.partition, NullCut)
 
     @cached_property
-    def partitioned_mechanisms(self) -> Any:
+    def partitioned_mechanisms(self) -> tuple[tuple[int, ...], ...]:
         """The sets of units that the partition divides between its parts."""
-        return list(self.partition.all_cut_mechanisms())
+        return tuple(self.partition.all_cut_mechanisms())
 
     def apply_partition(self, partition: DirectedBipartition) -> "TransitionSystem":
         """A copy of this system with a partition applied.
@@ -601,15 +601,6 @@ class TransitionSystem(Serializable):
         """
         raise NotImplementedError(
             "TransitionSystem is constructed from before_state and after_state."
-        )
-
-    def inactivate(self, *args: Any, **kw: Any) -> Any:
-        """Not defined for a transition; inactivate units of the substrate instead.
-
-        :meta private:
-        """
-        raise NotImplementedError(
-            "Inactivate the underlying Substrate before constructing a Transition."
         )
 
     def plot(self, *args: Any, **kw: Any) -> Any:

@@ -3,6 +3,7 @@ import pytest
 
 import pyphi
 from pyphi import Direction
+from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
@@ -74,12 +75,10 @@ def test_substrate_creates_fully_connected_cm_by_default():
 
 def test_potential_purviews(s):
     mechanism = (0,)
-    assert s.substrate.potential_purviews(Direction.CAUSE, mechanism) == [
-        (1,),
-        (2,),
-        (1, 2),
-    ]
-    assert s.substrate.potential_purviews(Direction.EFFECT, mechanism) == [(2,)]
+    # Tuples, so a caller can't change what the next call returns.
+    causes = s.substrate.potential_purviews(Direction.CAUSE, mechanism)
+    assert causes == ((1,), (2,), (1, 2))
+    assert s.substrate.potential_purviews(Direction.EFFECT, mechanism) == ((2,),)
 
 
 def test_node_labels(standard):
@@ -262,7 +261,8 @@ def test_potential_purviews_max_order_matches_filtered_unbounded():
                     if max_order is None:
                         assert bounded == unbounded
                     else:
-                        assert bounded == [p for p in unbounded if len(p) <= max_order]
+                        expected = tuple(p for p in unbounded if len(p) <= max_order)
+                        assert bounded == expected
 
 
 @config.override(cache_potential_purviews=True)
@@ -270,20 +270,20 @@ def test_potential_purviews_max_order_never_aliases_cache():
     """A bounded call must never poison the cache for an unbounded caller,
     in either call order."""
     W, _ = _dense_and_sparse_weights(5, seed=42)
-    sub = _sigmoid_substrate(W)
+    system = System(_sigmoid_substrate(W), (0,) * 5)
 
-    # Bounded first, then unbounded: the unbounded caller sees the full list.
-    bounded = sub.potential_purviews(Direction.CAUSE, (0,), max_order=1)
-    unbounded = sub.potential_purviews(Direction.CAUSE, (0,))
+    # Bounded first, then unbounded: the unbounded caller sees every purview.
+    bounded = system.potential_purviews(Direction.CAUSE, (0,), max_order=1)
+    unbounded = system.potential_purviews(Direction.CAUSE, (0,))
     assert all(len(p) <= 1 for p in bounded)
     assert any(len(p) > 1 for p in unbounded)
-    assert bounded == [p for p in unbounded if len(p) <= 1]
+    assert bounded == tuple(p for p in unbounded if len(p) <= 1)
 
-    # Unbounded first, then bounded: the bounded caller sees the capped list.
-    full = sub.potential_purviews(Direction.EFFECT, (0, 1))
-    capped = sub.potential_purviews(Direction.EFFECT, (0, 1), max_order=1)
+    # Unbounded first, then bounded: the bounded caller sees the smaller ones.
+    full = system.potential_purviews(Direction.EFFECT, (0, 1))
+    capped = system.potential_purviews(Direction.EFFECT, (0, 1), max_order=1)
     assert any(len(p) > 1 for p in full)
-    assert capped == [p for p in full if len(p) <= 1]
+    assert capped == tuple(p for p in full if len(p) <= 1)
 
 
 def test_conditional_independence_gate_uses_configured_precision():
@@ -381,8 +381,6 @@ def test_a_string_subset_is_rejected():
 
 
 def test_a_candidate_system_in_another_state_is_rejected():
-    from pyphi.system import System
-
     substrate = examples.iit4_2023_fig1a_substrate()
     with pytest.raises(ValueError, match="not a system of this substrate"):
         substrate.complexes((1, 0, 0), candidates=[System(substrate, (0, 0, 0))])
@@ -417,7 +415,6 @@ def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
     """A System built under IIT 4.0 in a state IIT 3.0 cannot analyze must be
     rejected as the same candidate given as a subset is, not scored 0."""
     from pyphi.conf import presets
-    from pyphi.system import System
 
     substrate = examples.marshall_2023_fig1_substrate()
     state = (0, 0, 0, 1)
@@ -431,7 +428,6 @@ def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
 
 def test_a_duplicate_candidate_system_in_another_state_is_rejected():
     """The state check runs before duplicates are skipped."""
-    from pyphi.system import System
 
     substrate = examples.iit4_2023_fig1a_substrate()
     with pytest.raises(ValueError, match="not a system of this substrate"):

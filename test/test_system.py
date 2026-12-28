@@ -174,16 +174,17 @@ def test_partition_indices(s, subsys_n1n2):
 
 
 def test_partitioned_mechanisms(s):
-    assert list(s.partitioned_mechanisms) == []
-    assert list(
-        s.apply_partition(
-            DirectedBipartition(Direction.EFFECT, (0, 1), (2,))
-        ).partitioned_mechanisms
-    ) == [
-        (0, 2),
-        (1, 2),
-        (0, 1, 2),
-    ]
+    assert s.partitioned_mechanisms == ()
+    partitioned = s.apply_partition(DirectedBipartition(Direction.EFFECT, (0, 1), (2,)))
+    assert partitioned.partitioned_mechanisms == ((0, 2), (1, 2), (0, 1, 2))
+
+
+@pytest.mark.parametrize("name", ["cm", "proper_cm"])
+def test_connectivity_matrices_are_read_only(s, name):
+    """Repertoires are cached by the contents of a system, so editing its matrix
+    would also change φ of every other system with the same contents."""
+    with pytest.raises(ValueError, match="read-only"):
+        getattr(s, name)[0, 2] = 0
 
 
 def test_partition_node_labels(s):
@@ -890,9 +891,7 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
         sub, states=[state, bg], compute=lambda system: system.state, parallel=False
     )
     assert cells.results == list(cells.df.state) == [(0, 1), (1, 0)]
-    assert sys.inactivate({"B": alphabet[0]}).substrate == sub.inactivate(
-        {1: alphabet[0]}
-    )
+    assert sub.inactivate({"B": alphabet[0]}) == sub.inactivate({1: alphabet[0]})
     np.testing.assert_allclose(
         sub.inactivate({"A": alphabet[1]}).tpm.row((0, 0)), sub.tpm.row((1, 0))
     )

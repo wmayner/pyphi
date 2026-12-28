@@ -44,7 +44,7 @@ class SubstrateAndSystemSpine:
     def time_substrate_lesion(self) -> None:
         self.basic.lesion([("A", "C")])
 
-    def time_substrate_potential_purviews_cached(self) -> None:
+    def time_substrate_potential_purviews(self) -> None:
         self.basic.potential_purviews(Direction.CAUSE, (0, 1))
 
     def time_frozen_map_eq(self) -> None:

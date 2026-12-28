@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable
 from collections.abc import Iterator
-from collections.abc import Mapping
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import KW_ONLY
@@ -18,7 +17,6 @@ from dataclasses import InitVar
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import fields
-from dataclasses import replace
 from functools import cached_property
 from functools import wraps
 from typing import TYPE_CHECKING
@@ -63,6 +61,7 @@ if TYPE_CHECKING:
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinctions import Distinctions
     from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.types import Mechanism
     from pyphi.types import UnitIndices
 
 
@@ -377,24 +376,6 @@ class System(Displayable, ToPandasMixin, Serializable):
             **kwargs,
         )
 
-    def inactivate(self, fixed: Mapping[int | str, Any]) -> System:
-        """Return this system with some units of its substrate inactivated.
-
-        An inactivated unit is fixed in one state and has no cause-effect power. See
-        :meth:`Substrate.inactivate <pyphi.substrate.Substrate.inactivate>`.
-
-        Parameters
-        ----------
-        fixed : Mapping[int or str, Any]
-            The units to inactivate and the state in which to fix each.
-
-        Returns
-        -------
-        System
-            The same units in the same state, in the changed substrate.
-        """
-        return replace(self, substrate=self.substrate.inactivate(fixed))
-
     def plot(self, sia: Any = None, **kwargs: Any) -> Any:
         """Plot the system's repertoires with and without its minimum partition.
 
@@ -593,14 +574,9 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Connections that the transition probabilities don't need are left out.
         """
-        cm = np.asarray(self._effective_cm)
-        h = hashlib.blake2b(digest_size=24)
-        h.update(str(cm.shape[0]).encode())
-        h.update(b"|")
-        h.update(np.asarray(self.unit_indices, dtype=np.int64).tobytes())
-        h.update(b"|")
-        h.update((cm != 0).tobytes())
-        return h.digest()
+        from pyphi.core import repertoire_algebra as ra
+
+        return ra._connections_fingerprint(self._effective_cm, self.unit_indices)
 
     def __len__(self) -> int:
         return len(self.unit_indices)
@@ -1005,13 +981,19 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def cm(self) -> Any:
-        """The substrate's connectivity matrix, without the connections that are cut."""
-        return self.partition.apply_cut(self.substrate.cm)
+        """The substrate's connectivity matrix, without the connections that are cut.
+
+        It is read-only.
+        """
+        return utils.np_immutable(self.partition.apply_cut(self.substrate.cm))
 
     @cached_property
     def proper_cm(self) -> Any:
-        """The connections among the system's units, without those that are cut."""
-        return connectivity.subadjacency(self.cm, self.unit_indices)
+        """The connections among the system's units, without those that are cut.
+
+        It is read-only.
+        """
+        return utils.np_immutable(connectivity.subadjacency(self.cm, self.unit_indices))
 
     @cached_property
     def connectivity_matrix(self) -> Any:
@@ -1066,13 +1048,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     @cached_property
-    def partitioned_mechanisms(self) -> Any:
+    def partitioned_mechanisms(self) -> tuple[Mechanism, ...]:
         """The mechanisms that the partition divides.
 
         A mechanism is divided if a connection between two of its units is cut. Every
         subset of the units is checked, so the time taken doubles with each unit.
         """
-        return list(self.partition.all_cut_mechanisms())
+        return tuple(self.partition.all_cut_mechanisms())
 
     @cached_property
     def _index2unit_by_convention(self) -> dict[str, dict[int, _UnitFactors]]:

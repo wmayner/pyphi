@@ -1,6 +1,7 @@
 import numpy as np
 
 from pyphi import Substrate
+from pyphi import System
 from pyphi import examples
 from pyphi.conf import config
 
@@ -48,7 +49,6 @@ def test_fingerprint_is_32_bytes_and_deterministic():
 
 
 def test_system_fingerprint_ignores_labels_but_tracks_state_and_cut():
-    from pyphi import System
     from pyphi.direction import Direction
     from pyphi.models.partitions import DirectedBipartition
 
@@ -78,16 +78,16 @@ def test_equivalent_systems_share_fingerprint_and_phi():
 
 
 def test_potential_purviews_shared_across_same_cm_substrates():
+    from pyphi.core.repertoire_algebra import _PURVIEW_CACHE
     from pyphi.direction import Direction
-    from pyphi.substrate import _PURVIEW_CACHE
 
     _PURVIEW_CACHE.clear()
     cm = np.array([[1, 1], [1, 1]])
     tpm_a = np.array([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]])
     tpm_b = np.array([[0.9, 0.1], [0.2, 0.8], [0.4, 0.5], [0.6, 0.3]])
     with config.override(**_NO_CM_VALIDATION):
-        a = Substrate(tpm_a, cm)
-        b = Substrate(tpm_b, cm)  # same topology, different weights
+        a = System(Substrate(tpm_a, cm), (0, 0))
+        b = System(Substrate(tpm_b, cm), (0, 0))  # same topology, different weights
         pa = a.potential_purviews(Direction.CAUSE, (0,))
         size_after_a = _PURVIEW_CACHE.size
         pb = b.potential_purviews(Direction.CAUSE, (0,))  # hits a's entry

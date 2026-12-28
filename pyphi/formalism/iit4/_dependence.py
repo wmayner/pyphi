@@ -461,7 +461,7 @@ def candidate_purviews(
 def _all_candidates(
     system: Any, direction: Direction, mechanism: tuple[int, ...]
 ) -> tuple[tuple[Purview, ...], bool]:
-    cm = ra._effective_cm(system)  # pyright: ignore[reportPrivateUsage]
+    cm = system._effective_cm
     units: tuple[int, ...] = tuple(system.unit_indices)
     reachable = ra.reachable_units(cm, direction, mechanism, units)
     if not reachable:

@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import math
 import weakref
 from collections.abc import Callable
@@ -3419,32 +3420,16 @@ They do not depend on the system's state or transition probabilities.
 """
 
 
-def _effective_cm(cs: Any) -> Any:
-    """Return the connections of a system that its transition probabilities need."""
-    cm = getattr(cs, "_effective_cm", None)
-    return cs.cm if cm is None else cm
-
-
-def _cm_fingerprint_bytes(cs: Any, cm: Any) -> bytes:
-    """Return a hash of the connections ``cm`` and the units of a system."""
-    import hashlib
-
-    arr = np.asarray(cm)
+def _connections_fingerprint(cm: Any, units: tuple[int, ...]) -> bytes:
+    """Return a hash of the connections ``cm`` and of ``units``."""
+    cm = np.asarray(cm)
     h = hashlib.blake2b(digest_size=24)
-    h.update(str(arr.shape[0]).encode())
+    h.update(str(cm.shape[0]).encode())
     h.update(b"|")
-    h.update(np.asarray(cs.unit_indices, dtype=np.int64).tobytes())
+    h.update(np.asarray(units, dtype=np.int64).tobytes())
     h.update(b"|")
-    h.update((arr != 0).tobytes())
+    h.update((cm != 0).tobytes())
     return h.digest()
-
-
-def _purview_fingerprint(cs: Any) -> bytes:
-    """Identify the effective connectivity and units of a system."""
-    fp = getattr(cs, "_purview_fingerprint", None)
-    if fp is not None:
-        return fp
-    return _cm_fingerprint_bytes(cs, _effective_cm(cs))
 
 
 def reachable_units(
@@ -3544,7 +3529,7 @@ def potential_purviews(
     # Explicit transition purview indices (actual causation) keep declared
     # connectivity; system purview searches use effective TPM connectivity so
     # unused declared edges cannot introduce constant-unit purview ties.
-    cm = cs.cm if purview_indices is not None else _effective_cm(cs)
+    cm = cs.cm if purview_indices is not None else cs._effective_cm
     if purview_indices is not None:
         purview_indices = tuple(
             sorted(set(cs.unit_indices).intersection(purview_indices))
@@ -3588,9 +3573,9 @@ def potential_purviews(
         )
 
     fingerprint = (
-        _purview_fingerprint(cs)
+        cs._purview_fingerprint
         if purview_indices is None
-        else _cm_fingerprint_bytes(cs, cs.cm)
+        else _connections_fingerprint(cm, cs.unit_indices)
     )
     _PURVIEW_CACHE.observe(cs, fingerprint)
     return _PURVIEW_CACHE.get_or_compute(

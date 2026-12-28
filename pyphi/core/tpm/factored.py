@@ -53,6 +53,13 @@ _FACTORED_TPM_DEFAULT_BACKEND: Literal["ndarray", "xarray"] = "ndarray"
 # Type alias for the state_space argument.
 StateSpace = Sequence[Any] | Sequence[Sequence[Any]] | None
 
+# Ends the errors about a table whose shape only suits binary units.
+MULTIVALUED_FORMS = (
+    "For units with more than two states, pass marginals=[...] with one array per "
+    "unit of shape (*alphabet_sizes, k_i), or one array of shape (*alphabet_sizes, "
+    "n_units, max(alphabet_sizes)), together with state_space= or alphabet=."
+)
+
 
 def _numpy_max_ndim() -> int:
     """Return the largest number of axes that a NumPy array can have."""
@@ -357,10 +364,15 @@ def _normalize_state_space(
       factor's last axis.
     - A flat sequence: the same labels for every unit.
     - A sequence of sequences: one sequence of labels per unit.
+
+    NumPy scalars become the corresponding Python values.
     """
     n_factors = len(factors)
     if raw is None:
         return tuple(tuple(range(int(f.shape[-1]))) for f in factors)
+
+    def labels(sequence: Any) -> tuple[Any, ...]:
+        return tuple(x.item() if isinstance(x, np.generic) else x for x in sequence)
 
     raw_tuple = tuple(raw)
     if len(raw_tuple) == 0:
@@ -373,10 +385,9 @@ def _normalize_state_space(
                 f"state_space has {len(raw_tuple)} per-node entries; "
                 f"factors imply {n_factors} nodes"
             )
-        return tuple(tuple(elem) for elem in raw_tuple)
+        return tuple(labels(elem) for elem in raw_tuple)
     # Uniform form: same labels for all nodes.
-    uniform = tuple(raw_tuple)
-    return tuple(uniform for _ in range(n_factors))
+    return (labels(raw_tuple),) * n_factors
 
 
 def _resolve_backend(requested: str | None) -> Literal["ndarray", "xarray"]:
@@ -1234,8 +1245,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 factors = tuple(joint_arr[..., i, : alphabet_sizes[i]] for i in range(n))
                 return cls(factors=factors, state_space=state_space)
             raise ValueError(
-                f"Joint shape {joint_arr.shape} not consistent with "
-                f"alphabet_sizes {alphabet_sizes}."
+                f"with one axis per unit, the TPM has shape {joint_arr.shape}, which "
+                f"doesn't fit units with {alphabet_sizes} states. {MULTIVALUED_FORMS}"
             )
 
         if joint_arr.shape[-1] != n:

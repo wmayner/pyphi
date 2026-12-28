@@ -37,9 +37,9 @@ from ._substrate_search import maximal_complex
 from ._substrate_search import possible_complexes
 from ._substrate_search import reachable_systems
 from ._substrate_search import systems
-from .cache.content import ContentCache
 from .condensation import _sia_unit_indices  # noqa: F401
 from .core.tpm import _display
+from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
 from .core.tpm.factored import _repair_roundoff
@@ -62,11 +62,6 @@ from .types import ConnectivityMatrix
 from .types import Mechanism
 from .types import Purview
 from .types import UnitIndices
-
-# Module-level cache for potential purviews, keyed on the substrate connectivity
-# fingerprint. Shared across every substrate with the same ``cm`` (a single
-# registered instance, not per-Substrate, so no registry leak).
-_PURVIEW_CACHE = ContentCache("substrate.potential_purviews")
 
 
 class _StateIndices(tuple[int, ...]):
@@ -111,31 +106,16 @@ def _coerce_state_to_indices(
     )
 
 
-def _has_multivalued_unit(state_space: StateSpace) -> bool:
-    """Return whether any unit has more than two states."""
-    if state_space is None:
-        return False
-    if isinstance(state_space, int):
-        return state_space != 2
-    if state_space and all(not isinstance(labels, tuple) for labels in state_space):
-        return len(state_space) != 2  # one flat alphabet applied to every unit
-    return any(len(labels) != 2 for labels in state_space)
-
-
 def _alphabet_to_state_space(alphabet: int | Sequence[int]) -> StateSpace:
     """Return the list of integer states for each unit, given their number."""
-    per_unit = isinstance(alphabet, Sequence)
-    sizes = alphabet if per_unit else (alphabet,)
-    if not all(isinstance(k, (int, np.integer)) and k >= 2 for k in sizes):
+    sizes = np.asarray(alphabet).tolist()
+    per_unit = isinstance(sizes, list)
+    if not all(isinstance(k, int) and k >= 2 for k in (sizes if per_unit else [sizes])):
         raise ValueError(
             "alphabet must be an integer >= 2, or one such integer per "
             f"unit; got {alphabet!r}"
         )
-    return (
-        tuple(tuple(range(k)) for k in sizes)
-        if per_unit
-        else tuple(range(int(alphabet)))
-    )
+    return tuple(tuple(range(k)) for k in sizes) if per_unit else tuple(range(sizes))
 
 
 def _reject_unknown_options(caller: str, method: Any, options: dict[str, Any]) -> None:
@@ -244,7 +224,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         elif marginals is not None:
             self._factored_tpm = FactoredTPM(factors=marginals, state_space=state_space)
         else:
-            arr = self._coerce_joint_array(tpm, state_space=state_space, cm=cm)
+            arr = self._coerce_joint_array(tpm, cm=cm)
             self._factored_tpm = FactoredTPM.from_joint(arr, state_space=state_space)
 
         self._cm, self._cm_hash = self._build_cm(cm)
@@ -268,7 +248,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     @staticmethod
     def _coerce_joint_array(
         tpm: NDArray[np.float64] | dict[str, Any] | Any,
-        state_space: StateSpace = None,
         cm: ArrayLike | None = None,
     ) -> NDArray[np.float64]:
         """Return the transition probabilities as an array with one axis for each unit.
@@ -287,17 +266,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             data = tpm
 
         arr = np.asarray(data, dtype=np.float64)
-        # The 2-D forms describe binary units only; multi-valued units need
-        # the factored form or the explicit-alphabet joint array.
-        if arr.ndim == 2 and _has_multivalued_unit(state_space):
-            raise ValueError(
-                "a 2-D TPM (state-by-unit or state-by-state) describes binary "
-                "units, but state_space/alphabet gives a unit more than two "
-                "states. For multi-valued units pass the factored form, "
-                "marginals=[...] with one array per unit of shape "
-                "(*alphabet_sizes, k_i), or the explicit-alphabet joint array "
-                "of shape (*alphabet_sizes, n_units, max_alphabet)."
-            )
         # Explicit-alphabet shape: (*alphabet_sizes, n_units, max_alphabet).
         # Detected when ndim == n + 2 with a leading per-axis alphabet block.
         # For binary substrates that's (2, ..., 2, n, 2) where ndim == n + 2
@@ -326,7 +294,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 raise ValueError(
                     f"cannot interpret a TPM with shape {arr.shape} as a 2-D "
                     f"state-by-unit TPM: expected 2**{n} = {2**n} rows for "
-                    f"{n} (binary) nodes"
+                    f"{n} (binary) nodes. {MULTIVALUED_FORMS}"
                 )
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
             # State-by-state → state-by-unit silently drops any conditional
@@ -338,10 +306,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             if n_states < 2 or n_states & (n_states - 1):
                 raise ValueError(
                     f"a state-by-state TPM with {n_states} states cannot describe "
-                    "binary units, which need 2**n states for n units. For "
-                    "multi-valued units pass the factored form, marginals=[...] "
-                    "with one array per unit of shape (*alphabet_sizes, k_i), "
-                    "together with state_space= or alphabet=."
+                    "binary units, which need 2**n states for n units. "
+                    f"{MULTIVALUED_FORMS}"
                 )
             n_units = n_states.bit_length() - 1
 
@@ -560,21 +526,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return effective
 
     @cached_property
-    def _effective_cm_fingerprint(self) -> bytes:
-        """blake2b-256 digest of effective connectivity (label-free)."""
-        cm = np.ascontiguousarray(self._effective_cm).astype(np.int8, copy=False)
-        h = hashlib.blake2b(digest_size=32)
-        h.update(repr(cm.shape).encode())
-        h.update(cm.tobytes())
-        return h.digest()
-
-    @cached_property
     def _cm_fingerprint(self) -> bytes:
-        """A hash of the connectivity matrix.
-
-        Potential purviews depend only on the connections, so substrates with the same
-        connections share the cached result.
-        """
+        """A hash of the connectivity matrix."""
         cm = np.ascontiguousarray(self._cm).astype(np.int8, copy=False)
         h = hashlib.blake2b(digest_size=32)
         h.update(repr(cm.shape).encode())
@@ -668,7 +621,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         direction: Direction,
         mechanism: Mechanism,
         max_order: int | None = None,
-    ) -> list[Purview]:
+    ) -> tuple[Purview, ...]:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
         Purviews are left out if their connections with the mechanism fall into separate
@@ -686,26 +639,13 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Returns
         -------
-        list[tuple[int, ...]]
-            The purviews, as unit indices.
+        tuple[tuple[int, ...], ...]
+            The purviews, as unit indices, ordered by size.
         """
-        from pyphi.conf import config as _config
-
         mechanism = self.unit_labels.coerce_to_indices(mechanism)
-
-        def compute() -> list[Purview]:
-            all_purviews = utils.powerset(self._unit_indices, max_size=max_order)
-            return irreducible_purviews(
-                self._effective_cm, direction, mechanism, all_purviews
-            )
-
-        fp = self._effective_cm_fingerprint
-        _PURVIEW_CACHE.observe(self, fp)
-        return _PURVIEW_CACHE.get_or_compute(
-            fp,
-            (direction, mechanism, max_order),
-            compute,
-            store=_config.infrastructure.cache_potential_purviews,
+        purviews = utils.powerset(self._unit_indices, max_size=max_order)
+        return tuple(
+            irreducible_purviews(self._effective_cm, direction, mechanism, purviews)
         )
 
     # ---- substrate-level analysis ----

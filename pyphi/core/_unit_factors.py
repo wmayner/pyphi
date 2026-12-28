@@ -32,7 +32,8 @@ class _UnitFactors:
         The unit's current state.
     inputs, outputs : frozenset of int
         The units with a connection to this unit, and those it has a connection
-        to, after any partition of the system.
+        to, after any partition of the system. ``inputs`` leaves out a unit that
+        neither table has an axis for, even if the connection is declared.
     cause_marginal, effect_marginal : numpy.ndarray
         The unit's cause and effect transition probabilities, with one input axis
         per substrate unit and a last axis for the unit's own state. They are
@@ -76,14 +77,18 @@ def build_unit_factors(
     unit_states = state_of(indices, substrate_state)
     result: dict[int, _UnitFactors] = {}
     for index, state in zip(indices, unit_states, strict=True):
-        inputs = frozenset(get_inputs_from_cm(index, cm))
+        cause_factor = cause_marginal.factor(index)
+        effect_factor = effect_marginal.factor(index)
+        inputs = frozenset(
+            i
+            for i in get_inputs_from_cm(index, cm)
+            if max(cause_factor.shape[i], effect_factor.shape[i]) > 1
+        )
         outputs = frozenset(get_outputs_from_cm(index, cm))
 
-        cause_factor = cause_marginal.factor(index)
         cause_non_inputs = set(range(cause_factor.ndim - 1)) - inputs
         c_marg = marginalize_out(cause_factor, cause_non_inputs)
 
-        effect_factor = effect_marginal.factor(index)
         effect_non_inputs = set(range(effect_factor.ndim - 1)) - inputs
         e_marg = marginalize_out(effect_factor, effect_non_inputs)
 

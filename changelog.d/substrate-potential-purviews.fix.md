@@ -1,0 +1,1 @@
+`Substrate.potential_purviews` returns a tuple, like `System.potential_purviews`. It returned the list that was in its cache, so a caller who changed the list also changed the result of every later call.
