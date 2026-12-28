@@ -37,11 +37,11 @@ classifiers = [
 # extra, installed at exactly its floor; the `lowest-direct` CI job
 # (.github/workflows/test.yml) keeps that true. Where a comment gives a reason,
 # older versions are known to fail; the other floors are the oldest versions
-# tested, and older ones may or may not work. joblib 1.4.2 and older crash when
-# a worker starts workers of its own, and tqdm before 4.66.2 calls a `datetime`
-# function that Python 3.12 deprecated.
+# tested, and older ones may or may not work. joblib before 1.5.2 prints an error
+# for each of its locks under Python 3.13.7 and newer, and tqdm before 4.66.2
+# calls a `datetime` function that Python 3.12 deprecated.
 dependencies = [
-    "joblib>=1.5.0",
+    "joblib>=1.5.2",
     "msgspec>=0.19",
     "numpy>=2.1",
     "pandas>=2.2.3",
@@ -56,8 +56,9 @@ dependencies = [
 # Distributed execution on a Dask cluster (dask-jobqueue covers HTCondor/Slurm
 # deployments):
 # dask-jobqueue before 0.9.0 imports the `distutils` module that Python 3.12
-# removed.
-cluster = ["dask[distributed]>=2024.1.0", "dask-jobqueue>=0.9.0"]
+# removed. With Dask before 2024.6.1, a campaign never ends if a worker dies while
+# other tasks are waiting.
+cluster = ["dask[distributed]>=2024.6.1", "dask-jobqueue>=0.9.0"]
 # matplotlib before 3.10.7 emits a deprecation warning at import under
 # pyparsing 3.3, and networkx before 3.2 draws edges with a function that
 # NumPy 2.0 removed.
@@ -90,7 +91,7 @@ pyphi-mcp = "pyphi.mcp:main"
 [dependency-groups]
 test = [
     "asv",
-    "dask[distributed]>=2024.1.0",
+    "dask[distributed]>=2024.6.1",
     "hypothesis",
     "ipykernel",
     "ipython",
