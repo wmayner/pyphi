@@ -444,9 +444,8 @@ def _sia_map_reduce(
 ) -> IIT3SystemIrreducibilityAnalysis:
     """Return the analysis for the minimum information partition of a system.
 
-    This is the partition whose Φ is closest to 0.
-    ``config.formalism.iit.sia_tie_resolution`` determines what happens if several
-    tie (:func:`pyphi.resolve_ties.iit3_sias`).
+    This is the partition whose Φ is closest to 0. If several tie,
+    ``config.formalism.iit.sia_tie_resolution`` decides.
 
     Parameters
     ----------

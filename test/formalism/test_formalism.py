@@ -114,13 +114,8 @@ def test_concrete_formalisms_satisfy_protocol():
         assert all(isinstance(m, str) for m in formalism.compatible_measures)
 
 
-def test_formalism_evaluate_system_matches_legacy_path():
-    """``FORMALISM_REGISTRY['IIT_4_0_2023'].evaluate_system(s)`` produces the
-    same SIA as ``pyphi.formalism.iit4.sia(s)``.
-
-    Pins the wrapper's behavior against the underlying implementation
-    before the cut-over commit moves the dispatch the other way.
-    """
+def test_registered_version_gives_the_analysis_of_its_module():
+    """The registered object calls ``iit4.sia`` with the configured measures."""
     from pyphi import config as _config
     from pyphi import examples
     from pyphi.formalism import iit4
@@ -134,7 +129,4 @@ def test_formalism_evaluate_system_matches_legacy_path():
         ),
     )
     via_formalism = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
-    assert direct == via_formalism, (
-        f"IIT 4.0 (2023) formalism wrapper diverges from iit4.sia: "
-        f"{direct.phi} vs {via_formalism.phi}"
-    )
+    assert direct == via_formalism

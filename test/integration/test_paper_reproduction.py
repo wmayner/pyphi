@@ -356,6 +356,32 @@ def test_iit3_2014_fig12_constellation(_iit3):
         assert round(float(by_mechanism[mechanism].phi), 2) == phi
 
 
+@pytest.mark.parametrize(
+    ("figure", "subset", "phi"),
+    [
+        # As printed.
+        (14, "AC", 1.0),
+        (14, "ABC", 23 / 12),
+        (14, "ABCD", 0.0),
+        (16, "ABC", 23 / 12),
+        # Printed as 0.5, 0.5 and 0.028: the paper holds the units outside the system in
+        # their actual past state when it computes causes, PyPhi in their current state.
+        (14, "AB", 0.0),
+        (14, "BC", 1.0),
+        (16, "DE", 0.0),
+        # Printed as 0.028. The purviews F, G and FG tie, and PyPhi uses the largest.
+        (16, "FG", 5 / 72),
+    ],
+)
+def test_iit3_2014_fig14_and_fig16(_iit3, figure, subset, phi):
+    substrate, state = {
+        14: (examples.iit3_2014_fig1a_substrate(), (1, 0, 0, 0, 1, 0)),
+        16: (examples.iit3_2014_fig16_substrate(), (1, 0, 0, 1, 1, 1, 0)),
+    }[figure]
+    system = System(substrate, state, subset=tuple(subset))
+    assert float(system.sia().phi) == pytest.approx(phi, abs=2e-6)
+
+
 # --------------------------------------------------------------------------- #
 # Actual Causation (2019) -- Albantakis, Marshall, Hoel & Tononi,
 # Entropy 21(5):459, Fig 6 ("Causal account")

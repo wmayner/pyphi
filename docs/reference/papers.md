@@ -146,7 +146,7 @@ PyPhi's test suite recomputes published values and compares them with the papers
 - Marshall et al. (2026), Examples 2 and 3
 - Barbosa et al. (2020), Figs. 2–4
 - Albantakis et al. (2019), Figs. 6–13, 15 and 16
-- Oizumi et al. (2014), Fig. 12
+- Oizumi et al. (2014), Figs. 12, 14 and 16
 - Gomez et al. (2021), Fig. 3A
 
 They agree at the precision printed (some papers cut off the last digit rather than
@@ -157,12 +157,24 @@ rounding it), with these exceptions:
 | IIT 4.0 (2023), Fig. 6D: $\Phi$ = 11,452 | 12,395 | Tied distinctions, see below |
 | IIT 4.0 (2023), Fig. 7B: 13,111 relations, $\Phi$ = 18.55 | 13,498 relations, $\Phi$ = 19.32 | Tied distinctions, see below |
 | IIT 4.0 (2023), Fig. 8C: $\Phi$ = 21.01 for the first network and 3.64 for the second | 24.40 and 3.75 | Tied distinctions, see below |
+| Oizumi et al. (2014), Fig. 14: $\Phi$ = 0.5 for AB and 0.5 for BC | 0 and 1 | Units outside the system, see below |
+| Oizumi et al. (2014), Fig. 16: $\Phi$ = 0.028 for DE | 0 | Units outside the system, see below |
+| Oizumi et al. (2014), Fig. 16: $\Phi$ = 0.028 for FG | 0.069 | Tied purviews, see below |
 
-In all three, some mechanisms have several causes or effects with the same
-$\varphi$: another state of the same purview, or another purview. The published
-values use the one that was listed first. PyPhi uses the combination that gives the
-largest $\Phi$, which is the rule in the paper's supplement (S1). $\varphi_s$ and the
+**Tied distinctions.** In the three figures of IIT 4.0, some mechanisms have several causes
+or effects with the same $\varphi$: another state of the same purview, or another purview.
+The published values use the one that was listed first. PyPhi uses the combination that gives
+the largest $\Phi$, which is the rule in the paper's supplement (S1). $\varphi_s$ and the
 number of distinctions are the same as published. See {doc}`../theory/ties`.
+
+**Units outside the system.** To compute causes, the 2014 paper holds these units in the
+state that they had one step earlier. PyPhi holds them in their current state, as PyPhi 1.x
+does.
+
+**Tied purviews.** In IIT 3.0, several purviews of a mechanism can have the same $\varphi$,
+and $\Phi$ depends on which of them is used. PyPhi uses the largest, as the 2014 paper says
+(Fig. S1), and among purviews of the same size the first in the order of the units. The paper
+has no rule for those. $\Phi$ can therefore change if you list the units in another order.
 
 Eq. 21 of Mayner et al. (2026) is printed with argmax where the text and PyPhi use
 argmin.
