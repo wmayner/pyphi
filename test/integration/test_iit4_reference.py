@@ -144,12 +144,14 @@ NETWORKS = {
         ),
         (1, 1),
     ),
-    # Again every state leads to this one with the same probability, 1/250,000. Both units are
-    # OFF, though rarely. P(OFF) is computed from P(ON), so it has fewer correct digits.
+    # Again every state leads to this one with the same probability, 1/2500. The first unit is
+    # rarely OFF. P(OFF) is computed from P(ON), so it has fewer correct digits.
     "no cause, rarely OFF": (
         network(
             [2, 2],
-            lambda i, u: 1 - Fraction(1, 500) * Fraction(4) ** (u[1 - i] - u[i]),
+            lambda i, u: (
+                1 - Fraction(1, (500, 5)[i]) * Fraction(4) ** (u[1 - i] - u[i])
+            ),
         ),
         (0, 0),
     ),
@@ -163,6 +165,20 @@ NETWORKS = {
                 (1, 0): ("3/10", "3/20"),
                 (0, 1): ("1/5", "3/10"),
                 (1, 1): ("1/5", "1/5"),
+            }[u][i],
+        ),
+        (1, 1),
+    ),
+    # The same if the units are rarely OFF. The next state in question is the one where both
+    # are, although both are ON at present.
+    "no effect, rarely OFF": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("93/100", "93/100"),
+                (1, 0): ("99/100", "96/100"),
+                (0, 1): ("93/100", "99/100"),
+                (1, 1): ("95/100", "96/100"),
             }[u][i],
         ),
         (1, 1),
