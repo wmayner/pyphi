@@ -11,8 +11,10 @@ that both builders take, among them the logic gates.
 import numpy as np
 
 from . import utils
+from .mechanisms import _matches
 
 
+@utils._number_for_one_state
 def logical_or_function(element, weights, state, **kwargs):
     """Return True when the unit's weighted input is at least 1.
 
@@ -29,14 +31,16 @@ def logical_or_function(element, weights, state, **kwargs):
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     **kwargs : Any
         Ignored.
     """
-    return bool(utils.total_weighted_input(element, weights, state) >= 1)
+    return utils.total_weighted_input(element, weights, state) >= 1
 
 
+@utils._number_for_one_state
 def logical_and_function(element, weights, state, **kwargs):
     """Return True when the unit's weighted input reaches its number of positive weights.
 
@@ -54,16 +58,17 @@ def logical_and_function(element, weights, state, **kwargs):
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     **kwargs : Any
         Ignored.
     """
-    # Convention: i,j means i -> j
-    num_inputs = (weights[:, element] > 0).sum()
-    return bool(utils.total_weighted_input(element, weights, state) >= num_inputs)
+    n_positive = (weights[:, element] > 0).sum()
+    return utils.total_weighted_input(element, weights, state) >= n_positive
 
 
+@utils._number_for_one_state
 def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs):
     """Return the Naka-Rushton response to the unit's weighted input.
 
@@ -79,8 +84,9 @@ def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs)
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     exponent : float, optional
         Exponent of the weighted input. The larger it is, the steeper the
         response. Default 2.
@@ -95,22 +101,19 @@ def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs)
         If ``x`` is negative and ``exponent`` is not an integer, or if
         ``xᵉ + θ`` is 0.
     """
-    twi = float(utils.total_weighted_input(element, weights, state))
-    if twi < 0 and not float(exponent).is_integer():
+    x = np.asarray(utils.total_weighted_input(element, weights, state), dtype=float)
+    if np.any(x < 0) and not float(exponent).is_integer():
         raise ValueError(
-            f"naka_rushton received negative weighted input {twi} with "
+            f"naka_rushton received negative weighted input {x.min()} with "
             f"non-integer exponent {exponent}"
         )
-    x = twi**exponent
-    denom = x + threshold
-    if denom == 0:
-        raise ValueError(
-            "naka_rushton denominator x**exponent + threshold is 0 "
-            f"(x={x}, threshold={threshold})"
-        )
-    return float(x / denom)
+    response = x**exponent
+    if np.any(response + threshold == 0):
+        raise ValueError("naka_rushton denominator x**exponent + threshold is 0")
+    return response / (response + threshold)
 
 
+@utils._number_for_one_state
 def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     """Return True when the states of the unit's inputs are one of the given patterns.
 
@@ -124,8 +127,9 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     weights : numpy.ndarray
         Weight matrix with entries 0 and 1; ``weights[i, j]`` is 1 when unit
         ``i`` is an input to unit ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     on_inputs : Iterable[Sequence[int]], optional
         The input patterns for which the unit is ON, each with one state (0 or 1)
         per input. With none (the default) the unit is always OFF.
@@ -137,7 +141,7 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     NotImplementedError
         If a weight is neither 0 nor 1.
     ValueError
-        If the length of a pattern is not the number of inputs.
+        If a pattern does not have one state for each input.
 
     Notes
     -----
@@ -147,21 +151,8 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     """
     if np.any((weights != 1) & (weights != 0)):
         raise NotImplementedError("weights must be 0 or 1")
-    patterns = (
-        on_inputs
-        if isinstance(on_inputs, frozenset)
-        else frozenset(tuple(pattern) for pattern in on_inputs)
-    )
-    lengths = {len(pattern) for pattern in patterns}
-    if len(lengths) > 1:
-        raise ValueError("on_inputs must all be the same length")
-
-    inputs = tuple(utils.weighted_inputs(element, weights, state))
-
-    if patterns and len(inputs) != next(iter(lengths)):
-        raise ValueError("nonzero input weights and on_input lengths must match")
-
-    return inputs in patterns
+    _, states = utils.inputs(element, weights, state)
+    return _matches("boolean", states, on_inputs)
 
 
 def gauss(x, mu, sigma):
@@ -169,7 +160,7 @@ def gauss(x, mu, sigma):
 
     Parameters
     ----------
-    x : float
+    x : float or numpy.ndarray
         Where to evaluate it.
     mu : float
         The center, ``μ``.
@@ -183,9 +174,10 @@ def gauss(x, mu, sigma):
     """
     if sigma == 0:
         raise ValueError("sigma must be nonzero")
-    return float(np.exp(-0.5 * (((x - mu) / sigma) ** 2)))
+    return np.exp(-0.5 * ((x - mu) / sigma) ** 2)
 
 
+@utils._number_for_one_state
 def gaussian(
     element,
     weights,
@@ -208,8 +200,9 @@ def gaussian(
     weights : numpy.ndarray
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
     mu : float, optional
         The center ``μ``. Default 0.
     sigma : float, optional
@@ -222,6 +215,5 @@ def gaussian(
     ValueError
         If ``sigma`` is 0.
     """
-    state = utils.binary2spin(state)
-    x = utils.total_weighted_input(element, weights, state)
+    x = utils.total_weighted_input(element, weights, utils.binary2spin(state))
     return gauss(x, mu, sigma)

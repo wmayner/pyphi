@@ -2,12 +2,18 @@
 """Composite units: units that combine several mechanisms.
 
 Each mechanism of a composite unit gives a probability of being ON from the
-current state, and a combination rule turns these probabilities into one. To
-define a composite unit in :func:`~pyphi.substrate_generator.create_substrate`,
+current state, and a combination rule turns these probabilities into one. (Given
+arrays of probabilities, with one for each of several states, the rules return an array.)
+To define a composite unit in :func:`~pyphi.substrate_generator.create_substrate`,
 list its mechanisms under ``"composite"`` and name the rule, a key of
 :data:`MECHANISM_COMBINATIONS`, under ``"mechanism_combination"``. :func:`composite`
 builds the unit's function by itself.
 """
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
 
 import numpy as np
 from scipy.special import expit
@@ -16,8 +22,10 @@ from pyphi import numerics
 
 from .mechanisms import MECHANISMS
 from .mechanisms import look_up
+from .utils import _number_for_one_state
 
 
+@_number_for_one_state
 def selective(probs, **kwargs):
     """Return the probability that is farthest from 0.5.
 
@@ -39,14 +47,13 @@ def selective(probs, **kwargs):
     """
     probs = np.asarray(probs, dtype=float)
     distances = np.abs(probs - 0.5)
-    farthest = float(distances.max())
-    for p, distance in zip(probs, distances, strict=True):
-        if numerics.eq(float(distance), farthest):
-            return float(p)
-    # Unreachable for finite probabilities; a NaN reaches here.
-    return float(probs[np.argmax(distances)])
+    farthest = distances.max(axis=0)
+    first = np.argmax(farthest - distances <= numerics.tolerance(), axis=0)
+    selected = np.take_along_axis(probs, np.expand_dims(first, 0), axis=0)[0]
+    return np.where(np.isnan(farthest), np.nan, selected)
 
 
+@_number_for_one_state
 def average(probs, **kwargs):
     """Return the mean of the mechanisms' probabilities.
 
@@ -58,9 +65,10 @@ def average(probs, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    return float(np.mean(probs))
+    return np.mean(probs, axis=0)
 
 
+@_number_for_one_state
 def maximal(probs, **kwargs):
     """Return the largest of the mechanisms' probabilities.
 
@@ -72,9 +80,10 @@ def maximal(probs, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    return float(np.max(probs))
+    return np.max(probs, axis=0)
 
 
+@_number_for_one_state
 def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
     """Return the first probability, raised by the others if it is above 0.5.
 
@@ -100,15 +109,12 @@ def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    primary = probs[0]
-    if primary > 0.5:
-        non_primary = np.prod([1 - p for p in probs[1:]])
-        max_boost = 1 - primary
-        boost = max_boost * expit(steepness * (1 - non_primary - offset))
-        return float(primary + boost)
-    return float(primary)
+    first, *others = np.asarray(probs, dtype=float)
+    increase = (1 - first) * expit(steepness * (serial(others) - offset))
+    return np.where(first > 0.5, first + increase, first)
 
 
+@_number_for_one_state
 def integrator(probs, **kwargs):
     """Return the sum of the mechanisms' probabilities, limited to at most 1.
 
@@ -120,9 +126,10 @@ def integrator(probs, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    return float(min(1.0, max(0.0, np.sum(probs))))
+    return np.clip(np.sum(probs, axis=0), 0.0, 1.0)
 
 
+@_number_for_one_state
 def serial(probs, **kwargs):
     """Return the probability that at least one mechanism is ON, ``1 − Πᵢ (1 − pᵢ)``.
 
@@ -141,10 +148,7 @@ def serial(probs, **kwargs):
     This is the rule for configuration detectors in Mayner, Juel & Tononi (2024),
     Eq. 29.
     """
-    remainder = 1.0
-    for p in probs:
-        remainder -= p * remainder
-    return float(1 - remainder)
+    return 1 - np.prod(1 - np.asarray(probs, dtype=float), axis=0)
 
 
 MECHANISM_COMBINATIONS = {
@@ -156,6 +160,40 @@ MECHANISM_COMBINATIONS = {
     "serial": serial,
 }
 """The combination rules by name."""
+
+
+@dataclass(frozen=True)
+class Composite:
+    """The unit function of a unit that combines several mechanisms.
+
+    :func:`composite` makes it.
+
+    Attributes
+    ----------
+    mechanisms : tuple of Callable
+        The function of each mechanism, with its inputs and parameters.
+    combine : Callable
+        The combination rule, with its parameters.
+    """
+
+    mechanisms: tuple[Callable[..., Any], ...]
+    combine: Callable[..., Any]
+
+    def __call__(self, element, weights, state, **_kwargs):
+        """Return the combined probability of being ON, as every unit function does."""
+        return self.combine([f(element, weights, state) for f in self.mechanisms])
+
+
+def _for_each_state(combine):
+    """Let a rule that takes one probability per mechanism take arrays of them."""
+
+    @_number_for_one_state
+    def combine_arrays(probs, **kwargs):
+        return np.apply_along_axis(
+            lambda p: float(combine(p.tolist(), **kwargs)), 0, np.asarray(probs)
+        )
+
+    return combine_arrays
 
 
 def composite(sub_specs, combination="selective", **combination_kwargs):
@@ -184,7 +222,7 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
 
     Returns
     -------
-    Callable
+    Composite
         A unit function ``f(element, weights, state, **kwargs)`` that returns the
         combined probability of being ON.
 
@@ -213,18 +251,14 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
     for k, spec in enumerate(sub_specs):
         _check_spec(spec, f"sub-spec {k}")
 
-    resolved = []
-    for spec in sub_specs:
-        func = look_up(spec["mechanism"], MECHANISMS, "mechanism")
-        inputs = spec.get("inputs")
-        inputs = tuple(inputs) if inputs is not None else None
-        resolved.append((func, inputs, dict(spec.get("params", {}))))
-
-    def composite_func(element, weights, state, **kwargs):
-        probs = [
-            func(element, weights, state, inputs=inputs, **params)
-            for func, inputs, params in resolved
-        ]
-        return combine(probs, **combination_kwargs)
-
-    return composite_func
+    if combine not in MECHANISM_COMBINATIONS.values():
+        combine = _for_each_state(combine)
+    mechanisms = tuple(
+        partial(
+            look_up(spec["mechanism"], MECHANISMS, "mechanism"),
+            inputs=spec.get("inputs"),
+            **spec.get("params", {}),
+        )
+        for spec in sub_specs
+    )
+    return Composite(mechanisms, partial(combine, **combination_kwargs))

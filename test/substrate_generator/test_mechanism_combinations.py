@@ -73,6 +73,10 @@ def test_selective_saturated_resonator_with_corrector_is_decided_by_order():
     assert C.selective([0.0, 1.0]) == 0.0
 
 
+def test_selective_does_not_hide_an_undefined_probability():
+    assert np.isnan(C.selective([0.9, np.nan]))
+
+
 def test_first_necessary_constants_are_parametrized():
     """The original's fixed 5 / 0.5 are the defaults; both are tunable."""
     default = C.first_necessary([0.8, 0.1])
@@ -80,6 +84,18 @@ def test_first_necessary_constants_are_parametrized():
     assert default == explicit
     # A different steepness changes the boost.
     assert C.first_necessary([0.8, 0.1], steepness=50.0) != default
+
+
+@pytest.mark.parametrize("name", C.MECHANISM_COMBINATIONS)
+def test_rules_combine_the_probabilities_of_each_state_separately(name):
+    rule = C.MECHANISM_COMBINATIONS[name]
+    levels = [0.0, 0.2, 0.5, 0.7, 0.8, 1.0, np.nan]
+    probs = np.stack(np.meshgrid(levels, levels, levels, indexing="ij"))
+    expected = np.empty((7, 7, 7))
+    for state in np.ndindex(expected.shape):
+        expected[state] = rule([float(p) for p in probs[:, *state]])
+    assert np.isnan(expected).any()
+    np.testing.assert_allclose(rule(probs), expected, rtol=0, atol=1e-15)
 
 
 def test_composite_evaluates_and_combines_subspecs():
@@ -102,6 +118,22 @@ def test_composite_accepts_callable_combination():
         combination=lambda probs, **_: probs[0],
     )
     assert comp(0, weights, (0, 1)) == 1.0
+
+
+def test_a_callable_combination_may_return_whole_numbers():
+    """The number type of its first result does not decide the others."""
+
+    def mean_or_zero(probs, minimum):
+        assert type(probs) is list
+        return 0 if min(probs) < minimum else sum(probs) / len(probs)
+
+    params = {"floor": 0.05, "ceiling": 0.6}
+    copies = [{"mechanism": "copy", "inputs": (i,), "params": params} for i in (0, 1)]
+    comp = C.composite(copies, mean_or_zero, minimum=0.1)
+    states = [(0, 0), (0, 1), (1, 0), (1, 1)]
+    expected = [0.0, 0.0, 0.0, 0.6]
+    assert [comp(0, np.zeros((2, 2)), state) for state in states] == expected
+    assert comp(0, np.zeros((2, 2)), np.array(states)).tolist() == expected
 
 
 @pytest.mark.parametrize(

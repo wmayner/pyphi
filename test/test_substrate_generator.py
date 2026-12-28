@@ -1,5 +1,6 @@
 """Value-based tests for pyphi.substrate_generator."""
 
+import itertools
 from functools import partial
 
 import numpy as np
@@ -29,6 +30,46 @@ GATES = {
     "parity": lambda inputs: sum(inputs) % 2 == 1,
     "nparity": lambda inputs: sum(inputs) % 2 == 0,
 }
+
+
+# Parameters for unit 0 of ``W3``, for the functions that need some.
+PARAMETERS = {
+    "boolean": {"on_inputs": [(1, 0)]},
+    "resonator": {"determinism": 1.0, "threshold": 0.3},
+    "sor": {"pattern_selection": [(1, 0), (0, 0)]},
+    "mismatch_pattern_detector": {"pattern_selection": [(1, 0)], "selectivity": 3.0},
+    "gabor": {"preferred_states": [(1, 0)]},
+    "copy": {"inputs": (1,)},
+    "mismatch_corrector": {"inputs": (1,), "bias": 0.5},
+    "modulated_sigmoid": {
+        "input_weights": (0.7,),
+        "modulation": {"modulator": (2,), "threshold": 0.2, "determinism": 0.5},
+    },
+    "stabilized_sigmoid": {
+        "input_weights": (0.7,),
+        "determinism": 2.0,
+        "threshold": 0.3,
+        "modulation": {
+            "modulator": (2,),
+            "threshold": 0.2,
+            "determinism": 1.5,
+            "selectivity": 2.0,
+        },
+    },
+    "biased_sigmoid": {"input_weights": (0.7, 2.0)},
+}
+
+
+@pytest.mark.parametrize("name", UNIT_FUNCTIONS)
+def test_unit_functions_take_one_state_or_an_array_of_states(name):
+    function = partial(UNIT_FUNCTIONS[name], 0, W3, **PARAMETERS.get(name, {}))
+    states = list(itertools.product((0, 1), repeat=3))
+    one_by_one = [function(state) for state in states]
+    assert {type(p) for p in one_by_one} <= {float, bool}
+    assert len(set(one_by_one)) > 1
+    together = function(np.reshape(states, (2, 4, 3)))
+    assert together.shape == (2, 4)
+    assert together.ravel().tolist() == pytest.approx(one_by_one, abs=1e-15)
 
 
 @pytest.mark.parametrize("gate", GATES)
@@ -206,9 +247,9 @@ def test_boolean_function_pattern_order_starts_at_the_element_and_wraps():
 
 
 def test_boolean_function_rejects_inconsistent_patterns():
-    with pytest.raises(ValueError, match="same length"):
+    with pytest.raises(ValueError, match="for each of the 2 inputs"):
         unit_functions.boolean_function(0, W3, (0, 1, 1), on_inputs=[(1, 1), (1,)])
-    with pytest.raises(ValueError, match="must match"):
+    with pytest.raises(ValueError, match="for each of the 2 inputs"):
         unit_functions.boolean_function(0, W3, (0, 1, 1), on_inputs=[(1, 1, 1)])
 
 
