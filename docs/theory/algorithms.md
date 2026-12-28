@@ -27,7 +27,7 @@ The probabilities and the results are ordinary double-precision numbers. When tw
 candidates are so close that rounding could change their order, or when a value is close to
 zero, PyPhi repeats the comparison with exact fractions. If that can't decide it either,
 PyPhi raises an error rather than guess. The fractions are those of the probabilities as the
-computer stores them.
+computer stores them, which can {ref}`hide a tie between partitions <missed-partition-ties>`.
 
 For IIT 4.0, two settings give up exactness: `mip_search="UPPER_BOUND"`, which is described
 {ref}`below <faster-search>`, and `allow_greedy_composition`

@@ -55,7 +55,11 @@ S1 Text):
   structures differ, φₛ is 0.
 - **Systems that share units and have the same φₛ:** Φ decides. If they tie in that too,
   none of them is a complex.
-- **Partitions with the same normalized φₛ:** the one with the largest φₛ counts.
+- **Partitions with the same normalized φₛ:** the one with the largest φₛ counts. PyPhi can
+  miss such a tie if the units are equally strong and their probabilities can't be stored
+  exactly, such as 0.2. φₛ is then too small, sometimes several times. To check, round the
+  probabilities to multiples of 2⁻²⁰, `np.round(p * 2**20) / 2**20`, and repeat the
+  analysis. If φₛ changes by more than about 10⁻⁵, the second value is the right one.
 - **Causes or effects of a mechanism:** only those that agree with the state that the system
   specifies are considered, and then those that make Φ largest. What follows if several
   combinations give the same Φ but different structures is an open question. PyPhi reports

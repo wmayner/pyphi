@@ -129,7 +129,9 @@ If the version is right, check the state and the order of the rows in your matri
 
 Two partitions, states or purviews were so close that rounding could have decided between
 them. As a rule, φ is the same either way, and only which of the two PyPhi reports depends on
-small details. {doc}`tie-breaking` shows how to check whether a tie matters for your result.
+small details. For $\varphi_s$ there is an exception, which {ref}`one more line of code
+reveals <check-missed-ties>`. {doc}`tie-breaking` shows how to check whether a tie matters
+for your result.
 
 ### Why did the same call give different results?
 
