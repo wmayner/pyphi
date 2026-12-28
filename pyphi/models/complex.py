@@ -34,6 +34,7 @@ from .pandas import plain_record
 from .pandas import records_to_frame
 
 if TYPE_CHECKING:
+    from pyphi.labels import UnitLabels
     from pyphi.macro.units import MacroUnit
     from pyphi.substrate import Substrate
 
@@ -149,10 +150,19 @@ class Complex(
             }
             return missing_attribute(self, name, replacements)
 
+    @property
+    def unit_labels(self) -> UnitLabels | None:
+        """The labels of the units in :attr:`unit_indices`.
+
+        ``None`` if there is no substrate.
+        """
+        if self.substrate is None:
+            return None
+        return self.substrate.unit_labels._only(self.unit_indices)
+
     def _units(self) -> str:
         """The micro units that make up the complex, as text."""
-        labels = getattr(self.substrate, "unit_labels", None)
-        return fmt.fmt_units(self.unit_indices, labels)
+        return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     @property
     # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.

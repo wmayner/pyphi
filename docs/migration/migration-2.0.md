@@ -121,7 +121,7 @@ message.
 | `pyphi.Network` | `pyphi.Substrate` |
 | `pyphi.Subsystem(network, state, nodes)` | `pyphi.System(substrate, state, subset=nodes)` |
 | `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) |
-| `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` |
+| `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices`. The labels of a system or a result are now only those of its own units. `system.substrate.unit_labels` has all of them. |
 | `n0`, `n1`, …: the names of units without labels | `u0`, `u1`, … |
 | `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)`, which gives the indices in ascending order, and `coerce_to_labels(indices)` |
 | `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm`. They contain the connections that the probabilities show, not the matrix that you gave. |

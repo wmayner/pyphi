@@ -64,6 +64,8 @@ from pyphi.system import _check_substrate
 if TYPE_CHECKING:
     import pandas as pd
 
+    from pyphi.labels import UnitLabels
+
 
 @dataclass(frozen=True, repr=False)
 class Analysis(Displayable, ToPandasMixin, Serializable):
@@ -697,6 +699,8 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
         The settings that were used.
     provenance : Provenance or None
         A record of how the results were computed.
+    unit_labels : UnitLabels or None
+        The labels of all units of the substrate, in the order of each state.
     """
 
     states: tuple[tuple[int, ...], ...]
@@ -705,6 +709,7 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
     _frame: pd.DataFrame
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
+    unit_labels: UnitLabels | None = None
 
     # The underlying DataFrame is mutable, so a trajectory analysis has no hash.
     __hash__ = None  # pyright: ignore[reportAssignmentType]
@@ -917,4 +922,5 @@ def analyze_trajectory(
         ),
         config=settings,
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
+        unit_labels=substrate.unit_labels,
     )

@@ -257,6 +257,21 @@ def test_units_are_not_named_unless_their_labels_are_given():
     assert axes.get_xlabel() == "state of BC"
 
 
+def test_the_labels_of_a_system_are_enough_for_its_repertoires():
+    system = pyphi.System(examples.basic_substrate(), (1, 0, 0), subset=("A", "C"))
+    repertoire = system.effect_repertoire(("A",), ("C",))
+    _, axes = visualize.plot_distribution(repertoire, unit_labels=system.unit_labels)
+    assert axes.get_xlabel() == "state of C"
+    # The system's own probabilities have an axis only for each of its units.
+    _, axes = visualize.plot_distribution(
+        np.full((2, 2), 1 / 4), unit_labels=system.unit_labels
+    )
+    assert axes.get_xlabel() == "state of AC"
+    outside = np.full((1, 2, 1), 1 / 2)
+    with pytest.raises(ValueError, match="2 labels for 3 units"):
+        visualize.plot_distribution(outside, unit_labels=system.unit_labels)
+
+
 def test_a_flat_array_is_over_binary_units_or_numbered_states():
     _, axes = visualize.plot_distribution(np.full(8, 1 / 8), unit_labels="ABC")
     assert names(axes.xaxis) == ["000", "100", "010", "110", "001", "101", "011", "111"]

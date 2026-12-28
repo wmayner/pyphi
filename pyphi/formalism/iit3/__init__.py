@@ -200,7 +200,7 @@ def ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        resolved_scope = _normalize_scope(scope, system.unit_labels)
+        resolved_scope = _normalize_scope(scope, system.substrate.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
@@ -398,7 +398,7 @@ def evaluate_partition(
         partitioned_distinctions=partitioned_ces,
         partition=partitioned_system.partition,
         unit_indices=unpartitioned_system.unit_indices,
-        unit_labels=unpartitioned_system.substrate.unit_labels,
+        unit_labels=unpartitioned_system.unit_labels,
         current_state=unpartitioned_system.proper_state,
     )
 

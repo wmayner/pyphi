@@ -586,7 +586,7 @@ def _collect_ces(
                     f"manifest config digest mismatch for cell {cell_index}"
                 )
             system = System(substrate, state, subset=subset)
-            scope = resolve_scope(user_scope, system.unit_labels)
+            scope = resolve_scope(user_scope, substrate.unit_labels)
             structure, report, cell_wall_s = _merge_cell(
                 directory,
                 manifest,

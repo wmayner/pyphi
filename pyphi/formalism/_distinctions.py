@@ -94,7 +94,7 @@ def compute_distinctions(
     purview_scope: Any = None
     total = None
     if scope is not None:
-        scope = resolve_scope(scope, system.unit_labels)
+        scope = resolve_scope(scope, system.substrate.unit_labels)
         if any(
             arg is not None
             for arg in (mechanisms, purviews, cause_purviews, effect_purviews)

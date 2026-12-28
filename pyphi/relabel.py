@@ -334,16 +334,24 @@ def _validate_mapping(mapping, indices):
     return {i: mapping[i] for i in indices}
 
 
-def _check_labels(mapping, unit_labels):
-    """Raise an error if one of the new indices in ``mapping`` has no label."""
+def _new_labels(mapping, unit_labels):
+    """Return the labels of the new indices in ``mapping``.
+
+    Raises
+    ------
+    ValueError
+        If one of them has no label.
+    """
     if unit_labels is None:
-        return
-    missing = sorted(set(mapping.values()) - set(unit_labels.unit_indices))
+        return None
+    new = tuple(sorted(mapping.values()))
+    missing = sorted(set(new) - set(unit_labels.unit_indices))
     if missing:
         raise ValueError(
             f"the new indices {missing} have no label; pass unit_labels= with a "
             "label for each new index"
         )
+    return unit_labels._only(new)
 
 
 def relabel_sia(sia, mapping, unit_labels=None):
@@ -382,9 +390,9 @@ def relabel_sia(sia, mapping, unit_labels=None):
             f"{type(sia).__name__}"
         )
     mapping = _validate_mapping(mapping, sia.unit_indices)
-    if unit_labels is None:
-        unit_labels = sia.unit_labels
-    _check_labels(mapping, unit_labels)
+    unit_labels = _new_labels(
+        mapping, sia.unit_labels if unit_labels is None else unit_labels
+    )
     unit_indices, order = _argsorted_map(sia.unit_indices, mapping)
     tie = sia.state_tie
     if tie is not None:
@@ -591,17 +599,17 @@ def relabel_ces(
         source = ces
         indices = _distinction_indices(source, mapping)
         if unit_labels is None:
-            unit_labels = source._unit_labels()
+            unit_labels = source.unit_labels
     else:
         source = ces.distinctions
         indices = getattr(ces.sia, "unit_indices", None)
         if indices is None:
             raise ValueError("structure's SIA carries no unit indices")
         if unit_labels is None:
-            unit_labels = getattr(ces.sia, "unit_labels", None)
+            unit_labels = ces.unit_labels
 
     mapping = _validate_mapping(mapping, indices)
-    _check_labels(mapping, unit_labels)
+    unit_labels = _new_labels(mapping, unit_labels)
     new_by_old = {d: relabel_distinction(d, mapping, unit_labels) for d in source}
     state = source.resolution_state
     if state is not None:

@@ -165,14 +165,9 @@ The table compares the $\varphi_s$ of the complexes with that of all six units t
 $\varphi_s$:
 
 ```{code-cell} python
-def letters(network, complex_):
-    """The names of the units in a complex, such as "ABEF"."""
-    return "".join(network.unit_labels[i] for i in complex_.unit_indices)
-
-
-def describe(network, complexes):
+def describe(complexes):
     """The complexes and their φₛ, such as "ABEF 0.247, CD 0.061"."""
-    return ", ".join(f"{letters(network, c)} {c.phi:.3f}" for c in complexes)
+    return ", ".join(f"{''.join(c.unit_labels)} {c.phi:.3f}" for c in complexes)
 
 
 rows = []
@@ -181,7 +176,7 @@ for name, network in networks.items():
     rows.append({
         "network": name,
         "φₛ of all six units": round(float(whole.phi), 3),
-        "complexes and their φₛ": describe(network, complexes[name]),
+        "complexes and their φₛ": describe(complexes[name]),
     })
 pd.DataFrame(rows).set_index("network")
 ```
@@ -230,7 +225,7 @@ for name, network in networks.items():
         phi_d = [float(distinction.phi) for distinction in analysis.distinctions]
         rows.append({
             "network": name,
-            "complex": letters(network, complex_),
+            "complex": "".join(complex_.unit_labels),
             "φₛ": round(float(analysis.phi), 3),
             "distinctions": len(phi_d),
             "their mean φ": round(np.mean(phi_d), 2),
@@ -300,7 +295,7 @@ the loop:
 ```{code-cell} python
 for f_to_e in [0.03, 0.70]:
     network = specialized(f_to_e)
-    print(f"{f_to_e:.2f}:", describe(network, network.complexes(state)))
+    print(f"{f_to_e:.2f}:", describe(network.complexes(state)))
 ```
 
 The shortcut is enough. It divides the network into the same two complexes as in the near miss.
@@ -348,7 +343,7 @@ this network. `complexes` compares them all, and shows that the network divides 
 ```{code-cell} python
 for f_to_e in [0.66, 0.67]:
     network = specialized(f_to_e)
-    print(f"{f_to_e:.2f}:", describe(network, network.complexes(state)))
+    print(f"{f_to_e:.2f}:", describe(network.complexes(state)))
 ```
 
 ## The same connections, other states
@@ -361,7 +356,7 @@ it is less certain what the pair will do next: its most likely next state has a 
 
 ```{code-cell} python
 modules = networks["Modules"]
-print(describe(modules, modules.complexes((0, 0, 0, 0, 0, 0))))
+print(describe(modules.complexes((0, 0, 0, 0, 0, 0))))
 ```
 
 ### OFF, or out of action?
@@ -406,7 +401,7 @@ for condition, (substrate, now) in conditions.items():
     analysis = pyphi.analyze(substrate, now, subset=complex_.unit_indices)
     rows.append({
         "condition": condition,
-        "complex": letters(substrate, complex_),
+        "complex": "".join(complex_.unit_labels),
         "φₛ": round(float(analysis.phi), 3),
         "distinctions": len(analysis.distinctions),
         "relations": analysis.relations.num_relations(),

@@ -889,7 +889,7 @@ def plan_ces(
         with config.override(**formalism_preset(formalism_), progress_bars=False):
             system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
-            resolved = resolve_scope(user_scope, system.unit_labels)
+            resolved = resolve_scope(user_scope, system.substrate.unit_labels)
             admitted_count = scoped_mechanism_count(
                 system.unit_indices, resolved.mechanisms
             )

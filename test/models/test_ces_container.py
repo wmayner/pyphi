@@ -176,7 +176,7 @@ def test_len_and_iteration(ces, smaller):
 
 
 def test_lookup_without_unit_labels_takes_indices_only(ces, monkeypatch):
-    monkeypatch.setattr(CauseEffectStructure, "_unit_labels", lambda _self: None)
+    monkeypatch.setattr(CauseEffectStructure, "unit_labels", None)
     assert ces[(0, 1)].mechanism == (0, 1)
     assert ces[(1, 0)].mechanism == (0, 1)
     assert (0, 1) in ces

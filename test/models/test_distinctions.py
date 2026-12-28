@@ -304,7 +304,7 @@ class TestDistinctionsMechanismLookup:
     ):
         from pyphi.models.distinctions import Distinctions
 
-        monkeypatch.setattr(Distinctions, "_unit_labels", lambda _self: None)
+        monkeypatch.setattr(Distinctions, "unit_labels", None)
         assert basic_distinctions[(0, 1)].mechanism == (0, 1)
         assert basic_distinctions[(1, 0)].mechanism == (0, 1)
         assert (0, 1) in basic_distinctions

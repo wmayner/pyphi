@@ -318,7 +318,7 @@ class Distinction(
 
     @property
     def unit_labels(self):
-        """The labels of the units, as a :class:`~pyphi.labels.UnitLabels`."""
+        """The labels of the system's units, as :class:`~pyphi.labels.UnitLabels`."""
         if self.cause.unit_labels != self.effect.unit_labels:
             raise ValueError("the cause and the effect have different unit labels")
         return self.cause.unit_labels
