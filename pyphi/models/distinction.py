@@ -12,7 +12,6 @@ from typing import Any
 
 import numpy as np
 
-from pyphi import numerics
 from pyphi import validate
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -29,6 +28,7 @@ from . import fmt
 from .diff import ResultDiff
 from .diff import _diff_common
 from .explanation import Explanation
+from .explanation import NullResultReason
 from .explanation import binding_direction_finding
 from .explanation import reason_rows
 from .mice import MaximallyIrreducibleCause
@@ -143,26 +143,22 @@ class Distinction(
         -------
         Explanation
             The direction with the smaller φ, followed by the findings of
-            :meth:`explain` for that cause or effect.
+            :meth:`explain` for that cause or effect. If one direction has φ = 0 and
+            the other was therefore not evaluated, it is the one with φ = 0.
         """
-        precision = self.cause.precision
-        binding = (
-            self.cause
-            if numerics.le(
-                float(self.cause.phi), float(self.effect.phi), precision=precision
-            )
-            else self.effect
+        skipped = NullResultReason.OTHER_DIRECTION_REDUCIBLE
+        cause_phi, effect_phi = (
+            None if skipped in (side.reasons or ()) else side.phi
+            for side in (self.cause, self.effect)
         )
-        findings = [
-            binding_direction_finding(
-                self.cause.phi, self.effect.phi, precision=precision
-            ),
-            *binding.explain().findings,
-        ]
+        direction = binding_direction_finding(
+            cause_phi, effect_phi, precision=self.cause.precision
+        )
+        binding = self.effect if direction.value == "EFFECT" else self.cause
         return Explanation(
             subject=f"φ = {format_value(self.phi)}",
             level="mechanism",
-            findings=tuple(findings),
+            findings=(direction, *binding.explain().findings),
         )
 
     def diff(self, other) -> ResultDiff:
