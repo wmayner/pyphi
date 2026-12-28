@@ -85,13 +85,6 @@ class UnitLabels(Sequence[str]):
     unit_indices : Sequence[int]
         The indices of the units, in the same order.
 
-    Attributes
-    ----------
-    labels : tuple[str, ...]
-        The labels.
-    unit_indices : tuple[int, ...]
-        The indices.
-
     Raises
     ------
     ValueError
@@ -120,17 +113,27 @@ class UnitLabels(Sequence[str]):
             labels = default_labels(unit_indices)
 
         labels = tuple(labels)
-        self.unit_indices: tuple[int, ...] = tuple(unit_indices)
+        self._unit_indices = tuple(unit_indices)
 
-        validate.unit_labels(labels, self.unit_indices)
+        validate.unit_labels(labels, self._unit_indices)
         # The strings of a NumPy array are strings of another type, which prints
         # differently and cannot be saved.
-        self.labels: tuple[str, ...] = tuple(map(str, labels))
+        self._labels = tuple(map(str, labels))
 
         # Dicts mapping indices to labels and vice versa
         self._l2i = dict(zip(self.labels, self.unit_indices, strict=False))
         self._i2l = dict(zip(self.unit_indices, self.labels, strict=False))
         self._hash: int | None = None
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        """The labels."""
+        return self._labels
+
+    @property
+    def unit_indices(self) -> tuple[int, ...]:
+        """The indices of the units."""
+        return self._unit_indices
 
     def __len__(self) -> int:
         return len(self.labels)

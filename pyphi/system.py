@@ -376,9 +376,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def __getstate__(self) -> dict[str, Any]:
-        """Recompute the hash in the receiving process, including for macro systems."""
+        """Leave out what is computed again, including for macro systems.
+
+        A hash can differ between processes, and a copied array can be edited.
+        """
         state = self.__dict__.copy()
-        for name in ("_hash", "_averages", "_tables"):
+        for name in ("_hash", "_averages", "_tables", "cm", "proper_cm"):
             state.pop(name, None)
         return state
 
