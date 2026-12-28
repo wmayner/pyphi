@@ -187,10 +187,10 @@ def to_integer(value: float) -> int:
 
     Examples
     --------
-    >>> to_float(sum(map(to_integer, [0.1] * 10)))
-    1.0
-    >>> sum([0.1] * 10)
-    0.9999999999999999
+    >>> to_float(to_integer(0.1) + to_integer(0.2) + to_integer(0.3))
+    0.6
+    >>> 0.1 + 0.2 + 0.3
+    0.6000000000000001
     """
     numerator, denominator = float(value).as_integer_ratio()
     return numerator << _BINARY_SCALE + 1 - denominator.bit_length()
