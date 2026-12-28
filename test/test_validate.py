@@ -185,6 +185,8 @@ def test_validate_node_labels():
         validate.unit_labels(["A", "A"], (0, 1))
     with pytest.raises(ValueError, match="unique"):
         validate.unit_labels(["A", "B"], (0, 0))
+    with pytest.raises(ValueError, match="nonempty"):
+        validate.unit_labels(["A", ""], (0, 1))
 
 
 def test_validate_relata_empty():
