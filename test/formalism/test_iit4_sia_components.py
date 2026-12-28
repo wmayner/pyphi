@@ -26,10 +26,10 @@ from pyphi import System
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import _has_no_cause_or_effect
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import NullCut

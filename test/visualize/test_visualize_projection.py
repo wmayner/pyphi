@@ -11,7 +11,6 @@ import pytest
 
 import pyphi
 from pyphi import examples
-from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.labels import UnitLabels
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
@@ -236,9 +235,9 @@ def test_a_fold_is_refused_and_a_substructure_is_not():
     assert part.num_relations == len(part.edges) < ces.relations.num_relations()
 
 
-def test_a_structure_without_distinctions_is_refused():
+def test_a_structure_without_distinctions_is_refused(empty_structure):
     with pytest.raises(ValueError, match="no distinctions"):
-        project_ces(NullCauseEffectStructure())
+        project_ces(empty_structure)
 
 
 @skip_if_no_emd_backend

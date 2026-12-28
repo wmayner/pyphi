@@ -511,6 +511,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `analysis.ces` under IIT 3.0 was a `ResolvedDistinctions` (`len(analysis.ces)`, `analysis.ces.phis`) | always a `CauseEffectStructure`; the distinctions are `analysis.ces.distinctions` (since rc4) |
 | `sia.print()` under IIT 3.0 | `print(sia)` |
 | `pyphi.models.Concept`, `System.null_concept`, and the short `pyphi.convert` names (`b2l`, `sbn2sbs`, ...), which rc3 kept as aliases | removed. {doc}`migration-2.0` has the new names (since rc4) |
+| `pyphi.formalism.iit4.SystemIrreducibilityAnalysis`, `NullSystemIrreducibilityAnalysis` | `pyphi.models.SystemIrreducibilityAnalysis`, `NullSystemIrreducibilityAnalysis`. The old path works too |
+| `pyphi.formalism.iit4.NullCauseEffectStructure` | removed; no function returned it |
 | `SystemIrreducibilityAnalysis.to_pandas()` column `system` | `subset` (since rc4) |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` (since rc4) |
 | `pyphi.relabel.relabel_mice(mice, mapping)` | `relabel_ria(mice, mapping)` |

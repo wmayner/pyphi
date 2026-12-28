@@ -8,6 +8,9 @@ which says what determined the result, and ``diff()``, which compares it with
 another. All can be imported from here, as in
 ``from pyphi.models import Distinction``.
 
+- :class:`~pyphi.models.sia.SystemIrreducibilityAnalysis`: φₛ of a system and
+  its minimum partition. Under IIT 3.0, a
+  :class:`~pyphi.models.sia.IIT3SystemIrreducibilityAnalysis` gives Φ instead.
 - :class:`~pyphi.models.ces.CauseEffectStructure`: the distinctions that a
   system specifies and the relations among them. It is called a Φ-structure if
   the system is a complex.
@@ -30,11 +33,6 @@ another. All can be imported from here, as in
   return.
 - :mod:`~pyphi.models.actual_causation`: causal links, accounts and other
   results of actual causation.
-
-The analysis that gives φₛ is
-:class:`pyphi.formalism.iit4.SystemIrreducibilityAnalysis`.
-:class:`~pyphi.models.sia.IIT3SystemIrreducibilityAnalysis` gives the Φ of IIT
-3.0.
 """
 
 from .actual_causation import Account
@@ -77,6 +75,8 @@ from .protocols import SIAInterface
 from .ria import RepertoireIrreducibilityAnalysis
 from .ria import _null_ria as _null_ria
 from .sia import IIT3SystemIrreducibilityAnalysis
+from .sia import NullSystemIrreducibilityAnalysis
+from .sia import SystemIrreducibilityAnalysis
 from .sia import _null_sia as _null_sia
 from .state_specification import (
     DistinctionPhiNormalizationRegistry as DistinctionPhiNormalizationRegistry,
@@ -120,12 +120,14 @@ __all__ = [
     "MaximallyIrreducibleEffect",
     "NullCut",
     "NullResultReason",
+    "NullSystemIrreducibilityAnalysis",
     "Part",
     "RepertoireIrreducibilityAnalysis",
     "ResolvedDistinctions",
     "ResultDiff",
     "SIAInterface",
     "StateSpecification",
+    "SystemIrreducibilityAnalysis",
     "SystemStateSpecification",
     "TotalCut",
     "UnitState",
@@ -150,11 +152,6 @@ _REPLACED = {
     "Bipartition": "renamed it `JointBipartition`",
     "Tripartition": "renamed it `JointTripartition`",
     "KPartition": "renamed it `JointPartition`",
-    "SystemIrreducibilityAnalysis": (
-        "moved it: the IIT 4.0 result is "
-        "`pyphi.formalism.iit4.SystemIrreducibilityAnalysis` and the IIT 3.0 "
-        "result is `pyphi.models.IIT3SystemIrreducibilityAnalysis`"
-    ),
     "PhiStructure": "replaced it with `CauseEffectStructure`",
 }
 

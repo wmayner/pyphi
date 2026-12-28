@@ -809,7 +809,7 @@ def test_sia_3_hash_consistent_with_eq_under_tolerance():
 
 def test_sia_4_eq_within_tolerance():
     """IIT 4.0 SIA: phi values differing by ~1e-15 compare equal."""
-    from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+    from pyphi.models import SystemIrreducibilityAnalysis
     from pyphi.models.partitions import NullCut
 
     partition = NullCut((0,), None)
@@ -822,7 +822,7 @@ def test_sia_4_eq_within_tolerance():
 
 def test_sia_4_eq_outside_tolerance():
     """IIT 4.0 SIA: phi values differing by 1e-3 compare unequal."""
-    from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+    from pyphi.models import SystemIrreducibilityAnalysis
     from pyphi.models.partitions import NullCut
 
     partition = NullCut((0,), None)
@@ -833,7 +833,7 @@ def test_sia_4_eq_outside_tolerance():
 
 def test_sia_4_hash_consistent_with_eq_under_tolerance():
     """IIT 4.0 SIA: a == b implies hash(a) == hash(b)."""
-    from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+    from pyphi.models import SystemIrreducibilityAnalysis
     from pyphi.models.partitions import NullCut
 
     partition = NullCut((0,), None)

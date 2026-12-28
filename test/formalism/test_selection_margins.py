@@ -9,8 +9,8 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.display import FULL
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.partition import mechanism_partitions
 from pyphi.substrate import Substrate
 from pyphi.system import System

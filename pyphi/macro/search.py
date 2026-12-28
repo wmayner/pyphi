@@ -55,7 +55,6 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import UnitVerdict
 from pyphi.macro.criteria import _as_unit
@@ -76,6 +75,7 @@ from pyphi.models.complex import Complex
 from pyphi.models.complex import _rows_about_equals
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
+from pyphi.models.sia import NullSystemIrreducibilityAnalysis
 from pyphi.parallel import map_reduce
 from pyphi.provenance import _recorded_formalism
 from pyphi.serializable import Serializable

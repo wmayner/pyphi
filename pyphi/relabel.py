@@ -23,8 +23,6 @@ from typing import overload
 
 import numpy as np
 
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import StructureView
 from pyphi.models.distinction import Distinction
@@ -32,6 +30,8 @@ from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import Part
+from pyphi.models.sia import NullSystemIrreducibilityAnalysis
+from pyphi.models.sia import SystemIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations

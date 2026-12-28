@@ -7,7 +7,7 @@ from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.utils import positive_part
 
 

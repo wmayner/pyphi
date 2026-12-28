@@ -429,7 +429,7 @@ def test_macro_construction_accepts_numpy_histories(spell):
 def test_identity_macro_of_a_disconnected_system_is_reducible_like_the_micro():
     """A system that is not strongly connected has a null analysis, whether
     built from micro units or from identity macro units."""
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
     from test.example_substrates import dual_and_xor_substrate
 
     substrate, state = dual_and_xor_substrate(), (0, 0, 0, 0)

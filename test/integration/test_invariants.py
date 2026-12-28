@@ -4,9 +4,9 @@ import pytest
 
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.models.partitions import NullCut
 from pyphi.system import System
 from test import example_substrates

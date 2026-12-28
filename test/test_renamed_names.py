@@ -15,7 +15,6 @@ from pyphi import system as system_module
 @pytest.mark.parametrize(
     ("name", "replacement"),
     [
-        ("SystemIrreducibilityAnalysis", "pyphi.formalism.iit4"),
         ("Bipartition", "JointBipartition"),
         ("Tripartition", "JointTripartition"),
         ("KPartition", "JointPartition"),
@@ -159,7 +158,7 @@ def test_distinctions_hold_no_concepts_attribute():
         pyphi.Substrate,
         pyphi.actual.Transition,
         models.Complex,
-        pyphi.formalism.iit4.SystemIrreducibilityAnalysis,
+        models.SystemIrreducibilityAnalysis,
         models.IIT3SystemIrreducibilityAnalysis,
         models.AcSystemIrreducibilityAnalysis,
         models.Distinctions,

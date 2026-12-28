@@ -1,0 +1,1 @@
+The classes `SystemIrreducibilityAnalysis` and `NullSystemIrreducibilityAnalysis` are in `pyphi.models`, like those of all other results. Removed `NullCauseEffectStructure` of `pyphi.formalism.iit4`, which no function returned.

@@ -21,9 +21,8 @@ from pyphi.display.render.ascii import render as render_text
 from pyphi.display.render.html import _DARK
 from pyphi.display.render.html import _LIGHT
 from pyphi.display.render.html import render as render_html
-from pyphi.formalism.iit4 import NullCauseEffectStructure
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4.bounds import number_of_possible_relations
+from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.models.explanation import NullResultReason
 from pyphi.relations import AnalyticalFoldRelations
 from pyphi.relations import AnalyticalRelations
@@ -1186,9 +1185,8 @@ def test_ces_distinctions_table_truncates_under_config_cap():
     assert "… 1 more" in out  # 2 distinctions, cap 1 -> 1 hidden
 
 
-def test_a_card_has_no_table_without_distinctions():
-    structure = NullCauseEffectStructure()
-    for result in (structure, structure.distinctions):
+def test_a_card_has_no_table_without_distinctions(empty_structure):
+    for result in (empty_structure, empty_structure.distinctions):
         rows, *others = result._describe(2).sections
         assert ("Distinctions", 0) in {(row.label, row.value) for row in rows.rows}
         assert others == []

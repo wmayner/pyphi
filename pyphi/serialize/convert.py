@@ -102,10 +102,6 @@ CLASSES = {
     "pyphi.cost": "AnalysisEstimate",
     "pyphi.data_structures.frozen_map": "FrozenMap",
     "pyphi.direction": "Direction",
-    "pyphi.formalism.iit4": (
-        "NullCauseEffectStructure NullSystemIrreducibilityAnalysis"
-        " SystemIrreducibilityAnalysis"
-    ),
     "pyphi.inference": "CoverageReport PhiPosterior SubstratePosterior",
     "pyphi.labels": "UnitLabels",
     "pyphi.landscape": "LandscapeSection Perturbation",
@@ -142,7 +138,10 @@ CLASSES = {
         " JointBipartition JointPartition JointTripartition NullCut Part TotalCut"
     ),
     "pyphi.models.ria": "RepertoireIrreducibilityAnalysis",
-    "pyphi.models.sia": "IIT3SystemIrreducibilityAnalysis",
+    "pyphi.models.sia": (
+        "IIT3SystemIrreducibilityAnalysis NullSystemIrreducibilityAnalysis"
+        " SystemIrreducibilityAnalysis"
+    ),
     "pyphi.models.state_specification": "StateSpecification SystemStateSpecification",
     "pyphi.optimization": "OptimizationResult",
     "pyphi.provenance": "Provenance _EstimatorRecord",

@@ -6,13 +6,13 @@ import pytest
 import pyphi
 from pyphi import validate
 from pyphi.direction import Direction
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
 from pyphi.models import DirectedBipartition
 from pyphi.models import IIT3SystemIrreducibilityAnalysis
 from pyphi.models import NullCut
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models import SystemIrreducibilityAnalysis
 from pyphi.models.complex import Complex
 from pyphi.models.complex import ExcludedCandidate
 from test.conftest import IIT_3_CONFIG

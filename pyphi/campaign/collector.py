@@ -48,7 +48,6 @@ from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.formalism._partition_search import combine_ranges
 from pyphi.formalism.iit3 import ces as iit3_ces
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.formalism.iit4 import bounds
 from pyphi.formalism.iit4 import diagnostic_system_state
 from pyphi.formalism.iit4 import resolve_intrinsic_congruence
@@ -60,6 +59,7 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.sia import NullSystemIrreducibilityAnalysis
 from pyphi.provenance import _pyphi_version
 from pyphi.relations import NullRelations
 from pyphi.relations import relations as compute_relations

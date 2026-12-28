@@ -164,7 +164,7 @@ def test_iit4_sia_json_round_trip(s):
     """IIT 4.0 SIA round-trips through serialize."""
     from pyphi import serialize
     from pyphi.formalism import FORMALISM_REGISTRY
-    from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+    from pyphi.models import SystemIrreducibilityAnalysis
 
     sia = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
     encoded = serialize.dumps(sia)

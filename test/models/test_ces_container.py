@@ -13,7 +13,6 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.conf import presets
-from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
@@ -261,7 +260,6 @@ def test_structure_truthiness_is_whether_it_has_distinctions(ces):
     )
     assert len(empty) == 0
     assert bool(empty) is False
-    assert bool(NullCauseEffectStructure()) is False
     # A view with members is truthy.
     assert bool(ces.fold(["B"])) is True
 
@@ -294,8 +292,8 @@ def test_components_with_concrete_relations(concrete):
     assert len(components) == len(concrete) + len(concrete.relations)
 
 
-def test_components_of_a_null_structure_is_empty():
-    assert list(NullCauseEffectStructure().components) == []
+def test_an_empty_structure_has_no_components(empty_structure):
+    assert list(empty_structure.components) == []
 
 
 # fold and induce with unit labels

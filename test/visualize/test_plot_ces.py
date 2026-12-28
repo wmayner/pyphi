@@ -5,7 +5,6 @@ import pytest
 
 import pyphi
 from pyphi import examples
-from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.visualize import HypergraphGeometry
 from pyphi.visualize import highlight_phi_fold
@@ -78,8 +77,8 @@ def test_the_lattice_refuses_what_only_other_views_can_show():
 
 
 @pytest.mark.parametrize("view", VIEWS)
-def test_a_structure_without_distinctions_gives_an_empty_figure(view):
-    fig = plot_ces(NullCauseEffectStructure(), view=view)
+def test_a_structure_without_distinctions_gives_an_empty_figure(view, empty_structure):
+    fig = plot_ces(empty_structure, view=view)
     assert not fig.data
     assert fig.layout.title.text == "0 distinctions"
     assert len(fig.layout.annotations) == 1

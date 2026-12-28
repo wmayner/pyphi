@@ -137,7 +137,7 @@ message.
 | --- | --- |
 | `pyphi.models.Concept` | `pyphi.models.Distinction` |
 | `pyphi.models.CauseEffectStructure`, the concepts | `pyphi.models.Distinctions` |
-| `pyphi.models.SystemIrreducibilityAnalysis` | `pyphi.formalism.iit4.SystemIrreducibilityAnalysis` (IIT 4.0) or `pyphi.models.IIT3SystemIrreducibilityAnalysis` (IIT 3.0) |
+| `pyphi.models.SystemIrreducibilityAnalysis` | `pyphi.models.SystemIrreducibilityAnalysis` (IIT 4.0) or `pyphi.models.IIT3SystemIrreducibilityAnalysis` (IIT 3.0) |
 | `subsystem.cut` | `system.partition` |
 | `subsystem.apply_cut(cut)`, `transition.apply_cut(cut)` | `system.apply_partition(partition)`, `transition.apply_partition(partition)` |
 | `subsystem.null_concept` | `system.null_distinction` |

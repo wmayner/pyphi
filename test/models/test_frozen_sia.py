@@ -15,9 +15,9 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi import serialize
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 from pyphi.models import NullCut
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models import SystemIrreducibilityAnalysis
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 

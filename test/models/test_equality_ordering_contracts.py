@@ -324,8 +324,8 @@ def test_result_diff_config_diff_is_a_read_only_mapping():
 
 
 def test_ordering_families(abc, other):
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-    from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
+    from pyphi.models import SystemIrreducibilityAnalysis
     from pyphi.models.ces import InducedSubstructure
     from pyphi.models.ces import PhiFold
     from pyphi.models.distinctions import Distinctions

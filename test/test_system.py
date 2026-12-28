@@ -306,7 +306,7 @@ class TestIntrinsicInformationTies:
         assert len(spec.ties) == 1
 
     def test_null_sia_has_no_system_state_to_resolve(self):
-        from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+        from pyphi.models import NullSystemIrreducibilityAnalysis
 
         null_sia = NullSystemIrreducibilityAnalysis()
         before = dict(vars(null_sia))

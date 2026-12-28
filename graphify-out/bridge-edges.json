@@ -517,7 +517,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "iit4_init_systemirreducibilityanalysis",
+      "source": "models_sia_systemirreducibilityanalysis",
       "source_file": "pyphi/formalism/iit4/__init__.py",
       "target": "papers_2023_system_integrated_information_phi_s",
       "weight": 1.0
@@ -526,7 +526,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "iit4_init_systemirreducibilityanalysis",
+      "source": "models_sia_systemirreducibilityanalysis",
       "source_file": "pyphi/formalism/iit4/__init__.py",
       "target": "papers_2026_intrinsic_cause_effect_power_system_integrated_information",
       "weight": 1.0
@@ -2534,10 +2534,10 @@
       "_origin": "ast",
       "community": 20,
       "file_type": "code",
-      "id": "iit4_init_systemirreducibilityanalysis",
+      "id": "models_sia_systemirreducibilityanalysis",
       "label": "SystemIrreducibilityAnalysis",
       "norm_label": "systemirreducibilityanalysis",
-      "source_file": "pyphi/formalism/iit4/__init__.py"
+      "source_file": "pyphi/models/sia.py"
     },
     {
       "_origin": "ast",

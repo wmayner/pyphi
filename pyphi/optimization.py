@@ -446,7 +446,7 @@ def optimize(
     quantity : str or callable, optional
         What to optimize: ``"signed_phi"`` (the default), ``"phi"``,
         ``"signed_normalized_phi"`` or ``"normalized_phi"``, or a function that takes
-        the :class:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis` of a candidate
+        the :class:`~pyphi.models.sia.SystemIrreducibilityAnalysis` of a candidate
         and returns a number, or ``NaN`` to rule the candidate out. IIT 3.0 has only
         ``"phi"``, which then has to be given.
     goal : {"maximize", "minimize"}, optional

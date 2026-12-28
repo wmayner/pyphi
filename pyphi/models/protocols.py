@@ -18,7 +18,7 @@ from typing import runtime_checkable
 class SIAInterface(Protocol):
     """What every system irreducibility analysis has.
 
-    :class:`pyphi.formalism.iit4.SystemIrreducibilityAnalysis` and
+    :class:`pyphi.models.sia.SystemIrreducibilityAnalysis` and
     :class:`pyphi.models.sia.IIT3SystemIrreducibilityAnalysis` satisfy it. A null
     analysis, with φₛ = 0, is false in a boolean test.
 

@@ -322,7 +322,7 @@ def _assert_phi_unknown(structure, table, directory):
 
 
 def test_no_sia_mode_carries_no_phi_s(tmp_path):
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
 
     directory = tmp_path / "camp"
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
@@ -545,7 +545,7 @@ def test_assemble_without_sia_warns_when_resolution_state_missing(monkeypatch):
 
 
 def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path):
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
 
     substrate = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]

@@ -360,7 +360,7 @@ def maximal_complex(
         if config.formalism.iit.version == "IIT_3_0":
             null_sia: Any = _null_sia(System(substrate, state, subset=()))
         else:
-            from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+            from pyphi.models.sia import NullSystemIrreducibilityAnalysis
 
             null_sia = NullSystemIrreducibilityAnalysis()
         return Complex(null_sia, substrate, unit_indices=(), is_maximal=True)

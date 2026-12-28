@@ -11,7 +11,7 @@ import numpy as np
 
 import pyphi
 from pyphi import examples
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.relations import AnalyticalRelations
 from test.conftest import IIT_4_CONFIG

@@ -12,6 +12,7 @@ import pytest
 from pyphi import Direction
 from pyphi import config
 from pyphi import examples
+from pyphi import models
 from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.formalism import iit3
@@ -48,14 +49,14 @@ def test_conceptual_info(s):
 
 
 def test_sia_empty_system(s_empty):
-    assert s_empty.sia() == iit4.NullSystemIrreducibilityAnalysis(
+    assert s_empty.sia() == models.NullSystemIrreducibilityAnalysis(
         unit_indices=s_empty.unit_indices,
         current_state=s_empty.proper_state,
     )
 
 
 def test_sia_disconnected_substrate(reducible):
-    assert reducible.sia() == iit4.NullSystemIrreducibilityAnalysis(
+    assert reducible.sia() == models.NullSystemIrreducibilityAnalysis(
         unit_indices=reducible.unit_indices,
         current_state=reducible.proper_state,
     )

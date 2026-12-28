@@ -12,7 +12,11 @@ from pyphi import Substrate
 from pyphi import actual
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+from pyphi.models import CauseEffectStructure
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models import ResolvedDistinctions
+from pyphi.models import SystemIrreducibilityAnalysis
+from pyphi.relations import ConcreteRelations
 
 from . import example_substrates
 
@@ -241,6 +245,16 @@ def subsys_n0n2():
 @pytest.fixture()
 def subsys_n1n2():
     return example_substrates.subsys_n1n2()
+
+
+@pytest.fixture
+def empty_structure():
+    """A cause-effect structure without distinctions."""
+    return CauseEffectStructure(
+        sia=NullSystemIrreducibilityAnalysis(),
+        distinctions=ResolvedDistinctions([]),
+        relations=ConcreteRelations([]),
+    )
 
 
 @pytest.fixture
