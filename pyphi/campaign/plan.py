@@ -22,8 +22,8 @@ from typing import Any
 from typing import Literal
 
 from pyphi import serialize
-from pyphi.analysis import AnalysisRequest
-from pyphi.analysis import _validate_congruent
+from pyphi._workflow import formalism_preset
+from pyphi.analysis import _check_options
 from pyphi.campaign.integrity import check_packing
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import compute_spec
@@ -53,7 +53,6 @@ from pyphi.campaign.store import save_manifest
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
-from pyphi.conf._helpers import check_on_unreachable
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
 from pyphi.cost import runtime_seconds
@@ -72,10 +71,9 @@ from pyphi.sweeps import _UNREACHABLE
 from pyphi.sweeps import _axis_values
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _enumerate_cells
-from pyphi.sweeps import _enumerates
-from pyphi.sweeps import _formalism_preset
 from pyphi.sweeps import _normalize_formalisms
 from pyphi.sweeps import _normalize_substrates
+from pyphi.sweeps import _skips_unreachable
 from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
@@ -142,7 +140,7 @@ def _cell_weights(
     weights, capped, uncounted = [], [], []
     for label, formalism, subset, state in cells:
         key = (networks[label], formalism, subset)
-        with config.override(**_formalism_preset(formalism), progress_bars=False):
+        with config.override(**formalism_preset(formalism), progress_bars=False):
             if key not in memo:
                 memo[key] = estimate_analysis(
                     substrate_map[label],
@@ -185,7 +183,7 @@ def _split_computable_cells(
     skipped: list[Any] = []
     for cell in cells:
         label, formalism_, subset, state = cell
-        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+        with config.override(**formalism_preset(formalism_), progress_bars=False):
             try:
                 System(substrate_map[label], tuple(state), subset=subset)
             except _UNREACHABLE:
@@ -690,29 +688,18 @@ def plan_sweep(
     """
     jobs, units_per_job = check_packing(jobs, units_per_job)
     compute_name, compute_ref = compute_spec(compute)
-    normalized_compute = (
-        compute_arg(compute_name) if compute_name is not None else compute
-    )
-    request = AnalysisRequest.resolve(
-        normalized_compute, scope=scope, congruent=congruent
-    )
-    congruent = request.congruent
-    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
+    _check_options(compute, scope, congruent)
     memory_bytes = parse_memory(request_memory)
 
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
+    skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
     labeled = _normalize_substrates(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not cells:
         raise ValueError("the given axes enumerate no cells")
-
-    if on_unreachable_mode is None:
-        skip_uncomputable = _enumerates(states_) or _enumerates(subsets_)
-    else:
-        skip_uncomputable = on_unreachable_mode == "skip"
 
     weights, capped, uncounted = _cell_weights(
         cells, substrate_map, compute_name, scope, congruent
@@ -851,7 +838,7 @@ def _cell_sia_specs(
     if not specs or not data["sia_est"].conditional_composition:
         return specs
     label, formalism, subset, state = cell
-    with config.override(**_formalism_preset(formalism), progress_bars=False):
+    with config.override(**formalism_preset(formalism), progress_bars=False):
         system = System(substrates[label], tuple(state), subset=subset)
         reserve = _state_reserve(system, data["sia_est"])
     if reserve.capped:
@@ -992,8 +979,7 @@ def plan_ces(
         raise ValueError(
             f"compute must be 'ces' or 'distinctions' to divide it; got {compute!r}"
         )
-    congruent = _validate_congruent(congruent, compute)
-    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
+    _check_options(compute, scope, congruent)
     if sia is not None and resolution_state is not None:
         raise ValueError("pass either sia or resolution_state, not both")
     if not congruent and (sia is not None or resolution_state is not None):
@@ -1006,6 +992,7 @@ def plan_ces(
     formalisms_ = _normalize_formalisms(formalisms)
     states_ = _axis_values(states, "states")
     subsets_ = _axis_values(subsets, "subsets")
+    skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
     labeled = _normalize_substrates(substrates)
@@ -1013,11 +1000,6 @@ def plan_ces(
     raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
     if not raw_cells:
         raise ValueError("the given axes enumerate no cells")
-
-    if on_unreachable_mode is None:
-        skip_uncomputable = _enumerates(states_) or _enumerates(subsets_)
-    else:
-        skip_uncomputable = on_unreachable_mode == "skip"
 
     cells, skipped_cells = _split_computable_cells(
         raw_cells, substrate_map, skip_uncomputable=skip_uncomputable
@@ -1048,7 +1030,7 @@ def plan_ces(
         if key in group_data:
             continue
         group_keys.append(key)
-        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+        with config.override(**formalism_preset(formalism_), progress_bars=False):
             system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
             resolved = resolve_scope(user_scope, system.unit_labels)

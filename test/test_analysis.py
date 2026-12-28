@@ -8,7 +8,9 @@ import pytest
 from pyphi import Substrate
 from pyphi import analyze
 from pyphi import analyze_trajectory
+from pyphi import config
 from pyphi import examples
+from pyphi.analysis import AnalysisRequest
 from pyphi.exceptions import StateUnreachableError
 from test.conftest import IIT_4_CONFIG
 
@@ -31,6 +33,21 @@ def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
     assert (structure.a_value, structure.b_value) == (a.big_phi, b.big_phi)
     with pytest.raises(TypeError, match="another Analysis"):
         a.diff(b.sia)
+
+
+def test_a_request_is_estimated_and_run_with_its_own_settings():
+    request = AnalysisRequest(
+        examples.basic_substrate(),
+        examples.basic_state(),
+        formalism="IIT_4_0_2023",
+        compute="sia",
+        mip_search="UPPER_BOUND",
+    )
+    before = config.snapshot()
+    assert request.estimate().system_solver == "upper_bound"
+    settings = request.run().config.formalism.iit
+    assert (settings.version, settings.mip_search) == ("IIT_4_0_2023", "UPPER_BOUND")
+    assert config.snapshot() == before
 
 
 def test_plot_conveniences_forward_objects_and_options(monkeypatch):

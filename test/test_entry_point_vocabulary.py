@@ -113,7 +113,7 @@ def test_estimate_analysis_takes_formalism():
 
 
 def test_estimate_analysis_says_a_callable_cannot_be_priced():
-    with pytest.raises(ValueError, match="cannot price a callable"):
+    with pytest.raises(ValueError, match="cost of a function cannot be estimated"):
         pyphi.estimate_analysis(
             examples.basic_substrate(), compute=lambda system: system.sia()
         )

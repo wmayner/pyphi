@@ -33,9 +33,9 @@ import pyphi
 from pyphi import _work
 from pyphi import examples
 from pyphi import serialize
+from pyphi.analysis import AnalysisRequest
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.cost import estimate_analysis
 from pyphi.cost import format_count
 from pyphi.formalism.iit4 import _escalation
 
@@ -54,7 +54,6 @@ from ._state import UnitIndex
 from ._state import call_text as _call_text
 from ._state import coerce_state as _coerce_state
 from ._state import compute_arg as _compute_arg
-from ._state import formalism_overrides as _formalism_overrides
 from ._state import generated_substrate_key as _generated_substrate_key
 from ._state import get_result as _get_result
 from ._state import get_substrate as _get_substrate
@@ -546,34 +545,16 @@ def describe_substrate(handle: str) -> dict[str, Any]:
 # --- Analysis & cost estimation -------------------------------------------
 
 
-def _run_analysis(
-    substrate: Any,
-    state: tuple[int, ...],
-    subset: tuple[int, ...] | None,
-    compute: str,
-    scope: Any,
-    congruent: bool,
-    confirm_large: bool,
-) -> Any:
-    """Analyze a system, or raise an error if that needs too much work.
+def _run_analysis(request: AnalysisRequest, confirm_large: bool) -> Any:
+    """Run an analysis, or raise an error if it needs too much work.
 
     ``confirm_large`` lifts the limits.
     """
-    compute_arg = _compute_arg(compute)
     budget = None
     check_composition: Callable[[], None] | None = None
     if not confirm_large:
-        estimate = estimate_analysis(
-            substrate,
-            subset=subset,
-            compute=compute_arg,
-            scope=scope,
-            congruent=congruent,
-            limit=_GUARD_COUNT_BUDGET,
-        )
-        _refuse_if_large(
-            estimate, compute, substrate.size if subset is None else len(subset)
-        )
+        estimate = request.estimate(_GUARD_COUNT_BUDGET)
+        _refuse_if_large(estimate, str(request.compute or "full"), len(request.subset))
         budget = _guard.runtime_budget(
             estimate,
             partition_limit=_SIA_PARTITION_LIMIT,
@@ -583,22 +564,21 @@ def _run_analysis(
         def check_full_structure() -> None:
             # Scope governs the requested output. The preceding state
             # selection always compares full candidate structures.
-            if compute in ("full", "ces") and scope is None:
+            if request.compute in (None, "ces") and request.scope is None:
                 return  # Already priced, with the same unrestricted sweep.
-            full = estimate_analysis(
-                substrate, subset=subset, compute="ces", limit=_GUARD_COUNT_BUDGET
-            )
-            if scope is not None:
+            full = replace(request, compute="ces", scope=None, congruent=True)
+            work = full.estimate(_GUARD_COUNT_BUDGET)
+            if request.scope is not None:
                 # The scoped sweep is independent of the full sweep.
-                full = replace(
-                    full,
-                    mechanism_partition_sweeps=(full.mechanism_partition_sweeps or 0)
+                work = replace(
+                    work,
+                    mechanism_partition_sweeps=(work.mechanism_partition_sweeps or 0)
                     + (estimate.mechanism_partition_sweeps or 0),
-                    solver_distinction_units=(full.distinction_units or 0)
+                    solver_distinction_units=(work.distinction_units or 0)
                     + (estimate.distinction_units or 0),
                 )
             try:
-                _refuse_if_large(full, "sia", full.n_units)
+                _refuse_if_large(work, "sia", work.n_units)
             except ValueError as exc:
                 raise ValueError(
                     f"A specified-state tie requires unrestricted Composition. {exc}"
@@ -607,14 +587,7 @@ def _run_analysis(
         check_composition = check_full_structure
 
     with _work.using(budget), _escalation.guard(check_composition):
-        return pyphi.analyze(
-            substrate,
-            state,
-            subset=subset,
-            compute=compute_arg,
-            scope=scope,
-            congruent=congruent,
-        )
+        return request.run()
 
 
 @_tool
@@ -709,33 +682,32 @@ def analyze(
     """
     if detail not in ("summary", "full"):
         raise ValueError(f"unknown detail: {detail!r}; expected 'summary' or 'full'")
-    compute_arg = _compute_arg(compute)
-    from pyphi.analysis import AnalysisRequest
-
     substrate = _get_substrate(handle)
-    indices = _subset_indices(substrate, subset)
-    canonical_formalism, formalism_overrides = _formalism_overrides(
-        formalism, mip_search
-    )
-    resolved_scope = _guard.scope_from_json(scope, substrate)
-    request = AnalysisRequest.resolve(
-        compute_arg, scope=resolved_scope, congruent=congruent
-    )
-    congruent = request.congruent
     coerced_state = _coerce_state(state)
+    request = AnalysisRequest(
+        substrate,
+        tuple(coerced_state),
+        subset=_subset_indices(substrate, subset),
+        formalism=formalism,
+        compute=_compute_arg(compute),
+        scope=_guard.scope_from_json(scope, substrate),
+        congruent=congruent,
+        mip_search=mip_search,
+    )
 
     # Parallelism never changes a result, so it is no part of what identifies
     # one; the effective formalism and numerics settings in force are.
-    with pyphi.config.override(
-        **formalism_overrides, **_parallel_overrides(parallel, workers)
+    with (
+        pyphi.config.override(**_parallel_overrides(parallel, workers)),
+        request.settings(),
     ):
         key = (
             "analyze",
             handle,
-            tuple(coerced_state),
-            indices,
+            request.state,
+            request.subset,
             compute,
-            resolved_scope,
+            request.scope,
             congruent,
             pyphi.config.formalism,
             pyphi.config.numerics,
@@ -743,30 +715,19 @@ def analyze(
         ref = _results.find(key)
         reused = ref is not None
         if ref is None:
-            result = _worker.run(
-                _run_analysis,
-                substrate,
-                tuple(coerced_state),
-                indices,
-                compute,
-                resolved_scope,
-                congruent,
-                confirm_large,
-            )
+            result = _worker.run(_run_analysis, request, confirm_large)
             summary = _result_summary(
-                result,
-                canonical_formalism or pyphi.config.formalism.iit.version,
-                congruent=congruent,
+                result, pyphi.config.formalism.iit.version, congruent=congruent
             )
             summary["subset"] = None if subset is None else list(subset)
-            if resolved_scope is not None:
-                summary["scope"] = resolved_scope.summary()
+            if request.scope is not None:
+                summary["scope"] = request.scope.summary()
             origin = _call_text(
                 "analyze",
                 handle=handle,
                 state=coerced_state,
                 subset=None if subset is None else list(subset),
-                formalism=canonical_formalism,
+                formalism=request.formalism,
                 compute=None if compute == "full" else compute,
                 scope=scope,
                 congruent=None if congruent else False,
@@ -834,17 +795,16 @@ def estimate_cost(
         Use it to tell seconds from days. For a cause-effect structure it is usually too
         high, often by a factor of ten or more.
     """
-    compute_arg = _compute_arg(compute)
     substrate = _get_substrate(handle)
-    _, overrides = _formalism_overrides(formalism, mip_search)
-    with pyphi.config.override(**overrides):
-        estimate = estimate_analysis(
-            substrate,
-            subset=_subset_indices(substrate, subset),
-            compute=compute_arg,
-            congruent=congruent,
-            scope=_guard.scope_from_json(scope, substrate),
-        )
+    estimate = AnalysisRequest(
+        substrate,
+        subset=_subset_indices(substrate, subset),
+        formalism=formalism,
+        compute=_compute_arg(compute),
+        scope=_guard.scope_from_json(scope, substrate),
+        congruent=congruent,
+        mip_search=mip_search,
+    ).estimate()
     return {
         "card": str(estimate),
         # The tool's own spelling of the full analysis, as its argument takes it.

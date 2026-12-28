@@ -29,16 +29,12 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import append_provenance_section
-from pyphi._workflow import formalism_preset as _formalism_preset  # noqa: F401
 from pyphi._workflow import run_batch
-from pyphi.analysis import _normalize_compute
-from pyphi.analysis import _run_compute
+from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _structure_record
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf._helpers import check_parallel_flag
-from pyphi.conf._helpers import check_progress_flag
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -52,7 +48,6 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
-from pyphi.system import System
 
 
 @dataclass(frozen=True)
@@ -356,9 +351,15 @@ def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
     )
 
 
-def _enumerates(axis: Any) -> bool:
-    """Whether an axis argument is enumerated by PyPhi rather than given."""
-    return isinstance(axis, str) and axis == "all"
+def _skips_unreachable(on_unreachable: Any, states: Any, subsets: Any) -> bool:
+    """Whether unreachable states are skipped instead of raising an error.
+
+    By default, they are skipped if PyPhi enumerates the states or the systems.
+    """
+    mode = check_on_unreachable(on_unreachable, allow_none=True)
+    if mode is None:
+        return any(isinstance(axis, str) and axis == "all" for axis in (states, subsets))
+    return mode == "skip"
 
 
 def _normalize_formalisms(formalisms: Any) -> list[str | None]:
@@ -437,24 +438,26 @@ def _enumerate_cells(
 # ---- per-cell compute + row extraction ----
 
 
-def _run_cell(
-    cell: tuple[Any, Any, Any],
-    *,
-    compute: Any,
-    skip: bool,
-    scope: Any = None,
-    congruent: bool = True,
-) -> Any:
-    """Analyze the system of one ``(substrate, subset, state)`` cell.
+def _requests(
+    substrates: Mapping[Any, Any], cells: Iterable[tuple[Any, ...]], **options: Any
+) -> list[AnalysisRequest]:
+    """Return the analysis of each cell. ``options`` are the same for all of them."""
+    return [
+        AnalysisRequest(
+            substrates[label], state, subset=subset, formalism=formalism, **options
+        )
+        for label, formalism, subset, state in cells
+    ]
 
-    The active formalism comes from the configuration of the process it runs in.
+
+def _run_request(request: AnalysisRequest, *, skip: bool) -> Any:
+    """Run an analysis.
+
     When ``skip`` is true, an unreachable state gives a :class:`_Skipped` instead
     of an error.
     """
-    substrate, subset, state = cell
     try:
-        system = System(substrate, state, subset=subset)
-        return _run_compute(system, compute, scope=scope, congruent=congruent)
+        return request.run()
     except _UNREACHABLE:
         if skip:
             return _Skipped()
@@ -572,40 +575,6 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
 
 
 # ---- execution ----
-
-
-def _run_cells(
-    formalism: str | None,
-    cells: list[Any],
-    compute: Any,
-    skip: bool,
-    *,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-    desc: str | None = None,
-    scope: Any = None,
-    congruent: bool = True,
-) -> list[Any]:
-    """Analyze ``cells`` under one version of IIT, in order."""
-    cell_fn = partial(
-        _run_cell,
-        compute=compute,
-        skip=skip,
-        scope=scope,
-        congruent=congruent,
-    )
-    label = formalism if formalism is not None else "active config"
-    return run_batch(
-        cell_fn,
-        cells,
-        formalism=formalism,
-        parallel=parallel,
-        progress=progress,
-        desc=f"sweep[{label}]" if desc is None else desc,
-        # Cells are whole SIA/CES computations: cost-sampling would run
-        # several inline in the parent and discard their results.
-        chunksize=1,
-    )
 
 
 def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
@@ -728,54 +697,34 @@ def sweep(
     1  (0, 1, 2)  (1, 0, 0)  0.134
     """
     start = time.perf_counter()
-    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
-    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
-    progress = check_progress_flag(progress)
-    parallel_flag = check_parallel_flag(parallel)
     states = _axis_values(states, "states")
     subsets = _axis_values(subsets, "subsets")
-    if on_unreachable_mode is None:
-        skip_uncomputable = _enumerates(states) or _enumerates(subsets)
-    else:
-        skip_uncomputable = on_unreachable_mode == "skip"
+    skip = _skips_unreachable(on_unreachable, states, subsets)
     labeled = _normalize_substrates(substrates)
-    substrate_map = dict(labeled)
-    formalisms_ = _normalize_formalisms(formalisms)
-    enumerated = _enumerate_cells(labeled, states, subsets, formalisms_)
-
-    keys: list[tuple[Any, str, tuple, tuple]] = []
-    raw: list[Any] = []
-    skipped: list[tuple[Any, str, tuple, tuple]] = []
-    for formalism in formalisms_:
-        cells = [
-            (label, subset, state)
-            for label, f, subset, state in enumerated
-            if f == formalism
-        ]
-        results = _run_cells(
-            formalism,
-            [(substrate_map[label], subset, state) for label, subset, state in cells],
-            compute,
-            skip_uncomputable,
-            parallel=parallel_flag,
-            progress=progress,
-            scope=scope,
-            congruent=congruent,
-        )
-        # The ambient sentinel executes with no preset applied but is
-        # reported under the active version name in the results table.
-        reported = config.formalism.iit.version if formalism is None else formalism
-        for (label, subset, state), result in zip(cells, results, strict=True):
-            if isinstance(result, _Skipped):
-                skipped.append((label, reported, subset, state))
-            else:
-                keys.append((label, reported, subset, state))
-                raw.append(result)
-
-    rows = [_extract_row(result, compute) for result in raw]
+    cells = _enumerate_cells(labeled, states, subsets, _normalize_formalisms(formalisms))
+    requests = _requests(
+        dict(labeled), cells, compute=compute, scope=scope, congruent=congruent
+    )
+    results = run_batch(
+        partial(_run_request, skip=skip),
+        requests,
+        parallel=parallel,
+        progress=progress,
+        desc="sweep",
+    )
+    compute = requests[0].compute
+    active = config.formalism.iit.version
+    keys, analyzed, skipped = [], [], []
+    for (label, formalism, subset, state), result in zip(cells, results, strict=True):
+        key = (label, formalism or active, subset, state)
+        if isinstance(result, _Skipped):
+            skipped.append(key)
+        else:
+            keys.append(key)
+            analyzed.append(result)
     return SweepResult(
-        df=_build_df(keys, rows, compute),
-        results=raw,
+        df=_build_df(keys, [_extract_row(r, compute) for r in analyzed], compute),
+        results=analyzed,
         skipped=skipped,
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )

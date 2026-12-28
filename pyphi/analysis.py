@@ -13,8 +13,11 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
+from dataclasses import KW_ONLY
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
@@ -22,10 +25,12 @@ from typing import Literal
 from pyphi import numerics
 from pyphi import validate
 from pyphi._workflow import append_provenance_section
-from pyphi._workflow import formalism_preset
+from pyphi._workflow import run_batch
 from pyphi._workflow import scientific_config
+from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
+from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf.formalism import IITConfig
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.data_structures.frozen_map import FrozenMap
@@ -45,9 +50,11 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_formalism
 from pyphi.relations import NullRelations
+from pyphi.scope import CESScope
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from pyphi.system import _check_substrate
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -390,48 +397,113 @@ type Compute = Product | Callable[[System], Any] | None
 
 @dataclass(frozen=True, slots=True)
 class AnalysisRequest:
-    """What an analysis should compute, after checking that the options fit together.
+    """One analysis: a system, what to compute for it, and by which version of IIT.
 
-    It is shared by :func:`analyze` and :func:`pyphi.estimate_analysis`, so that both
-    accept the same requests.
+    :func:`analyze`, :func:`pyphi.estimate_analysis`, :func:`pyphi.sweep` and
+    :func:`analyze_trajectory` make requests, so all of them accept the same options
+    and check them in the same way. Make one yourself to estimate an analysis and then
+    run it. Its arguments are those of :func:`analyze`, and ``mip_search``.
+
+    Attributes
+    ----------
+    substrate : Substrate
+        The network that the units belong to.
+    state : tuple of int or None
+        The state of every unit of the network, as indices. An estimate does not need
+        it. For a search over grains, it is a tuple of such states, oldest first.
+    subset : tuple of int or None
+        The units of the system, as indices. None for a search over grains.
+    formalism : str or None
+        The version of IIT, such as ``"IIT_4_0_2023"``. None stands for the active
+        configuration.
+    compute : str, callable or None
+        What to compute. None stands for everything.
+    scope : CESScope or None
+        The mechanisms and purviews to evaluate. None stands for all of them.
+    congruent : bool
+        Whether ``compute="distinctions"`` leaves out distinctions that do not agree
+        with the state that the system specifies.
+    grains : SearchBounds or None
+        The limits of a search over grains. None stands for the analysis of one system.
+    mip_search : {"EXACT", "UPPER_BOUND"} or None
+        How to search for minimum partitions. None stands for the active configuration.
+
+    Raises
+    ------
+    ValueError
+        If an option is unknown, options that exclude each other are combined, or the
+        state or the units do not fit the network.
+    TypeError
+        If ``substrate`` is not a :class:`~pyphi.substrate.Substrate`, or ``scope`` is
+        not a :class:`~pyphi.scope.CESScope`.
+
+    Examples
+    --------
+    >>> import pyphi
+    >>> from pyphi.analysis import AnalysisRequest
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> request = AnalysisRequest(substrate, (0, 1, 1), subset=("A", "B"))
+    >>> request.estimate().mechanisms
+    3
+    >>> round(request.run().phi, 4)
+    0.0405
     """
 
-    compute: Compute
-    scope: Any
-    congruent: bool
-    bounds: Any = None
+    substrate: Substrate
+    state: Any = None
+    _: KW_ONLY
+    subset: Any = None
+    formalism: str | None = None
+    compute: Compute = None
+    scope: Any = None
+    congruent: bool = True
+    grains: Any = None
+    mip_search: str | None = None
 
-    @classmethod
-    def resolve(
-        cls,
-        compute: Compute,
-        *,
-        scope: Any = None,
-        congruent: bool = True,
-        grains: Any = None,
-        subset: Any = None,
-    ) -> AnalysisRequest:
-        """Check the options of a request and bring them into a standard form.
+    def __post_init__(self) -> None:
+        _check_substrate(self.substrate)
+        _check_options(self.compute, self.scope, self.congruent)
+        grains = self._bounds()
+        state, subset = self.state, self.subset
+        if grains is None:
+            subset = self.substrate.unit_labels.coerce_to_indices(subset)
+        if state is not None:
+            state = self._indices(state, grains)
+        for name, value in {
+            "state": state,
+            "subset": subset,
+            "formalism": presets.canonical(self.formalism),
+            "compute": None if self.compute == "full" else self.compute,
+            "grains": grains,
+        }.items():
+            object.__setattr__(self, name, value)
 
-        The arguments are those of :func:`analyze`.
+    def _bounds(self) -> Any:
+        """Return the limits of a search over grains, or None if there is none."""
+        if self.grains is None or self.grains is False:
+            return None
+        from pyphi.macro.search import SearchBounds
 
-        Raises
-        ------
-        ValueError
-            If an option is unknown, or if options that exclude each other are combined.
-        TypeError
-            If ``scope`` is not a :class:`~pyphi.scope.CESScope`.
-        """
-        _check_compute(compute)
-        if not callable(compute) and compute == "full":
-            compute = None
-        _validate_scope(scope, compute)
-        _validate_congruent(congruent, compute)
-        if grains is None or grains is False:
-            return cls(compute, scope, congruent)
-        return cls(
-            compute, scope, congruent, _grain_bounds(grains, subset, compute, scope)
-        )
+        for name in ("subset", "compute", "scope"):
+            if getattr(self, name) is not None:
+                raise ValueError(
+                    f"grains cannot be combined with {name}: the search compares the "
+                    "φₛ of all systems at every grain"
+                )
+        bounds = SearchBounds() if self.grains is True else self.grains
+        if not isinstance(bounds, SearchBounds):
+            raise ValueError(
+                f"grains must be True, False, or a SearchBounds instance; got {bounds!r}"
+            )
+        return bounds
+
+    def _indices(self, state: Any, bounds: Any) -> tuple[Any, ...]:
+        """Return the state, or the states of a search over grains, as indices."""
+        if bounds is None:
+            return validate._coerce_state(state, self.substrate.state_space)
+        from pyphi.macro.tpm import _normalized_history
+
+        return _normalized_history(self.substrate, state, bounds.max_micro_grain)
 
     @property
     def needs_system_search(self) -> bool:
@@ -443,99 +515,104 @@ class AnalysisRequest:
         """Whether distinctions have to be computed."""
         return self.compute != "sia"
 
+    def settings(
+        self, *, parallel: bool | None = None, progress: bool | None = None
+    ) -> AbstractContextManager[Any]:
+        """Return a context manager that applies the settings of the analysis.
 
-def _grain_bounds(grains, subset, compute, scope):
-    from pyphi.macro.search import SearchBounds
-
-    if subset is not None:
-        raise ValueError(
-            "grains cannot be combined with subset: the grain search "
-            "assembles candidate systems over the whole universe"
+        Parameters
+        ----------
+        parallel, progress : bool, optional
+            As for :func:`analyze`.
+        """
+        return analysis_context(
+            self.formalism,
+            parallel=parallel,
+            progress=progress,
+            mip_search=self.mip_search,
+            isolate=True,
         )
-    if compute is not None:
-        raise ValueError(
-            "grains cannot be combined with compute: the grain search "
-            "returns its ComplexesResult"
-        )
-    if scope is not None:
-        raise ValueError(
-            "grains cannot be combined with scope: the grain search "
-            "evaluates candidate systems at the SIA level"
-        )
-    if grains is True:
-        bounds = SearchBounds()
-    elif isinstance(grains, SearchBounds):
-        bounds = grains
-    else:
-        raise ValueError(
-            f"grains must be True, False, or a SearchBounds instance; got {grains!r}"
-        )
-    return bounds
+
+    def run(self, *, parallel: bool | None = None, progress: bool | None = None) -> Any:
+        """Run the analysis, as :func:`analyze` does.
+
+        Parameters
+        ----------
+        parallel, progress : bool, optional
+            As for :func:`analyze`.
+        """
+        if self.grains is not None:
+            from pyphi.macro.search import complexes
+
+            # The search over grains divides its work in its own way.
+            with self.settings(progress=progress):
+                return complexes(
+                    self.substrate,
+                    self.state,
+                    bounds=self.grains,
+                    parallel=parallel,
+                    progress=progress,
+                )
+        with self.settings(parallel=parallel, progress=progress):
+            system = System(self.substrate, self.state, subset=self.subset)
+            if callable(self.compute):
+                return self.compute(system)
+            if self.compute == "sia":
+                return system.sia()
+            if self.compute == "distinctions":
+                return system.distinctions(congruent=self.congruent, scope=self.scope)
+            ces = system.ces(scope=self.scope)
+            if self.compute == "ces":
+                return ces
+            return Analysis(system=system, sia=ces.sia, ces=ces)
+
+    def estimate(self, limit: int = 1_000_000) -> Any:
+        """Count the work of the analysis, as :func:`pyphi.estimate_analysis` does.
+
+        Parameters
+        ----------
+        limit : int, optional
+            The largest number of steps to spend on counting. It has no effect on a
+            search over grains, whose systems are counted without listing them.
+        """
+        if callable(self.compute):
+            raise ValueError(
+                "the cost of a function cannot be estimated; estimate the analysis that "
+                "it runs instead, with compute='sia', 'ces' or 'distinctions'"
+            )
+        with self.settings():
+            if self.grains is not None:
+                from pyphi.macro.estimate import estimate_search
+
+                return estimate_search(self.substrate, bounds=self.grains)
+            from pyphi.cost import _estimate_analysis
+
+            return _estimate_analysis(self, limit)
 
 
-def _normalize_compute(
-    compute: Any, *, scope: Any = None, congruent: bool = True
-) -> Any:
-    """Validate the requested computation once, before iterating systems."""
-    return AnalysisRequest.resolve(compute, scope=scope, congruent=congruent).compute
-
-
-def _check_compute(compute: Any) -> None:
-    """Raise ``ValueError`` unless ``compute`` is in the shared vocabulary:
-    ``None``, a name in ``_COMPUTE_NAMES``, or a callable."""
-    if (
+def _check_options(compute: Any, scope: Any = None, congruent: Any = True) -> None:
+    """Raise an error if options are unknown or exclude each other."""
+    if not (
         compute is None
         or callable(compute)
         or (isinstance(compute, str) and compute in _COMPUTE_NAMES)
     ):
-        return
-    raise ValueError(
-        f"unknown compute: {compute!r}; expected 'sia', 'ces', 'distinctions', "
-        "'full', a callable, or None for the full Analysis bundle"
-    )
-
-
-def _validate_scope(scope: Any, compute: Any) -> None:
-    """Validate ``scope`` against normalized ``compute``."""
-    if scope is None:
-        return
-    from pyphi.scope import CESScope
-
-    if not isinstance(scope, CESScope):
-        raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
-    if compute == "sia":
-        raise ValueError("scope cannot be combined with compute='sia'")
-    if callable(compute):
-        raise ValueError("scope cannot be combined with a callable compute")
-
-
-def _validate_congruent(congruent: Any, compute: Any) -> bool:
-    """Validate ``congruent`` against normalized ``compute``."""
+        raise ValueError(
+            f"unknown compute: {compute!r}; expected 'sia', 'ces', 'distinctions', "
+            "'full', a function, or None for the full analysis"
+        )
+    if scope is not None:
+        if not isinstance(scope, CESScope):
+            raise TypeError(
+                f"scope must be a CESScope or None; got {type(scope).__name__}"
+            )
+        if compute == "sia" or callable(compute):
+            what = "a function as compute" if callable(compute) else "compute='sia'"
+            raise ValueError(f"scope cannot be combined with {what}")
     if not isinstance(congruent, bool):
         raise TypeError(f"congruent must be a bool; got {type(congruent).__name__}")
     if not congruent and compute != "distinctions":
         raise ValueError("congruent=False can only be used with compute='distinctions'")
-    return congruent
-
-
-def _run_compute(
-    system: System,
-    compute: Any,
-    *,
-    scope: Any = None,
-    congruent: bool = True,
-) -> Any:
-    """Run a validated, normalized selection for one system."""
-    if callable(compute):
-        return compute(system)
-    if compute == "sia":
-        return system.sia()
-    if compute == "ces":
-        return system.ces(scope=scope)
-    if compute == "distinctions":
-        return system.distinctions(congruent=congruent, scope=scope)
-    ces = system.ces(scope=scope)
-    return Analysis(system=system, sia=ces.sia, ces=ces)
 
 
 def analyze(
@@ -629,31 +706,16 @@ def analyze(
     >>> len(analysis.distinctions), analysis.relations.num_relations()
     (3, 7)
     """
-    request = AnalysisRequest.resolve(
-        compute, scope=scope, congruent=congruent, grains=grains, subset=subset
-    )
-    bounds = request.bounds
-
-    # Grain search owns its parallel levels. Isolate assignments even when
-    # a caller supplies a custom compute function and no other options.
-    with analysis_context(
-        formalism,
-        parallel=parallel if bounds is None else None,
-        progress=progress,
-        isolate=True,
-    ):
-        if bounds is not None:
-            from pyphi.macro.search import complexes as grain_complexes
-
-            return grain_complexes(
-                substrate, state, bounds=bounds, parallel=parallel, progress=progress
-            )
-        return _run_compute(
-            System(substrate, state, subset=subset),
-            request.compute,
-            scope=request.scope,
-            congruent=request.congruent,
-        )
+    return AnalysisRequest(
+        substrate,
+        state,
+        subset=subset,
+        formalism=formalism,
+        compute=compute,
+        scope=scope,
+        congruent=congruent,
+        grains=grains,
+    ).run(parallel=parallel, progress=progress)
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -838,83 +900,66 @@ def analyze_trajectory(
     >>> [round(result.phi, 4) for result in trajectory]
     [0.1339, 0.0674, 0.1339]
     """
-    import numpy as np
     import pandas as pd
 
-    from pyphi.conf import config
-    from pyphi.conf._helpers import check_on_unreachable
-    from pyphi.conf._helpers import check_parallel_flag
-    from pyphi.conf._helpers import check_progress_flag
     from pyphi.sweeps import _extract_row
     from pyphi.sweeps import _quantity_frame
-    from pyphi.sweeps import _run_cells
+    from pyphi.sweeps import _run_request
     from pyphi.sweeps import _Skipped
 
     start = time.perf_counter()
-    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
-    on_unreachable_mode = check_on_unreachable(on_unreachable)
-    progress = check_progress_flag(progress)
-    parallel = check_parallel_flag(parallel)
-    formalism = presets.canonical(formalism)
-    units = substrate.unit_labels.coerce_to_indices(subset)
-    path = tuple(
-        validate._coerce_state(state, substrate.state_space) for state in states
-    )
-    distinct = dict.fromkeys(path)
-    cells = [(substrate, units, state) for state in distinct]
-    with config.override(**formalism_preset(formalism)):
-        resolved_config = config.snapshot()
-    label = formalism if formalism is not None else "active config"
-    results = _run_cells(
-        formalism,
-        cells,
-        compute,
-        on_unreachable_mode == "skip",
-        parallel=parallel,
-        progress=progress,
-        desc=f"analyze_trajectory[{label}]",
+    skip = check_on_unreachable(on_unreachable) == "skip"
+    request = AnalysisRequest(
+        substrate,
+        subset=subset,
+        formalism=formalism,
+        compute=compute,
         scope=scope,
         congruent=congruent,
     )
-    unique = {}
-    skipped = []
-    records = {}
-    for state, result in zip(distinct, results, strict=True):
-        if isinstance(result, _Skipped):
-            skipped.append(state)
-            records[state] = {}
-        else:
-            unique[state] = result
-            records[state] = _extract_row(result, compute)
-    frame = pd.DataFrame(
+    path = tuple(
+        validate._coerce_state(state, substrate.state_space) for state in states
+    )
+    # Each distinct state is analyzed once, and has one row in the table of values.
+    row = {state: i for i, state in enumerate(dict.fromkeys(path))}
+    results = run_batch(
+        partial(_run_request, skip=skip),
+        [replace(request, state=state) for state in row],
+        parallel=parallel,
+        progress=progress,
+        desc="analyze_trajectory",
+    )
+    analyzed = {
+        state: result
+        for state, result in zip(row, results, strict=True)
+        if not isinstance(result, _Skipped)
+    }
+    with request.settings():
+        settings = config.snapshot()
+    steps = pd.DataFrame(
         {
             "time": range(len(path)),
-            "formalism": resolved_config.formalism.iit.version,
-            "subset": [units] * len(path),
+            "formalism": settings.formalism.iit.version,
+            "subset": [request.subset] * len(path),
             "state": list(path),
-            "reachable": [state in unique for state in path],
+            "reachable": [state in analyzed for state in path],
         }
     )
-    distinct_list = list(distinct)
-    unique_quantities = _quantity_frame(
-        [records[state] for state in distinct_list], compute
+    values = _quantity_frame(
+        [
+            _extract_row(analyzed[state], request.compute) if state in analyzed else {}
+            for state in row
+        ],
+        request.compute,
     )
-    if path:
-        state_to_idx = {state: i for i, state in enumerate(distinct_list)}
-        step_indices = np.fromiter(
-            (state_to_idx[state] for state in path), dtype=np.intp, count=len(path)
-        )
-        quantities = unique_quantities.take(step_indices).reset_index(drop=True)
-    else:
-        quantities = unique_quantities
+    values = values.iloc[[row[state] for state in path]].reset_index(drop=True)
     return TrajectoryAnalysis(
         path,
-        FrozenMap(unique),
-        tuple(skipped),
+        FrozenMap(analyzed),
+        tuple(state for state in row if state not in analyzed),
         pd.concat(
-            [frame, quantities.drop(columns=list(frame.columns), errors="ignore")],
-            axis=1,
+            [steps, values.drop(columns=list(steps.columns), errors="ignore")], axis=1
         ),
-        config=resolved_config,
+        config=settings,
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )

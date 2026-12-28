@@ -369,7 +369,7 @@ def state_length(state: Sequence[int], size: int) -> bool:
             f"state {tuple(state)} has {len(state)} entries but the substrate "
             f"has {size} units; a state has one entry per unit of the "
             "substrate, including the background units outside the candidate "
-            "system"
+            "system, whose units are given as subset="
         )
     return True
 

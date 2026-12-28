@@ -26,6 +26,7 @@ def analysis_context(
     system_measure: str | None = None,
     specification_measure: str | None = None,
     partition_scheme: str | None = None,
+    mip_search: str | None = None,
     isolate: bool = False,
 ) -> AbstractContextManager[Any]:
     """Return a context manager that applies the settings given in a call to an analysis.
@@ -48,6 +49,8 @@ def analysis_context(
         IIT 4.0 options given in the call; other versions ignore them. A
         ``system_measure`` also selects the version of IIT 4.0 that it belongs
         to.
+    mip_search : str or None
+        How to search for minimum partitions. ``None`` keeps the option.
     isolate : bool
         Whether to start an override even if nothing changes.
     """
@@ -78,6 +81,8 @@ def analysis_context(
         ):
             options["system_partition_scheme"] = partition_scheme
 
+    if mip_search is not None:
+        options["mip_search"] = mip_search
     if parallel is not None:
         options.update(parallel_overrides(parallel))
     if progress is not None:

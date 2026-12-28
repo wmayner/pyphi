@@ -490,7 +490,7 @@ class TestScopedAnalyzeAPI:
             pyphi.analyze(sub, state, compute="sia", scope=scope)
         with pytest.raises(ValueError, match="grains"):
             pyphi.analyze(sub, state, grains=True, scope=scope)
-        with pytest.raises(ValueError, match="callable"):
+        with pytest.raises(ValueError, match="function"):
             pyphi.analyze(sub, state, compute=lambda s: s.sia(), scope=scope)
 
     def test_scope_applies_explicit_purviews_to_each_requested_direction(self):

@@ -768,7 +768,7 @@ def estimate_analysis(
     substrate : Substrate
         The substrate to analyze.
     state : sequence, optional
-        The state. The counts do not depend on it, and only its length is checked.
+        The state. It is checked, but the counts do not depend on it.
     subset : sequence of int or str, optional
         The units of the system, as indices or labels. By default, the whole
         substrate.
@@ -791,7 +791,8 @@ def estimate_analysis(
         a few seconds. If a system needs more, counting stops, and the result has
         ``walk_capped`` set and is too low. Without a ``scope``, only sparsely
         connected systems of more than about 12 units need more. With one, every
-        mechanism and purview in the scope takes a step.
+        mechanism and purview in the scope takes a step. With ``grains``, it has
+        no effect.
     scope : CESScope, optional
         The mechanisms and purviews to evaluate. By default, all of them.
 
@@ -831,60 +832,17 @@ def estimate_analysis(
     False
     """
     from pyphi.analysis import AnalysisRequest
-    from pyphi.substrate import Substrate as _Substrate
-    from pyphi.system import System as _System
 
-    if not isinstance(substrate, _Substrate):
-        hint = (
-            "to estimate a System, pass its parts: pyphi.estimate_analysis("
-            "system.substrate, system.state, subset=system.unit_indices)"
-            if isinstance(substrate, _System)
-            else "build one with pyphi.Substrate(tpm, cm=cm)"
-        )
-        raise TypeError(f"expected a Substrate, got {type(substrate).__name__}; {hint}")
-    if callable(compute):
-        raise ValueError(
-            "estimate_analysis cannot price a callable compute, since its cost "
-            "is whatever the callable does; estimate the computation it runs "
-            "('sia', 'ces' or 'distinctions') instead"
-        )
-    request = AnalysisRequest.resolve(
-        compute, scope=scope, congruent=congruent, grains=grains, subset=subset
-    )
-    if request.bounds is not None:
-        from pyphi.macro.estimate import estimate_search
-
-        bounds = request.bounds
-        if state is not None:
-            if bounds.max_micro_grain == 1:
-                if len(state) != substrate.size:
-                    raise ValueError(
-                        f"state {state!r} has {len(state)} entries but the substrate "
-                        f"has {substrate.size} units"
-                    )
-            else:
-                valid_history = len(state) == bounds.max_micro_grain and all(
-                    hasattr(entry, "__len__") and len(entry) == substrate.size
-                    for entry in state
-                )
-                if not valid_history:
-                    raise ValueError(
-                        f"state must be a sequence of {bounds.max_micro_grain} micro "
-                        f"states of length {substrate.size} for bounds with "
-                        f"max_micro_grain={bounds.max_micro_grain}"
-                    )
-        return estimate_search(substrate, bounds=bounds, formalism=formalism)
-
-    if state is not None and len(state) != substrate.size:
-        raise ValueError(
-            f"state {state!r} has {len(state)} entries but the substrate has "
-            f"{substrate.size} units; to estimate a candidate system, pass "
-            "its units as subset="
-        )
-    from pyphi.conf import presets
-
-    with presets.use(formalism):
-        return _estimate_analysis(substrate, subset, request, limit)
+    return AnalysisRequest(
+        substrate,
+        state,
+        subset=subset,
+        formalism=formalism,
+        compute=compute,
+        scope=scope,
+        congruent=congruent,
+        grains=grains,
+    ).estimate(limit)
 
 
 def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
@@ -1116,21 +1074,12 @@ def _count_distinctions(
     )
 
 
-def _estimate_analysis(
-    substrate: Substrate,
-    subset: Any,
-    request: AnalysisRequest,
-    limit: int,
-) -> AnalysisEstimate:
+def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
     from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
 
-    indices = (
-        substrate.unit_indices
-        if subset is None
-        else substrate.unit_labels.coerce_to_indices(subset)
-    )
+    substrate, indices = request.substrate, request.subset
     m = len(indices)
     alphabet = substrate.factored_tpm.alphabet_sizes
     state_space_size = 1

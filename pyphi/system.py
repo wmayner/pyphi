@@ -87,6 +87,18 @@ def _given(**options: Any) -> dict[str, Any]:
     return {name: value for name, value in options.items() if value is not None}
 
 
+def _check_substrate(substrate: Any) -> None:
+    """Raise ``TypeError`` for anything but a substrate."""
+    if not isinstance(substrate, Substrate):
+        hint = (
+            "give the parts of the system: system.substrate, system.state and "
+            "subset=system.unit_indices"
+            if isinstance(substrate, System)
+            else "build one with pyphi.Substrate(tpm, cm=cm)"
+        )
+        raise TypeError(f"expected a Substrate, got {type(substrate).__name__}; {hint}")
+
+
 # The options the mechanism-level MIP queries accept, besides the parallel
 # options below.
 _MIP_OPTIONS = ("partitions", "state", "mechanism_measure", "specification_measure")
@@ -256,16 +268,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     def __post_init__(self, subset: Iterable[int | str] | None) -> None:
         substrate = self.substrate
-        if not isinstance(substrate, Substrate):
-            hint = (
-                "to analyze a System, pass its parts: pyphi.analyze("
-                "system.substrate, system.state, subset=system.unit_indices)"
-                if isinstance(substrate, System)
-                else "build one with pyphi.Substrate(tpm, cm=cm)"
-            )
-            raise TypeError(
-                f"expected a Substrate, got {type(substrate).__name__}; {hint}"
-            )
+        _check_substrate(substrate)
         coerced = validate._coerce_state(self.state, substrate.state_space)
         object.__setattr__(self, "state", coerced)
         if subset is None:
