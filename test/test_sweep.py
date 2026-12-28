@@ -479,6 +479,21 @@ def test_callable_scalar_fills_a_value_column():
     assert result.df.value.tolist() == [42]
 
 
+@pytest.mark.usefixtures("parquet")
+def test_a_function_that_returns_an_analysis_adds_no_second_subset_column(tmp_path):
+    result = sweep(
+        examples.basic_substrate(),
+        states=[(1, 0, 0)],
+        subsets=[(0, 1), (0, 1, 2)],
+        compute=System.sia,
+    )
+    assert result.df.columns.is_unique
+    assert result.df["subset"].tolist() == [(0, 1), (0, 1, 2)]
+    assert result.df["phi"].tolist() == [sia.phi for sia in result.results]
+    result.save(path := tmp_path / "sweep.json")
+    assert SweepResult.load(path) == result
+
+
 def test_callable_object_adds_no_invented_columns():
     result = sweep(_fig1a(), states=[(1, 0, 0)], compute=_an_object, progress=False)
     assert list(result.df.columns) == ["substrate", "formalism", "subset", "state"]

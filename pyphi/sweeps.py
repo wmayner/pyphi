@@ -574,7 +574,8 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
     if isinstance(record, pd.DataFrame) and len(record) == 1:
         record = record.iloc[0]
     if isinstance(record, pd.Series):
-        return record.to_dict()
+        # The table already has the units of the system in its own column.
+        return {str(k): v for k, v in record.items() if k not in _AXIS_NAMES}
     if result is not None and pd.api.types.is_scalar(result):
         return {"value": result}
     return {}
