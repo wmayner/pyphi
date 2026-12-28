@@ -136,7 +136,7 @@ def _sia_with_alphas(monkeypatch, make_alphas):
             )
 
         monkeypatch.setattr(compute, "_evaluate_partition", fake_evaluate)
-        return compute._sia(transition), alphas
+        return compute._sia(transition, Direction.BIDIRECTIONAL), alphas
 
 
 class TestSiaTiesAreAlphaCluster:
@@ -172,43 +172,33 @@ class _StubAlphaMeasure:
         return next(self._it)
 
 
-def _find_mip_with_alphas(make_alphas):
-    """Run the real ``_find_mip`` with per-partition α values injected."""
+def _find_mip_with_alphas(monkeypatch, make_alphas):
+    """Run the real ``find_mip`` with per-partition α values injected."""
     with pyphi.config.override(**presets.iit3):
         transition = _or_and_transition()
-        mechanism = (0, 1)
-        purview = (0, 1)
-        n = len(
-            list(
-                compute._ac_mechanism_partitions(
-                    mechanism, purview, transition.unit_labels
-                )
-            )
+        mechanism = purview = (0, 1)
+        partitions = compute._configured_partition_scheme()(
+            mechanism, purview, transition.unit_labels
         )
+        n = len(list(partitions))
         alphas = make_alphas(n)
         assert len(alphas) == n
-        ria = compute._find_mip(
-            transition,
-            Direction.CAUSE,
-            mechanism,
-            purview,
-            alpha_measure=_StubAlphaMeasure(alphas),
-        )
-        return ria, alphas
+        monkeypatch.setitem(compute.measures.store, "PMI", _StubAlphaMeasure(alphas))
+        return transition.find_mip(Direction.CAUSE, mechanism, purview), alphas
 
 
 class TestFindMipPartitionTies:
-    def test_unique_minimum_ties_only_with_itself(self):
+    def test_unique_minimum_ties_only_with_itself(self, monkeypatch):
         ria, _ = _find_mip_with_alphas(
-            lambda n: [0.2] + [0.3 + 0.1 * i for i in range(n - 1)]
+            monkeypatch, lambda n: [0.2] + [0.3 + 0.1 * i for i in range(n - 1)]
         )
         assert ria.alpha == 0.2
         assert ria.ties == ria.partition_ties == (ria,)
 
-    def test_tied_minimum_yields_exact_alpha_cluster(self):
+    def test_tied_minimum_yields_exact_alpha_cluster(self, monkeypatch):
         # The tied minimum is placed on the last two distinct cuts.
         ria, alphas = _find_mip_with_alphas(
-            lambda n: [0.9 + 0.1 * i for i in range(n - 2)] + [0.2, 0.2]
+            monkeypatch, lambda n: [0.9 + 0.1 * i for i in range(n - 2)] + [0.2, 0.2]
         )
         assert len(alphas) > 2  # cluster must be a strict subset of candidates
         assert len(ria.partition_ties) == 2

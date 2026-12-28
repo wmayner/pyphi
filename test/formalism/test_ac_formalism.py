@@ -10,10 +10,10 @@ from pyphi import config
 from pyphi import examples
 from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import colliding_formalism_fields
-from pyphi.formalism.actual_causation.formalism import _resolve_ac_measures
 from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from pyphi.formalism.base import ActualCausationFormalism
 from pyphi.formalism.base import ActualCausationFormalismRegistry
+from pyphi.measures.distribution import actual_causation_measures as measures
 
 
 def test_ac_formalism_registry_exists_and_is_typed():
@@ -52,10 +52,16 @@ def test_ac2019_formalism_registered_and_satisfies_protocol():
     assert "WPMI" in formalism.compatible_measures
 
 
-def test_ac_formalism_resolves_default_measures():
-    resolved = _resolve_ac_measures()
-    assert callable(resolved["alpha_measure"])
-    assert callable(resolved["partitioned_repertoire_scheme"])
+def test_an_own_measure_can_be_used_if_the_checks_are_off(monkeypatch):
+    transition = examples.prevention_transition()
+    monkeypatch.setitem(measures.store, "TWICE", lambda p, q: 2 * measures["PMI"](p, q))
+    own = {"actual_causation.alpha_measure": "TWICE"}
+    with pytest.raises(ConfigurationError, match="AC_2019"), config.override(own):
+        pass
+    with config.override(own, validate_config=False):
+        doubled = actual.account(transition)
+    usual = actual.account(transition)
+    assert [link.alpha for link in doubled] == [2 * link.alpha for link in usual] != []
 
 
 def test_ac_formalism_unknown_version_raises():
