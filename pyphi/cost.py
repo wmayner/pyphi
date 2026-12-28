@@ -56,7 +56,6 @@ __all__ = [
     "round_memory_bytes",
     "runtime_seconds",
     "scoped_mechanism_count",
-    "shard_cache_budget_bytes",
     "shard_memory_bytes",
     "system_partition_stride_units",
     "units_for_runtime",
@@ -136,11 +135,8 @@ CACHE_HEADROOM_BYTES = 1 << 30
 """Memory allowed for the repertoires that a campaign task caches, in bytes.
 
 A task keeps the repertoires of all its mechanisms, so its caches grow with the
-number of mechanisms. :func:`shard_cache_budget_bytes` gives the size at which
-they stop growing.
+number of mechanisms.
 """
-
-_CACHE_RESERVE_BYTES = 256 * 1024**2
 
 _MEMORY_STEP_BYTES = 512 * 1024**2
 
@@ -184,25 +180,6 @@ def shard_memory_bytes(max_repertoire_cells: int) -> int:
         + BASE_MEMORY_BYTES
         + CACHE_HEADROOM_BYTES
     )
-
-
-def shard_cache_budget_bytes(memory_bytes: int) -> int:
-    """Return the size at which the caches of one campaign task stop growing.
-
-    It is 256 MiB less than the memory of the task, because the task continues to
-    allocate memory for its computations after the caches are full.
-
-    Parameters
-    ----------
-    memory_bytes : int
-        The memory requested for the task, in bytes.
-
-    Returns
-    -------
-    int
-        The size in bytes, at least 0.
-    """
-    return max(0, memory_bytes - _CACHE_RESERVE_BYTES)
 
 
 def round_memory_bytes(n: int) -> int:

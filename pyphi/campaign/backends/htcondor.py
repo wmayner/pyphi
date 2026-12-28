@@ -202,7 +202,6 @@ class HTCondorBackend:
 
         env_str = format_env_pairs(
             {
-                "PYPHI_SHARD_MEMORY": "$(memory)",
                 "PYPHI_WELCOME_OFF": "1",
                 **BLAS_ENV,
                 **(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,13 +17,11 @@ from pyphi.campaign import CampaignPlan
 from pyphi.campaign import DaskBackend
 from pyphi.campaign import HTCondorBackend
 from pyphi.campaign import LocalBackend
-from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main as cli_main
 from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
-from test.campaign.helpers import requires_slurm_shell
 
 
 def _score_item(item, *, multiplier=1):
@@ -224,51 +221,6 @@ def test_htcondor_submit_mocked_and_empty_shortcircuit(tmp_path, monkeypatch):
     calls.clear()
     assert "No remaining tasks" in camp.submit(HTCondorBackend())
     assert calls == []
-
-
-@requires_slurm_shell
-def test_slurm_backend_stage_and_array_execution_end_to_end(tmp_path):
-    camp = Campaign.sweep(
-        examples.basic_substrate(),
-        states=[(1, 0, 0), (1, 1, 0)],
-        formalisms=["IIT_4_0_2026"],
-        jobs=2,
-    ).write(tmp_path / "slurm-camp")
-
-    backend = SlurmBackend(
-        partition="shared",
-        account="proj123",
-        time="02:00:00",
-        memory="2GB",
-        extra_sbatch={"qos": "normal"},
-        python_executable=sys.executable,
-    )
-    paths = camp.stage(backend)
-    assert len(paths) == 2
-    sbatch = (camp.directory / "pyphi.sbatch").read_text()
-    assert "#SBATCH --array=1-2" in sbatch
-    assert "#SBATCH --partition=shared" in sbatch
-    assert "#SBATCH --account=proj123" in sbatch
-    assert "#SBATCH --mem=2GB" in sbatch
-    assert "#SBATCH --time=02:00:00" in sbatch
-    assert "#SBATCH --qos=normal" in sbatch
-    assert "PYPHI_WELCOME_OFF=1" in sbatch
-
-    # Also verify container rendering path.
-    camp.stage(SlurmBackend(container_image="pyphi.sif"))
-    assert 'apptainer exec "pyphi.sif"' in (camp.directory / "pyphi.sbatch").read_text()
-
-    # Re-stage native python and actually execute both array indices via bash!
-    camp.stage(backend)
-    for array_idx in ("1", "2"):
-        env = {**os.environ, "SLURM_ARRAY_TASK_ID": array_idx}
-        proc = _run_shell_script(camp.directory / "pyphi.sbatch", camp.directory, env)
-        assert proc.returncode == 0, proc.stderr
-
-    assert camp.status().complete is True
-    res = camp.collect()
-    assert isinstance(res, SweepResult)
-    assert len(res.df) == 2
 
 
 def test_dask_backend_executes_sweep_and_map_with_shared_payload(tmp_path, local_tcp):

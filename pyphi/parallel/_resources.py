@@ -1,5 +1,5 @@
 # pyright: strict
-"""How many cores the process may use, and environment variables for its workers."""
+"""The cores and memory of a process, and environment variables for its workers."""
 
 import os
 from pathlib import Path
@@ -30,14 +30,14 @@ def _positive_int(raw: str | None) -> int | None:
     return value if value > 0 else None
 
 
-def _condor_cpus() -> int | None:
-    """Return the number of cores in the machine ad of an HTCondor job, or ``None``."""
+def _condor_machine_ad(attribute: str) -> int | None:
+    """Return a number from the machine ad of an HTCondor job, or ``None``."""
     path = os.environ.get("_CONDOR_MACHINE_AD")
     if path:
         try:
             for line in Path(path).read_text().splitlines():
                 name, _, value = line.partition("=")
-                if name.strip().lower() == "cpus":
+                if name.strip().lower() == attribute:
                     return _positive_int(value)
         except OSError:
             pass
@@ -112,9 +112,24 @@ def cpu_budget() -> int:
         for limit in (
             _positive_int(os.environ.get("SLURM_CPUS_PER_TASK")),
             _positive_int(os.environ.get("_CONDOR_REQUEST_CPUS")),
-            _condor_cpus(),
+            _condor_machine_ad("cpus"),
             _cgroup_cpu_limit(),
         )
         if limit is not None
     )
     return min(limits)
+
+
+def job_memory_bytes() -> int | None:
+    """Return the memory of the Slurm or HTCondor job that runs this process.
+
+    It is ``None`` outside such a job.
+    """
+    per_core = _positive_int(os.environ.get("SLURM_MEM_PER_CPU"))
+    cores = _positive_int(os.environ.get("SLURM_CPUS_ON_NODE"))
+    megabytes = (
+        _positive_int(os.environ.get("SLURM_MEM_PER_NODE"))
+        or (per_core * cores if per_core and cores else None)
+        or _condor_machine_ad("memory")
+    )
+    return megabytes * 1024**2 if megabytes else None

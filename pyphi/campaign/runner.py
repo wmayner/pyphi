@@ -22,13 +22,11 @@ from typing import Any
 
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi.cache import cache_utils
 from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import execution_overrides
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import resolve_callable_ref
 from pyphi.campaign.integrity import verify_staged_inputs
 from pyphi.campaign.models import CampaignTaskOutput
@@ -47,7 +45,6 @@ from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import write_output
 from pyphi.conf import config
-from pyphi.cost import shard_cache_budget_bytes
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models.explanation import sia_runner_up_key
 from pyphi.provenance import _pyphi_version
@@ -68,30 +65,6 @@ def _task_labels(task: Any) -> set[str | int]:
     if isinstance(task, (CESShardTask, SIAShardTask)):
         return {task.substrate_label}
     return set()
-
-
-def _granted_memory_bytes() -> int:
-    """Return the memory that the scheduler granted (``PYPHI_SHARD_MEMORY``), or 0."""
-    value = os.environ.get("PYPHI_SHARD_MEMORY", "").strip()
-    if not value:
-        return 0
-    try:
-        return parse_memory(value)
-    except ValueError:
-        return 0
-
-
-def _shard_config(task: Any) -> dict[str, Any]:
-    overrides = execution_overrides(task.config_overrides, task.formalism)
-    spec = getattr(task, "spec", None)
-    requested = _granted_memory_bytes() or (spec.memory_bytes if spec is not None else 0)
-    allowance = min(
-        (limit for limit in (cache_utils._cgroup_memory_limit(), requested) if limit),
-        default=0,
-    )
-    if allowance and overrides.get("memory_ceiling_bytes") is None:
-        overrides["memory_ceiling_bytes"] = shard_cache_budget_bytes(allowance)
-    return overrides
 
 
 def _cache_totals() -> tuple[int, int, int]:
@@ -536,7 +509,7 @@ def _run_ces_shard(
     from pyphi.system import System
 
     spec = task.spec
-    with config.override(**_shard_config(task)):
+    with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System.from_indices(
             substrates[task.substrate_label], task.state, subset=task.subset
         )
@@ -589,7 +562,7 @@ def _run_sia_shard(
     from pyphi.campaign import shards as _shards
     from pyphi.system import System
 
-    with config.override(**_shard_config(task)):
+    with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System.from_indices(
             substrates[task.substrate_label], task.state, subset=task.subset
         )

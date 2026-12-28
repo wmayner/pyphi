@@ -23,11 +23,10 @@ from pyphi.campaign.backends.base import stage_extra_files
 from pyphi.campaign.backends.base import warn_unshipped_callables
 from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import file_digest
-from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import read_remaining_memory
-from pyphi.campaign.store import remaining_lines
+from pyphi.campaign.store import write_remaining
 from pyphi.parallel._resources import BLAS_ENV
 
 if TYPE_CHECKING:
@@ -77,8 +76,8 @@ class SlurmBackend:
         The CPUs to request for each task. Default 1.
     memory : str, optional
         The memory to request for each task, in MB or GB. By default, the
-        largest request among the remaining tasks, since all the elements of an
-        array have the same one.
+        largest request in ``remaining.txt``, since all the elements of an array
+        have the same one.
     code_files : sequence of Path or str, optional
         Your own Python modules or packages that the tasks import. They are
         copied to ``code/`` in the campaign directory.
@@ -148,23 +147,18 @@ class SlurmBackend:
         warn_unshipped_callables(manifest, self.code_files)
 
         remaining_ids = sorted(set(st.pending) | set(st.failed))
-        remaining_path = directory / "remaining.txt"
-        content = remaining_lines(
-            manifest, remaining_ids, edited_memory=read_remaining_memory(remaining_path)
-        )
+        remaining_path = write_remaining(directory, manifest, remaining_ids)
+        content = remaining_path.read_text(encoding="utf-8")
         # sbatch copies the script, but array elements read their row only
         # when they start. Sync and later submissions must not renumber it.
         snapshot = f"slurm-{hashlib.sha256(content.encode()).hexdigest()}.txt"
         atomic_write_text(directory / snapshot, content)
-        atomic_write_text(remaining_path, content)
 
-        if self.memory is not None:
-            mem_str = self.memory
-        elif remaining_ids:
-            max_mem = max(manifest.tasks[tid].memory_bytes for tid in remaining_ids)
-            mem_str = format_memory(max_mem)
-        else:
-            mem_str = manifest.request_memory
+        memory = self.memory or max(
+            read_remaining_memory(remaining_path).values(),
+            key=parse_memory,
+            default=manifest.request_memory,
+        )
 
         job_name = self.job_name or f"pyphi-{directory.name}"
         lines = [
@@ -178,7 +172,7 @@ class SlurmBackend:
         lines.extend(
             [
                 f"#SBATCH --cpus-per-task={self.cpus_per_task}",
-                f"#SBATCH --mem={mem_str}",
+                f"#SBATCH --mem={parse_memory(memory) // 1024**2}M",
                 f"#SBATCH --time={self.time}",
             ]
         )
@@ -206,9 +200,7 @@ class SlurmBackend:
                 "    exit 1",
                 "fi",
                 'TASK_ID=$(printf "%s" "$LINE" | cut -d, -f1 | tr -d " ")',
-                'TASK_MEM=$(printf "%s" "$LINE" | cut -d, -f2 | tr -d " ")',
                 'TASK_PAD=$(printf "%04d" "$TASK_ID")',
-                'export PYPHI_SHARD_MEMORY="$TASK_MEM"',
                 "export PYPHI_WELCOME_OFF=1",
             ]
         )
