@@ -133,9 +133,9 @@ inputs with {meth}`Substrate.from_factors <pyphi.substrate.Substrate.from_factor
 The first two forms contain only the probability of being ON, and PyPhi calculates the
 probability of being OFF by subtraction. The smaller the result, the fewer of its digits are
 correct. If a unit is OFF with a probability of 10⁻⁶, for example, $\varphi$ is reliable to
-about 10 decimal places, and PyPhi can miss that two purviews tie or that a system has no
-cause. Below about 10⁻¹⁶, the result is exactly 0, and the event seems impossible. If such rare
-events matter, give both probabilities, as `marginals` or as a state-by-state matrix:
+about 10 decimal places, and PyPhi can miss that two purviews tie. Below about 10⁻¹⁶, the
+result is exactly 0, and the event seems impossible. If such rare events matter, give both
+probabilities, as `marginals` or as a state-by-state matrix:
 
 ```{code-cell} python
 tiny = 2.0**-60

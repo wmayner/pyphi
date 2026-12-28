@@ -284,6 +284,16 @@ class UnitTables:
         index = [given.get(p, slice(None)) for p in self._inputs[unit]]
         return bool(np.any(table[(*index, state)] != 0))
 
+    def smallest(self, unit: int, state: int) -> float:
+        """Return the smallest positive probability of a state over a unit's inputs."""
+        key = "smallest", unit, state
+        found = self._cache.get(key)
+        if found is None:
+            table = self._source.compact_factor(unit)[..., state]
+            found = float(table.min(initial=1.0, where=table > 0))
+            self._cache[key] = found
+        return found
+
     def product_is_safe(self, units: Sequence[int], states: Sequence[int]) -> bool:
         """Return whether no product of likelihoods can be too small for a float.
 
@@ -297,10 +307,9 @@ class UnitTables:
         key = "least", unit, state
         bound = self._cache.get(key)
         if bound is None:
-            table = self._source.compact_factor(unit)[..., state]
-            least = float(table.min(initial=1.0, where=table > 0))
             # An average is at least one of its terms divided by their number.
-            bound = 0.0 if unit in self._exact else least / table.size
+            size = self._source.compact_factor(unit)[..., state].size
+            bound = 0.0 if unit in self._exact else self.smallest(unit, state) / size
             self._cache[key] = bound
         return bound
 
