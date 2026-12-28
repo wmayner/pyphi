@@ -14,12 +14,12 @@ requires a manual review. `just dist` and manual Build runs only build and test.
    Consume only the included fragments. Match the top-level `version` and
    `date-released` in `CITATION.cff` to that heading. Run
    `uv run --isolated --no-project --with cffconvert cffconvert --validate -i CITATION.cff`.
-3. Replace preview instructions with `pyphi==X.Y.Z` in the README,
-   docs landing page, getting started, all paired notebooks, the demo
-   and assistant instructions, preserving extras. Update the status,
-   migration links and version guard. Use versioned documentation URLs
-   where possible. Keep a working 1.x link. Run `uv run --group docs jupytext --sync`
-   with the edited Markdown paths and `just notebook-outputs`.
+3. Replace preview instructions with `pyphi==X.Y.Z`, preserving extras, in
+   every file that `grep -rl "git+https://github.com/wmayner/pyphi" README.md docs`
+   lists. Update the status, migration links and version guard. Use versioned
+   documentation URLs where possible. Keep a working 1.x link. Run
+   `uv run --group docs jupytext --sync` with the edited Markdown paths and
+   `just notebook-outputs`.
 4. Use a full clone with tags. Run the commands below. Inspect each summary
    and resolve unexpected skips. Check the demo output and verify the
    rendered documentation, including the support matrix.

@@ -13,6 +13,7 @@ import yaml
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 TAG = re.compile(rf"v({NUMBER}\.{NUMBER}\.{NUMBER}(?:(?:a|b|rc){NUMBER})?)")
+PREVIEW = "git+https://github.com/wmayner/pyphi"
 REQUIRED = {"build.yml", "test.yml", "lint.yml", "docs.yml"}
 
 
@@ -58,9 +59,11 @@ def check_metadata(root: Path, version: str) -> None:
         "docs/getting-started/index.md",
         "docs/examples/IIT_4.0_demo.ipynb",
     ]:
-        source = (root / name).read_text(encoding="utf-8")
-        if "pyphi @ git+" in source or f"pyphi=={version}" not in source:
+        if f"pyphi=={version}" not in (root / name).read_text(encoding="utf-8"):
             raise ValueError(f"Pin {name} to pyphi=={version}")
+    for page in [root / "README.md", *(root / "docs").rglob("*")]:
+        if page.suffix in (".md", ".ipynb") and PREVIEW in page.read_text("utf-8"):
+            raise ValueError(f"{page} still installs the preview")
 
 
 def check_archives(folder: Path, version: str) -> None:
