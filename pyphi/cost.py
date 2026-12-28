@@ -1175,7 +1175,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             relations_closed_form = (
                 config.formalism.iit.relation_computation == "ANALYTICAL"
             )
-        if all(int(alphabet[i]) == 2 for i in indices):
+        if indices and all(int(alphabet[i]) == 2 for i in indices):
             possible_distinctions = bounds.number_of_possible_distinctions(m)
             if unfolds_relations:
                 # Writing the exact integer takes one bit per distinction.

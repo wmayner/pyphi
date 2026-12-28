@@ -601,6 +601,15 @@ def test_estimate_analysis_subset_is_keyword_only():
     assert estimate_analysis(substrate, subset=(0, 1)).n_units == 2
 
 
+@pytest.mark.parametrize("compute", [None, "sia", "ces", "distinctions"])
+def test_an_empty_system_has_nothing_to_count(compute):
+    """``analyze`` accepts a system without units, so its estimate must as well."""
+    estimate = estimate_analysis(_dense3(), subset=(), compute=compute)
+    assert estimate.n_units == 0
+    assert not estimate.mechanisms
+    assert estimate.estimated_seconds < 1e-3
+
+
 def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     """Unit A is always ON, so (0, 0, 0) is unreachable; the counts do not
     depend on the state, so the estimate must still succeed."""
