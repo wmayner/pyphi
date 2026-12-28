@@ -226,78 +226,45 @@ def _fed_back_pair(*environment):
 
 
 @pytest.mark.parametrize(
-    ("environment", "sensory", "stimulus", "named"),
-    [
-        # X is always OFF, so it never shows the stimulus (1,).
-        ([{"mechanism": _always(0.0), "inputs": ()}], ("X",), (1,), "of X:"),
-        # Y isn't a sensory unit. It is always ON, but unfolded in state 0.
-        (
-            [
-                {"mechanism": _always(0.5), "inputs": ()},
-                {"mechanism": _always(1.0), "inputs": ()},
-            ],
-            ("X",),
-            (0,),
-            "of Y:",
-        ),
-        # X and Y both copy X, so they are never in different states.
-        (
-            [
-                {"mechanism": "copy", "inputs": (0,)},
-                {"mechanism": "copy", "inputs": (0,)},
-            ],
-            ("X", "Y"),
-            (1, 0),
-            "of X, Y:",
-        ),
-    ],
-    ids=["sensory unit", "other unit", "two sensory units"],
-)
-def test_the_error_for_an_impossible_stimulus_names_the_units(
-    environment, sensory, stimulus, named
-):
-    """Eq. 4 of IIT 4.0 infers the background's past from its present state."""
-    system = PerceptualSystem(
-        _fed_back_pair(*environment),
-        system_indices=("A", "B"),
-        sensory_indices=sensory,
-    )
-    with pytest.raises(StateUnreachableError) as caught:
-        system.perceptions(tau=2, tau_clamp=2, formalism="IIT_4_0_2026", parallel=False)
-    message = str(caught.value)
-    assert f"stimulus {stimulus}" in message
-    assert named in message
-
-
-@pytest.mark.parametrize(
     "settings",
     [
-        {**presets.iit4_2026, "background_conditioning": "CONDITION_CURRENT_STATE"},
+        presets.iit4_2026,
+        presets.iit4_2023,
         pytest.param(presets.iit3, marks=skip_if_no_emd_backend),
     ],
-    ids=["IIT 4.0 with the background held", "IIT 3.0"],
+    ids=["IIT 4.0 (2026)", "IIT 4.0 (2023)", "IIT 3.0"],
 )
-def test_rules_of_the_environment_do_not_matter_if_it_is_held(settings):
-    """The rules of X and Y may even exclude the states in which they are held."""
+def test_the_structure_is_that_of_the_system_alone_given_the_stimulus(settings):
+    """X is held ON, and Y, which the system doesn't read, is put in state 0.
 
-    def unfold(probability_of_x, probability_of_y):
+    So the structure is that of a network of A and B with the probabilities that they
+    have while X is ON. How X and Y would change by themselves doesn't matter, even if
+    they would never be in these states.
+    """
+
+    def pair(probability_of_x, probability_of_y):
+        return _fed_back_pair(
+            {"mechanism": _always(probability_of_x), "inputs": ()},
+            {"mechanism": _always(probability_of_y), "inputs": ()},
+        )
+
+    def unfold(substrate):
         system = PerceptualSystem(
-            _fed_back_pair(
-                {"mechanism": _always(probability_of_x), "inputs": ()},
-                {"mechanism": _always(probability_of_y), "inputs": ()},
-            ),
-            system_indices=("A", "B"),
-            sensory_indices=("X",),
+            substrate, system_indices=("A", "B"), sensory_indices=("X",)
         )
         return system.perceptions(tau=2, tau_clamp=2, parallel=False)[(1,)].ces
 
     with pyphi.config.override(**settings, progress_bars=False):
-        coins = unfold(0.5, 0.5)
-        # X is held ON, and Y is put in state 0.
-        excluded = unfold(0.0, 1.0)
-    assert excluded.sia.phi == coins.sia.phi > 0
-    assert [d.phi for d in excluded.distinctions] == [d.phi for d in coins.distinctions]
-    assert len(coins.distinctions) == 2
+        alone = Substrate(pair(0.5, 0.5).joint_tpm()[1, 0, ..., 2:, 1]).ces((1, 1))
+        assert alone.sia.phi > 0
+        assert len(alone.distinctions) == 2
+        for probabilities in ((0.5, 0.5), (0.9, 0.2), (0.0, 1.0)):
+            ces = unfold(pair(*probabilities))
+            assert ces.sia.current_state == (1, 1)
+            assert ces.sia.phi == alone.sia.phi
+            assert [d.phi for d in ces.distinctions] == [
+                d.phi for d in alone.distinctions
+            ]
 
 
 def test_a_response_that_the_stimulus_excludes_has_no_causes():
@@ -315,12 +282,8 @@ def test_a_response_that_the_stimulus_excludes_has_no_causes():
         sensory_indices=("X",),
     )
     assert system.triggered_states(tau=2, tau_clamp=1)[1,] == (0, 1)
-    settings = {
-        **presets.iit4_2026,
-        "background_conditioning": "CONDITION_CURRENT_STATE",
-    }
     with (
-        pyphi.config.override(**settings),
+        pyphi.config.override(**presets.iit4_2026),
         pytest.raises(StateUnreachableError, match="tau_clamp"),
     ):
         system.perceptions(tau=2, tau_clamp=1, parallel=False)

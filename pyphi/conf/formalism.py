@@ -161,8 +161,10 @@ class IITConfig:
     4). ``"CONDITION_CURRENT_STATE"`` keeps them in their current state, which
     is the convention of PyPhi 1.x; the ``iit3`` preset sets it, and IIT 3.0
     accepts no other. In effect repertoires the background is always in its
-    current state. A system that is the whole substrate has no background, so
-    this option does not affect it."""
+    current state. This option has no effect on a system that is the whole
+    substrate, which has no background, nor in actual causation and in
+    :meth:`.PerceptualSystem.perceptions`, which hold the background in a given
+    state."""
     relation_computation: str = "ANALYTICAL"
     """How the relations of a Φ-structure are computed. ``"ANALYTICAL"`` (default)
     finds their number and their summed φ with a formula, so single relations

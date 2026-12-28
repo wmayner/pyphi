@@ -108,6 +108,14 @@ Compute a result again if one of these applies to it.
 
 ### Perception and matching
 
+- **Structures that stimuli trigger.** If you unfolded them with `Substrate.ces` or `System`,
+  PyPhi treated the sensory units like any other units outside the system: for causes, it
+  inferred their previous state from the current one. Under IIT 4.0, $\varphi_s$, Φ,
+  perceptual richness, D_p and matching then depend on how the sensory units would change by
+  themselves. In the paper, this is "irrelevant as these units are always clamped" (Mayner,
+  Juel & Tononi 2024, S1 Text). The new method
+  {meth}`~pyphi.matching.PerceptualSystem.perceptions` of `PerceptualSystem` holds them at
+  the stimulus for causes, too.
 - **D, D_p and matching.** A distinction that several stimuli trigger with the same mechanism,
   purviews, states and φ counts once. It used to count again for every stimulus that gave it
   another repertoire. In such cases, D and D_p were usually too high, and matching too low.
