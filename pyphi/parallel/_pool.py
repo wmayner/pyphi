@@ -25,6 +25,14 @@ _lock = threading.Lock()
 atexit.register(_process_pools.clear)
 
 
+def start_processes(workers: int) -> ProcessPoolExecutor:
+    """Return a new pool, whose processes end after a minute without work.
+
+    Without this limit, they would stay forever if the main process is killed.
+    """
+    return ProcessPoolExecutor(workers, timeout=_IDLE_SECONDS, env=WORKER_ENV)
+
+
 def process_pool(workers: int) -> ProcessPoolExecutor:
     """Return a pool of worker processes, starting it if necessary.
 
@@ -37,8 +45,7 @@ def process_pool(workers: int) -> ProcessPoolExecutor:
     with _lock:
         pool = _process_pools.get(key)
         if pool is None or pool._flags.broken or pool._flags.shutdown:
-            pool = ProcessPoolExecutor(workers, timeout=_IDLE_SECONDS, env=WORKER_ENV)
-            _process_pools[key] = pool
+            pool = _process_pools[key] = start_processes(workers)
         return pool
 
 
