@@ -1232,7 +1232,8 @@ def plot_matching(
     The title gives M, with its standard error if it is an estimate.
 
     If windows of different lengths were compared, a second panel shows M for each
-    length, with a star at the length that was chosen.
+    length, with a star at the length that was chosen. The bars are for windows of this
+    length, and a point is the mean D_p of the windows of one trial.
 
     Parameters
     ----------
@@ -1336,7 +1337,12 @@ def plot_matching(
             details = f"standard error {number(result.standard_error)}, {details}"
     else:
         details = "exact"
-    details += f", sequences of {count(result.k, 'stimulus', 'stimuli')}"
+    if by_length:
+        details += (
+            f", windows of {result.window_length} stimuli in sequences of {result.k}"
+        )
+    else:
+        details += f", sequences of {count(result.k, 'stimulus', 'stimuli')}"
     title = f"Matching M = {number(result.value)}"
     return finish(figure, theme, title, details=details)
 
