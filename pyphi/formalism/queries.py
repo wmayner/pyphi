@@ -508,7 +508,7 @@ def find_mip(
             raise ValueError("passing `state` is not supported with IIT 3.0")
         _check_state(cs, purview, state)
 
-    def null_mip(**kw: Any) -> Any:  # noqa: ARG001
+    def null_mip(reason: NullResultReason) -> Any:
         return _null_ria(
             direction,
             mechanism,
@@ -516,10 +516,11 @@ def find_mip(
             specified_state=state,
             unit_labels=cs.unit_labels,
             mechanism_state=_utils.state_of(mechanism, cs.state),
+            reasons=(reason,),
         )
 
     if not purview:
-        return null_mip(reasons=(NullResultReason.EMPTY_PURVIEW,))
+        return null_mip(NullResultReason.EMPTY_PURVIEW)
 
     if (
         len(cs.substrate.factored_tpm.alphabet_sizes)
@@ -537,7 +538,7 @@ def find_mip(
         rep = _ra.repertoire(cs, direction, mechanism, purview)
 
     if direction == Direction.CAUSE and np.all(rep == 0):
-        return null_mip(reasons=(NullResultReason.UNREACHABLE_STATE,))
+        return null_mip(NullResultReason.UNREACHABLE_STATE)
 
     parallel_kwargs = _conf.parallel_kwargs(
         dict(config.infrastructure.parallel_mechanism_partition_evaluation),
