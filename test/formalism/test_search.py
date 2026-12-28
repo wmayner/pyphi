@@ -525,27 +525,31 @@ def test_nearly_tied_partition_below_many_others():
 
 
 def test_lowest_reducible_partition():
-    """If φ is negative over several partitions, the lowest is found on request."""
+    """If φ is negative over several partitions, the lowest is found on request.
+
+    Over others, φ is positive but so small that a sum of floats is zero.
+    """
     for partitions, expected in CASES:
         n = partitions.full.bit_length()
         weight = _weight(n)
-        size = weight[expected].sum(axis=1)
-        for seed in range(5):
-            shape = partitions.n_targets, 1 << n
-            cells = np.random.default_rng(seed).integers(-3, 2, shape).astype(float)
-            cells[:, -1] = 0
-            values = cells[np.arange(len(cells)), expected].sum(axis=1) / size
+        shape = partitions.n_targets, 1 << n
+        for seed in range(10):
+            rng = np.random.default_rng(seed)
+            factors = 2.0 ** rng.integers(-6, 7, shape)
+            factors *= 1 + 2.0**-52 * rng.integers(-1, 2, shape)
+            factors[:, -1] = 1
+            phi = PartitionPhi([_terms(factors)], weight)
+            values = phi.exact_phi(expected) / phi.maximum(expected)
             if (values <= 0).sum() < 2:
                 continue
-            phi = PartitionPhi([_terms(2.0**-cells)], weight)
             rows, complete = search.minimum_partitions(
                 partitions, phi, floor=None, lowest=True
             )
             assert not complete
             assert len(rows) == 2
-            where = [(expected == row).all(axis=1) for row in rows]
-            assert values[where[0]] == values.min()
-            assert values[where[1]] <= 0
+            found = phi.exact_phi(rows) / phi.maximum(rows)
+            assert found[0] == pytest.approx(values.min())
+            assert found[1] <= 0
 
 
 def test_lowest_partition_if_none_is_negative():
