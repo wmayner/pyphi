@@ -188,9 +188,15 @@ def _unwrap_partial(func: Callable) -> tuple[Callable, dict[str, Any]]:
     return curr, bound
 
 
-def _is_local_builtin(func: Callable, element: int, cm: NDArray[np.int_]) -> bool:
-    """Whether ``func`` is a built-in unit function reading only ``cm[:, element]``."""
+def _is_local_builtin(
+    func: Callable, element: int, cm: NDArray[np.int_], kwargs: Mapping[str, Any]
+) -> bool:
+    """Whether ``func`` is a built-in unit function reading only ``cm[:, element]``.
+
+    ``kwargs`` are the parameters that every unit function will be called with.
+    """
     base, bound = _unwrap_partial(func)
+    bound = {**bound, **kwargs}
     if base not in _BUILTIN_UNIT_FUNCS:
         return False
     if base in _STATE_DEPENDENT_FUNCS and not cm[element, element]:
@@ -588,7 +594,7 @@ def build_tpm(
     tpm = np.empty([2] * N + [N], dtype=np.float64)
     scalar_elements: list[tuple[int, Callable]] = []
     for element, unit_func in enumerate(resolved_funcs):
-        if _is_local_builtin(unit_func, element, cm):
+        if _is_local_builtin(unit_func, element, cm, kwargs):
             parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
             p_on = _unit_parent_table(unit_func, element, weights, parents, N, kwargs)
             parent_set = set(parents)
@@ -687,7 +693,9 @@ def build_substrate(
     resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     cm = (weights != 0).astype(int)
     is_sparse = any(int(cm[:, j].sum()) < N for j in range(N))
-    all_local = all(_is_local_builtin(f, j, cm) for j, f in enumerate(resolved_funcs))
+    all_local = all(
+        _is_local_builtin(f, j, cm, kwargs) for j, f in enumerate(resolved_funcs)
+    )
     if all_local and (
         is_sparse
         or any(_unwrap_partial(f)[0] is ising.probability for f in resolved_funcs)
