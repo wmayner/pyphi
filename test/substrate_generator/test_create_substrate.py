@@ -152,6 +152,10 @@ _COPY = {"mechanism": "copy", "inputs": (0,)}
         ),
         ({**_SIGMOID, "parms": {}}, r"unit 0 .*'parms'.*Did you mean 'params'"),
         (
+            {**_COPY, "input_weights": (1.0,)},
+            r"unit 0 .*'input_weights'.*Give it in 'params'",
+        ),
+        (
             {"composite": [_SIGMOID], "combination_params": {"stepness": 5.0}},
             r"combination_params.*'stepness'",
         ),

@@ -239,13 +239,9 @@ _RENAMED = {
 }
 
 
-# The public surface, matching the API reference (docs/reference/api.md).
-# Internal modules (``utils``, ``log``, ``cache``, ``registry``, ...) remain
-# importable as attributes but are left out, so ``from pyphi import *`` does
-# not rebind common names in the caller's namespace. Submodules that need
-# optional dependencies at import time (``visualize``, ``mcp``) are left out
-# so the star import works on a base install. Pyright can't evaluate the list, nor
-# see the submodules that are imported on first use.
+# The public names, as in the API reference (docs/reference/api.md), apart from those in
+# ``_NOT_IN_STAR_IMPORT``. Pyright can't evaluate the list, nor see the submodules that
+# are imported on first use.
 # pyright: reportUnsupportedDunderAll=false
 __all__ = list(_EXPORT_MODULES)
 __all__ += [
@@ -316,13 +312,15 @@ __all__ += [
 ]
 
 
+# Public modules that ``from pyphi import *`` leaves out. ``visualize`` and ``mcp`` need
+# optional packages, and the others would replace common names, such as ``warnings``.
+_NOT_IN_STAR_IMPORT = ("cache", "log", "mcp", "visualize", "warnings")
+
+
 def __dir__() -> list[str]:
-    """Include lazily importable submodules in ``dir(pyphi)``."""
-    return sorted(
-        set(globals())
-        | set(__all__)
-        | {name for name in _SUBMODULE_NAMES if not name.startswith("_")}
-    )
+    """Return the public names, also of what is imported on first use."""
+    special = {name for name in globals() if name.startswith("__")}
+    return sorted({*special, "__version__", *__all__, *_NOT_IN_STAR_IMPORT})
 
 
 # Written to stderr, not stdout: stdout is the MCP server's JSON-RPC channel,

@@ -38,7 +38,7 @@ def test_raw_sia_requires_explicit_system_measure(noisy_copy_system):
 
     The raw system analysis also requires an explicit ``system_measure``.
     """
-    from pyphi.conf import ConfigurationError
+    from pyphi.exceptions import ConfigurationError
 
     with (
         pytest.raises(ConfigurationError, match="mechanism_phi_measure"),

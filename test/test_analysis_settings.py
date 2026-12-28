@@ -14,7 +14,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import iit4_2026
 from pyphi import serialize
-from pyphi.conf import ConfigurationError
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4

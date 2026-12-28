@@ -1660,7 +1660,7 @@ def sia(
     ------
     TypeError
         If an option is unknown, or ``system_state`` has the wrong type.
-    ~pyphi.conf.ConfigurationError
+    ~pyphi.exceptions.ConfigurationError
         If the active formalism is IIT 3.0.
     ValueError
         If a measure is not the one registered under its name, ``directions`` is
@@ -2408,7 +2408,7 @@ def ces(
         If ``distinctions`` and ``scope`` are both given, if ``sia_kwargs`` asks for
         one direction only, or if a precomputed input does not belong to this system
         or to the active settings.
-    ~pyphi.conf.ConfigurationError
+    ~pyphi.exceptions.ConfigurationError
         If the active formalism is IIT 3.0.
     ~pyphi.exceptions.UnresolvedCompositionError
         If tied distinctions leave too many combinations to find the one with the

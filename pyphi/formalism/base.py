@@ -26,7 +26,6 @@ __all__ = [
     "ActualCausationFormalism",
     "ActualCausationFormalismRegistry",
     "FormalismRegistry",
-    "MeasureNotCompatibleError",
     "PhiFormalism",
 ]
 
@@ -147,15 +146,6 @@ class PhiFormalism(Protocol):
             distinctions.
         """
         ...
-
-
-class MeasureNotCompatibleError(Exception):
-    """Raised when a measure given to a call is not one that the version of IIT can have.
-
-    With another measure, the result would not be the φ that this version defines.
-    Each version lists the names of its measures in ``compatible_measures``. A measure
-    in the configuration raises :class:`~pyphi.conf.ConfigurationError` when it is set.
-    """
 
 
 class FormalismRegistry(InstanceRegistry[PhiFormalism]):

@@ -504,7 +504,6 @@ class PartitionRegistry(Registry):
     - ``"WEDGE_TRIPARTITION"``: two parts and, optionally, a third with purview
       units only (:func:`wedge_tripartitions`).
 
-    IIT 3.0 accepts only the last two.
     ``config.formalism.actual_causation.mechanism_partition_scheme`` accepts the
     same names.
 
@@ -890,33 +889,20 @@ system_partition_types = SystemPartitionRegistry()
 """The sets of partitions of a system, by name."""
 
 
-def _bipartitions_to_directed_bipartitions(func):
-    """Convert the pairs of parts that a function returns to partitions.
+def _sever_first_from_second(bipartitions, unit_labels):
+    """Return the partitions that sever the connections from each first part to the second.
 
-    Each partition severs the connections from the first part of a pair to the
-    second. Its direction is always ``Direction.EFFECT``, which has no influence on
-    the connections severed or on φ.
+    The direction is always ``Direction.EFFECT``, which has no influence on the
+    connections severed or on φ.
     """
-
-    @functools.wraps(func)
-    def wrapper(*args, unit_labels=None, **kwargs):
-        bipartitions = func(*args, **kwargs)
-        return [
-            DirectedBipartition(
-                Direction.EFFECT,
-                bipartition[0],
-                bipartition[1],
-                unit_labels=unit_labels,
-            )
-            for bipartition in bipartitions
-        ]
-
-    return wrapper
+    return [
+        DirectedBipartition(Direction.EFFECT, first, second, unit_labels=unit_labels)
+        for first, second in bipartitions
+    ]
 
 
 @system_partition_types.register("DIRECTED_BIPARTITION")
-@_bipartitions_to_directed_bipartitions
-def directed_bipartitions(nodes):
+def directed_bipartitions(nodes, unit_labels=None):
     """Return the partitions that sever all connections from one part to the rest.
 
     There is one for each nonempty part that is not the whole system, 2ⁿ − 2 for n
@@ -936,12 +922,13 @@ def directed_bipartitions(nodes):
         The partitions.
     """
     # Don't consider trivial partitions where one part is empty
-    return directed_bipartition(nodes, nontrivial=True)
+    return _sever_first_from_second(
+        directed_bipartition(nodes, nontrivial=True), unit_labels
+    )
 
 
 @system_partition_types.register("DIRECTED_BIPARTITION_CUT_ONE")
-@_bipartitions_to_directed_bipartitions
-def directed_bipartitions_cut_one(nodes):
+def directed_bipartitions_cut_one(nodes, unit_labels=None):
     """Return the partitions that sever one unit's outputs to, or inputs from, the rest.
 
     These are the partitions of :func:`directed_bipartitions` in which one of the
@@ -960,7 +947,7 @@ def directed_bipartitions_cut_one(nodes):
     list[DirectedBipartition]
         The partitions.
     """
-    return directed_bipartition_of_one(nodes)
+    return _sever_first_from_second(directed_bipartition_of_one(nodes), unit_labels)
 
 
 @system_partition_types.register("DIRECTED_BIPARTITION_SEQUENTIAL")

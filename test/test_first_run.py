@@ -9,14 +9,20 @@ import sys
 import types
 import warnings
 from importlib import metadata
+from typing import Any
+from typing import cast
 
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi.campaign.backends import DaskBackend
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.exceptions import InvalidTPM
+from pyphi.exceptions import MissingOptionalDependenciesError
+from pyphi.measures.distribution import OptionalEMD
+from pyphi.parallel import _workers
 
 
 def test_version_attribute_matches_the_installed_metadata():
@@ -82,17 +88,21 @@ def _without(monkeypatch, package):
     monkeypatch.setattr(builtins, "__import__", missing)
 
 
-def test_missing_pot_names_the_emd_extra(monkeypatch):
-    from pyphi.measures import distribution
-
-    _without(monkeypatch, "ot")
-    backend = next(
-        value()
-        for value in vars(distribution).values()
-        if isinstance(value, type) and "ot" in vars(value)
-    )
-    with pytest.raises(ModuleNotFoundError, match=r"pyphi\[emd\]"):
-        backend.ot  # noqa: B018
+@pytest.mark.parametrize(
+    ("package", "extra", "use"),
+    [
+        ("ot", "emd", lambda: OptionalEMD().ot),
+        ("xarray", "xarray", lambda: examples.basic_substrate().tpm.to_xarray()),
+        ("distributed", "cluster", lambda: _workers.connect("dask")),
+        ("distributed", "cluster", lambda: DaskBackend().run(cast("Any", None))),
+    ],
+)
+def test_the_error_for_a_missing_package_names_the_extra(
+    package, extra, use, monkeypatch
+):
+    _without(monkeypatch, package)
+    with pytest.raises(MissingOptionalDependenciesError, match=rf"pyphi\[{extra}\]"):
+        use()
 
 
 @pytest.mark.parametrize("package", ["mcp", "anyio"])

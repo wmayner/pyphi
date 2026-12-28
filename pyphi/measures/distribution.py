@@ -252,7 +252,7 @@ class OptionalEMD:
 
         Raises
         ------
-        ModuleNotFoundError
+        MissingOptionalDependenciesError
             If it is not installed.
         """
         if self._ot is None:
@@ -265,7 +265,7 @@ class OptionalEMD:
 
                 self._ot = ot
             except ModuleNotFoundError as exc:
-                raise ModuleNotFoundError(
+                raise MissingOptionalDependenciesError(
                     MissingOptionalDependenciesError.MSG.format(dependencies="emd")
                 ) from exc
         return self._ot

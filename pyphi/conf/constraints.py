@@ -9,8 +9,8 @@ not define it.
 
 The checks run each time the configuration changes. They run after all the values of an
 ``override`` or of a file are in place, so options that have to agree can change
-together. A change that fails raises :class:`~pyphi.conf.ConfigurationError`, and the
-configuration stays as it was. Computations rely on this and do not check it again.
+together. A change that fails raises :class:`~pyphi.exceptions.ConfigurationError`, and
+the configuration stays as it was. Computations rely on this and do not check it again.
 
 To compute with a combination that is rejected here, set
 ``pyphi.config.validate_config`` to ``False``.
@@ -36,10 +36,10 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING
 from typing import Any
 
-from pyphi.conf._field_routing import ConfigurationError
-from pyphi.conf._field_routing import UnregisteredValueError
 from pyphi.conf.registered import REGISTRIES
 from pyphi.conf.registered import load_registry
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import UnregisteredValueError
 
 if TYPE_CHECKING:
     from pyphi.formalism.base import PhiFormalism

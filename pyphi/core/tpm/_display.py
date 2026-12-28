@@ -15,6 +15,7 @@ from typing import Any
 
 from pyphi.conf import config
 from pyphi.display import Table
+from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.utils import all_states
 
 if TYPE_CHECKING:
@@ -37,16 +38,16 @@ def require_xarray() -> Any:
 
     Raises
     ------
-    ImportError
+    MissingOptionalDependenciesError
         If ``xarray`` is not installed.
     """
     try:
         import xarray as xr
-    except ImportError as e:  # pragma: no cover - depends on optional install
-        raise ImportError(
-            "to_xarray() requires the optional 'xarray' dependency; "
-            "install with `pip install pyphi[xarray]`."
-        ) from e
+    except ModuleNotFoundError as error:
+        raise MissingOptionalDependenciesError(
+            "to_xarray() requires the xarray package; "
+            'install it with `pip install "pyphi[xarray]"`.'
+        ) from error
     return xr
 
 

@@ -31,6 +31,7 @@ from pyphi.conf.constraints import incompatibility
 from pyphi.core import repertoire_algebra as ra
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
+from pyphi.exceptions import MeasureNotCompatibleError
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models import Distinction
 from pyphi.models import MaximallyIrreducibleCause
@@ -48,7 +49,6 @@ from pyphi.types import Purview
 from ._partition_search import search_partitions
 from ._ranking import mechanism_criterion
 from .base import FORMALISM_REGISTRY
-from .base import MeasureNotCompatibleError
 from .iit4._phi_terms import TargetFactors
 
 if TYPE_CHECKING:

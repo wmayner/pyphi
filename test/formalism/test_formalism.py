@@ -8,6 +8,7 @@ accepts conforming objects, rejects non-conforming ones, and survives
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import pyphi
@@ -17,7 +18,9 @@ from pyphi.conf import presets
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import FormalismRegistry
 from pyphi.formalism import IIT4_2023Formalism
+from pyphi.formalism import IIT4_2026Formalism
 from pyphi.formalism import PhiFormalism
+from pyphi.measures.distribution import composite_measures
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 
@@ -157,3 +160,53 @@ def test_a_structure_has_the_analysis_of_a_registered_version(bipartitions_only)
     assert sia.phi == 0.5
     assert system.ces().sia == sia
     assert pyphi.analyze(system.substrate, system.state).phi == 0.5
+
+
+@pytest.mark.parametrize(
+    ("version", "has_requirement"),
+    [(IIT4_2023Formalism, False), (IIT4_2026Formalism, True)],
+)
+def test_own_measure_for_mechanisms_and_systems(version, has_requirement):
+    """φ is then the value of that measure, and ii(s) still limits φₛ if it should."""
+
+    class OwnMeasure(version):
+        name = "OWN_MEASURE"
+        compatible_measures = version.compatible_measures | {"LOG_RATIO"}
+        compatible_mechanism_measures = frozenset({"LOG_RATIO"})
+        compatible_system_measures = frozenset({"LOG_RATIO"})
+
+    @composite_measures.register(
+        "LOG_RATIO", applies_intrinsic_information_requirement=has_requirement
+    )
+    def log_ratio(
+        forward_repertoire,
+        partitioned_forward_repertoire,
+        selectivity_repertoire,
+        state=None,
+    ):
+        return np.log2(forward_repertoire / partitioned_forward_repertoire)
+
+    FORMALISM_REGISTRY.register("OWN_MEASURE", OwnMeasure())
+    preset = presets.iit4_2026 if has_requirement else presets.iit4_2023
+    selected = {
+        **preset,
+        "iit.version": "OWN_MEASURE",
+        "iit.mechanism_phi_measure": "LOG_RATIO",
+        "iit.system_phi_measure": "LOG_RATIO",
+    }
+    try:
+        with config.override(selected):
+            system = pyphi.System(
+                examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=("A", "B")
+            )
+            sia = system.sia()
+            distinctions = system.distinctions()
+    finally:
+        del FORMALISM_REGISTRY.store["OWN_MEASURE"]
+        del composite_measures.store["LOG_RATIO"]
+    for part in (sia.cause, sia.effect, *(d.effect for d in distinctions)):
+        ratio = part.repertoire / part.partitioned_repertoire
+        assert part.phi == pytest.approx(float(np.log2(ratio).squeeze()))
+    expected = min(sia.cause.phi, sia.effect.phi)
+    assert sia.intrinsic_information < expected
+    assert sia.phi == (sia.intrinsic_information if has_requirement else expected)

@@ -18,9 +18,9 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.direction import Direction
+from pyphi.exceptions import ConfigurationError
 from pyphi.measures.protocols import MeasureRegistry
 from pyphi.models.ces import CauseEffectStructure
 

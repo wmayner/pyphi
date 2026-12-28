@@ -34,7 +34,7 @@ def yaml_repr(self: Any) -> str:
 def read_only[T: type](cls: T) -> T:
     """Make an assignment to a frozen group of options explain how to set the option.
 
-    It then raises :class:`~pyphi.conf.ConfigurationError` in place of
+    It then raises :class:`~pyphi.exceptions.ConfigurationError` in place of
     ``dataclasses.FrozenInstanceError``. ``cls`` is the dataclass of the group.
     """
 

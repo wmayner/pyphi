@@ -29,6 +29,15 @@ def test_removed_model_names_give_their_replacement(name, replacement):
         getattr(models, name)
 
 
+@pytest.mark.parametrize("name", ["MacroSubsystem", "CoarseGrain", "emergence"])
+def test_macro_names_of_1x_give_replacements_that_exist(name):
+    with pytest.raises(AttributeError, match="replaced it with") as raised:
+        getattr(pyphi.macro, name)
+    for path in re.findall(r"`(\w[.\w]*)", str(raised.value)):
+        full = path if path.startswith("pyphi.") else f"pyphi.macro.{path}"
+        assert pkgutil.resolve_name(full) is not None
+
+
 @pytest.mark.parametrize(
     ("name", "replacement"),
     [

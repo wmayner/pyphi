@@ -39,7 +39,7 @@ if sys.version_info < (3, 13):
     raise RuntimeError("Select a Python 3.13 or newer kernel before running this notebook.")
 
 if find_spec("pyphi") is None:
-    %pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+    %pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
 
 import pyphi
 

@@ -1,9 +1,12 @@
 """Which names ``import pyphi`` provides, and what it doesn't load."""
 
 import importlib
+import inspect
+import re
 import subprocess
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -66,9 +69,21 @@ def test_a_star_import_of_the_examples_gives_only_examples():
     assert "iit4_2023_fig1a_substrate" in bound
 
 
-def test_dir_lists_the_submodules_that_load_on_first_use():
-    lazy = {"examples", "macro", "dynamics", "visualize", "substrate_generator"}
-    assert lazy <= set(dir(pyphi))
+def test_dir_lists_the_public_names_only():
+    names = {name for name in dir(pyphi) if not name.startswith("__")}
+    lazy = {"examples", "macro", "dynamics", "visualize", "substrate_generator", "sweep"}
+    assert lazy <= names
+    assert not names & {"Any", "TYPE_CHECKING", "importlib", "os", "sys", "utils"}
+    assert "__version__" in dir(pyphi)
+    assert all(hasattr(pyphi, name) for name in dir(pyphi))
+
+
+def test_dir_lists_the_modules_of_the_api_reference():
+    page = (Path(__file__).parents[1] / "docs/reference/api.md").read_text("utf-8")
+    listed = set(re.findall(r"^   pyphi\.(\w+)$", page, re.MULTILINE))
+    assert listed - set(dir(pyphi)) == set()
+    modules = {name for name in dir(pyphi) if inspect.ismodule(getattr(pyphi, name))}
+    assert modules - listed == set()
 
 
 @pytest.mark.parametrize(

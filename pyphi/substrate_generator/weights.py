@@ -5,8 +5,6 @@ In every matrix ``W``, ``W[i, j]`` is the weight from unit ``i`` to unit ``j``, 
 :func:`~pyphi.substrate_generator.build_substrate` takes it.
 """
 
-import functools
-
 import numpy as np
 
 # A sum of weights counts as zero when it is this small relative to the sum of
@@ -81,17 +79,6 @@ def normalize_outputs(W):
     return _normalize(W, axis=1)
 
 
-def _optionally_normalize_inputs(func):
-    @functools.wraps(func)
-    def wrapper(*args, normalize_input_weights=False, **kwargs):
-        W = func(*args, **kwargs)
-        if normalize_input_weights:
-            W = normalize_inputs(W)
-        return W
-
-    return wrapper
-
-
 def pareto_distribution(n, alpha=1.0):
     """Return the weights ``1 / dᵅ`` for the distances ``d = 1, …, n``.
 
@@ -118,13 +105,8 @@ def pareto_distribution(n, alpha=1.0):
     return np.ones(n) / np.arange(1, n + 1) ** alpha
 
 
-@_optionally_normalize_inputs
 def nearest_neighbor(
-    size,
-    weights,
-    k=1,
-    periodic=False,
-    **kwargs,
+    size, weights, k=1, periodic=False, *, normalize_input_weights=False
 ):
     """Return a weight matrix that connects units up to a distance ``k`` apart.
 
@@ -144,8 +126,6 @@ def nearest_neighbor(
         If True, the last unit is next to the first. Default False.
     normalize_input_weights : bool, optional
         If True, scale the result with :func:`normalize_inputs`. Default False.
-    **kwargs : Any
-        Ignored.
 
     Returns
     -------
@@ -178,11 +158,10 @@ def nearest_neighbor(
             # Don't double-weight farthest laterals if periodic
             if periodic and i < (size / 2):
                 W += weights[i] * np.eye(size, k=j * (size - i))
-    return W
+    return normalize_inputs(W) if normalize_input_weights else W
 
 
-@_optionally_normalize_inputs
-def pareto(size, alpha=1.0, periodic=False):
+def pareto(size, alpha=1.0, periodic=False, *, normalize_input_weights=False):
     """Return a weight matrix that connects all units, more weakly with distance.
 
     The weight between units a distance ``d`` apart is ``1 / (1 + d)ᵅ``, so the weight
@@ -221,7 +200,7 @@ def pareto(size, alpha=1.0, periodic=False):
         W += np.eye(size, k=k) * w
         if k:
             W += np.eye(size, k=-k) * w
-    return W
+    return normalize_inputs(W) if normalize_input_weights else W
 
 
 def potentiate_laterals(W, node_indicator, amount=0.0):
@@ -381,7 +360,6 @@ def compensatory_pareto(
     w_self_potentiation,
     w_lateral_potentiation,
     layer_state,
-    **kwargs,
 ):
     """Return distance-dependent weights that are stronger among the indicated units.
 
@@ -405,15 +383,13 @@ def compensatory_pareto(
         indicated units.
     layer_state : Sequence[int]
         One entry per unit: 1 for an indicated unit, 0 for any other.
-    **kwargs : Any
-        Ignored.
     """
     return compensatory_potentiation(
         pareto(
             size,
             alpha=alpha,
             periodic=periodic,
-            normalize_input_weights=normalize_input_weights,  # pyright: ignore[reportCallIssue] - Added by @_optionally_normalize_inputs decorator
+            normalize_input_weights=normalize_input_weights,
         ),
         node_indicator=layer_state,
         self_amount=w_self_potentiation,
@@ -421,8 +397,14 @@ def compensatory_pareto(
     )
 
 
-@_optionally_normalize_inputs
-def join_weights(weights_1, weights_2, weights_feedforward, weights_feedback):
+def join_weights(
+    weights_1,
+    weights_2,
+    weights_feedforward,
+    weights_feedback,
+    *,
+    normalize_input_weights=False,
+):
     """Combine the weight matrices of two groups of units into one.
 
     The units of the first group come first in the result.
@@ -453,11 +435,12 @@ def join_weights(weights_1, weights_2, weights_feedforward, weights_feedback):
     W[N:, N:] = weights_2
     W[:N, N:] = weights_feedforward
     W[N:, :N] = weights_feedback
-    return W
+    return normalize_inputs(W) if normalize_input_weights else W
 
 
-@_optionally_normalize_inputs
-def bridge(weights1, weights2, w_forward=1, w_back=0.0):
+def bridge(
+    weights1, weights2, w_forward=1, w_back=0.0, *, normalize_input_weights=False
+):
     """Combine the weight matrices of two groups connected only by their first units.
 
     Parameters
@@ -484,7 +467,13 @@ def bridge(weights1, weights2, w_forward=1, w_back=0.0):
     feedforward[0, 0] = w_forward
     feedback = np.zeros([M, N])
     feedback[0, 0] = w_back
-    return join_weights(weights1, weights2, feedforward, feedback)
+    return join_weights(
+        weights1,
+        weights2,
+        feedforward,
+        feedback,
+        normalize_input_weights=normalize_input_weights,
+    )
 
 
 def copy_loop(size):

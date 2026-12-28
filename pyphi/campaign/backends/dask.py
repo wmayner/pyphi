@@ -27,6 +27,7 @@ from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output
+from pyphi.exceptions import MissingOptionalDependenciesError
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
@@ -85,17 +86,17 @@ class DaskBackend:
 
         Raises
         ------
-        ImportError
+        MissingOptionalDependenciesError
             If the ``distributed`` package is not installed.
         ValueError
             If no client was given and none is active.
         """
         try:
             import distributed
-        except ImportError as exc:
-            raise ImportError(
-                "DaskBackend requires the 'distributed' package "
-                "(install with `pip install distributed`)"
+        except ModuleNotFoundError as exc:
+            raise MissingOptionalDependenciesError(
+                "DaskBackend requires the distributed package; "
+                'install it with `pip install "pyphi[cluster]"`.'
             ) from exc
 
         ids = resolve_task_ids(campaign, task_ids)

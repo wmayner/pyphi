@@ -79,7 +79,7 @@ def test_enable_logging_rejects_unknown_level(restore_pyphi_logging):
 
 def test_setting_removed_log_field_raises(restore_pyphi_logging):
     from pyphi.conf import config
-    from pyphi.conf._field_routing import ConfigurationError
+    from pyphi.exceptions import ConfigurationError
 
     with pytest.raises(ConfigurationError):
         config.log_file_level = "INFO"

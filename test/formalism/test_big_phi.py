@@ -250,6 +250,32 @@ def test_iit3_partitioned_distinctions_are_in_order():
 
 
 @skip_if_no_emd_backend
+@pytest.mark.parametrize(
+    ("scheme", "phi"),
+    [
+        ("JOINT_BIPARTITION", 0.333806),
+        ("WEDGE_TRIPARTITION", 0.830358),
+        ("JOINT_PARTITION_ALL", 0.828052),
+    ],
+)
+def test_iit3_phi_with_each_set_of_mechanism_partitions(scheme, phi):
+    """PyPhi 1.2.0 gives these values with ``PARTITION_TYPE`` BI, TRI and ALL."""
+    tpm = [
+        [0.186, 0.180, 0.856],
+        [0.239, 0.337, 0.325],
+        [0.723, 0.259, 0.659],
+        [0.510, 0.606, 0.612],
+        [0.299, 0.872, 0.853],
+        [0.296, 0.862, 0.785],
+        [0.935, 0.123, 0.184],
+        [0.785, 0.946, 0.435],
+    ]
+    with config.override({**presets.iit3, "iit.mechanism_partition_scheme": scheme}):
+        sia = System(Substrate(tpm), (0, 1, 0)).sia()
+    assert float(sia.phi) == pytest.approx(phi, abs=1e-5)
+
+
+@skip_if_no_emd_backend
 def test_iit3_unit_with_a_nonzero_index_and_a_selfloop():
     f0 = np.array([0.5, 0.5])
     f1 = np.array([[0.8, 0.2], [0.2, 0.8]])

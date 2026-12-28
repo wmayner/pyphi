@@ -79,8 +79,9 @@ class UnitLabels(Sequence[str]):
     Parameters
     ----------
     labels : str or Sequence[str] or None
-        One label for each unit, all different. A string gives one single-letter
-        label for each character. ``None`` gives ``u0``, ``u1`` and so on.
+        One label for each unit. They must differ in more than their case, which shows
+        whether a unit is ON or OFF. A string gives one single-letter label for each
+        character. ``None`` gives ``u0``, ``u1`` and so on.
     unit_indices : Sequence[int]
         The indices of the units, in the same order.
 
@@ -94,8 +95,8 @@ class UnitLabels(Sequence[str]):
     Raises
     ------
     ValueError
-        If a label is not a string, if labels or indices repeat, or if their
-        numbers differ.
+        If a label is not a string, if labels or indices repeat, if two labels
+        differ only in case, or if there are more labels than indices or fewer.
 
     Examples
     --------

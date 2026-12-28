@@ -10,7 +10,7 @@ import pytest
 
 import pyphi
 from pyphi.conf import config
-from pyphi.conf._field_routing import ConfigurationError
+from pyphi.exceptions import ConfigurationError
 
 
 class TestNestedYAMLLoader:

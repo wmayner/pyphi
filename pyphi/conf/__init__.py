@@ -36,7 +36,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._global import _GlobalConfig
 from pyphi.conf._helpers import fallback
 from pyphi.conf._helpers import parallel_kwargs
@@ -50,6 +49,7 @@ from pyphi.conf.presets import iit3
 from pyphi.conf.presets import iit4_2023
 from pyphi.conf.presets import iit4_2026
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.exceptions import ConfigurationError
 
 PYPHI_USER_CONFIG_PATH = Path("pyphi_config.yml")
 

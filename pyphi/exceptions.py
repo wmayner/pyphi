@@ -2,15 +2,13 @@
 # exceptions.py
 """The errors that PyPhi raises.
 
-:doc:`/reference/errors` says what to do about each one. An error about a
-setting is a :class:`~pyphi.conf.ConfigurationError`.
+:doc:`/reference/errors` says what to do about each one.
 """
 
 from typing import TYPE_CHECKING
 
-from pyphi.display.numbers import format_count
-
 if TYPE_CHECKING:
+    from pyphi.formalism.iit4.bounds import UpperBound
     from pyphi.models.distinctions import ResolvedDistinctions
 
 
@@ -48,6 +46,38 @@ class MissingOptionalDependenciesError(ModuleNotFoundError):
     MSG: str = (
         "Please re-install PyPhi with `pyphi[{dependencies}]` to use this feature."
     )
+
+
+class ConfigurationError(ValueError):
+    """An option of ``pyphi.config`` does not exist, or its value cannot be used.
+
+    It is raised when an option is set, whether by assignment, in
+    ``pyphi.config.override`` or from a file, and the configuration stays as it
+    was. The message names the option and says what to change. One common cause
+    is to set ``version`` alone: a version of IIT needs its own measures and
+    partitions, so apply its preset, such as ``pyphi.iit3``.
+
+    It is a ``ValueError``. A value of the wrong type, or a number out of range,
+    usually raises ``ValueError`` itself.
+    """
+
+
+class UnregisteredValueError(ConfigurationError):
+    """An option was set to a measure, scheme or rule that does not exist.
+
+    The message lists the names that can be used, and suggests one if the name
+    is misspelt.
+    """
+
+
+class MeasureNotCompatibleError(ValueError):
+    """A measure given to a call is not one that the version of IIT can have.
+
+    With another measure, the result would not be the φ that this version defines.
+    Each version lists its measures in ``compatible_measures`` (see
+    :class:`~pyphi.formalism.base.PhiFormalism`). A measure in the configuration raises
+    :class:`ConfigurationError` when it is set.
+    """
 
 
 class StateUnreachableError(ValueError):
@@ -271,6 +301,39 @@ class UnresolvedCompositionError(RuntimeError):
         return _reduce_exception(self)
 
 
+class BoundViolationError(AssertionError):
+    """A computed φ exceeded an upper bound that is proved for it.
+
+    This means that PyPhi computed φ incorrectly. It is raised only when
+    ``config.infrastructure.validate_phi_bounds`` is set and the bound's
+    assumptions hold: an IIT 4.0 formalism with its own measures, binary units
+    and, for the size-based bound on φₛ, a partition that severs no
+    self-connection.
+
+    Attributes
+    ----------
+    label : str
+        What was being checked.
+    value : float
+        The computed value.
+    bound : UpperBound
+        The bound it exceeded.
+    """
+
+    def __init__(self, label: str, value: float, bound: "UpperBound") -> None:
+        super().__init__(
+            f"{label}: phi={value!r} exceeds the certified upper bound "
+            f"{bound.value!r} ({bound.citation}); this is a proof of a "
+            f"formalism bug under assumptions {bound.assumptions}."
+        )
+        self.label = label
+        self.value = value
+        self.bound = bound
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return _reduce_exception(self)
+
+
 class WorkLimitExceeded(ValueError):
     """A calculation needs more work than is allowed.
 
@@ -306,6 +369,9 @@ class WorkLimitExceeded(ValueError):
         super().__init__(axis, required, limit, advice)
 
     def __str__(self) -> str:
+        # `pyphi.display` needs the configuration, which imports this module.
+        from pyphi.display.numbers import format_count
+
         return (
             f"This calculation requires at least {format_count(self.required)} "
             f"{self.axis} (limit {self.limit:,}). It stopped before that work "

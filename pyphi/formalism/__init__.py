@@ -19,7 +19,6 @@ from .actual_causation import AC2019Formalism
 from .base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from .base import FORMALISM_REGISTRY
 from .base import FormalismRegistry
-from .base import MeasureNotCompatibleError
 from .base import PhiFormalism
 from .iit3.formalism import IIT3Formalism
 from .iit4.formalism import IIT4_2023Formalism
@@ -39,6 +38,5 @@ __all__ = [
     "IIT3Formalism",
     "IIT4_2023Formalism",
     "IIT4_2026Formalism",
-    "MeasureNotCompatibleError",
     "PhiFormalism",
 ]

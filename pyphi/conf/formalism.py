@@ -19,6 +19,7 @@ from dataclasses import field
 
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
+from pyphi.exceptions import ConfigurationError
 
 _VALID_BACKGROUND_CONDITIONING = frozenset(
     {"CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"}
@@ -113,8 +114,8 @@ class IITConfig:
     definition) divides them into any number of parts. ``"JOINT_BIPARTITION"``
     (the IIT 3.0 definition, set by the ``iit3`` preset) divides them into two.
     ``"WEDGE_TRIPARTITION"`` divides the mechanism into two and can also cut off
-    a part of the purview from both. IIT 3.0 accepts only the last two.
-    :mod:`pyphi.partition` shows how to add a scheme."""
+    a part of the purview from both. :mod:`pyphi.partition` shows how to add a
+    scheme."""
     system_partition_scheme: str = "DIRECTED_SET_PARTITION"
     """The partitions of a system that are compared to find the minimum partition.
     ``"DIRECTED_SET_PARTITION"`` (default, the IIT 4.0 definition) divides the
@@ -264,16 +265,12 @@ class IITConfig:
             type(self.background_conditioning) is not str
             or self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING
         ):
-            from pyphi.conf._field_routing import ConfigurationError
-
             raise ConfigurationError(
                 f"formalism.iit.background_conditioning="
                 f"{self.background_conditioning!r} is not one of "
                 f"{sorted(_VALID_BACKGROUND_CONDITIONING)}."
             )
         if type(self.mip_search) is not str or self.mip_search not in _VALID_MIP_SEARCH:
-            from pyphi.conf._field_routing import ConfigurationError
-
             raise ConfigurationError(
                 f"formalism.iit.mip_search={self.mip_search!r} is not one of "
                 f"{sorted(_VALID_MIP_SEARCH)}."

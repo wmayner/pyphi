@@ -16,13 +16,13 @@ import pytest
 import yaml
 
 from pyphi.conf import ActualCausationConfig
-from pyphi.conf import ConfigurationError
 from pyphi.conf import IITConfig
 from pyphi.conf import InfrastructureConfig
 from pyphi.conf import config
 from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._field_routing import UnregisteredValueError
 from pyphi.conf.registered import REGISTRIES
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import UnregisteredValueError
 from pyphi.registry import _Registry
 
 # (option path as written to ``config[...]``, a value nothing is registered

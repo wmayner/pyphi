@@ -165,7 +165,8 @@ Check these in order:
    purviews than the authors did ({ref}`published-values`).
 
 Compare numbers with `pyphi.numerics.eq(a, b)`, which allows for rounding errors. The values of
-PyPhi 1.x for IIT 3.0 agree to about five decimal places.
+PyPhi 1.x for IIT 3.0 agree to about five decimal places, unless
+{ref}`purviews tie <changed-without-error>`. Φ can then differ by several percent.
 
 ## Run the older software
 

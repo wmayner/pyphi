@@ -17,8 +17,8 @@ from pyphi import System
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.exceptions import BoundViolationError
 from pyphi.formalism.iit4 import bounds
-from pyphi.formalism.iit4.bounds import BoundViolationError
 from pyphi.formalism.iit4.bounds import UpperBound
 from pyphi.formalism.iit4.bounds import check_phi_bound
 

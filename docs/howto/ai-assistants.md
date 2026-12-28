@@ -16,7 +16,7 @@ These commands create a new project for [Claude Code](https://claude.com/claude-
 ```bash
 uv init --python 3.13 my-iit-project
 cd my-iit-project
-uv add "pyphi[mcp,visualize] @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+uv add "pyphi[mcp,visualize] @ git+https://github.com/wmayner/pyphi.git@main"
 uv run pyphi-mcp install
 claude
 ```

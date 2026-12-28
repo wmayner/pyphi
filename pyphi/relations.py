@@ -1079,7 +1079,8 @@ class Relations(Displayable, ToPandasMixin, Serializable):
     ) -> Iterator[Relation]:
         """Yield relations from the highest φ_r to the lowest.
 
-        Relations with equal φ_r come in a fixed order that has no meaning.
+        ``list(relations.strongest(10))`` gives the ten strongest ones. Relations with
+        equal φ_r come in a fixed order that has no meaning.
 
         Parameters
         ----------
@@ -2065,7 +2066,8 @@ class AnalyticalRelations(Relations):
     ) -> Iterator[Relation]:
         """Yield relations from the highest φ_r to the lowest, without listing the rest.
 
-        Relations with equal φ_r come in a fixed order that has no meaning.
+        ``list(relations.strongest(10))`` gives the ten strongest ones. Relations with
+        equal φ_r come in a fixed order that has no meaning.
 
         Parameters
         ----------

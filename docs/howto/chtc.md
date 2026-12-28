@@ -24,11 +24,12 @@ Bootstrap: docker
 From: python:3.13-trixie
 
 %post
-    python -m pip install --no-cache-dir "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+    python -m pip install --no-cache-dir "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
 ```
 
 Install the same version on your own computer. A campaign only accepts results from the version
-that planned it.
+that planned it. The branch `main` changes often. To be sure that both versions are the same,
+write a commit in place of `main` in both commands.
 
 CHTC asks you to build images in a special job, not on the access point. Save this as
 `build.sub`:

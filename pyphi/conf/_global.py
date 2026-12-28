@@ -39,8 +39,6 @@ from pyphi.conf._field_routing import _COLLIDING_FORMALISM_FIELDS
 from pyphi.conf._field_routing import _LAYER_FIELD_NAMES
 from pyphi.conf._field_routing import FIELD_TO_LAYER
 from pyphi.conf._field_routing import FILE_VERSION_ADVICE
-from pyphi.conf._field_routing import ConfigurationError
-from pyphi.conf._field_routing import UnregisteredValueError
 from pyphi.conf._field_routing import unknown_option_hint
 from pyphi.conf._field_routing import version_advice
 from pyphi.conf._io import load_yaml as _load
@@ -52,6 +50,8 @@ from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.conf.numerics import NumericsConfig
 from pyphi.conf.presets import _keep_strategy
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import UnregisteredValueError
 
 _LAYER_NAMES = ("formalism", "infrastructure", "numerics")
 _LAYER_TYPES: dict[str, type] = {
@@ -268,7 +268,7 @@ class _GlobalConfig:
     ``pyphi.config["iit.mechanism_partition_scheme"]``.
 
     A value that an option does not accept raises ``ValueError``, usually as a
-    :class:`~pyphi.conf.ConfigurationError`, and changes nothing.
+    :class:`~pyphi.exceptions.ConfigurationError`, and changes nothing.
 
     See :doc:`/howto/configure` for a guide and :doc:`/reference/configuration`
     for every option.
@@ -566,7 +566,7 @@ class _GlobalConfig:
 
         The path has to include the group. For the two groups in ``formalism``
         it can start at ``iit`` or ``actual_causation``. An assignment that is
-        not accepted raises :class:`~pyphi.conf.ConfigurationError` or
+        not accepted raises :class:`~pyphi.exceptions.ConfigurationError` or
         ``ValueError`` and changes nothing.
         """
         with self._edit() as before:

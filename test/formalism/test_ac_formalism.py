@@ -8,8 +8,8 @@ from pyphi import Direction
 from pyphi import actual
 from pyphi import config
 from pyphi import examples
-from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import colliding_formalism_fields
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from pyphi.formalism.base import ActualCausationFormalism
 from pyphi.formalism.base import ActualCausationFormalismRegistry
