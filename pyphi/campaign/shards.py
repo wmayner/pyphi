@@ -290,7 +290,7 @@ def plan_sia_shards(
     """Plan the tasks that search for φₛ of one system.
 
     There is one task, which computes the system irreducibility analysis as
-    usual, unless the configuration evaluates the partitions one by one and that
+    usual, unless the configuration evaluates several partitions one by one and that
     costs more than ``units_per_job``.
 
     Parameters
@@ -320,10 +320,12 @@ def plan_sia_shards(
         (estimate.system_partition_seconds or 0)
         + (estimate.specified_state_seconds or 0)
     )
-    if estimate.system_solver != "enumerated" or units <= units_per_job:
-        return [SIAShardSpec(units=units, memory_bytes=memory)]
     count = estimate.system_partitions or 1
-    parts = min(math.ceil(units / units_per_job), count)
+    parts = 1
+    if estimate.system_solver == "enumerated" and units > units_per_job:
+        parts = min(math.ceil(units / units_per_job), count)
+    if parts == 1:
+        return [SIAShardSpec(units=units, memory_bytes=memory)]
     return [
         SIAShardSpec(units=units / parts, memory_bytes=memory, partitions=partitions)
         for partitions in _ranges(count, parts)

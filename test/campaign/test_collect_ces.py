@@ -1,8 +1,10 @@
 import json
 import math
 
+import numpy as np
 import pytest
 
+from pyphi import Substrate
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import CESGroupRecord
@@ -115,6 +117,21 @@ def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
     assert float(result.sia.phi) == float(reference.sia.phi)
     assert result.sia.partition == reference.sia.partition
     assert result.sia.runner_up == reference.sia.runner_up
+
+
+def test_search_over_one_system_partition_is_not_divided(tmp_path):
+    """One unit has a single partition, however small the budget for a task is."""
+    directory = tmp_path / "camp"
+    substrate = Substrate(np.array([[0.2], [0.9]]))
+    with config.override(
+        **presets.by_name["IIT_4_0_2026"], **PIN, system_partition_scheme="EDGE_CUT_ALL"
+    ):
+        Campaign.ces(substrate, states=(0,), formalisms=None, units_per_job=1e-3).write(
+            directory
+        )
+        reference = System(substrate, (0,)).ces()
+    _run_all(directory)
+    assert Campaign.open(directory).collect_one() == reference
 
 
 def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):

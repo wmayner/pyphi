@@ -290,10 +290,14 @@ def _merge_distinctions(
     for (mechanism, direction, purview), outcomes in ranges.items():
         if mechanism not in missing:
             query = partial(
-                _queries.find_mice, system, Direction[direction], mechanism, [purview]
+                _queries.search_purviews,
+                system,
+                Direction[direction],
+                mechanism,
+                [purview],
             )
-            best = combine_ranges(query, "mechanism", outcomes)
-            found.setdefault((mechanism, direction), []).append(best)
+            part = combine_ranges(query, "mechanism", outcomes)
+            found.setdefault((mechanism, direction), []).append(part)
 
     for mechanism in dict.fromkeys(mechanism for mechanism, _ in found):
         if mechanism in missing:
@@ -304,7 +308,11 @@ def _merge_distinctions(
             purviews = axis.potential_purviews(system, direction, mechanism)
             if purviews:
                 parts = found[mechanism, direction.name]
-                maxima.append(_queries.combine_mice(parts, purviews))
+                maxima.append(
+                    _queries.find_mice(
+                        system, direction, mechanism, purviews, parts=parts
+                    )
+                )
         computed[mechanism] = (
             Distinction(mechanism, *maxima) if len(maxima) == 2 else None
         )
