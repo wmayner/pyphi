@@ -42,13 +42,13 @@ analysis.explain()  # what determines φₛ, and how close the alternatives were
 ```
 
 `pyphi.Network` is now `pyphi.Substrate`, `pyphi.Subsystem` is now `pyphi.System`, and
-`pyphi.analyze` replaces the module `pyphi.compute`. The old names raise an error.
-`references/migration.md` has all of them.
+`pyphi.analyze` replaces the module `pyphi.compute`. The old names raise an error, which usually
+gives the new one.
 
-**One change raises no error.** The old `CauseEffectStructure` is now
+**Some changes raise no error.** For example, the old `CauseEffectStructure` is now
 `pyphi.models.Distinctions`, and the old `PhiStructure` is now
 `pyphi.models.CauseEffectStructure`. Old code that imports `CauseEffectStructure` still runs, but
-gets another object. Check every use of this name.
+gets another object. Read `references/migration.md` before you change old code.
 
 ## What goes wrong most often
 
