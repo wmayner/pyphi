@@ -1,1 +1,0 @@
-In the MCP server, `analyze` with `detail="full"` returns the complete result. It left out the analysis of φₛ. It also checks `parallel` and `workers` when the server already has the result, and `inspect` names the part that it cannot read instead of passing on an internal error.

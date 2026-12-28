@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import pyphi
 from pyphi.conf import config
 from pyphi.conf._field_routing import ConfigurationError
 
@@ -184,25 +185,16 @@ class TestNestedYAMLLoader:
             config.load_yaml(str(path))
 
 
-class TestNestedYAMLWriter:
-    def test_round_trip(self, tmp_path):
-        path = tmp_path / "config.yml"
-        config.to_yaml(str(path))
-        # Read back and verify the structure has the three layer keys.
-        import yaml
-
-        with open(path) as f:
-            data = yaml.safe_load(f)
-        assert set(data) == {"formalism", "infrastructure", "numerics"}
-        assert data["numerics"]["precision"] == config.numerics.precision
-        assert (
-            data["formalism"]["iit"]["mechanism_phi_measure"]
-            == config.formalism.iit.mechanism_phi_measure
-        )
-        assert (
-            data["formalism"]["actual_causation"]["alpha_measure"]
-            == config.formalism.actual_causation.alpha_measure
-        )
+def test_settings_print_as_the_file_that_sets_them(tmp_path):
+    path = tmp_path / "config.yml"
+    with config.override(**pyphi.iit3, repr_verbosity=1):
+        settings = config.snapshot()
+        config.to_yaml(path)
+        assert path.read_text() == f"{config!r}\n" == f"{settings!r}\n"
+    with config.override():
+        assert config.snapshot() != settings
+        config.load_yaml(path)
+        assert config.snapshot() == settings
 
 
 class TestImportTimeValidation:

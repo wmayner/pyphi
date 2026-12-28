@@ -1,4 +1,4 @@
-With `mip_search="UPPER_BOUND"`, summaries call `partition_score` "Normalized φ before
-the ii(s) requirement". They called it "Pre-cap partition score", which is not a term
-of the papers. `explain()` now says that the exact φₛ can be larger or smaller than
-the reported one.
+With `mip_search="UPPER_BOUND"`, cards and `explain()` say in words whether the specified
+state and the partition are certain. They used the symbol s\* for this state, which no page
+explained. They call `partition_score` "Normalized φ before the ii(s) requirement" instead of
+"Pre-cap partition score", which is not a term of the papers.

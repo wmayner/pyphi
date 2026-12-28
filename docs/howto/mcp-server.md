@@ -17,11 +17,13 @@ Run this in the folder of your project:
 uv run pyphi-mcp install
 ```
 
-If you don't use uv, activate your environment and run `pyphi-mcp install`. Some options:
+If you don't use uv, activate your environment and run `pyphi-mcp install`. The server is then
+connected for you, in this project. Some options:
 
 | Option | What it does |
 | --- | --- |
 | `--scope user` | Connects the server in all your projects, and doesn't change files in this one. |
+| `--scope project` | Writes the entry for the server to `.mcp.json`, which you can share with the project. It contains the path of your Python, unless you give `uvx` a package to install with `--from`. |
 | `--print` | Shows what would be changed, without changing it. |
 | `--force` | Replaces an earlier entry for PyPhi. Use it if you moved the project or created its environment again. |
 
@@ -35,12 +37,13 @@ Then start Claude Desktop again.
 
 ### Codex
 
-Run this in the folder of your project. If your environment is somewhere else, change the path to
-its Python:
+Run this in the folder of your project:
 
 ```bash
-codex mcp add pyphi -- "$PWD/.venv/bin/python" -m pyphi.mcp
+uv run pyphi-mcp install --client codex
 ```
+
+Codex has one list of servers for all projects, so the server is connected in the others too.
 
 ### Cursor and other applications
 
@@ -64,13 +67,14 @@ path has to be complete, because the application doesn't know about your environ
 
 | Where | Change |
 | --- | --- |
-| `.mcp.json` | The entry for the server |
+| The settings of the application | The entry for the server. For Claude Code and Codex, `install` runs their own command `mcp add`. |
 | `AGENTS.md` | A short text with the facts about PyPhi that assistants most often get wrong |
 | `CLAUDE.md` | A line that makes Claude Code read `AGENTS.md` |
 | The skills folders of Claude Code, Codex and Cursor | Instructions for writing code with PyPhi, if you agree |
 
-Your own text in these files stays as it is. `pyphi-mcp uninstall` removes the changes. If you
-also installed IIT Expert, it prints the command that removes it.
+Your own text in these files stays as it is. `pyphi-mcp uninstall` removes the changes; use the
+same `--client` and `--scope` as for `install`. If you also installed IIT Expert, it prints the
+command that removes it.
 
 To update the instructions after you upgrade PyPhi, run `install` again. In a script, answer its
 two questions with `--skills` or `--no-skills`, and `--iit-expert` or `--no-iit-expert`.
@@ -105,6 +109,9 @@ parameters, and estimating a network from data.
   estimate.
 - **Several analyses.** The server runs up to four at the same time, each in a process of its
   own. The other tools work meanwhile. If you cancel a request, its analysis ends.
+- **Short answers.** The assistant sees counts from 10¹⁵ on as rounded numbers, and the
+  probabilities of a network only if it has at most 64 states. For exact numbers and long
+  tables, ask it to write a script.
 - **Memory.** The server keeps the 64 results and 128 networks that were used last. The
   environment variables `PYPHI_MCP_MAX_RESULTS` and `PYPHI_MCP_MAX_SUBSTRATES` change these
   numbers. Everything is lost when the server stops.
@@ -117,6 +124,7 @@ parameters, and estimating a network from data.
 | --- | --- |
 | The assistant has no PyPhi tools | Start it in the folder in which you ran `install`. In Claude Code, `claude mcp list` shows whether the server is connected. |
 | The server no longer starts | The environment was moved or deleted. Run `uv run pyphi-mcp install --force`. |
+| `install` says that `claude` or `codex` is not on PATH | Install the command line of the application. For Claude Code, you can instead save the entry that `--print` shows as `.mcp.json` in your project. |
 | `install` says that the environment is temporary | Install PyPhi in your project with `uv add`. `uvx` and `uv run --with` delete their environments afterwards. |
 | `plot` reports a missing package | Install the `visualize` extra. |
 

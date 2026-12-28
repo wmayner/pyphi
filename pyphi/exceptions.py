@@ -280,8 +280,8 @@ class WorkLimitExceeded(ValueError):
     Attributes
     ----------
     axis : str
-        What was counted, such as ``"specified-state pairs"``,
-        ``"Composition work units"`` or ``"concrete relations"``.
+        What was counted, such as ``"specified-state pairs"`` or
+        ``"concrete relations"``.
     required : int
         How much the calculation needs, at least.
     limit : int

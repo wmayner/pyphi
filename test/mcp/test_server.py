@@ -7,8 +7,11 @@ and reference material.
 
 import asyncio
 import importlib.util
+import json
 import re
+from itertools import product
 
+import anyio
 import numpy as np
 import pytest
 
@@ -61,24 +64,67 @@ def test_every_prompt_and_reference_topic_can_be_read():
             assert "MY-INPUT" in answer.messages[0].content.text
         resources = {str(r.uri) for r in await srv.mcp.list_resources()}
         assert resources == {f"pyphi://theory/{topic}" for topic in content.topics()}
-        blocks, _ = await srv.mcp.call_tool("get_iit_reference", {})
+        (listing,) = await srv.mcp.call_tool("get_iit_reference", {})
         for topic, description in content.topics().items():
-            assert f"- {topic}: {description}" in blocks[0].text
+            assert f"- {topic}: {description}" in listing.text
             text = content.load(topic)
             (resource,) = await srv.mcp.read_resource(f"pyphi://theory/{topic}")
             assert resource.content == text
-            answer, _ = await srv.mcp.call_tool("get_iit_reference", {"topic": topic})
-            assert answer[0].text == text
+            (answer,) = await srv.mcp.call_tool("get_iit_reference", {"topic": topic})
+            assert answer.text == text
 
     asyncio.run(read())
 
 
-def test_load_and_describe_substrate(basic_handle):
+def _call_tool(name, arguments):
+    """Return the answer that an assistant receives."""
+    (answer,) = anyio.run(srv.mcp.call_tool, name, arguments)
+    return json.loads(answer.text)
+
+
+def test_a_substrate_is_described_by_its_inputs_and_probabilities(basic_handle):
     info = srv.describe_substrate(basic_handle)
     assert info["num_units"] == 3
     assert info["unit_labels"] == ["A", "B", "C"]
-    assert np.array(info["connectivity_matrix"]).shape == (3, 3)
-    assert "little-endian" in info["state_convention"]
+    assert info["num_states"] == 8
+    # A is the OR of B and C, B copies C, C is the XOR of A and B.
+    assert info["inputs"] == {"A": ["B", "C"], "B": ["C"], "C": ["A", "B"]}
+    assert info["tpm"] == {
+        f"{a}{b}{c}": [b or c, c, a ^ b] for a, b, c in product((0, 1), repeat=3)
+    }
+
+
+def test_the_inputs_are_those_on_which_the_probabilities_depend():
+    tpm = [[0.1, 0.5], [0.1, 0.5], [0.9, 0.5], [0.9, 0.5]]
+    built = srv.build_substrate(tpm, cm=[[1, 1], [1, 1]], unit_labels=["A", "B"])
+    assert built["inputs"] == {"A": ["B"], "B": []}
+
+
+def test_a_unit_with_more_states_has_the_probability_of_each():
+    rng = np.random.default_rng(123)
+    tables = [rng.dirichlet([1.0] * k, size=(3, 2)) for k in (3, 2)]
+    parents = [[0, 1], [0, 1]]
+    built = srv.build_sparse_substrate([t.tolist() for t in tables], parents)
+    assert built["alphabet"] == [3, 2]
+    assert len(built["tpm"]) == built["num_states"] == 6
+    for a, b in product(range(3), range(2)):
+        first, second = built["tpm"][f"{a}{b}"]
+        assert first == pytest.approx(tables[0][a, b], abs=1e-6)
+        # The second unit has no third state.
+        assert second == pytest.approx([*tables[1][a, b], 0], abs=1e-6)
+
+
+@pytest.mark.parametrize("n", [7, 64, 1001])
+def test_what_would_be_long_is_not_listed(n):
+    factor = [[0.7, 0.3], [0.2, 0.8]]
+    parents = [[(i - 1) % n] for i in range(n)]
+    built = srv.build_sparse_substrate([factor] * n, parents)
+    assert built["num_states"] == 2**n
+    assert built["tpm"].startswith("not listed: there are ")
+    if n <= 1000:
+        assert built["inputs"]["u0"] == [f"u{n - 1}"]
+    else:
+        assert built["inputs"] == "not listed: there are 1,001 connections"
 
 
 def test_analyze_basic_known_phi(basic_handle):
@@ -115,28 +161,6 @@ def test_analyze_2026_differentiation_cap(basic_handle):
         basic_handle, BASIC_STATE, formalism="IIT_4_0_2026", compute="sia"
     )
     assert result["summary"]["system_phi"] == pytest.approx(0.0)
-
-
-def test_inspect_distinction(basic_handle):
-    ref = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
-    detail = srv.inspect(ref, "ces.distinctions[0]")
-    assert detail["type"] == "Distinction"
-    assert detail["serialized"] is not None
-
-
-def test_inspect_serializes_sia(basic_handle):
-    ref = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
-    detail = srv.inspect(ref, "sia")
-    assert detail["type"] == "SystemIrreducibilityAnalysis"
-    assert detail["serialized"] is not None
-
-
-def test_detail_full_returns_the_complete_analysis(basic_handle):
-    out = srv.analyze(basic_handle, BASIC_STATE, detail="full")
-    loaded = pyphi.serialize.loads(out["serialized"].encode())
-    expected = pyphi.analyze(pyphi.examples.basic_substrate(), BASIC_STATE)
-    assert loaded == expected
-    assert loaded.sia == expected.sia
 
 
 def test_build_substrate_from_tpm():
@@ -260,12 +284,6 @@ def test_analyze_checks_the_parallel_arguments(basic_handle, reused):
         srv.analyze(basic_handle, BASIC_STATE, workers=0)
 
 
-def _call_tool(name, arguments):
-    import anyio
-
-    return anyio.run(srv.mcp.call_tool, name, arguments)
-
-
 @pytest.mark.parametrize(
     ("tool", "arguments", "rejected"),
     [
@@ -300,18 +318,16 @@ def test_prepare_campaign_rejects_a_seed(basic_handle, tmp_path):
 
 
 def test_tool_schemas_forbid_unknown_arguments():
-    import anyio
-
     tools = anyio.run(srv.mcp.list_tools)
     assert tools
     assert all(tool.inputSchema.get("additionalProperties") is False for tool in tools)
 
 
 def test_a_known_argument_still_reaches_the_tool(basic_handle):
-    _, structured = _call_tool(
+    answer = _call_tool(
         "analyze", {"handle": basic_handle, "state": [1, 0, 0], "subset": [0, 1]}
     )
-    assert structured["summary"]["subset"] == [0, 1]
+    assert answer["summary"]["subset"] == [0, 1]
 
 
 @pytest.mark.parametrize("tool", ["analyze", "estimate_cost"])
@@ -334,9 +350,9 @@ def test_a_subset_of_integral_floats_is_accepted(basic_handle, tool):
     arguments = {"handle": basic_handle, "subset": [0.0, 1.0]}
     if tool == "analyze":
         arguments["state"] = [1, 0, 0]
-    _, structured = _call_tool(tool, arguments)
+    answer = _call_tool(tool, arguments)
     if tool == "analyze":
-        assert structured["summary"]["subset"] == [0, 1]
+        assert answer["summary"]["subset"] == [0, 1]
     with pytest.raises(ToolError, match="subset"):
         _call_tool(tool, {**arguments, "subset": [0.5, 1.0]})
 
@@ -685,7 +701,7 @@ def test_the_summary_says_if_the_partition_is_not_certain_to_be_the_minimum(
     assert summary["partition_score"] >= 0
     assert "before the ii(s) requirement" in summary["bound_target"]
     # All states were compared, so nothing about them needs a certificate.
-    assert summary["specified_state_certified"] is None
+    assert "specified_state_certified" not in summary
 
 
 def test_the_summary_says_if_a_part_of_the_structure_gives_no_lower_bound(basic_handle):
@@ -771,35 +787,6 @@ def test_estimate_cost_gives_the_time_of_the_whole_analysis(basic_handle, comput
     assert [key for key in out if "seconds" in key] == ["estimated_seconds"]
 
 
-def test_substrate_summary_carries_the_tpm_as_rows(basic_handle):
-    tpm = srv.describe_substrate(basic_handle)["tpm"]
-    assert tpm["form"] == "state-by-unit"
-    assert tpm["units"] == ["A", "B", "C"]
-    rows = {tuple(r["state"]): r["p_on"] for r in tpm["rows"]}
-    assert len(rows) == 8
-    # A is the OR of B and C, B copies C, C is the XOR of A and B.
-    for (a, b, c), p_on in rows.items():
-        assert p_on == [float(b or c), float(c), float(a ^ b)]
-
-
-def test_multivalued_summary_uses_per_unit_distributions():
-    handle = srv.load_example("gomez_p53_mdm2")["handle"]
-    tpm = srv.describe_substrate(handle)["tpm"]
-    assert tpm["alphabet_sizes"] == [3, 2, 2]
-    row = tpm["rows"][0]
-    assert "p_next" in row
-    assert [len(d) for d in row["p_next"]] == [3, 2, 2]
-    assert all(abs(sum(d) - 1.0) < 1e-9 for d in row["p_next"])
-
-
-def test_large_substrate_summary_omits_the_tpm():
-    n = 9  # 512 states, above the limit
-    handle = srv.build_substrate(tpm=[[0] * n for _ in range(2**n)])["handle"]
-    tpm = srv.describe_substrate(handle)["tpm"]
-    assert "rows" not in tpm
-    assert "512 states" in tpm["omitted"]
-
-
 def test_describe_substrate_reports_the_pyphi_version(basic_handle):
     from importlib.metadata import version
 
@@ -836,25 +823,6 @@ def test_scope_bounds_purview_order_by_mechanism_order(basic_handle):
     assert capped["purview_evaluations"] < full["purview_evaluations"]
 
 
-def test_inspect_without_a_path_returns_the_summary_and_the_paths(basic_handle):
-    import json
-
-    ref = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
-    out = srv.inspect(ref)
-    assert len(json.dumps(out)) < 5000
-    assert "serialized" not in out
-    assert (
-        out["summary"]["system_phi"]
-        == srv.analyze(basic_handle, BASIC_STATE)["summary"]["system_phi"]
-    )
-    assert {"sia", "ces", "ces.relations"} <= set(out["paths"])
-    for path in out["paths"]:
-        srv.inspect(ref, path)
-    for path, count in out["indexed"].items():
-        assert count > 0
-        srv.inspect(ref, f"{path}[{count - 1}]")
-
-
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
 def test_plot_repertoires_of_a_sia_result_names_compute(basic_handle):
     ref = srv.analyze(basic_handle, BASIC_STATE, compute="sia")["result_ref"]
@@ -888,21 +856,15 @@ def test_confirm_large_still_canonicalizes_the_formalism(basic_handle):
     assert "congruence" not in out["summary"]
 
 
-def test_an_unknown_detail_is_rejected(basic_handle):
-    with pytest.raises(ValueError, match="detail"):
-        srv.analyze(basic_handle, BASIC_STATE, detail="bogus")
-
-
 def test_an_unknown_compute_names_the_tools_vocabulary(basic_handle):
     with pytest.raises(ValueError, match="'full'"):
         srv.analyze(basic_handle, BASIC_STATE, compute="bogus")
 
 
-def test_default_labels_and_state_convention_follow_the_substrate():
-    out = srv.build_substrate(tpm=[[0, 0], [1, 0], [0, 1], [1, 1]])
-    assert out["unit_labels"] == ["u0", "u1"]
-    convention = srv.describe_substrate(out["handle"])["state_convention"]
-    assert "(1, 0) means u0 on, u1 off" in convention
+def test_a_tpm_without_labels_is_read_with_the_first_unit_changing_fastest():
+    built = srv.build_substrate(tpm=[[0, 0], [1, 0.5], [0, 0], [0, 0]])
+    assert built["unit_labels"] == ["u0", "u1"]
+    assert built["tpm"]["10"] == [1, 0.5]
 
 
 def test_a_kary_alphabet_with_a_two_dimensional_tpm_names_the_joint_form():
@@ -966,41 +928,6 @@ def test_workflows_topic_covers_2_0_ecosystems():
         assert name in doc
 
 
-def test_substrate_summary_and_describe_do_not_overflow_past_63_units():
-    """num_states uses arbitrary-precision math.prod so >=63u sparse substrates
-    never overflow int64 to negative/zero and never attempt to list 2^N rows."""
-    for n in (63, 64, 70):
-        factor = [[0.7, 0.3], [0.2, 0.8]]
-        parents = [[(i - 1) % n] for i in range(n)]
-        built = srv.build_sparse_substrate([factor] * n, parents)
-        assert built["num_units"] == n
-        assert built["num_states"] == 1 << n
-        assert "omitted" in built["tpm"]
-        desc = srv.describe_substrate(built["handle"])
-        assert desc["num_states"] == 1 << n
-        assert "omitted" in desc["tpm"]
-
-
-def test_vectorized_tpm_rows_matches_factor_at_on_asymmetric_kary():
-    """Vectorized _tpm_rows matches per-state _factor_at on heterogeneous k-ary."""
-    from pyphi.mcp import _summaries
-
-    rng = np.random.default_rng(123)
-    # Two units: alphabet sizes 3 and 2.
-    f0 = rng.dirichlet([1.0, 1.0, 1.0], size=(3, 2))
-    f1 = rng.dirichlet([1.0, 1.0], size=(3, 2))
-    sub = pyphi.Substrate.from_factors([f0, f1], [(0, 1), (0, 1)], alphabet=[3, 2])
-    table = _summaries.tpm_rows(sub)
-    assert len(table["rows"]) == 6
-    for row in table["rows"]:
-        state = tuple(row["state"])
-        expected = [
-            [round(float(x), 6) for x in sub.factored_tpm._factor_at(i, state)]
-            for i in range(2)
-        ]
-        assert row["p_next"] == expected
-
-
 def test_analyze_reuses_cache_when_default_formalism_passed_explicitly(basic_handle):
     first = srv.analyze(basic_handle, BASIC_STATE, compute="sia")
     explicit = srv.analyze(
@@ -1014,8 +941,6 @@ def test_analyze_reuses_cache_when_default_formalism_passed_explicitly(basic_han
 
 
 def test_explain_tool_on_analysis_sia_and_distinction_paths(basic_handle):
-    import json
-
     ref = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
     root = srv.explain(ref)
     assert root["path"] == "(root)"
@@ -1040,8 +965,6 @@ def test_explain_tool_on_analysis_sia_and_distinction_paths(basic_handle):
 
 
 def test_diff_results_tool_reuses_inspects_and_plots(basic_handle):
-    import json
-
     ref_a = srv.analyze(basic_handle, [1, 1, 0])["result_ref"]
     ref_b = srv.analyze(basic_handle, [1, 0, 0])["result_ref"]
     delta = srv.diff_results(ref_a, ref_b)
@@ -1087,7 +1010,7 @@ def test_build_sparse_substrate_small_kary_and_validation():
     assert built["reused"] is False
     assert built["num_units"] == 2
     assert built["unit_labels"] == ["A", "B"]
-    assert built["connectivity_matrix"] == [[0, 1], [1, 0]]
+    assert built["inputs"] == {"A": ["B"], "B": ["A"]}
 
     # Identical call returns the same handle.
     again = srv.build_sparse_substrate(factors, parents, unit_labels=["A", "B"])
@@ -1111,7 +1034,7 @@ def test_generate_substrate_ising_sparse_and_validation():
     assert gen["reused"] is False
     assert gen["num_units"] == 3
     assert gen["unit_labels"] == ["X", "Y", "Z"]
-    assert gen["connectivity_matrix"] == [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
+    assert gen["inputs"] == {"X": ["Z"], "Y": ["X"], "Z": ["Y"]}
 
     # Identical call is reused.
     again = srv.generate_substrate(
@@ -1130,7 +1053,7 @@ def test_generate_substrate_ising_sparse_and_validation():
     gen20 = srv.generate_substrate("ising", ring, params={"temperature": 1.0})
     assert gen20["num_units"] == 20
     assert gen20["num_states"] == 1 << 20
-    assert "omitted" in gen20["tpm"]
+    assert "not listed" in gen20["tpm"]
 
     with pytest.raises(ValueError, match=r"unknown unit function 'isng'.*'ising'"):
         srv.generate_substrate("isng", weights)

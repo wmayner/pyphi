@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from importlib import resources
@@ -60,8 +61,8 @@ PLUGIN = "iit-expert@iit-expert"
 PLUGIN_REPOSITORY = "wmayner/iit-expert-plugin"
 INSTALL_PAGE = "https://learniit.org/install"
 
-#: Seconds each plugin command may take; adding the marketplace clones it.
-PLUGIN_TIMEOUT = 120
+#: Seconds that a command of an agent may take; adding a marketplace clones it.
+COMMAND_TIMEOUT = 120
 
 #: Agent name mapped to the commands that install the plugin, run in order.
 #: Both agents treat a repeat as success, so running ``install`` again is safe.
@@ -361,36 +362,51 @@ def _shown(commands: tuple[tuple[str, ...], ...]) -> str:
     return "; ".join(" ".join(command) for command in commands)
 
 
-def _execute(command: tuple[str, ...]) -> str | None:
-    """Run one command that installs the plugin.
+def execute(command: Sequence[str], directory: Path | None = None) -> str:
+    """Run a command of an application.
+
+    Parameters
+    ----------
+    command : sequence of str
+        The name of the program and its arguments.
+    directory : Path, optional
+        Where to run it. By default, in the working directory.
 
     Returns
     -------
-    str or None
-        ``None`` if it succeeded, and otherwise why it did not.
+    str
+        What it printed.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the program is missing.
+    RuntimeError
+        If the command fails or does not end. The message gives the reason.
     """
     shown = " ".join(command)
     executable = shutil.which(command[0])
     if executable is None:
-        return f"`{command[0]}` is not on PATH"
+        raise FileNotFoundError(f"`{command[0]}` is not on PATH")
     try:
         result = subprocess.run(
             [executable, *command[1:]],
+            cwd=directory,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=PLUGIN_TIMEOUT,
+            timeout=COMMAND_TIMEOUT,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"`{shown}` timed out after {PLUGIN_TIMEOUT} s"
+        raise RuntimeError(f"`{shown}` timed out after {COMMAND_TIMEOUT} s") from None
     except OSError as error:
-        return f"`{shown}` could not start: {error}"
+        raise RuntimeError(f"`{shown}` could not start: {error}") from None
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
         last = f": {detail[-1]}" if detail else ""
-        return f"`{shown}` exited with status {result.returncode}{last}"
-    return None
+        raise RuntimeError(f"`{shown}` exited with status {result.returncode}{last}")
+    return result.stdout
 
 
 def install_step(
@@ -580,14 +596,14 @@ def plugin_step(
     for target in runnable:
         commands = PLUGIN_COMMANDS[target.name]
         print(f"installing the IIT Expert plugin in {target.display}...", flush=True)
-        for command in commands:
-            error = _execute(command)
-            if error is not None:
-                actions.append(
-                    f"could not install the IIT Expert plugin in "
-                    f"{target.display} ({error}); run: {_shown(commands)}"
-                )
-                break
+        try:
+            for command in commands:
+                execute(command)
+        except (FileNotFoundError, RuntimeError) as error:
+            actions.append(
+                f"could not install the IIT Expert plugin in "
+                f"{target.display} ({error}); run: {_shown(commands)}"
+            )
         else:
             actions.append(f"installed the IIT Expert plugin in {target.display}")
     return actions + manual

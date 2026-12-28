@@ -22,8 +22,7 @@ claude
 ```
 
 `pyphi-mcp install` connects the server to Claude Code in this project. It then asks whether to
-install two more things: instructions for writing code with PyPhi, and IIT Expert. The first
-time you start Claude Code, it asks whether you trust the server.
+install two more things: instructions for writing code with PyPhi, and IIT Expert.
 
 For Claude Desktop, Codex, Cursor, or a Python environment that you already have, see
 {doc}`mcp-server`. To install IIT Expert by itself, follow

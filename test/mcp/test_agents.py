@@ -7,11 +7,12 @@ These exercise :mod:`pyphi.mcp.agents`, which does not import the optional
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from pyphi.mcp import agents as mod
-from pyphi.mcp.agents import _execute as real_execute
+from pyphi.mcp.agents import execute as real_execute
 
 
 class TestDetection:
@@ -94,13 +95,11 @@ class TestDelivery:
 
         mod.deliver(mod.Target("x", "X", tmp_path))
         references = tmp_path / "pyphi" / "references"
-        written = {path.stem for path in references.glob("*.md")}
-        assert written == set(content.topics())
-
-    def test_the_configuration_reference_keeps_its_generated_half(self, tmp_path):
-        mod.deliver(mod.Target("x", "X", tmp_path))
-        text = (tmp_path / "pyphi" / "references" / "configuration.md").read_text()
-        assert "Complete option reference" in text
+        written = {
+            path.stem: path.read_text(encoding="utf-8")
+            for path in references.glob("*.md")
+        }
+        assert written == {topic: content.load(topic) for topic in content.topics()}
 
     def test_a_dropped_reference_does_not_survive_a_reinstall(self, tmp_path):
         target = mod.Target("x", "X", tmp_path)
@@ -392,38 +391,30 @@ class TestCursorDeduplication:
 
 
 class TestExecute:
-    def test_a_missing_executable_is_reported(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("PATH", str(tmp_path))
-        assert "not on PATH" in real_execute(("claude", "plugin", "list"))
+    def test_a_missing_program_is_named(self, monkeypatch):
+        monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
+        with pytest.raises(FileNotFoundError, match="`claude` is not on PATH"):
+            real_execute(("claude", "plugin", "list"))
 
     def test_a_failing_command_is_reported_with_its_status(self):
         script = "import sys\nprint('boom', file=sys.stderr)\nsys.exit(3)"
-        error = real_execute((sys.executable, "-I", "-c", script))
-        assert error is not None and error.endswith("status 3: boom")
+        with pytest.raises(RuntimeError, match=r"status 3: boom$"):
+            real_execute((sys.executable, "-I", "-c", script))
 
-    def test_a_succeeding_command_returns_none(self):
-        assert real_execute((sys.executable, "-I", "-c", "pass")) is None
+    def test_a_command_runs_in_the_directory_and_returns_its_output(self, tmp_path):
+        script = "import os\nprint(os.getcwd())"
+        shown = real_execute((sys.executable, "-I", "-c", script), tmp_path)
+        assert Path(shown.strip()).samefile(tmp_path)
 
-    def test_a_command_cannot_wait_on_hidden_input(self, monkeypatch):
-        monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
-        seen = {}
-
-        def run(*args, **kwargs):
-            seen.update(kwargs)
-            return subprocess.CompletedProcess(args[0], 0, "", "")
-
-        monkeypatch.setattr(mod.subprocess, "run", run)
-        assert real_execute(("claude", "plugin", "list")) is None
-        assert seen["stdin"] is subprocess.DEVNULL
+    def test_a_command_cannot_wait_on_hidden_input(self):
+        script = "import sys\nprint(repr(sys.stdin.read()))"
+        assert real_execute((sys.executable, "-I", "-c", script)).strip() == "''"
 
     def test_a_hung_command_times_out(self, monkeypatch):
-        monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
-
-        def hang(*args, **kwargs):
-            raise subprocess.TimeoutExpired(args[0], mod.PLUGIN_TIMEOUT)
-
-        monkeypatch.setattr(mod.subprocess, "run", hang)
-        assert "timed out" in real_execute(("claude", "plugin", "list"))
+        monkeypatch.setattr(mod, "COMMAND_TIMEOUT", 0.1)
+        script = "import time\ntime.sleep(60)"
+        with pytest.raises(RuntimeError, match=r"timed out after 0\.1 s"):
+            real_execute((sys.executable, "-I", "-c", script))
 
 
 class TestPluginStep:
@@ -432,19 +423,20 @@ class TestPluginStep:
             (tmp_path / probe).mkdir()
         return tmp_path
 
-    def _record(self, monkeypatch, fail_on=None):
+    def _record(self, monkeypatch, fail_on=None, error=RuntimeError):
         ran = []
 
         def execute(command):
             ran.append(command)
-            return "exited with status 1" if command == fail_on else None
+            if command == fail_on:
+                raise error("exited with status 1")
 
-        monkeypatch.setattr(mod, "_execute", execute)
+        monkeypatch.setattr(mod, "execute", execute)
         return ran
 
     def test_the_guard_refuses_real_commands(self):
         with pytest.raises(pytest.fail.Exception):
-            mod._execute(("claude", "plugin", "list"))
+            mod.execute(("claude", "plugin", "list"))
 
     def test_no_agents_means_nothing(self, tmp_path, monkeypatch):
         ran = self._record(monkeypatch)
@@ -495,11 +487,12 @@ class TestPluginStep:
         )
         assert sum("installed the IIT Expert plugin" in line for line in actions) == 2
 
+    @pytest.mark.parametrize("error", [RuntimeError, FileNotFoundError])
     def test_a_failure_stops_that_agent_and_prints_its_commands(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, error
     ):
         first = mod.PLUGIN_COMMANDS["claude-code"][0]
-        ran = self._record(monkeypatch, fail_on=first)
+        ran = self._record(monkeypatch, fail_on=first, error=error)
         home = self._home(tmp_path, ".claude", ".codex")
         actions = mod.plugin_step(plugin=True, names=[], paths=[], home=home)
         assert mod.PLUGIN_COMMANDS["claude-code"][1] not in ran
@@ -529,7 +522,7 @@ class TestPluginStep:
         def execute(command):
             seen.append(capsys.readouterr().out)
 
-        monkeypatch.setattr(mod, "_execute", execute)
+        monkeypatch.setattr(mod, "execute", execute)
         home = self._home(tmp_path, ".claude")
         mod.plugin_step(plugin=True, names=[], paths=[], home=home)
         assert "installing the IIT Expert plugin in Claude Code" in seen[0]
@@ -541,7 +534,7 @@ class TestPluginStep:
         # cannot encode an arrow or an ellipsis character.
         for probe in (".claude", ".cursor"):
             (tmp_path / probe).mkdir()
-        monkeypatch.setattr(mod, "_execute", lambda _command: None)
+        monkeypatch.setattr(mod, "execute", lambda _command: None)
         lines = mod.plugin_step(plugin=True, names=[], paths=[], home=tmp_path)
         assert (capsys.readouterr().out + "".join(lines)).isascii()
 
@@ -683,7 +676,6 @@ def test_the_skills_reach_a_built_wheel(tmp_path):
     because non-Python files under a packaged directory are included by
     default, which a future build change could silently undo.
     """
-    import subprocess
     import zipfile
 
     result = subprocess.run(

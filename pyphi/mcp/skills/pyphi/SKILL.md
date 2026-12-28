@@ -21,7 +21,7 @@ wrong most often without them.
 
 If PyPhi's MCP server is connected, use its tools to explore. They refuse analyses that would take
 more than five minutes until the user agrees, and they keep φₛ and Φ apart. If it isn't connected,
-`pyphi-mcp install` sets it up.
+`pyphi-mcp install` connects it to Claude Code, and `pyphi-mcp install --client codex` to Codex.
 
 The server keeps results in memory until it stops. Write a script for anything that has to be
 kept, repeated or cited (`references/reproducible-work.md`), and for the tasks that the tools don't

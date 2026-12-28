@@ -9,6 +9,7 @@ from dataclasses import fields
 from dataclasses import replace
 from typing import Any
 
+from pyphi.conf._helpers import yaml_repr
 from pyphi.conf.formalism import ActualCausationConfig
 from pyphi.conf.formalism import FormalismConfig
 from pyphi.conf.formalism import IITConfig
@@ -56,6 +57,8 @@ class ConfigSnapshot:
     formalism: FormalismConfig
     infrastructure: InfrastructureConfig
     numerics: NumericsConfig
+
+    __repr__ = yaml_repr
 
     def without_parallelism(self) -> ConfigSnapshot:
         """Return a copy of the options in which nothing runs in parallel."""

@@ -26,7 +26,6 @@ from collections.abc import Iterator
 from collections.abc import Mapping
 from contextvars import ContextVar
 from contextvars import Token
-from dataclasses import asdict
 from dataclasses import fields
 from dataclasses import is_dataclass
 from dataclasses import replace
@@ -35,8 +34,6 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 from typing import Literal
-
-import yaml
 
 from pyphi.conf._field_routing import _COLLIDING_FORMALISM_FIELDS
 from pyphi.conf._field_routing import _LAYER_FIELD_NAMES
@@ -534,20 +531,7 @@ class _GlobalConfig:
         path : str or Path
             Where to write. An existing file is replaced.
         """
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(self._as_nested_dict(), f, sort_keys=False)
-
-    def _as_nested_dict(self) -> dict[str, Any]:
-        """Return the options as nested dictionaries that ``yaml.safe_dump`` accepts."""
-        from pyphi.conf._helpers import plain_builtins
-
-        return plain_builtins(
-            {
-                "formalism": asdict(self.formalism),
-                "infrastructure": asdict(self.infrastructure),
-                "numerics": asdict(self.numerics),
-            }
-        )
+        Path(path).write_text(f"{self!r}\n", encoding="utf-8")
 
     def __getitem__(self, path: str) -> Any:
         """Return the value of an option, given its name or path.
@@ -687,9 +671,7 @@ class _GlobalConfig:
             return default
 
     def __repr__(self) -> str:
-        return yaml.safe_dump(
-            self._as_nested_dict(), sort_keys=False, default_flow_style=False
-        ).rstrip()
+        return repr(self.snapshot())
 
     def __dir__(self) -> list[str]:
         """The names for tab completion: the options, the groups and the methods."""
