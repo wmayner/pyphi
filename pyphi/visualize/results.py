@@ -131,7 +131,8 @@ def plot_landscape(
         Whether to mark where the regime changes. Default True.
     show_margins : bool, optional
         Whether to add a second panel that shows how far the next best partition, cause
-        state and effect state were from being selected. Default False.
+        state and effect state were from being selected. Default False. IIT 3.0 has no
+        such margins, so the panel is then left out.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -151,9 +152,18 @@ def plot_landscape(
     """
     theme = theme or DEFAULT_THEME
     df = section.df
+    margins = [
+        (column, color)
+        for column, color in (
+            ("partition_margin", theme.accent_color),
+            ("cause_state_margin", theme.cause_color),
+            ("effect_state_margin", theme.effect_color),
+        )
+        if show_margins and column in df.columns and df[column].notna().any()
+    ]
     figure, places = panels(
         fig,
-        rows=2 if show_margins else 1,
+        rows=2 if margins else 1,
         shared_xaxes=True,
         vertical_spacing=0.08,
         row_heights=[0.68, 0.32],
@@ -200,14 +210,11 @@ def plot_landscape(
             x=(left + right) / 2,
             line={"dash": "dash", "width": 1, "color": theme.neutral_color},
         )
-    if show_margins:
-        margins = ("partition_margin", "cause_state_margin", "effect_state_margin")
-        colors = (theme.accent_color, theme.cause_color, theme.effect_color)
-        for column, color in zip(margins, colors, strict=True):
-            if column in df.columns and df[column].notna().any():
-                values = df[column].to_numpy(dtype=float)
-                trace = line(thetas, values, quantity_label(column), color, theme)
-                figure.add_trace(trace, **places[1])
+    if margins:
+        for column, color in margins:
+            values = df[column].to_numpy(dtype=float)
+            trace = line(thetas, values, quantity_label(column), color, theme)
+            figure.add_trace(trace, **places[1])
         figure.update_yaxes(title_text="margin", **places[1])
         show_zero(figure, **places[1])
 
