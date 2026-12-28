@@ -185,14 +185,14 @@ def test_phi_max(computed, cut, mechanism):
 
 @pytest.mark.parametrize("direction", Direction.both())
 def test_explicit_purviews_skip_the_powerset(s, direction, monkeypatch):
-    """An explicit list has the same order as the filtered full search."""
+    """An explicit list has the same order as the full search."""
     from pyphi.core import repertoire_algebra as ra
 
+    # Unit 0 is an input to unit 2 and has inputs from units 1 and 2. It has no
+    # connection with itself, but φ over (0, 2) can still be positive.
     mechanism = (0,)
     given = [(2,), (1,), (0, 2), (1,), (), (0, 1, 2)]
-    reference = s.potential_purviews(direction, mechanism)
-    expected = tuple(p for p in reference if p in given and len(p) <= 2)
-    assert expected
+    expected = ((1,), (2,), (0, 2)) if direction == Direction.CAUSE else ((2,), (0, 2))
 
     def unexpected_walk(*args, **kwargs):
         pytest.fail("explicit purviews should not enumerate subsets")

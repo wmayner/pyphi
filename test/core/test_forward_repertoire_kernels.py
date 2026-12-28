@@ -340,9 +340,9 @@ def test_blas_unconstrained_effect_matches_explicit_state_average(system, monkey
 
 
 def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
-    """Bitmask narrowing and bipartite-connectivity early exit match brute-force
-    irreducible_purviews over sparse, disconnected, and subset systems."""
-    from pyphi.substrate import irreducible_purviews
+    """The candidates are the sets of connected units that pass the irreducibility
+    test, in sparse, disconnected and subset systems."""
+    from pyphi.connectivity import irreducibility_test
 
     rng = np.random.default_rng(2026)
     for trial in range(20):
@@ -360,16 +360,19 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
         sys = System(sub, (0,) * n, subset=subset)
         dense_sys = System(Substrate(tpm, cm=None), (0,) * n, subset=subset)
         units = tuple(sorted(sys.unit_indices))
-        all_subsets = list(powerset(units))
+        all_subsets = list(powerset(units, nonempty=True))
         for direction in (Direction.CAUSE, Direction.EFFECT):
-            for mechanism in powerset(units):
-                got = ra.potential_purviews(sys, direction, mechanism)
+            assert ra.potential_purviews(sys, direction, ()) == ()
+            for mechanism in powerset(units, nonempty=True):
+                irreducible = irreducibility_test(sys.cm, direction, mechanism)
+                links = sys.cm if direction == Direction.EFFECT else sys.cm.T
+                connected = links[list(mechanism)].any(axis=0)
                 expected = tuple(
-                    sorted(
-                        irreducible_purviews(sys.cm, direction, mechanism, all_subsets),
-                        key=lambda p: (len(p), p),
-                    )
+                    purview
+                    for purview in all_subsets
+                    if irreducible(purview) and connected[list(purview)].all()
                 )
+                got = ra.potential_purviews(sys, direction, mechanism)
                 assert got == expected
                 # Unused connections in cm=None do not add spurious purviews.
                 assert ra.potential_purviews(dense_sys, direction, mechanism) == got

@@ -401,31 +401,24 @@ def test_shard_memory_bytes_and_rounding():
     assert round_memory_bytes(half_gb + 1) == 2 * half_gb
 
 
-def test_scoped_walks_bound_the_purview_enumeration(monkeypatch):
-    from pyphi import connectivity
+def test_scoped_walks_bound_the_purview_enumeration():
     from pyphi.campaign.scope import AxisScope
     from pyphi.campaign.scope import CESScope
     from pyphi.cost import mechanism_workloads
 
-    calls = []
-    original = connectivity.block_reducible
-
-    def spy(cm, source, target):
-        calls.append((source, target))
-        return original(cm, source, target)
-
-    monkeypatch.setattr(connectivity, "block_reducible", spy)
     scope = CESScope(
         mechanisms=AxisScope(explicit=((0, 1, 2),)),
         cause_purviews=AxisScope(max_order=2),
         effect_purviews=AxisScope(max_order=1),
     )
     substrate = _dense3()
-    for walk in (mechanism_workloads, estimate_analysis):
-        calls.clear()
-        walk(substrate, scope=scope)
-        assert len(calls) == 6 + 3
-        assert all(len(a) <= 2 if len(b) == 3 else len(b) == 1 for a, b in calls)
+    # Six purviews of one or two units and three of one unit.
+    visited = 1 + 6 + 3
+    assert mechanism_workloads(substrate, scope=scope, limit=visited)
+    with pytest.raises(ValueError, match="exceeded"):
+        mechanism_workloads(substrate, scope=scope, limit=visited - 1)
+    estimate = estimate_analysis(substrate, scope=scope)
+    assert estimate.purview_evaluations == 6 + 3
 
 
 def test_sparse_ring_estimate_is_bounded():
@@ -573,8 +566,7 @@ def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     assert mechanism_workloads(substrate)
 
 
-def test_rejected_purviews_consume_the_budget(monkeypatch):
-    from pyphi import connectivity
+def test_rejected_purviews_consume_the_budget():
     from pyphi.campaign.scope import AxisScope
     from pyphi.campaign.scope import CESScope
 
@@ -584,21 +576,12 @@ def test_rejected_purviews_consume_the_budget(monkeypatch):
     # consumes the work budget.
     cm = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
     substrate = pyphi.Substrate(np.zeros((8, 3)), cm=cm)
-    calls = []
-    original = connectivity.block_reducible
-
-    def count(*args):
-        calls.append(1)
-        return original(*args)
-
-    monkeypatch.setattr(connectivity, "block_reducible", count)
     estimate = estimate_analysis(
         substrate,
         limit=4,
         scope=CESScope(mechanisms=AxisScope(explicit=((0, 1),))),
     )
     assert estimate.capped and estimate.purview_evaluations == 0
-    assert len(calls) == 2
 
 
 def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):

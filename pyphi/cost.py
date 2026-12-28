@@ -966,58 +966,19 @@ def _axis_candidates(indices, axis, counter):
             yield candidate
 
 
-def _reachable_purview_units(
-    rows: list[int],
-    bits: list[int],
-    indices: tuple[int, ...],
-    direction: Any,
-    mechanism: tuple[int, ...],
-) -> tuple[int, ...]:
-    """Units in ``indices`` directly connected to ``mechanism`` in ``direction``."""
-    from pyphi.direction import Direction
-
-    if direction == Direction.EFFECT:
-        mech_out = 0
-        for i in mechanism:
-            mech_out |= rows[i]
-        return tuple(j for j in indices if mech_out & bits[j])
-    mech_mask = 0
-    for i in mechanism:
-        mech_mask |= bits[i]
-    return tuple(j for j in indices if rows[j] & mech_mask)
-
-
-_DEFAULT_BLOCK_REDUCIBLE = connectivity.block_reducible
-
-
-def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks=None):
+def _purviews(substrate, indices, direction, mechanism, scope, counter):
+    """Yield the purviews that the connections leave, and charge each one visited."""
+    cm = substrate.cm
+    irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
     axis = scope.purview_axis(direction, mechanism) if scope else None
-    rows, bits = (
-        cm_masks if cm_masks is not None else connectivity._cm_masks(substrate.cm)
-    )
-    reachable = _reachable_purview_units(rows, bits, indices, direction, mechanism)
-    if not reachable:
-        return
-    if len(mechanism) > 1 and connectivity._block_reducible_masks(
-        rows, bits, *direction.order(mechanism, reachable)
-    ):
-        return
-    if (
-        axis is not None
-        and axis.containing is not None
-        and not frozenset(axis.containing) <= frozenset(reachable)
-    ):
-        return
-    use_masks = connectivity.block_reducible is _DEFAULT_BLOCK_REDUCIBLE
-    for purview in _axis_candidates(reachable, axis, counter):
-        src, dst = direction.order(mechanism, purview)
-        reducible = (
-            connectivity._block_reducible_masks(rows, bits, src, dst)
-            if use_masks
-            else connectivity.block_reducible(substrate.cm, src, dst)
-        )
-        if not reducible:
-            yield purview
+    if axis is None or axis.explicit is None:
+        # A purview is searched for among the units connected with the mechanism.
+        indices = connectivity.reachable_units(cm, direction, mechanism, indices)
+        if not irreducible(indices) or (
+            axis is not None and not set(axis.containing or ()) <= set(indices)
+        ):
+            return
+    yield from filter(irreducible, _axis_candidates(indices, axis, counter))
 
 
 def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
@@ -1168,7 +1129,6 @@ def _count_scoped_distinctions(
     from pyphi.direction import Direction
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
-    cm_masks = connectivity._cm_masks(substrate.cm)
     mechanisms = _scoped_mechanism_count(indices, unit_scope.mechanisms)
     purview_evaluations = 0
     sweeps = 0
@@ -1190,7 +1150,6 @@ def _count_scoped_distinctions(
                     mechanism,
                     unit_scope,
                     counter,
-                    cm_masks=cm_masks,
                 ):
                     purview_evaluations += 1
                     raw = _pair_count(scheme, formula, mechanism, purview, counter)
@@ -1248,7 +1207,6 @@ def _count_unscoped_distinctions(
             purview_evaluations = 0
             sweeps = 0
             work_units = 0
-            cm_masks = connectivity._cm_masks(substrate.cm)
             for comp, is_dense in zip(components, dense_flags, strict=True):
                 k = len(comp)
                 if k == 1:
@@ -1274,7 +1232,6 @@ def _count_unscoped_distinctions(
                             mechanism,
                             None,
                             counter,
-                            cm_masks=cm_masks,
                         ):
                             purview_evaluations += 1
                             raw = _pair_count(
@@ -1313,7 +1270,12 @@ def _count_unscoped_distinctions(
         walk_capped = m > 1 and bool(cm.any())
         if walk_capped and counter.spent < counter.limit:
             counter.charge(1)
-            if not connectivity.block_reducible(substrate.cm, indices, indices):
+            # The whole system is evaluated as a purview of itself only if every
+            # unit has an input and an output, and all of them are in one group.
+            irreducible = connectivity.irreducibility_test(
+                substrate.cm, Direction.CAUSE, indices
+            )
+            if cm.any(axis=1).all() and irreducible(indices):
                 raw_full = formula(m, m)
                 purview_evaluations += 2
                 sweeps += 2 * raw_full
@@ -1335,7 +1297,6 @@ def _count_unscoped_distinctions(
     purview_evaluations = 0
     sweeps = 0
     work_units = 0
-    cm_masks = connectivity._cm_masks(substrate.cm)
     try:
         for mechanism in _axis_candidates(indices, None, counter):
             for direction in (Direction.CAUSE, Direction.EFFECT):
@@ -1346,7 +1307,6 @@ def _count_unscoped_distinctions(
                     mechanism,
                     None,
                     counter,
-                    cm_masks=cm_masks,
                 ):
                     purview_evaluations += 1
                     raw = _pair_count(scheme, formula, mechanism, purview, counter)
@@ -1627,7 +1587,6 @@ def mechanism_workloads(
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
     fast_mech = config_uses_fast_mechanism_kernel()
-    cm_masks = connectivity._cm_masks(substrate.cm)
     resolved_scope = _normalize_scope(scope, substrate.unit_labels)
     workloads_acc: dict[tuple[int, ...], list[int]] = {}
 
@@ -1641,7 +1600,6 @@ def mechanism_workloads(
             mechanism,
             resolved_scope,
             counter,
-            cm_masks=cm_masks,
         ):
             raw = _pair_count(scheme, formula, mechanism, purview, counter)
             units += pair_work_units(

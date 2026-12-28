@@ -1,0 +1,1 @@
+`pyphi.connectivity.irreducibility_test` replaces `block_cm` and `block_reducible` in the same module, and `irreducible_purviews` in `pyphi.substrate`. It tells whether the connections between a mechanism and a purview allow φ to be positive. The old functions also said no when only a purview unit had no connection with the mechanism.

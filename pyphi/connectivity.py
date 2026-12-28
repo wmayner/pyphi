@@ -8,6 +8,8 @@ columns are targets. See :ref:`cm-conventions`.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from collections.abc import Iterable
 from functools import lru_cache
 
 import numpy as np
@@ -16,6 +18,7 @@ from numpy.typing import NDArray
 
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
+from pyphi.direction import Direction
 
 
 def subadjacency(
@@ -171,53 +174,6 @@ def relevant_connections(
     return cm
 
 
-def block_cm(cm: ArrayLike) -> bool:
-    """Return whether a connectivity matrix splits into blocks that are not connected.
-
-    It does if its sources (rows) and targets (columns) can be divided into two
-    groups such that no source in one group connects to a target in the other. If
-    these are a mechanism and a purview, the purview can't be the mechanism's maximal
-    cause or effect. Either a partition between the two groups cuts no connection, so
-    φ is zero, or a purview unit has no connection with the mechanism, and φ is at
-    least as large without this unit.
-
-    Parameters
-    ----------
-    cm : array_like
-        The connections from a group of sources to a group of targets, which may
-        be different units and different in number.
-
-    Returns
-    -------
-    bool
-        True if the matrix splits into blocks. An empty matrix does.
-
-    Raises
-    ------
-    ValueError
-        If ``cm`` is not two-dimensional.
-
-    Notes
-    -----
-    In this matrix, A and B connect only to D and E, and C connects only to F and
-    G::
-
-         D  E  F  G
-      A [1, 1, 0, 0]
-      B [1, 1, 0, 0]
-      C [0, 0, 1, 1]
-
-    Cutting between the groups {A, B; D, E} and {C; F, G} removes no connection.
-    """
-    cm_array = np.asarray(cm)
-    if cm_array.size == 0:
-        return True
-    if cm_array.ndim != 2:
-        raise ValueError(f"connectivity matrix must be 2-D; got shape {cm_array.shape}")
-    nrows, ncols = cm_array.shape
-    return block_reducible(cm_array, tuple(range(nrows)), tuple(range(ncols)))
-
-
 @lru_cache(maxsize=8)
 def _row_masks(
     shape: tuple[int, ...], dtype: np.dtype, edges: bytes
@@ -241,65 +197,113 @@ def _cm_masks(cm: ArrayLike) -> tuple[list[int], list[int]]:
     return _row_masks(matrix.shape, matrix.dtype, matrix.tobytes())
 
 
-def _block_reducible_masks(
-    rows: list[int],
-    bits: list[int],
-    nodes1: tuple[int, ...],
-    nodes2: tuple[int, ...],
-) -> bool:
-    """Compute :func:`block_reducible` for a matrix packed by :func:`_cm_masks`."""
-    if not nodes1 or not nodes2:
-        return True
-    targets = 0
-    for j in nodes2:
-        targets |= bits[j]
+def _mechanism_links(
+    cm: ArrayLike, direction: Direction, mechanism: tuple[int, ...]
+) -> tuple[list[int], int]:
+    """Return which mechanism units each unit is connected with, as bits of an integer.
 
-    # Grow the component of the first source on the sink side of the
-    # bipartite graph. Every source must touch it and every sink be reached.
-    reached = rows[nodes1[0]] & targets
-    while reached:
-        previous = reached
-        all_sources = True
-        for i in nodes1:
-            neighbors = rows[i] & targets
-            if not neighbors:
-                return True
-            if neighbors & reached:
-                reached |= neighbors
-            else:
-                all_sources = False
-        if reached == previous or all_sources:
-            return reached != targets or not all_sources
-    return True
+    For ``CAUSE`` these are the mechanism units that the unit has a connection to, and
+    for ``EFFECT`` those that have a connection to the unit. The second value has the
+    bits of all the mechanism's units.
+    """
+    matrix = np.asarray(cm)
+    rows, bits = _cm_masks(matrix if direction == Direction.CAUSE else matrix.T)
+    whole = 0
+    for i in mechanism:
+        whole |= bits[i]
+    return [row & whole for row in rows], whole
 
 
-def block_reducible(
-    cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]
-) -> bool:
-    """Return whether the connections between two groups split into separate blocks.
-
-    This is :func:`block_cm` for the part of a substrate's connectivity matrix that
-    connects the two groups.
+def reachable_units(
+    cm: ArrayLike,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    units: Iterable[int],
+) -> tuple[int, ...]:
+    """Return the units that a mechanism is directly connected with.
 
     Parameters
     ----------
     cm : array_like
-        The connectivity matrix of the substrate.
-    nodes1 : tuple of int
-        The units that the connections come from.
-    nodes2 : tuple of int
-        The units that the connections go to.
+        A connectivity matrix.
+    direction : Direction
+        ``CAUSE`` for units with a connection to the mechanism, or ``EFFECT`` for units
+        with a connection from it.
+    mechanism : tuple of int
+        The indices of the mechanism's units.
+    units : iterable of int
+        The units to consider.
 
     Returns
     -------
-    bool
-        True if the units can be divided into two groups with no connection from
-        ``nodes1`` to ``nodes2`` between them, or if either group is empty.
+    tuple of int
+        Those of ``units`` that are connected with at least one mechanism unit.
     """
-    if not nodes1 or not nodes2:
-        return True
-    rows, bits = _cm_masks(cm)
-    return _block_reducible_masks(rows, bits, nodes1, nodes2)
+    links, _ = _mechanism_links(cm, direction, mechanism)
+    return tuple(u for u in units if links[u])
+
+
+def irreducibility_test(
+    cm: ArrayLike, direction: Direction, mechanism: tuple[int, ...]
+) -> Callable[[tuple[int, ...]], bool]:
+    """Return a function that tells whether φ over a purview can be positive.
+
+    φ is zero if some mechanism unit has no connection with the purview, or if the
+    connections between them fall into separate groups. Some partition of the mechanism
+    and the purview then cuts no connection.
+
+    A purview unit that has no connection with the mechanism is not enough to make φ
+    zero. IIT 4.0 has no partition that separates only this unit, because the whole
+    mechanism would then stay together with the rest of the purview (Albantakis et al.
+    2023, Eq. 38).
+
+    Parameters
+    ----------
+    cm : array_like
+        A connectivity matrix.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism : tuple of int
+        The indices of the mechanism's units.
+
+    Returns
+    -------
+    callable
+        A function of the purview, given as unit indices. If it returns True, φ can
+        still be zero because of the transition probabilities.
+
+    Examples
+    --------
+    A and B are inputs to D, and C is an input to E.
+
+    >>> cm = np.zeros((5, 5), dtype=int)
+    >>> cm[[0, 1, 2], [3, 3, 4]] = 1
+    >>> allows_phi = irreducibility_test(cm, Direction.EFFECT, (0, 1))
+    >>> allows_phi((3,)), allows_phi((3, 4)), allows_phi((4,))
+    (True, True, False)
+    >>> irreducibility_test(cm, Direction.EFFECT, (0, 1, 2))((3, 4))
+    False
+    """
+    links, whole = _mechanism_links(cm, direction, mechanism)
+
+    def irreducible(purview: tuple[int, ...]) -> bool:
+        apart = [links[u] for u in purview if links[u]]
+        # Grow one group of mechanism units from the first link.
+        group = apart[0] if apart else 0
+        while apart:
+            before = group
+            rest = []
+            for link in apart:
+                if link & group:
+                    group |= link
+                else:
+                    rest.append(link)
+            if rest and group == before:
+                return False
+            apart = rest
+        return 0 < group == whole
+
+    return irreducible
 
 
 def _reaches_all(adj: list[int], n: int) -> bool:
