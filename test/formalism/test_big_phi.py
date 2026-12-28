@@ -1,11 +1,10 @@
 """System irreducibility analyses under IIT 3.0 and 4.0.
 
 :mod:`test.integration.test_iit4_reference` compares φₛ and Φ of IIT 4.0 with an
-independent implementation, and :mod:`test.integration.test_golden_regression` compares Φ
-of IIT 3.0 with PyPhi 1.2.0.
+independent implementation. :mod:`test.integration.test_golden_regression` and
+:mod:`test.integration.test_iit3_rule152` compare Φ of IIT 3.0 with PyPhi 1.2.0 and with the
+program before it.
 """
-
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,7 +13,6 @@ from pyphi import Direction
 from pyphi import config
 from pyphi import examples
 from pyphi import models
-from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
@@ -135,16 +133,6 @@ def test_iit3_minimum_partitions(s, xor_iit3_s):
     assert basic.ties == (basic,)
     assert len({x.partition for x in xor.ties}) == 6
     assert not any(x.partitioned_distinctions for x in xor.ties)
-
-
-@pytest.mark.emd
-@pytest.mark.slow
-@skip_if_no_emd_backend
-def test_sia_rule152_s(rule152_s):
-    """The IIT 3.0 winner must be one of the recorded co-optimal partitions."""
-    expected = serialize.load(Path(__file__).parents[1] / "data/sia/rule152_s.json")
-    with IIT_3_CONFIG, config.override(parallel=False):
-        assert rule152_s.sia() in (expected.ties or (expected,))
 
 
 @pytest.mark.emd

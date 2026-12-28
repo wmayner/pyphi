@@ -304,11 +304,6 @@ def rule152():
     return example_substrates.rule152()
 
 
-@pytest.fixture()
-def rule152_s():
-    return example_substrates.rule152_s()
-
-
 # Systems with complete graphs
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
