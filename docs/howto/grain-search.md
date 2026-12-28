@@ -97,11 +97,11 @@ The next best systems consist of the same two groups, but with other mappings.
 
 Two rows on the card of the result need an explanation:
 
-Gated
+Ruled out by a bound on φ_s
 : Systems that PyPhi could rule out without computing their $\varphi_s$, because it can't
   be higher than that of the complex.
 
-Tied cliques
+Unresolved ties
 : Groups of overlapping systems that have the same $\varphi_s$ and also the same $\Phi$.
   None of them is a complex, even if their $\varphi_s$ is the highest. They are listed in
   `result.ties`.

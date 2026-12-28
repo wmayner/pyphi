@@ -32,7 +32,10 @@ Compute a result again if one of these applies to it.
 - **Searches over grains.** The search no longer discards systems that can be reached only
   through the past of the background. It compares a candidate unit only with units that
   update at least as often as it does (Marshall et al. 2026, Eq. 17). Candidates with
-  $\varphi_s = 0$ no longer take part in exclusion. It can therefore find other complexes.
+  $\varphi_s = 0$ no longer take part in exclusion. A macro unit or a system counts once,
+  even if it can be described in several ways. The copies used to tie, so that none of them
+  was a complex. This happened with `apportionment="ENUMERATE"`, and if both `max_depth` and
+  `max_update_grain` were above 1. For all these reasons, the search can find other complexes.
 - **Complexes among your own `candidates=`, in rc3.** If you gave a system twice, for
   example as `(1, 2)` and `(2, 1)`, the two copies excluded each other, and the search could
   miss the complex. `candidates=("A", "B")` is now one candidate with two units, where rc3
@@ -116,6 +119,9 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
 | `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
+| `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates, evaluate)`, which follows the configured version of IIT; a `Candidate` whose φₛ isn't known has `phi=None` and can have an upper bound, `ceiling` |
+| `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
+| `pyphi.resolve_ties.resolve_iit3_complex_tie(...)` | removed; it only reported that IIT 3.0 has no rule for ties between systems |
 
 ### Results and tables
 
