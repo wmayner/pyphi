@@ -445,8 +445,8 @@ class SystemPartitions:
         self.sets = np.arange(self.full + 1)
         self.unit = 1 << np.arange(n_units)
         self.finest = np.zeros_like(self.unit) if include_total else self.unit
-        # The partitions that sever everything between units except for one pair of units,
-        # in one direction, in the other, and in both.
+        # The partitions that sever everything between units except for one pair of
+        # units, in one direction, in the other, and in both.
         one, other = np.triu_indices(n_units, 1)
         both, pair = self.unit[one] | self.unit[other], np.arange(len(one))
         spares = np.tile(self.unit, (3, len(both), 1))

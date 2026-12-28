@@ -97,7 +97,6 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import repertoire_distance as _repertoire_distance
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import Distinction
@@ -698,10 +697,7 @@ def partitioned_repertoire(
     partition: Any,
     *,
     mechanism_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
     **kwargs: Any,
 ) -> Any:
@@ -1452,10 +1448,7 @@ def intrinsic_specification(
     purview: tuple[int, ...],
     *,
     specification_measure: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
+        DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure
     ),
     states: Any | None = None,
 ) -> Any:

@@ -20,8 +20,6 @@ from pyphi.labels import UnitLabels
 from pyphi.models import partitions as P
 from pyphi.models.frozen import Frozen
 from pyphi.models.frozen import set_fields
-from pyphi.partition import atomic_joint_partition
-from pyphi.partition import complete_joint_partition
 from test.conftest import IIT_4_CONFIG
 
 _CUT = np.array([[0, 1, 1], [0, 0, 0], [0, 0, 0]])
@@ -64,14 +62,6 @@ PARTITIONS = {
         lambda: P.JointTripartition(
             P.Part((0,), (1,)), P.Part((1,), (2,)), P.Part((2,), (0,))
         ),
-        ("parts", "unit_labels"),
-    ),
-    "CompleteJointPartition": (
-        lambda: complete_joint_partition((0, 1), (1, 2)),
-        ("parts", "unit_labels"),
-    ),
-    "AtomicJointPartition": (
-        lambda: atomic_joint_partition((0, 1, 2)),
         ("parts", "unit_labels"),
     ),
 }

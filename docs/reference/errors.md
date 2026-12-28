@@ -131,8 +131,8 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   can affect Φ. Check a second order of the units before relying on it.
 
 `MechanismFallbackWarning`
-: The fast search could not prove its answer for this mechanism, so PyPhi is
-  checking every partition instead. The result is still exact, but it can take
+: So many partitions of this mechanism tie that the fast search gave up, and PyPhi
+  is checking every partition instead. The result is still exact, but it can take
   much longer.
 
 `… candidate systems were dropped from the search`

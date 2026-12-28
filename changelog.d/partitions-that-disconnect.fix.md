@@ -1,0 +1,1 @@
+Under IIT 4.0, φₛ could be too small with a partition scheme of your own, if some of what it yields leaves the system strongly connected and so is no partition of it. The search now always leaves this out. Before, it did so only if the function had the attribute `may_yield_non_disconnecting_cuts`, which has no effect any more.

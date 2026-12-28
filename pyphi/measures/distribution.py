@@ -82,7 +82,6 @@ from pyphi.measures.protocols import COMPOSITE_PARAMETERS
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import MeasureRegistry
-from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_distribution_measure
 from pyphi.measures.protocols import satisfies_stateful_distribution_measure
@@ -336,11 +335,6 @@ probabilities when one state is. The function also takes an optional ``state``: 
 given, the function returns the value at that state as a :class:`DistanceResult`. See
 :func:`generalized_intrinsic_difference` for an example.
 """
-
-state_aware_measures = MeasureRegistry(
-    "measures of one distribution at one state", ("p", "state")
-)
-"""The registered measures of one distribution at one of its states."""
 
 stateful_distribution_measures = MeasureRegistry(
     "measures of two distributions at one state", ("p", "q", "state")
@@ -1144,20 +1138,14 @@ def _resolve(name: str, kind: str, *registries: MeasureRegistry) -> Any:
 
 def resolve_mechanism_measure(
     name: str,
-) -> (
-    DistributionMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | CompositeMeasure
-):
+) -> DistributionMeasure | StatefulDistributionMeasure | CompositeMeasure:
     """Return the measure registered under a name in any of the registries for IIT.
 
     Parameters
     ----------
     name : str
         The name of a measure in :data:`distribution_measures`,
-        :data:`state_aware_measures`, :data:`stateful_distribution_measures` or
-        :data:`composite_measures`.
+        :data:`stateful_distribution_measures` or :data:`composite_measures`.
 
     Returns
     -------
@@ -1173,7 +1161,6 @@ def resolve_mechanism_measure(
         name,
         "mechanism",
         distribution_measures,
-        state_aware_measures,
         stateful_distribution_measures,
         composite_measures,
     )

@@ -35,7 +35,6 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.models.state_specification import normalization_factor
 from pyphi.parallel import map_reduce
@@ -393,12 +392,8 @@ class _IIT4Formalism:
         mechanism: Any,
         purview: Any,
         *,
-        mechanism_measure: CompositeMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | None = None,
+        mechanism_measure: CompositeMeasure | StatefulDistributionMeasure | None = None,
         specification_measure: CompositeMeasure
-        | StateAwareMeasure
         | StatefulDistributionMeasure
         | DistributionMeasure
         | None = None,
@@ -434,10 +429,7 @@ class _IIT4Formalism:
         partition: Any,
         *,
         state: Any,
-        mechanism_measure: CompositeMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | None = None,
+        mechanism_measure: CompositeMeasure | StatefulDistributionMeasure | None = None,
         repertoire: Any = None,
         partitioned_repertoire: Any = None,
         system_partition: bool = False,
@@ -502,7 +494,6 @@ class _IIT4Formalism:
         *,
         system_measure: CompositeMeasure | None = None,
         specification_measure: CompositeMeasure
-        | StateAwareMeasure
         | StatefulDistributionMeasure
         | DistributionMeasure
         | None = None,
@@ -548,7 +539,6 @@ class _IIT4Formalism:
         *,
         system_measure: CompositeMeasure | None = None,
         specification_measure: CompositeMeasure
-        | StateAwareMeasure
         | StatefulDistributionMeasure
         | DistributionMeasure
         | None = None,

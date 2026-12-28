@@ -50,7 +50,6 @@ EXPECTED_REGISTRY_CONTENTS = {
         "PSQ2",
     },
     "measures.distribution.stateful_distribution_measures": set(),
-    "measures.distribution.state_aware_measures": set(),
     "measures.distribution.composite_measures": {
         "GENERALIZED_INTRINSIC_DIFFERENCE",
         "INTRINSIC_INFORMATION",

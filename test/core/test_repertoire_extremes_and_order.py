@@ -27,7 +27,6 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
-from pyphi.partition import complete_joint_partition
 from test.conftest import IIT_4_CONFIG
 
 SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
@@ -252,7 +251,7 @@ def test_underflow_inside_one_part_is_detected(direction):
     pair = (0, 1)
     with IIT_4_CONFIG:
         system = _rare_pair(700)
-        cut = complete_joint_partition(pair, pair)
+        cut = JointPartition(Part((), pair), Part(pair, ()))
         with pytest.raises(FloatingPointError, match="smallest normal"):
             system.partitioned_repertoire(
                 direction,

@@ -5,9 +5,11 @@ import pytest
 
 from pyphi import Direction
 from pyphi import config
+from pyphi import examples
 from pyphi.combinatorics import directed_set_partition_count
 from pyphi.combinatorics import joint_partition_count
 from pyphi.combinatorics import set_partitions as partitions
+from pyphi.conf import presets
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import JointBipartition
 from pyphi.models import JointPartition
@@ -480,24 +482,36 @@ def test_directed_bipartition_cut_one_scheme_empty_for_single_node():
     assert parts == []
 
 
-def test_edge_cut_schemes_marked_as_possibly_non_disconnecting():
-    """Both edge-cut schemes can yield cuts that leave the system strongly
-    connected, so SIA searches key the Eq. 14 disconnection filter on this
-    attribute."""
+def test_what_keeps_a_system_connected_is_left_out():
+    """φₛ doesn't change if a scheme also yields what is no partition of the system.
 
-    for scheme in ("EDGE_CUT_ALL", "EDGE_CUT_BIDIRECTIONAL"):
-        assert getattr(
-            system_partition_types[scheme], "may_yield_non_disconnecting_cuts", False
-        )
-    for scheme in (
-        "DIRECTED_BIPARTITION",
-        "DIRECTED_BIPARTITION_CUT_ONE",
-        "DIRECTED_BIPARTITION_SEQUENTIAL",
-        "DIRECTED_SET_PARTITION",
-    ):
-        assert not getattr(
-            system_partition_types[scheme], "may_yield_non_disconnecting_cuts", False
-        )
+    A partition leaves some part of the system without outputs to the rest (Albantakis
+    et al. 2023, Eqs. 14-16). Severing a single connection often doesn't, and a loss of
+    zero over it says nothing about the system.
+    """
+    from pyphi.models.partitions import EdgeCut
+
+    name = "DIRECTED_SET_PARTITION_OR_ONE_CONNECTION"
+
+    @system_partition_types.register(name)
+    def scheme(units, unit_labels=None):
+        for connection in np.argwhere(~np.eye(len(units), dtype=bool)):
+            severed = np.zeros((len(units), len(units)), dtype=int)
+            severed[tuple(connection)] = 1
+            yield EdgeCut(units, severed, unit_labels=unit_labels)
+        yield from directed_set_partitions(units, unit_labels=unit_labels)
+
+    system = examples.iit4_2023_fig1a_system()
+    try:
+        with config.override(**presets.iit4_2023):
+            expected = system.sia()
+            with config.override(system_partition_scheme=name):
+                found = system.sia()
+    finally:
+        del system_partition_types.store[name]
+    assert expected.phi > 0
+    assert found.phi == pytest.approx(expected.phi, abs=1e-12)
+    assert found.partition == expected.partition
 
 
 def test_complete_edge_cut_normalization_matches_connections_cut():
@@ -637,23 +651,6 @@ def test_asymmetric_cut_matrices_complete_and_unique():
         assert len(mats) == expected
         assert len({m.tobytes() for m in mats}) == expected
         assert all((m.diagonal() == 0).all() for m in mats)
-
-
-def test_complete_joint_partition_handles_empty_and_list_schemes(monkeypatch):
-    from pyphi.partition import complete_joint_partition
-
-    with pytest.raises(ValueError, match="no mechanism partitions exist"):
-        complete_joint_partition((), (0,))
-
-    monkeypatch.setattr(partition_types, "store", partition_types.store.copy())
-
-    @partition_types.register("LIST_SCHEME")
-    def list_scheme(m, p, unit_labels=None):
-        return [JointBipartition(Part(m, ()), Part((), p), unit_labels=unit_labels)]
-
-    with config.override({"iit.mechanism_partition_scheme": "LIST_SCHEME"}):
-        part = complete_joint_partition((0,), (1,))
-        assert part.mechanism == (0,) and part.purview == (1,)
 
 
 def test_key_of_a_partition_into_k_parts_gives_its_place():

@@ -82,19 +82,6 @@ def _frexp_sum(
     return np.asarray(sum_m, dtype=np.float64), np.asarray(sum_e, dtype=np.int64)
 
 
-def _frexp_sum_all(m: NDArray[np.float64], e: NDArray[np.int64]) -> tuple[float, int]:
-    """Return the sum of all entries of an array of mantissas and exponents."""
-    pos = m > 0.0
-    if not pos.any():
-        return 0.0, 0
-    peak = int(e[pos].max())
-    shift = np.where(pos, np.maximum(e - peak, _UNDERFLOW_SHIFT), 0).astype(np.int32)
-    with np.errstate(under="ignore"):
-        total = float(np.sum(np.where(pos, np.ldexp(m, shift), 0.0)))
-    sm, carry = math.frexp(total)
-    return sm, peak + carry
-
-
 def _small_elimination_order(
     neighbors: dict[Any, set[Any]],
     entries: Callable[[set[Any]], int],

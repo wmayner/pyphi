@@ -455,6 +455,50 @@ def test_a_kary_explicit_alphabet_tpm_builds_the_marginals_substrate():
     assert expected.phi > 0
 
 
+@pytest.mark.parametrize("sizes", [(2, 2, 2, 2), (3, 3, 3), (3, 2, 3, 2)])
+def test_inputs_without_an_effect_leave_every_digit_as_it_is(sizes):
+    """Tables over all units give the same numbers as tables over the inputs only.
+
+    Averaging over an input that makes no difference, or adding up its states in another
+    order, can change the last digit. Such inputs are therefore left out from the start.
+    """
+    from pyphi.conf import presets
+    from pyphi.core.tpm.factored import FactoredTPM
+
+    rng = np.random.default_rng(1)
+    n = len(sizes)
+    parents = [tuple(sorted({(i - 1) % n, i})) for i in range(n)]
+    tables = [
+        rng.dirichlet(np.ones(k), size=[sizes[p] for p in own])
+        for k, own in zip(sizes, parents, strict=True)
+    ]
+    over_inputs = FactoredTPM.from_factors(tables, parents)
+    over_all = FactoredTPM(
+        [
+            np.broadcast_to(over_inputs.factor(i), (*sizes, k))
+            for i, k in enumerate(sizes)
+        ]
+    )
+    assert over_all.parents(0) == tuple(range(n))
+    units = tuple(range(n - 1))
+    with config.override(**presets.iit4_2026):
+        few, many = (
+            pyphi.System(Substrate(tpm), (0,) * n, subset=units)
+            for tpm in (over_inputs, over_all)
+        )
+        assert few.sia().phi == many.sia().phi
+        for direction in Direction.both():
+            for purview in (units, units[:1]):
+                np.testing.assert_array_equal(
+                    few.repertoire(direction, units, purview),
+                    many.repertoire(direction, units, purview),
+                )
+                assert (
+                    few.find_mip(direction, units, purview).phi
+                    == many.find_mip(direction, units, purview).phi
+                )
+
+
 def test_create_substrate_specs_build_the_numpy_substrate():
     """create_substrate from a list of unit specs or a mapping in any key
     order builds the substrate written out by hand with numpy."""

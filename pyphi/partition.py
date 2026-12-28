@@ -790,62 +790,6 @@ def _joint_assignments(
                 yield assignment
 
 
-class CompleteJointPartition(JointPartition):
-    """The partition that severs a mechanism from its whole purview."""
-
-
-def complete_joint_partition(mechanism, purview):
-    """Return the partition that severs a mechanism from its whole purview.
-
-    Parameters
-    ----------
-    mechanism : tuple[int, ...]
-        The unit indices of the mechanism.
-    purview : tuple[int, ...]
-        The unit indices of the purview.
-
-    Returns
-    -------
-    CompleteJointPartition
-        The partition. Empty parts are added if the partitions of the configured
-        scheme have more than two.
-
-    Raises
-    ------
-    ValueError
-        If the configured scheme has no partition of this mechanism and purview.
-    """
-    first = next(iter(mechanism_partitions(mechanism, purview)), None)
-    if first is None:
-        raise ValueError(
-            "no mechanism partitions exist for "
-            f"mechanism={mechanism!r}, purview={purview!r}"
-        )
-    n_parts = len(first)
-    parts = [Part((), ())] * (n_parts - 2) + [Part((), purview), Part(mechanism, ())]
-    return CompleteJointPartition(*parts)
-
-
-class AtomicJointPartition(JointPartition):
-    """The partition that severs every connection between different units."""
-
-
-def atomic_joint_partition(elements):
-    """Return the partition that severs every connection between different units.
-
-    Parameters
-    ----------
-    elements : Iterable[int]
-        The unit indices of both the mechanism and the purview.
-
-    Returns
-    -------
-    AtomicJointPartition
-        The partition, in which each part has one unit as mechanism and purview.
-    """
-    return AtomicJointPartition(*[Part((elt,), (elt,)) for elt in elements])
-
-
 # System partitions
 # ~~~~~~~~~~~~~~~~~
 
@@ -885,9 +829,8 @@ class SystemPartitionRegistry(Registry):
 
     Under IIT 4.0, the system must not be strongly connected after a partition: some
     part of it must have no outputs to the rest (Albantakis et al. 2023, Eqs.
-    14-16). If your function can yield partitions that do not achieve this, set its
-    attribute ``may_yield_non_disconnecting_cuts`` to True, and the search leaves
-    them out.
+    14-16). If your function yields partitions that do not achieve this, the search
+    leaves them out.
 
     Examples
     --------
@@ -1127,11 +1070,6 @@ def all_edge_cuts(
         yield EdgeCut(unit_indices, cut_matrix, unit_labels=unit_labels)
 
 
-# Single-edge cuts need not disconnect the system, so SIA searches must
-# filter these schemes' output to disconnecting cuts (IIT 4.0 Eqs. 14-16).
-all_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess]
-
-
 @system_partition_types.register("EDGE_CUT_BIDIRECTIONAL")
 def bidirectional_edge_cuts(
     unit_indices: tuple[int, ...],
@@ -1158,9 +1096,6 @@ def bidirectional_edge_cuts(
     yield TotalCut(unit_indices, unit_labels=unit_labels)
     for cut_matrix in _cut_matrices(len(unit_indices), symmetric=True):
         yield EdgeCut(unit_indices, cut_matrix, unit_labels=unit_labels)
-
-
-bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess]
 
 
 _MAX_CACHED_PART_DIRECTIONS = 11
