@@ -1,88 +1,83 @@
 # Building a substrate
 
-How to turn a description of some units into a valid PyPhi substrate.
+How to turn a description of some units into a PyPhi substrate.
+
+| You have | Tool | In Python |
+| --- | --- | --- |
+| A rule for each unit | `build_substrate` | `pyphi.Substrate(tpm, unit_labels=...)` |
+| Connection weights and a named rule | `generate_substrate` | `pyphi.substrate_generator.build_substrate` |
+| Many units with few inputs each | `build_sparse_substrate` | `pyphi.Substrate.from_factors` |
+| A network from the literature | `list_examples`, `load_example` | `pyphi.examples` |
+| Recordings of the network | none | `pyphi.estimate_substrate` |
 
 ## The transition probability matrix
 
-A substrate is defined by its **transition probability matrix** (TPM). The
-usual input is **state-by-unit** form: one row per current system state, one
-column per unit, each entry giving the probability that unit turns **on** at the
-next step given that current state.
+It says, for every current state of the network, how probable it is that each unit is **ON**
+at the next step. It has a row for each state and a column for each unit. The state of the
+**first** unit changes fastest, so with three units the rows are:
 
-For `n` binary units there are 2ⁿ rows. States are ordered **little-endian**:
-the first unit is the least-significant bit. So for 3 units the rows are, in
-order, the states `(0,0,0), (1,0,0), (0,1,0), (1,1,0), (0,0,1), (1,0,1),
-(0,1,1), (1,1,1)` — the *first* coordinate flips fastest. Getting this order wrong is
-the most common mistake; write the rows out explicitly and check a couple.
+    (0,0,0), (1,0,0), (0,1,0), (1,1,0), (0,0,1), (1,0,1), (0,1,1), (1,1,1)
 
-## Requirements PyPhi enforces
+Rows in the opposite order are the most common mistake, and PyPhi can't notice it.
 
-- **Interventional.** The TPM must describe what happens when the units are
-  *perturbed* into each state (the do-operator), not correlations observed in a
-  time series. Build it from each unit's input–output function.
-- **Conditional independence.** Each unit's next state must depend only on the
-  previous state of the system, not on what the other units do at the same
-  step. PyPhi rejects a TPM that violates this (it signals a hidden common
-  cause). If your units are genuinely coupled within a step, introduce the
-  shared variable explicitly as another unit.
-
-## Worked pattern: logic gates
-
-Suppose three binary units A, B, C where each turns on according to a gate over
-the others' previous states — say A = OR(B, C), B = COPY(C), C = XOR(A, B). For
-each of the 8 current states, compute each gate's output; that gives a
-deterministic row (probabilities 0 or 1). Deterministic TPMs always satisfy
-conditional independence.
-
-Then build it:
+In Python, write a function for the rules and call it for every state. `all_states` gives them
+in the right order:
 
 ```python
-build_substrate(tpm=[[...], ...], unit_labels=["A", "B", "C"])
+import numpy as np
+import pyphi
+
+def probability_on(state):
+    a, b, c = state
+    return [
+        0.9 if b or c else 0.1,   # A turns ON if B or C is ON
+        0.9 if a and c else 0.1,  # B turns ON if A and C are ON
+        0.9 if a != b else 0.1,   # C turns ON if A and B differ
+    ]
+
+tpm = np.array([probability_on(state) for state in pyphi.utils.all_states(3)])
+substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
 ```
 
-Without `unit_labels`, the units are labeled `u0`, `u1`, `u2`, ….
+## Give the units some noise
 
-Pass a **connectivity matrix** only if you are sure of the wiring
-(`cm[i][j] = 1` means unit i is an input to unit j). Extra connections are
-harmless; a matrix that omits a connection the TPM implies raises a
-`ValueError` naming the missing connections. Omitting the matrix is always
-correct, just slower.
+A network of perfect logic gates, with probabilities of 0 and 1 only, always has φₛ = 0 in
+the current version of IIT, because it has only one possible next state. If the user
+describes such gates, tell them, and suggest probabilities such as 0.9 and 0.1. Keep the
+gates perfect only to reproduce a result from an earlier version of IIT.
 
-## Multi-valued units
+`generate_substrate` adds the noise with `params={"floor": 0.1, "ceiling": 0.9}` for the rules
+`"or_gate"`, `"and_gate"`, `"xor"`, `"copy"` and `"majority"`. The rules `"or"`, `"and"` and
+`"parity"` have no such setting.
 
-For units with more than two states, pass `alphabet=[k_A, k_B, ...]` and give
-the TPM as a joint array of shape `(*alphabet, n_units, max_alphabet)`. (A
-state-by-unit table gives each unit's probability of being on, so it describes
-only binary units.) Entry `[s_A, s_B, ..., i, k]` is the
-probability that unit i is in state k at the next step, given the current
-state `(s_A, s_B, ...)`. A unit with fewer than `max_alphabet` states has zeros
-past its own states. For two units with three and two states, the array has
-shape `(3, 2, 2, 3)`.
+## What the matrix has to be
 
-Remember that more states does not necessarily raise Φ, and that a binary
-approximation of a multi-valued system generally does not preserve its causal
-structure.
+- **Interventional.** It says what a unit does when the network is *put* into a state. It
+  comes from the rules that the units follow, not from how often states occurred in a
+  recording.
+- **Conditionally independent.** The next state of a unit depends only on the current state of
+  the network, and not on the next state of another unit. PyPhi rejects a matrix for which
+  this doesn't hold. If two units do affect each other within a step, use a shorter
+  step, or add the unit that affects both.
 
-## Sparse and generated substrates
+## Connections
 
-For sparse substrates (especially above ~12 units, where a dense 2ⁿ table is
-impractical), build directly from local per-unit factors with
-`build_sparse_substrate(factors, parents, unit_labels=...)` (Python:
-`pyphi.Substrate.from_factors`). For named architectures (Ising, sigmoid,
-majority, logic gates, Naka-Rushton, Gaussian), use
-`generate_substrate(unit_functions, weights, unit_labels=..., params=...)`
-(Python: `pyphi.substrate_generator.build_substrate`), which automatically
-builds a sparse `FactoredTPM` when `weights` is sparse.
+A connectivity matrix (`cm[i][j]` is 1 if unit i is an input to unit j) makes the analysis
+faster. Extra connections are harmless. A matrix that omits a connection which the
+probabilities depend on raises a `ValueError` naming the missing connections. If you aren't
+sure, leave the matrix out.
 
-## Check your work
+## Units with more than two states
 
-After building, call `describe_substrate(handle)` to confirm the unit count,
-labels, and connectivity, then `analyze(handle, state)` on a state of interest.
-If a small deterministic system gives a surprising result, suspect a tie from a
-symmetry in the TPM (see the gotchas reference).
+Pass `alphabet=[k_A, k_B, ...]`, and the matrix as an array of shape
+`(*alphabet, n_units, max_alphabet)`. Entry `[s_A, s_B, ..., i, k]` is the probability that
+unit i is in state k at the next step, given the current state `(s_A, s_B, ...)`. If a unit has
+fewer states than the maximum, the rest of its entries are 0. For two units with three and two
+states, the shape is `(3, 2, 2, 3)`.
 
-## Or start from an example
+## Check it
 
-`list_examples()` shows the standard networks from the literature;
-`load_example(name)` loads one. Building on a known example is often faster than
-authoring a TPM from scratch.
+`describe_substrate` shows the units, the connections and the matrix. Look at a state for which
+you know what should happen, and ask the user whether it is right. Ask them, too, what one step
+of time stands for and which state the network is in, because every result depends on that
+state.

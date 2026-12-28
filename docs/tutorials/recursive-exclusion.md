@@ -12,26 +12,22 @@ kernelspec:
   name: python3
 ---
 
-# Recursive exclusion: how complexes divide a substrate
+# How a network divides into complexes
 
 {download}`Download this page as a Jupyter notebook <recursive-exclusion.ipynb>`
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/tutorials/recursive-exclusion.ipynb)
 
-The exclusion postulate says that candidate systems sharing units cannot
-both exist: among overlapping candidates, only one specifies its
-cause–effect structure. PyPhi applies the postulate *recursively*
-(Marshall et al., 2023): candidates are walked in
-descending order of system integrated information $\varphi_s$, each
-accepted complex claims its units, and a candidate excluded
-by an accepted complex no longer exists, so it cannot exclude anything
-else in turn.
+A network contains many sets of units that are integrated to some degree, and most of
+them overlap. According to IIT, no unit can belong to two wholes at once, so only some
+of these sets exist as one whole. They are called **complexes**. Finding them tells you which
+units of a network form one whole, and which ones only influence it from outside.
 
-This recursion has a consequence worth stating explicitly: **a complex
-can coexist with an overlapping candidate of higher $\varphi_s$**, as long
-as that candidate was itself excluded by some other complex. This tutorial
-builds a small substrate where that happens, finds its complexes, and
-reads the exclusion records and selection margins that document who beat
-whom.
+PyPhi finds them by *recursive exclusion* (Marshall et al., 2023). The set with the highest
+system integrated information, $\varphi_s$, is a complex, everything that overlaps it is
+excluded, and the same rule is applied again to the rest. (If overlapping sets tie for the
+highest $\varphi_s$, {doc}`more rules <../theory/ties>` decide.) This page follows the procedure
+in a chain of four units. One of the two complexes overlaps a set of units with a much higher
+$\varphi_s$. That can look like a mistake until you see why.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -51,107 +47,223 @@ if not hasattr(pyphi, "Unit"):
     raise RuntimeError("This notebook needs the PyPhi 2.0 preview. Use a fresh kernel with the installation above.")
 ```
 
+## A chain of four units
+
+Each unit excites its neighbors. A and B are strongly connected, B and C less so, and C and
+D least. All four units are OFF:
+
 ```{code-cell} python
 import numpy as np
-
 import pyphi
 
 pyphi.config.progress_bars = False
-```
 
-## A chain of decaying couplings
 
-Four units A, B, C, D in a chain, with reciprocal coupling strengths that
-decay along it: A–B couple strongly (0.6), B–C moderately (0.3), C–D weakly
-(0.15). Each unit's probability of turning on is a baseline 0.05, plus 0.05
-times its own state, plus the coupled inputs.
+def probability_on(state):
+    a, b, c, d = state
+    return [
+        0.05 + 0.05 * a + 0.60 * b,  # A
+        0.05 + 0.05 * b + 0.60 * a + 0.30 * c,  # B
+        0.05 + 0.05 * c + 0.30 * b + 0.15 * d,  # C
+        0.05 + 0.05 * d + 0.15 * c,  # D
+    ]
 
-```{code-cell} python
-n = 4
-weights = np.zeros((n, n))
-weights[0, 1] = weights[1, 0] = 0.6
-weights[1, 2] = weights[2, 1] = 0.3
-weights[2, 3] = weights[3, 2] = 0.15
-for i in range(n):
-    weights[i, i] = 0.05
 
-tpm = np.zeros((2**n, n))
-for row in range(2**n):
-    state = np.array([(row >> k) & 1 for k in range(n)])
-    tpm[row] = 0.05 + weights @ state
-
-substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C", "D"))
+p_on = np.array([probability_on(state) for state in pyphi.utils.all_states(4)])
+substrate = pyphi.Substrate(p_on, unit_labels=("A", "B", "C", "D"))
 state = (0, 0, 0, 0)
+
+
+def name(system):
+    """The units of a system as one word, such as AB."""
+    return "".join("ABCD"[i] for i in system.unit_indices)
 ```
 
-By construction the $\varphi_s$ landscape is a chain:
-$\{A,B\} > \{B,C\} > \{C,D\}$, with $\{B,C\}$ overlapping both of its
-neighbors.
+## Rank the candidates
 
-## Finding the complexes
+Every set of units is a candidate, so this network has fifteen. A *system irreducibility
+analysis*, `sia` for short, computes $\varphi_s$ for one of them:
 
 ```{code-cell} python
-found = substrate.complexes(state)
+from itertools import combinations
 
-for complex_ in found:
-    print(complex_.unit_indices, float(complex_.phi))
+phi_s = {
+    units: float(substrate.sia(state, subset=units).phi)
+    for size in (1, 2, 3, 4)
+    for units in combinations("ABCD", size)
+}
 ```
 
-Both $\{A,B\}$ *and* $\{C,D\}$ are complexes. A non-recursive reading of
-exclusion would reject $\{C,D\}$: it overlaps $\{B,C\}$, which has higher
-$\varphi_s$. But $\{B,C\}$ overlaps $\{A,B\}$, which has higher
-$\varphi_s$ still — so $\{B,C\}$ is excluded first, and once excluded it
-does not exist and has no standing to exclude $\{C,D\}$. The recursion
-carves the substrate from the top down, and $\{C,D\}$ is the maximum among
-the candidates that remain.
-
-## Excluded candidates with higher φₛ
-
-Each complex records the overlapping candidates excluded in its favor:
-
 ```{code-cell} python
-from pyphi import numerics
+---
+mystnb:
+  image:
+    alt: 'Bar chart of φₛ for ten candidate systems, from the highest to the lowest.
+      AB comes first and is a complex. BC, ABC, ABCD and BCD follow and are excluded
+      by AB. CD is next and is the second complex. The single units come last: AB
+      excludes A and B, and CD excludes C and D.'
+tags: [hide-input]
+---
+import matplotlib.pyplot as plt
 
-cd = found[1]
-phi = float(cd.phi)
-for record in sorted(cd.excluded, key=lambda r: -r.phi):
-    beaten = record.phi < phi or numerics.eq(record.phi, phi)
-    print(f"{record.unit_indices}  φₛ={record.phi:.4f}  [{'beaten' if beaten else 'excluded earlier'}]")
-```
+GREY, COMPLEX = "#80858c", "#1a9e96"
 
-$\{C,D\}$'s records contain candidates with **higher** $\varphi_s$ than
-$\{C,D\}$ itself — $\{B,C\}$ among them. They have more integrated
-information than the complex, and were excluded by a different complex before
-this one was accepted. They document the recursion at work: they were never
-rivals that $\{C,D\}$ had to beat.
+ranking = sorted((units for units in phi_s if phi_s[units] > 0), key=phi_s.get, reverse=True)
 
-## Selection margins
-
-How decisively did each complex win? The `exclusion_margin` of a
-{class}`~pyphi.models.complex.Complex` reports the $\varphi_s$ gap to the
-best overlapping rival the complex actually beat — candidates excluded
-earlier by another complex do not enter the margin:
-
-```{code-cell} python
-for complex_ in found:
-    print(
-        complex_.unit_indices,
-        f"φₛ={float(complex_.phi):.4f}",
-        f"margin={complex_.exclusion_margin:.4f}",
+fig, (members, values) = plt.subplots(
+    1, 2, figsize=(6.5, 3.2), sharey=True, width_ratios=[1, 2.4]
+)
+winners = []
+for row, units in enumerate(ranking):
+    rivals = [winner for winner in winners if set(winner) & set(units)]
+    if rivals:
+        color, label = GREY, "excluded by " + "".join(rivals[0])
+    else:
+        color, label = COMPLEX, "complex"
+        winners.append(units)
+    columns = ["ABCD".index(unit) for unit in units]
+    members.plot(columns, [row] * len(columns), color=color, lw=2, marker="o", ms=7)
+    values.barh(row, phi_s[units], color=color, height=0.6, alpha=0.4 if rivals else 1)
+    values.text(
+        phi_s[units] + 0.002, row, label, color=color, va="center", fontsize=9,
+        weight="normal" if rivals else "bold",
     )
+members.set_xticks(range(4), "ABCD")
+members.xaxis.tick_top()
+members.set(xlim=(-0.4, 3.4), ylim=(len(ranking) - 0.5, -0.5))
+values.set_xticks([0, 0.05, 0.1, 0.15], ["0", "0.05", "0.1", "0.15"])
+values.set(xlim=(0, 0.18), xlabel="$\\varphi_s$ (ibits)")
+for ax in (members, values):
+    ax.grid(False)
+    ax.tick_params(length=0, labelleft=False)
+    ax.spines[:].set_visible(False)
+fig.tight_layout(w_pad=0)
+plt.show()
 ```
 
-$\{A,B\}$ beat its strongest overlapping rival, $\{B,C\}$, by about
-$0.04$. $\{C,D\}$
-beat only the singletons $\{C\}$ and $\{D\}$, and its margin measures the
-gap to the best of them. `complex_.effectively_tied` is true when
-the margin is within the recorded precision of zero, even if the gap is
-slightly positive. With no beaten rival the margin is `None` and the flag
-is false. See {doc}`../howto/tie-breaking`.
+These are the ten candidates with a positive $\varphi_s$, from the highest to the lowest.
+(The other five, such as {A, C}, leave out a unit in the middle of the chain. Nothing
+connects their parts, so $\varphi_s$ is zero.) Go down the list, and a candidate is a
+complex if it shares no unit with a complex above it:
+
+1. {A, B} is at the top, so it is a complex.
+2. The next four all contain A or B. They are excluded.
+3. {C, D} contains neither, so it is the second complex.
+4. The four single units already belong to one of the two complexes. They are excluded too.
+
+{meth}`~pyphi.substrate.Substrate.complexes` does all of this:
+
+```{code-cell} python
+complexes = substrate.complexes(state)
+
+for complex_ in complexes:
+    print(name(complex_), round(float(complex_.phi), 4))
+```
+
+## A complex can overlap a set with a higher φₛ
+
+{B, C} has almost three times the $\varphi_s$ of {C, D}, and both contain C. Why isn't
+{C, D} excluded? Because {B, C} was excluded first, by {A, B}. It doesn't exist as one whole,
+and what doesn't exist can't exclude anything else.
+
+So a candidate's $\varphi_s$ doesn't tell you by itself whether it is a complex. If it is
+higher than that of every candidate that it overlaps, it is one. If not, it can still be one,
+as here, and you need the whole list, which is what `complexes` goes through.
+{func}`pyphi.analyze` with `subset=` analyzes the units that you chose, and doesn't check
+whether they are a complex.
+
+The attribute `excluded` of a complex lists every candidate that shares a unit with it, also
+those that another complex had excluded before. Only candidates with $\varphi_s = 0$ are left out:
+
+```{code-cell} python
+for system in complexes[1].excluded:
+    print(name(system), round(system.phi, 4))
+```
+
+The first four have a higher $\varphi_s$ than {C, D}. It was {A, B} that excluded them.
+
+## How clear was the outcome?
+
+`exclusion_margin` is the distance between a complex and the best candidate that it excluded
+itself. That is {B, C} for the first complex, and C alone for the second:
+
+```{code-cell} python
+for complex_ in complexes:
+    print(name(complex_), round(complex_.exclusion_margin, 4))
+```
+
+If a margin is small, a slightly different network could have another complex. How small is
+too small depends on how well you know the probabilities. To find out, change all of them at
+random and see how often the network still divides into {A, B} and {C, D}:
+
+```{code-cell} python
+def share_unchanged(size, trials=60):
+    """How often the network divides as before, with errors of up to `size`."""
+    rng = np.random.default_rng(0)
+    same = 0
+    for _ in range(trials):
+        errors = rng.uniform(-size, size, p_on.shape)
+        noisy = pyphi.Substrate(np.clip(p_on + errors, 0, 1))
+        same += [name(c) for c in noisy.complexes(state)] == ["AB", "CD"]
+    return same / trials
+
+
+for size in (0.01, 0.02, 0.05):
+    print(size, f"{share_unchanged(size):.0%}")
+```
+
+So the result is safe if the probabilities are right to within 0.01, and doubtful if they can
+be off by 0.05. (Sixty trials give only rough percentages. With a thousand, they are 100%, 97%
+and 66%.) For a network that was estimated from data, {doc}`../howto/estimate-from-data` shows
+how to do this with the uncertainty of the estimate.
+If a margin is practically zero, {doc}`../howto/tie-breaking` explains what to do.
+
+## The division depends on the state
+
+When its units are in another state, the same chain can divide in another way. Here are its
+sixteen states, sorted by how it divides. A capital letter means that the unit is ON:
+
+```{code-cell} python
+states_with = {}
+for some_state in pyphi.utils.all_states(4):
+    division = " + ".join(sorted(name(c) for c in substrate.complexes(some_state)))
+    letters = [u if on else u.lower() for u, on in zip("ABCD", some_state)]
+    states_with.setdefault(division, []).append("".join(letters))
+
+for division, states in states_with.items():
+    print(f"{division}:", *states)
+```
+
+A and B always form a complex. C and D form one together in only five states: whenever both
+are OFF, and in *ABcD*. In the other eleven, one of them has a higher $\varphi_s$ by itself than the
+pair, so each is a complex of its own. The state changes how certain the next one is, and with
+it the $\varphi_s$ of every set of units ({doc}`network-architectures` has an example). A complex
+is therefore always a set of units in a particular state.
+
+## With your own network
+
+- **Give PyPhi the whole network.** A set of units that you leave out can't exclude another
+  one. `complexes` takes a few minutes for twelve units ({doc}`../howto/estimate-cost`). In a
+  much larger network, you can't compare all the sets, and then you can't tell which of them are
+  complexes. You can only measure how strong a candidate a set is, and rule out those with
+  $\varphi_s = 0$.
+- **Repeat the analysis in several states,** such as those that the network goes through when
+  you simulate it ({doc}`../howto/dynamics`).
+- **Report how clear the outcome is:** the margins, and how often the complexes stay the same
+  when the probabilities change by as much as you are unsure of them.
+
+## Next steps
+
+- {doc}`network-architectures` finds the complexes of networks from the IIT 4.0 paper and
+  compares their structures.
+- {doc}`../howto/grain-search` also considers groups of units as single units.
+- Marshall et al. (2023) divide a network of eight units into three complexes in the same
+  way. To try it, use `pyphi.examples.marshall_2023_fig3_substrate()`.
 
 ## References
 
-- Marshall W, et al. (2023). System integrated information.
-  *Entropy* 25(2):334, Algorithm A1.
-- Albantakis L et al. (2023). Integrated information theory (IIT) 4.0.
-  *PLoS Computational Biology* 19(10):e1011465 (the exclusion postulate).
+- Albantakis L, Barbosa L, Findlay G, et al. (2023). Integrated information theory (IIT)
+  4.0. *PLOS Computational Biology* 19(10): e1011465.
+  <https://doi.org/10.1371/journal.pcbi.1011465>. See Eqs. 24–26.
+- Marshall W, Grasso M, Mayner WGP, et al. (2023). System integrated information. *Entropy*
+  25(2): 334. <https://doi.org/10.3390/e25020334>. See Section 2.4 and Algorithm A1.

@@ -11,75 +11,154 @@ kernelspec:
 
 # Configuration options
 
-Every option with its default and what it does, read from the configuration
-classes at build time so the page cannot drift from the code. The three
-layers and how to set an option are described in {doc}`../howto/configure`;
-the formalism options that define earlier versions of IIT are set together by
-presets ({doc}`../howto/earlier-versions`). The classes themselves are
-{class}`~pyphi.conf.formalism.IITConfig`,
-{class}`~pyphi.conf.formalism.ActualCausationConfig`,
-{class}`~pyphi.conf.infrastructure.InfrastructureConfig`, and
-{class}`~pyphi.conf.numerics.NumericsConfig`.
+Every option of `pyphi.config`, with its default and what it does. To learn how to set
+options, and which ones people change most often, see {doc}`../howto/configure`.
 
 ```{code-cell} python
-:tags: [hide-input]
-import ast
-import dataclasses
-import html
-import inspect
-import re
+:tags: [remove-cell]
 
-from IPython.display import HTML
+%run ../_ext/option_reference.py
+```
 
-from pyphi.conf.formalism import ActualCausationConfig, IITConfig
-from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.conf.numerics import NumericsConfig
+## IIT
 
+Group: `pyphi.config.formalism.iit`, {class}`~pyphi.conf.formalism.IITConfig`
 
-def attribute_docs(cls):
-    """The docstring written under each field of a dataclass, by field name."""
-    tree = ast.parse(inspect.getsource(cls))
-    body = tree.body[0].body
-    docs = {}
-    for stmt, nxt in zip(body, body[1:]):
-        if (
-            isinstance(stmt, ast.AnnAssign)
-            and isinstance(stmt.target, ast.Name)
-            and isinstance(nxt, ast.Expr)
-            and isinstance(nxt.value, ast.Constant)
-            and isinstance(nxt.value.value, str)
-        ):
-            docs[stmt.target.id] = nxt.value.value
-    return docs
+These options choose the version of the theory, its measures and partitions, and how ties
+are resolved. Each version needs its own values for several of them, so change the version
+with a preset, which sets them together ({doc}`../howto/earlier-versions`).
 
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(IITConfig)
+```
 
-def describe(doc):
-    """The docstring as HTML: roles become plain names, literals become code."""
-    text = " ".join(doc.split())
-    text = re.sub(r":\w+:`~?([^`<]+?)(?: <[^>]*>)?`", r"\1", text)
-    text = html.escape(text, quote=False)
-    return re.sub(r"``([^`]+)``", r"<code>\1</code>", text)
+## Actual causation
 
+Group: `pyphi.config.formalism.actual_causation`,
+{class}`~pyphi.conf.formalism.ActualCausationConfig`
 
-LAYERS = (
-    ("Formalism: IIT", "formalism.iit", IITConfig),
-    ("Formalism: actual causation", "formalism.actual_causation", ActualCausationConfig),
-    ("Infrastructure", "infrastructure", InfrastructureConfig),
-    ("Numerics", "numerics", NumericsConfig),
+The defaults are the definitions of Albantakis et al. (2019). These options do not affect
+φ or Φ.
+
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(ActualCausationConfig)
+```
+
+## Precision
+
+Group: `pyphi.config.numerics`, {class}`~pyphi.conf.numerics.NumericsConfig`
+
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(NumericsConfig)
+```
+
+## Parallel computation
+
+This group and the ones below are in `pyphi.config.infrastructure`,
+{class}`~pyphi.conf.infrastructure.InfrastructureConfig`. They control how PyPhi runs and
+what it prints, not the values that it computes.
+
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(
+    InfrastructureConfig,
+    "parallel",
+    "parallel_workers",
+    "parallel_backend",
+    "parallel_complex_evaluation",
+    "parallel_partition_evaluation",
+    "parallel_distinction_evaluation",
+    "parallel_purview_evaluation",
+    "parallel_mechanism_partition_evaluation",
+    "parallel_relation_evaluation",
+    "parallel_macro_system_evaluation",
 )
-parts = ['<div class="pp-options">']
-for title, layer, cls in LAYERS:
-    docs = attribute_docs(cls)
-    instance = cls()
-    parts.append(f"<h2>{title} <small>({layer})</small></h2><dl>")
-    for field in dataclasses.fields(cls):
-        default = html.escape(repr(getattr(instance, field.name)))
-        parts.append(
-            f'<dt id="opt-{layer}-{field.name}"><code>{field.name}</code>'
-            f' <span class="pp-default">= {default}</span></dt>'
-            f"<dd>{describe(docs.get(field.name, ''))}</dd>"
-        )
-    parts.append("</dl>")
-parts.append("</div>")
-HTML("".join(parts))
+```
+
+## Memory and caches
+
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(
+    InfrastructureConfig,
+    "memory_ceiling_percentage",
+    "memory_ceiling_bytes",
+    "cache_repertoires",
+    "cache_potential_purviews",
+    "cache_macro_construction",
+    "clear_system_caches_after_computing_sia",
+    "disk_cache_results",
+)
+```
+
+## Printed output
+
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(
+    InfrastructureConfig,
+    "progress_bars",
+    "repr_verbosity",
+    "repr_max_table_rows",
+    "print_fractions",
+    "label_separator",
+    "welcome_off",
+    "agent_note_off",
+)
+```
+
+## Checks
+
+These decide which problems raise an error. `allow_greedy_composition` is the one option in
+this part of the configuration that can change a result: it accepts an approximate one
+where PyPhi would otherwise stop.
+
+```{code-cell} python
+---
+mystnb:
+  markdown_format: myst
+tags: [remove-input, options]
+---
+options(
+    InfrastructureConfig,
+    "validate_config",
+    "validate_system_states",
+    "validate_connectivity",
+    "validate_conditional_independence",
+    "allow_greedy_composition",
+    "validate_phi_bounds",
+)
+```
+
+```{code-cell} python
+:tags: [remove-cell]
+
+check_complete()
 ```

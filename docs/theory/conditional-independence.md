@@ -13,115 +13,83 @@ kernelspec:
 
 # Conditional independence
 
-The whole framework rests on one assumption about the causal model, introduced
-on the [substrate page](substrate-and-system.md): the units of a substrate are
-**conditionally independent** given the previous state. Each unit's next state
-depends only on the previous state of the substrate, not on what the other units
-happen to do at the same step:
+The units of a substrate must be **conditionally independent**: once the current state
+of the whole substrate is given, each unit's next state is independent of the others'
+([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465), Eq. 2).
 
-$$ p(\bar{u} \mid u) = \prod_{i=1}^{n} p(\bar{u}_i \mid u). $$
+$$ p(\bar{u} \mid u) = \prod_{i=1}^{n} p(\bar{u}_i \mid u) $$
 
-The assumption follows from what a substrate is taken to be. A substrate is a
-complete causal model: it contains every variable that influences its units,
-so any dependence between them can be traced to a state inside the model rather
-than to something left out (Albantakis et al., 2019). Time in the model is
-explicit and discrete, and units act on one another only from one step to the
-next, never within a step. Its transition probabilities are defined by
-intervention: each state is imposed with the do-operator and the next state
-observed, so the units are physical in the sense that each can be observed and
-manipulated on its own (Albantakis et al., 2023). Put together, once the whole
-previous state is fixed there is nothing left for two units' next states to
-share. Any residual correlation between them would have to come from a common
-influence within the same step, which a complete model rules out. The joint
-transition therefore factors into one term per unit.
+If you give PyPhi one probability per unit and state, as in a state-by-unit matrix,
+this is true by construction. It can fail only for a **state-by-state** matrix, which
+gives the probability of each joint next state and can therefore describe units that
+change together.
 
-This is what lets a substrate be described by per-unit transition probabilities
-(a state-by-unit transition probability matrix) rather than by joint transitions,
-and it is what allows a partition to be applied to individual connections: noising
-one unit's inputs changes that unit's factor and leaves the others as they were.
-The assumption is the second equation of the IIT 4.0 formalism (Albantakis et
-al., 2023, Eq. 2), and PyPhi requires it of every substrate.
+## Why IIT requires it
 
-## PyPhi enforces it
+A substrate is meant to be a complete causal model. It contains everything that
+influences its units, and units influence each other only from one step to the next,
+never within a step. If two units still changed together after their whole past was
+fixed, something else would have to be coordinating them: another variable that the
+model has left out ([Albantakis et al., 2019](https://doi.org/10.3390/e21050459)).
 
-A transition probability matrix that violates conditional independence describes
-*instantaneous causality* — units influencing each other within a single step —
-which indicates a missing exogenous variable. PyPhi rejects such a matrix. Consider
-two units that stay put when they agree and flip with probability one-half when
-they disagree; their joint (state-by-state) transitions are not conditionally
-independent:
+The calculation relies on it too. A {doc}`partition <system-integration>` cuts individual
+connections, by replacing one unit's inputs with noise. That is possible only if each unit
+has transition probabilities of its own.
+
+## What PyPhi does
+
+PyPhi checks every state-by-state matrix and rejects one that isn't conditionally
+independent. For example, take two units that stay as they are when they agree, and
+that either both keep or both flip their states, with equal probability, when they
+disagree:
 
 ```{code-cell} python
 import pyphi
 
 pyphi.config.progress_bars = False
 
-pyphi.examples.cond_depend_tpm()
+tpm = pyphi.examples.cond_depend_tpm()
+tpm
 ```
 
-Building a {class}`~pyphi.substrate.Substrate` from it raises an error rather than silently accepting an
-ill-defined causal model:
-
 ```{code-cell} python
+from textwrap import fill
+
 try:
-    pyphi.Substrate(pyphi.examples.cond_depend_tpm())
+    pyphi.Substrate(tpm)
 except pyphi.exceptions.ConditionallyDependentError as error:
-    print(error)
+    print(fill(str(error), 85))
 ```
 
-## Rare events
+## What to do about it
 
-For each input row, PyPhi sums both output letters independently. For a
-binary unit with a very small OFF probability, subtracting the ON entry
-from one can erase all evidence of the OFF event. Supply both letters in
-a square TPM or as explicit factors when this matters. For example,
+**Add the missing variable.** If something coordinates the units, make it a unit of the
+substrate. {func}`~pyphi.examples.cond_independ_tpm` does this for the example: a
+third unit decides whether the first two flip, and the resulting substrate is
+accepted.
 
-```{code-cell} python
-import numpy as np
-import pyphi
+**Use a finer time step.** Units that influence each other quickly can look
+simultaneous when the step is long. With a step short enough, each influence takes at
+least one step.
 
-t = 2.0**-60
-joint = np.array([[3*t, 1-3*t], [t, 1-t]])
-system = pyphi.System(pyphi.Substrate(joint), (0,))
-posterior = system.cause_repertoire((0,), (0,)).ravel()
-np.testing.assert_allclose(posterior, [0.75, 0.25])
-```
-
-With a uniform prior, the two OFF likelihoods are in the ratio three to
-one. The posterior remains informative even at this scale. Validation
-requires identical support and relative agreement with the product of
-marginals. Time iteration checks the resulting law again and rejects an
-ON-only export that would lose the OFF probabilities. The same check
-applies to `np.asarray(system.substrate.tpm)` and
-`convert.state_by_state2state_by_unit`. Use
-`system.substrate.tpm.to_joint()` to retain both letters. For dependent
-dynamics keep the iterated state-by-state matrix.
-
-## Recovering an independent representation
-
-Every state-by-unit matrix corresponds to a unique conditionally independent
-state-by-state matrix. Converting a conditionally dependent matrix to state-by-unit
-form and back reveals the independent representation PyPhi would assume — the two
-units become independent, each flipping with probability one-half:
+**Drop the dependence.** If the correlation is an artifact, for example of estimating
+the matrix from limited data, convert it to state-by-unit form. This keeps each unit's own
+probabilities and discards the correlation:
 
 ```{code-cell} python
 from pyphi import convert
 
-sbn = convert.state_by_state2state_by_unit(pyphi.examples.cond_depend_tpm())
-convert.state_by_unit2state_by_state(sbn)
+state_by_unit = convert.state_by_state2state_by_unit(tpm)
+pyphi.Substrate(state_by_unit).tpm
 ```
 
-The dependence in the original matrix can always be restored by adding the
-missing variable explicitly. {func}`~pyphi.examples.cond_independ_tpm` does this for
-the same two units, introducing a third unit whose state decides whether they
-flip; the resulting three-unit substrate satisfies conditional independence and
-is accepted. Deterministic transitions are always conditionally independent, so
-deterministic substrates never run into this constraint.
+Do this deliberately, because it changes the model. When the two units disagree, they now
+flip independently of each other, so they can reach states that they couldn't before. The
+second and third row of the state-by-state matrix show it:
 
-## References
+```{code-cell} python
+convert.state_by_unit2state_by_state(state_by_unit)
+```
 
-- Albantakis L, Marshall W, Hoel E, Tononi G (2019). What caused what? A
-  quantitative account of actual causation using dynamical causal networks.
-  *Entropy* 21(5): 459.
-- Albantakis L, Barbosa L, Findlay G, Grasso M, et al. (2023). Integrated
-  information theory (IIT) 4.0. *PLOS Computational Biology* 19(10): e1011465.
+Deterministic networks are always conditionally independent, so this never comes up for
+them.

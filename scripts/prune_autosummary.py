@@ -4,10 +4,11 @@ Sphinx's autosummary writes one ``.rst`` stub per documented name into
 ``docs/reference/_autosummary`` (gitignored) and regenerates the stubs of
 names that still exist, but never removes the stub of a renamed, deleted, or
 no-longer-referenced name (for example, a symbol moved to another module and
-re-exported). A leftover stub is a page outside every toctree, which fails the
-``-W`` docs build. A module stub whose member tables still list a removed name
-is deleted too, so Sphinx regenerates it instead of failing to import the name.
-Run before ``sphinx-build``; stubs that still resolve and remain reachable from
+re-exported, or a module added to ``INTERNAL_MODULES`` in
+``docs/_ext/api_reference.py``). A leftover stub is a page outside every toctree,
+which fails the ``-W`` docs build. A module stub whose member tables still list a
+removed name is deleted too, so Sphinx regenerates it instead of failing to import
+the name. Run before ``sphinx-build``; stubs that still resolve and remain reachable from
 ``docs/reference/`` are left untouched, so incremental builds stay incremental.
 
 Usage: uv run python scripts/prune_autosummary.py
@@ -20,8 +21,12 @@ import re
 import sys
 from pathlib import Path
 
-DOCS_REFERENCE = Path(__file__).resolve().parent.parent / "docs" / "reference"
+DOCS = Path(__file__).resolve().parent.parent / "docs"
+DOCS_REFERENCE = DOCS / "reference"
 STUBS = DOCS_REFERENCE / "_autosummary"
+
+sys.path.insert(0, str(DOCS / "_ext"))
+from api_reference import INTERNAL_MODULES  # noqa: E402
 
 # autosummary_filename_map in docs/conf.py adds a suffix such as "-class" to
 # names that would otherwise collide on a case-insensitive file system.
@@ -85,13 +90,18 @@ def _stub_module(lines: list[str]) -> str | None:
 
 def lists_a_missing_member(stub: Path) -> bool:
     """Whether a module stub's autosummary tables list a name that no longer
-    resolves. Sphinx reads the stale table before regenerating the stub, so
-    the removed name fails to import."""
+    resolves, or an internal module. Sphinx reads the stale table before
+    regenerating the stub, so it fails to import a removed name and generates
+    the page of an internal module again."""
     text = stub.read_text(encoding="utf-8")
     module = _stub_module(text.splitlines())
     if module is None:
         return False
-    return any(not resolves(f"{module}.{entry}") for entry in _autosummary_entries(text))
+    members = [
+        entry if "." in entry else f"{module}.{entry}"
+        for entry in _autosummary_entries(text)
+    ]
+    return any(name in INTERNAL_MODULES or not resolves(name) for name in members)
 
 
 def _reachable_dotted_names(stubs_by_name: dict[str, Path]) -> set[str]:
@@ -117,7 +127,7 @@ def _reachable_dotted_names(stubs_by_name: dict[str, Path]) -> set[str]:
             continue
         for entry in _autosummary_entries(text):
             child = entry if "." in entry else f"{module}.{entry}"
-            if child not in visited:
+            if child not in visited and child not in INTERNAL_MODULES:
                 stack.append(child)
     return visited
 

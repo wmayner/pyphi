@@ -1,138 +1,95 @@
 # Interpreting an IIT result
 
-How to read an analysis result and explain it in plain language.
+How to read what `analyze` returns, and how to explain it in plain words.
 
-## What `analyze` gives back
+## The summary
 
-Check `summary.formalism` first. In IIT 3.0, `summary.system_phi` is Φ and
-there is no `summary.big_phi`. The following fields describe an IIT 4.0
-analysis. Which fields are present depends on `compute`.
+Look at `summary.formalism` first. The table is for IIT 4.0. Under IIT 3.0,
+`summary.system_phi` is Φ, there is no `summary.big_phi`, and distinctions are called
+concepts. Which fields are present depends on what was computed.
 
-- `summary.system_phi` — **φₛ**, system integrated information. Positive means
-  the system is irreducible. For zero, inspect `null_reason` and
-  `requirement_binding` before interpreting the partition. For a fixed
-  specified state under IIT 4.0 (2026), φₛ is the minimum of
-  `summary.cause_phi`, `summary.effect_phi` and ii(s). A tie between
-  different system states can still nullify a positive minimum.
-- `summary.mip` — the minimum partition, the system's weakest link.
-- `summary.null_reason` — present when φₛ is 0 for a structural reason (most
-  often "not strongly connected", which every feed-forward system is) or when
-  tied specified states yield non-isomorphic Φ-structures.
-- `summary.pre_specificity_phi` — the positive φₛ that tied specified
-  states share before specificity sets `system_phi` to zero. In this case
-  `null_reason` says “its tied specified states give different Φ-structures”.
-  The corresponding Python reason is `NONUNIQUE_SYSTEM_STATE`.
-- `summary.big_phi` — **Φ**, the total structure integrated information (the sum
-  over distinctions and relations). It is a different quantity
-  from `system_phi`. Label the two separately even if their numerical values
-  happen to coincide.
-- `summary.num_distinctions` / `summary.num_relations` and their φ sums —
-  the size and weight of the Φ-structure.
-- `summary.intrinsic_information` — **ii(s)**, the third term of φₛ.
-  `summary.requirement_binding` gives the term and direction when ii(s) is
-  what set φₛ (both φ_c and φ_e positive with φₛ = 0 is the usual sign), and
-  is `None` when integration set it. Both keys are absent for a result whose
-  formalism does not use ii(s) in φₛ (IIT 4.0 as published in 2023, IIT
-  3.0).
-- Purview and mechanism labels are written in the specified *state*:
-  uppercase is ON, lowercase is OFF, and a subscript gives the state of a
-  unit with more than two states (`A₂`).
-- Under the default analytical backend, relation counts and Σφ_r are
-  closed-form; individual relations are not enumerated, so `inspect` cannot
-  list them. Say so rather than inventing them.
-- `summary.log2_sum_phi_relations` appears only when Σφ_r is too large for a
-  float. `sum_phi_relations` and `big_phi` then read `"inf"`, and this key is
-  log₂ Σφ_r (in Python: `ces.relations.log2_sum_phi()`). Report the logarithm;
-  Φ is not infinite.
-- **Scoped and upper-bound runs**: When `scope` is passed, `summary.scope`
-  describes the evaluated slice. For scoped structures,
-  `summary.certified_lower_bound` and the label `Φ (scoped LB)` identify
-  a lower bound on full Φ at the same specified state. It requires exact
-  mechanism MIPs, unrestricted purviews and readings whose contributions
-  stay fixed when mechanisms are added. `Φ (scoped)` reports the measured
-  result without a bound. For large families of tied readings,
-  `summary.reading_selection` records `"exact"` for a certified joint
-  choice or `"greedy"` for an approximation. `composition_search_nodes`
-  and `composition_search_work` count branches and charged work in the
-  bounded solver. When present, `composition_gap_upper_bound` limits the
-  possible gain in the greedy relation sum over the same eligible readings.
-  A zero gap alone cannot certify a choice among tied maxima.
-  Under `mip_search="UPPER_BOUND"`,
-  `summary.partition_score` bounds the minimum normalized partition score
-  before the intrinsic-information cap for the reported state. The cap can
-  reverse the order of the normalized values, and `system_phi` can also be
-  smaller than the exact result. `specified_state_certified` concerns the
-  factored state search alone. A null value means no certificate was recorded.
-- `card` — a ready-made human-readable summary.
+| Field | Meaning |
+| --- | --- |
+| `summary.system_phi` | φₛ: how much these units exist as one whole |
+| `summary.cause_phi`, `summary.effect_phi` | φ_c and φ_e: how much the minimum partition takes away from the specified cause and from the specified effect |
+| `summary.intrinsic_information` | ii(s), the third term of φₛ. Not in the version of 2023 |
+| `summary.requirement_binding` | Which term of ii(s) limits φₛ, and in which direction. Null if ii(s) isn't the limit |
+| `summary.mip` | The minimum partition: where the system is easiest to divide |
+| `summary.null_reason` | Why φₛ is 0, if no partition had to be compared or if a tie couldn't be resolved |
+| `summary.pre_specificity_phi` | The positive φₛ that two tied states have, if φₛ was set to 0 because their structures differ |
+| `summary.big_phi` | Φ: how much structure the units specify |
+| `summary.num_distinctions`, `summary.num_relations` | The size of the structure |
+| `summary.sum_phi_distinctions`, `summary.sum_phi_relations` | The two parts of Φ |
+| `summary.log2_sum_phi_relations` | Only if the sum over relations is too large for a floating-point number. `sum_phi_relations` and `big_phi` are then `"inf"`. Report the logarithm, because Φ isn't infinite |
+| `summary.reading_status` | `unique`, or else some mechanism has several equally good causes or effects |
 
-## What `compute="distinctions"` gives back
+In labels, uppercase is a unit that is ON and lowercase one that is OFF. A unit with more
+than two states has its state as a subscript, as in `A₂`. The states in a purview are the
+ones that the mechanism *specifies*. The current states can be different.
 
-`analyze(..., compute="distinctions")` returns the distinctions on their own,
-skipping the system-partition search that a cause-effect structure runs
-before it unfolds anything. Over a sparse substrate that search is most of
-the running time, so this is the cheap way to see which mechanisms specify what
-when you do not need φₛ, Φ, or the relations.
+By default, PyPhi calculates the number of relations and the sum of their φ without listing
+them. `inspect` can't show single relations then. Say so instead of inventing them.
+In Python, `list(analysis.relations.strongest(k=10))` gives the ten strongest ones.
 
-Read `summary.congruence` first:
+## How to explain it
 
-- `"resolved"` — the system's specified state was untied, so these are exactly
-  the distinctions the Φ-structure has. `num_distinctions` and
-  `sum_phi_distinctions` mean what they usually mean.
-- `"unresolved"` — the specified state ties, and the tie is broken by the φₛ
-  cascade over the tied cause/effect pairs, which needs the search that was
-  skipped. The counts come back as `num_distinctions_upper_bound` and
-  `sum_phi_distinctions_upper_bound`, because a Φ-structure keeps only the
-  distinctions congruent with the system's specified state and that filter can
-  remove any number of them, including all. Report these as upper bounds, or
-  rerun with `compute="ces"` for the actual set.
+Units A and B of `iit4_2023_fig1a` in the state `(0, 1, 1)` are an example. They have
+φₛ = 0.0405, φ_c = 0.245, φ_e = 0.172 and Φ = 1.563 ibits, with 3 distinctions and 7
+relations.
 
-## How to narrate it
+1. **Give both values, by name.** "A and B have a system integrated information (φₛ) of 0.04
+   ibits, so they are a candidate for existing as one whole. They specify a cause-effect
+   structure with a structure integrated information (Φ) of 1.56 ibits."
+2. **Say what limits φₛ.** It is the smallest of three terms. Here `requirement_binding` is
+   `differentiation` on the effect side: the next state is almost certain, so the system
+   has little in the way of alternatives. If ii(s) isn't the limit, the minimum partition
+   is. Then say which connections it cuts.
+3. **Describe the structure.** `inspect(result_ref, "ces.distinctions[0]")` shows one
+   distinction: the mechanism, its cause and effect, and their φ. In Python,
+   `ces["A", "B"]` is the distinction of the mechanism AB, or a `KeyError` if it has none.
+   Relations bind distinctions that specify the same units in the same state.
+4. **Say whether it is a complex, or that you don't know.** `analyze` doesn't check it.
+   `substrate.complexes(state)` does, and finds that A and B are one. Only then call the
+   structure a Φ-structure.
+5. **Say what the result depends on.** Give the state, and the version of IIT if it isn't the
+   current one. If `explain` reports a tie or a small margin, a slightly different network
+   could give a different answer.
 
-1. **Under IIT 4.0, give both values when available.** For
-   units A and B of the `marshall_2023_fig3` example with every unit off:
-   "This system has φₛ ≈ 0.064, so it is irreducible: it exists as one
-   integrated whole. Its cause–effect structure has structure integrated
-   information Φ ≈ 0.43." The system is a complex, and its cause–effect structure a
-   Φ-structure, only if recursive exclusion accepts it: accept the candidate
-   system with the highest φₛ, exclude every candidate that overlaps it, and
-   repeat on the rest. A complex can therefore overlap a candidate with higher
-   φₛ, if another complex excluded that candidate first. `analyze` does not
-   run this competition; in Python, `substrate.complexes(state)` does. Do not call Φ "the phi value" without saying which one.
-2. **Say what the weakest link is.** The minimum partition is where
-   the system is closest to falling apart into independent parts. Name it.
-3. **Describe the structure concretely.** Use `inspect(result_ref, "ces.distinctions[0]")`
-   to read a distinction: which mechanism, which cause and effect purviews,
-   which states, what φ_d. In Python, a cause–effect structure also looks a
-   distinction up by its mechanism: `ces["A", "B"]` is the distinction of
-   mechanism AB, and a mechanism that specifies no distinction raises
-   `KeyError`. Relations bind distinctions that specify the same units in the
-   same state.
-4. **Name the caveats.** If the substrate is small and deterministic, mention
-   that ties may make the structure non-unique (see gotchas). If the result
-   was computed under an earlier version of IIT, say so.
+There is no threshold above which φₛ or Φ counts as large. How large they can be depends on the
+number of units: with four binary units, for example, φₛ can't exceed 1.21.
 
-## Drilling in with `explain` and `diff_results`
+## If only a part was computed
 
-- **`explain(result_ref, path?)`** calls `.explain()` on a stored result (or a
-  sub-path like `"sia"` or `"ces.distinctions[0]"`) and returns typed findings:
-  the winning partition, runner-up and selection gap, binding direction
-  (`CAUSE`, `EFFECT`, or `TIED`), intrinsic-information requirement binding,
-  ties, and null-result reasons. Prefer it over inferring those facts from raw
-  fields.
-- **`diff_results(ref_a, ref_b, path?)`** calls `a.diff(b)` between two stored
-  results to report Δφₛ, ΔΦ, whether the MIP genuinely changed (ignoring
-  co-optimal tie reshuffles), gained/lost/changed distinctions and relations,
-  and `config_diff`. Pass its returned `result_ref` to `plot(ref, kind="diff")`
-  for a diverging bar chart of element-level changes.
+- **`compute="distinctions"`** leaves out φₛ, Φ and the relations. If `summary.congruence` is
+  `"resolved"`, these are the distinctions of the cause-effect structure. If it is
+  `"unresolved"`, some may not belong to it, because the state that the system specifies is
+  tied. The fields are then called `num_distinctions_upper_bound` and
+  `sum_phi_distinctions_upper_bound`. Report them as upper bounds, or use `compute="ces"`.
+- **`scope`** limits the mechanisms or purviews, so Φ covers only a part of the structure.
+  `summary.certified_lower_bound` says whether it is certain not to exceed the Φ of the
+  complete structure. If it is false, say only that it is the Φ of that part. φₛ isn't
+  affected.
+- **`mip_search="UPPER_BOUND"`** looks for the minimum partition without proving that it found
+  it. In a test on random systems with φₛ > 0, it missed it in 4% of the systems in which all
+  units are connected, and in 14% of those with three inputs per unit. It doesn't say when.
+  Report `system_phi` as an approximation. It isn't a bound: only `summary.partition_score`
+  is an upper bound, on the smallest normalized φ of any partition.
 
-## Common misreadings to avoid
+## More about a result
 
-- Reporting Φ when asked about φₛ, or vice versa.
-- Reading φₛ = 0 as "nothing interesting" rather than "does not exist as one
-  whole" (reducible, or ii(s) = 0).
-- Treating a small-network result as canonical when a symmetric TPM may have
-  produced a tie.
-- Comparing φ values computed under different versions of IIT as if they were
-  the same quantity. They are defined differently.
-- Quoting a `_upper_bound` count from `compute="distinctions"` as the number of
-  distinctions the Φ-structure has. Congruence filtering has not run yet.
+- **`explain`** gives the minimum partition, the next best one, how close they are, what
+  limits φₛ, and which choices were tied. Use it instead of working these out from the
+  fields. It works for the whole result and for parts such as `"sia"` and
+  `"ces.distinctions[0]"`.
+- **`diff_results`** compares two results: the change in φₛ and Φ, whether the minimum partition
+  changed, which distinctions and relations were gained, lost or changed, and which settings
+  differ. `plot(ref, kind="diff")` draws it.
+
+## Mistakes to avoid
+
+- Giving Φ when asked about φₛ, or the reverse, or calling either one "phi".
+- Calling every system with φₛ = 0 reducible. It doesn't exist as one whole, but there are
+  several possible reasons (see the gotchas).
+- Calling a system a complex because φₛ > 0.
+- Comparing values from different versions of IIT.
+- Drawing conclusions about consciousness from a model.

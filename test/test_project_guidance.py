@@ -49,6 +49,8 @@ def test_notebook_installations_match_the_quick_start():
         assert f'python -m pip install "{requirement}"' in page.read_text(
             encoding="utf-8"
         )
+    container = (docs / "howto/chtc.md").read_text(encoding="utf-8")
+    assert f'python -m pip install --no-cache-dir "{requirement}"' in container
     notebooks = [
         docs / "examples/IIT_4.0_demo.ipynb",
         docs / "getting-started/index.ipynb",

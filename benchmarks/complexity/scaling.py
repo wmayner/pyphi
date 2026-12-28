@@ -1,25 +1,51 @@
-"""Empirical scaling of PyPhi computations across formalisms.
+r"""Empirical scaling of PyPhi computations across formalisms.
 
-Times the per-stage cost of PyPhi's IIT computations on a family of
-stochastic-majority ring systems of growing size ``n``, fits the exponential
-growth rate, and writes the raw per-trial timings, aggregates, fitted rates,
-and figures. The purpose is to *confirm* the published IIT 3.0 complexity
-``O(n**5 3**n)`` (Mayner et al., 2018) and to measure the unpublished scaling
-of the IIT 4.0 and actual-causation paths.
+Times the per-stage cost of PyPhi's IIT computations on systems of growing size
+``n``, fits the exponential growth rate, and writes the raw per-trial timings,
+aggregates, fitted rates, and a figure. The purpose is to *confirm* the published
+IIT 3.0 complexity ``O(n**5 3**n)`` (Mayner et al., 2018) and to measure the
+unpublished scaling of the IIT 4.0 and actual-causation paths.
 
-The test system is a ring of ``n`` stochastic majority gates with bidirectional
-edges and self-loops: each unit's next state is a logistic function of the
-summed spins of its two neighbours and itself. The construction is deterministic
-in ``(n, beta)`` — no randomness — so results reproduce exactly. Wall-clock
-timing is itself noisy, so several trials are recorded per point and the raw
+Three families of systems are available with ``--family``. All units are ON.
+
+- ``ring`` (the default): ``n`` stochastic majority gates in a ring with
+  bidirectional edges and self-loops. Each unit's next state is a logistic
+  function of the summed spins of its two neighbours and itself. The construction
+  is deterministic in ``(n, beta)``.
+- ``sparse``: each unit has three inputs, one of them the previous unit, and each
+  of its transition probabilities is drawn uniformly at random. Trial ``t`` uses
+  seed ``t``.
+- ``random``: the same, but every unit is an input to every unit.
+
+Wall-clock timing is noisy, so several trials are recorded per point and the raw
 values are all saved.
 
 Run::
 
     uv run python benchmarks/complexity/scaling.py --max-seconds 120
 
-then embed the figures/tables it writes to ``benchmarks/complexity/results/``.
-This script is never run at docs-build time.
+Results are written to ``benchmarks/complexity/results/``. The timings in
+``docs/theory/computational-complexity.md`` come from three runs, with ``ring``,
+``sparse`` and ``random`` in place of ``FAMILY``::
+
+    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
+        --family FAMILY --formalisms IIT_4_0_2026 --stages sia ces complexes \
+        --n-max 16 --max-seconds 120 --run-label docs
+
+from one run for more structures of sparse networks, whose times vary the most::
+
+    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
+        --family sparse --formalisms IIT_4_0_2026 --stages ces \
+        --n-min 7 --n-max 8 --trials 12 --max-seconds 3600 --run-label docs_structures
+
+and from one run for the older formalisms::
+
+    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
+        --family ring --formalisms IIT_3_0 AC_2019 --stages sia ces complexes \
+        --n-max 9 --max-seconds 120 --run-label docs_iit3_ac
+
+The page reads the aggregate files when the documentation is built. The script
+itself is never run at that time.
 """
 
 from __future__ import annotations
@@ -27,7 +53,11 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import resource
+import subprocess
+import sys
 import time
+from collections.abc import Iterable
 from collections.abc import Iterator
 from dataclasses import asdict
 from dataclasses import dataclass
@@ -38,12 +68,22 @@ import pandas as pd
 
 import pyphi
 from pyphi import utils
+from pyphi.exceptions import UnresolvedCompositionError
 from pyphi.substrate import Substrate
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
 # Formalism version names understood by ``pyphi.analyze``.
 IIT_FORMALISMS = ("IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026")
+ACTUAL_CAUSATION = "AC_2019"
+PRESETS = {
+    "IIT_3_0": pyphi.iit3,
+    "IIT_4_0_2023": pyphi.iit4_2023,
+    "IIT_4_0_2026": pyphi.iit4_2026,
+}
+# Analyses of one system with ``pyphi.analyze``, and the search for complexes
+# among all systems with ``Substrate.complexes``.
+STAGES = ("sia", "ces", "complexes")
 
 
 def majority_ring(n: int, beta: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
@@ -74,6 +114,36 @@ def ring_substrate(n: int, beta: float = 4.0) -> Substrate:
     return Substrate(tpm, cm=cm, unit_labels=pyphi.examples.LABELS[:n])
 
 
+def random_substrate(n: int, seed: int) -> Substrate:
+    """Fully connected substrate with uniformly random transition probabilities."""
+    tpm = np.random.default_rng(seed).random((2**n, n))
+    return Substrate(tpm, unit_labels=pyphi.examples.LABELS[:n])
+
+
+def sparse_substrate(n: int, seed: int, n_inputs: int = 3) -> Substrate:
+    """Substrate in which each unit has a few inputs and random probabilities.
+
+    One input is the previous unit, which makes the network strongly connected. The
+    others are drawn at random from the remaining units.
+    """
+    rng = np.random.default_rng(seed)
+    factors, parents = [], []
+    for unit in range(n):
+        previous = (unit - 1) % n
+        others = [i for i in range(n) if i != previous]
+        drawn = rng.choice(others, size=min(n_inputs, n) - 1, replace=False)
+        inputs = sorted({previous, *(int(i) for i in drawn)})
+        p_on = rng.random((2,) * len(inputs))
+        factors.append(np.stack([1 - p_on, p_on], axis=-1))
+        parents.append(inputs)
+    return Substrate.from_factors(
+        factors, parents, unit_labels=pyphi.examples.LABELS[:n]
+    )
+
+
+SEEDED_FAMILIES = {"random": random_substrate, "sparse": sparse_substrate}
+
+
 @dataclass
 class Trial:
     """One timed computation."""
@@ -85,6 +155,16 @@ class Trial:
     seconds: float
     n_distinctions: int
     n_relations: int
+    phi: float | None = None
+    family: str = "ring"
+    seed: int | None = None
+    peak_rss_mb: float | None = None
+
+
+def _peak_rss_mb() -> float:
+    """Largest resident memory of this process so far, in megabytes."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / (1e6 if sys.platform == "darwin" else 1e3)
 
 
 def _counts(result: object) -> tuple[int, int]:
@@ -96,30 +176,59 @@ def _counts(result: object) -> tuple[int, int]:
     return n_d, n_r
 
 
+def _phi(result: object) -> float | None:
+    """φₛ of an analyzed system, or the largest φₛ among the complexes."""
+    if isinstance(result, tuple | list):
+        return max((float(complex_.phi) for complex_ in result), default=0.0)
+    phi = getattr(result, "phi", None)
+    return None if phi is None else float(phi)
+
+
 def time_stage(
-    substrate: Substrate,
-    state: tuple[int, ...],
     formalism: str,
     stage: str,
     n: int,
     trials: int,
+    family: str = "ring",
+    beta: float = 4.0,
 ) -> Iterator[Trial]:
-    """Time ``analyze(..., compute=stage)`` for ``trials`` fresh evaluations.
+    """Time a stage for ``trials`` fresh evaluations.
 
-    A fresh :class:`System` is built each trial (via ``analyze``), so no
-    repertoire cache carries over and every trial pays the full cost.
+    A fresh :class:`Substrate` is built each trial, so no cache carries over and
+    every trial pays the full cost. Every unit is on.
     """
+    state = (1,) * n
     for t in range(trials):
+        seed = t if family in SEEDED_FAMILIES else None
+        substrate = (
+            SEEDED_FAMILIES[family](n, t)
+            if family in SEEDED_FAMILIES
+            else ring_substrate(n, beta)
+        )
         start = time.perf_counter()
-        result = pyphi.analyze(substrate, state, formalism=formalism, compute=stage)
+        if stage == "complexes":
+            with pyphi.config.override(**PRESETS[formalism]):
+                result = substrate.complexes(state)
+        else:
+            result = pyphi.analyze(substrate, state, formalism=formalism, compute=stage)
         elapsed = time.perf_counter() - start
         n_d, n_r = _counts(result)
-        yield Trial(formalism, stage, n, t, elapsed, n_d, n_r)
+        yield Trial(
+            formalism,
+            stage,
+            n,
+            t,
+            elapsed,
+            n_d,
+            n_r,
+            phi=_phi(result),
+            family=family,
+            seed=seed,
+            peak_rss_mb=_peak_rss_mb(),
+        )
 
 
-def time_actual_causation(
-    n: int, beta: float, trials: int
-) -> Iterator[Trial]:
+def time_actual_causation(n: int, beta: float, trials: int) -> Iterator[Trial]:
     """Time an actual-causation account of the ring's all-on fixed point."""
     substrate = ring_substrate(n, beta)
     on = tuple([1] * n)
@@ -130,7 +239,7 @@ def time_actual_causation(
             start = time.perf_counter()
             pyphi.actual.account(transition)
             elapsed = time.perf_counter() - start
-            yield Trial("AC_2019", "account", n, t, elapsed, -1, -1)
+            yield Trial(ACTUAL_CAUSATION, "account", n, t, elapsed, -1, -1)
 
 
 def run(
@@ -139,6 +248,9 @@ def run(
     trials: int,
     n_min: int,
     n_max: int,
+    formalisms: Iterable[str] = (*IIT_FORMALISMS, ACTUAL_CAUSATION),
+    family: str = "ring",
+    stages: Iterable[str] = ("sia", "ces"),
 ) -> list[Trial]:
     """Sweep ``n`` per (formalism, stage), stopping each once a trial is slow.
 
@@ -148,25 +260,35 @@ def run(
     """
     pyphi.config.progress_bars = False
     results: list[Trial] = []
-    sweeps = [(f, stage) for f in IIT_FORMALISMS for stage in ("sia", "ces")]
-    sweeps.append(("AC_2019", "account"))
+    sweeps = [
+        (formalism, stage)
+        for formalism in formalisms
+        for stage in (("account",) if formalism == ACTUAL_CAUSATION else stages)
+    ]
+    # Load everything that is imported on first use before timing anything.
+    pyphi.analyze(ring_substrate(2), (1, 1))
     for formalism, stage in sweeps:
         for n in range(n_min, n_max + 1):
             if stage == "account":
                 gen = time_actual_causation(n, beta, trials)
             else:
-                substrate = ring_substrate(n, beta)
-                state = tuple([1] * n)
-                gen = time_stage(substrate, state, formalism, stage, n, trials)
+                gen = time_stage(formalism, stage, n, trials, family, beta)
             # Consume trials lazily so a single over-budget trial stops the
             # remaining (equally slow) trials at this n immediately.
             trs: list[Trial] = []
             over = False
-            for trial in gen:
-                trs.append(trial)
-                if trial.seconds > max_seconds:
-                    over = True
-                    break
+            try:
+                for trial in gen:
+                    trs.append(trial)
+                    if trial.seconds > max_seconds:
+                        over = True
+                        break
+            except UnresolvedCompositionError:
+                print(
+                    f"  -> stop {formalism}/{stage} at n={n}: unresolved ties",
+                    flush=True,
+                )
+                break
             results.extend(trs)
             median = float(np.median([t.seconds for t in trs]))
             print(
@@ -175,7 +297,9 @@ def run(
                 flush=True,
             )
             if over or median > max_seconds:
-                print(f"  -> stop {formalism}/{stage}: exceeded {max_seconds}s", flush=True)
+                print(
+                    f"  -> stop {formalism}/{stage}: exceeded {max_seconds}s", flush=True
+                )
                 break
     return results
 
@@ -243,19 +367,51 @@ def _versioned_path(base: Path) -> Path:
     return candidate
 
 
-def save(results: list[Trial], beta: float, trials: int) -> dict[str, Path]:
+def _cpu_model() -> str:
+    """The processor's model name, or an empty string if it can't be read."""
+    try:
+        if sys.platform == "darwin":
+            command = ["sysctl", "-n", "machdep.cpu.brand_string"]
+            return subprocess.run(
+                command, capture_output=True, text=True, check=True
+            ).stdout.strip()
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+def save(
+    results: list[Trial],
+    beta: float,
+    trials: int,
+    family: str = "ring",
+    run_label: str = "",
+) -> dict[str, Path]:
     """Write raw per-trial JSON, aggregate CSV, fitted rates, and metadata."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     df = pd.DataFrame([asdict(t) for t in results])
     label = f"beta{beta:g}_trials{trials}"
+    if family != "ring":
+        label = f"{family}_trials{trials}"
+    if run_label:
+        label = f"{label}_{run_label}"
 
     raw_path = _versioned_path(RESULTS_DIR / f"scaling_{label}.raw.json")
     meta = {
         "beta": beta,
         "trials": trials,
-        "construction": "stochastic majority ring (deterministic in n, beta)",
+        "family": family,
+        "construction": {
+            "ring": "stochastic majority ring (deterministic in n, beta)",
+            "random": "fully connected, uniformly random probabilities (seed = trial)",
+            "sparse": "3 inputs per unit, uniformly random probabilities (seed = trial)",
+        }[family],
         "platform": platform.platform(),
         "processor": platform.processor(),
+        "cpu": _cpu_model(),
         "python": platform.python_version(),
         "pyphi_version": getattr(pyphi, "__version__", "unknown"),
     }
@@ -264,8 +420,9 @@ def save(results: list[Trial], beta: float, trials: int) -> dict[str, Path]:
     )
 
     agg = (
-        df.groupby(["formalism", "stage", "n"])
+        df.groupby(["family", "formalism", "stage", "n"])
         .agg(
+            n_trials=("seconds", "size"),
             seconds_median=("seconds", "median"),
             seconds_min=("seconds", "min"),
             seconds_max=("seconds", "max"),
@@ -294,7 +451,12 @@ FORMALISM_LABELS = {
     "IIT_4_0_2026": "IIT 4.0",
     "AC_2019": "Actual causation",
 }
-STAGE_LABELS = {"sia": "SIA", "ces": "CES", "account": "account"}
+STAGE_LABELS = {
+    "sia": "SIA",
+    "ces": "CES",
+    "complexes": "complexes",
+    "account": "account",
+}
 
 
 def set_plot_theme() -> None:
@@ -379,6 +541,15 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--n-min", type=int, default=2)
     parser.add_argument("--n-max", type=int, default=9)
+    parser.add_argument(
+        "--formalisms",
+        nargs="+",
+        choices=(*IIT_FORMALISMS, ACTUAL_CAUSATION),
+        default=(*IIT_FORMALISMS, ACTUAL_CAUSATION),
+    )
+    parser.add_argument("--stages", nargs="+", choices=STAGES, default=("sia", "ces"))
+    parser.add_argument("--family", choices=("ring", *SEEDED_FAMILIES), default="ring")
+    parser.add_argument("--run-label", default="", help="added to the file names")
     parser.add_argument("--plot-only", type=Path, default=None)
     args = parser.parse_args()
 
@@ -386,8 +557,17 @@ def main() -> None:
         plot(args.plot_only)
         return
 
-    results = run(args.max_seconds, args.beta, args.trials, args.n_min, args.n_max)
-    paths = save(results, args.beta, args.trials)
+    results = run(
+        args.max_seconds,
+        args.beta,
+        args.trials,
+        args.n_min,
+        args.n_max,
+        args.formalisms,
+        args.family,
+        args.stages,
+    )
+    paths = save(results, args.beta, args.trials, args.family, args.run_label)
     plot(paths["agg"])
 
 

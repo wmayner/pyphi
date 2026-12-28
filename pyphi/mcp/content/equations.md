@@ -49,9 +49,9 @@ specified state, `sia.intrinsic_information` for ii(s).
 - Eq. 7 — intrinsic cause information `ii_c(s, s̄)` (uses a backward,
   Bayes-derived selectivity term).
 - Eqs. 8–9 — the unconstrained cause probability and the Bayes inversion.
-- Eqs. 10–11 — informativeness is the log term; a system has cause–effect power
+- Eqs. 10–11 — informativeness is the log term; a system has cause-effect power
   when it raises a state's probability above chance.
-- Eqs. 12–13 — the **maximal cause–effect state** is the `argmax` of this
+- Eqs. 12–13 — the **maximal cause-effect state** is the `argmax` of this
   quantity over candidate states, and its value at that state is what PyPhi
   reports as the intrinsic specification.
 
@@ -89,7 +89,7 @@ specified state, `sia.intrinsic_information` for ii(s).
 - Eqs. 39–44 — partitioned probabilities and `φ_e(m, Z)`, `φ_c(m, Z)`.
 - Eqs. 45–46 — the maximally irreducible purview (exclusion).
 - Eq. 47 — `φ_d(m) = min(φ_c(m), φ_e(m))`.
-- Eq. 48 — the set of distinctions congruent with the system's cause–effect
+- Eq. 48 — the set of distinctions congruent with the system's cause-effect
   state.
 
 **Composition: relations**
@@ -98,11 +98,11 @@ specified state, `sia.intrinsic_information` for ii(s).
   purview units, times the joint-overlap size, minimized over the relation's
   distinctions).
 
-**Cause–effect structures and Φ**
+**Cause-effect structures and Φ**
 - Eq. 56 — `R(D)`, the set of all relations (φ_r > 0) among a set of
   distinctions D.
-- Eq. 57 — a cause–effect structure `C(D) = D ∪ R(D)`.
-- Eq. 58 — the **Φ-structure**: the cause–effect structure specified by a
+- Eq. 57 — a cause-effect structure `C(D) = D ∪ R(D)`.
+- Eq. 58 — the **Φ-structure**: the cause-effect structure specified by a
   complex.
 - Eq. 59 — the structure integrated information `Φ = Σ φ`, the plain sum over
   all distinctions and relations of the Φ-structure.

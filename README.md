@@ -19,171 +19,114 @@
 [![Documentation][docs-badge]][docs-url]
 [![Open in Colab][colab-badge]][colab-url]
 
-PyPhi is a Python platform for research in [Integrated Information Theory
-(IIT)](https://www.iit.wiki). Its core task is computing
-**Φ** (integrated information) and the **cause–effect structure** a system
-specifies; around that it provides a broad toolkit for the analyses IIT
-research needs (see [Beyond Φ](#beyond-φ)).
-
-Given a **substrate** — a network of interacting units defined by its
-transition probabilities — and a **state**, PyPhi computes:
-
-- **φ_s**, the system integrated information — whether a set of units exists
-  as one integrated whole — by finding the partition that makes the least
-  difference;
-- the **cause–effect structure** (**Φ-structure**): the **distinctions**
-  (irreducible mechanisms) a system specifies and the **relations** that bind
-  them, whose total is **Φ**, the structure integrated information.
-
-It implements **IIT 4.0** ([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465);
-[Mayner, Marshall & Tononi, 2026](https://doi.org/10.3390/e28040410)).
-
-## Installation
-
-> **PyPhi 2.0 preview** · These examples use the development API.
-> For the published 1.x series, pair `pyphi==1.2.0` with the
-> [1.2.0 documentation](https://pyphi.readthedocs.io/en/1.2.0/).
-> See the [migration guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html)
-> when upgrading.
-
-For a reproducible example, use Git and [uv](https://docs.astral.sh/uv/) in an empty directory.
-
-```bash
-uv init --bare --python 3.13
-uv add "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
-uv run python
-```
-
-With pip, activate a fresh Python 3.13 or 3.14 environment and run
-
-```bash
-python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
-python
-```
-
-For optional features, replace `pyphi` before the `@` with e.g.
-`pyphi[visualize,emd]`. See [platforms and extras](https://pyphi.readthedocs.io/en/latest/platforms.html).
-
-[First computation](https://pyphi.readthedocs.io/en/latest/getting-started/index.html) ·
-[Contribute](https://github.com/wmayner/pyphi/blob/main/docs/contributing.md) ·
-[Ask a question](https://github.com/wmayner/pyphi/discussions/categories/q-a)
+PyPhi is a Python library for [Integrated Information Theory](https://www.iit.wiki)
+(IIT), a theory of consciousness. You describe a small network of interacting
+units and the state it is in. PyPhi finds which of the units form one whole, and
+works out the structure of causes and effects within it.
 
 ## Example
 
 ```python
 import pyphi
 
-# The example system from the IIT 4.0 paper (Fig. 1A).
+# The network of Fig. 1A in the IIT 4.0 paper, with A OFF and B and C ON
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-state = (0, 1, 1)
+analysis = pyphi.analyze(substrate, state=(0, 1, 1), subset=("A", "B"))
 
-# Analyze the candidate system {A, B} in that state.
-analysis = pyphi.analyze(substrate, state, subset=(0, 1))
-
-print(analysis.phi)      # system integrated information, φ_s ≈ 0.04
-print(analysis.big_phi)  # structure integrated information, Φ ≈ 1.56
+print(analysis.phi)            # φₛ ≈ 0.04
+print(analysis.big_phi)        # Φ ≈ 1.56
+print(analysis.distinctions)   # what each part of the system specifies
 ```
 
-The result carries the full Φ-structure — its distinctions, relations, and the
-minimum-information partition. Try the [IIT 4.0 demo notebook in Google
-Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
-with a Python 3.13+ kernel, or see the
-[documentation](https://pyphi.readthedocs.io/en/latest/) for a complete
-walkthrough.
+The three units of this network are connected in a loop, but in this state they form two
+wholes: C by itself, and the pair of A and B. `substrate.complexes((0, 1, 1))` finds them.
 
-## What's new in 2.0
+**φₛ**, the system integrated information, measures how strong a candidate a set of
+units is for existing as one whole. **Φ**, the structure integrated information, is
+the size of the structure within it: the sum over its *distinctions*, which are causes
+and effects of the units and of groups of units, and the *relations* among them.
 
-PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
+The [first analysis](https://pyphi.readthedocs.io/en/latest/getting-started/index.html)
+in the documentation goes through this example step by step. You can also try
+PyPhi in your browser with the [demo notebook on Google
+Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb).
 
-- **IIT 4.0 (2026) default & multi-formalism presets**: first-class support for
-  IIT 4.0 (2026), IIT 4.0 (2023), IIT 3.0, and actual causation.
-- **Analysis across scales**: macro units, the intrinsic-unit criteria and a
-  bounded search over grains (Marshall et al., 2026).
-- **Relations without enumeration**: the number of relations, their summed φ
-  and their degree spectrum in closed form.
-- **Multi-valued units**, a compact factored TPM that stores each unit over its
-  inputs alone, exact matching, and estimation of a substrate from data.
-- **Results that explain, display, save and export themselves**, and an MCP
-  server for AI assistants.
-- **Faster exact partition searches & large-system scaling**: exact system
-  φ_s reaches 10 units in under a second and 18 units (8.05 quadrillion
-  cuts) in 4.5 min to about an hour on one core, depending on the substrate,
-  via O(4ⁿ) Dinkelbach–DP, and full cause–effect structures
-  reach 7–9 units in seconds; opt-in `mip_search="UPPER_BOUND"` and scoped
-  partial Φ-structures (`CESScope.up_to_order(...)`) scale to 18 dense
-  units and 100–400 sparse units.
+## Installation
 
-See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
-for a scannable overview of the new API, capabilities, reliability fixes, and
-exact performance benchmarks (or the [migration
-guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html) if
-you're upgrading from PyPhi 1.x).
+> This page describes the preview of **PyPhi 2.0**, which computes IIT 4.0. The
+> release on PyPI is still 1.x, which computes IIT 3.0 and has [its own
+> documentation](https://pyphi.readthedocs.io/en/1.2.0/).
 
-## Beyond Φ
+PyPhi 2.0 needs Python 3.13 or later and Git. With pip, in a new environment:
 
-Around the core Φ and cause–effect-structure computations, PyPhi is a toolkit
-for IIT research:
+```bash
+python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+```
 
-- **Actual causation** — which specific past events actually caused a given
-  present event, and which effects it will actually cause (Albantakis et al.,
+With [uv](https://docs.astral.sh/uv/), in an empty directory:
+
+```bash
+uv init --bare --python 3.13
+uv add "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+```
+
+For plots and other optional features, replace `pyphi` before the `@` with
+`pyphi[visualize]`. [Platforms and
+extras](https://pyphi.readthedocs.io/en/latest/platforms.html) lists them all.
+
+## What PyPhi can do
+
+- **Analyze a system.** Compute φₛ, the distinctions and relations, and Φ under IIT 4.0
+  ([Albantakis et al. 2023](https://doi.org/10.1371/journal.pcbi.1011465); [Mayner,
+  Marshall & Tononi 2026](https://doi.org/10.3390/e28040410)). Earlier versions
+  of the theory are included.
+- **Find the complexes of a network**: the sets of units that form one whole, according
+  to IIT.
+- **Work across scales.** Search over groups of units and longer time steps for
+  the grain at which a system exists (Marshall et al. 2026).
+- **Trace actual causes.** Ask what caused a particular event (Albantakis et al.
   2019).
-- **Matching and perception** — quantify how well a system's cause–effect
-  structure matches the causal structure of its environment, the basis of
-  perception and intrinsic meaning in IIT (Mayner et al., 2024).
-- **Macro and micro scales** — coarse-grain or black-box a substrate to
-  analyze integrated information at different spatial and temporal scales.
-- **Analytical bounds** — bound Φ and its components from above without the
-  full combinatorial computation (Zaeemzadeh & Tononi, 2024).
-- **Parameter sweeps** — evaluate many substrates, states, or configurations in
-  one call, with optional parallelism.
-- **Estimating substrates from data** — infer a substrate, with epistemic
-  uncertainty, from observed state transitions.
-- **Simulating dynamics** — settle a substrate to its most probable next states
-  or sample stochastic trajectories.
-- **Substrate generation** — build substrates from a library of unit
-  mechanisms, weight matrices, or Ising models.
-- **Visualization** — plot connectivity, repertoires, and Φ-structures
-  (requires the `visualize` extra).
-- **Export and interop** — export results to pandas DataFrames or xarray, and
-  substrates to networkx, GraphML, or a two-timeslice dynamic Bayesian network.
-- **Saving and loading** — persist any result to disk (JSON or msgpack,
-  gzip-compressed when the path ends in `.gz`) and reload it later.
+- **Measure perception and matching.** Quantify how a system's structure matches
+  its environment (Mayner, Juel & Tononi 2024).
+- **Start from data.** Estimate a network, and the uncertainty of its φ, from
+  recorded activity.
+- **Run many analyses** over states, subsets and parameters, on a laptop or a
+  cluster.
+
+By default, the computation is exact, and its cost grows faster than
+exponentially with the number of units. On one core and within a few minutes,
+PyPhi can compute the φₛ of a system of about 16 units, or the complete
+structure of one of about 8. [Estimate the
+cost](https://pyphi.readthedocs.io/en/latest/howto/estimate-cost.html) before
+a large analysis.
 
 ## Documentation
 
-- [Getting started](https://pyphi.readthedocs.io/en/latest/getting-started/index.html)
-  walks through installation and a first computation.
-- [Latest development version](https://pyphi.readthedocs.io/en/latest/)
-- Documentation for any object is also available in the interpreter with the
-  `help` function.
+- [Getting started](https://pyphi.readthedocs.io/en/latest/getting-started/index.html):
+  installation and a first analysis
+- [How-to guides](https://pyphi.readthedocs.io/en/latest/howto/index.html): your own
+  network, reading a result, plots, large systems
+- [Theory](https://pyphi.readthedocs.io/en/latest/theory/index.html): each quantity of
+  IIT 4.0 beside the code that computes it
+- [Reference](https://pyphi.readthedocs.io/en/latest/reference/index.html): the API,
+  options, examples and error messages
+- [Migration](https://pyphi.readthedocs.io/en/latest/migration/index.html): what is new
+  in 2.0, and how to port code from PyPhi 1.x
 
-### For AI assistants
+### AI assistants
 
-[IIT Expert](https://learniit.org), a work in progress, helps an assistant
-answer questions about the theory from IIT's primary literature, citing where
-each claim comes from. In Claude Code:
+PyPhi includes an [MCP
+server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html) with which
+an assistant can build networks, estimate costs and run analyses. [IIT
+Expert](https://learniit.org) answers questions about the theory from its primary
+literature. [Use PyPhi with an AI
+assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
+explains how to set up both.
 
-```
-claude plugin marketplace add wmayner/iit-expert-plugin
-claude plugin install iit-expert@iit-expert
-```
-
-[Use PyPhi with an AI assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
-covers Codex, Cursor, claude.ai and Claude Desktop.
-
-PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html)
-(install the `mcp` extra, then run `pyphi-mcp install`) that gives an assistant
-tools for building substrates, estimating cost, and running analyses, along with
-the theory reference it needs to interpret results. The documentation site is
-also readable without it:
-
-- <https://pyphi.readthedocs.io/en/latest/llms.txt> lists every page with a
-  one-line summary; `llms-full.txt` at the same location is the whole site as
-  one markdown file.
-- Every page's MyST source is served under `_sources/`, for example
-  <https://pyphi.readthedocs.io/en/latest/_sources/theory/conditional-independence.md.txt>.
-- <https://pyphi.readthedocs.io/en/latest/objects.inv> is the intersphinx
-  inventory that maps API names to their pages.
+For a program that reads the documentation,
+[llms.txt](https://pyphi.readthedocs.io/en/latest/llms.txt) lists every page, and
+[llms-full.txt](https://pyphi.readthedocs.io/en/latest/llms-full.txt) contains
+all of them in one file.
 
 ## Contributing and support
 

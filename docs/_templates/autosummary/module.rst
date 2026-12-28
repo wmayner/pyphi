@@ -51,14 +51,14 @@
    {% endblock %}
 
 {% block modules %}
-{% if modules %}
+{% for item in modules if fullname ~ "." ~ item not in internal_modules %}
+{%- if loop.first %}
 .. rubric:: Submodules
 
 .. autosummary::
    :toctree:
    :recursive:
-{% for item in modules %}
+{% endif %}
    {{ item }}
 {%- endfor %}
-{% endif %}
 {% endblock %}

@@ -1,39 +1,32 @@
 ---
 name: pyphi
 description: >-
-  Use when writing, reading, or running any code that imports pyphi — building
-  a Substrate or a TPM, calling analyze(), estimating cost before an
-  expensive run, or saving results reproducibly. Covers the
-  PyPhi 2.0 API and the MCP server's tools. PyPhi 2.0 renamed most of the
-  pre-2.0 surface with no aliases, so code written from memory of older
-  versions will not run.
+  Use when writing, reading, or running any code that imports pyphi: building
+  a Substrate or a transition probability matrix, calling analyze(), estimating
+  the cost of a long run, or saving results. Covers the PyPhi 2.0 API and the
+  tools of PyPhi's MCP server. PyPhi 2.0 renamed most of PyPhi 1.x without
+  aliases, so code written from memory of older versions doesn't run.
 ---
 
 # PyPhi
 
-PyPhi computes Integrated Information Theory quantities. For what the theory
-says, use the `iit-expert` skill from the IIT Expert plugin
-(`pyphi-mcp install` offers it; see https://learniit.org/install); this one is
-about the software.
+PyPhi computes the quantities of Integrated Information Theory (IIT). This skill is about the
+software. For questions about the theory, use the `iit-expert` skill of the IIT Expert plugin
+(`pyphi-mcp install` offers it; see https://learniit.org/install).
 
-## Use the server for exploration
+`references/` has one file per topic. Read the one that the task needs. This page has what goes
+wrong most often without them.
 
-Where the PyPhi MCP server is connected, drive it through its tools rather than
-writing a script. They refuse runs too large to finish and keep φₛ and Φ
-apart. Where it is not connected,
-`pyphi-mcp install` registers it.
+## The server or a script
 
-The server holds results in memory, and they are gone when the session ends.
-Its only files are the figures `plot` writes under the system's temporary
-directory and the campaign directories the campaign tools write where they are
-told. Anything that has to be reproducible belongs in a script — see
-Reproducible work below.
+If PyPhi's MCP server is connected, use its tools to explore. They refuse analyses that could take
+hours, and they keep φₛ and Φ apart. If it isn't connected, `pyphi-mcp install` sets it up.
 
-## The 2.0 API
+The server keeps results in memory until it stops. Write a script for anything that has to be
+kept, repeated or cited (`references/reproducible-work.md`), and for the tasks that the tools don't
+cover, such as the search for complexes, sweeps or actual causation (`references/workflows.md`).
 
-PyPhi 2.0 renamed most of the pre-2.0 surface and shipped no aliases, so code
-written from memory of PyPhi 1.x raises `ImportError`. The full table is
-`references/migration.md`. The essentials:
+## The API of version 2.0
 
 ```python
 import pyphi
@@ -41,87 +34,63 @@ import pyphi
 substrate = pyphi.Substrate(tpm, cm=cm, unit_labels=labels)
 analysis = pyphi.analyze(substrate, state)
 
-analysis.phi           # φₛ, system integrated information
-analysis.ces           # the Φ-structure
-analysis.big_phi       # Φ, structure integrated information (same as analysis.ces.big_phi)
+analysis.phi        # φₛ, system integrated information
+analysis.big_phi    # Φ, structure integrated information
+analysis.ces        # the distinctions and relations
+analysis.explain()  # what determines φₛ, and how close the alternatives were
 ```
 
-`pyphi.Network` is now `pyphi.Substrate`, `pyphi.Subsystem` is now
-`pyphi.System`, `pyphi.Node`/`NodeLabels` are now `pyphi.Unit`/`UnitState`/
-`UnitLabels`, and the whole `pyphi.compute` module is replaced by
-`pyphi.analyze`. For state time series with repeated states, use
-`pyphi.analyze_trajectory`; to enable multi-core parallelism uniformly, set
-`pyphi.config.parallel = True`. For sparse substrates above 63 units, build
-with `pyphi.Substrate.from_factors(factors, parents=...)`. Call
-`analysis.explain()` for typed diagnostic findings and `a.diff(b)` for
-structured result deltas. See `references/workflows.md` for modeling, matching,
-macro grain search, and workflow drivers.
+`pyphi.Network` is now `pyphi.Substrate`, `pyphi.Subsystem` is now `pyphi.System`, and
+`pyphi.analyze` replaces the module `pyphi.compute`. The old names raise an error.
+`references/migration.md` has all of them.
 
-**One rename is silent.** The old `CauseEffectStructure` is now
+**One change raises no error.** The old `CauseEffectStructure` is now
 `pyphi.models.Distinctions`, and the old `PhiStructure` is now
-`pyphi.models.CauseEffectStructure`. The same words point at different objects,
-so unported code can import successfully and mean something else. Check every
-occurrence of either name.
+`pyphi.models.CauseEffectStructure`. Old code that imports `CauseEffectStructure` still runs, but
+gets another object. Check every use of this name.
 
-Compare φ values with `pyphi.numerics.eq`, not `==`.
+## What goes wrong most often
 
-## Pin the formalism in scripts
+- **The order of states.** States are little-endian: the first unit changes fastest, so the rows of
+  a matrix for three units are (0,0,0), (1,0,0), (0,1,0), and so on. A matrix in another order looks
+  right and gives wrong results. PyPhi can't notice it, and a symmetric network doesn't reveal it.
+  After building a matrix, check a state for which you know what should happen next
+  (`references/building-systems.md`).
+- **φₛ and Φ.** They are different quantities. φₛ says how much a system exists as one whole. Φ
+  is the sum of φ over its distinctions and relations. Never report one as the other.
+- **Networks without noise.** If all probabilities are 0 or 1, φₛ is 0 in the current version of
+  IIT. That is correct, but often not what the user expects.
+- **The version of IIT.** In a script, apply a complete preset. Then a `pyphi_config.yml` in the
+  working directory or a later change of the defaults can't change the numbers:
 
-PyPhi computes IIT by default. A script should still pin it with the complete
-preset, so that a `pyphi_config.yml` in the working directory or a later
-change to PyPhi's defaults cannot change its numbers:
+  ```python
+  with pyphi.config.override(**pyphi.iit4_2026):
+      analysis = pyphi.analyze(substrate, state)
+  ```
 
-```python
-with pyphi.config.override(**pyphi.iit4_2026):
-    analysis = pyphi.analyze(substrate, state)
-```
+  In a text, call the theory IIT. Mention a version only if the result was computed with an
+  earlier one (`references/configuration.md`).
+- **Comparing values.** Use `pyphi.numerics.eq(a, b)`, not `a == b`.
 
-When you report a number, call its theory IIT. Name a version only when the
-number was computed under an earlier one, which PyPhi supports for reproducing
-published results; `references/configuration.md` covers them.
+`references/gotchas.md` has more, and `references/interpreting-results.md` explains how to put a
+result into words.
 
-## States are little-endian
+## Before a long run
 
-The first unit is the least significant bit, so `(1, 0, 0)` is the first unit
-on and the rest off. Reversing this produces a well-formed, wrong answer.
-
-## Estimate before running
-
-Analyses are superexponential in substrate size. `pyphi.estimate_analysis`
-takes a few seconds to count the work, without computing any φ — call it
-before any run over more than a handful of units.
+The work grows faster than exponentially with the number of units. On one core, these take
+minutes: φₛ of a system of 16 units, the complete structure of a system of 8 units, and all
+complexes of a network of 12 units. `pyphi.estimate_analysis` takes a few seconds to count the
+work, without computing any φ. Call it before you analyze a system of more than about six units:
 
 ```python
 print(pyphi.estimate_analysis(substrate))
 ```
 
-Past exact ceilings (~18u exact φₛ, ~7–9u exact full CES), opt into
-`pyphi.config.override(mip_search="UPPER_BOUND")` for heuristic partition
-search. `sia.partition_score` bounds the minimum score before the cap at
-the reported specified state. Use `scope=pyphi.CESScope.up_to_order(k)`
-for partial Φ-structures and check `ces.big_phi_is_lower_bound` before
-claiming a lower bound.
-See `references/performance.md`.
+If a system is too large, you can compute a part of its structure
+(`scope=pyphi.CESScope.up_to_order(2)`) or an approximate φₛ (`mip_search="UPPER_BOUND"`). Tell the
+user what such a result leaves out. `references/performance.md` explains both.
 
-## Building a substrate
+## The documentation
 
-`references/building-systems.md` has the procedure. The trap worth stating
-here: a transition probability matrix built with its axes in the wrong order is
-still well-formed, and a symmetric test network will not catch it. After
-building one, check that a known state's transition comes back the way you
-expect before trusting anything computed from it.
-
-## Reproducible work
-
-`references/reproducible-work.md` has the detail. In short: seed a generator
-instance with `np.random.default_rng(seed)` rather than seeding the global one;
-save with `pyphi.provenance.save_json`, `save_npz` or `save_dataframe`, which
-put the parameters in the filename, refuse to overwrite, and embed the
-provenance; and save per-trial values alongside any summary computed from them.
-
-## References
-
-`references/` holds one file per reference topic. Read the one the task calls
-for rather than all of them. For anything they do not cover, the documentation
-site is readable directly: `references/documentation.md` gives its `llms.txt`,
-per-page markdown sources, and API inventory.
+`references/documentation.md` says where to find what at https://pyphi.readthedocs.io, and how to
+read it with a program. In Python, `help(pyphi.analyze)` shows the description of a function.

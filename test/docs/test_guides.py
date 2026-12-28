@@ -25,6 +25,28 @@ def _example(path: Path, marker: str) -> str:
     return source
 
 
+@pytest.mark.parametrize(
+    "page", [DOCS / "index.md", ROOT / "README.md"], ids=["home-page", "readme"]
+)
+def test_first_example_and_figure_show_the_computed_values(page):
+    source = _example(page, "pyphi.analyze(")
+    env = {}
+    with pyphi.config.override(**pyphi.iit4_2026):
+        exec(source, env)
+        complexes = env["substrate"].complexes((0, 1, 1))
+    # Both pages say that the network forms two wholes: C, and A with B.
+    assert [complex_.unit_indices for complex_ in complexes] == [(2,), (0, 1)]
+    analysis = env["analysis"]
+    assert f"# φₛ ≈ {analysis.phi:.2f}" in source
+    assert f"# Φ ≈ {analysis.big_phi:.2f}" in source
+    figure = (DOCS / "_templates/home-figure.html").read_text(encoding="utf-8")
+    assert f"≈ {analysis.phi:.2f}<" in figure
+    assert f">Φ ≈ {analysis.big_phi:.2f}<" in figure
+    distinctions = len(analysis.distinctions)
+    relations = analysis.relations.num_relations()
+    assert f">{distinctions} distinctions, {relations} relations<" in figure
+
+
 @skip_if_no_emd_backend
 @pytest.mark.parametrize(
     "guide",
@@ -55,7 +77,7 @@ def test_substrate_modeler_port_preserves_the_tpm_and_formalism():
     guide = DOCS / "migration/from-substrate-modeler.md"
     env = {}
     with pyphi.config.override(**pyphi.iit4_2026):
-        exec(_example(guide, "unit_functions="), env)
+        exec(_example(guide, "substrate = create_substrate("), env)
     expected = pyphi.examples.basic_substrate()
     np.testing.assert_array_equal(
         np.asarray(env["substrate"].tpm), np.asarray(expected.tpm)
@@ -87,14 +109,12 @@ def test_campaign_quick_start(tmp_path, monkeypatch):
     env = {}
     with pyphi.config.override(**pyphi.iit4_2026):
         for marker in (
-            "plan = Campaign.sweep(",
-            "quick = campaign.prepare(",
+            'states="all",\n    jobs=3',
             "camp.run(task_ids=",
         ):
             exec(_example(CAMPAIGNS, marker), env)
     assert len(env["results"]) == 12
-    assert env["camp"].n_tasks == 1
-    assert env["quick"].n_tasks == 4
+    assert env["camp"].n_tasks == 3
 
 
 @pytest.mark.parametrize("backend", ["SlurmBackend", "HTCondorBackend"])
@@ -102,6 +122,6 @@ def test_campaign_staging(tmp_path, monkeypatch, backend):
     monkeypatch.chdir(tmp_path)
     env = {}
     with pyphi.config.override(**pyphi.iit4_2026):
-        exec(_example(CAMPAIGNS, "plan = Campaign.sweep("), env)
+        exec(_example(CAMPAIGNS, 'camp = plan.write("my-campaign")'), env)
         exec(_example(CAMPAIGNS, f"camp.stage({backend}("), env)
     assert (tmp_path / "my-campaign/remaining.txt").exists()
