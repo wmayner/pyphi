@@ -64,7 +64,12 @@ different structures have the same Φ, and the one you get is only a representat
   showed the current state. Under IIT 3.0, `sia.current_state` is the state of the system,
   where rc3 gave the state of the whole substrate.
 - **Partitions** have the same short description in all tables, such as
-  `2 parts: {AB,C}; cut C→A, C→B`.
+  `2 parts: AB | C; cut C→A, C→B`.
+- **Labels** of several letters are separated by commas in a set of units: `V1,MT`, where rc3
+  wrote `V1MT`. Single letters are still joined, as in `AB`. The state of a unit whose label
+  has no letters is a subscript, as in `7₀`.
+- **`a.diff(b)`** lists a relation whose φ changed as `relation_changed`, where rc3 listed it
+  as lost and as gained.
 - **`sia.runner_up`** is `None` if the search stopped early at a partition with
   $\varphi_s = 0$, because it can't know the second-best partition then. For the current
   version of IIT, its values are those before the requirement for intrinsic information.
@@ -130,7 +135,16 @@ different structures have the same Φ, and the one you get is only a representat
 | `SystemIrreducibilityAnalysis.to_pandas()` column `system` | `subset` |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` |
 | `AnalysisEstimate.compute == "full"` | `None`, as the `compute=` argument spells the full analysis |
-| Matplotlib helpers returned a graph, a figure, axes or a tuple depending on the helper | all return `(fig, ax)`; `plot_repertoires` no longer returns the repertoires and `plot_system` no longer returns a graph |
+
+### Plots
+
+| Release candidates | 2.0 |
+| --- | --- |
+| The Matplotlib plots returned a graph, a figure, axes or a tuple | all return `(fig, ax)`; `plot_repertoires` no longer returns the repertoires and `plot_system` no longer returns a graph |
+| `plot_system`, `plot_graph` and `ising.plot_sigmoid` drew into the current axes | they make a new figure; give `ax=` to draw into yours |
+| `plot_tpm(tpm, (5, 5))` and other options given by position | keyword-only, as in `plot_tpm(tpm, figsize=(5, 5))` |
+| `fig=` in `plot_tpm`, `plot_dynamics` and `plot_distribution` | removed; use `ax=` |
+| `plot_distribution(..., label=, labels=)` | `unit_labels=` (the labels of the units, as a sequence) and `series_labels=` |
 
 ### Workflows
 

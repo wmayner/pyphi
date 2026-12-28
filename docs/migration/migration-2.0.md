@@ -385,5 +385,5 @@ get the same values.
 | `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `infrastructure.parallel`, `parallel_workers`, `parallel_backend` |
 | `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION`, `PARALLEL_RELATION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
 | `RAY_CONFIG` | removed |
-| `LABEL_SEPARATOR` | `infrastructure.label_separator` |
+| `LABEL_SEPARATOR` | `infrastructure.label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
 | `VALIDATE_JSON_VERSION` | removed |

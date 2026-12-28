@@ -23,6 +23,12 @@ The example has four units in two pairs: A and B, and C and D. The units of a pa
 likely to turn ON when both units of the other pair are ON:
 
 ```{code-cell} python
+:tags: [remove-cell]
+
+%run ../_ext/plotly_html.py
+```
+
+```{code-cell} python
 import numpy as np
 import pyphi
 
@@ -93,7 +99,12 @@ for system in sorted(others, key=lambda system: system.phi, reverse=True)[:3]:
     print(round(float(system.phi), 4), units)
 ```
 
-The next best systems consist of the same two groups, but with other mappings.
+The next best systems consist of the same two groups, but with other mappings. A plot shows
+the 25 best, with the mapping of each group in parentheses:
+
+```{code-cell} python
+result.plot()
+```
 
 Two rows on the card of the result need an explanation:
 

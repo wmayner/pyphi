@@ -24,8 +24,9 @@ concepts. Which fields are present depends on what was computed.
 | `summary.reading_status` | `unique`, or else some mechanism has several equally good causes or effects |
 
 In labels, uppercase is a unit that is ON and lowercase one that is OFF. A unit with more
-than two states has its state as a subscript, as in `A₂`. The states in a purview are the
-ones that the mechanism *specifies*. The current states can be different.
+than two states has its state as a subscript, as in `A₂`, and so does one whose label has no
+letters, as in `7₀`. The states in a purview are the ones that the mechanism *specifies*. The
+current states can be different.
 
 By default, PyPhi calculates the number of relations and the sum of their φ without listing
 them. `inspect` can't show single relations then. Say so instead of inventing them.
