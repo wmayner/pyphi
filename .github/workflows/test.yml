@@ -67,11 +67,10 @@ jobs:
       - name: Run tests with coverage
         if: env.COLLECT_COVERAGE == 'true'
         # Python 3.14 supports branch measurement with sys.monitoring.
-        # Run timing budgets only in the five uninstrumented jobs.
         env:
           COVERAGE_CORE: sysmon
         run: |
-          uv run --no-sync pytest --tb=short -v -m "not perf" --cov --cov-report=xml
+          uv run --no-sync pytest --tb=short -v --cov --cov-report=xml
           uv run --no-sync python - <<'PY'
           from xml.etree import ElementTree
           report = ElementTree.parse("coverage.xml").getroot()

@@ -22,6 +22,8 @@ from pyphi import examples
 from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.formalism.iit4 import _cause_purviews
+from pyphi.formalism.iit4 import _effect_purviews
 from pyphi.utils import powerset
 
 
@@ -727,6 +729,50 @@ def test_effect_probability_respects_the_given_mechanism_state(system):
             Direction.EFFECT, mechanism, purview, outcome, mechanism_state=state
         )
         assert actual == expected[outcome]
+
+
+def _parity_case(state):
+    """Nine units that read the parity of all nine, and all of their purviews.
+
+    Unit i is on with probability (2i + 1)/32 after an even number of active units, and
+    with 1 minus that after an odd number.
+    """
+    even_on = np.arange(1, 18, 2) / 32
+    odd = np.array([i.bit_count() % 2 for i in range(1 << 9)])[:, None]
+    substrate = Substrate(np.where(odd, 1 - even_on, even_on))
+    units = tuple(range(9))
+    system = System(substrate, (state,) * 9)
+    return even_on, system, units, tuple(powerset(units, nonempty=True))
+
+
+def test_effect_repertoires_of_parity_units():
+    """With all units off, the parity is even. On average, half of the states are odd."""
+    with config.override(**presets.iit4_2026):
+        even_on, system, units, purviews = _parity_case(state=0)
+        repertoires = _effect_purviews.by_purview(system, units, purviews)
+        for purview in purviews:
+            constrained, unconstrained = repertoires(purview)
+            on = even_on[list(purview)]
+            states = np.indices((2,) * len(purview)).reshape(len(purview), -1).T
+            # These products have few digits, so they are exact.
+            expected = np.where(states, on, 1 - on).prod(axis=1)
+            np.testing.assert_array_equal(constrained.ravel(), expected)
+            np.testing.assert_array_equal(
+                unconstrained.ravel(), (expected + expected[::-1]) / 2
+            )
+
+
+def test_cause_repertoires_of_parity_units():
+    """If one input is unknown, every unit is on with probability 1/2."""
+    with config.override(**presets.iit4_2026):
+        even_on, system, units, purviews = _parity_case(state=1)
+        forward = _cause_purviews.by_purview(system, units, purviews)
+        assert forward is not None
+        parity = np.indices((2,) * len(units)).sum(axis=0) % 2
+        whole = np.where(parity, (1 - even_on).prod(), even_on.prod()).ravel()
+        for purview in purviews:
+            expected = whole if purview == units else np.full(1 << len(purview), 0.5**9)
+            np.testing.assert_array_equal(forward(purview).ravel(), expected)
 
 
 @pytest.mark.parametrize("n", [2, 64])

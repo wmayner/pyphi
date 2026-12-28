@@ -230,18 +230,22 @@ def test_concrete_totals_use_stored_strengths_and_round_after_sharing(max_degree
         assert ces.fold(seeds).sum_phi_relations_contribution == float(expected)
 
 
-def test_symmetric_rankings_break_ties_only_by_mechanism():
+@pytest.mark.parametrize("n", [64, 512])
+def test_symmetric_rankings_break_ties_only_by_mechanism(n):
     from test.conftest import IIT_4_CONFIG
 
-    names = mechanisms(64)
+    names = mechanisms(n, n_units=10)
     with IIT_4_CONFIG:
-        ds = make_distinctions([(m, 1.0, {0: 1}, {0: 1}) for m in names])
-        ces = CauseEffectStructure(None, ds, R.AnalyticalRelations(ds))
+        ds = make_distinctions([(m, 1.0, {0: 1}, {0: 1}) for m in names], n_units=10)
+        relations = R.AnalyticalRelations(ds)
+        ces = CauseEffectStructure(None, ds, relations)
         # One bit for each nonempty subset, shared equally by symmetry.
         expected = 1.0 + ((1 << len(names)) - 1) / len(names)
         assert [(d.mechanism, score) for d, score in ces.distinction_importance()] == [
             (m, expected) for m in sorted(names)
         ]
+        # Half of all subsets contain a given distinction.
+        assert relations.sum_phi_by_distinction() == (2.0 ** (n - 1),) * n
 
 
 # --- A small fold inside a structure with a huge Σφ_r ----------------------

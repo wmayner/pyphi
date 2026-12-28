@@ -20,6 +20,7 @@ Codifies the recurring bug classes caught during the 2.0 hardening pass:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,7 @@ from pyphi import config
 from pyphi import dynamics
 from pyphi import examples
 from pyphi import formalism
+from pyphi.conf import presets
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
 from pyphi.macro import coarse_grain
@@ -48,9 +50,11 @@ from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
 from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_units
+from test.golden.scale import scale_case
 from test.golden.scale import sparse_ring
 from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
@@ -185,6 +189,46 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
             # Whole-substrate exact SIA fails early with the 63-unit guard.
             with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
                 System(sub, state).sia()
+
+
+@pytest.mark.parametrize(("n", "search"), [(10, "EXACT"), (26, "UPPER_BOUND")])
+def test_majority_ring_matches_its_closed_form(n: int, search: str) -> None:
+    """φₛ of a ring in which all units are on and follow the majority of three.
+
+    The minimum partition cuts the ring in two halves. Each of the four units at the
+    cuts then has one of its inputs averaged over both states.
+    """
+    all_on = 1 / (1 + math.exp(-12))
+    one_off = 1 / (1 + math.exp(-4))
+    loss = 4 * math.log2(all_on / ((all_on + one_off) / 2))
+    # The sum over all past states is the trace of a power of the transfer matrix.
+    transfer = np.zeros((4, 4))
+    for a, b, c in np.ndindex(2, 2, 2):
+        spins = 2 * (a + b + c) - 3
+        transfer[2 * a + b, 2 * b + c] = 1 / (1 + math.exp(-4 * spins))
+    effect = all_on**n
+    cause = effect / np.trace(np.linalg.matrix_power(transfer, n))
+    differentiation = -n * math.log2(all_on)
+    phi = min(cause * loss, effect * loss, differentiation)
+
+    state = (1,) * n
+    with config.override(**presets.iit4_2026, mip_search=search, parallel=False):
+        sia = System(majority_ring_substrate(n), state).sia()
+    assert sia.system_state.cause.state == sia.system_state.effect.state == state
+    assert sia.partition.num_connections_cut() == 2 * (n // 2) ** 2
+    assert sia.phi == pytest.approx(phi, rel=1e-9)
+    assert sia.normalized_phi == pytest.approx(phi / (2 * (n // 2) ** 2), rel=1e-9)
+    if search == "UPPER_BOUND":
+        assert sia.specified_state_certified is True
+
+
+def test_first_of_three_tied_combinations_is_chosen() -> None:
+    """The best of 3,234,816 combinations of tied distinctions in a ring of five."""
+    resolved, score = scale_case("composition")()
+    assert resolved.resolution_method == "exact"
+    assert score == pytest.approx(1796.7487222862676, rel=1e-13)
+    whole = next(d for d in resolved if len(d.mechanism) == 5)
+    assert (whole.cause.purview, whole.effect.purview) == ((0, 1, 3), (0, 1, 2, 4))
 
 
 def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:

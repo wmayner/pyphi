@@ -16,6 +16,7 @@ from pyphi.scope import CESScope
 from pyphi.scope import enumerate_scoped_mechanisms
 from test.example_substrates import noisy_copy_ring
 from test.example_substrates import noisy_copy_substrate
+from test.golden.scale import scale_case
 
 
 def _make_grid(
@@ -524,6 +525,13 @@ class TestScopedAnalyzeAPI:
 
 
 class TestPast64UnitsPartialPhiStructure:
+    def test_each_unit_of_a_copy_ring_specifies_its_two_neighbors(self):
+        """64 units, each a copy of the one before it."""
+        distinctions = scale_case("compact_scope")()
+        assert [
+            (d.mechanism, d.cause.purview, d.effect.purview, d.phi) for d in distinctions
+        ] == [((i,), ((i - 1) % 64,), ((i + 1) % 64,), 1.0) for i in range(64)]
+
     def test_70u_ring_exact_congruent_distinctions_and_upper_bound_ces(self):
         sub, state = noisy_copy_ring(70)
         scope = CESScope.up_to_order(2)

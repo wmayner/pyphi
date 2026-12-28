@@ -88,18 +88,16 @@ doctests. Use `uv run --no-sync pytest -m slow --slow` for the remaining expensi
 checks. Pin φ values to a complete formalism preset, for example
 `IIT_3_CONFIG` or `IIT_4_CONFIG` from `test/conftest.py`.
 
-Run `uv run --no-sync pytest -m perf` without coverage to isolate the default
-wall-time checks. They also verify the computed results. See
-`test/AGENTS.md` for the measurement procedure and the separate
-deterministic call-count checks.
+The tests don't compare times; the nightly benchmarks in `benchmarks/` do.
+`test/integration/test_perf_counters.py` counts the calls that some analyses make
+and fails if they make more than before.
 
 Run `just coverage-report` to measure branch coverage and write
 `htmlcov/index.html` and `coverage.xml`. Use `just coverage` to open the
 HTML report as well. These recipes use a separate Python 3.14 environment
 in `.venv-coverage` so the default development interpreter stays in place.
-Like the Ubuntu coverage job, they use `sys.monitoring` and exclude
-timing checks. To investigate an unexpected hit, repeat the report with
-`COVERAGE_CORE=ctrace just coverage-report`.
+Like the Ubuntu coverage job, they use `sys.monitoring`. To investigate an
+unexpected hit, repeat the report with `COVERAGE_CORE=ctrace just coverage-report`.
 
 For a bug fix, reproduce the failure on the old version and keep a fast
 regression test in the default suite. The checklist in `test/AGENTS.md`

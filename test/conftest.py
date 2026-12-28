@@ -161,14 +161,10 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """Register the golden and performance markers."""
+    """Register the golden marker."""
     config.addinivalue_line(
         "markers",
         "golden: Golden reference test comparing full structure against JSON fixture",
-    )
-    config.addinivalue_line(
-        "markers",
-        "perf: Check wall time and outputs without coverage instrumentation",
     )
 
 

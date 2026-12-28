@@ -17,7 +17,7 @@ mutation-survey *args:
 # Measure branches in a separate Python 3.14 environment and write HTML and XML reports
 coverage-report *args:
     UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --locked --python 3.14 --all-extras \
-        pytest -m "not perf" --cov --cov-report=term --cov-report=xml --cov-report=html {{ args }}
+        pytest --cov --cov-report=term --cov-report=xml --cov-report=html {{ args }}
 
 # Run the coverage suite and open the HTML report
 coverage: coverage-report

@@ -726,9 +726,8 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     assert "factored elimination" in str(est100)
     assert est100.walk_capped is False
     assert est100.mechanisms == comb(100, 1) + comb(100, 2) + comb(100, 3)
-    assert est100.purview_evaluations is not None and est100.purview_evaluations > 0
-    assert est100.specified_state_evaluations is not None
-    assert est100.specified_state_evaluations < 20_000
+    assert est100.purview_evaluations == 27_000
+    assert est100.specified_state_evaluations == 6_204
 
     # Congruence uses the same elimination tables even without a MIP search.
     dists = estimate_analysis(
