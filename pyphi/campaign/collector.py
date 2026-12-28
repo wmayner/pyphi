@@ -37,10 +37,10 @@ from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
 from pyphi.campaign.store import atomic_write_text
+from pyphi.campaign.store import inspect_status
 from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import resolution_state_filename
 from pyphi.campaign.store import substrate_filename
-from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
 from pyphi.direction import Direction
@@ -619,10 +619,18 @@ def _collect_ces(
             for cell, report in reports
         ]
     }
-    atomic_write_text(
-        directory / "scope_report.json",
-        json.dumps(report_payload, indent=2) + "\n",
-    )
+    try:
+        atomic_write_text(
+            directory / "scope_report.json",
+            json.dumps(report_payload, indent=2) + "\n",
+        )
+    except OSError as exc:
+        warnings.warn(
+            f"scope_report.json could not be written, so scope_report() may not have "
+            f"the results of this collection: {exc}",
+            PyPhiWarning,
+            stacklevel=4,
+        )
 
     labeled_cells = _label_formalism(cells, manifest)
     df = _build_df(labeled_cells, rows, manifest.compute)
@@ -642,7 +650,7 @@ def collect_results(
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
     outputs = list(read_outputs(directory, manifest))
-    st = sync_directory(directory, manifest, outputs)
+    st = inspect_status(directory, manifest, outputs)
     outputs_by_id = {
         record.task_id: output for record, output in outputs if output is not None
     }

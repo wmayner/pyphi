@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -81,6 +82,28 @@ def test_missing_output_is_pending_and_resubmittable(tmp_path):
         partial = Campaign.open(directory).collect(partial=True)
     assert len(partial.df) + len(partial.skipped) <= 8
     assert len(partial.df) >= 1
+
+
+@pytest.mark.parametrize("kind", ["sweep", "ces"])
+def test_a_campaign_can_be_collected_without_write_access(tmp_path, kind):
+    camp = getattr(Campaign, kind)(
+        examples.basic_substrate(), states=[(1, 0, 0)], formalisms=["IIT_4_0_2026"]
+    ).write(tmp_path / "camp", backend="slurm")
+    _run_all(camp.directory)
+    expected = camp.collect()
+    (camp.directory / "scope_report.json").unlink(missing_ok=True)
+    camp.directory.chmod(0o555)
+    try:
+        if os.access(camp.directory, os.W_OK):
+            pytest.skip("This user can write to every folder")
+        if kind == "ces":
+            with pytest.warns(PyPhiWarning, match="scope_report"):
+                collected = camp.collect()
+        else:
+            collected = camp.collect()
+    finally:
+        camp.directory.chmod(0o755)
+    pd.testing.assert_frame_equal(collected.df, expected.df)
 
 
 def _exploding(system):
