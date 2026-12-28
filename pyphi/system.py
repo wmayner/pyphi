@@ -842,7 +842,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         numpy.ndarray
             The probabilities, with one axis for each unit of the *substrate*, in index
             order. Units outside the purview have an axis of size 1, which ``squeeze()``
-            removes.
+            removes. If no state of the purview can lead to the mechanism's current
+            state, they are all 0.
+
+        Raises
+        ------
+        ValueError
+            If the substrate has more than 63 units, or the purview more than 2²⁴ states.
         """
         ra.require_axes(self)
         return ra.cause_repertoire(self, *self._coerce_pair(mechanism, purview))
@@ -870,6 +876,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             The probabilities, with one axis for each unit of the *substrate*, in index
             order. Units outside the purview have an axis of size 1, which ``squeeze()``
             removes.
+
+        Raises
+        ------
+        ValueError
+            If the substrate has more than 63 units, or the purview more than 2²⁴ states.
         """
         ra.require_axes(self)
         return ra.effect_repertoire(
@@ -959,6 +970,14 @@ class System(Displayable, ToPandasMixin, Serializable):
         float or numpy.ndarray
             For the measures of IIT 4.0, the probability of ``state``. For other
             measures, the distribution over all states of the purview.
+
+        Raises
+        ------
+        ValueError
+            If ``state`` is missing although the measure requires it.
+        FloatingPointError
+            If the probability of ``state`` is positive but too small to be accurate as a
+            float.
         """
         mechanism_measure = _resolve_measure(
             "mechanism_measure", mechanism_measure, resolve_mechanism_measure
@@ -1196,7 +1215,8 @@ class System(Displayable, ToPandasMixin, Serializable):
     def cause_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
         """Return the cause information of a mechanism over a purview, from IIT 3.0.
 
-        This is the distance between the cause repertoire and the unconstrained one.
+        This is the distance between the cause repertoire and the unconstrained one
+        (Oizumi et al. 2014, Eq. 1).
 
         Parameters
         ----------
@@ -1219,7 +1239,8 @@ class System(Displayable, ToPandasMixin, Serializable):
     def effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
         """Return the effect information of a mechanism over a purview, from IIT 3.0.
 
-        This is the distance between the effect repertoire and the unconstrained one.
+        This is the distance between the effect repertoire and the unconstrained one
+        (Oizumi et al. 2014, Eq. 2).
 
         Parameters
         ----------
@@ -1252,7 +1273,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         float
-            The smaller of :meth:`cause_info` and :meth:`effect_info`.
+            The smaller of :meth:`cause_info` and :meth:`effect_info` (Oizumi et al.
+            2014, Eq. 3).
         """
         return self._info(ra.cause_effect_info, mechanism, purview, kwargs)
 
@@ -1290,7 +1312,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         -------
         StateSpecification
             The state and its value. If other states have the same value, to within
-            ``config.numerics.precision``, its ``ties`` list them all.
+            ``config.numerics.precision``, this is the first of them in little-endian
+            order, and its ``ties`` list them all.
         """
         if specification_measure is None:
             iit = config.formalism.iit
@@ -1999,7 +2022,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         tuple[tuple[int, ...], ...]
-            The purviews, as unit indices, ordered by size.
+            The purviews, as unit indices, ordered by size and then by indices. Of
+            purviews that ``config.formalism.iit.purview_tie_resolution`` leaves tied,
+            the first in this order is used.
         """
         mechanism = self._coerce_units(mechanism)
         if kwargs.get("purviews") is not None:
@@ -2021,6 +2046,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         -------
         tuple of UnitState
             The units, in the same order.
+
+        Raises
+        ------
+        ValueError
+            If an index is not that of a unit of the system.
         """
         return ra.indices2units(self, self.unit_labels._ordered_indices(indices))
 

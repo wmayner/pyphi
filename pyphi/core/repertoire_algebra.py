@@ -30,9 +30,10 @@ causes or effects take a :class:`~pyphi.direction.Direction`:
 Functions with "cause" or "effect" in their names that aren't in this list are for one
 direction, and only in this module.
 
-In these functions the system comes first, as ``cs``, and the mechanism and purview
-are tuples of unit indices in ascending order. The methods of ``System`` also accept
-unit labels, in any order.
+The methods describe the arguments. In these functions the system comes first, as
+``cs``, the mechanism and purview are tuples of unit indices in ascending order, and
+states are tuples of state indices. The methods also accept labels, and units in any
+order.
 
 Notes
 -----
@@ -41,6 +42,8 @@ purview unit has one entry for each of its states, and every other axis has size
 A NumPy array can have at most 64 axes. If the substrate has more than 63 units, the
 functions of this module return arrays with axes for the purview's units only, or with
 one axis of size 1 for an empty purview, and the methods of ``System`` raise an error.
+Both raise an error if a repertoire would have more than
+:data:`MAX_FORWARD_ARRAY_ENTRIES` entries.
 
 Every repertoire is computed from tables of single units' transition probabilities, in
 which the inputs that don't count have been averaged over
@@ -430,31 +433,9 @@ def cause_repertoire(
 ) -> Any:
     """Return the cause repertoire, the probability of each previous purview state.
 
-    The cause repertoire π_c(z | m) is conditional on the mechanism's current state. It
-    follows by Bayes' rule from the probability of that state given each purview state
-    (:func:`forward_cause_repertoire`), with every purview state equally probable
-    beforehand (Albantakis et al. 2023, Eq. 33).
-    :meth:`System.cause_repertoire <pyphi.system.System.cause_repertoire>` calls this
-    function.
-
-    Parameters
-    ----------
-    cs : System
-        The system, whose current state gives the mechanism's state.
-    mechanism, purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        The distribution, laid out as described at the top of this module. It is uniform
-        for an empty mechanism, and ``array([1.0])`` for an empty purview. It is all
-        zeros if no purview state can lead to the mechanism's state.
-
-    Raises
-    ------
-    ValueError
-        If the repertoire has more than :data:`MAX_FORWARD_ARRAY_ENTRIES` entries.
+    See :meth:`System.cause_repertoire <pyphi.system.System.cause_repertoire>`. The
+    repertoire is uniform for an empty mechanism, and ``array([1.0])`` for an empty
+    purview. It is all zeros if no purview state can lead to the mechanism's state.
     """
     if kwargs:
         raise TypeError(
@@ -479,37 +460,16 @@ def effect_repertoire(
 ) -> Any:
     """Return the effect repertoire, the probability of each next purview state.
 
-    The effect repertoire π_e(z | m) is conditional on the mechanism's current state.
-    Purview units are independent given that state, so it is the product of one
-    distribution per purview unit, with the unit's inputs outside the mechanism averaged
-    out (Albantakis et al. 2023, Eq. 29).
-    :meth:`System.effect_repertoire <pyphi.system.System.effect_repertoire>` calls this
-    function.
+    See :meth:`System.effect_repertoire <pyphi.system.System.effect_repertoire>`. The
+    repertoire is ``array([1.0])`` for an empty purview. With ``Direction.CAUSE``, it is
+    computed from the transition probabilities for causes, in which the background units
+    are averaged over instead of held in their current states.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    mechanism_state : tuple of int, optional
-        The state of each mechanism unit. ``None`` uses the system's current state.
-    direction : Direction, optional
-        Which transition probabilities to use. ``CAUSE`` uses those for causes, in
-        which the background units are averaged over instead of held in their current
-        states.
-
-    Returns
-    -------
-    numpy.ndarray
-        The distribution, laid out as described at the top of this module. It is
-        ``array([1.0])`` for an empty purview.
-
-    Raises
-    ------
-    ValueError
-        If ``mechanism_state`` has the wrong length, or the repertoire has more than
-        :data:`MAX_FORWARD_ARRAY_ENTRIES` entries.
+    Notes
+    -----
+    The purview units are independent given the mechanism's state. The repertoire is
+    therefore the product of one distribution per purview unit, with the unit's inputs
+    outside the mechanism averaged out.
     """
     if not purview:
         return np.array([1.0])
@@ -526,22 +486,7 @@ def repertoire(
 ) -> Any:
     """Return the cause or effect repertoire of a mechanism over a purview.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` for :func:`cause_repertoire` or ``EFFECT`` for
-        :func:`effect_repertoire`.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    **kwargs
-        Further arguments for :func:`effect_repertoire`.
-
-    Returns
-    -------
-    numpy.ndarray
-        The repertoire.
+    See :meth:`System.repertoire <pyphi.system.System.repertoire>`.
     """
     if direction == Direction.CAUSE:
         return cause_repertoire(cs, mechanism, purview, **kwargs)
@@ -556,39 +501,14 @@ def unconstrained_repertoire(
 ) -> Any:
     """Return the cause or effect repertoire of an empty mechanism.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        The repertoire. See :func:`unconstrained_cause_repertoire` and
-        :func:`unconstrained_effect_repertoire`.
+    See :meth:`System.unconstrained_repertoire
+    <pyphi.system.System.unconstrained_repertoire>`.
     """
     return repertoire(cs, direction, (), purview)
 
 
 def unconstrained_cause_repertoire(cs: Any, purview: tuple[int, ...]) -> Any:
-    """Return the cause repertoire of an empty mechanism, a uniform distribution.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        The distribution, laid out as for :func:`cause_repertoire`.
-    """
+    """Return the cause repertoire of an empty mechanism, a uniform distribution."""
     return cause_repertoire(cs, (), purview)
 
 
@@ -597,18 +517,6 @@ def unconstrained_effect_repertoire(cs: Any, purview: tuple[int, ...]) -> Any:
 
     It is the product of the purview units' distributions, each averaged over all states
     of the unit's inputs. It is not uniform in general.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        The distribution, laid out as for :func:`effect_repertoire`.
     """
     return effect_repertoire(cs, (), purview)
 
@@ -622,30 +530,8 @@ def expand_repertoire(
 ) -> Any:
     """Return a repertoire extended to a larger purview.
 
-    The repertoire is multiplied by the unconstrained repertoire of the added units, so
-    these are independent of the original ones.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``, the kind of repertoire.
-    repertoire_array : numpy.ndarray or None
-        The repertoire. ``None`` gives ``None``.
-    new_purview : tuple of int, optional
-        The larger purview. ``None`` uses all units of the system.
-
-    Returns
-    -------
-    numpy.ndarray or None
-        The distribution over ``new_purview``.
-
-    Raises
-    ------
-    ValueError
-        If ``new_purview`` does not contain the original purview, or the substrate has
-        more than 63 units.
+    See :meth:`System.expand_repertoire <pyphi.system.System.expand_repertoire>`.
+    ``None`` in place of the repertoire gives ``None``.
     """
     if repertoire_array is None:
         return None
@@ -675,40 +561,11 @@ def partitioned_repertoire(
     ),
     **kwargs: Any,
 ) -> Any:
-    """Return the repertoire when a partition cuts the mechanism and purview into parts.
+    """Return the repertoire of a mechanism and purview that are partitioned.
 
-    The units in each part of the purview depend only on the mechanism units in the same
-    part, so the result is the product of the parts' own repertoires.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    partition : iterable of Part
-        The parts, each with a ``mechanism`` and a ``purview``.
-    mechanism_measure : callable
-        The measure that the result is for, which determines what is returned.
-    **kwargs
-        ``state``, the purview state, is required for composite measures.
-        ``mechanism_state`` replaces the mechanism's current state.
-
-    Returns
-    -------
-    float or numpy.ndarray
-        For a composite measure, as in IIT 4.0, the product of the parts' forward
-        probabilities for the purview state ``state``. For any other measure, the
-        distribution over all purview states.
-
-    Raises
-    ------
-    ValueError
-        If a composite measure is given without a ``state``, or any other measure for a
-        substrate of more than 63 units.
-    FloatingPointError
-        If the probability for a composite measure is positive but too small to be
-        accurate as a float.
+    See :meth:`System.partitioned_repertoire
+    <pyphi.system.System.partitioned_repertoire>`. Here the measure can't be given by
+    its name.
     """
     mechanism_state = kwargs.get("mechanism_state")
     if satisfies_composite_measure(mechanism_measure):
@@ -786,33 +643,9 @@ def forward_cause_repertoire(
 
     This is the forward cause repertoire p_c(m | z). It is the product of one probability
     per mechanism unit, with the unit's inputs outside the purview averaged out
-    (Albantakis et al. 2023, Eq. 30). Normalized over the purview states, it is the cause
-    repertoire.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    purview_state : tuple of int, optional
-        A single purview state to evaluate. All other entries of the result are then
-        ``NaN``.
-    mechanism_state : tuple of int, optional
-        The state of each mechanism unit. ``None`` uses the system's current state.
-
-    Returns
-    -------
-    numpy.ndarray
-        The probabilities, laid out as described at the top of this module. In general
-        they do not sum to 1. For an empty purview, this is the probability of the
-        mechanism's state with all its inputs averaged out.
-
-    Raises
-    ------
-    ValueError
-        If ``mechanism_state`` has the wrong length, or the array would have more than
-        :data:`MAX_FORWARD_ARRAY_ENTRIES` entries.
+    (Albantakis et al. 2023, Eq. 30). For an empty purview, all inputs are averaged out.
+    See :meth:`System.forward_repertoire <pyphi.system.System.forward_repertoire>` for
+    the arguments.
     """
     state = _state(cs, mechanism, mechanism_state)
     if purview_state is None:
@@ -853,25 +686,7 @@ def forward_repertoire(
 ) -> Any:
     """Return the forward cause or effect repertoire of a mechanism over a purview.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` for :func:`forward_cause_repertoire` or ``EFFECT`` for
-        :func:`effect_repertoire`.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    purview_state : tuple of int, optional
-        For ``CAUSE``, a single purview state to evaluate. It is ignored for
-        ``EFFECT``.
-    **kwargs
-        Further arguments for the function of that direction.
-
-    Returns
-    -------
-    numpy.ndarray
-        The probabilities.
+    See :meth:`System.forward_repertoire <pyphi.system.System.forward_repertoire>`.
     """
     if direction == Direction.CAUSE:
         return forward_cause_repertoire(cs, mechanism, purview, purview_state, **kwargs)
@@ -886,23 +701,10 @@ def unconstrained_forward_effect_repertoire(
 ) -> Any:
     """Return the effect repertoire averaged over all states of the mechanism.
 
-    Every state of the mechanism has equal weight (Albantakis et al. 2023, Eq. 31). It is
-    the probability that intrinsic information compares the effect repertoire with. It
-    differs from :func:`unconstrained_effect_repertoire` in general, because averaging
-    over the mechanism's states together keeps the dependence between purview units that
-    share an input.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        The distribution, laid out as for :func:`effect_repertoire`.
+    Every state of the mechanism has equal weight (Albantakis et al. 2023, Eq. 31). The
+    result differs from :func:`unconstrained_effect_repertoire` in general, because
+    averaging over the mechanism's states together keeps the dependence between purview
+    units that share an input. It is not cached.
 
     Raises
     ------
@@ -917,8 +719,6 @@ def unconstrained_forward_effect_repertoire(
     table. The others are averaged over as the tables are multiplied, one after the other
     (:func:`~pyphi.core._mean_product.mean_product`). There is never a list of all states
     of the mechanism.
-
-    The result is not cached.
     """
     shape = _shape(cs, purview, "unconstrained forward effect repertoire over purview")
     if not purview:
@@ -932,22 +732,9 @@ def unconstrained_forward_cause_repertoire(
 ) -> Any:
     """Return the forward cause probability averaged over all states of the purview.
 
-    Every purview state has equal weight (Albantakis et al. 2023, Eq. 32). It is the
-    probability that intrinsic information compares the forward cause repertoire with.
-    The result is not cached.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        An array laid out as for :func:`forward_cause_repertoire`, with the same
-        average as every entry.
+    Every purview state has equal weight (Albantakis et al. 2023, Eq. 32). The result has
+    the shape of :func:`forward_cause_repertoire`, with the same average as every entry.
+    It is not cached.
     """
     forward = forward_cause_repertoire(cs, mechanism, purview)
     return _freeze(np.full(forward.shape, forward.mean()))
@@ -961,20 +748,8 @@ def unconstrained_forward_repertoire(
 ) -> Any:
     """Return the unconstrained forward cause or effect repertoire.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` for :func:`unconstrained_forward_cause_repertoire` or ``EFFECT``
-        for :func:`unconstrained_forward_effect_repertoire`.
-    mechanism, purview : tuple of int
-        The indices of the units.
-
-    Returns
-    -------
-    numpy.ndarray
-        The probabilities.
+    See :meth:`System.unconstrained_forward_repertoire
+    <pyphi.system.System.unconstrained_forward_repertoire>`.
     """
     if direction == Direction.CAUSE:
         return unconstrained_forward_cause_repertoire(cs, mechanism, purview)
@@ -995,25 +770,8 @@ def forward_effect_probability(
 ) -> float:
     """Return the probability of one next purview state given the mechanism's state.
 
-    This is one entry of :func:`effect_repertoire`, computed without the rest.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    purview_state : tuple of int
-        The next state of each purview unit.
-    mechanism_state : tuple of int, optional
-        The state of each mechanism unit. ``None`` uses the system's current state.
-    direction : Direction, optional
-        Which transition probabilities to use, as for :func:`effect_repertoire`.
-
-    Returns
-    -------
-    float
-        The probability, which is 1 for an empty purview.
+    This is one entry of :func:`effect_repertoire`, computed without the others. It is 1
+    for an empty purview.
     """
     state = _state(cs, mechanism, mechanism_state)
     given = dict(zip(mechanism, state, strict=True))
@@ -1033,23 +791,7 @@ def forward_cause_probability(
 ) -> float:
     """Return the probability of the mechanism's state given one previous purview state.
 
-    This is one entry of :func:`forward_cause_repertoire`, computed without the rest.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    purview_state : tuple of int
-        The previous state of each purview unit.
-    mechanism_state : tuple of int, optional
-        The state of each mechanism unit. ``None`` uses the system's current state.
-
-    Returns
-    -------
-    float
-        The probability.
+    This is one entry of :func:`forward_cause_repertoire`, computed without the others.
     """
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
@@ -1073,24 +815,7 @@ def forward_probability(
 ) -> float:
     """Return the forward cause or effect probability for one state of the purview.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` for :func:`forward_cause_probability` or ``EFFECT`` for
-        :func:`forward_effect_probability`.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    purview_state : tuple of int
-        The state of each purview unit.
-    **kwargs
-        Further arguments for the function of that direction.
-
-    Returns
-    -------
-    float
-        The probability.
+    See :meth:`System.forward_probability <pyphi.system.System.forward_probability>`.
     """
     if direction == Direction.CAUSE:
         return forward_cause_probability(cs, mechanism, purview, purview_state, **kwargs)
@@ -1138,21 +863,8 @@ def checked_forward_probability(
 ) -> float:
     """Return a forward probability, or raise an error if it is too small for a float.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    purview_state : tuple of int
-        The state of each purview unit.
-
-    Returns
-    -------
-    float
-        The probability. It is 0 only if the state is impossible.
+    The arguments are those of :func:`forward_probability`. The result is 0 only if the
+    state is impossible.
 
     Raises
     ------
@@ -1179,28 +891,10 @@ def cause_info(
     repertoire_distance: Any,
     **kwargs: Any,
 ) -> float:
-    """Return the cause information of a mechanism over a purview, in IIT 3.0.
+    """Return the cause information of a mechanism over a purview, from IIT 3.0.
 
-    It is the difference between the cause repertoire and the unconstrained one (Oizumi
-    et al. 2014, Eq. 1). :meth:`System.cause_info <pyphi.system.System.cause_info>` calls
-    this function with the configured measure.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    repertoire_distance : callable
-        The measure of the difference. See
-        :func:`pyphi.measures.distribution.repertoire_distance`.
-    **kwargs
-        Further arguments for the measure, such as ``state``.
-
-    Returns
-    -------
-    float
-        The cause information.
+    See :meth:`System.cause_info <pyphi.system.System.cause_info>`. Here the measure is
+    required, and can't be given by its name.
     """
     return _repertoire_distance(
         cause_repertoire(cs, mechanism, purview),
@@ -1218,10 +912,10 @@ def effect_info(
     repertoire_distance: Any,
     **kwargs: Any,
 ) -> float:
-    """Return the effect information of a mechanism over a purview, in IIT 3.0.
+    """Return the effect information of a mechanism over a purview, from IIT 3.0.
 
-    It is the difference between the effect repertoire and the unconstrained one (Oizumi
-    et al. 2014, Eq. 2). See :func:`cause_info` for the parameters.
+    See :meth:`System.effect_info <pyphi.system.System.effect_info>`. Here the measure is
+    required, and can't be given by its name.
     """
     return _repertoire_distance(
         effect_repertoire(cs, mechanism, purview),
@@ -1235,9 +929,9 @@ def effect_info(
 def cause_effect_info(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
 ) -> float:
-    """Return the lesser of the cause and effect information, in IIT 3.0.
+    """Return the smaller of the cause and effect information, from IIT 3.0.
 
-    See Oizumi et al. (2014), Eq. 3, and :func:`cause_info` for the parameters.
+    See :meth:`System.cause_effect_info <pyphi.system.System.cause_effect_info>`.
     """
     return min(
         cause_info(cs, mechanism, purview, **kwargs),
@@ -1413,34 +1107,13 @@ def intrinsic_specification(
     ),
     states: Any | None = None,
 ) -> Any:
-    """Return the purview state that a mechanism specifies.
+    """Return the state that a mechanism specifies over a purview.
 
-    This is the state for which the mechanism's state makes the most difference, as
-    measured by ``specification_measure`` (Mayner et al. 2026, Eq. 12).
-    :meth:`System.intrinsic_specification <pyphi.system.System.intrinsic_specification>`
-    calls this function.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    mechanism, purview : tuple of int
-        The indices of the units.
-    specification_measure : callable
-        The measure to maximize. A composite measure, as in IIT 4.0, compares the
-        forward repertoire with the unconstrained forward repertoire. Any other
-        measure compares the repertoire with the unconstrained one.
-    states : iterable of tuple of int, optional
-        The purview states to consider. ``None`` considers all of them.
-
-    Returns
-    -------
-    StateSpecification
-        The specified state and its intrinsic specification. If several states have the
-        largest value to within ``config.numerics.precision``, this is the first of them
-        in little-endian order, and ``ties`` holds them all.
+    See :meth:`System.intrinsic_specification
+    <pyphi.system.System.intrinsic_specification>`. Here the measure is required, and
+    can't be given by its name. A composite measure, as in IIT 4.0, compares the forward
+    repertoire with the unconstrained forward repertoire. Any other measure compares the
+    repertoire with the unconstrained one.
     """
     full_state_space = states is None
 
@@ -1577,40 +1250,9 @@ def potential_purviews(
 ) -> tuple[tuple[int, ...], ...]:
     """Return the candidates for the purview of a mechanism's cause or effect.
 
-    A purview is left out if the connections make φ zero over it
-    (:func:`pyphi.connectivity.irreducibility_test`). Without ``purviews``, one with a
-    unit that has no connection with the mechanism is left out too. Only connections on
-    which the transition probabilities depend count.
-
-    :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>` calls this
-    function.
-
-    Parameters
-    ----------
-    cs : System
-        The system. Connections cut by its partition do not count.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    mechanism : tuple of int
-        The indices of the mechanism's units.
-    purviews : iterable of tuple of int, optional
-        Consider only these purviews. Those with units outside the system are left
-        out.
-    max_order : int, optional
-        Consider only purviews of at most this many units.
-    purview_indices : tuple of int, optional
-        Consider only purviews of these units.
-
-    Returns
-    -------
-    tuple of tuple of int
-        The purviews, ordered by size and then by unit indices.
-
-    Notes
-    -----
-    The order matters when several purviews are tied for the largest φ, because the first
-    one is reported: the smallest and, among those of equal size, the first by unit
-    indices.
+    See :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>`. Only
+    connections on which the transition probabilities depend count, and those that the
+    system's partition cuts do not.
     """
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason
@@ -1644,18 +1286,6 @@ def null_distinction(cs: Any) -> Any:
 
     Its cause and effect have empty purviews. In IIT 3.0, it is the point in concept
     space for the unconstrained repertoires.
-    :attr:`System.null_distinction <pyphi.system.System.null_distinction>` calls this
-    function.
-
-    Parameters
-    ----------
-    cs : System
-        The system.
-
-    Returns
-    -------
-    Distinction
-        The null distinction.
     """
     cause_rep = cause_repertoire(cs, (), ())
     effect_rep = effect_repertoire(cs, (), ())
@@ -1671,22 +1301,7 @@ def null_distinction(cs: Any) -> Any:
 def indices2units(cs: Any, indices: tuple[int, ...]) -> Any:
     """Return the units of a system that have the given indices.
 
-    Parameters
-    ----------
-    cs : System
-        The system.
-    indices : tuple of int
-        The indices of the units in the substrate.
-
-    Returns
-    -------
-    tuple of UnitState
-        The units with their states, in the same order.
-
-    Raises
-    ------
-    ValueError
-        If an index is not that of a unit of the system.
+    See :meth:`System.indices2units <pyphi.system.System.indices2units>`.
     """
     if set(indices) - set(cs.unit_indices):
         raise ValueError("`indices` must be a subset of the System's indices.")
