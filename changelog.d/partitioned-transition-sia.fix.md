@@ -1,0 +1,1 @@
+`pyphi.actual.sia` raises a `ValueError` for a transition that is already partitioned, as `System.sia()` does for a system. It compared the partitioned transition with its partitions, which has no meaning in the theory and could give a negative 𝒜. `transition.apply_partition(None)` restores the connections.
