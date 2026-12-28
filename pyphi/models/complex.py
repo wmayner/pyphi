@@ -91,7 +91,7 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
             value = (
                 f"φ ≤ {format_value(self.ii_ceiling)}"
                 if self.ii_ceiling is not None
-                else "gated"
+                else "φ not computed"
             )
         else:
             value = f"φ={format_value(self.phi)}"
@@ -320,8 +320,8 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
             Row("Excluded candidates", len(self.excluded) - num_gated),
         ]
         if num_gated:
-            # Gated candidates were never evaluated; some may be reducible.
-            rows.append(Row("Gated candidates (φₛ not computed)", num_gated))
+            # Listed apart from the others, because some may have φₛ = 0.
+            rows.append(Row("Ruled out by a bound on φ_s", num_gated))
         margin = self.exclusion_margin
         if margin is not None:
             rows.append(Row("Selection margin", margin))
@@ -338,31 +338,18 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         )
 
 
-def _format_clique_phi(clique: tuple[ExcludedCandidate, ...]) -> str:
-    phis = [cand.phi for cand in clique if cand.phi is not None]
-    if not phis:
-        return "—"
-    return format_value(phis[0])
-
-
 class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
-    """The non-overlapping complexes of a substrate, together with any
-    overlapping tie cliques that failed exclusion.
+    """The complexes of a substrate, and the ties that could not be resolved.
 
-    Subclasses :class:`tuple` of :class:`Complex` objects in descending-φₛ
-    order, so indexing, unpacking, iteration, length, truthiness, and
-    equality with plain tuples work unchanged. When overlapping candidates
-    tie at φₛ and still tie at Φ (or under IIT 3.0, tie at Φ in a
-    multi-candidate clique), none of them qualifies as a complex;
-    :attr:`ties` records those dropped cliques even when the accepted
-    complexes are empty.
+    It is a tuple of :class:`Complex`, from the highest φₛ to the lowest, and equals a
+    plain tuple of the same complexes. No two complexes have a unit in common.
 
     Attributes
     ----------
     ties : tuple[tuple[ExcludedCandidate, ...], ...]
-        Cliques of overlapping candidates that failed the exclusion
-        postulate, in exclusion-round order. Each clique is a tuple of
-        :class:`ExcludedCandidate` records ordered by ``unit_indices``.
+        Groups of overlapping candidates that have the same φₛ and also the same Φ, so
+        that none of them is a complex. Under IIT 3.0, the same value of that version's
+        Φ is enough. There can be ties without any complex.
     """
 
     ties: tuple[tuple[ExcludedCandidate, ...], ...]
@@ -375,7 +362,7 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
     ) -> Self:
         instance = super().__new__(cls, complexes)
         instance.ties = tuple(
-            tuple(sorted(clique, key=lambda c: c.unit_indices)) for clique in ties
+            tuple(sorted(tied, key=lambda c: c.unit_indices)) for tied in ties
         )
         return instance
 
@@ -428,13 +415,13 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
         noun = "complex" if len(self) == 1 else "complexes"
         compact = f"{cls}({len(self)} {noun}"
         if self.ties:
-            tie_noun = "tied clique" if len(self.ties) == 1 else "tied cliques"
-            compact += f", {len(self.ties)} {tie_noun}"
+            tie_noun = "tie" if len(self.ties) == 1 else "ties"
+            compact += f", {len(self.ties)} unresolved {tie_noun}"
         compact += ")"
 
         rows: list[Row] = [
             Row("Complexes", len(self)),
-            Row("Tied cliques", len(self.ties)),
+            Row("Unresolved ties", len(self.ties)),
         ]
         phi_label = "φ_s"
         if self:
@@ -465,20 +452,18 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
                 )
             )
         if self.ties:
-            # The candidates of a clique record no labels.
+            # The candidates record no labels.
             labels = getattr(self[0].substrate, "unit_labels", None) if self else None
             sections.append(
                 Section(
-                    label="Tied cliques (failed exclusion)",
+                    label="Unresolved ties",
                     body=(
                         capped_table(
                             (phi_label, "Candidates"),
                             self.ties,
-                            lambda clique: (
-                                _format_clique_phi(clique),
-                                fmt.fmt_groups(
-                                    (cand.unit_indices for cand in clique), labels
-                                ),
+                            lambda tied: (
+                                format_value(tied[0].phi),
+                                fmt.fmt_groups((c.unit_indices for c in tied), labels),
                             ),
                             total=len(self.ties),
                         ),

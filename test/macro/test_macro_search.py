@@ -1435,7 +1435,7 @@ class TestCertifiedComplexes:
             for r in sec.rows
         }
         num_gated = sum(e.gated for e in excluded)
-        assert rows["Gated candidates (φₛ not computed)"] == num_gated
+        assert rows["Ruled out by a bound on φ_s"] == num_gated
         assert rows["Excluded candidates"] == len(excluded) - num_gated
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])

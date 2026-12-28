@@ -713,7 +713,7 @@ def _compute_ceilings(systems, ceilings, parallel_kwargs=None, *, floors=None) -
         if pkwargs.get("parallel"):
             pkwargs["ordered"] = True
             pkwargs["total"] = len(ii_systems)
-            pkwargs.setdefault("desc", "Computing certified ceilings")
+            pkwargs.setdefault("desc", "Computing upper bounds on φₛ")
             ii_results = map_reduce(_ii_ceiling, ii_systems, **pkwargs)
         else:
             ii_results = [_ii_ceiling(system) for system in ii_systems]
@@ -1934,8 +1934,8 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
             Row("Candidate systems", len(self.records)),
         ]
         if n_gated:
-            rows.append(Row("Gated", n_gated))
-        rows.append(Row("Tied cliques", len(self.ties)))
+            rows.append(Row("Ruled out by a bound on φ_s", n_gated))
+        rows.append(Row("Unresolved ties", len(self.ties)))
         # As on an Analysis card, the version of IIT is shown only when it is
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.

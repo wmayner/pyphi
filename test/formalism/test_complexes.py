@@ -638,7 +638,7 @@ class TestS1TerminalTieBranch:
         assert len(empty.ties) == 1
         assert [c.unit_indices for c in empty.ties[0]] == [(0, 1), (0, 2)]
         assert all(c.phi == pytest.approx(0.270621, abs=1e-5) for c in empty.ties[0])
-        assert "Tied cliques" in str(empty)
+        assert "Unresolved ties" in str(empty)
         assert "0,1 | 0,2" in str(empty)
         assert empty.to_pandas().empty
 
