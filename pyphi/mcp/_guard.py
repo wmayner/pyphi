@@ -21,9 +21,6 @@ LIMIT_SECONDS = 300
 #: The most steps for counting the work, which take about five seconds.
 COUNTING_STEPS = 1_000_000
 
-#: The most work for choosing among tied causes and effects. It takes about six seconds.
-COMPOSITION_WORK_LIMIT = 4_000_000
-
 #: Memory for one relation, its container and its cached purview and φ. This is an
 #: allowance for planning, not a bound.
 RELATION_BYTES = 2048
@@ -128,15 +125,14 @@ def _budget(estimate: AnalysisEstimate) -> _work.Budget:
     """Return the limits on work that only becomes necessary while an analysis runs.
 
     They apply to the comparison of tied specified states, to the partitions that are
-    evaluated one at a time if a faster search gives no answer, to the choice among tied
-    causes and effects, and to the number of relations that are listed one by one.
+    evaluated one at a time if a faster search gives no answer, and to the number of
+    relations that are listed one by one.
     """
     per_pair = max(estimate.system_partition_seconds or 0, 1e-3)
     return _work.Budget(
         {
             "specified-state pairs": int(LIMIT_SECONDS / per_pair),
             "system partitions": int(LIMIT_SECONDS / SECONDS_PER_SYSTEM_PARTITION),
-            "Composition work units": COMPOSITION_WORK_LIMIT,
             "concrete relations": min(
                 RELATION_LIMIT, memory_limit() // (4 * RELATION_BYTES)
             ),

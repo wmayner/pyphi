@@ -12,10 +12,8 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 import pyphi
-from pyphi import _work
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.exceptions import WorkLimitExceeded
 from pyphi.models import _composition
 from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate
@@ -203,17 +201,6 @@ def test_a_search_that_stops_reports_what_is_still_possible():
             assert stopped.work <= limit
             assert score(stopped) <= score(exact) <= score(stopped) + stopped.gap
         assert _search(rows, max_work=exact.work) == exact
-
-
-def test_searches_share_the_limit_of_a_request():
-    rows = [TIE, TIE]
-    with IIT_4_CONFIG:
-        work = _search(rows).work
-        with _work.using(_work.Budget({"Composition work units": 2 * work})):
-            for _ in range(2):
-                _search(rows)
-            with pytest.raises(WorkLimitExceeded, match="Composition work units"):
-                _search(rows)
 
 
 @pytest.mark.slow

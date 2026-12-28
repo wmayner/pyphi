@@ -33,7 +33,6 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from pyphi import _work
 from pyphi import numerics
 
 type Reading = tuple[frozenset[Any], float, float]
@@ -163,7 +162,6 @@ def choose(rows: Sequence[Sequence[Reading]]) -> Selection:
     table, denominator = _integers(rows)
     combinations = math.prod(map(len, table))
     if combinations <= _MAX_COMBINATIONS:
-        _work.charge("Composition work units", combinations * len(table))
         choices = list(itertools.product(*(range(len(row)) for row in table)))
         scores = [_score(table, choice) for choice in choices]
         tied, _ = _limits(max(scores), denominator)
@@ -297,7 +295,6 @@ class _Search:
         """Count work that is about to be done."""
         if self.work + work > _MAX_WORK:
             raise _OutOfWork
-        _work.charge("Composition work units", work)
         self.work += work
 
     def _levels(self) -> list[_Level]:
