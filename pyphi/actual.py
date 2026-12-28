@@ -502,10 +502,8 @@ class Transition(Serializable):
             return repertoire.item()
         system = self.system[direction]
 
-        # Determine which nodes the repertoire dimensions correspond to.
-        # If repertoire.ndim equals substrate size, dimensions are for all
-        # substrate nodes. If repertoire.ndim equals system size, dimensions
-        # are for system nodes.
+        # The repertoire has an axis for each unit of the substrate, or for each unit
+        # of the system.
         if repertoire.ndim == system.substrate.size:
             unit_indices = system.substrate.unit_indices
         else:
@@ -760,9 +758,9 @@ class Transition(Serializable):
         repertoire = scheme(system, direction, partition)
         return self.state_probability(direction, repertoire, partition.purview)
 
-    def _coerce_units(self, nodes):
+    def _coerce_units(self, units):
         """The sorted indices of some units, which are given as indices or labels."""
-        return coerce_units(self.substrate, nodes)
+        return coerce_units(self.substrate, units)
 
     def _link_inputs(self, mechanism, purviews):
         return (
@@ -1276,14 +1274,14 @@ def events(
     ValueError
         If a mechanism has a unit that is not in ``subset``.
     """
-    nodes = substrate.unit_labels.coerce_to_indices(subset)
+    subset = substrate.unit_labels.coerce_to_indices(subset)
     previous_state = validate._coerce_state(previous_state, substrate.state_space)
     current_state = validate._coerce_state(current_state, substrate.state_space)
     next_state = validate._coerce_state(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
-    past = Transition(substrate, previous_state, current_state, nodes, nodes)
-    future = Transition(substrate, current_state, next_state, nodes, nodes)
+    past = Transition(substrate, previous_state, current_state, subset, subset)
+    future = Transition(substrate, current_state, next_state, subset, subset)
     mechanisms = past._mechanisms(Direction.CAUSE, mechanisms)
     causes = compute._account(past, Direction.CAUSE, mechanisms=mechanisms)
     effects = compute._account(future, Direction.EFFECT, mechanisms=mechanisms)
@@ -1385,8 +1383,8 @@ def true_events(
     pyphi.exceptions.TransitionUnreachableError
         If one of the states is impossible given the state before it.
     """
-    nodes = _complex_units(substrate, current_state, subset, maximal_complex)
-    return events(substrate, previous_state, current_state, next_state, subset=nodes)
+    units = _complex_units(substrate, current_state, subset, maximal_complex)
+    return events(substrate, previous_state, current_state, next_state, subset=units)
 
 
 def extrinsic_events(
@@ -1430,8 +1428,8 @@ def extrinsic_events(
     pyphi.exceptions.TransitionUnreachableError
         If one of the states is impossible given the state before it.
     """
-    mc_nodes = _complex_units(substrate, current_state, subset, maximal_complex)
-    mechanisms = NonemptySubsets(mc_nodes)
+    units = _complex_units(substrate, current_state, subset, maximal_complex)
+    mechanisms = NonemptySubsets(units)
     return events(
         substrate, previous_state, current_state, next_state, mechanisms=mechanisms
     )

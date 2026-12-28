@@ -1698,13 +1698,13 @@ class System(Displayable, ToPandasMixin, Serializable):
             sequential_threshold=sequential_threshold,
         )
 
-    def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
+    def _coerce_units(self, given: Any) -> tuple[int, ...]:
         """Return the sorted indices of units of the system given by index or label.
 
         Raises ``TypeError`` for ``None``, and ``ValueError`` for a unit that does not
         exist, is outside the system or occurs twice.
         """
-        units = coerce_units(self.substrate, nodes)
+        units = coerce_units(self.substrate, given)
         own = self.unit_indices
         if not set(own).issuperset(units):
             labels = self.substrate.unit_labels.coerce_to_labels
@@ -1732,16 +1732,15 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview, *ordered = self._coerce_with_states(purview, *states[1:])
         return mechanism, purview, state, *ordered
 
-    def _coerce_with_states(self, nodes: Any, *states: Any) -> tuple[Any, ...]:
+    def _coerce_with_states(self, given: Any, *states: Any) -> tuple[Any, ...]:
         """Return the sorted indices of some units, and their states in that order."""
-        units = self._coerce_units(nodes)
+        units = self._coerce_units(given)
         if all(state is None for state in states):
             return (units, *states)
-        if type(nodes) is tuple and nodes == units:
-            given = units
+        if type(given) is tuple and given == units:
             order = None
         else:
-            given = self.substrate.unit_labels._ordered_indices(nodes)
+            given = self.substrate.unit_labels._ordered_indices(given)
             order = sorted(range(len(given)), key=given.__getitem__)
         ordered = []
         for state in states:

@@ -554,9 +554,9 @@ class SystemPartitionRegistry(Registry):
     >>> from pyphi import Direction, config, examples
     >>> from pyphi.models.partitions import DirectedBipartition
     >>> @system_partition_types.register("OUTPUTS_OF_ONE")
-    ... def outputs_of_one(nodes, unit_labels=None):
-    ...     for unit in nodes:
-    ...         others = tuple(node for node in nodes if node != unit)
+    ... def outputs_of_one(units, unit_labels=None):
+    ...     for unit in units:
+    ...         others = tuple(other for other in units if other != unit)
     ...         yield DirectedBipartition(
     ...             Direction.EFFECT, (unit,), others, unit_labels=unit_labels
     ...         )
@@ -584,7 +584,7 @@ class SystemPartitionRegistry(Registry):
         ------
         TypeError
             If the decorated function cannot be called as
-            ``function(nodes, unit_labels=unit_labels)``.
+            ``function(units, unit_labels=unit_labels)``.
         """
 
         def register_func(func):
@@ -592,7 +592,7 @@ class SystemPartitionRegistry(Registry):
                 func,
                 ((0, 1),),
                 f"system partition scheme {name!r}",
-                "(nodes, unit_labels=None)",
+                "(units, unit_labels=None)",
                 labels_by_keyword=True,
             )
             self.store[name] = func
@@ -618,7 +618,7 @@ def _sever_first_from_second(bipartitions, unit_labels):
 
 
 @system_partition_types.register("DIRECTED_BIPARTITION")
-def directed_bipartitions(nodes, unit_labels=None):
+def directed_bipartitions(units, unit_labels=None):
     """Return the partitions that sever all connections from one part to the rest.
 
     There is one for each nonempty part that is not the whole system, 2ⁿ − 2 for n
@@ -626,7 +626,7 @@ def directed_bipartitions(nodes, unit_labels=None):
 
     Parameters
     ----------
-    nodes : Sequence[int]
+    units : Sequence[int]
         The unit indices of the system.
     unit_labels : UnitLabels, optional
         Labels to use when the partitions are displayed. By default, unit indices
@@ -639,12 +639,12 @@ def directed_bipartitions(nodes, unit_labels=None):
     """
     # Don't consider trivial partitions where one part is empty
     return _sever_first_from_second(
-        directed_bipartition(nodes, nontrivial=True), unit_labels
+        directed_bipartition(units, nontrivial=True), unit_labels
     )
 
 
 @system_partition_types.register("DIRECTED_BIPARTITION_CUT_ONE")
-def directed_bipartitions_cut_one(nodes, unit_labels=None):
+def directed_bipartitions_cut_one(units, unit_labels=None):
     """Return the partitions that sever one unit's outputs to, or inputs from, the rest.
 
     These are the partitions of :func:`directed_bipartitions` in which one of the
@@ -652,7 +652,7 @@ def directed_bipartitions_cut_one(nodes, unit_labels=None):
 
     Parameters
     ----------
-    nodes : Sequence[int]
+    units : Sequence[int]
         The unit indices of the system.
     unit_labels : UnitLabels, optional
         Labels to use when the partitions are displayed. By default, unit indices
@@ -663,12 +663,12 @@ def directed_bipartitions_cut_one(nodes, unit_labels=None):
     list[DirectedBipartition]
         The partitions.
     """
-    return _sever_first_from_second(directed_bipartition_of_one(nodes), unit_labels)
+    return _sever_first_from_second(directed_bipartition_of_one(units), unit_labels)
 
 
 @system_partition_types.register("DIRECTED_BIPARTITION_SEQUENTIAL")
 def directed_bipartitions_sequential(
-    nodes: Sequence[int],
+    units: Sequence[int],
     unit_labels: Any = None,
 ) -> list[DirectedBipartition]:
     """Return the partitions that split a system at one point in the order of its units.
@@ -678,7 +678,7 @@ def directed_bipartitions_sequential(
 
     Parameters
     ----------
-    nodes : Sequence[int]
+    units : Sequence[int]
         The unit indices of the system.
     unit_labels : UnitLabels, optional
         Labels to use when the partitions are displayed. By default, unit indices
@@ -692,9 +692,9 @@ def directed_bipartitions_sequential(
     # Use a list instead of generator for progress bar totals since it's linear
     # in the size of the system
     partitions: list[DirectedBipartition] = []
-    nodes_t = tuple(nodes)
-    for n in range(1, len(nodes_t)):
-        part1, part2 = nodes_t[:n], nodes_t[n:]
+    ordered = tuple(units)
+    for n in range(1, len(ordered)):
+        part1, part2 = ordered[:n], ordered[n:]
         partitions.append(
             DirectedBipartition(Direction.EFFECT, part1, part2, unit_labels=unit_labels)
         )
@@ -933,7 +933,7 @@ def directed_set_partitions(
 
 
 def system_partitions(
-    nodes: Sequence[int],
+    units: Sequence[int],
     unit_labels: Any = None,
     partition_scheme: str | None = None,
 ) -> Iterable[Any]:
@@ -941,7 +941,7 @@ def system_partitions(
 
     Parameters
     ----------
-    nodes : Sequence[int]
+    units : Sequence[int]
         The unit indices of the system.
     unit_labels : UnitLabels, optional
         Labels to use when the partitions are displayed. By default, unit indices
@@ -957,4 +957,4 @@ def system_partitions(
     """
     if partition_scheme is None:
         partition_scheme = config.formalism.iit.system_partition_scheme
-    return system_partition_types[partition_scheme](nodes, unit_labels=unit_labels)
+    return system_partition_types[partition_scheme](units, unit_labels=unit_labels)

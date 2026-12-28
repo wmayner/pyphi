@@ -1,0 +1,1 @@
+The functions of `pyphi.partition` that yield partitions of a system call their first argument `units`, not `nodes`. Those of `pyphi.substrate_generator.weights` have `unit_indicator=` instead of `node_indicator=`.

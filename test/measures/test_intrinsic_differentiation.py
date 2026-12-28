@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from pyphi import Direction
 from pyphi import config
@@ -61,6 +62,18 @@ def test_the_state_is_an_index_into_the_repertoire():
             assert values.shape == repertoire.shape
             for state in np.ndindex(values.shape):
                 assert function(*arguments, state=state) == values[state]
+
+
+def test_the_state_needs_a_number_for_each_axis():
+    """Also for the units outside the purview, whose axes have a length of 1."""
+    p = np.full((2, 1, 2), 0.25)
+    for function, arguments in (
+        (d.intrinsic_differentiation, (p,)),
+        (d.generalized_intrinsic_difference, (p, p, p)),
+        (d.intrinsic_information, (p, p, p)),
+    ):
+        with pytest.raises(ValueError, match="each of the 3 axes"):
+            function(*arguments, state=(1, 0))
 
 
 def test_composite_cause_side_uses_bayes_posterior():

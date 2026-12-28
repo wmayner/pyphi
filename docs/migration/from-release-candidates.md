@@ -445,7 +445,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `logical_nand_function`, `logical_nor_function`, `logical_parity_function`, `logical_nparity_function` in `pyphi.substrate_generator.unit_functions` | the rules `"nand"`, `"nor"`, `"parity"` and `"nparity"` |
 | the option `selectivity` of the rule `"sor"` | leave it out; it had no effect |
 | `pyphi.substrate_generator.utils.weighted_inputs(...)`; `inputs(..., ordering=, layers=)`; `total_input_weight(unit, weights)`; `inverse_sigmoid(p, sum_w, field)`; `to_topological_ordering` | `weights, states = pyphi.substrate_generator.utils.inputs(...)`, then `weights * states`; the inputs are always listed from the unit's own index on, and then from 0; `weights[:, unit].sum()`; `np.log(p / (1 - p)) / (sum_w - field)`; removed |
-| `potentiate_self(W, node_indicator, amount)`, `lateral_indices_from(W)` and `get_cross_laterals(W, node_indicator)` in `pyphi.substrate_generator.weights` | `W + amount * np.diag(node_indicator)`; `np.nonzero(~np.eye(len(W), dtype=bool))`; `separate_weights(get_laterals(W), node_indicator)` |
+| `potentiate_self(W, node_indicator, amount)`, `lateral_indices_from(W)` and `get_cross_laterals(W, node_indicator)` in `pyphi.substrate_generator.weights` | `W + amount * np.diag(unit_indicator)`; `np.nonzero(~np.eye(len(W), dtype=bool))`; `separate_weights(get_laterals(W), unit_indicator)` |
+| the argument `node_indicator` of other functions there | `unit_indicator` |
 
 ### Transition probabilities, repertoires and measures
 
@@ -485,6 +486,7 @@ different structures have the same Φ, and the one you get is only a representat
 | the classes of the registries of measures, such as `DistributionMeasureRegistry` and `CESMeasureRegistry` | `pyphi.measures.protocols.MeasureRegistry` |
 | `emd_concept_distance` and `emd_ground_distance` in `pyphi.measures.ces` | removed; `pyphi.measures.ces.emd(C1, C2, system)` compares two structures |
 | a function of your own that yields partitions, with the parameter `node_labels` | `unit_labels`. Registering the function raises a `TypeError` without it |
+| the argument `nodes` of `system_partitions` and similar functions in `pyphi.partition`, and of `iit3.sia_partitions` | `units` |
 | `may_yield_non_disconnecting_cuts`, an attribute of a function that yields partitions of a system | not needed. Partitions that leave the system strongly connected are never considered |
 | `pyphi.partition.system_partitions(..., filter_func=...)` | `filter(function, pyphi.partition.system_partitions(...))` |
 | `pyphi.partition.complete_joint_partition(mechanism, purview)`, `CompleteJointPartition` | `JointPartition(Part((), purview), Part(mechanism, ()))`, with both names from `pyphi.models.partitions` |

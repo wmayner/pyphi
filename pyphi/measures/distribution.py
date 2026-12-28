@@ -774,6 +774,17 @@ def absolute_intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
     )
 
 
+def _at(values, state):
+    """Return the value at the index of a state."""
+    value = values[state]
+    if np.ndim(value):
+        raise ValueError(
+            f"state={state!r} needs a number for each of the {np.ndim(values)} axes of "
+            "the distribution"
+        )
+    return value
+
+
 @composite_measures.register("GENERALIZED_INTRINSIC_DIFFERENCE", asymmetric=True)
 @composite_measures.register("INTRINSIC_SPECIFICATION", asymmetric=True)
 def generalized_intrinsic_difference(
@@ -808,7 +819,8 @@ def generalized_intrinsic_difference(
     selectivity_repertoire : array_like
         The probabilities of the states in the cause or effect repertoire.
     state : tuple of int, optional
-        The index of the state to evaluate. ``None`` evaluates every state.
+        The index of the state to evaluate, with a number for each axis of the
+        distribution. ``None`` evaluates every state.
 
     Returns
     -------
@@ -825,7 +837,7 @@ def generalized_intrinsic_difference(
     if state is None:
         return gid
     return DistanceResult(
-        gid[state],
+        _at(gid, state),
         method="GENERALIZED_INTRINSIC_DIFFERENCE",
         asymmetric=True,
         state=state,
@@ -843,7 +855,8 @@ def intrinsic_differentiation(p, state=None):
     p : array_like
         The distribution.
     state : int or tuple of int, optional
-        The index of the state to evaluate. ``None`` evaluates every state.
+        The index of the state to evaluate, with a number for each axis of the
+        distribution. ``None`` evaluates every state.
 
     Returns
     -------
@@ -858,7 +871,7 @@ def intrinsic_differentiation(p, state=None):
     if state is None:
         return surprisal
     return DistanceResult(
-        surprisal[state],
+        _at(surprisal, state),
         method="INTRINSIC_DIFFERENTIATION",
         asymmetric=False,
         state=state,
@@ -902,7 +915,8 @@ def intrinsic_information(
         The probabilities of the states in the cause or effect repertoire. The
         differentiation is also computed from these.
     state : tuple of int, optional
-        The index of the state to evaluate. ``None`` evaluates every state.
+        The index of the state to evaluate, with a number for each axis of the
+        distribution. ``None`` evaluates every state.
 
     Returns
     -------

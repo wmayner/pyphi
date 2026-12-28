@@ -203,7 +203,7 @@ def pareto(size, alpha=1.0, periodic=False, *, normalize_input_weights=False):
     return normalize_inputs(W) if normalize_input_weights else W
 
 
-def potentiate_laterals(W, node_indicator, amount=0.0):
+def potentiate_laterals(W, unit_indicator, amount=0.0):
     """Return ``W`` with ``amount`` added to every weight between two groups of units.
 
     Weights in both directions change, including those that are 0, which adds
@@ -213,13 +213,13 @@ def potentiate_laterals(W, node_indicator, amount=0.0):
     ----------
     W : numpy.ndarray
         Weight matrix, with floating-point entries.
-    node_indicator : Sequence[int]
+    unit_indicator : Sequence[int]
         The group of each unit; units with the same entry are in the same group.
     amount : float, optional
         What to add. Default 0.
     """
     W = np.array(W, copy=True)
-    ind = np.asarray(node_indicator)
+    ind = np.asarray(unit_indicator)
     mask = ind[:, None] != ind[None, :]
     W[mask] += amount
     return W
@@ -236,14 +236,14 @@ def get_laterals(W):
     return W * (1 - np.eye(len(W)))
 
 
-def separate_weights(W, node_indicator):
+def separate_weights(W, unit_indicator):
     """Split ``W`` into the weights within groups of units and those between groups.
 
     Parameters
     ----------
     W : numpy.ndarray
         Weight matrix.
-    node_indicator : Sequence[int]
+    unit_indicator : Sequence[int]
         The group of each unit; units with the same entry are in the same group.
 
     Returns
@@ -253,26 +253,26 @@ def separate_weights(W, node_indicator):
         within groups, and the weights between groups.
     """
     W = np.asarray(W, dtype=float)
-    ind = np.asarray(node_indicator)
+    ind = np.asarray(unit_indicator)
     same = ind[:, None] == ind[None, :]
     hom = np.where(same, W, 0.0)
     het = np.where(same, 0.0, W)
     return hom, het
 
 
-def on_weights(W, node_indicator):
+def on_weights(W, unit_indicator):
     """Return ``W`` with only the weights among the indicated units, and 0 elsewhere.
 
     Parameters
     ----------
     W : numpy.ndarray
         Weight matrix.
-    node_indicator : Sequence[int]
+    unit_indicator : Sequence[int]
         One entry per unit: 1 for an indicated unit, 0 for any other.
     """
     weights = np.zeros(W.shape)
-    nodes = np.arange(len(node_indicator))[np.array(node_indicator, dtype=bool)]
-    ix = np.ix_(nodes, nodes)
+    units = np.arange(len(unit_indicator))[np.array(unit_indicator, dtype=bool)]
+    ix = np.ix_(units, units)
     weights[ix] = W[ix]
     return weights
 
@@ -288,14 +288,14 @@ def symmetric_triu(W):
     return np.triu(W) + np.tril(W.T, k=-1)
 
 
-def compensatory_potentiation(W, node_indicator, self_amount=0.0, lateral_amount=0.0):
+def compensatory_potentiation(W, unit_indicator, self_amount=0.0, lateral_amount=0.0):
     """Strengthen the weights among some units, keeping every unit's total input fixed.
 
     Parameters
     ----------
     W : numpy.ndarray
         Weight matrix.
-    node_indicator : Sequence[int]
+    unit_indicator : Sequence[int]
         One entry per unit: 1 for a unit whose weights are strengthened, 0 for any
         other.
     self_amount : float, optional
@@ -324,12 +324,12 @@ def compensatory_potentiation(W, node_indicator, self_amount=0.0, lateral_amount
     In steps 2 and 3 the change is made symmetric: a pair of units gets, in both
     directions, the change computed for the outputs of the unit with the lower index.
     """
-    node_indicator = np.array(node_indicator)
-    self_potentiation = self_amount * np.eye(len(W)) * node_indicator
+    unit_indicator = np.array(unit_indicator)
+    self_potentiation = self_amount * np.eye(len(W)) * unit_indicator
 
-    _, het = separate_weights(W, node_indicator)
+    _, het = separate_weights(W, unit_indicator)
     het_laterals = get_laterals(het)
-    on_laterals = get_laterals(on_weights(W, node_indicator))
+    on_laterals = get_laterals(on_weights(W, unit_indicator))
 
     # Adjust ON-laterals proportionally to output
     on_proportion = normalize_outputs(on_laterals)
@@ -391,7 +391,7 @@ def compensatory_pareto(
             periodic=periodic,
             normalize_input_weights=normalize_input_weights,
         ),
-        node_indicator=layer_state,
+        unit_indicator=layer_state,
         self_amount=w_self_potentiation,
         lateral_amount=w_lateral_potentiation,
     )

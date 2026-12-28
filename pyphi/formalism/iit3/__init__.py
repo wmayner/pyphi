@@ -378,7 +378,7 @@ def evaluate_partition(
 
 
 def sia_partitions(
-    nodes: tuple[int, ...], unit_labels: UnitLabels | None = None
+    units: tuple[int, ...], unit_labels: UnitLabels | None = None
 ) -> list[DirectedBipartition]:
     """Return the partitions of a system that are evaluated to find its Φ.
 
@@ -388,8 +388,8 @@ def sia_partitions(
 
     Parameters
     ----------
-    nodes : tuple[int, ...]
-        The unit indices of the system.
+    units : tuple[int, ...]
+        The indices of the system's units.
     unit_labels : UnitLabels, optional
         Labels for displaying the partitions.
 
@@ -399,7 +399,7 @@ def sia_partitions(
         The partitions.
     """
     scheme_fn: Any = system_partition_types[config.formalism.iit.system_partition_scheme]
-    return list(scheme_fn(nodes, unit_labels=unit_labels))
+    return list(scheme_fn(units, unit_labels=unit_labels))
 
 
 def _absolute_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> float:

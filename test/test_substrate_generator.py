@@ -320,7 +320,7 @@ def test_compensatory_pareto_is_callable():
     assert np.all(np.isfinite(W))
     base = weights.pareto(4, alpha=1.0, periodic=False)
     expected = weights.compensatory_potentiation(
-        base, node_indicator=(1, 1, 0, 0), self_amount=0.1, lateral_amount=0.1
+        base, unit_indicator=(1, 1, 0, 0), self_amount=0.1, lateral_amount=0.1
     )
     assert np.allclose(W, expected)
     # Compensation leaves every unit's total input unchanged.
@@ -431,6 +431,12 @@ def test_parameters_for_all_units_equal_parameters_bound_to_each(mechanism, para
         assert np.array_equal(build_tpm(functions, weights, **kwargs), expected)
         with pytest.raises(ValueError, match="under-specified"):
             build_substrate(functions, weights, **kwargs)
+
+
+def test_a_modulation_that_is_not_a_dict_is_refused():
+    parameters = {"input_weights": (1.0,), "modulation": (1, 2)}
+    with pytest.raises(TypeError, match="has to be a dict with the keys 'modulator'"):
+        build_substrate(["modulated_sigmoid"] * 2, np.ones((2, 2)), **parameters)
 
 
 def test_unit_function_domain_validation():

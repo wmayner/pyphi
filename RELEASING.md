@@ -11,7 +11,9 @@ requires a manual review. `just dist` and manual Build runs only build and test.
    final API and note which earlier results require recomputation.
 2. Run `uv run towncrier build --version X.Y.Z --draft`. Consolidate the
    fragments under one `X.Y.Z (YYYY-MM-DD)` heading in `CHANGELOG.md`.
-   Consume only the included fragments. Match the top-level `version` and
+   Consume only the included fragments. Those for 2.0.0 describe the changes
+   since the last release candidate, unlike the rest of its section, so put them
+   under a heading that says so. Match the top-level `version` and
    `date-released` in `CITATION.cff` to that heading. Run
    `uv run --isolated --no-project --with cffconvert cffconvert --validate -i CITATION.cff`.
 3. Replace preview instructions with `pyphi==X.Y.Z`, preserving extras, and

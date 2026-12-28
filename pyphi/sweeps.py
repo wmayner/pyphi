@@ -297,11 +297,11 @@ def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
 
 
 def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
-    nodes = range(len(substrate))
+    units = range(len(substrate))
     if subsets == "full":
-        return [tuple(nodes)]
+        return [tuple(units)]
     if subsets == "all":
-        return list(utils.powerset(nodes, nonempty=True))
+        return list(utils.powerset(units, nonempty=True))
     # Resolved indices, so one system has one key and runs once however it
     # was spelled.
     return list(dict.fromkeys(map(substrate.unit_labels.coerce_to_indices, subsets)))

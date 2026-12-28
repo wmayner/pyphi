@@ -211,6 +211,11 @@ def _units_read(function: Callable, element: int, weights: NDArray[Any]) -> set[
     if inputs is None:
         inputs = np.flatnonzero(weights[:, element])
     modulation = parameters.get("modulation") or {}
+    if not isinstance(modulation, Mapping):
+        raise TypeError(
+            "modulation has to be a dict with the keys 'modulator', 'threshold' and "
+            f"'determinism'; got {modulation!r}"
+        )
     units = {int(i) for i in (*inputs, *modulation.get("modulator", ()))}
     return units | {element} if base in _READS_OWN_STATE else units
 
