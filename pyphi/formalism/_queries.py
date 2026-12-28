@@ -34,10 +34,13 @@ from pyphi.direction import Direction
 from pyphi.exceptions import MeasureNotCompatibleError
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models import Distinction
+from pyphi.models import JointPartition
 from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
+from pyphi.models import fmt
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.partitions import concise_partition
 from pyphi.models.state_specification import StateSpecification
 from pyphi.parallel import _workers
 from pyphi.parallel import map_reduce
@@ -67,14 +70,41 @@ _RESULT_TYPES: dict[Direction, type[MaximallyIrreducibleCauseOrEffect]] = {
 # ---- one partition ----
 
 
-def check_state(system: System, purview: Purview, state: Any) -> None:
-    """Raise an error if ``state`` does not give a possible state of ``purview``."""
+def check_state(
+    system: System, direction: Direction, purview: Purview, state: Any
+) -> None:
+    """Raise an error if ``state`` does not specify a state of this cause or effect."""
     if not isinstance(state, StateSpecification):
         raise TypeError(
             "IIT 4.0 needs `state` to be a specified state, a StateSpecification such "
             f"as the `specified_state` of a result; got {type(state).__name__}"
         )
+    if (state.direction, tuple(state.purview)) != (direction, purview):
+        labels = system.substrate.unit_labels
+        raise ValueError(
+            f"`state` is a state of the {state.direction} purview "
+            f"{fmt.fmt_units(state.purview, labels)}, not of the {direction} purview "
+            f"{fmt.fmt_units(purview, labels)}"
+        )
     validate._coerce_state(state.state, system.substrate.state_space, purview)
+
+
+def check_partition(
+    system: System, mechanism: Mechanism, purview: Purview, partition: Any
+) -> Any:
+    """Return ``partition``, or raise an error if it does not divide these units."""
+    if (
+        isinstance(partition, JointPartition)
+        and tuple(sorted(partition.mechanism)) == mechanism
+        and partition.purview == purview
+    ):
+        return partition
+    labels = system.substrate.unit_labels
+    raise ValueError(
+        f"{concise_partition(partition)} is not a partition of mechanism "
+        f"{fmt.fmt_units(mechanism, labels)} and purview "
+        f"{fmt.fmt_units(purview, labels)}"
+    )
 
 
 def check_measure(argument: str, measure: Any, option: str) -> None:
@@ -161,8 +191,12 @@ def find_mip_by_enumeration(
     if partitions is None:
         partitions = mechanism_partitions(mechanism, purview, system.unit_labels)
         total = partition_sweep_count(len(mechanism), len(purview))
-    elif isinstance(partitions, Sequence):
-        total = len(partitions)
+    else:
+        if isinstance(partitions, Sequence):
+            total = len(partitions)
+        partitions = map(
+            partial(check_partition, system, mechanism, purview), partitions
+        )
     state = error = None
     if specified_state is not None:
         state = specified_state.state
@@ -233,7 +267,7 @@ def find_mip(
                 )
         specification = {}
     elif state is not None:
-        check_state(system, purview, state)
+        check_state(system, direction, purview, state)
     check_measure("mechanism_measure", mechanism_measure, "mechanism_phi_measure")
     check_measure(
         "specification_measure", specification_measure, "specification_measure"
