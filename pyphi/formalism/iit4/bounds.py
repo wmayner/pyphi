@@ -1144,10 +1144,8 @@ def _by_order_bound(
             "exact minimum of effect loss per severed potential connection",
         ),
         citation=(
-            "Joint effect bound (IIT4.PyPhiAudit.Joint.choice_rationalS, "
-            "choice_R, choice_Phi)"
-            if joint
-            else "Bound by mechanism size (IIT4.PyPhiAudit.choice_order_bound)"
+            "Derived in the notes on sum_phi_distinctions_upper_bound and "
+            "sum_phi_relations_upper_bound"
         ),
     )
 
@@ -1225,13 +1223,36 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     mean φ over the mechanisms of size k by ``n k C(2h, h) / 4**h``, counting a
     mechanism without a distinction as zero. The bound is the sum over sizes.
 
-    **Derivation of JOINT.** Keeping the intact joint probability P in every
-    loss, with ``−P ln P ≤ 1/e``, bounds the same mean by ``n k / s + k / e``.
+    **Derivation of JOINT.** Let P be the probability of the effect state given
+    the mechanism. Keep it in every loss, and write ``log₂(p/q) = t − ln p`` for
+    each output, with ``t = log₂(p/q) + ln p``. Over the outputs, the terms
+    ``−P ln p`` add up to ``−P ln P ≤ 1/e`` for each of the k losses. For the
+    terms with t, fix the other k − 1 inputs as before. For each output,
+    ``max(0, t)`` adds up to at most 1 over the s inputs that could be the k-th
+    (see below). So the mean φ over the mechanisms of size k is at most
+    ``n k / s + k / e``.
+
     The smaller of the two means applies at each size. For s = 1 and 2 that is
     ``n k / s``. For s ≥ 3, E|T| is at least 3/2, which exceeds
     ``1 + s / (n e)``, so the new mean is the smaller. The bound on the sum
     over distinctions is computed with a rational number that exceeds 1/e by
     less than ``10**−26``, so it is rounded upward.
+
+    **The sum of max(0, t) for one output.** Let f be the probability that the
+    output is ON, as a function of the s inputs, and let aᵢ be the size of the
+    change in E f when the state of input i is known. For the state of the
+    output that becomes more probable, ``p = q + aᵢ``, where q is E f or
+    1 − E f. Let u be the larger of these two. With ``c = 1 + ln 2``,
+    ``t = c log₂ p − log₂ q``. Since ``aᵢ ≤ 1 − u``, both states have
+    ``t ≤ c log₂(u + aᵢ) − log₂ u + g``, where
+    ``g = max(0, c log₂(2 − 2u) + log₂ u − log₂(1 − u))``. If only one t is
+    positive, it is at most ``log₂(p/q) ≤ 1``. If d ≥ 2 of them are, their sum
+    is at most ``d (c log₂(u + a) − log₂ u + g)``, where a is the mean of their
+    aᵢ, because the logarithm is concave. Now a is at most the mean of h T / d,
+    where T is the sum of d fair signs, and h is 1 for the largest values of T
+    and has the mean 1 − u. This gives less than 0.9 for d ≤ 16, by evaluation.
+    Also ``a ≤ sqrt((1 − u) / (2d))``, by the Cauchy-Schwarz inequality. For
+    d > 16, this gives less than 0.96 if u ≥ 3/4, and less than 0 otherwise.
 
     Examples
     --------
@@ -1430,12 +1451,19 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     these sets contribute at most ``(2**C − 1) 2**H`` times the bound on the
     mean φ at size k.
 
-    **JOINT.** The same count applies with the level ``n k / (n − k + 1)`` in
-    place of the mean. This level need not bound the φ of each mechanism.
-    Within one size, compare the cost of each mechanism in the joint effect
-    bound with the level. More sets include a mechanism below the level than
-    consist only of mechanisms above it, and this makes up for the excess of
-    the latter.
+    **JOINT.** The same count applies with the level ``a = n k / (n − k + 1)`` in
+    place of the mean φ, which can be larger. In the derivation for distinctions,
+    let x be the sum of ``max(0, t)`` over the k losses and all outputs. Then a
+    mechanism's φ is at most ``P x − k P ln P``, and the mean of x over the
+    mechanisms of size k is at most a. Both ``−P ln P ≤ 1 − P`` and
+    ``−P ln P ≤ 2/5`` hold, and k ≤ a. So φ is at most x if x ≥ a, and at most
+    ``a − (3/5)(a − x)`` if x < a. Rank the mechanisms with x < a before the
+    others of their size. Each set contributes at most the mean φ of its members
+    in the first group that it meets. If both groups have members, at least two
+    mechanisms come after the first group, one of them larger. Then a mechanism
+    of the first group has at least twice the weight of one in the second, and
+    at least 5/3 of it if each distinction's own φ is added, as for Φ. So what
+    is missing in the first group makes up for the excess in the second.
     """
     if bound in _ORDER_BOUNDS:
         return _by_order_bound(n, bound, distinctions=False)
