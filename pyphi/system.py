@@ -482,9 +482,23 @@ class System(Displayable, ToPandasMixin, Serializable):
         return self._fingerprint.hex()
 
     @cached_property
+    def _effective_cm(self) -> Any:
+        """Declared connectivity intersected with edges implied by the TPM.
+
+        Preserves any cuts or restricted connectivity in :attr:`cm` while
+        dropping unused edges absent from the substrate TPM.
+        """
+        effective = (
+            (np.asarray(self.cm) != 0)
+            & (self.substrate.factored_tpm._effective_cm_array() != 0)
+        ).astype(int)
+        effective.setflags(write=False)
+        return effective
+
+    @cached_property
     def _purview_fingerprint(self) -> bytes:
-        """blake2b-192 digest of connectivity and node indices for purview caching."""
-        cm = np.asarray(self.cm)
+        """blake2b-192 digest of effective connectivity and unit indices."""
+        cm = np.asarray(self._effective_cm)
         h = hashlib.blake2b(digest_size=24)
         h.update(str(cm.shape[0]).encode())
         h.update(b"|")

@@ -306,7 +306,7 @@ def test_comparison_of_saved_structures_uses_recorded_precision(system, precisio
 
 def test_direct_congruence_uses_the_precision_of_the_saved_mechanisms():
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
-        system = System(Substrate([[0, 0], [0, 0], [0, 0], [1, 0]]), (0, 0))
+        system = System(Substrate([[0, 0], [1, 0], [1, 1], [0, 1]]), (0, 0))
         raw = system.distinctions()
         states = [tie.system_state for tie in system.sia().ties]
         expected = [raw.resolve_congruence(state) for state in states]

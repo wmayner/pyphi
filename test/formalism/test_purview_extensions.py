@@ -53,6 +53,41 @@ def _unfiltered(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_dependence, "purview_extensions", lambda *_a, **_kw: {})
 
 
+def _unlinked_effect_factor(p0: float, delta: float) -> np.ndarray:
+    """Two-parent binary factor (m0, aux) whose uniform average over ``aux``
+    is ``[p0, 1 - p0]`` regardless of ``m0``, while ``m0 -> u`` is a genuine
+    edge in ``tpm.infer_cm()``."""
+    hi = [p0 + delta, 1.0 - (p0 + delta)]
+    lo = [p0 - delta, 1.0 - (p0 - delta)]
+    return np.array([[hi, lo], [lo, hi]], dtype=float)
+
+
+def _xor_ring_6_with_cause_extension() -> tuple[
+    Substrate, tuple[int, ...], tuple[int, ...]
+]:
+    """6-unit XOR ring inside a 7-unit substrate with a deterministic background
+    copy unit 6: when u6=0 (current state), units 0..5 have exact ``xor_ring(6)``
+    dynamics; when u6=1, unit 0 also depends on unit 4 so ``4 -> 0`` is a real
+    edge in ``tpm.infer_cm()`` while unit 4 stays unlinked for ``CAUSE(M=(0,1,2))``."""
+    base = xor_ring(6, dense=False)
+    ftpm = base.factored_tpm
+    factors = [ftpm.compact_factor(i).copy() for i in range(6)]
+    parents = [ftpm.parents(i) for i in range(6)]
+    # Add background copy unit 6 as parent of unit 0; flip p0 when u6=1 and u4=1.
+    f0_base = factors[0]
+    p0 = f0_base[..., 0]
+    axis4 = parents[0].index(4)
+    u4 = np.arange(2).reshape(tuple(2 if a == axis4 else 1 for a in range(p0.ndim)))
+    p0_bg1 = np.where(u4 == 1, 1.0 - p0, p0)
+    f0_bg1 = np.stack([p0_bg1, 1.0 - p0_bg1], axis=-1)
+    factors[0] = np.stack([f0_base, f0_bg1], axis=-2)
+    parents[0] = (*parents[0], 6)
+    f_bg = np.array([[1.0, 0.0], [0.0, 1.0]])
+    factors.append(f_bg)
+    parents.append((6,))
+    return Substrate.from_factors(factors, parents=parents), (0,) * 7, tuple(range(6))
+
+
 def _assert_same_search(
     build,
     direction: Direction,
@@ -179,21 +214,31 @@ def test_tied_specified_states_under_normalized_phi_state_tie(monkeypatch):
     a = lo
 
     f_idle = np.full((2, 2), 0.5)
-    f_det = np.broadcast_to(np.array([1.0, 0.0]), (2, 2, 2, 2, 2)).copy()
+    f_un = _unlinked_effect_factor(0.99, 0.01)
     f4 = np.zeros((2, 2, 2, 2, 3))
     for s in itertools.product((0, 1), repeat=4):
         p0 = a if s == (0, 0, 0, 0) else (b0 if s == (0, 0, 0, 1) else 0.001)
         p1 = 0.45 if s in ((0, 0, 0, 0), (0, 0, 1, 1)) else 0.001
         f4[s] = [p0, p1, 1.0 - p0 - p1]
 
-    # A second unlinked unit gives the search a third candidate.
+    # Auxiliary unit 7 (outside M) averages out the genuine 0 -> {5, 6} edges,
+    # leaving units 5 and 6 unlinked from M with p(F) = 0.99.
     sub = Substrate.from_factors(
-        [f_idle] * 4 + [f4, f_det, f_det],
-        parents=[(0,), (1,), (2,), (3,), (0, 1, 2, 3), (0, 1, 2, 3), (0, 1, 2, 3)],
+        [f_idle] * 4 + [f4, f_un, f_un, f_idle],
+        parents=[
+            (0,),
+            (1,),
+            (2,),
+            (3,),
+            (0, 1, 2, 3),
+            (0, 7),
+            (0, 7),
+            (7,),
+        ],
     )
 
     def build():
-        return System(sub, (0,) * 7)
+        return System(sub, (0,) * 8)
 
     with (
         IIT_4_CONFIG,
@@ -229,7 +274,7 @@ def test_near_tied_specified_states_effect_default_config(monkeypatch):
     p1_val = lo
 
     f_idle = np.full((2, 2), 0.5)
-    f_un = np.full((2, 2, 2), 0.5)
+    f_un = _unlinked_effect_factor(0.5, 0.25)
     f2 = np.zeros((2, 2, 3))
     f3 = np.zeros((2, 2, 3))
     for m0 in (0, 1):
@@ -239,14 +284,15 @@ def test_near_tied_specified_states_effect_default_config(monkeypatch):
             p1 = p1_val if (m0 == 0 and m1 == 0) else 0.05
             f2[m0, m1] = [p0_2, p1, 1.0 - p0_2 - p1]
             f3[m0, m1] = [p0_3, p1, 1.0 - p0_3 - p1]
-    # Units 4 and 5 are unlinked.
+    # Units 4 and 5 depend on (0, 6) via XOR so 0 -> {4, 5} are real TPM edges,
+    # while averaging over unit 6 (outside M) leaves them unlinked with p(F)=0.5.
     sub = Substrate.from_factors(
-        [f_idle, f_idle, f2, f3, f_un, f_un],
-        parents=[(0,), (1,), (0, 1), (0, 1), (0, 1), (0, 1)],
+        [f_idle, f_idle, f2, f3, f_un, f_un, f_idle],
+        parents=[(0,), (1,), (0, 1), (0, 1), (0, 6), (0, 6), (6,)],
     )
 
     def build():
-        return System(sub, (0,) * 6)
+        return System(sub, (0,) * 7)
 
     with IIT_4_CONFIG, config.override(**QUIET):
         m = (0, 1)
@@ -294,21 +340,32 @@ def test_near_tied_specified_states_cause_default_config(monkeypatch):
     p1_t[:, 0] = 0.45
     p1_t[1, 1] = p1_val
 
-    f0 = np.broadcast_to(
-        np.stack([p0_t, 1.0 - p0_t], axis=-1)[:, :, None, None, :], (3, 3, 2, 2, 2)
-    ).copy()
-    f1 = np.broadcast_to(
-        np.stack([p1_t, 1.0 - p1_t], axis=-1)[:, :, None, None, :], (3, 3, 2, 2, 2)
-    ).copy()
+    # Perturb by exact dyadic ±1/32 on (u4 ^ u5 ^ u6) so 4, 5 -> {0, 1} are real
+    # TPM edges, while averaging over unit 6 (outside Z) cancels the perturbation
+    # bit-for-bit and leaves units 4 and 5 unlinked in CAUSE.
+    u4, u5, u6 = np.indices((2, 2, 2))
+    shift = np.where((u4 ^ u5 ^ u6) == 0, 0.03125, -0.03125)[None, None, ...]
+    p0_full = p0_t[:, :, None, None, None] + shift
+    p1_full = p1_t[:, :, None, None, None] + shift
+    f0 = np.stack([p0_full, 1.0 - p0_full], axis=-1)
+    f1 = np.stack([p1_full, 1.0 - p1_full], axis=-1)
     f_t = np.full((3, 3), 1.0 / 3.0)
     f_b = np.full((2, 2), 0.5)
     sub = Substrate.from_factors(
-        [f0, f1, f_t, f_t, f_b, f_b],
-        parents=[(2, 3, 4, 5), (2, 3, 4, 5), (2,), (3,), (4,), (5,)],
+        [f0, f1, f_t, f_t, f_b, f_b, f_b],
+        parents=[
+            (2, 3, 4, 5, 6),
+            (2, 3, 4, 5, 6),
+            (2,),
+            (3,),
+            (4,),
+            (5,),
+            (6,),
+        ],
     )
 
     def build():
-        return System(sub, (0,) * 6)
+        return System(sub, (0,) * 7)
 
     with IIT_4_CONFIG, config.override(**QUIET):
         m = (0, 1)
@@ -328,7 +385,7 @@ def test_near_tied_specified_states_cause_default_config(monkeypatch):
 def test_intrinsic_information_specification_measure(monkeypatch):
     """INTRINSIC_INFORMATION does not scale linearly by p(F); Z beats Z_0."""
     f0 = np.full((2, 2), 0.5)
-    f_un = np.full((2, 2, 2), 0.5)
+    f_un = _unlinked_effect_factor(0.5, 0.25)
     f2 = np.array(
         [
             [[0.90, 0.095, 0.005], [0.10, 0.001, 0.899]],
@@ -336,12 +393,12 @@ def test_intrinsic_information_specification_measure(monkeypatch):
         ]
     )
     sub = Substrate.from_factors(
-        [f0, f0, f2, f_un, f_un],
-        parents=[(0,), (1,), (0, 1), (0, 1), (0, 1)],
+        [f0, f0, f2, f_un, f_un, f0],
+        parents=[(0,), (1,), (0, 1), (0, 5), (0, 5), (5,)],
     )
 
     def build():
-        return System(sub, (0,) * 5)
+        return System(sub, (0,) * 6)
 
     with (
         IIT_4_CONFIG,
@@ -419,11 +476,13 @@ def test_tiny_phi_purview_tie_preserved(monkeypatch):
     eps = 1.04e-13
     f0 = np.full((2, 2), 0.5)
     f1 = np.array([[0.5 + eps, 0.5 - eps], [0.5 - eps, 0.5 + eps]])
-    f2 = np.full((2, 2), 0.5)
-    sub = Substrate.from_factors([f0, f1, f2, f2], parents=[(0,), (0,), (0,), (0,)])
+    f2 = _unlinked_effect_factor(0.5, 0.25)
+    sub = Substrate.from_factors(
+        [f0, f1, f2, f2, f0], parents=[(0,), (0,), (0, 4), (0, 4), (4,)]
+    )
 
     def build():
-        return System(sub, (0, 0, 0, 0))
+        return System(sub, (0, 0, 0, 0, 0))
 
     with IIT_4_CONFIG, config.override(**QUIET):
         got = _assert_same_search(build, EFFECT, (0,), monkeypatch)
@@ -435,17 +494,20 @@ def test_tiny_phi_purview_tie_preserved(monkeypatch):
     ["PHI", ("PHI", "PURVIEW_SIZE"), ("PHI", "NEGATIVE_PURVIEW_SIZE")],
 )
 def test_deterministic_unlinked_effect_unit_ties_and_wins(purview_tie, monkeypatch):
-    """deterministic unlinked effect unit (p(F)=1) ties or beats Z_0."""
+    """Near-deterministic TPM-connected unlinked effect unit (p(F)=1-1e-14)
+    ties or beats Z_0, whereas a strictly constant unit is excluded by
+    effective connectivity."""
     f0 = np.full((2, 2), 0.5)
     f1 = np.array([[0.9, 0.1], [0.1, 0.9]])
-    f_det = np.array([[1.0, 0.0], [1.0, 0.0]])
-    f_half = np.full((2, 2), 0.5)
+    f_near_det = _unlinked_effect_factor(1.0 - 1e-14, 1e-14)
+    f_half = _unlinked_effect_factor(0.5, 0.25)
     sub = Substrate.from_factors(
-        [f0, f1, f_det, f_half], parents=[(0,), (0,), (0,), (0,)]
+        [f0, f1, f_near_det, f_half, f0],
+        parents=[(0,), (0,), (0, 4), (0, 4), (4,)],
     )
 
     def build():
-        return System(sub, (0, 0, 0, 0))
+        return System(sub, (0, 0, 0, 0, 0))
 
     with IIT_4_CONFIG, config.override(**QUIET, purview_tie_resolution=purview_tie):
         got = _assert_same_search(build, EFFECT, (0,), monkeypatch)
@@ -455,7 +517,18 @@ def test_deterministic_unlinked_effect_unit_ties_and_wins(purview_tie, monkeypat
             assert got.purview == (1,)
             if purview_tie == "PHI":
                 assert {t.purview for t in got.purview_ties} == {(1,), (1, 2)}
-                assert got.purview_margin == 0.0
+                assert got.purview_margin == pytest.approx(0.0, abs=1e-13)
+
+    # A strictly constant unit has no effective edge from unit 0 and cannot
+    # create a spurious (1, 2) purview tie (#164).
+    f_const = np.array([[1.0, 0.0], [1.0, 0.0]])
+    sub_const = Substrate.from_factors(
+        [f0, f1, f_const, f0], parents=[(0,), (0,), (0,), (0,)]
+    )
+    with IIT_4_CONFIG, config.override(**QUIET, purview_tie_resolution=purview_tie):
+        got_const = queries.find_mice(System(sub_const, (0, 0, 0, 0)), EFFECT, (0,))
+        assert got_const.purview == (1,)
+        assert {t.purview for t in got_const.purview_ties} == {(1,)}
 
 
 # ---- 3. Edge cases: explicit purviews, precision, raw PHI, zero mechanisms ----
@@ -613,7 +686,11 @@ def test_extension_bounds_cover_direct_scores(direction, monkeypatch):
 
     monkeypatch.setattr(_purview_extensions.Search, "_bound", track)
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(xor_ring(6, dense=True), (0,) * 6)
+        if direction == CAUSE:
+            sub, state, subset = _xor_ring_6_with_cause_extension()
+            system = System(sub, state, subset=subset)
+        else:
+            system = System(xor_ring(6, dense=True), (0,) * 6)
         mechanism = (0, 1, 2)
         queries.find_mice(system, direction, mechanism)
         assert bounds
@@ -653,7 +730,7 @@ def test_extension_with_possible_subnormal_cut_needs_a_search():
 
 
 def test_xor_ring_does_not_prepare_higher_order_extensions(monkeypatch):
-    """Only the linked unit and its seven one-unit extensions need preparation."""
+    """Only the linked unit and its effectively connected one-unit extensions need preparation."""
     sub = xor_ring(8, dense=True)
     prepared_purviews: list[tuple[int, ...]] = []
     orig_prepare = _mechanism_mip._prepare_purviews
@@ -665,14 +742,16 @@ def test_xor_ring_does_not_prepare_higher_order_extensions(monkeypatch):
     monkeypatch.setattr(_mechanism_mip, "_prepare_purviews", spy_prepare)
     with IIT_4_CONFIG, config.override(**QUIET):
         sys_obj = System(sub, (0,) * 8)
-        # Candidate purviews for M=(0,1,2) in EFFECT: 128 purviews (all supersets of (1,)).
+        # Effectively connected children of M=(0,1,2) on xor_ring(8) are
+        # {0, 1, 2, 3, 7}: 16 supersets of the linked core (1,).
         kept, _ = _dependence.candidate_purviews(sys_obj, EFFECT, (0, 1, 2))
-        assert len(kept) == 128
+        assert len(kept) == 16
         got = queries.find_mice(sys_obj, EFFECT, (0, 1, 2))
-        # Only (1,) and the seven two-unit purviews can affect the margin.
-        assert len(prepared_purviews) == 8
+        # Only (1,) and its four effectively connected two-unit extensions can
+        # affect the margin; all 11 higher-order extensions (size 3..5) are skipped.
+        assert len(prepared_purviews) == 5
         assert set(prepared_purviews) == {(1,)} | {
-            tuple(sorted((1, u))) for u in range(8) if u != 1
+            tuple(sorted((1, u))) for u in (0, 2, 3, 7)
         }
         assert got.purview == (1,)
         assert got.purview_margin == pytest.approx(0.5 * got.phi, rel=1e-12)
@@ -830,12 +909,12 @@ def test_transitive_parent_tightening_prunes_size2_extensions(monkeypatch):
 
 def test_cause_core_state_dedup_halves_mip_searches_including_two_purviews(monkeypatch):
     """CAUSE extensions reuse one MIP search per distinct linked-core state."""
-    # On the 6-unit XOR ring, M=(0, 1, 2) has core (0, 1, 2, 3, 5) and one
-    # extension (0, 1, 2, 3, 4, 5), exercising the len(purviews) == 2 path.
-    sub = xor_ring(6, dense=True)
+    # M=(0, 1, 2) has effectively connected core (0, 1, 2, 3, 5) and one
+    # unlinked extension (0, 1, 2, 3, 4, 5), exercising the len(purviews) == 2 path.
+    sub, state, subset = _xor_ring_6_with_cause_extension()
 
     def build():
-        return System(sub, (0,) * 6)
+        return System(sub, state, subset=subset)
 
     select_calls: list[tuple[int, ...]] = []
     orig_select = _mechanism_mip._select_pending
@@ -859,23 +938,30 @@ def test_cause_core_state_dedup_halves_mip_searches_including_two_purviews(monke
 
 def test_cause_core_state_dedup_nonbinary(monkeypatch):
     """CAUSE core-state dedup works on nonbinary unlinked units (factor 1/3)."""
-    # Units 0, 1 are binary XOR/copy coupled; unit 2 is a ternary unlinked unit.
+    # Units 0, 1 are binary XOR/copy coupled; unit 2 is a ternary unit whose
+    # connection to unit 1 is gated by background copy unit 3 (inactive at u3=0).
     f0 = np.array([[0.85, 0.15], [0.15, 0.85]])
-    f1 = np.array(
+    f1_base = np.array(
         [
             [[0.9, 0.1], [0.1, 0.9]],
             [[0.1, 0.9], [0.9, 0.1]],
         ]
     )
+    f1 = np.zeros((2, 2, 3, 2, 2), dtype=float)
+    f1[:, :, :, 0, :] = f1_base[:, :, None, :]
+    for u2, bias in enumerate((-0.05, 0.0, 0.05)):
+        p0 = f1_base[..., 0] + bias
+        f1[:, :, u2, 1, 0] = p0
+        f1[:, :, u2, 1, 1] = 1.0 - p0
     f2 = np.broadcast_to(np.array([0.2, 0.5, 0.3]), (2, 3)).copy()
+    f_bg = np.array([[1.0, 0.0], [0.0, 1.0]])
     sub = Substrate.from_factors(
-        [f0, f1, f2],
-        parents=[(1,), (0, 1), (0,)],
-        cm=np.ones((3, 3), dtype=int),
+        [f0, f1, f2, f_bg],
+        parents=[(1,), (0, 1, 2, 3), (0,), (3,)],
     )
 
     def build():
-        return System(sub, (0, 0, 0))
+        return System(sub, (0, 0, 0, 0), subset=(0, 1, 2))
 
     select_calls: list[tuple[int, ...]] = []
     orig_select = _mechanism_mip._select_pending

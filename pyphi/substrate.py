@@ -495,6 +495,28 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return self._cm
 
     @cached_property
+    def _effective_cm(self) -> ConnectivityMatrix:
+        """Connectivity matrix intersected with edges implied by the TPM.
+
+        Drops declared connections that carry no causal dependence in the TPM,
+        so purview eligibility does not depend on unused edges in ``cm``.
+        """
+        effective = (
+            (self._cm != 0) & (self._factored_tpm._effective_cm_array() != 0)
+        ).astype(int)
+        effective.setflags(write=False)
+        return effective
+
+    @cached_property
+    def _effective_cm_fingerprint(self) -> bytes:
+        """blake2b-256 digest of effective connectivity (label-free)."""
+        cm = np.ascontiguousarray(self._effective_cm).astype(np.int8, copy=False)
+        h = hashlib.blake2b(digest_size=32)
+        h.update(repr(cm.shape).encode())
+        h.update(cm.tobytes())
+        return h.digest()
+
+    @cached_property
     def _cm_fingerprint(self) -> bytes:
         """blake2b-256 digest of the connectivity matrix (label-free).
 
@@ -631,9 +653,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         def compute() -> list[Purview]:
             all_purviews = utils.powerset(self._unit_indices, max_size=max_order)
-            return irreducible_purviews(self.cm, direction, mechanism, all_purviews)
+            return irreducible_purviews(
+                self._effective_cm, direction, mechanism, all_purviews
+            )
 
-        fp = self._cm_fingerprint
+        fp = self._effective_cm_fingerprint
         _PURVIEW_CACHE.observe(self, fp)
         return _PURVIEW_CACHE.get_or_compute(
             fp,

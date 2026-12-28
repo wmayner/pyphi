@@ -226,6 +226,27 @@ def test_skipped_pairs_have_no_phi_in_any_state(seed, sizes, subset):
                         ria = system.find_mip(direction, mechanism, purview, state=given)
                         assert ria.phi == 0.0
                         assert ria.specified_state.state == state
+        if seed == 5:
+            assert skipped > 10
+
+
+def test_skipped_xor_ring_pairs_have_no_phi_in_any_state():
+    """Connected purviews whose averaged likelihoods cancel have φ = 0 in every state."""
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(xor_ring(4, dense=False), (0,) * 4)
+        skipped = 0
+        for direction, mechanism in itertools.product(
+            Direction.both(), mechanisms(system)
+        ):
+            every = ra.potential_purviews(system, direction, mechanism)
+            kept, left_out = _dependence.candidate_purviews(system, direction, mechanism)
+            assert [z for z in every if z in kept] == list(kept)
+            assert left_out == (len(kept) < len(every))
+            for purview in set(every) - set(kept):
+                skipped += 1
+                with _kernels.disabled():
+                    ria = system.find_mip(direction, mechanism, purview)
+                    assert ria.phi == 0.0
         assert skipped > 20
 
 
@@ -270,7 +291,7 @@ def test_background_counts_keep_a_dependence_the_table_rounds_away():
     tables = _kernels.factor_tables(rounded)
     assert len(np.unique(tables.cause_likelihood(0))) == 1
     kept, _ = _dependence.candidate_purviews(rounded, CAUSE, (0,))
-    assert kept == ((1,), (0, 1))
+    assert kept == ((1,),)
     mice = system().mic((0,))
     assert mice.purview == (1,)
     assert 0 < mice.phi < 1e-17
@@ -535,12 +556,26 @@ def test_margin_when_one_purview_remains(parallel):
         only = sparse.mie((0,))
         assert only.purview == (1,)
         assert only.purview_margin is None
-        named = [(0,), (1,), (2,)]
-        among = dense.mie((0,), purviews=named)
+        # Effective connectivity makes dense and sparse agree on margin too.
+        assert dense.mie((0,)).purview_margin is None
+
+        # Unit 1 copies unit 0; unit 2 is the noisy XOR of units 0 and 2, so
+        # 0->2 is an effective edge that averages out when unit 2 is outside
+        # the mechanism (0,), making (2,) a skipped zero rival for (1,).
+        rows = [
+            [
+                0.9 if a else 0.1,
+                0.9 if a else 0.1,
+                0.9 if (a ^ c) else 0.1,
+            ]
+            for c, _b, a in itertools.product((0, 1), repeat=3)
+        ]
+        sys_xor = System(Substrate(np.array(rows)), (0, 0, 0))
+        among = sys_xor.mie((0,), purviews=[(1,), (2,)])
         assert among.purview == (1,)
-        assert among.phi == only.phi > 0
+        assert among.phi > 0
         assert among.purview_margin == among.phi
-        assert dense.mie((0,), purviews=[(1,)]).purview_margin is None
+        assert sys_xor.mie((0,), purviews=[(1,)]).purview_margin is None
 
 
 @pytest.mark.parametrize("threshold", [1, 2, 4])
@@ -571,7 +606,11 @@ def test_upper_bound_search_reports_no_purview_margin(threshold, monkeypatch):
 
 
 def test_signed_normalization_can_tie_zero_with_positive_phi():
+    # Unit 0 is XOR(0, 1) so 0->0 is an effective edge whose marginal over 1 is
+    # flat (φ = 0); unit 1 shifts by 1e-8 with unit 0.
+    bits = (np.arange(8)[:, None] >> np.arange(3)) & 1
     table = np.full((8, 3), 0.5)
+    table[:, 0] = np.where(bits[:, 0] ^ bits[:, 1], 0.9, 0.1)
     table[1::2, 1] += 1e-8
     with (
         IIT_4_CONFIG,
@@ -590,18 +629,24 @@ def test_reasons_for_an_empty_purview():
     with IIT_4_CONFIG, config.override(**QUIET):
         sparse = System(copy_ring(dense=False), (0, 0, 0))
         dense = System(copy_ring(dense=True), (0, 0, 0))
+        xor = System(xor_ring(3, dense=False), (0, 0, 0))
 
         def reason(system, mechanism, **kwargs):
             mice = system.mie(mechanism, **kwargs)
             assert (mice.phi, mice.purview, mice.purview_margin) == (0.0, (), None)
             return mice.reasons
 
-        assert reason(dense, (0, 1)) == (NullResultReason.TPM_REDUCIBLE,)
+        # Effective connectivity gives the same connectivity reason with or without cm.
+        assert reason(dense, (0, 1)) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
         assert reason(sparse, (0, 1)) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
-        assert reason(dense, (0,), purviews=[(2,)]) == (NullResultReason.TPM_REDUCIBLE,)
+        assert reason(dense, (0,), purviews=[(2,)]) == (
+            NullResultReason.CONNECTIVITY_REDUCIBLE,
+        )
         assert reason(sparse, (0,), purviews=[(2,)]) == (
             NullResultReason.CONNECTIVITY_REDUCIBLE,
         )
+        # Connected edges whose averaged likelihood cancels report TPM_REDUCIBLE.
+        assert reason(xor, (0,)) == (NullResultReason.TPM_REDUCIBLE,)
         assert reason(dense, (0,), purviews=[]) == (NullResultReason.NO_PURVIEWS,)
         assert reason(dense, ()) == (NullResultReason.NO_PURVIEWS,)
 
@@ -609,10 +654,11 @@ def test_reasons_for_an_empty_purview():
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_distinction_without_an_effect_purview(shortcircuit):
     """By default the cause is not searched. Turning that off reports it."""
-    # Unit 0 copies unit 1, and no unit reads unit 0.
+    # Unit 0 copies unit 1; unit 2 is noisy XOR(0, 1), so 0->2 is an effective
+    # edge that averages out when unit 1 is outside mechanism (0,).
     rows = [
-        [0.9 if b else 0.1, 0.9 if c else 0.1, 0.9 if b else 0.1]
-        for c, b, _ in itertools.product((0, 1), repeat=3)
+        [0.9 if b else 0.1, 0.9 if c else 0.1, 0.9 if (a ^ b) else 0.1]
+        for c, b, a in itertools.product((0, 1), repeat=3)
     ]
     with (
         IIT_4_CONFIG,
@@ -659,18 +705,19 @@ def test_filter_is_off_for_other_settings(options):
 
 def test_filter_is_off_outside_the_factor_tables():
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(copy_ring(dense=True), (0, 0, 0))
-        every = ra.potential_purviews(system, EFFECT, (0, 1)), False
-        assert queries._candidate_purviews(system, EFFECT, (0, 1), None) == ((), True)
+        system = System(xor_ring(3, dense=False), (0, 0, 0))
+        every = ra.potential_purviews(system, EFFECT, (0,)), False
+        assert every[0]
+        assert queries._candidate_purviews(system, EFFECT, (0,), None) == ((), True)
         with _kernels.disabled():
             assert not _dependence.applies(system)
         for option in ("partitions", "state", "mechanism_measure"):
             found = queries._candidate_purviews(
-                system, EFFECT, (0, 1), None, {option: None}
+                system, EFFECT, (0,), None, {option: None}
             )
             assert found == every
         with IIT_3_CONFIG:
-            assert queries._candidate_purviews(system, EFFECT, (0, 1), None) == every
+            assert queries._candidate_purviews(system, EFFECT, (0,), None) == every
 
 
 @pytest.mark.parametrize(("n", "applies"), [(62, True), (63, False)])
@@ -719,13 +766,28 @@ def test_dependence_tables_are_computed_once_per_unit(monkeypatch):
 
 @pytest.mark.parametrize("direction", Direction.both())
 def test_reducible_mechanism_needs_no_search(direction, monkeypatch):
-    """Every one of 1,023 purviews is skipped in a few megabytes."""
+    """Every one of 1,023 connected purviews is skipped in a few megabytes."""
 
     def unexpected(*_args, **_kwargs):
         raise AssertionError("a purview was evaluated")
 
+    # Ten system units plus one uniform background unit: every unit in 0..9 is
+    # the noisy parity of all 11 units, so every edge in 0..9 is effective in
+    # infer_cm() (1,023 connected purviews), yet marginalizing the background
+    # cancels every dependence for both CAUSE and EFFECT.
+    n = 10
+    bits = (np.arange(1 << (n + 1))[:, None] >> np.arange(n + 1)) & 1
+    parity = np.bitwise_xor.reduce(bits, axis=1, keepdims=True)
+    tpm = np.hstack(
+        [
+            np.where(np.repeat(parity, n, axis=1), 0.9, 0.1),
+            np.full((1 << (n + 1), 1), 0.5),
+        ]
+    )
+    all_xor = Substrate(tpm)
+
     with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(xor_ring(10, dense=True), (0,) * 10)
+        system = System(all_xor, (0,) * (n + 1), subset=tuple(range(n)))
         _kernels.factor_tables(system)
         monkeypatch.setattr(_mechanism_mip, "find_mice_from_tables", unexpected)
         monkeypatch.setattr(queries, "map_fold", unexpected)
@@ -738,3 +800,58 @@ def test_reducible_mechanism_needs_no_search(direction, monkeypatch):
             tracemalloc.stop()
     assert mice.reasons == (NullResultReason.TPM_REDUCIBLE,)
     assert peak < 32 * 2**20
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_unused_cm_edge_to_constant_unit_does_not_change_phi_issue_164(preset):
+    """GitHub #164 Example 2: declaring an unused edge to a constant unit (or
+    omitting ``cm``) must not introduce a tied effect purview or change Φ."""
+    import pyphi
+
+    rows = [tuple((i >> k) & 1 for k in range(3)) for i in range(8)]
+    tpm = np.array([[int((not b) or c), 1 - a, 0] for a, b, c in rows], dtype=float)
+    true_cm = np.array([[0, 1, 0], [1, 0, 0], [1, 0, 0]])
+
+    def with_extra(i, j):
+        cm = true_cm.copy()
+        cm[i, j] = 1
+        return cm
+
+    variants = (true_cm, None, with_extra(1, 2), with_extra(0, 2))
+    with config.override(**getattr(presets, preset), **QUIET):
+        for cm in variants:
+            analysis = pyphi.analyze(Substrate(tpm, cm=cm), (0, 0, 0))
+            assert float(analysis.phi) == 0.0
+            assert float(analysis.big_phi) == pytest.approx(2.330075, abs=1e-6)
+            d = next(d for d in analysis.distinctions if tuple(d.mechanism) == (0,))
+            assert tuple(d.effect.purview) == (1,)
+            assert [tuple(t.purview) for t in d.effect.purview_ties] == [(1,)]
+        # General partition path (kernels disabled) matches exactly.
+        with _kernels.disabled():
+            analysis = pyphi.analyze(Substrate(tpm, cm=None), (0, 0, 0))
+            assert float(analysis.big_phi) == pytest.approx(2.330075, abs=1e-6)
+
+
+def test_diagnostic_big_phi_flagged_when_phi_s_zero_and_states_tie():
+    """At φₛ = 0 with tied specified states, ``analyze`` keeps ``sia``
+    consistent with ``compute='sia'`` and flags conditional diagnostic Φ."""
+    import pyphi
+
+    tpm = np.array([[0.1, 0.9], [0.9, 0.9], [0.1, 0.9], [0.1, 0.1]])
+    substrate = Substrate(tpm)
+    with config.override(**presets.iit4_2026, **QUIET):
+        analysis = pyphi.analyze(substrate, (1, 0))
+        sia_only = pyphi.analyze(substrate, (1, 0), compute="sia")
+
+    assert analysis.sia == sia_only
+    assert float(analysis.phi) == 0.0
+    assert analysis.sia.state_tie is not None
+    assert analysis.sia.state_tie.status == "inapplicable"
+    assert "tied at φ_s = 0 (2 states; diagnostic Φ)" in str(analysis)
+    assert "tied at φ_s = 0 (2 states; diagnostic Φ)" in str(analysis.ces)
+    by_kind = {f.kind: f for f in analysis.explain().findings}
+    assert "diagnostic_big_phi" in by_kind
+    assert dict(by_kind["diagnostic_big_phi"].detail) == {
+        "n_tied_states": 2,
+        "state_tie_status": "inapplicable",
+    }
