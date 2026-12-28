@@ -1130,7 +1130,7 @@ def _escalate_state_tie_to_composition(
     structures = []
     for key, *_ in groups.values():
         sia = per_pair_sias[key]
-        resolved = distinctions.resolve_congruence(sia.system_state)
+        resolved = distinctions.resolve_congruence(sia.system_state, system.proper_state)
         structures.append(
             CauseEffectStructure(
                 sia=sia,
@@ -1390,11 +1390,15 @@ def congruent_distinctions(
             system, specification_measure=specification_measure
         )
         distinctions = _distinctions.compute_distinctions(system, **kwargs)
-        return resolve_intrinsic_congruence(distinctions, system_state)
+        return resolve_intrinsic_congruence(
+            distinctions, system_state, system.proper_state
+        )
 
 
 def resolve_intrinsic_congruence(
-    distinctions: Distinctions, system_state: SystemStateSpecification
+    distinctions: Distinctions,
+    system_state: SystemStateSpecification,
+    current_state: tuple[int, ...],
 ) -> Distinctions:
     """Filter distinctions for congruence if the specified state is unique.
 
@@ -1404,6 +1408,8 @@ def resolve_intrinsic_congruence(
         The distinctions of a system.
     system_state : SystemStateSpecification
         The states the system specifies, with their ties.
+    current_state : tuple[int, ...]
+        The current state of the system's units.
 
     Returns
     -------
@@ -1417,7 +1423,7 @@ def resolve_intrinsic_congruence(
     )
     if tied:
         return distinctions
-    return distinctions.resolve_congruence(system_state)
+    return distinctions.resolve_congruence(system_state, current_state)
 
 
 def ces(
@@ -1535,7 +1541,9 @@ def _ces(
         )
         analysis = copy.copy(analysis)
         _set(analysis, "state_tie", _state_tie_at_zero(resolution_state))
-    resolved_distinctions = distinctions.resolve_congruence(resolution_state)
+    resolved_distinctions = distinctions.resolve_congruence(
+        resolution_state, system.proper_state
+    )
 
     result = CauseEffectStructure(
         sia=analysis,

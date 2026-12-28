@@ -1,5 +1,6 @@
 """Which of the tied causes and effects of its mechanisms a structure contains."""
 
+import dataclasses
 import itertools
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
+from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.exceptions import UnresolvedCompositionError
@@ -170,6 +172,37 @@ def test_every_best_combination_is_recorded(mechanisms, status):
         assert record.complete
         assert record.status == status
         assert (record.distinct_witness is not None) == (status == "indeterminate")
+
+
+def test_the_current_states_of_all_units_tell_readings_apart():
+    """The cause of C is C with either A, which is ON now, or B, which is OFF now.
+
+    A and B are in no mechanism, so the distinctions alone don't show their states.
+    """
+    thirds = [(2, 0, 4), (3, 2, 3), (0, 6, 3), (6, 4, 2)]
+    thirds += [(2, 3, 4), (2, 4, 2), (4, 0, 4), (4, 6, 6)]
+    system = System(Substrate([[p / 6 for p in row] for row in thirds]), (1, 0, 0))
+    with config.override(**presets.iit4_2023):
+        ces = system.ces()
+        (distinction,) = ces.distinctions
+        assert distinction.mechanism == (2,)
+        structures = []
+        for cause in distinction.cause.purview_ties:
+            if cause.is_congruent(ces.sia.system_state.cause):
+                other = ResolvedDistinctions(
+                    [dataclasses.replace(distinction, cause=cause)]
+                )
+                structures.append(
+                    dataclasses.replace(
+                        ces, distinctions=other, relations=AnalyticalRelations(other)
+                    )
+                )
+    with_a, with_b = structures
+    assert with_a.distinctions[0].cause.purview == (0, 2)
+    assert with_b.distinctions[0].cause.purview == (1, 2)
+    assert with_a.big_phi == with_b.big_phi == ces.big_phi
+    assert not are_structures_isomorphic(with_a, with_b)
+    assert ces.reading_status == "indeterminate"
 
 
 @pytest.mark.parametrize("bound", [4096, 1])

@@ -175,7 +175,7 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
 
     if resolution_state is None:
         resolution_state = _diagnostic_resolution_state(system)
-    resolved = distinctions.resolve_congruence(resolution_state)
+    resolved = distinctions.resolve_congruence(resolution_state, system.proper_state)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(
             system_state=resolution_state,
@@ -418,12 +418,16 @@ def _merge_cell(
         if config.formalism.iit.version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
-            result = distinctions.resolve_congruence(resolution_state)
+            result = distinctions.resolve_congruence(
+                resolution_state, system.proper_state
+            )
         elif sia is not None and sia.system_state is not None:
-            result = distinctions.resolve_congruence(sia.system_state)
+            result = distinctions.resolve_congruence(
+                sia.system_state, system.proper_state
+            )
         else:
             result = resolve_intrinsic_congruence(
-                distinctions, _intrinsic_specification(system)
+                distinctions, _intrinsic_specification(system), system.proper_state
             )
     else:
         result = (

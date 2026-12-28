@@ -405,9 +405,9 @@ def test_one_structure_is_enough_for_mirror_images(monkeypatch):
     resolve = UnresolvedDistinctions.resolve_congruence
     resolved = []
 
-    def count(self, system_state):
+    def count(self, system_state, *args):
         resolved.append(system_state.cause.state)
-        return resolve(self, system_state)
+        return resolve(self, system_state, *args)
 
     monkeypatch.setattr(UnresolvedDistinctions, "resolve_congruence", count)
     with config.override(**presets.iit4_2023):
