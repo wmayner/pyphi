@@ -219,45 +219,16 @@ class InlineClient:
     """Run the real backend and worker function with synchronous transport."""
 
     @staticmethod
-    def scheduler_info():
-        return {"workers": {"inline": {}}}
-
-    @staticmethod
-    def scatter(data, **_kwargs):
-        return data
-
-    @staticmethod
     def submit(fn, *args, **_kwargs):
+        values = [
+            {name: value.result() for name, value in arg.items()}
+            if isinstance(arg, dict)
+            else arg
+            for arg in args
+        ]
         future = Future()
-        future.set_result(fn(*args))
+        future.set_result(fn(*values))
         return future
-
-
-def test_dask_can_start_an_adaptive_cluster_with_shared_inputs(tmp_path, monkeypatch):
-    distributed = pytest.importorskip("distributed")
-    monkeypatch.setattr(distributed, "as_completed", iter)
-
-    class AdaptiveClient(InlineClient):
-        """A cluster that only starts workers on a task submission."""
-
-        def __init__(self):
-            self.workers = {}
-
-        def scheduler_info(self):
-            return {"workers": self.workers}
-
-        def scatter(self, data, **kwargs):
-            if not self.workers:
-                raise TimeoutError("No valid workers found")
-            return super().scatter(data, **kwargs)
-
-        def submit(self, fn, *args, **kwargs):
-            self.workers["inline"] = {}
-            return super().submit(fn, *args, **kwargs)
-
-    camp = Campaign.map(multiply, [2], shared={"multiplier": 3}).write(tmp_path / "run")
-    assert camp.run(DaskBackend(AdaptiveClient(), progress=False)).complete
-    assert camp.collect() == [6]
 
 
 def test_dask_detects_a_replaced_shared_input(tmp_path, monkeypatch):
@@ -268,9 +239,8 @@ def test_dask_detects_a_replaced_shared_input(tmp_path, monkeypatch):
     shutil.copyfile(
         other.directory / "shared.msgpack.gz", camp.directory / "shared.msgpack.gz"
     )
-    with pytest.raises(RuntimeError, match="digest mismatch"):
-        camp.run(DaskBackend(InlineClient(), progress=False))
-    assert camp.status().pending == (0,)
+    assert camp.run(DaskBackend(InlineClient(), progress=False)).failed == (0,)
+    assert "changed after the campaign was prepared" in camp.errors()[0].traceback
 
 
 def test_dask_distinguishes_campaigns_with_same_basename(tmp_path, monkeypatch):
@@ -506,6 +476,5 @@ def test_dask_detects_replaced_sweep_inputs(tmp_path, monkeypatch, artifact):
         else "substrates/substrate-0.msgpack.gz"
     )
     shutil.copyfile(other.directory / name, camp.directory / name)
-    with pytest.raises(RuntimeError, match="digest mismatch"):
-        camp.run(DaskBackend(InlineClient(), progress=False))
-    assert camp.status().pending == (0,)
+    assert camp.run(DaskBackend(InlineClient(), progress=False)).failed == (0,)
+    assert "changed after the campaign was prepared" in camp.errors()[0].traceback

@@ -33,6 +33,7 @@ from pyphi.campaign.models import TaskRecord
 
 __all__ = [
     "SHARED_FILENAME",
+    "TASK_FILE_RE",
     "atomic_write_text",
     "checkpoint_output",
     "inspect_status",
@@ -48,7 +49,8 @@ __all__ = [
 ]
 
 SHARED_FILENAME = "shared.msgpack.gz"
-_OUTPUT_RE = re.compile(r"task-(\d+)\.(.+\.)?json\.gz")
+TASK_FILE_RE = re.compile(r"task-(\d+)\.(.+\.)?json\.gz")
+"""The name of a file in ``tasks/`` or ``outputs/``, with the number of the task."""
 
 
 def task_filename(task_id: int) -> str:
@@ -243,7 +245,7 @@ def read_outputs(
     """
     files: dict[int, list[Path]] = {}
     for path in (directory / "outputs").glob("task-*.json.gz"):
-        if match := _OUTPUT_RE.fullmatch(path.name):
+        if match := TASK_FILE_RE.fullmatch(path.name):
             files.setdefault(int(match[1]), []).append(path)
     for record in manifest.tasks:
         attempts: list[CampaignTaskOutput] = []
