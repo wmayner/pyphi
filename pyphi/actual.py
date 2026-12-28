@@ -72,7 +72,7 @@ from .models import Event
 from .models import NullCut
 from .models import _null_ac_sia
 from .models import fmt
-from .models.partitions import DirectedBipartition
+from .models.partitions import SystemPartition
 from .serializable import Serializable
 from .substrate import Substrate
 from .system import System
@@ -127,7 +127,7 @@ class Transition(Serializable):
         The units at t−1 considered as causes, as indices or labels.
     effect_indices : tuple of int or str
         The units at t considered as effects, as indices or labels.
-    partition : DirectedBipartition, optional
+    partition : DirectedJointPartition or DirectedBipartition, optional
         The partition applied to the transition. By default nothing is cut.
     noise_background : bool, optional
         Whether to average over the states of the background units (those outside
@@ -175,7 +175,7 @@ class Transition(Serializable):
     effect_indices: tuple[int, ...]
     _: KW_ONLY
     # ``None`` is replaced by the null cut in ``__post_init__``.
-    partition: DirectedBipartition | NullCut = field(default=None)  # pyright: ignore[reportAssignmentType]
+    partition: SystemPartition = field(default=None)  # pyright: ignore[reportAssignmentType]
     noise_background: bool = False
 
     def __post_init__(self) -> None:
@@ -315,14 +315,15 @@ class Transition(Serializable):
         # Called only when normal attribute lookup fails.
         return utils.missing_attribute(self, name, {"apply_cut": "apply_partition"})
 
-    def apply_partition(self, partition: DirectedBipartition) -> "Transition":
+    def apply_partition(self, partition: SystemPartition | None) -> "Transition":
         """A copy of this transition with a partition applied.
 
         Parameters
         ----------
-        partition : DirectedBipartition
+        partition : DirectedJointPartition, DirectedBipartition or None
             The partition to apply, in place of the current one. The connections it
-            cuts are removed from both the cause and the effect system.
+            cuts are removed from both the cause and the effect system. ``None``
+            restores all connections.
 
         Returns
         -------
@@ -452,11 +453,23 @@ class Transition(Serializable):
         return direction, mechanism, purview
 
     def _check_mechanism(self, direction, mechanism):
-        if not set(mechanism).issubset(self.mechanism_indices(direction)):
+        """Raise an error if a mechanism is not on a side that ``direction`` includes."""
+        both = direction is Direction.BIDIRECTIONAL
+        if not any(
+            set(mechanism).issubset(self.mechanism_indices(side))
+            for side in (Direction.both() if both else (direction,))
+        ):
             units = fmt.fmt_units(mechanism, self.substrate.unit_labels)
-            raise ValueError(
-                f"{units} is not one of the {direction} mechanisms in {self}"
-            )
+            kind = "mechanisms" if both else f"{direction} mechanisms"
+            raise ValueError(f"{units} is not one of the {kind} in {self}")
+
+    def _mechanisms(self, direction, mechanisms):
+        """The mechanisms that a user gave for a search, as indices."""
+        mechanisms = unit_groups(self._coerce_units, mechanisms)
+        if isinstance(mechanisms, tuple):
+            for mechanism in mechanisms:
+                self._check_mechanism(direction, mechanism)
+        return mechanisms
 
     def state_probability(
         self,
@@ -994,6 +1007,12 @@ def account(
         A sequence of causal links: an :class:`~pyphi.models.Account` for both
         directions, or a :class:`~pyphi.models.DirectedAccount` for one.
 
+    Raises
+    ------
+    ValueError
+        If one of ``mechanisms`` is not in the transition, or for one direction, not on
+        its side of the transition (see :class:`Transition`).
+
     Notes
     -----
     With ``allow_neg``, α for each purview is still the smallest value over
@@ -1021,7 +1040,7 @@ def account(
     return _active_ac_formalism().evaluate_account(
         transition,
         direction,
-        mechanisms=unit_groups(transition._coerce_units, mechanisms),
+        mechanisms=transition._mechanisms(direction, mechanisms),
         purviews=unit_groups(transition._coerce_units, purviews),
         allow_neg=allow_neg,
         parallel=parallel,
@@ -1268,10 +1287,10 @@ def events(
     pyphi.exceptions.TransitionUnreachableError
         If ``current_state`` is impossible given ``previous_state``, or
         ``next_state`` is impossible given ``current_state``.
+    ValueError
+        If a mechanism has a unit that is not in ``subset``.
     """
-    coerce = substrate.unit_labels.coerce_to_indices
-    nodes = coerce(subset)
-    mechanisms = unit_groups(coerce, mechanisms)
+    nodes = substrate.unit_labels.coerce_to_indices(subset)
     previous_state = validate._coerce_state(previous_state, substrate.state_space)
     current_state = validate._coerce_state(current_state, substrate.state_space)
     next_state = validate._coerce_state(next_state, substrate.state_space)
@@ -1280,6 +1299,7 @@ def events(
     formalism = _active_ac_formalism()
     past = Transition(substrate, previous_state, current_state, nodes, nodes)
     future = Transition(substrate, current_state, next_state, nodes, nodes)
+    mechanisms = past._mechanisms(Direction.CAUSE, mechanisms)
     causes = formalism.evaluate_account(past, Direction.CAUSE, mechanisms=mechanisms)
     effects = formalism.evaluate_account(future, Direction.EFFECT, mechanisms=mechanisms)
     return tuple(
