@@ -602,37 +602,22 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.core.tpm import _display
         from pyphi.display import Inline
 
-        labels = list(self._unit_labels())
-        label_str = _display.format_items(labels)
-        compact = f"System({label_str})"
+        def state_of(indices):
+            return _display.format_state([self.state[i] for i in indices])
+
+        units = _display.format_units(self.unit_labels, self.unit_indices)
+        compact = f"System({units})"
         if verbosity == LOW:
             return Description(title="System", compact=compact)
-        state_str = _display.format_items(
-            [
-                f"{label}={self.state[idx]}"
-                for label, idx in zip(labels, self.unit_indices, strict=True)
-            ]
-        )
         rows = [
-            Row("Units", label_str),
-            Row("State", state_str),
+            Row("Units", units),
+            Row("State", state_of(self.unit_indices)),
             Row("Substrate", f"{self.substrate.size} units"),
         ]
         if self.external_indices:
-            ext_labels = self.unit_labels.coerce_to_labels(self.external_indices)
-            rows.append(
-                Row(
-                    "Background",
-                    _display.format_items(
-                        [
-                            f"{label}={self.state[idx]}"
-                            for label, idx in zip(
-                                ext_labels, self.external_indices, strict=True
-                            )
-                        ]
-                    ),
-                )
-            )
+            background = _display.format_units(self.unit_labels, self.external_indices)
+            rows.append(Row("Background units", background))
+            rows.append(Row("Background state", state_of(self.external_indices)))
         if not isinstance(self.partition, NullCut):
             rows.append(Row("Partition", concise_partition(self.partition)))
 
@@ -641,7 +626,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             Section(rows=tuple(rows)),
             Section(
                 label="Connectivity",
-                body=(_display.connectivity_grid(labels, subset_cm),),
+                body=(_display.connectivity_grid(self._unit_labels(), subset_cm),),
             ),
         ]
         # The conditioned cause/effect marginals are the heavy part — compute
@@ -661,7 +646,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             sections.append(Section(label="Effect TPM", body=effect.body, tone="effect"))
         return Description(
             title="System",
-            subtitle=f"{len(self.unit_indices)} units · {label_str}",
+            subtitle=f"{len(self.unit_indices)} units · {units}",
             sections=tuple(sections),
             compact=compact,
         )

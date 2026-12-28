@@ -23,6 +23,7 @@ from pyphi.display.numbers import format_value
 from pyphi.serializable import Serializable
 
 from . import cmp
+from . import fmt
 from .diff import ResultDiff
 from .diff import _diff_common
 from .explanation import Explanation
@@ -363,7 +364,7 @@ class Distinction(
         A unit is in upper case if its state is 1 (ON) and in lower case if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
-        return self.unit_labels.label_string(self.mechanism, self.mechanism_state)
+        return fmt.fmt_units(self.mechanism, self.unit_labels, self.mechanism_state)
 
     def purview(self, direction):
         """Return the cause purview or the effect purview.

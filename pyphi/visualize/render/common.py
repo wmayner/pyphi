@@ -7,8 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from pyphi.conf import config
-from pyphi.models.fmt import EMPTY_SET
+from pyphi.models.fmt import fmt_units
 
 CHANNEL_TITLES = {"phi": "φ", "sum_phi_relations": "Σφ_r"}
 
@@ -110,22 +109,6 @@ def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
     return names
 
 
-def unit_labels_str(unit_labels: Any, indices: tuple[int, ...]) -> str:
-    """Return the labels of units as one string.
-
-    Parameters
-    ----------
-    unit_labels : UnitLabels
-        The labels of all units.
-    indices : tuple of int
-        The units. If there are none, the result is ``∅``.
-    """
-    if not indices:
-        return EMPTY_SET
-    separator = config.infrastructure.label_separator
-    return separator.join(map(str, unit_labels.indices2labels(indices))) or EMPTY_SET
-
-
 def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
     """Return the labels of the cause purview and the effect purview of a distinction.
 
@@ -151,8 +134,8 @@ def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
             projection.endpoints[2 * node.id + 1].label,
         )
     return (
-        unit_labels_str(projection.unit_labels, node.cause_purview),
-        unit_labels_str(projection.unit_labels, node.effect_purview),
+        fmt_units(node.cause_purview, projection.unit_labels),
+        fmt_units(node.effect_purview, projection.unit_labels),
     )
 
 
@@ -177,7 +160,7 @@ def distinction_hover_text(
     header = (
         f"<b>{node.label}</b> ({role})" if role is not None else f"<b>{node.label}</b>"
     )
-    mech = unit_labels_str(projection.unit_labels, node.mechanism)
+    mech = fmt_units(node.mechanism, projection.unit_labels)
     return (
         f"{header}<br>mechanism {mech} = {node.mechanism_state}"
         f"<br>cause {cause} · effect {effect}"

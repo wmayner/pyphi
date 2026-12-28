@@ -25,6 +25,7 @@ from pyphi.serializable import Serializable
 from pyphi.utils import NO_DEFAULT
 
 from . import cmp
+from . import fmt
 from .diff import ResultDiff
 from .diff import _diff_common
 from .diff import _distinction_changes
@@ -141,9 +142,9 @@ class IIT3SystemIrreducibilityAnalysis(
         self.config, self.provenance = _result_metadata(config, provenance)
 
     def _system_label(self) -> str | None:
-        from pyphi.display.description import system_label
-
-        return system_label(self)
+        if self.unit_indices is None:
+            return None
+        return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _pandas_record(self):
         from pyphi.models.quality import system_quality

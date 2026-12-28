@@ -127,7 +127,7 @@ def test_key_error_names_the_mechanism_by_label(ces):
     with pytest.raises(KeyError) as info:
         ces["B", "C"]
     assert "(1, 2)" in str(info.value)
-    assert "(B, C)" in str(info.value)
+    assert "(BC)" in str(info.value)
 
 
 @pytest.mark.parametrize("key", [1.5, True, None, object()])

@@ -53,6 +53,7 @@ from .display import Row
 from .display import Section
 from .display import system_phi_label
 from .display.numbers import format_value
+from .labels import UnitLabels
 from .models.pandas import ToPandasMixin
 from .provenance import HasProvenance
 from .provenance import Provenance
@@ -539,7 +540,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             ),
         ]
         if self.unit_labels is not None:
-            rows.insert(1, Row("Labels", ", ".join(str(x) for x in self.unit_labels)))
+            labels = UnitLabels(self.unit_labels, range(self.n_units))
+            rows.insert(1, Row("Labels", labels.label_string(None)))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="SubstratePosterior",

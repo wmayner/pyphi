@@ -17,6 +17,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
+from pyphi.models import fmt
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
@@ -268,10 +269,11 @@ class Perception(Displayable, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         distinctions = tuple(getattr(self.ces, "distinctions", ()))
         n_dist = len(distinctions)
+        sia = self.ces.sia
         rows = [
             Row("Stimulus", self.stimulus),
-            Row("System state", tuple(self.ces.sia.current_state)),
-            Row("System units", tuple(self.ces.sia.unit_indices)),
+            Row("System units", fmt.fmt_units(sia.unit_indices, sia.unit_labels)),
+            Row("System state", sia.current_state),
             Row("Distinctions", n_dist),
         ]
         richness_val: float | None = None
@@ -286,11 +288,10 @@ class Perception(Displayable, ToPandasMixin, Serializable):
                     label="Distinctions",
                     body=(
                         capped_table(
-                            ("Mechanism", "State", "φ_d", "t(x, m)", "p(x, d)"),
+                            ("Mechanism", "φ_d", "t(x, m)", "p(x, d)"),
                             distinctions,
                             lambda d: (
-                                tuple(d.mechanism),
-                                tuple(d.mechanism_state),
+                                d.mechanism_label,
                                 float(d.phi),
                                 tc_map[d.mechanism].value,
                                 tc_map[d.mechanism].value * float(d.phi),

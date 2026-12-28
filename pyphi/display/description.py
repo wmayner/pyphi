@@ -11,29 +11,6 @@ from dataclasses import dataclass
 from typing import Any
 
 
-def system_label(result: Any) -> str | None:
-    """Return the labels of a system's units, separated by commas.
-
-    Parameters
-    ----------
-    result : SystemIrreducibilityAnalysis or other result
-        A result with ``unit_indices`` and ``unit_labels``.
-
-    Returns
-    -------
-    str or None
-        The labels, or the indices if there are no labels. ``None`` if the result
-        does not record its units.
-    """
-    indices = result.unit_indices
-    if indices is None:
-        return None
-    labels = result.unit_labels
-    return ",".join(
-        map(str, indices if labels is None else labels.coerce_to_labels(indices))
-    )
-
-
 def system_phi_label(config: Any, sia: Any = None) -> str:
     """Return the symbol of the system-level φ under a formalism.
 

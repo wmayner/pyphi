@@ -349,7 +349,7 @@ def test_partition_nullcut_card_and_concise():
     out = repr(cut)
     assert out.startswith("╭─ NullCut")  # rich card now
     assert "Connections cut" in out
-    assert concise_partition(cut) == "NullCut((2, 3))"  # concise embedding form
+    assert concise_partition(cut) == "NullCut(2,3)"  # concise embedding form
     assert 'class="pyphi-card"' in cut._repr_html_()
 
 
@@ -364,7 +364,7 @@ def test_partition_directed_bipartition_card_and_grid():
     assert "Severed connections" in out
     assert "✕" in out  # cut grid mark
     c = concise_partition(p)
-    assert "[0]" in c and "[1,2]" in c
+    assert c == "DirectedBipartition (effect) 0 ━━/ /━━▶ 1,2"
     assert "pyphi-effect" in p._repr_html_()  # directed partition is toned
 
 
@@ -378,8 +378,7 @@ def test_partition_joint_bipartition_card_and_concise():
     jb = JointBipartition(Part((0,), (0, 4)), Part((), (1,)), unit_labels=nl)
     out = repr(jb)
     assert out.startswith("╭─ JointBipartition")
-    c = concise_partition(jb)
-    assert "A/A,E" in c and "∅/B" in c
+    assert concise_partition(jb) == "A/AE × ∅/B"
     assert 'class="pyphi-card"' in jb._repr_html_()
 
 
@@ -504,21 +503,21 @@ def test_system_is_card():
     s = _basic_system()
     out = repr(s)
     assert out.startswith("╭─ System")
-    assert "State" in out and "A=1" in out  # the system state is now surfaced
+    assert "│ State       (1, 0, 0)" in out
     assert 'class="pyphi-card"' in s._repr_html_()
     with pyphi.config.override(repr_verbosity=0):
-        assert repr(s) == "System(A, B, C)"  # compact form retained
+        assert repr(s) == "System(ABC)"  # compact form retained
 
 
 def test_system_str_equals_repr():
     s = _basic_system()
     assert str(s) == repr(s)
     with pyphi.config.override(repr_verbosity=0):
-        assert str(s) == repr(s) == "System(A, B, C)"
+        assert str(s) == repr(s) == "System(ABC)"
 
 
 def test_system_compact_matches_expected_label_subset():
-    """The compact form must produce e.g. 'System(B, C)' for a node subset."""
+    """The one-line form names the units of the system, not of the substrate."""
     from pyphi.substrate import Substrate
     from pyphi.system import System
 
@@ -526,7 +525,7 @@ def test_system_compact_matches_expected_label_subset():
     sub2 = Substrate(sub.joint_tpm(), unit_labels=("A", "B", "C"))
     sys = System(sub2, (0, 0, 0), subset=("B", "C"))
     with pyphi.config.override(repr_verbosity=0):
-        assert str(sys) == "System(B, C)"
+        assert str(sys) == "System(BC)"
 
 
 def test_substrate_is_card():
@@ -919,7 +918,7 @@ _GOLDEN_IIT4_SIA = """\
 ╭─ SystemIrreducibilityAnalysis ────────────────────────────╮
 │ φ_s                         0.415037                      │
 │ Normalized φ_s              0.207519                      │
-│ System                      A,B,C                         │
+│ System                      ABC                           │
 │ Current state               (1, 0, 0)                     │
 ├─ Cause ───────────────────────────────────────────────────┤
 │ Specified state             (1, 1, 0)                     │
@@ -930,7 +929,7 @@ _GOLDEN_IIT4_SIA = """\
 │ Intrinsic specification     3.0                           │
 │ Intrinsic differentiation   0.0                           │
 ├─ MIP ─────────────────────────────────────────────────────┤
-│ Partition                   2 parts: {A,BC}; cut B→A, C→A │
+│ Partition                   2 parts: A | BC; cut B→A, C→A │
 │ Tied MIPs                   0                             │
 │     A   B   C                                             │
 │ A   ·   ·   ·                                             │
@@ -1049,7 +1048,7 @@ def test_factored_tpm_is_displayable_card():
     assert r.startswith("╭")  # boxed card, not a one-line repr
     assert "FactoredTPM" in r
     assert "P(next unit on | current state)" in r
-    assert "(0,0,0)" in r  # a state-by-unit row label
+    assert "(0, 0, 0)" in r  # a state-by-unit row label
     h = tpm._repr_html_()
     assert "pyphi-grid" in h
 
@@ -1216,7 +1215,10 @@ def test_system_card_embeds_conditioned_tpms():
         sub, (1, 0, 0), subset=(1, 2)
     )  # subset {B,C}; A is background, fixed at 1
     out = repr(sys)
-    assert "Background" in out and "A=1" in out  # conditioning surfaced
+    assert "│ Units              BC" in out
+    assert "│ State              (0, 0)" in out
+    assert "│ Background units   A" in out
+    assert "│ Background state   (1,)" in out
     assert "Connectivity" in out
     assert "Cause TPM" in out and "Effect TPM" in out
     h = sys._repr_html_()
@@ -1295,11 +1297,11 @@ def test_repertoire_table_distribution_rows():
     rep = np.array([0.1, 0.9])
     t = _repertoire_table(rep, None, mark_states=[])
     assert t.headers == ("state", "Pr")
-    assert ("(0)", 0.1) in t.rows and ("(1)", 0.9) in t.rows
+    assert t.rows == (("(0,)", 0.1), ("(1,)", 0.9))
     # paired with a partitioned repertoire of matching shape -> third column
     t2 = _repertoire_table(rep, np.array([0.5, 0.5]), mark_states=[(1,)])
     assert t2.headers == ("state", "Pr", "Pr (cut)")
-    assert ("(1) *", 0.9, 0.5) in t2.rows  # tied state marked
+    assert ("(1,) *", 0.9, 0.5) in t2.rows  # tied state marked
 
 
 def test_repr_verbosity_3_is_valid_and_maximal():
@@ -1432,7 +1434,7 @@ def test_analysis_card_states_the_system_and_its_specified_states():
         "Specified effect state",
         "MIP",
     ]
-    assert "│ Units                    A,B,C" in repr(analysis)
+    assert "│ Units                    ABC" in repr(analysis)
     assert "│ Current state            (1, 1, 0)" in repr(analysis)
 
 

@@ -288,10 +288,11 @@ class InfrastructureConfig:
     denominator can be up to 16, or 32, 64 or 128. This applies to a
     :class:`~pyphi.measures.distribution.DistanceResult`, which the functions in
     that module return, and not to the summaries of results."""
-    label_separator: str = ""
+    label_separator: str | None = None
     """The text between the labels of units when a set of units is printed. With
-    the default, ``""``, the units A and B are printed as ``AB``; with ``","``
-    they are printed as ``A,B``."""
+    the default, ``None``, labels of one letter each are joined, as in ``AB``. If
+    any label of a substrate is longer, a comma separates them, as in
+    ``V1,MT``."""
     welcome_off: bool = False
     """Whether to leave out the message that PyPhi prints when it is imported
     (default ``False``). The message appears during the import, so set this
@@ -425,9 +426,8 @@ class InfrastructureConfig:
         max_rows = _coerce_int(self, "repr_max_table_rows")
         if max_rows < 0:
             raise ValueError(f"repr_max_table_rows must be at least 0; got {max_rows}")
-        if type(self.label_separator) is not str and not isinstance(
-            self.label_separator, str
-        ):
+        if not isinstance(self.label_separator, str | None):
             raise ValueError(
-                f"label_separator must be str; got {type(self.label_separator).__name__}"
+                "label_separator must be a string or None; got "
+                f"{type(self.label_separator).__name__}"
             )

@@ -904,8 +904,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             compact = f"Substrate({self.tpm._compact_repr()}, edges={edges})"
         if verbosity == LOW:
             return Description(title="Substrate", compact=compact)
-        labels = [str(label) for label in self.unit_labels]
-        label_summary = _display.format_items(labels)
+        units = _display.format_units(self.unit_labels, self.unit_indices)
         alphabet = self.tpm.alphabet_sizes
         if all(a == 2 for a in alphabet):
             state_space = "binary"
@@ -925,21 +924,21 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         sections = [
             Section(
                 rows=(
-                    Row("Units", label_summary),
+                    Row("Units", units),
                     Row("State space", state_space),
                 )
             ),
             Section(
                 label="Connectivity",
                 rows=conn_rows,
-                body=(_display.connectivity_grid(labels, self.cm),),
+                body=(_display.connectivity_grid(self.unit_labels, self.cm),),
             ),
         ]
         if verbosity >= HIGH:  # the embedded TPM grid is the heavy part
             sections.append(Section(label="TPM", body=self.tpm.grid_section().body))
         return Description(
             title="Substrate",
-            subtitle=f"{self.size} units · {label_summary}",
+            subtitle=f"{self.size} units · {units}",
             sections=tuple(sections),
             compact=compact,
         )

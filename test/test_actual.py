@@ -1839,7 +1839,7 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert cause.purview == (0,)
     assert set(cause.extended_purview) == {(0,), (1,)}
     assert cause.alpha == pytest.approx(np.log2(4 / 3))
-    alternatives = f"[{inputs[0]}] or [{inputs[1]}]"
+    alternatives = f"{inputs[0]} or {inputs[1]}"
     for result in (cause, account):
         assert alternatives in repr(result)
         assert alternatives in result._repr_html_()
@@ -1848,8 +1848,8 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert {
         f.label for f in cause.explain().findings if f.kind == "winning_partition"
     } == {
-        "Partition for [A]",
-        "Partition for [B]",
+        "Partition for A",
+        "Partition for B",
     }
     frame = account.to_pandas()
     assert len(frame) == len(account) == 3
@@ -1915,9 +1915,9 @@ def test_indeterminate_link_explain_without_stored_ties():
     cause = _or_gate_indeterminate_cause()
     link = models.CausalLink(cause.ria, cause.extended_purview)
     findings = {f.label: f.value for f in link.explain().findings}
-    assert findings["Purviews"] == "[A] or [B]"
+    assert findings["Purviews"] == "A or B"
     assert [label for label in findings if label.startswith("Partition")] == [
-        "Partition for [A]"
+        "Partition for A"
     ]
 
 

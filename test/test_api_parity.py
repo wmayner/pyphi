@@ -224,9 +224,9 @@ class TestActualCausationLookupAndCausalLinkParity:
         link_a = cause_acc["A"]
         link_c = cause_acc["C"]
         assert link_a.mechanism_label == "A"
-        assert link_a.purview_label == "B,C"
+        assert link_a.purview_label == "BC"
         assert link_a.ria.mechanism_label == "A"
-        assert link_a.ria.purview_label == "B,C"
+        assert link_a.ria.purview_label == "BC"
         delta = link_a.diff(link_c)
         assert delta.delta_phi_label == "Δα"
         assert delta.delta_phi == pytest.approx(

@@ -31,7 +31,6 @@ from pyphi.visualize.render._hypergraph_layout import check_star_min_degree
 from pyphi.visualize.render.common import normalize_degrees
 from pyphi.visualize.render.common import normalize_show
 from pyphi.visualize.render.common import rescale
-from pyphi.visualize.render.common import unit_labels_str
 from pyphi.visualize.theme import Theme
 
 if TYPE_CHECKING:
@@ -228,16 +227,19 @@ def _face_hover_fn(projection):
     labels = projection.unit_labels
 
     def hover(face):
-        # Plain (stateless) unit labels, lowercased so they are not mistaken
-        # for the state-cased purview labels where upper case means ON.
-        overlap = unit_labels_str(labels, face.overlap).lower() if face.overlap else "∅"
+        endpoints = [endpoint_by_id[i] for i in face.endpoints]
+        # The causes and effects of a face agree about the units they share.
+        states = dict(
+            zip(endpoints[0].purview, endpoints[0].specified_state, strict=True)
+        )
+        overlap = [states[unit] for unit in face.overlap]
         relata = "<br>".join(
             f"  {node_by_did[ep.distinction_id].label}: {ep.direction} {ep.label}"
-            for ep in (endpoint_by_id[i] for i in face.endpoints)
+            for ep in endpoints
         )
         return (
             f"<b>{face.degree}-face</b> · φ = {face.phi:.4g}"
-            f"<br>overlap: {overlap}"
+            f"<br>overlap: {labels.label_string(face.overlap, overlap)}"
             f"<br>relata:<br>{relata}"
         )
 

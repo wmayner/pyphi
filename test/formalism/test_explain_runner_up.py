@@ -82,9 +82,9 @@ def test_directed_set_partition_names_severed_connections():
         )
     }
     assert printed == {
-        "2 parts: {A,B}; cut A→B",
-        "2 parts: {A,B}; cut B→A",
-        "2 parts: {A,B}; cut A→B, B→A",
+        "2 parts: A | B; cut A→B",
+        "2 parts: A | B; cut B→A",
+        "2 parts: A | B; cut A→B, B→A",
     }
 
 

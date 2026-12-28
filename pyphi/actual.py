@@ -438,9 +438,8 @@ class TransitionSystem(Serializable):
         return len(self.unit_indices)
 
     def __str__(self) -> str:
-        labels = self.unit_labels.coerce_to_labels(self.unit_indices)
-        joined = ", ".join(str(label) for label in labels)
-        return f"TransitionSystem({self.direction}, {joined})"
+        units = fmt.fmt_units(self.unit_indices, self.unit_labels)
+        return f"TransitionSystem({self.direction}, {units})"
 
     def __getattr__(self, name: str) -> Any:
         """Read an attribute of the underlying system.
@@ -670,7 +669,7 @@ class Transition(Serializable):
     >>> gates = ("OR", "AND")
     >>> transition = pyphi.actual.Transition(substrate, (1, 0), (1, 0), gates, gates)
     >>> transition
-    Transition([OR,AND] ━━▶ [OR,AND])
+    Transition(OR,AND ━━▶ OR,AND)
     >>> round(transition.effect_ratio(("OR",), ("OR",)), 3)
     0.415
     >>> link = transition.find_actual_cause(gates)
@@ -751,7 +750,9 @@ class Transition(Serializable):
         return len(self) > 0
 
     def __repr__(self) -> str:
-        return fmt.fmt_transition(self)
+        cause = fmt.fmt_units(self.cause_indices, self.unit_labels)
+        effect = fmt.fmt_units(self.effect_indices, self.unit_labels)
+        return f"Transition({cause} ━━▶ {effect})"
 
     def __str__(self) -> str:
         return repr(self)
@@ -950,13 +951,13 @@ class Transition(Serializable):
         mechanisms, purviews = direction.order(self.cause_indices, self.effect_indices)
         if not set(purview).issubset(purviews):
             raise ValueError(
-                f"{fmt.fmt_mechanism(purview, self.unit_labels)} is not a "
+                f"{fmt.fmt_units(purview, self.unit_labels)} is not a "
                 f"{direction} purview in {self}"
             )
 
         if not set(mechanism).issubset(mechanisms):
             raise ValueError(
-                f"{fmt.fmt_mechanism(mechanism, self.unit_labels)} is not a "
+                f"{fmt.fmt_units(mechanism, self.unit_labels)} is not a "
                 f"{direction} mechanism in {self}"
             )
 

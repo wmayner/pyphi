@@ -71,6 +71,7 @@ from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import cmp
+from pyphi.models import fmt
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import ResultDiff
 from pyphi.models.diff import _diff_common
@@ -749,9 +750,9 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _system_label(self) -> str | None:
-        from pyphi.display.description import system_label
-
-        return system_label(self)
+        if self.unit_indices is None:
+            return None
+        return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _pandas_record(self):
         from pyphi.models.quality import system_quality

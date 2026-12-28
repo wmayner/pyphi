@@ -62,6 +62,7 @@ from .display import Table
 from .display.numbers import format_value
 from .display.tables import capped_table
 from .models import cmp
+from .models import fmt
 from .models.distinctions import ResolvedDistinctions
 from .models.pandas import ToPandasMixin
 from .models.pandas import records_to_frame
@@ -78,6 +79,13 @@ if TYPE_CHECKING:
 def _restore_relation_face(cls, relata, phi, distinctions):
     """Reconstruct a :class:`RelationFace` from pickled state."""
     return cls(relata, phi=phi, distinctions=distinctions)
+
+
+def _overlap_label(purview, relata) -> str:
+    """Return the units of a congruent overlap, in their states, as text."""
+    units = sorted(purview)
+    labels = next((relatum.unit_labels for relatum in relata), None)
+    return fmt.fmt_units([u.index for u in units], labels, [u.state for u in units])
 
 
 class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
@@ -179,17 +187,18 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
+        purview = _overlap_label(self.purview, self)
         return Description(
             title=cls,
             sections=(
                 Section(
                     rows=(
-                        Row("Purview", str(sorted(self.purview))),
+                        Row("Purview", purview),
                         Row("Relata", len(self)),
                     ),
                 ),
             ),
-            compact=f"{cls}(purview={sorted(self.purview)}, relata={len(self)})",
+            compact=f"{cls}(purview={purview}, relata={len(self)})",
         )
 
     # frozenset.__repr__ takes priority in the MRO; delegate to Displayable.
@@ -406,7 +415,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
                 Section(
                     rows=(
                         Row("φ_r", self.phi),
-                        Row("Purview", str(sorted(self.purview))),
+                        Row("Purview", _overlap_label(self.purview, self)),
                         Row("Degree", len(self)),
                         Row("Faces", self.num_faces),
                     ),
@@ -723,7 +732,7 @@ def relations_table(relations: Relations) -> Table | None:
     return capped_table(
         ("Relata (mechanisms)", "φ_r", "Degree"),
         relations,  # pyright: ignore[reportArgumentType]  # iterability guarded above
-        lambda r: (", ".join(r.labeled_mechanisms), r.phi, len(r)),
+        lambda r: (" | ".join(r.labeled_mechanisms), r.phi, len(r)),
         total=relations.num_relations(),
     )
 
