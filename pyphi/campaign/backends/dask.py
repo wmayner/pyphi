@@ -7,6 +7,7 @@ campaign directory.
 
 from __future__ import annotations
 
+import functools
 import traceback as _traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -17,18 +18,15 @@ from typing import Any
 
 from pyphi._progress import tqdm
 from pyphi.campaign.backends.base import resolve_task_ids
-from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
-from pyphi.campaign.models import MapSharedPayload
-from pyphi.campaign.models import MapTask
-from pyphi.campaign.runner import _task_labels
 from pyphi.campaign.runner import execute_task_in_memory
+from pyphi.campaign.runner import load_task
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
-from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
+from pyphi.campaign.store import write_output
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
@@ -36,20 +34,8 @@ if TYPE_CHECKING:
 __all__ = ["DaskBackend"]
 
 
-def _execute_dask_task(
-    task: Any,
-    task_digest: str,
-    shared: dict[str, Any] | None,
-    labels: tuple[str | int, ...],
-    *substrates: Any,
-) -> CampaignTaskOutput:
-    substrate_map = dict(zip(labels, substrates, strict=True))
-    return execute_task_in_memory(
-        task,
-        substrates=substrate_map,
-        shared=shared,
-        task_digest=task_digest,
-    )
+def _same(value: Any) -> Any:
+    return value
 
 
 @dataclass(frozen=True)
@@ -118,98 +104,48 @@ class DaskBackend:
 
         client = self.client if self.client is not None else distributed.get_client()
         directory = campaign.directory
-        manifest = campaign.manifest
-        tasks_dir = directory / "tasks"
-        substrates_dir = directory / "substrates"
         outputs_dir = directory / "outputs"
-        outputs_dir.mkdir(exist_ok=True)
 
-        # Load tasks and only the substrates needed by the selected task_ids.
-        tasks_by_id: dict[int, Any] = {}
-        task_hashes: dict[int, str] = {}
-        needed_labels: dict[str | int, None] = {}
-        needs_shared = False
+        @functools.cache
+        def send(path: Path) -> tuple[Any, str]:
+            """Load an input and send it to the cluster, once for all tasks."""
+            value, digest = load_artifact(path)
+            # If the worker that has the input stops, the scheduler can repeat this
+            # task. It couldn't replace data that was sent with client.scatter().
+            return client.submit(_same, value, pure=False), digest
+
+        futures: dict[Any, int] = {}
         for tid in ids:
-            task, task_hashes[tid] = load_artifact(tasks_dir / task_filename(tid))
-            if task.task_id != tid:
-                raise RuntimeError(f"task ID mismatch for task {tid}")
-            tasks_by_id[tid] = task
-            for label in _task_labels(task):
-                needed_labels[label] = None
-            if isinstance(task, MapTask) and task.has_shared:
-                needs_shared = True
-
-        # Check the actual input files before any submission. Each shared
-        # dependency is hashed and loaded only once per run.
-        substrates: dict[str | int, Any] = {}
-        digests: dict[str, str] = {}
-        for label in needed_labels:
-            path = substrates_dir / substrate_filename(label)
-            substrates[label], digests[str(label)] = load_artifact(
-                path, expected=manifest.substrate_digests[str(label)]
-            )
-
-        shared_kwargs = None
-        if needs_shared:
-            path = directory / SHARED_FILENAME
-            loaded_shared, digests["shared"] = load_artifact(
-                path, expected=manifest.shared_digest
-            )
-            shared_kwargs = (
-                loaded_shared.kwargs
-                if isinstance(loaded_shared, MapSharedPayload)
-                else dict(loaded_shared)
-            )
-
-        task_digests = {}
-        for tid, task in tasks_by_id.items():
-            inputs = {str(label): digests[str(label)] for label in _task_labels(task)}
-            if isinstance(task, MapTask) and task.has_shared:
-                inputs["shared"] = digests["shared"]
-            observed = combine_digests(task_hashes[tid], inputs)
-            if observed != manifest.tasks[tid].digest:
-                raise RuntimeError(f"shard identity digest mismatch for task {tid}")
-            task_digests[tid] = observed
-
-        # Scatter blocks waiting for a worker. On a cluster that scales
-        # from zero, the first submit must be able to trigger scaling.
-        ready = bool(client.scheduler_info()["workers"])
-        scattered_substrates = {
-            label: client.scatter(value, broadcast=False) if ready else value
-            for label, value in substrates.items()
-        }
-        shared_future: Any = shared_kwargs
-        if ready and needs_shared:
-            scattered: Any = client.scatter([shared_kwargs], broadcast=True)
-            shared_future = scattered[0]
-
-        future_to_tid: dict[Any, int] = {}
-        for tid in ids:
-            task = tasks_by_id[tid]
-            labels = tuple(sorted(_task_labels(task), key=str))
-            sub_futures = [scattered_substrates[lbl] for lbl in labels]
-            task_shared = (
-                shared_future
-                if (isinstance(task, MapTask) and task.has_shared)
-                else None
-            )
-            fut = client.submit(
-                _execute_dask_task,
-                task,
-                task_digests[tid],
-                task_shared,
-                labels,
-                *sub_futures,
-                pure=False,
-            )
-            future_to_tid[fut] = tid
+            try:
+                task, inputs, digest = load_task(
+                    directory / "tasks" / task_filename(tid),
+                    directory / "substrates",
+                    directory / SHARED_FILENAME,
+                    load=send,
+                )
+                if digest != campaign.manifest.tasks[tid].digest:
+                    raise RuntimeError(
+                        "the task or its inputs changed after the campaign was prepared"
+                    )
+            except Exception:
+                error = CampaignTaskOutput.from_error(tid, _traceback.format_exc())
+                write_output(error, outputs_dir)
+            else:
+                future = client.submit(
+                    execute_task_in_memory, task, inputs, digest, pure=False
+                )
+                futures[future] = tid
 
         label = f"Campaign Dask ({campaign.kind})"
-        with tqdm(total=len(ids), desc=label, disable=not self.progress) as progress_bar:
-            for fut in distributed.as_completed(list(future_to_tid)):
-                tid = future_to_tid[fut]
+        with tqdm(
+            total=len(futures), desc=label, disable=not self.progress
+        ) as progress_bar:
+            for future in distributed.as_completed(list(futures)):
+                # Without a reference to it, Dask forgets the result. It would keep
+                # it in memory and compute it again if its worker stopped.
+                tid = futures.pop(future)
                 try:
-                    output = fut.result()
+                    output = future.result()
                 except Exception as exc:
                     reason = "".join(_traceback.format_exception(exc))
                     output = CampaignTaskOutput.from_error(tid, reason)

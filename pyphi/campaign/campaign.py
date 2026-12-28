@@ -156,8 +156,8 @@ class Campaign(Displayable, ToPandasMixin):
         ----------
         substrates : Substrate, sequence, or mapping
             One substrate, a sequence of them (labeled by position), or a
-            mapping from label to substrate. Labels become part of file names,
-            so they may contain only letters, digits, ``_`` and ``-``.
+            mapping from label to substrate. The labels are all strings or all
+            numbers, such as the values of a parameter.
         states : tuple, iterable of tuples, or "all"
             One state, several states, or every state of each substrate. States
             given explicitly apply to every substrate.
@@ -267,8 +267,8 @@ class Campaign(Displayable, ToPandasMixin):
         ----------
         substrates : Substrate, sequence, or mapping
             One substrate, a sequence of them (labeled by position), or a
-            mapping from label to substrate. Labels become part of file names,
-            so they may contain only letters, digits, ``_`` and ``-``.
+            mapping from label to substrate. The labels are all strings or all
+            numbers, such as the values of a parameter.
         states : tuple, iterable of tuples, or "all"
             One state, several states, or every state of each substrate.
         subsets : "full", "all", tuple, or iterable of tuples, optional
@@ -315,9 +315,9 @@ class Campaign(Displayable, ToPandasMixin):
             The specified state with which distinctions must be congruent, as
             returned by
             :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is
-            then not computed, and the 0 reported for it is a placeholder. For
-            several cells, pass a mapping from state to specification, a mapping
-            from ``(label, formalism, subset, state)`` to specification, or a
+            then not computed, so it is NaN. For several cells, pass a mapping
+            from state to specification, a mapping from
+            ``(label, formalism, subset, state)`` to specification, or a
             callable that takes that tuple. Pass this or ``sia``, not both.
         ordering : {"bottleneck_first"}, optional
             The order in which partitions are tried when those of one purview
@@ -519,9 +519,10 @@ class Campaign(Displayable, ToPandasMixin):
         """Write the job files for running the remaining tasks on a cluster.
 
         Submit the campaign afterwards by running ``condor_submit pyphi.sub`` or
-        ``sbatch pyphi.sbatch`` in the campaign directory. :meth:`submit` does
-        both steps if you are on the submitting machine. Call this again after
-        failures to write job files for the tasks that are left.
+        ``sbatch pyphi.sbatch`` in the campaign directory. For more than 1,000
+        tasks on Slurm, a warning gives the commands to run instead.
+        :meth:`submit` does both steps if you are on the submitting machine. Call
+        this again after failures to write job files for the tasks that are left.
 
         Parameters
         ----------
@@ -534,7 +535,7 @@ class Campaign(Displayable, ToPandasMixin):
         Returns
         -------
         list of Path
-            The files to submit and the task list they read. Empty for
+            The job file, and the list of tasks with their memory. Empty for
             ``"local"`` and ``"dask"``, which need no files.
 
         Raises
@@ -666,7 +667,8 @@ class Campaign(Displayable, ToPandasMixin):
             ``status`` is ``"error"``. ``wall_s`` and ``cpu_s`` are seconds,
             ``units`` is the estimated cost in work units, and
             ``seconds_per_unit`` is ``cpu_s / units``. Cache counts are missing
-            for tasks that ran in threads, which share their caches.
+            for tasks that ran in threads, which share their caches. They and the
+            CPU time are missing for tasks that used several processes.
         """
         return collect_metrics(self._directory)
 
@@ -708,15 +710,16 @@ class Campaign(Displayable, ToPandasMixin):
         resolution_state : optional
             For a ``ces`` campaign, the specified state to use instead of the
             one from the system irreducibility analysis, as in :meth:`ces`. φₛ
-            is then not computed, and the 0 reported for it is a placeholder.
+            is then NaN, even if the tasks computed it.
 
         Returns
         -------
         SweepResult or list
             For a sweep or ``ces`` campaign, a
-            :class:`~pyphi.sweeps.SweepResult`, even if there is one cell. For a
-            map, a list in the order of the items. Use :meth:`collect_one` to
-            get a single result by itself.
+            :class:`~pyphi.sweeps.SweepResult`, even if there is one cell. Its
+            ``provenance.wall_time`` is the time that the tasks took together.
+            For a map, a list in the order of the items. Use :meth:`collect_one`
+            to get a single result by itself.
 
         Raises
         ------
@@ -731,7 +734,8 @@ class Campaign(Displayable, ToPandasMixin):
         something else failed. A sweep leaves out the other cells, and a map has
         ``pyphi.campaign.MISSING`` in the place of each missing value. A
         cause-effect structure has only the mechanisms that were completed, and
-        its :meth:`scope_report` lists what is missing.
+        its :meth:`scope_report` lists what is missing. If that includes the
+        analysis of the system, φₛ is NaN.
         """
         return _collect(
             self._directory,

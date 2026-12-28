@@ -23,6 +23,8 @@ from typing import Literal
 from joblib.externals.loky import ProcessPoolExecutor
 
 from pyphi._progress import tqdm
+from pyphi.cache.cache_utils import _local_worker_share
+from pyphi.cache.cache_utils import _worker_share
 from pyphi.campaign.backends.base import resolve_task_ids
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
@@ -30,6 +32,7 @@ from pyphi.campaign.runner import run_task
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output
+from pyphi.conf import config
 from pyphi.parallel._resources import BLAS_ENV
 from pyphi.parallel._resources import cpu_budget
 
@@ -58,6 +61,12 @@ def _start_worker(mode: str) -> Executor:
     if mode == "thread":
         return ThreadPoolExecutor(max_workers=1)
     return ProcessPoolExecutor(max_workers=1, env={**BLAS_ENV, "PYPHI_WELCOME_OFF": "1"})
+
+
+def _run_with_share(share: int | None, run: Callable[[Path], int], path: Path) -> int:
+    """Run a task in a process whose caches may grow until it uses ``share`` bytes."""
+    _worker_share.set(share)
+    return run(path)
 
 
 def _run_in_workers(
@@ -190,6 +199,9 @@ class LocalBackend:
             else:
                 limit = _worker_limit(self.mode)
                 workers = min(len(ids), self.workers or len(ids), limit)
+                if self.mode == "process":
+                    share = _local_worker_share(workers, config.infrastructure)
+                    run = partial(_run_with_share, share, run)
                 for tid, killed in _run_in_workers(run, paths, self.mode, workers):
                     if killed is not None:
                         output = CampaignTaskOutput.from_error(tid, killed)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import statistics
 import warnings
 from collections.abc import Iterable
@@ -49,6 +50,7 @@ from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
 from pyphi.cost import SECONDS_PER_UNIT
+from pyphi.models.explanation import NullResultReason
 from pyphi.scope import AxisScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import SweepResult
@@ -167,12 +169,18 @@ def _diagnostic_resolution_state(system: Any) -> Any:
 
 
 def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any) -> Any:
-    """Build a structure from a specified state, without computing φₛ."""
+    """Build a structure from a specified state. Its φₛ is NaN, for not computed."""
+    not_computed: dict[str, Any] = {
+        "phi": math.nan,
+        "reasons": [NullResultReason.NOT_COMPUTED],
+    }
     if config.formalism.iit.version == "IIT_3_0":
         from pyphi.formalism.iit3 import ces as iit3_ces
         from pyphi.models import _null_sia
 
-        return iit3_ces(system, sia=_null_sia(system), distinctions=distinctions)
+        return iit3_ces(
+            system, sia=_null_sia(system, **not_computed), distinctions=distinctions
+        )
 
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.models.ces import CauseEffectStructure
@@ -184,8 +192,10 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(
             system_state=resolution_state,
+            current_state=system.proper_state,
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
+            **not_computed,
         ),
         distinctions=resolved,
         relations=compute_relations(resolved),
@@ -340,6 +350,15 @@ def _merge_distinctions(
     return computed, missing
 
 
+def _wall_time(outputs: Iterable[CampaignTaskOutput | None]) -> float:
+    """Return how many seconds the tasks took together."""
+    return sum(
+        output.metrics.get("wall_s") or 0.0
+        for output in outputs
+        if output is not None and output.metrics is not None
+    )
+
+
 def _merge_cell(
     directory: Path,
     manifest: CampaignManifest,
@@ -361,11 +380,9 @@ def _merge_cell(
         "sia_shard": group.partition_scheme,
         "ces_shard": group.mechanism_partition_scheme,
     }
-    total_wall_s = 0.0
     for record, output in zip(records, outputs, strict=True):
         if output is not None:
             _check_entry_schemes(output, record, schemes)
-            total_wall_s += float((output.metrics or {}).get("wall_s") or 0.0)
     computed, missing = _merge_distinctions(
         [
             (_load_verified_task(directory, manifest, record).spec, output)
@@ -459,7 +476,7 @@ def _merge_cell(
         effective_sia_mode,
         len(computed),
     )
-    return result, report, total_wall_s
+    return result, report, _wall_time(outputs)
 
 
 def _warn_or_raise_incomplete(
@@ -685,14 +702,15 @@ def collect(
     resolution_state : optional
         For a ``ces`` campaign, the specified state to use instead of the one
         from the system irreducibility analysis, as in :meth:`.Campaign.ces`. φₛ
-        is then not computed, and the 0 reported for it is a placeholder.
+        is then NaN, even if the tasks computed it.
 
     Returns
     -------
     SweepResult or list
         For a sweep or ``ces`` campaign, a :class:`~pyphi.sweeps.SweepResult`,
-        even if there is one cell. For a map, a list in the order of the items.
-        Use :func:`collect_one` to get a single result by itself.
+        even if there is one cell. Its ``provenance.wall_time`` is the time that
+        the tasks took together. For a map, a list in the order of the items. Use
+        :func:`collect_one` to get a single result by itself.
 
     Raises
     ------
@@ -707,7 +725,8 @@ def collect(
     something else failed. A sweep leaves out the other cells, and a map has
     ``pyphi.campaign.MISSING`` in the place of each missing value. A cause-effect
     structure has only the mechanisms that were completed, and its
-    :func:`scope_report` lists what is missing.
+    :func:`scope_report` lists what is missing. If that includes the analysis of
+    the system, φₛ is NaN.
     """
     directory = Path(directory)
     return _collect(directory, load_manifest(directory), partial, sia, resolution_state)
@@ -727,19 +746,22 @@ def _collect(
     outputs_by_id = {
         record.task_id: output for record, output in outputs if output is not None
     }
-    if manifest.kind == "sweep":
-        return _collect_sweep(manifest, st, outputs_by_id, partial)
     if manifest.kind == "map":
         return _collect_map(manifest, st, outputs_by_id, partial)
-    return _collect_ces(
-        directory,
-        manifest,
-        st,
-        outputs_by_id,
-        partial,
-        sia,
-        resolution_state,
-    )
+    if manifest.kind == "sweep":
+        result = _collect_sweep(manifest, st, outputs_by_id, partial)
+    else:
+        result = _collect_ces(
+            directory,
+            manifest,
+            st,
+            outputs_by_id,
+            partial,
+            sia,
+            resolution_state,
+        )
+    result.with_provenance(wall_time=_wall_time(outputs_by_id.values()))
+    return result
 
 
 def collect_one(
@@ -896,7 +918,8 @@ def collect_metrics(directory: Path | str) -> pd.DataFrame:
         ``status`` is ``"error"``. ``wall_s`` and ``cpu_s`` are seconds,
         ``units`` is the estimated cost in work units, and ``seconds_per_unit``
         is ``cpu_s / units``. Cache counts are missing for tasks that ran in
-        threads, which share their caches.
+        threads, which share their caches. They and the CPU time are missing for
+        tasks that used several processes.
     """
     directory = Path(directory)
     rows: list[dict[str, Any]] = []

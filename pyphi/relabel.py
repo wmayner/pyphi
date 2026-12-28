@@ -442,9 +442,10 @@ def relabel_sia(sia, mapping, unit_labels=None):
         "unit_labels": unit_labels,
     }
     if isinstance(sia, NullSystemIrreducibilityAnalysis):
-        # The null constructor supplies its own zero, cut and empty directions.
+        # The null constructor supplies its own cut and empty directions.
         return NullSystemIrreducibilityAnalysis(
             **frame,
+            phi=sia.phi,
             reasons=sia.reasons,
             specified_state_certified=sia.specified_state_certified,
             pre_specificity_phi=sia.pre_specificity_phi,

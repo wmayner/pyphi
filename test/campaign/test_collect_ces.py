@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -13,9 +14,12 @@ from pyphi.campaign import scope_reports
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.models.explanation import NullResultReason
+from pyphi.relabel import relabel_sia
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
+from pyphi.serialize import save
 from pyphi.sweeps import SweepResult
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
@@ -132,15 +136,13 @@ def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):
     )
 
 
-def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
-    from pyphi.models import IIT3SystemIrreducibilityAnalysis
-    from pyphi.relations import NullRelations
-
+@pytest.mark.parametrize("formalism", ["IIT_3_0", "IIT_4_0_2026"])
+def test_partial_collect_before_the_sia_finishes(tmp_path, formalism):
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
-        formalisms="IIT_3_0",
+        formalisms=formalism,
         directory=directory,
         units_per_job=SPLIT_BUDGET,
     )
@@ -157,11 +159,14 @@ def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
                 outputs_dir=directory / "outputs",
             )
     with pytest.warns(PyPhiWarning, match="incomplete"):
+        table = collect(directory, partial=True).df
         partial = collect_one(directory, partial=True)
-    assert isinstance(partial.sia, IIT3SystemIrreducibilityAnalysis)
-    assert isinstance(partial.relations, NullRelations)
+    assert scope_report(directory).missing_groups == ("sia",)
+    _assert_phi_unknown(partial, table, tmp_path)
     _run_all(directory)
     complete = collect_one(directory)
+    assert not math.isnan(complete.sia.phi)
+    assert type(partial.relations) is type(complete.relations)
     assert sorted(
         (d.mechanism, d.cause.purview, d.effect.purview, float(d.phi))
         for d in partial.distinctions
@@ -269,6 +274,24 @@ def test_precomputed_sia_mode(tmp_path):
     assert float(result.sia.phi) == float(sia.phi)
 
 
+def _assert_phi_unknown(structure, table, directory):
+    """φₛ is NaN with a reason, everywhere that a user could read it as 0."""
+    sia = structure.sia
+    assert math.isnan(sia.phi)
+    assert not sia
+    assert list(sia.reasons) == [NullResultReason.NOT_COMPUTED]
+    (row,) = table.to_dict("records")
+    assert math.isnan(row["phi"])
+    assert row["null_reason"] == "NOT_COMPUTED"
+    assert "not computed" in str(structure)
+    for text in (str(sia), str(sia.explain())):
+        assert "not computed" in text
+        assert NullResultReason.NOT_COMPUTED.description in text
+    # Unlike NaN itself, a structure with an unknown φₛ equals its saved copy.
+    save(structure, directory / "structure.json.gz")
+    assert load(directory / "structure.json.gz") == structure
+
+
 def test_no_sia_mode_carries_no_phi_s(tmp_path):
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 
@@ -288,6 +311,8 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
     result = collect_one(directory)
     assert isinstance(result.sia, NullSystemIrreducibilityAnalysis)
     assert len(result.distinctions) >= 1
+    _assert_phi_unknown(result, collect(directory).df, tmp_path)
+    assert math.isnan(relabel_sia(result.sia, (2, 0, 1)).phi)
 
 
 def test_partial_collect_reports_missing_groups(tmp_path):

@@ -53,7 +53,6 @@ from pyphi.campaign.models import AnyCampaignTask
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
-from pyphi.campaign.models import CampaignTask
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESGroupRecord
@@ -66,7 +65,6 @@ from pyphi.campaign.models import PartitionStrideShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import RunnerCandidate
 from pyphi.campaign.models import ScopeReport
-from pyphi.campaign.models import ShardSpec
 from pyphi.campaign.models import SIAShardSpec
 from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import StrideSummary
@@ -74,7 +72,6 @@ from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import CampaignPlan
-from pyphi.campaign.plan import _axis_as_json
 from pyphi.campaign.plan import plan_ces
 from pyphi.campaign.plan import plan_map
 from pyphi.campaign.plan import plan_sweep
@@ -94,7 +91,6 @@ __all__ = [
     "CampaignManifest",
     "CampaignPlan",
     "CampaignStatus",
-    "CampaignTask",
     "CampaignTaskOutput",
     "CellOutput",
     "DaskBackend",
@@ -109,7 +105,6 @@ __all__ = [
     "SIAShardSpec",
     "SIAShardTask",
     "ScopeReport",
-    "ShardSpec",
     "SlurmBackend",
     "StrideSummary",
     "SweepTask",
@@ -217,8 +212,8 @@ def prepare(
     ----------
     substrates : Substrate, sequence, or mapping
         One substrate, a sequence of them (labeled by position), or a mapping
-        from label to substrate. Labels become part of file names, so they may
-        contain only letters, digits, ``_`` and ``-``.
+        from label to substrate. The labels are all strings or all numbers, such
+        as the values of a parameter.
     states : tuple, iterable of tuples, or "all"
         One state, several states, or every state of each substrate. States
         given explicitly apply to every substrate.
@@ -352,8 +347,8 @@ def prepare_ces(
     ----------
     substrates : Substrate, sequence, or mapping
         One substrate, a sequence of them (labeled by position), or a mapping
-        from label to substrate. Labels become part of file names, so they may
-        contain only letters, digits, ``_`` and ``-``.
+        from label to substrate. The labels are all strings or all numbers, such
+        as the values of a parameter.
     states : tuple, iterable of tuples, or "all"
         One state, several states, or every state of each substrate.
     subsets : "full", "all", tuple, or iterable of tuples, optional
@@ -400,10 +395,10 @@ def prepare_ces(
         The specified state with which distinctions must be congruent, as
         returned by
         :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is then
-        not computed, and the 0 reported for it is a placeholder. For several
-        cells, pass a mapping from state to specification, a mapping from
-        ``(label, formalism, subset, state)`` to specification, or a callable
-        that takes that tuple. Pass this or ``sia``, not both.
+        not computed, so it is NaN. For several cells, pass a mapping from state
+        to specification, a mapping from ``(label, formalism, subset, state)`` to
+        specification, or a callable that takes that tuple. Pass this or ``sia``,
+        not both.
     ordering : {"bottleneck_first"}, optional
         The order in which partitions are tried when those of one purview are
         divided among tasks. By default, their usual order.
@@ -654,7 +649,3 @@ def run(
         mode=mode,
         progress=progress,
     )
-
-
-# Preserved for internal sweep axis tests.
-_ = _axis_as_json

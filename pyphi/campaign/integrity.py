@@ -111,12 +111,17 @@ def check_packing(jobs: Any, units_per_job: Any) -> tuple[int | None, float | No
 
 
 def wire_overrides() -> dict[str, Any]:
-    """Return the active configuration as options that can be saved as JSON."""
+    """Return the active configuration as options that can be saved as JSON.
+
+    Options that depend on the machine that runs a task are left out.
+    """
 
     def enc_hook(x: Any) -> Any:
         return dict(x) if isinstance(x, Mapping) else str(x)
 
     overrides = config.snapshot().as_overrides()
+    for name in ("parallel", "parallel_workers", "parallel_backend", "progress_bars"):
+        del overrides[name]
     return json.loads(json.dumps(msgspec.to_builtins(overrides, enc_hook=enc_hook)))
 
 
@@ -136,14 +141,9 @@ def execution_overrides(
     Returns
     -------
     dict
-        The options, with parallel computation and progress bars turned off.
+        The options.
     """
-    return {
-        **overrides,
-        **_formalism_preset(formalism),
-        "parallel": False,
-        "progress_bars": False,
-    }
+    return {**overrides, **_formalism_preset(formalism)}
 
 
 def _digest(value: Any) -> str:

@@ -2,7 +2,8 @@
 
 :func:`run_task` reads a task file, runs it and writes its output. The local,
 HTCondor and Slurm backends use it. :func:`execute_task_in_memory` runs a task
-that is already loaded and returns its output. The Dask backend uses that one.
+that :func:`load_task` has loaded and returns its output. The Dask backend uses
+these two.
 """
 
 from __future__ import annotations
@@ -13,8 +14,8 @@ import threading
 import time
 import traceback as _traceback
 from collections.abc import Callable
-from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from functools import partial
 from numbers import Real
 from pathlib import Path
@@ -22,19 +23,16 @@ from typing import Any
 
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi.cache import cache_utils
-from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
+from pyphi.campaign.integrity import config_digests
 from pyphi.campaign.integrity import execution_overrides
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import resolve_callable_ref
 from pyphi.campaign.integrity import verify_staged_inputs
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESShardTask
-from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
@@ -43,55 +41,33 @@ from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import StrideSummary
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.store import SHARED_FILENAME
+from pyphi.campaign.store import TASK_FILE_RE
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import write_output
 from pyphi.conf import config
-from pyphi.cost import shard_cache_budget_bytes
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models.explanation import sia_runner_up_key
+from pyphi.parallel import map_reduce
 from pyphi.provenance import _pyphi_version
 from pyphi.sweeps import _run_cell
 from pyphi.sweeps import _Skipped
 
 __all__ = [
     "execute_task_in_memory",
+    "load_task",
     "partition_stride_entries",
     "run_task",
     "sia_stride_entries",
 ]
 
 
-def _task_labels(task: Any) -> set[str | int]:
+def _task_labels(task: Any) -> set[Any]:
     if isinstance(task, SweepTask):
         return {cell[0] for cell in task.cells}
     if isinstance(task, (CESShardTask, SIAShardTask)):
         return {task.substrate_label}
     return set()
-
-
-def _granted_memory_bytes() -> int:
-    """Return the memory that the scheduler granted (``PYPHI_SHARD_MEMORY``), or 0."""
-    value = os.environ.get("PYPHI_SHARD_MEMORY", "").strip()
-    if not value:
-        return 0
-    try:
-        return parse_memory(value)
-    except ValueError:
-        return 0
-
-
-def _shard_config(task: Any) -> dict[str, Any]:
-    overrides = execution_overrides(task.config_overrides, task.formalism)
-    spec = getattr(task, "spec", None)
-    requested = _granted_memory_bytes() or (spec.memory_bytes if spec is not None else 0)
-    allowance = min(
-        (limit for limit in (cache_utils._cgroup_memory_limit(), requested) if limit),
-        default=0,
-    )
-    if allowance and overrides.get("memory_ceiling_bytes") is None:
-        overrides["memory_ceiling_bytes"] = shard_cache_budget_bytes(allowance)
-    return overrides
 
 
 def _cache_totals() -> tuple[int, int, int]:
@@ -479,25 +455,38 @@ def sia_stride_entries(
     return entries
 
 
-def _outcomes(compute: Callable[[Any], Any], parts: Iterable[Any]) -> list[CellOutput]:
-    """Compute each part of a task. An error in one part doesn't stop the others."""
-    outcomes = []
-    for part in parts:
-        try:
-            result = compute(part)
-        except Exception:
-            outcomes.append(CellOutput("error", traceback=_traceback.format_exc()))
-        else:
-            skipped = isinstance(result, _Skipped)
-            outcomes.append(
-                CellOutput("skipped") if skipped else CellOutput("ok", result)
-            )
-    return outcomes
+def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
+    """Compute one part of a task. An error in it doesn't stop the others."""
+    try:
+        result = compute(part)
+    except Exception:
+        return CellOutput("error", traceback=_traceback.format_exc())
+    return (
+        CellOutput("skipped")
+        if isinstance(result, _Skipped)
+        else CellOutput("ok", result)
+    )
 
 
-def _run_sweep_task(
-    task: SweepTask, substrates: Mapping[str | int, Any]
-) -> list[CellOutput]:
+def _outcomes(compute: Callable[[Any], Any], parts: Sequence[Any]) -> list[CellOutput]:
+    """Compute each part of a task.
+
+    If the task has several processes, they divide the parts among them. With
+    fewer parts than processes, they divide the work within each part.
+    """
+    workers = config.infrastructure.parallel_workers
+    return map_reduce(
+        partial(_outcome, compute),
+        parts,
+        parallel=config.infrastructure.parallel,
+        sequential_threshold=workers,
+        # The cost of the parts can differ a lot, so the chunks are small.
+        chunksize=max(1, len(parts) // (16 * workers)),
+        ordered=True,
+    )
+
+
+def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[CellOutput]:
     compute = (
         compute_arg(task.compute)
         if task.compute is not None
@@ -519,16 +508,16 @@ def _run_sweep_task(
     return _outcomes(run_cell, task.cells)
 
 
-def _run_map_task(
-    task: MapTask, shared: Mapping[str, Any] | None = None
-) -> list[CellOutput]:
-    fn = partial(resolve_callable_ref(task.fn_ref), **(shared or {}))
+def _run_map_task(task: MapTask, inputs: Mapping[Any, Any]) -> list[CellOutput]:
+    fn = resolve_callable_ref(task.fn_ref)
+    if task.has_shared:
+        fn = partial(fn, **inputs["shared"].kwargs)
     with config.override(**execution_overrides(task.config_overrides, None)):
         return _outcomes(fn, task.items)
 
 
 def _run_ces_shard(
-    task: CESShardTask, substrates: Mapping[str | int, Any]
+    task: CESShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
     from pyphi.campaign import shards as _shards
     from pyphi.direction import Direction
@@ -536,7 +525,7 @@ def _run_ces_shard(
     from pyphi.system import System
 
     spec = task.spec
-    with config.override(**_shard_config(task)):
+    with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System.from_indices(
             substrates[task.substrate_label], task.state, subset=task.subset
         )
@@ -584,12 +573,12 @@ def _run_ces_shard(
 
 
 def _run_sia_shard(
-    task: SIAShardTask, substrates: Mapping[str | int, Any]
+    task: SIAShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
     from pyphi.campaign import shards as _shards
     from pyphi.system import System
 
-    with config.override(**_shard_config(task)):
+    with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System.from_indices(
             substrates[task.substrate_label], task.state, subset=task.subset
         )
@@ -601,37 +590,68 @@ def _run_sia_shard(
         return sia_stride_entries(system, parts, indices, scheme, stride=(i, k))
 
 
+def load_task(
+    path: Path,
+    substrates_dir: Path,
+    shared_path: Path,
+    load: Callable[[Path], tuple[Any, str]] = load_artifact,
+) -> tuple[Any, dict[Any, Any], str]:
+    """Load a task and its inputs.
+
+    Parameters
+    ----------
+    path : Path
+        The task file.
+    substrates_dir : Path
+        The directory with the substrates of the campaign.
+    shared_path : Path
+        For a map, the file with the keyword arguments that every call shares.
+    load : callable, optional
+        A function that takes the path of an input and returns the input with its
+        checksum. By default, :func:`~pyphi.campaign.integrity.load_artifact`.
+
+    Returns
+    -------
+    tuple of (task, dict, str)
+        The task, its inputs and the checksum of all of them. The inputs are the
+        substrates by label or, for a map, the arguments under ``"shared"``.
+    """
+    task, digest = load_artifact(path)
+    paths: dict[Any, Path] = {
+        label: substrates_dir / substrate_filename(label) for label in _task_labels(task)
+    }
+    if isinstance(task, MapTask) and task.has_shared:
+        paths["shared"] = shared_path
+    inputs: dict[Any, Any] = {}
+    digests: dict[str, str] = {}
+    for name, input_path in paths.items():
+        inputs[name], digests[str(name)] = load(input_path)
+    return task, inputs, combine_digests(digest, digests)
+
+
 def execute_task_in_memory(
-    task: Any,
-    *,
-    substrates: Mapping[str | int, Any] = (),  # type: ignore[assignment]
-    shared: Mapping[str, Any] | None = None,
-    task_digest: str | None = None,
+    task: Any, inputs: Mapping[Any, Any], digest: str, *, workers: int = 1
 ) -> CampaignTaskOutput:
     """Run a task that is already loaded and return its output.
 
     Parameters
     ----------
-    task : SweepTask, MapTask, CESShardTask, or SIAShardTask
-        The task.
-    substrates : mapping, optional
-        The substrates that it uses, by label.
-    shared : mapping, optional
-        For a map, the keyword arguments that every call shares.
-    task_digest : str, optional
-        The checksum of the task and its inputs, to be saved with the output.
+    task, inputs, digest
+        What :func:`load_task` returned.
+    workers : int, optional
+        The number of processes that divide the work. Default 1.
 
     Returns
     -------
     CampaignTaskOutput
         The output. Errors in the computation are recorded in it, not raised.
     """
-    # Cache counters are process-wide and cannot be attributed to overlapping
-    # tasks in a thread pool. Report them only for the main execution thread.
+    # Threads share the caches, and other processes have caches and clocks of
+    # their own, so the counts and the CPU time can be unknown.
     threaded = threading.current_thread() is not threading.main_thread()
     clock = time.thread_time if threaded else time.process_time
     wall, cpu = time.perf_counter(), clock()
-    before = None if threaded else _cache_totals()
+    before = None if threaded or workers > 1 else _cache_totals()
     if isinstance(task, SweepTask):
         formalisms: tuple[str | None, ...] = tuple(
             dict.fromkeys(cell[1] for cell in task.cells)
@@ -648,23 +668,23 @@ def execute_task_in_memory(
                 f"the campaign was prepared with PyPhi {task.pyphi_version}, but this "
                 f"is PyPhi {_pyphi_version()}. Run it with the version that prepared it"
             )
-        computed_digests: dict[str, str] = {}
-        for formalism in formalisms:
-            exec_cfg = execution_overrides(task.config_overrides, formalism)
-            with config.override(**exec_cfg):
-                computed_digests[formalism or "ambient"] = active_config_digest()
-        cfg_digests = computed_digests
-
-        if isinstance(task, CESShardTask):
-            entries = _run_ces_shard(task, substrates)
-        elif isinstance(task, SIAShardTask):
-            entries = _run_sia_shard(task, substrates)
-        elif isinstance(task, MapTask):
-            entries = _run_map_task(task, shared)
-        elif isinstance(task, SweepTask):
-            entries = _run_sweep_task(task, substrates)
-        else:
-            raise TypeError(f"unsupported campaign task type {type(task).__name__}")
+        cfg_digests = config_digests(task.config_overrides, formalisms)
+        with config.override(
+            parallel=workers > 1,
+            parallel_workers=workers,
+            parallel_backend="local",
+            progress_bars=False,
+        ):
+            if isinstance(task, CESShardTask):
+                entries = _run_ces_shard(task, inputs)
+            elif isinstance(task, SIAShardTask):
+                entries = _run_sia_shard(task, inputs)
+            elif isinstance(task, MapTask):
+                entries = _run_map_task(task, inputs)
+            elif isinstance(task, SweepTask):
+                entries = _run_sweep_task(task, inputs)
+            else:
+                raise TypeError(f"unsupported task type {type(task).__name__}")
     except Exception:
         entries = [CellOutput(status="error", traceback=_traceback.format_exc())]
 
@@ -675,10 +695,10 @@ def execute_task_in_memory(
         task_id=task.task_id,
         entries=tuple(entries),
         metrics={
-            "task_digest": task_digest,
+            "task_digest": digest,
             "config_digests": cfg_digests,
             "wall_s": time.perf_counter() - wall,
-            "cpu_s": clock() - cpu,
+            "cpu_s": None if workers > 1 else clock() - cpu,
             "cache_hits": cache_delta[0],
             "cache_misses": cache_delta[1],
             "cache_evictions": cache_delta[2],
@@ -693,6 +713,7 @@ def run_task(
     outputs_dir: Any = ".",
     *,
     shared_path: Any | None = None,
+    workers: int = 1,
 ) -> int:
     """Run one task file and write its output.
 
@@ -709,8 +730,9 @@ def run_task(
         ``task-<number>.<random characters>.json.gz``.
     shared_path : str or os.PathLike, optional
         For a map, the file with the keyword arguments that every call shares.
-        By default, ``shared.msgpack.gz`` in the current directory if it exists,
-        and otherwise in the campaign directory.
+        By default, ``shared.msgpack.gz`` in the campaign directory.
+    workers : int, optional
+        The number of processes that divide the work of the task. Default 1.
 
     Returns
     -------
@@ -719,44 +741,20 @@ def run_task(
         an error. The error is saved in the output.
     """
     task_path = Path(task_path)
-    substrates_dir = Path(substrates_dir)
-    task, task_hash = load_artifact(task_path)
-
-    input_digests: dict[str, str] = {}
-    substrates: dict[str | int, Any] = {}
-    shared: dict[str, Any] | None = None
+    directory = task_path.parent.parent
     try:
         if staged := os.environ.get("PYPHI_STAGED_INPUTS"):
-            verify_staged_inputs(task_path.parent.parent, staged)
-        for label in sorted(_task_labels(task), key=str):
-            sub_path = substrates_dir / substrate_filename(label)
-            substrates[label], input_digests[str(label)] = load_artifact(sub_path)
-        if isinstance(task, MapTask) and task.has_shared:
-            candidate_shared = (
-                Path(shared_path)
-                if shared_path is not None
-                else (
-                    Path(SHARED_FILENAME)
-                    if Path(SHARED_FILENAME).is_file()
-                    else task_path.parent.parent / SHARED_FILENAME
-                )
-            )
-            loaded_shared, input_digests["shared"] = load_artifact(candidate_shared)
-            shared = (
-                loaded_shared.kwargs
-                if isinstance(loaded_shared, MapSharedPayload)
-                else dict(loaded_shared)
-            )
-        task_digest = combine_digests(task_hash, input_digests)
+            verify_staged_inputs(directory, staged)
+        task, inputs, digest = load_task(
+            task_path,
+            Path(substrates_dir),
+            Path(shared_path or directory / SHARED_FILENAME),
+        )
     except Exception:
-        error = CampaignTaskOutput.from_error(task.task_id, _traceback.format_exc())
+        if not (name := TASK_FILE_RE.fullmatch(task_path.name)):
+            raise
+        error = CampaignTaskOutput.from_error(int(name[1]), _traceback.format_exc())
         write_output(error, outputs_dir)
         return 1
-
-    output = execute_task_in_memory(
-        task,
-        substrates=substrates,
-        shared=shared,
-        task_digest=task_digest,
-    )
+    output = execute_task_in_memory(task, inputs, digest, workers=workers)
     return 0 if checkpoint_output(output, Path(outputs_dir)) else 1

@@ -130,6 +130,13 @@ def test_unreadable_self_cgroup_reports_no_limit(tmp_path):
 @pytest.fixture
 def detected_limit(monkeypatch):
     """Report a given cgroup allowance, clearing the memoized lookup around it."""
+    for name in (
+        "SLURM_MEM_PER_NODE",
+        "SLURM_MEM_PER_CPU",
+        "SLURM_CPUS_ON_NODE",
+        "_CONDOR_MACHINE_AD",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
     def set_to(value):
         monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: value)
@@ -147,6 +154,29 @@ def test_memory_limit_falls_back_to_physical_memory(detected_limit):
 def test_memory_limit_uses_the_allowance_when_confined(detected_limit):
     detected_limit(4 * GIB)
     assert cache_utils.memory_limit_bytes() == 4 * GIB
+
+
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"SLURM_MEM_PER_NODE": "2048"},
+        {"SLURM_MEM_PER_CPU": "512", "SLURM_CPUS_ON_NODE": "4"},
+        {"_CONDOR_MACHINE_AD": "machine.ad"},
+    ],
+    ids=["Slurm", "Slurm, by core", "HTCondor"],
+)
+def test_memory_limit_is_at_most_the_memory_of_the_job(
+    detected_limit, monkeypatch, tmp_path, variables
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "machine.ad").write_text("TotalMemory = 64000\nMemory = 2048\n")
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    for allowance in (None, 4 * GIB):
+        detected_limit(allowance)
+        assert cache_utils.memory_limit_bytes() == 2 * GIB
+    detected_limit(GIB)
+    assert cache_utils.memory_limit_bytes() == GIB
 
 
 def test_percentage_bounds_against_the_allowance_not_the_machine(detected_limit):
@@ -169,53 +199,6 @@ def test_percentage_bounds_against_the_allowance_not_the_machine(detected_limit)
     detected_limit(None)
     with config.override(**unbounded):
         assert not cache_utils.memory_full()
-
-
-def test_shard_ceiling_prefers_the_actual_allocation(monkeypatch, tmp_path):
-    """Raising a job's request must raise the enforced cache ceiling with it."""
-    from dataclasses import replace
-
-    from pyphi import examples
-    from pyphi.campaign import prepare_ces
-    from pyphi.campaign.runner import _shard_config
-    from pyphi.cost import shard_cache_budget_bytes
-    from pyphi.serialize import load
-
-    directory = tmp_path / "camp"
-    prepare_ces(
-        examples.basic_substrate(),
-        states=(1, 0, 0),
-        formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=5.0,
-    )
-    task = next(
-        t
-        for t in (load(f) for f in sorted((directory / "tasks").glob("task-*.json.gz")))
-        if t.kind == "ces_shard"
-    )
-
-    # Undetectable allocation: the planned request stands in.
-    monkeypatch.delenv("PYPHI_SHARD_MEMORY", raising=False)
-    monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: None)
-    planned = _shard_config(task)["memory_ceiling_bytes"]
-    assert planned == shard_cache_budget_bytes(task.spec.memory_bytes)
-
-    # A shared cgroup cannot grant this job more than its own request.
-    monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: 16 * GIB)
-    assert _shard_config(task)["memory_ceiling_bytes"] == planned
-
-    monkeypatch.setenv("PYPHI_SHARD_MEMORY", "16GB")
-    assert _shard_config(task)["memory_ceiling_bytes"] == shard_cache_budget_bytes(
-        16 * GIB
-    )
-
-    # A ceiling pinned at preparation time still wins.
-    pinned = replace(
-        task,
-        config_overrides={**task.config_overrides, "memory_ceiling_bytes": 7},
-    )
-    assert _shard_config(pinned)["memory_ceiling_bytes"] == 7
 
 
 def test_rss_sampling_and_immediate_changes_to_the_ceiling(monkeypatch):

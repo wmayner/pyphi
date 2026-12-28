@@ -83,6 +83,8 @@ from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import RunnerUp
 from pyphi.models.explanation import binding_direction_finding
+from pyphi.models.explanation import phi_for_display
+from pyphi.models.explanation import reasons_section
 from pyphi.models.explanation import requirement_binding_finding
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.models.explanation import sia_runner_up_key
@@ -279,16 +281,6 @@ def diagnostic_system_state(
 ##############################################################################
 
 
-def _optional_eq(
-    a: float | DistanceResult | None,
-    b: float | DistanceResult | None,
-) -> bool:
-    """Whether two values are equal within the tolerance, or both ``None``."""
-    if a is None or b is None:
-        return a is b
-    return numerics.eq(a, b)
-
-
 def _optional_float(x: Any) -> float | None:
     """``float(x)``, passing ``None`` through."""
     return float(x) if x is not None else None
@@ -324,7 +316,8 @@ class SystemIrreducibilityAnalysis(
     Attributes
     ----------
     phi : float
-        φₛ, the system integrated information, never negative.
+        φₛ, the system integrated information, never negative. NaN if it was not
+        computed.
     partition : DirectedSetPartition or other system partition
         The minimum partition (MIP).
     normalized_phi : float
@@ -348,7 +341,7 @@ class SystemIrreducibilityAnalysis(
         The intrinsic differentiation of the specified state in each direction
         (Mayner et al. 2026, Eqs. 4 and 6). ``None`` in a null analysis.
     reasons : list[NullResultReason] or None
-        In a null analysis, why φₛ is zero.
+        In a null analysis, why φₛ is zero or was not computed.
     runner_up : RunnerUp or None
         The partition with the next larger normalized φ after the minimum
         partition, or the next larger φ if ``sia_tie_resolution`` compares φ
@@ -709,13 +702,13 @@ class SystemIrreducibilityAnalysis(
             return False
         if self.unit_indices != other.unit_indices:
             return False
-        if not numerics.eq(self.phi, other.phi):
+        if not numerics.same(self.phi, other.phi):
             return False
-        if not numerics.eq(self.normalized_phi, other.normalized_phi):
+        if not numerics.same(self.normalized_phi, other.normalized_phi):
             return False
-        if not _optional_eq(self.signed_phi, other.signed_phi):
+        if not numerics.same(self.signed_phi, other.signed_phi):
             return False
-        if not _optional_eq(self.signed_normalized_phi, other.signed_normalized_phi):
+        if not numerics.same(self.signed_normalized_phi, other.signed_normalized_phi):
             return False
         return _intrinsic_differentiation_eq(
             self.intrinsic_differentiation, other.intrinsic_differentiation
@@ -790,8 +783,8 @@ class SystemIrreducibilityAnalysis(
         idiff = self.intrinsic_differentiation
         state = self.system_state
         top_rows = [
-            Row("φ_s", self.phi),
-            Row("Normalized φ_s", self.normalized_phi),
+            Row("φ_s", phi_for_display(self.phi)),
+            Row("Normalized φ_s", phi_for_display(self.normalized_phi)),
             Row("System", self._system_label()),
             Row("Current state", self.current_state),
         ]
@@ -860,8 +853,7 @@ class SystemIrreducibilityAnalysis(
                 )
         sections.append(Section(label="MIP", rows=tuple(mip_rows), body=mip_body))
         if self.reasons:
-            reasons = ", ".join(getattr(r, "description", str(r)) for r in self.reasons)
-            sections.append(Section(label="Reasons", rows=(Row("", reasons),)))
+            sections.append(reasons_section(self.reasons))
         if verbosity >= PROVENANCE and self.provenance is not None:
             from pyphi.display.provenance import provenance_section
 
@@ -869,7 +861,7 @@ class SystemIrreducibilityAnalysis(
         return Description(
             title=cls,
             sections=tuple(sections),
-            compact=f"{cls}(φ_s={format_value(self.phi)})",
+            compact=f"{cls}(φ_s={format_value(phi_for_display(self.phi))})",
         )
 
     def _findings(self) -> tuple[Finding, ...]:
@@ -1037,7 +1029,7 @@ class SystemIrreducibilityAnalysis(
             sets φₛ.
         """
         return Explanation(
-            subject=f"φ_s = {format_value(self.phi)}",
+            subject=f"φ_s = {format_value(phi_for_display(self.phi))}",
             level="system",
             findings=self._findings(),
         )
@@ -1115,16 +1107,17 @@ class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
     ``reasons`` says why: for example, the system is not strongly connected, it
     specifies no cause or no effect, or its tied specified states give different
     structures. ``partition`` is a :class:`~pyphi.models.partitions.NullCut`, and
-    ``cause`` and ``effect`` are ``None``.
+    ``cause`` and ``effect`` are ``None``. If φₛ was not computed, it is NaN.
     """
 
-    def __init__(self, unit_indices=None, unit_labels=None, **kwargs):
+    def __init__(self, unit_indices=None, unit_labels=None, phi: float = 0, **kwargs):
         from pyphi.models import NullCut
 
         # NullCut requires indices, use empty tuple if not provided
         indices = unit_indices if unit_indices is not None else ()
         super().__init__(
-            phi=0,
+            phi=phi,
+            normalized_phi=phi,
             partition=NullCut(indices, unit_labels),
             cause=None,
             effect=None,

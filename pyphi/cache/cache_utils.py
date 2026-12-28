@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import sys
 import threading
 import time
 import weakref
@@ -21,6 +22,7 @@ import psutil
 
 from pyphi._cgroup import cgroup_hierarchy_dirs
 from pyphi.conf import config
+from pyphi.parallel._resources import job_memory_bytes
 
 _CacheInfo = namedtuple(
     "CacheInfo",
@@ -85,15 +87,32 @@ def _cgroup_memory_limit(
     return min(limits) if limits else None
 
 
+def _dask_memory_limit() -> int | None:
+    """Return the memory limit of the Dask worker in this process, or ``None``."""
+    distributed = sys.modules.get("distributed")
+    if distributed is None:
+        return None
+    try:
+        return distributed.get_worker().memory_manager.memory_limit
+    except ValueError:  # There is no worker here.
+        return None
+
+
 @lru_cache(maxsize=1)
 def memory_limit_bytes() -> int:
     """Return how much memory the process may use, in bytes.
 
-    This is the limit set by a cluster's scheduler or a container, if there is
-    one, or else the memory of the computer. It is read once.
+    This is the smallest of the memory of the computer, the memory limit of a
+    container, the allocation of a Slurm or HTCondor job, and the limit of a
+    Dask worker. It is read once.
     """
-    limit = _cgroup_memory_limit()
-    return limit if limit is not None else psutil.virtual_memory().total
+    limits = (
+        psutil.virtual_memory().total,
+        _cgroup_memory_limit(),
+        job_memory_bytes(),
+        _dask_memory_limit(),
+    )
+    return min(limit for limit in limits if limit)
 
 
 def memory_full():

@@ -6,7 +6,6 @@ import pytest
 from pyphi import examples
 from pyphi import serialize
 from pyphi.campaign import MISSING
-from pyphi.campaign import CampaignTask
 from pyphi.campaign import CampaignTaskOutput
 from pyphi.campaign import CellOutput
 from pyphi.campaign import CESShardTask
@@ -19,6 +18,7 @@ from pyphi.campaign import RunnerCandidate
 from pyphi.campaign import SIAShardSpec
 from pyphi.campaign import SIAShardTask
 from pyphi.campaign import StrideSummary
+from pyphi.campaign import SweepTask
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.measures.distribution import DistanceResult
@@ -30,7 +30,7 @@ from pyphi.system import System
 
 
 def test_campaign_task_roundtrip(tmp_path):
-    task = CampaignTask(
+    task = SweepTask(
         task_id=3,
         pyphi_version="test",
         compute="sia",

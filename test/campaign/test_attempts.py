@@ -117,6 +117,17 @@ def test_damaged_output_is_a_failed_task(campaign):
 
 
 @requires_slurm_shell
+@pytest.mark.parametrize("mode", ["sequential", "process"])
+def test_damaged_input_is_a_failed_task(tmp_path, mode):
+    camp = Campaign.map(abs, [-1, -2, -3]).write(tmp_path / "camp")
+    path = camp.directory / "tasks" / "task-0001.json.gz"
+    path.write_bytes(path.read_bytes()[:-20])
+    status = camp.run(mode=mode, progress=False)
+    assert status.done == (0, 2)
+    assert status.failed == (1,)
+    assert "EOFError" in camp.errors()[0].traceback
+
+
 def test_htcondor_job_returns_its_output_even_if_it_fails(tmp_path):
     """Imitate how HTCondor moves files to and from the job's scratch folder."""
     camp = Campaign.map(math.sqrt, [4, -1]).write(

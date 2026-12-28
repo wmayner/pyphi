@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -18,13 +20,11 @@ from pyphi.campaign import CampaignPlan
 from pyphi.campaign import DaskBackend
 from pyphi.campaign import HTCondorBackend
 from pyphi.campaign import LocalBackend
-from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main as cli_main
 from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
-from test.campaign.helpers import requires_slurm_shell
 
 
 def _score_item(item, *, multiplier=1):
@@ -226,51 +226,6 @@ def test_htcondor_submit_mocked_and_empty_shortcircuit(tmp_path, monkeypatch):
     assert calls == []
 
 
-@requires_slurm_shell
-def test_slurm_backend_stage_and_array_execution_end_to_end(tmp_path):
-    camp = Campaign.sweep(
-        examples.basic_substrate(),
-        states=[(1, 0, 0), (1, 1, 0)],
-        formalisms=["IIT_4_0_2026"],
-        jobs=2,
-    ).write(tmp_path / "slurm-camp")
-
-    backend = SlurmBackend(
-        partition="shared",
-        account="proj123",
-        time="02:00:00",
-        memory="2GB",
-        extra_sbatch={"qos": "normal"},
-        python_executable=sys.executable,
-    )
-    paths = camp.stage(backend)
-    assert len(paths) == 2
-    sbatch = (camp.directory / "pyphi.sbatch").read_text()
-    assert "#SBATCH --array=1-2" in sbatch
-    assert "#SBATCH --partition=shared" in sbatch
-    assert "#SBATCH --account=proj123" in sbatch
-    assert "#SBATCH --mem=2GB" in sbatch
-    assert "#SBATCH --time=02:00:00" in sbatch
-    assert "#SBATCH --qos=normal" in sbatch
-    assert "PYPHI_WELCOME_OFF=1" in sbatch
-
-    # Also verify container rendering path.
-    camp.stage(SlurmBackend(container_image="pyphi.sif"))
-    assert 'apptainer exec "pyphi.sif"' in (camp.directory / "pyphi.sbatch").read_text()
-
-    # Re-stage native python and actually execute both array indices via bash!
-    camp.stage(backend)
-    for array_idx in ("1", "2"):
-        env = {**os.environ, "SLURM_ARRAY_TASK_ID": array_idx}
-        proc = _run_shell_script(camp.directory / "pyphi.sbatch", camp.directory, env)
-        assert proc.returncode == 0, proc.stderr
-
-    assert camp.status().complete is True
-    res = camp.collect()
-    assert isinstance(res, SweepResult)
-    assert len(res.df) == 2
-
-
 def test_dask_backend_executes_sweep_and_map_with_shared_payload(tmp_path, local_tcp):
     distributed = pytest.importorskip("distributed")
 
@@ -317,6 +272,46 @@ def test_dask_backend_executes_sweep_and_map_with_shared_payload(tmp_path, local
         st_map = map_camp.run(DaskBackend(client=client, progress=False))
         assert st_map.complete is True
         assert map_camp.collect() == [10, 20, 30, 40, 50]
+
+
+def third_item_dies(item, *, record):
+    with Path(record).open("a", encoding="utf-8") as stream:
+        stream.write(str(item))
+        position = stream.tell()
+    if position == 3:
+        time.sleep(1)
+        os.kill(os.getpid(), signal.SIGKILL)
+    return item
+
+
+def test_dask_worker_that_dies_takes_only_its_own_task(tmp_path, local_tcp):
+    distributed = pytest.importorskip("distributed")
+    dask = pytest.importorskip("dask")
+
+    record = tmp_path / "record.txt"
+    camp = Campaign.map(third_item_dies, range(5), shared={"record": str(record)}).write(
+        tmp_path / "camp"
+    )
+    with (
+        # Send one task at a time to the worker, and give up on it at the first death.
+        dask.config.set(
+            {
+                "distributed.scheduler.worker-saturation": 1.0,
+                "distributed.scheduler.allowed-failures": 0,
+            }
+        ),
+        distributed.LocalCluster(
+            n_workers=1,
+            threads_per_worker=1,
+            host="127.0.0.1",
+            dashboard_address="127.0.0.1:0",
+        ) as cluster,
+        distributed.Client(cluster) as client,
+    ):
+        status = camp.run(DaskBackend(client, progress=False))
+    assert (len(status.done), len(status.failed)) == (4, 1)
+    # Nothing that was finished before is computed again.
+    assert sorted(record.read_text(encoding="utf-8")) == list("01234")
 
 
 def test_cli_full_lifecycle(tmp_path, capsys):

@@ -33,7 +33,7 @@ def load_output(directory, task_id):
     return serialize.load(output_path(directory, task_id))
 
 
-def _run_all(directory):
+def _run_all(directory, workers=1):
     tasks = sorted((directory / "tasks").glob("task-*.json.gz"))
     assert tasks
     for task_file in tasks:
@@ -41,5 +41,6 @@ def _run_all(directory):
             task_file,
             substrates_dir=directory / "substrates",
             outputs_dir=directory / "outputs",
+            workers=workers,
         )
         assert rc == 0, task_file

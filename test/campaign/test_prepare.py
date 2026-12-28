@@ -1,12 +1,14 @@
 import json
 import os
 
+import pandas as pd
 import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import prepare
 from pyphi.serialize import load
+from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
 
 AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
@@ -133,12 +135,20 @@ def _double_phi(system):
     return 2.0
 
 
-@pytest.mark.parametrize("label", ["T=0.3", 0.3, "a/b"])
-def test_labels_must_fit_in_file_names(label):
-    substrates = {label: examples.basic_substrate()}
-    for plan in (Campaign.sweep, Campaign.ces):
-        with pytest.raises(ValueError, match="file names"):
-            plan(substrates, states=(1, 0, 0))
+@pytest.mark.parametrize("labels", [("T = 0.3, a/b", "T=0.3"), (0.3, 1)])
+@pytest.mark.parametrize("compute", ["sia", "ces"])
+def test_campaigns_accept_the_labels_of_a_sweep(tmp_path, labels, compute):
+    substrates = dict(
+        zip(labels, (examples.basic_substrate(), examples.xor_substrate()), strict=True)
+    )
+    request = {"states": [(0, 0, 0)], "formalisms": ["IIT_4_0_2023"]}
+    plan = Campaign.sweep if compute == "sia" else Campaign.ces
+    camp = plan(substrates, **request).write(tmp_path / "camp")
+    camp.run(mode="sequential", progress=False)
+    result = camp.collect()
+    expected = sweep(substrates, compute=compute, progress=False, **request)
+    pd.testing.assert_frame_equal(result.df, expected.df)
+    assert result.provenance.wall_time == pytest.approx(camp.metrics()["wall_s"].sum())
 
 
 def test_callable_compute_recorded_by_reference(tmp_path):

@@ -7,6 +7,7 @@ from functools import partialmethod
 
 import pytest
 
+from pyphi.cache.cache_utils import memory_limit_bytes
 from pyphi.conf import config
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
@@ -203,3 +204,9 @@ def test_nested_dispatch_runs_in_task(dask_client):
     submitting back to the cluster (which can deadlock an occupied pool)."""
     fut = dask_client.submit(_nested_dispatch, 0, pure=False)
     assert fut.result() == [2, 4, 6]
+
+
+def test_memory_limit_is_that_of_the_dask_worker(dask_client):
+    workers = dask_client.scheduler_info()["workers"].values()
+    limit = dask_client.submit(memory_limit_bytes).result()
+    assert limit in {worker["memory_limit"] for worker in workers}

@@ -52,6 +52,7 @@ from .distinctions import DISTINCTION_HEADER_TONES
 from .distinctions import DISTINCTION_HEADERS
 from .distinctions import ResolvedDistinctions
 from .distinctions import distinction_table_row
+from .explanation import phi_for_display
 from .pandas import ToPandasMixin
 
 if TYPE_CHECKING:
@@ -463,7 +464,7 @@ class CauseEffectStructure(
         phi_label = system_phi_label(self.config, self.sia)
 
         summary_rows = [
-            Row(phi_label, sia_phi),
+            Row(phi_label, phi_for_display(sia_phi)),
             Row("Distinctions", num_d),
             Row("Σφ_d", sum_phi_d),
         ]
@@ -554,7 +555,7 @@ class CauseEffectStructure(
         return Description(
             title=cls,
             sections=tuple(sections),
-            compact=f"{cls}({phi_label}={format_value(sia_phi)})",
+            compact=f"{cls}({phi_label}={format_value(phi_for_display(sia_phi))})",
         )
 
     @property
@@ -1148,7 +1149,7 @@ class PhiFold(StructureView):
         sia_phi = getattr(self.sia, "phi", None)
 
         summary_rows = [
-            Row(system_phi_label(self.config, self.sia), sia_phi),
+            Row(system_phi_label(self.config, self.sia), phi_for_display(sia_phi)),
             Row("Seed distinctions", num_d),
             Row("Σφ_d", sum_phi_d),
             Row("Incident relations", num_r),

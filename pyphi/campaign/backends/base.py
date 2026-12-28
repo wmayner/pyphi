@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 import warnings
 from collections.abc import Mapping
@@ -27,6 +28,7 @@ __all__ = [
     "CampaignBackend",
     "format_env_pairs",
     "resolve_task_ids",
+    "run_submit_command",
     "stage_extra_files",
     "warn_unshipped_callables",
 ]
@@ -172,7 +174,7 @@ def stage_extra_files(
                 )
                 root = Path(name).parts[0]
                 if root in _RESERVED_CAMPAIGN_NAMES or root.startswith(
-                    ("resolution_state-", "slurm-")
+                    "resolution_state-"
                 ):
                     raise ValueError(
                         f"extra_file {name!r} collides with a reserved campaign path"
@@ -208,6 +210,36 @@ def stage_extra_files(
     if not record.exists():
         atomic_write_text(record, json.dumps(digests, sort_keys=True))
     return code, extra
+
+
+def run_submit_command(directory: Path, command: str, *arguments: str) -> str:
+    """Submit jobs from the campaign directory, and return what the command printed.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the command is not installed on this machine.
+    subprocess.CalledProcessError
+        If it fails. A note on the error has what it printed.
+    """
+    executable = shutil.which(command)
+    if executable is None:
+        raise FileNotFoundError(
+            f"{command} not found on PATH; copy the campaign directory to a machine "
+            "that can submit jobs, or run locally with LocalBackend"
+        )
+    try:
+        job = subprocess.run(
+            [executable, *arguments],
+            cwd=directory,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        exc.add_note(exc.stderr)
+        raise
+    return job.stdout
 
 
 def _module_is_bundled_or_installed(top_module: str) -> bool:

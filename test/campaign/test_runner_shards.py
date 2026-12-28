@@ -1,5 +1,4 @@
 import json
-from dataclasses import replace
 from itertools import count
 from types import SimpleNamespace
 
@@ -10,7 +9,6 @@ from pyphi.campaign import collect_one
 from pyphi.campaign import prepare_ces
 from pyphi.campaign import runner
 from pyphi.campaign import shards
-from pyphi.campaign.runner import _shard_config
 from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
@@ -68,72 +66,6 @@ def test_shard_outputs_align_with_items(tmp_path, budget, expected):
     assert seen == expected | {"sia"}
 
 
-def test_shard_execution_bounds_caches_by_its_memory_request(tmp_path):
-    """Every CES shard runs with a cache ceiling inside its own request."""
-    from pyphi.cost import shard_cache_budget_bytes
-
-    directory = tmp_path / "camp"
-    prepare_ces(
-        examples.basic_substrate(),
-        states=BASIC_STATE,
-        formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=SPLIT_BUDGET,
-    )
-    seen = 0
-    for task_file in sorted((directory / "tasks").glob("task-*.json.gz")):
-        task = load(task_file)
-        if task.kind != "ces_shard":
-            continue
-        budget = _shard_config(task)["memory_ceiling_bytes"]
-        assert budget == shard_cache_budget_bytes(task.spec.memory_bytes)
-        assert 0 < budget < task.spec.memory_bytes
-        # A ceiling configured at preparation time wins over the derived one.
-        pinned = replace(
-            task,
-            config_overrides={
-                **task.config_overrides,
-                "memory_ceiling_bytes": 7,
-            },
-        )
-        assert _shard_config(pinned)["memory_ceiling_bytes"] == 7
-        seen += 1
-    assert seen
-
-
-def test_granted_memory_sets_the_cache_ceiling(tmp_path, monkeypatch):
-    """The request the scheduler was asked for beats the planned one."""
-    from pyphi.cache import cache_utils
-    from pyphi.cost import shard_cache_budget_bytes
-
-    monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: None)
-
-    directory = tmp_path / "camp"
-    prepare_ces(
-        examples.basic_substrate(),
-        states=BASIC_STATE,
-        formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=SPLIT_BUDGET,
-        request_memory="1GB",
-    )
-    task = next(
-        t
-        for t in map(load, sorted((directory / "tasks").glob("task-*.json.gz")))
-        if t.kind == "ces_shard"
-    )
-    monkeypatch.setenv("PYPHI_SHARD_MEMORY", "8GB")
-    assert _shard_config(task)["memory_ceiling_bytes"] == shard_cache_budget_bytes(
-        8 * 1024**3
-    )
-    # Anything unparseable falls back to the planned request rather than
-    # leaving the caches unbounded.
-    monkeypatch.setenv("PYPHI_SHARD_MEMORY", "lots")
-    assert _shard_config(task)["memory_ceiling_bytes"] == shard_cache_budget_bytes(
-        task.spec.memory_bytes
-    )
-
-
 def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
     """A ceiling that evicts throughout a shard's run does not alter results."""
     from pyphi.cache import cache_utils
@@ -171,37 +103,6 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
     for task_id, expected in unbounded.items():
         got = load_output(bounded_dir, task_id)
         assert [e.status for e in got.entries] == [e.status for e in expected.entries]
-        assert [str(e.result) for e in got.entries] == [
-            str(e.result) for e in expected.entries
-        ]
-
-
-def test_a_shard_allowed_too_little_memory_to_cache_still_runs(tmp_path, monkeypatch):
-    """An allowance below the reserve leaves a cache ceiling of 0, which keeps
-    the caches empty; every task must still run and give the same results."""
-    from pyphi.cache import cache_utils
-    from pyphi.cost import shard_cache_budget_bytes
-
-    directories = {}
-    for name, granted in (("unbounded", None), ("small", "128MB")):
-        directory = tmp_path / name
-        prepare_ces(
-            examples.basic_substrate(),
-            states=BASIC_STATE,
-            formalisms="IIT_4_0_2026",
-            directory=directory,
-            units_per_job=SPLIT_BUDGET,
-        )
-        if granted is not None:
-            monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: None)
-            monkeypatch.setenv("PYPHI_SHARD_MEMORY", granted)
-            assert shard_cache_budget_bytes(128 * 1024**2) == 0
-        _run_all(directory)
-        directories[name] = directory
-    n_tasks = len(list((directories["unbounded"] / "tasks").glob("task-*.json.gz")))
-    for task_id in range(n_tasks):
-        expected = load_output(directories["unbounded"], task_id)
-        got = load_output(directories["small"], task_id)
         assert [str(e.result) for e in got.entries] == [
             str(e.result) for e in expected.entries
         ]

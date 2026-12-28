@@ -228,9 +228,10 @@ def positive_part(x: float) -> float:
     This is the operator ``|·|₊`` in the definitions of integrated cause and effect
     information (Albantakis et al. 2023, Eqs. 19 and 20). The value there is negative
     if a partition raises the probability instead of lowering it, and then counts as
-    0.
+    0. NaN, which stands for an unknown value, stays NaN.
     """
-    return max(0.0, float(x))
+    x = float(x)
+    return 0.0 if x <= 0 else x
 
 
 def explicit_subsets(

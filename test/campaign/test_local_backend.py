@@ -8,6 +8,7 @@ import joblib
 import pytest
 from joblib.externals import loky
 
+from pyphi.cache import cache_utils
 from pyphi.campaign import Campaign
 from pyphi.campaign import DaskBackend
 from pyphi.campaign import LocalBackend
@@ -61,6 +62,17 @@ def test_number_of_processes_respects_the_limit_on_open_files(tmp_path, monkeypa
     camp = Campaign.map(worker_id, range(8), jobs=8).write(tmp_path / "camp")
     assert camp.run(progress=False).complete
     assert len(set(camp.collect())) == 2
+
+
+def cache_ceiling(_item):
+    return cache_utils._ceiling_bytes()
+
+
+def test_processes_share_the_memory_for_caches(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "cpu_budget", lambda: 4)
+    camp = Campaign.map(cache_ceiling, range(4), jobs=4).write(tmp_path / "camp")
+    assert camp.run(workers=4, progress=False).complete
+    assert 0 < sum(camp.collect()) <= cache_ceiling(None)
 
 
 def test_joblib_works_after_a_local_campaign(tmp_path):

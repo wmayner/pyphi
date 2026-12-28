@@ -1,6 +1,5 @@
 import json
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
@@ -13,11 +12,9 @@ from pyphi.campaign import prepare
 from pyphi.campaign import prepare_ces
 from pyphi.campaign import status
 from pyphi.campaign import sync
-from pyphi.campaign.runner import _shard_config
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.cost import shard_cache_budget_bytes
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import load_output
@@ -165,22 +162,6 @@ def test_status_is_readonly_and_sync_preserves_edited_remaining_request(tmp_path
     with pytest.warns(PyPhiWarning, match="incomplete"):
         collect(directory, partial=True)
     assert remaining.read_text() == expected_remaining
-
-
-def test_shard_uses_tighter_memory_limit(monkeypatch):
-    from pyphi.cache import cache_utils
-
-    task = SimpleNamespace(
-        config_overrides={}, formalism=None, spec=SimpleNamespace(memory_bytes=2 << 30)
-    )
-    monkeypatch.setenv("PYPHI_SHARD_MEMORY", "4GB")
-    for cgroup in (64 << 30, 3 << 30):
-        monkeypatch.setattr(
-            cache_utils, "_cgroup_memory_limit", lambda limit=cgroup: limit
-        )
-        assert _shard_config(task)["memory_ceiling_bytes"] == shard_cache_budget_bytes(
-            min(4 << 30, cgroup)
-        )
 
 
 def test_system_construction_errors_record_each_shard_failure(tmp_path, monkeypatch):
