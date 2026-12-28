@@ -227,18 +227,22 @@ class TestConfigSensitivity:
 
 class TestBudget:
     def test_limit_truncates_the_walk(self):
-        est = estimate_analysis(examples.basic_substrate(), limit=10)
+        est = estimate_analysis(examples.basic_substrate(), limit=5)
         assert est.capped is True
         assert est.purview_evaluations is not None
         assert est.purview_evaluations < 98
         assert est.mechanism_partition_sweeps < 1102
 
-    @pytest.mark.parametrize("scheme", ["JOINT_PARTITION_ALL", "ONLY_ONE_PARTITION"])
-    def test_counts_reached_before_the_limit_are_kept(self, scheme, monkeypatch):
-        """A count that stops early is a lower bound that grows with the limit.
-
-        Checked with a scope, and for a partition scheme without a formula.
-        """
+    @pytest.mark.parametrize(
+        ("scheme", "scope"),
+        [
+            ("JOINT_PARTITION_ALL", None),
+            ("JOINT_PARTITION_ALL", CESScope.up_to_order(3)),
+            ("ONLY_ONE_PARTITION", None),
+        ],
+    )
+    def test_counts_reached_before_the_limit_are_kept(self, scheme, scope, monkeypatch):
+        """A count that stops early is a lower bound that grows with the limit."""
         from pyphi import partition
         from test.golden.perf_fixtures import noisy_ring
 
@@ -249,7 +253,6 @@ class TestBudget:
             partition.partition_types.store, "ONLY_ONE_PARTITION", one_partition
         )
         ring = noisy_ring(6, seed=0)
-        scope = CESScope.up_to_order(3) if scheme == "JOINT_PARTITION_ALL" else None
         with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
             exact = estimate_analysis(ring, scope=scope)
             partial = [
@@ -299,7 +302,7 @@ class TestPresentation:
         assert "AnalysisEstimate" in str(est)
 
     def test_capped_card_uses_lower_bound_qualifier(self):
-        est = estimate_analysis(examples.basic_substrate(), limit=10)
+        est = estimate_analysis(examples.basic_substrate(), limit=5)
         assert "≥" in str(est)
 
 
@@ -420,14 +423,80 @@ def test_a_limit_on_purview_size_bounds_the_walk():
     assert set(mechanism_workloads(substrate, scope=scope, limit=200)) == {(0, 1, 2)}
 
 
-def test_sparse_ring_estimate_is_bounded():
+def test_mechanisms_do_not_use_up_the_limit_before_any_purview():
+    """The 4,095 mechanisms alone need more steps than the limit allows."""
+    from pyphi.scope import AxisScope
+
+    substrate = pyphi.Substrate(np.full((2**12, 12), 0.5))
+    one = AxisScope(max_order=1)
+    scope = CESScope(cause_purviews=one, effect_purviews=one)
+    estimate = estimate_analysis(substrate, scope=scope, limit=1000)
+    assert estimate.walk_capped
+    assert estimate.purview_evaluations > 500
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_counts_match_the_purviews_that_the_analysis_considers(seed):
+    """Counting groups of units gives the same as listing every mechanism and
+    purview, for random connections and for a scope that allows everything."""
+    from pyphi.cost import pair_work_units
+
+    rng = np.random.default_rng(seed)
+    n = 5
+    cm = (rng.random((n, n)) < [0.15, 0.3, 0.5, 0.8][seed % 4]).astype(int)
+    on = [
+        rng.uniform(0.1, 0.9, [2 if used else 1 for used in cm[:, j]]) for j in range(n)
+    ]
+    factors = [np.stack([1 - p, p], axis=-1) for p in on]
+    substrate = pyphi.Substrate(marginals=factors, cm=cm)
+    pairs = [
+        (len(mechanism), len(purview), direction)
+        for mechanism in pyphi.utils.powerset(range(n), nonempty=True)
+        for direction in pyphi.Direction.both()
+        for purview in substrate.potential_purviews(direction, mechanism)
+    ]
+    expected = (
+        len(pairs),
+        sum(partition_sweep_count(m, p) for m, p, _ in pairs),
+        sum(pair_work_units(*pair) for pair in pairs),
+    )
+    everything = CESScope(max_purview_order_by_mechanism_order=((1, n),))
+    for scope in (None, everything):
+        estimate = estimate_analysis(substrate, scope=scope)
+        assert not estimate.walk_capped
+        assert expected == (
+            estimate.purview_evaluations,
+            estimate.mechanism_partition_sweeps,
+            estimate.distinction_units,
+        )
+
+
+def test_large_networks_are_counted_exactly():
+    """Neither a ring nor a dense network needs a step for every purview."""
     from test.golden.perf_fixtures import noisy_ring
 
-    ring = noisy_ring(12, seed=0)
-    estimate = estimate_analysis(ring)
-    assert estimate.capped
-    assert estimate.system_partitions == 3_779_988_570
-    assert estimate.purview_evaluations == 2 * 12 * (2**3 - 1) + 2
+    ring = estimate_analysis(noisy_ring(12, seed=0))
+    assert not ring.capped
+    assert ring.system_partitions == 3_779_988_570
+    # Counted by going through all 1,076,206 one by one.
+    assert ring.purview_evaluations == 1_076_206
+
+    n = 16
+    factors = [np.full((1,) * n + (2,), 0.5)] * n
+    full = np.ones((n, n), dtype=int)
+    # Without self-loops, a single unit can only be paired with sets of other units.
+    # Of the pairs of larger sets, only two units with themselves are reducible:
+    # each of the two is connected with the other alone.
+    larger = 2**n - 1 - n
+    single = n * (2 ** (n - 1) - 1) + n * (2 ** (n - 1) - n)
+    for cm, expected in (
+        (full, 2 * (2**n - 1) ** 2),
+        (full - np.eye(n, dtype=int), 2 * (single + larger**2 - comb(n, 2))),
+    ):
+        substrate = pyphi.Substrate(marginals=factors, cm=cm)
+        estimate = estimate_analysis(substrate, compute="distinctions", limit=20_000)
+        assert not estimate.walk_capped
+        assert estimate.purview_evaluations == expected
 
 
 def test_system_stride_weight_uses_the_number_of_evaluated_partitions():

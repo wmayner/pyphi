@@ -273,7 +273,7 @@ class TestScopedAnalyzeAPI:
             )
             assert not estimate.walk_capped
             assert estimate.purview_evaluations == 2
-            plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=5)
+            plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=6)
             assert plan[(0,)].max_repertoire_cells == 8
             assert plan[(0,)].units == estimate.distinction_units
 

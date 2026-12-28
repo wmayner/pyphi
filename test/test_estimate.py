@@ -1281,6 +1281,21 @@ def test_data_must_have_at_least_one_unit():
         estimate_substrate((empty, empty), regime="perturbational")
 
 
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (np.array([0, 1, 0]), r"got an array of shape \(3,\)"),
+        (np.array([[0, 1], [np.nan, 1], [1, 0]]), "unit 0 has missing values"),
+        (np.array([[0, 1], [1, None], [1, 0]], dtype=object), "unit 1 has missing"),
+        (np.array([[0, 1]]), "at least one transition"),
+        ((np.zeros((0, 2)), np.zeros((0, 2))), "at least one transition"),
+    ],
+)
+def test_data_that_cannot_be_used_are_rejected(data, message):
+    with pytest.raises(ValueError, match=message):
+        estimate_substrate(data, regime="observational")
+
+
 # ---- the direction of the smoothing bias depends on the formalism ----
 
 
@@ -2111,7 +2126,7 @@ def test_alphabet_must_give_one_size_of_at_least_two_per_unit(alphabet, error, m
         ([0, 3], 3, r"unit 1 must be state indices in range\(3\)"),
         ([-1, 0], 3, r"unit 0 must be state indices in range\(3\)"),
         ([0.5, 0], 3, r"unit 0 must be state indices in range\(3\)"),
-        ([math.nan, 0], 3, r"unit 0 must be state indices in range\(3\)"),
+        ([math.nan, 0], 3, "unit 0 has missing values"),
         # An alphabet that disagrees with the data: unit 1 is declared binary
         # and was recorded in a third state.
         (
