@@ -461,7 +461,7 @@ def _select(
     values: MechanismFactors,
     shared: NDArray[np.integer],
     signed_phi: NDArray[np.float64],
-    lex_key: Callable[[int], bytes],
+    lex_key: Callable[[int], Any],
     inv_max_phi: NDArray[np.float64] | None = None,
     replay: Callable[[int], scores.Loss] | None = None,
     roundoff: float = 0.0,
@@ -598,6 +598,32 @@ def _score_roundoff(n_targets: int, sizes: Sequence[int]) -> float:
     return (16 + 4 * n_targets * steps) * math.ulp(1.0)
 
 
+def _lazy_mech_lex_key(
+    system: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_state: Any,
+    partition: Callable[[int], Any],
+) -> Callable[[int], Any]:
+    """Return a row lex-key callback that canonicalizes lazily on first tie."""
+    canonical_key: Any = None
+
+    def key(row: int) -> Any:
+        nonlocal canonical_key
+        if canonical_key is None:
+            from pyphi.automorphism import canonical_partition_key_fn
+
+            canonical_key = canonical_partition_key_fn(
+                system,
+                mechanism=mechanism,
+                purview=purview,
+                specified_state=specified_state,
+            )
+        return canonical_key(partition(row))
+
+    return key
+
+
 def _select_pending(
     system: Any,
     direction: Direction,
@@ -718,7 +744,7 @@ def _select_pending(
         values,
         shared,
         signed_phi,
-        lambda row: partition(row).lex_key(),
+        _lazy_mech_lex_key(system, mechanism, purview, specified_state, partition),
         inv_max_phi=inv_max_phi,
         replay=replay_row,
         roundoff=roundoff,

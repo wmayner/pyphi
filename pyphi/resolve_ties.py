@@ -934,6 +934,7 @@ def resolve[T](
     *,
     partition_replay: Any = None,
     exact_partition: bool = False,
+    lex_key: Callable[[Any], Any] | None = None,
 ) -> Iterator[T]:
     """Filter φ-objects to those extremal under ``strategy``.
 
@@ -986,7 +987,13 @@ def resolve[T](
         if name == "NONE":
             # "NONE" filters nothing, as in the bare-string form.
             continue
-        key_function = phi_object_tie_resolution_strategies[name]
+        if name == "PARTITION_LEX" and lex_key is not None:
+
+            def key_function(obj: Any, _lk: Callable[[Any], Any] = lex_key) -> Any:
+                return _lk(obj.partition)
+
+        else:
+            key_function = phi_object_tie_resolution_strategies[name]
         keys = [key_function(obj) for obj in survivors]
         extremum = operation(keys)
         if (

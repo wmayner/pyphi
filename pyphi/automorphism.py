@@ -766,6 +766,170 @@ def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StateP
     return chosen
 
 
+def _canonical_frame_perms(
+    system: System,
+    *,
+    state_pair: _StatePair | None = None,
+    mechanism: tuple[int, ...] | None = None,
+    purview: tuple[int, ...] | None = None,
+    specified_state: Any = None,
+) -> tuple[tuple[int, ...], ...] | None:
+    """Return permutations carrying ``system`` (and optional query context) to
+    its canonical frame, or ``None`` when above the exact canonicalization cap."""
+    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
+    from pyphi.substrate import Substrate
+
+    units = tuple(system.unit_indices)
+    if not units:
+        return None
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    if math.prod(int(sizes[u]) for u in units) > _MAX_FORWARD_ARRAY_ENTRIES:
+        return None
+
+    precision = _round_digits()
+    current = system.proper_state
+    tpm = system.proper_effect_marginal
+    try:
+        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
+        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
+    except _TooManyRelabelingsError:
+        return None
+
+    if len(perms) == 1:
+        return perms
+
+    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
+    eff_cm = np.asarray(system._effective_cm)[np.ix_(units, units)]
+
+    cause_state = None if state_pair is None else state_pair[0]
+    effect_state = None if state_pair is None else state_pair[1]
+    mech_vec = (
+        None if mechanism is None else tuple(1 if u in mechanism else 0 for u in units)
+    )
+    purv_vec = (
+        None if purview is None else tuple(1 if u in purview else 0 for u in units)
+    )
+    spec_vec: tuple[int, ...] | None = None
+    if specified_state is not None:
+        spec_purview = getattr(specified_state, "purview", None)
+        spec_state = getattr(specified_state, "state", None)
+        if spec_purview is not None and spec_state is not None:
+            by_unit = dict(zip(spec_purview, spec_state, strict=True))
+            spec_vec = tuple(int(by_unit.get(u, -1)) for u in units)
+
+    def _frame(perm: tuple[int, ...]) -> tuple[Any, ...]:
+        parts: list[Any] = [
+            tuple(current[p] for p in perm),
+            _factored_essential_key(*factors, perm),
+            np.ascontiguousarray(eff_cm[np.ix_(perm, perm)]).tobytes(),
+        ]
+        if cause_state is not None:
+            parts.append(tuple(cause_state[p] for p in perm))
+        if effect_state is not None:
+            parts.append(tuple(effect_state[p] for p in perm))
+        if mech_vec is not None:
+            parts.append(tuple(mech_vec[p] for p in perm))
+        if purv_vec is not None:
+            parts.append(tuple(purv_vec[p] for p in perm))
+        if spec_vec is not None:
+            parts.append(tuple(spec_vec[p] for p in perm))
+        return tuple(parts)
+
+    frames = [_frame(perm) for perm in perms]
+    least = min(frames)
+    return tuple(perm for perm, f in zip(perms, frames, strict=True) if f == least)
+
+
+class CanonicalPartitionKey:
+    """Picklable unit-order-invariant sort key for partitions of a system.
+
+    Maps each partition's induced cut matrix into the system's canonical frame
+    and minimizes across any remaining frame automorphisms. Non-automorphic
+    tied cuts therefore resolve identically under every unit numbering; cuts
+    related by an exact automorphism of the system and query tie on the
+    canonical bytes and break deterministically by raw :meth:`lex_key`.
+    """
+
+    __slots__ = ("_flat_idx", "_n", "_perms", "_pos", "_units")
+
+    def __init__(
+        self,
+        units: tuple[int, ...],
+        perms: tuple[tuple[int, ...], ...] | None,
+    ) -> None:
+        self._units = units
+        self._n = len(units)
+        self._pos = {u: i for i, u in enumerate(units)}
+        self._perms = perms
+        if perms is not None:
+            n = self._n
+            self._flat_idx: tuple[np.ndarray, ...] | None = tuple(
+                (
+                    np.asarray(perm, dtype=np.intp)[:, None] * n
+                    + np.asarray(perm, dtype=np.intp)[None, :]
+                ).ravel()
+                for perm in perms
+            )
+        else:
+            self._flat_idx = None
+
+    def __getstate__(self) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...] | None]:
+        return (self._units, self._perms)
+
+    def __setstate__(
+        self, state: tuple[tuple[int, ...], tuple[tuple[int, ...], ...] | None]
+    ) -> None:
+        units, perms = state
+        self.__init__(units, perms)
+
+    def __call__(self, partition: Any) -> Any:
+        raw = partition.lex_key()
+        if self._flat_idx is None:
+            return raw
+        if partition.is_null or self._n == 0:
+            return (b"", raw)
+        cut_mat = getattr(partition, "_cut_matrix", None)
+        if (
+            cut_mat is not None
+            and getattr(partition, "unit_indices", None) == self._units
+        ):
+            flat = np.asarray(cut_mat, dtype=np.uint8).ravel()
+        else:
+            n = self._n
+            mat = np.zeros((n, n), dtype=np.uint8)
+            pos = self._pos
+            for src, dst in partition.removed_edges():
+                si = pos.get(src)
+                di = pos.get(dst)
+                if si is not None and di is not None:
+                    mat[si, di] = 1
+            flat = mat.ravel()
+        canon = (
+            flat[self._flat_idx[0]].tobytes()
+            if len(self._flat_idx) == 1
+            else min(flat[idx].tobytes() for idx in self._flat_idx)
+        )
+        return (canon, raw)
+
+
+def canonical_partition_key_fn(
+    system: System,
+    *,
+    state_pair: _StatePair | None = None,
+    mechanism: tuple[int, ...] | None = None,
+    purview: tuple[int, ...] | None = None,
+    specified_state: Any = None,
+) -> CanonicalPartitionKey:
+    """Return a unit-order-invariant ``PARTITION_LEX`` key for ``system``."""
+    perms = _canonical_frame_perms(
+        system,
+        state_pair=state_pair,
+        mechanism=mechanism,
+        purview=purview,
+        specified_state=specified_state,
+    )
+    return CanonicalPartitionKey(tuple(system.unit_indices), perms)
+
 
 def _map_aligned(indices, aligned, mapping, state_mapping=None):
     """Map an index tuple through ``mapping`` and re-sort it ascending,

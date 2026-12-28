@@ -187,8 +187,23 @@ def merge_stride_rias(
         )
         candidates = [c for _, c in indexed]
         replay = _partition_replay(system, candidates) if system is not None else None
+        lex_key = None
+        if system is not None and candidates:
+            from pyphi.automorphism import canonical_partition_key_fn
+
+            sample = candidates[0]
+            lex_key = canonical_partition_key_fn(
+                system,
+                mechanism=sample.mechanism,
+                purview=sample.purview,
+                specified_state=getattr(sample, "specified_state", None),
+            )
         ties = (
-            tuple(resolve_ties.partitions(candidates, partition_replay=replay))
+            tuple(
+                resolve_ties.partitions(
+                    candidates, partition_replay=replay, lex_key=lex_key
+                )
+            )
             if indexed
             else (group[0][0],)
         )
@@ -272,7 +287,22 @@ def _merge_sia_partition_candidates(
             system,
             {d: tuple(state[d].state) for d in Direction.both() if state[d] is not None},
         )
-    ties = tuple(resolve_ties.sias(candidates, partition_replay=replay))
+    lex_key = None
+    if system is not None:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        lex_key = canonical_partition_key_fn(
+            system,
+            state_pair=(
+                None
+                if (state is None or state.cause is None)
+                else tuple(state.cause.state),
+                None
+                if (state is None or state.effect is None)
+                else tuple(state.effect.state),
+            ),
+        )
+    ties = tuple(resolve_ties.sias(candidates, partition_replay=replay, lex_key=lex_key))
     winner = ties[0]
     object.__setattr__(
         winner,

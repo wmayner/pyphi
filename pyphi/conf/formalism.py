@@ -245,13 +245,14 @@ class IITConfig:
     "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the
     partitions with the smallest normalized φ, then those with the smallest
     normalized φ before the positive-part clamp ``|·|⁺``, then the largest raw
-    φ, then the first in lexicographic order. The exact search refines
-    close comparisons from the probabilities. Signed normalized φ
-    distinguishes cuts that clamp to zero. Even in a full search a tie
-    on signed normalized φ between two negative losses can leave the
-    choice to unit order. Then ``signed_phi`` can differ if the cuts
-    have different weights. The ``iit3`` preset uses
-    ``("PHI", "PARTITION_LEX")``. See :doc:`/howto/tie-breaking`."""
+    φ, then the first cut in the system's canonical frame (independent of unit
+    numbering, up to exact automorphisms of the system). The exact search
+    refines close comparisons from the probabilities, keeping exact zero
+    separate from every nonzero loss and treating nonzero same-sign scores
+    within ``max(1e-14 * |min|, min(5e-16 * selectivity, 1e-6 * |min|))`` as
+    tied (independent of ``precision``). Signed normalized φ distinguishes cuts
+    that clamp to zero. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``.
+    See :doc:`/howto/tie-breaking`."""
 
     __repr__ = yaml_repr
 

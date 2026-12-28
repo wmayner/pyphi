@@ -2353,6 +2353,22 @@ def _find_mip_for_fixed_state(
     )
     replay = replay_spec.build() if replay_spec is not None else None
 
+    strategy = config.formalism.iit.sia_tie_resolution
+    strategy_names = (strategy,) if isinstance(strategy, str) else tuple(strategy)
+    lex_key = None
+    if "PARTITION_LEX" in strategy_names:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        lex_key = canonical_partition_key_fn(
+            system,
+            state_pair=(
+                None if system_state.cause is None else tuple(system_state.cause.state),
+                None
+                if system_state.effect is None
+                else tuple(system_state.effect.state),
+            ),
+        )
+
     if return_candidates:
         if not isinstance(partitions, (list, tuple)):
             partitions = list(partitions)
@@ -2367,7 +2383,9 @@ def _find_mip_for_fixed_state(
         candidates = list(sias) if sias is not None else []
         if not candidates:
             candidates = [default_sia]
-        ties = tuple(resolve_ties.sias(candidates, partition_replay=replay))
+        ties = tuple(
+            resolve_ties.sias(candidates, partition_replay=replay, lex_key=lex_key)
+        )
         mip_sia = ties[0]
         complete_sweep = len(candidates) == len(partitions)
         if complete_sweep:
@@ -2418,6 +2436,7 @@ def _find_mip_for_fixed_state(
         replay=replay,
         replay_spec=replay_spec,
         default=default_sia,
+        lex_key=lex_key,
     )
     fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
     if stride_summary_spec is not None:

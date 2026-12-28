@@ -842,6 +842,13 @@ class _ExactSelectionSummary[T]:
     runner_up: Any
 
 
+def _partition_lex_getter(lex_key: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    def _get(obj: Any) -> Any:
+        return lex_key(obj.partition)
+
+    return _get
+
+
 class _ExactSelectionAccumulator[T]:
     """Streaming IIT 4.0 partition minimizer with relative tie bands and ``Replay``."""
 
@@ -855,6 +862,7 @@ class _ExactSelectionAccumulator[T]:
         "_effective",
         "_has_replay",
         "_key_fns",
+        "_lex_key",
         "_lex_tie_break",
         "_margin",
         "_max_sel",
@@ -891,11 +899,16 @@ class _ExactSelectionAccumulator[T]:
         default: Any,
         track_margin: bool,
         track_runner_up: bool,
+        lex_key: Callable[[Any], Any] | None = None,
     ) -> None:
         self._strategy = strategy
         self._effective = tuple(name for name in strategy if name != "NONE")
+        self._lex_key = lex_key
+        lex_getter = _partition_lex_getter(lex_key) if lex_key is not None else None
         self._key_fns: tuple[Callable[[Any], Any], ...] = tuple(
-            resolve_ties.phi_object_tie_resolution_strategies[name]
+            lex_getter
+            if (name == "PARTITION_LEX" and lex_getter is not None)
+            else resolve_ties.phi_object_tie_resolution_strategies[name]
             for name in self._effective
         )
         self._replay = replay
@@ -1038,7 +1051,11 @@ class _ExactSelectionAccumulator[T]:
         # attaining the smallest lex key so reducible sweeps stay O(1).
         if self._lex_tie_break and self._is_exact_zero_all(item, raw_loss):
             part = cast(Any, item).partition
-            cand_lex = cast(bytes, part.lex_key())
+            cand_lex = (
+                self._lex_key(part)
+                if self._lex_key is not None
+                else cast(bytes, part.lex_key())
+            )
             if self._zero_lex_min is None or cand_lex < self._zero_lex_min:
                 self._zero_lex_min = cand_lex
                 self._zero_lex_entries = [(idx, val, item, p_loss)]
@@ -1430,6 +1447,7 @@ class _ExactSelectionAccumulator[T]:
                 default=self._default,
                 exact_partition=True,
                 partition_replay=replay,
+                lex_key=self._lex_key,
             )
         )
         if not ties:
@@ -1493,6 +1511,7 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
         default: Any = None,
         track_margin: bool = False,
         track_runner_up: bool = False,
+        lex_key: Callable[[Any], Any] | None = None,
     ) -> None:
         self._strategy = _normalize_strategy(strategy)
         self._replay = replay
@@ -1500,6 +1519,7 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
         self._default = default
         self._track_margin = track_margin
         self._track_runner_up = track_runner_up
+        self._lex_key = lex_key
         effective = tuple(name for name in self._strategy if name != "NONE")
         # A live Replay object is not picklable; without a ReplaySpec, workers
         # cannot reproduce Replay-backed tie/runner-up tracking, so fold on parent.
@@ -1517,6 +1537,7 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
             default=self._default,
             track_margin=self._track_margin,
             track_runner_up=self._track_runner_up,
+            lex_key=self._lex_key,
         )
 
     def worker_fold(self) -> ExactSelectionFold[T] | None:
@@ -1529,6 +1550,7 @@ class ExactSelectionFold[T](Fold[T, _ExactSelectionSummary[T], SelectionResult[T
             default=None,
             track_margin=self._track_margin,
             track_runner_up=self._track_runner_up,
+            lex_key=self._lex_key,
         )
 
 
@@ -1556,6 +1578,7 @@ class _TolerantSelectionAccumulator[T]:
         "_effective",
         "_exact_primary",
         "_iit3_abs_phi",
+        "_lex_key",
         "_maximize",
         "_norm_margin",
         "_phi_margin",
@@ -1578,9 +1601,11 @@ class _TolerantSelectionAccumulator[T]:
         iit3_abs_phi: bool,
         positive_beats_zero: bool,
         sort_by_index: bool,
+        lex_key: Callable[[Any], Any] | None = None,
     ) -> None:
         self._strategy = strategy
         self._effective = tuple(name for name in strategy if name != "NONE")
+        self._lex_key = lex_key
         self._maximize = maximize
         self._default = default
         self._iit3_abs_phi = iit3_abs_phi
@@ -1593,9 +1618,12 @@ class _TolerantSelectionAccumulator[T]:
             self._exact_primary = False
         elif self._effective:
             self._primary_name = self._effective[0]
-            self._primary_fn = resolve_ties.phi_object_tie_resolution_strategies[
-                self._primary_name
-            ]
+            if self._primary_name == "PARTITION_LEX" and lex_key is not None:
+                self._primary_fn = _partition_lex_getter(lex_key)
+            else:
+                self._primary_fn = resolve_ties.phi_object_tie_resolution_strategies[
+                    self._primary_name
+                ]
             self._exact_primary = self._primary_name in _EXACT_ONLY_STRATEGIES
         else:
             self._primary_name = None
@@ -1754,6 +1782,7 @@ class _TolerantSelectionAccumulator[T]:
                     phi_ties,
                     strategy=list(self._strategy),
                     default=self._default,
+                    lex_key=self._lex_key,
                 )
             )
             if not ties:
@@ -1791,6 +1820,7 @@ class _TolerantSelectionAccumulator[T]:
                 operation=op,
                 default=self._default,
                 exact_partition=False,
+                lex_key=self._lex_key,
             )
         )
         winner = ties[0]
@@ -1827,6 +1857,7 @@ class TolerantSelectionFold[T](
         iit3_abs_phi: bool = False,
         positive_beats_zero: bool = False,
         sort_by_index: bool = False,
+        lex_key: Callable[[Any], Any] | None = None,
     ) -> None:
         self._strategy = _normalize_strategy(strategy)
         self._maximize = maximize
@@ -1835,6 +1866,7 @@ class TolerantSelectionFold[T](
         self._iit3_abs_phi = iit3_abs_phi
         self._positive_beats_zero = positive_beats_zero
         self._sort_by_index = sort_by_index
+        self._lex_key = lex_key
         effective = tuple(name for name in self._strategy if name != "NONE")
         self.combine_in_worker = iit3_abs_phi or (
             bool(effective) and _is_builtin_strategy(self._strategy)
@@ -1849,6 +1881,7 @@ class TolerantSelectionFold[T](
             iit3_abs_phi=self._iit3_abs_phi,
             positive_beats_zero=self._positive_beats_zero,
             sort_by_index=self._sort_by_index,
+            lex_key=self._lex_key,
         )
 
     def worker_fold(self) -> TolerantSelectionFold[T] | None:
@@ -1862,6 +1895,7 @@ class TolerantSelectionFold[T](
             iit3_abs_phi=self._iit3_abs_phi,
             positive_beats_zero=self._positive_beats_zero,
             sort_by_index=False,
+            lex_key=self._lex_key,
         )
 
 
@@ -1949,6 +1983,7 @@ def mechanism_partition_fold(
     replay: scores.Replay | None = None,
     replay_spec: ReplaySpec | None = None,
     default: Any = None,
+    lex_key: Callable[[Any], Any] | None = None,
 ) -> ExactSelectionFold[Any] | TolerantSelectionFold[Any]:
     """Build the bounded selection fold for mechanism partition evaluation."""
     if exact_partition:
@@ -1959,12 +1994,14 @@ def mechanism_partition_fold(
             default=default,
             track_margin=True,
             track_runner_up=False,
+            lex_key=lex_key,
         )
     return TolerantSelectionFold(
         strategy,
         maximize=False,
         default=default,
         margin_kind="normalized_phi",
+        lex_key=lex_key,
     )
 
 
@@ -1974,6 +2011,7 @@ def iit4_system_partition_fold(
     replay: scores.Replay | None = None,
     replay_spec: ReplaySpec | None = None,
     default: Any = None,
+    lex_key: Callable[[Any], Any] | None = None,
 ) -> ExactSelectionFold[Any]:
     """Build the bounded selection fold for IIT 4.0 system partition fallback."""
     return ExactSelectionFold(
@@ -1983,6 +2021,7 @@ def iit4_system_partition_fold(
         default=default,
         track_margin=True,
         track_runner_up=True,
+        lex_key=lex_key,
     )
 
 
@@ -1990,6 +2029,7 @@ def iit3_system_partition_fold(
     *,
     strategy: str | Sequence[str],
     default: Any = None,
+    lex_key: Callable[[Any], Any] | None = None,
 ) -> TolerantSelectionFold[Any]:
     """Build the bounded selection fold for IIT 3.0 system partition evaluation."""
     return TolerantSelectionFold(
@@ -1998,6 +2038,7 @@ def iit3_system_partition_fold(
         default=default,
         margin_kind=None,
         iit3_abs_phi=True,
+        lex_key=lex_key,
     )
 
 
