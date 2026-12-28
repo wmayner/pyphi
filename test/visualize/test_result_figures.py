@@ -13,6 +13,8 @@ import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi import visualize
+from pyphi.estimate import CoverageReport
 from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from test.conftest import IIT_3_CONFIG
@@ -359,3 +361,168 @@ def test_optimization_names_the_quantity():
     assert function.plot().layout.yaxis.title.text == "objective"
     empty = dataclasses.replace(result, trajectory=result.trajectory.iloc[:0])
     assert empty.plot().layout.annotations
+
+
+# ---- estimates from data ----
+
+
+@pytest.fixture(scope="module")
+def estimate():
+    """A substrate with named units, estimated from a recording."""
+    substrate = examples.iit4_2023_fig1a_substrate()
+    recording = substrate.simulate((1, 0, 0), timesteps=60, seed=11)
+    return pyphi.estimate_substrate(
+        recording, regime="observational", unit_labels=("Ret", "V1", "MT")
+    )
+
+
+@pytest.fixture(scope="module")
+def posterior(estimate):
+    with IIT_4_CONFIG:
+        return pyphi.phi_posterior(estimate, (1, 0, 0), n_samples=40, seed=5)
+
+
+def lines_at(fig):
+    """The positions of the vertical lines in a figure, by their names."""
+    return {
+        trace.name: [x for x in dict.fromkeys(trace.x) if x is not None]
+        for trace in fig.data
+        if trace.type == "scatter"
+    }
+
+
+def test_posterior_shows_the_distribution_of_phi(posterior):
+    # φₛ is 0 in some draws, and undefined in three.
+    samples = posterior.samples.copy()
+    samples[:3] = np.nan
+    posterior = dataclasses.replace(posterior, samples=samples)
+    fig = posterior.plot(threshold=0.05)
+    reachable = samples[3:]
+    positive = reachable[reachable > 1e-9]
+    assert 0 < len(positive) < len(reachable)
+
+    zero, histogram, complexes = (t for t in fig.data if t.type == "bar")
+    assert list(zero.x) == [0]
+    assert zero.y[0] == pytest.approx(np.mean(reachable == 0))
+    assert zero.y[0] + sum(histogram.y) == pytest.approx(1)
+    for center, height in zip(histogram.x, histogram.y, strict=True):
+        half = histogram.width / 0.92 / 2
+        inside = (center - half <= reachable) & (reachable < center + half)
+        assert height == pytest.approx(np.mean(inside & (reachable > 0)))
+
+    low, median, high = np.quantile(positive, [0.05, 0.5, 0.95])
+    above = np.mean(reachable > 0.05)
+    assert lines_at(fig) == {
+        f"median of φ<sub>s</sub> > 0: {median:.3g}": [median],
+        f"5% and 95%: {low:.3g}, {high:.3g}": [low, high],
+        f"threshold 0.05 ({above:.1%} above)": [0.05],
+    }
+    assert fig.layout.title.text == (
+        "φ<sub>s</sub> in 40 draws (3 unreachable, not shown)"
+    )
+    # The complexes are named, the most frequent first.
+    expected = posterior.complex_identity_above(0.05)
+    labels = np.array(["Ret", "V1", "MT"])
+    assert dict(zip(complexes.y, complexes.x, strict=True)) == {
+        ",".join(labels[list(units)]) or "none": fraction
+        for units, fraction in expected.items()
+    }
+    assert list(complexes.x) == sorted(complexes.x, reverse=True)
+    assert complexes.text == complexes.y
+
+
+def test_posterior_combines_the_rarest_complexes(posterior):
+    sets = [(i, j) for i in range(7) for j in range(i)]
+    many = dataclasses.replace(
+        posterior,
+        samples=np.ones(42),
+        complex_samples=tuple(sets + sets[:10] + sets[:11]),
+        complex_phi_samples=np.ones(42),
+        state=(0,) * 7,
+        unit_labels=tuple("ABCDEFG"),
+    )
+    complexes = many.plot().data[-1]
+    assert len(complexes.x) == 16
+    assert complexes.y[0] == "BA"
+    assert complexes.y[-1] == "6 others"
+    assert sum(complexes.x) == pytest.approx(1)
+
+
+def test_posterior_without_reachable_draws_still_shows_the_complexes(posterior):
+    unreachable = dataclasses.replace(posterior, samples=np.full(40, np.nan))
+    fig = unreachable.plot(threshold=0.05)
+    assert [trace.orientation for trace in fig.data] == ["h"]
+    (note,) = unreachable.plot(show_complexes=False).layout.annotations
+    assert note.text == "The state is unreachable in every draw"
+
+
+@pytest.mark.parametrize("phi", [0.0, 0.03])
+def test_posterior_of_one_draw_fits_the_axis(posterior, phi):
+    one = dataclasses.replace(posterior, samples=np.array([phi]))
+    fig = one.plot(show_complexes=False)
+    (bar,) = (trace for trace in fig.data if trace.type == "bar")
+    left, right = fig.layout.xaxis.range
+    assert left < bar.x[0] - bar.width / 2 <= bar.x[0] + bar.width / 2 < right
+    assert bar.width > 0.01 * (right - left)
+
+
+def test_posterior_of_iit_3_shows_big_phi(estimate):
+    with IIT_3_CONFIG:
+        fig = pyphi.phi_posterior(estimate, (1, 0, 0), n_samples=3, seed=5).plot()
+    assert fig.layout.xaxis.title.text == "Φ"
+    assert fig.layout.title.text == "Φ in 3 draws"
+
+
+@pytest.mark.parametrize(
+    ("threshold", "error"), [(-0.1, ValueError), (np.nan, ValueError), ([1], TypeError)]
+)
+def test_posterior_refuses_a_threshold_without_meaning(posterior, threshold, error):
+    with pytest.raises(error, match="threshold"):
+        posterior.plot(threshold=threshold)
+
+
+@pytest.mark.parametrize("n_units", [3, 7])
+def test_coverage_marks_the_states_that_were_never_observed(n_units):
+    counts = np.arange(2**n_units) % 5
+    fig = CoverageReport(counts=counts, n_units=n_units).plot()
+    transitions, never = fig.data
+    assert transitions.type == ("bar" if n_units == 3 else "scatter")
+    assert list(transitions.y) == list(counts)
+    # The first unit is the first digit, and changes fastest.
+    assert list(transitions.x[:3]) == [
+        "0" * n_units,
+        "1".ljust(n_units, "0"),
+        ("01".ljust(n_units, "0")),
+    ]
+    assert never.name == "never observed"
+    assert list(never.x) == [
+        state for state, n in zip(transitions.x, counts, strict=True) if n == 0
+    ]
+    assert fig.layout.xaxis.type == "category"
+
+
+def test_coverage_of_all_states_has_no_marks():
+    fig = CoverageReport(counts=np.ones(4, dtype=int), n_units=2).plot()
+    assert len(fig.data) == 1
+    title = "Coverage: 4 of 4 states observed, 4 transitions"
+    assert fig.layout.title.text == title
+
+
+def test_edge_probability_goes_from_row_to_column(estimate):
+    options = {"n_samples": 10, "seed": 1, "threshold": 0.2}
+    fig = estimate.plot(kind="edge_probability", **options)
+    (heatmap,) = fig.data
+    np.testing.assert_array_equal(heatmap.z, estimate.edge_probability(**options))
+    assert heatmap.x == heatmap.y == ("Ret", "V1", "MT")
+    assert (heatmap.zmin, heatmap.zmax) == (0, 1)
+    assert fig.layout.yaxis.title.text == "source unit"
+    assert fig.layout.xaxis.title.text == "target unit"
+    with pytest.raises(ValueError, match="unknown kind"):
+        estimate.plot(kind="bogus")
+    # A matrix of truth values is one of probabilities too.
+    (heatmap,) = visualize.plot_edge_probability([[False, True], [True, False]]).data
+    assert np.asarray(heatmap.z).dtype.kind == "f"
+    with pytest.raises(ValueError, match="square"):
+        visualize.plot_edge_probability([[0.5, 0.5]])
+    with pytest.raises(ValueError, match="must match matrix size"):
+        visualize.plot_edge_probability(np.eye(2), unit_labels="ABC")

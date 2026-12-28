@@ -406,81 +406,16 @@ def workflow_results():
     state = (1, 0, 0)
     with IIT_4_CONFIG, pyphi.config.override(parallel=False, progress_bars=False):
         sub = examples.iit4_2023_fig1a_substrate()
-        traj = sub.simulate(state, timesteps=80, seed=11)
-        sub_post = pyphi.estimate_substrate(traj, regime="observational")
-        phi_post = pyphi.phi_posterior(sub_post, state, n_samples=10, seed=5)
         complexes_res = pyphi.analyze(sub, state, grains=True)
         a = pyphi.analyze(sub, (1, 0, 0))
         b = pyphi.analyze(sub, (0, 1, 1))
         diff = a.diff(b)
         same_diff = a.diff(a)
     return {
-        "sub_post": sub_post,
-        "phi_post": phi_post,
         "complexes": complexes_res,
         "diff": diff,
         "same_diff": same_diff,
     }
-
-
-def test_probability_heatmap_encodes_binary_edges_as_numbers():
-    from pyphi.visualize import plot_edge_probability
-
-    fig = plot_edge_probability([[False, True], [True, False]])
-    values = np.asarray(fig.data[0].z)
-    assert values.dtype.kind == "f"
-    np.testing.assert_array_equal(values, [[0, 1], [1, 0]])
-
-
-def test_phi_posterior_coverage_and_substrate_posterior_plots(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    sub_post = workflow_results["sub_post"]
-    phi_post = workflow_results["phi_post"]
-
-    fig_cov = sub_post.coverage.plot()
-    assert isinstance(fig_cov, go.Figure)
-    assert isinstance(fig_cov.data[0], go.Bar)
-
-    fig_sub_cov = sub_post.plot(kind="coverage")
-    assert isinstance(fig_sub_cov, go.Figure)
-
-    fig_edge = sub_post.plot(
-        kind="edge_probability", n_samples=10, seed=1, threshold=0.2
-    )
-    assert isinstance(fig_edge, go.Figure)
-    assert isinstance(fig_edge.data[0], go.Heatmap)
-
-    with pytest.raises(ValueError, match="unknown kind"):
-        sub_post.plot(kind="bogus")
-
-    fig_post = phi_post.plot(threshold=0.05)
-    assert isinstance(fig_post, go.Figure)
-    assert len(fig_post.data) >= 1
-
-    # Single-panel without complexes.
-    fig_single = phi_post.plot(show_complexes=False)
-    assert isinstance(fig_single, go.Figure)
-
-    with pytest.raises(ValueError, match="threshold"):
-        phi_post.plot(threshold=-0.1)
-
-    # All-unreachable posterior renders cleanly.
-    all_nan = dataclasses.replace(
-        phi_post,
-        samples=np.full_like(phi_post.samples, np.nan),
-        complex_samples=(),
-        screened=True,
-    )
-    fig_nan = all_nan.plot()
-    assert isinstance(fig_nan, go.Figure)
-    assert fig_nan.layout.annotations
-
-    # Large coverage (> 64 states) uses line plot branch.
-    from pyphi.estimate import CoverageReport
-
-    large_cov = CoverageReport(counts=np.arange(128, dtype=np.int64), n_units=7)
-    fig_large = large_cov.plot()
-    assert isinstance(fig_large.data[0], go.Scatter)
 
 
 def test_complexes_diff_and_matching_plots(workflow_results):

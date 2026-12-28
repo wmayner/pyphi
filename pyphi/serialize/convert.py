@@ -2324,6 +2324,7 @@ def _register_phi_posterior() -> None:
         mean_margins=None
         if p.mean_margins is None
         else {k: _optional_number(v) for k, v in p.mean_margins.items()},
+        unit_labels=_opt_tuple(p.unit_labels),
         config=_enc_config(p.config),
     )
     _DECODERS[schema.PhiPosteriorSchema] = lambda s: PhiPosterior(
@@ -2351,6 +2352,7 @@ def _register_phi_posterior() -> None:
         mean_margins=None
         if s.mean_margins is None
         else {k: _dec_optional(v) for k, v in s.mean_margins.items()},
+        unit_labels=_opt_tuple(s.unit_labels),
         config=_compat.config_snapshot(s.config),
     )
 

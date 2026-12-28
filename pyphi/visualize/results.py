@@ -14,6 +14,7 @@ import pandas as pd
 
 from pyphi import utils
 from pyphi.display import system_phi_label
+from pyphi.labels import UnitLabels
 from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
 from pyphi.visualize._deps import require_plotly_colors
@@ -126,11 +127,6 @@ def _columns_to_plot(
         raise ValueError(
             f"{caller}: not all values of {', '.join(columns)} are numbers"
         ) from None
-
-
-def _state_labels_for_alphabet(alphabet: tuple[int, ...]) -> list[str]:
-    sep = "" if max(alphabet) <= 10 else ","
-    return [sep.join(map(str, s)) for s in utils.all_states(alphabet)]
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +370,7 @@ def plot_phi_posterior(
     threshold: float | None = None,
     show_complexes: bool = True,
     bins: int = 30,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the distribution of φₛ over the substrates that are compatible with the data.
@@ -386,15 +382,17 @@ def plot_phi_posterior(
     and the title says how many there are.
 
     A second panel shows how often each set of units is the maximal complex, as a
-    fraction of all substrates drawn.
+    fraction of all substrates drawn. If there are more than 15 sets, the least frequent
+    are combined.
 
     Parameters
     ----------
     posterior : PhiPosterior
         The result of :func:`pyphi.phi_posterior`.
     threshold : float, optional
-        A value of φₛ to mark with a dashed line. In the second panel, only complexes
-        whose φₛ exceeds it are then counted, if their φₛ was recorded.
+        A value of φₛ to mark with a dashed line. The legend says in how many of the
+        substrates φₛ exceeds it. In the second panel, only complexes whose φₛ exceeds
+        it are then counted, if their φₛ was recorded.
     show_complexes : bool, optional
         Whether to add the second panel. Default True. It is left out if the search for
         the maximal complex was skipped (``posterior.screened``).
@@ -403,8 +401,8 @@ def plot_phi_posterior(
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or if there is a second panel, a new one
-        is made.
+        A figure to add the plot to. By default, a new one is made. This is not possible
+        if there is a second panel.
 
     Returns
     -------
@@ -413,175 +411,132 @@ def plot_phi_posterior(
 
     Raises
     ------
+    TypeError
+        If ``threshold`` is not a number.
     ValueError
-        If ``threshold`` is negative or not a number.
+        If ``threshold`` is negative or ``NaN``, or if ``fig`` is given although there
+        are two panels.
     """
     go = require_plotly()
-    if threshold is not None and (
-        isinstance(threshold, bool)
-        or not isinstance(threshold, (int, float, np.number))
-        or math.isnan(float(threshold))
-        or float(threshold) < 0.0
+    theme = theme or DEFAULT_THEME
+    phi = quantity_label("phi", system_phi_label(posterior.config))
+    if threshold is not None:
+        posterior.p_above(threshold)  # Refuses what isn't a number, or negative.
+        threshold = float(threshold)
+    has_complexes = show_complexes and bool(posterior.complex_identity)
+    figure, places = panels(
+        fig,
+        cols=2 if has_complexes else 1,
+        column_widths=[0.62, 0.38],
+        horizontal_spacing=0.08,
+    )
+    values = posterior._reachable()
+    n = len(values)
+    positive = values[values > posterior._tolerance()]
+    n_zero = n - len(positive)
+
+    top = max(values.max(initial=0), threshold or 0) or 1  # The end of the axis of φ.
+    # Slightly more than the range, so that equal values give a narrow bar.
+    limits = (0.99 * positive.min(), 1.01 * positive.max()) if len(positive) else (0, 1)
+    n_bins = len(np.histogram_bin_edges(positive, "auto", limits)) - 1
+    counts, edges = np.histogram(positive, max(1, min(bins, n_bins)), limits)
+    centers = (edges[:-1] + edges[1:]) / 2
+    for x, numbers, width, sign, color in (
+        ([0], np.array([n_zero]), 0.04 * top, "= 0", theme.neutral_color),
+        (centers, counts, 0.92 * (edges[1] - edges[0]), "> 0", theme.effect_color),
     ):
-        raise ValueError(f"threshold must be a nonnegative number, got {threshold!r}")
-
-    if show_complexes and posterior.complex_identity is not None:
-        if threshold is not None and posterior.complex_phi_samples is not None:
-            identities = posterior.complex_identity_above(float(threshold))
-        else:
-            identities = posterior.complex_identity
-    else:
-        identities = None
-
-    has_complex_panel = bool(identities)
-    figure: Any
-    if has_complex_panel:
-        subplots = require_plotly_subplots()
-        figure = subplots.make_subplots(
-            rows=1,
-            cols=2,
-            column_widths=[0.62, 0.38],
-            subplot_titles=("Posterior distribution of φₛ", "Maximal complex identity"),
-            horizontal_spacing=0.12,
+        if numbers.sum() == 0:
+            continue
+        trace = go.Bar(
+            x=x,
+            y=numbers / n,
+            width=width,
+            name=f"{phi} {sign} ({numbers.sum() / n:.1%})",
+            marker={"color": color},
+            hovertemplate=f"{phi} ≈ %{{x:.4g}}<br>fraction = %{{y:.3g}}<extra></extra>",
         )
-    else:
-        figure = go.Figure() if fig is None else fig
+        figure.add_trace(trace, **places[0])
 
-    reachable = posterior._reachable()
-    tol = posterior._tolerance()
-    n_total = len(posterior.samples)
-    n_reach = int(reachable.size)
-    col_kw: dict[str, Any] = {"row": 1, "col": 1} if has_complex_panel else {}
-
-    if n_reach == 0:
-        _empty_annotation(figure, "No reachable posterior draws", theme)
-    else:
-        positive = reachable[reachable > tol]
-        zero_frac = float(n_reach - positive.size) / n_reach
-        if zero_frac > 0.0:
-            figure.add_trace(
-                go.Bar(
-                    x=[0.0],
-                    y=[zero_frac],
-                    name=f"φₛ = 0 ({zero_frac:.1%})",
-                    marker={"color": "#b0b0b0"},
-                    hovertemplate=(
-                        f"φₛ = 0<br>fraction = {zero_frac:.3f}<extra></extra>"
-                    ),
-                ),
-                **col_kw,
-            )
-        if positive.size > 0:
-            # Normalize positive histogram weights by total reachable draws so
-            # bar heights + the zero-mass bar sum to 1 (a proper probability mixture).
-            counts, edges = np.histogram(positive, bins=max(1, min(bins, positive.size)))
-            centers = 0.5 * (edges[:-1] + edges[1:])
-            widths = edges[1:] - edges[:-1]
-            probs = counts / n_reach
-            figure.add_trace(
-                go.Bar(
-                    x=centers,
-                    y=probs,
-                    width=widths * 0.92,
-                    name=f"φₛ > 0 ({positive.size / n_reach:.1%})",
-                    marker={"color": theme.effect_color},
-                    hovertemplate="φₛ ≈ %{x:.4g}<br>fraction = %{y:.3f}<extra></extra>",
-                ),
-                **col_kw,
-            )
-            q05, q50, q95 = posterior.conditional_quantiles([0.05, 0.5, 0.95])
-            for qval, qname, dash in (
-                (float(q50), "cond. median", "solid"),
-                (float(q05), "cond. 5% / 95%", "dot"),
-                (float(q95), None, "dot"),
-            ):
-                figure.add_vline(
-                    x=qval,
-                    line_dash=dash,
-                    line_color=theme.cause_color,
-                    line_width=1.5,
-                    **col_kw,
-                )
-                if qname is not None:
-                    figure.add_annotation(
-                        x=qval,
-                        y=1.0,
-                        yref="y domain",
-                        text=f"{qname}: {qval:.3g}",
-                        showarrow=False,
-                        yanchor="bottom",
-                        font={
-                            "size": max(9, theme.text_size - 2),
-                            "color": theme.cause_color,
-                        },
-                        **col_kw,
-                    )
-        if threshold is not None:
-            t_val = float(threshold)
-            figure.add_vline(
-                x=t_val,
-                line_dash="dash",
-                line_color="#d85a46",
-                line_width=1.5,
-                **col_kw,
-            )
-
-    if has_complex_panel and identities is not None:
-        ordered = sorted(identities.items(), key=lambda kv: (kv[1], kv[0]))
-        labels = [
-            "∅ (none)" if not units else _format_cell(units) for units, _ in ordered
+    lines = []
+    if len(positive):
+        low, median, high = np.quantile(positive, [0.05, 0.5, 0.95])
+        color = theme.cause_color
+        lines += [
+            ([median], f"median of {phi} > 0: {median:.3g}", "solid", color),
+            ([low, high], f"5% and 95%: {low:.3g}, {high:.3g}", "dot", color),
         ]
-        fracs = [frac for _, frac in ordered]
-        colors = ["#b0b0b0" if not units else "#2f6fdb" for units, _ in ordered]
-        figure.add_trace(
-            go.Bar(
-                y=labels,
-                x=fracs,
-                orientation="h",
-                name="complex identity",
-                marker={"color": colors},
-                hovertemplate="%{y}<br>fraction = %{x:.3f}<extra></extra>",
-                showlegend=False,
-            ),
-            row=1,
-            col=2,
-        )
-        figure.update_xaxes(title_text="fraction of draws", range=[0, 1], row=1, col=2)
+    if n and threshold is not None:
+        name = f"threshold {threshold:.3g} ({posterior.p_above(threshold):.1%} above)"
+        lines.append(([threshold], name, "dash", theme.warning_color))
+    for positions, name, dash, color in lines:
+        # None ends a line.
+        x = [x for position in positions for x in (position, position, None)]
+        y = [0, 1.05 * max(n_zero, *counts) / n, None] * len(positions)
+        trace = line(x, y, name, color, theme, mode="lines", hoverinfo="skip")
+        figure.add_trace(trace.update(line_dash=dash), **places[0])
+    n_unreachable = len(posterior.samples) - n
+    y_title = f"fraction of {'reachable ' if n_unreachable else ''}draws"
+    figure.update_xaxes(title_text=phi, rangemode="tozero", **places[0])
+    if fig is None:  # Plotly would show much more than a single bar.
+        figure.update_xaxes(range=[-0.03 * top, 1.03 * top], **places[0])
+    figure.update_yaxes(title_text=y_title, **places[0])
 
-    p_pos_str = (
-        f"{posterior.p_positive:.1%}" if np.isfinite(posterior.p_positive) else "nan"
-    )
-    unreach_note = (
-        f", {posterior.p_unreachable:.1%} unreachable"
-        if posterior.p_unreachable > 0
-        else ""
-    )
-    if has_complex_panel:
-        figure.update_xaxes(title_text="φₛ", row=1, col=1)
-        figure.update_yaxes(title_text="fraction of reachable draws", row=1, col=1)
-    else:
-        figure.update_xaxes(title_text="φₛ")
-        figure.update_yaxes(title_text="fraction of reachable draws")
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"φₛ posterior ({n_total} draws, P(φₛ > 0) = {p_pos_str}{unreach_note})",
-    )
-    return figure
+    if has_complexes:
+        y_title = "maximal complex"
+        complexes = posterior.complex_identity
+        if threshold is not None and posterior.complex_phi_samples is not None:
+            y_title += f" with {phi} > {threshold:.3g}"
+            complexes = posterior.complex_identity_above(threshold)
+        labels = posterior.unit_labels
+        if labels is not None:
+            labels = UnitLabels(labels, range(len(labels)))
+        ranked = sorted(complexes.items(), key=lambda item: (-item[1], item[0]))
+        shown = [
+            (fmt_units(units, labels), fraction, theme.accent_color)
+            if units
+            else ("none", fraction, theme.neutral_color)
+            for units, fraction in ranked[:15]
+        ]
+        if len(ranked) > 15:
+            rest = sum(fraction for _, fraction in ranked[15:])
+            shown.append((f"{len(ranked) - 15} others", rest, theme.neutral_color))
+        names, fractions, colors = zip(*shown, strict=True)
+        trace = go.Bar(
+            x=fractions,
+            y=names,
+            orientation="h",
+            # The names are at the bars, where long ones have room.
+            text=names,
+            textposition=["inside" if x > 0.5 else "outside" for x in fractions],
+            textangle=0,
+            constraintext="none",
+            marker={"color": colors},
+            hovertemplate="%{y}<br>fraction = %{x:.3g}<extra></extra>",
+            showlegend=False,
+        )
+        figure.add_trace(trace, **places[1])
+        figure.update_xaxes(title_text="fraction of draws", range=[0, 1], **places[1])
+        figure.update_yaxes(title_text=y_title, showticklabels=False, **places[1])
+        figure.update_yaxes(autorange="reversed", **NAMES, **places[1])
+
+    title = f"{phi} in {count(len(posterior.samples), 'draw')}"
+    if n_unreachable:
+        title += f" ({n_unreachable} unreachable, not shown)"
+    empty = "The state is unreachable in every draw"
+    return finish(figure, theme, title, empty=None if n or has_complexes else empty)
 
 
 def plot_coverage(
     coverage: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot how many transitions were observed from each state.
 
     Each bar is a current state, written as the states of the units, first unit first. A
-    state without a bar was never observed, so the data say nothing about the transitions
-    from it. For more than 64 states, the counts are drawn as a line, with a red dot for
-    each state that was never observed.
+    red cross marks a state that was never observed, so the data say nothing about the
+    transitions from it. For more than 64 states, a line is drawn instead of bars.
 
     Parameters
     ----------
@@ -599,67 +554,39 @@ def plot_coverage(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
     counts = np.asarray(coverage.counts, dtype=int)
-    n_states = int(counts.size)
-    if n_states <= 64:
-        x_labels: Any = _state_labels_for_alphabet(coverage.alphabet)
-        colors = ["#d85a46" if c == 0 else theme.effect_color for c in counts.tolist()]
-        figure.add_trace(
-            go.Bar(
-                x=x_labels,
-                y=counts,
-                marker={"color": colors},
-                hovertemplate="state %{x}<br>count = %{y}<extra></extra>",
-                showlegend=False,
-            )
-        )
-        figure.update_xaxes(title_text="current state (little-endian)")
+    states = np.array(state_labels(utils.all_states(coverage.alphabet)))
+    options = {
+        "x": states,
+        "y": counts,
+        "name": "transitions",
+        "hovertemplate": "%{x}<br>%{y} transitions<extra></extra>",
+    }
+    if len(counts) <= 64:
+        trace = go.Bar(marker={"color": theme.effect_color}, **options)
     else:
-        idx = np.arange(n_states)
-        figure.add_trace(
-            go.Scatter(
-                x=idx,
-                y=counts,
-                mode="lines",
-                line={"color": theme.effect_color, "width": 1.5},
-                name="observations",
-                hovertemplate="state #%{x}<br>count = %{y}<extra></extra>",
-            )
-        )
-        zero_idx = np.flatnonzero(counts == 0)
-        if zero_idx.size:
-            figure.add_trace(
-                go.Scatter(
-                    x=zero_idx,
-                    y=np.zeros(zero_idx.size),
-                    mode="markers",
-                    name="uncovered",
-                    marker={"color": "#d85a46", "size": 5},
-                    hovertemplate="state #%{x}<br>uncovered (0)<extra></extra>",
-                )
-            )
-        figure.update_xaxes(title_text="current state index")
-
+        trace = line(color=theme.effect_color, theme=theme, mode="lines", **options)
+    figure.add_trace(trace)
+    if not coverage.is_complete:
+        figure.add_trace(marks(states[counts == 0], 0, "never observed", theme))
+    figure.update_xaxes(title_text="current state", **NAMES)
+    if len(counts) > 64:
+        figure.update_xaxes(nticks=8)
     figure.update_yaxes(title_text="observed transitions")
-    pct = 100.0 * coverage.fraction_covered
-    total = int(counts.sum())
-    _apply_base_layout(
-        figure,
-        theme,
-        title=(
-            f"State coverage ({int(np.count_nonzero(counts))}/{n_states} states, "
-            f"{pct:.1f}%, {total:,} transitions)"
-        ),
+    title = (
+        f"Coverage: {np.count_nonzero(counts):,} of {count(len(counts), 'state')} "
+        f"observed, {count(counts.sum(), 'transition')}"
     )
-    return figure
+    return finish(figure, theme, title)
 
 
 def plot_edge_probability(
     matrix: Any,
     *,
     unit_labels: Sequence[str] | None = None,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot how probable it is that each unit affects each other unit.
@@ -691,38 +618,34 @@ def plot_edge_probability(
         If ``matrix`` is not square, or ``unit_labels`` has another length.
     """
     go = require_plotly()
-    arr = np.asarray(matrix, dtype=float)
-    if arr.ndim != 2 or arr.shape[0] != arr.shape[1]:
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    values = np.asarray(matrix, dtype=float)
+    if values.ndim != 2 or values.shape[0] != values.shape[1]:
         raise ValueError(
-            f"edge probability matrix must be a square 2-D array; got shape {arr.shape}"
+            f"edge probability matrix must be a square 2-D array; got shape "
+            f"{values.shape}"
         )
-    n = arr.shape[0]
-    labels = (
-        [str(lbl) for lbl in unit_labels]
-        if unit_labels is not None
-        else [str(i) for i in range(n)]
-    )
-    if len(labels) != n:
+    labels = [str(x) for x in unit_labels or range(len(values))]
+    if len(labels) != len(values):
         raise ValueError(
-            f"unit_labels length ({len(labels)}) must match matrix size ({n})"
+            f"unit_labels length ({len(labels)}) must match matrix size ({len(values)})"
         )
-    figure = go.Figure() if fig is None else fig
     figure.add_trace(
         go.Heatmap(
-            z=arr,
+            z=values,
             x=labels,
             y=labels,
-            zmin=0.0,
-            zmax=1.0,
+            zmin=0,
+            zmax=1,
             colorscale=theme.colorscale,
-            colorbar={"title": "Pr(edge)"},
-            hovertemplate="%{y} → %{x}<br>Pr(edge) = %{z:.3f}<extra></extra>",
+            colorbar={"title": "probability"},
+            hovertemplate="%{y} → %{x}<br>probability = %{z:.3g}<extra></extra>",
         )
     )
-    figure.update_xaxes(title_text="target unit")
-    figure.update_yaxes(title_text="source unit", autorange="reversed")
-    _apply_base_layout(figure, theme, title="Posterior edge probability")
-    return figure
+    figure.update_xaxes(title_text="target unit", **NAMES)
+    figure.update_yaxes(title_text="source unit", autorange="reversed", **NAMES)
+    return finish(figure, theme, "Probability of each connection")
 
 
 # ---------------------------------------------------------------------------

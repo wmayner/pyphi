@@ -2,6 +2,7 @@
 
 import itertools
 import math
+import re
 import warnings
 
 import numpy as np
@@ -280,7 +281,8 @@ def test_phi_posterior_has_value_equality_a_card_and_a_frame(grid3_phi_posterior
     assert "PhiPosterior" in text and "Provenance" not in text
     # The fraction of draws with φₛ > 0 is labelled as that, not as a
     # probability of integration.
-    assert "Draws with φ_s > 0" in text
+    assert re.search(rf"Draws with φ_s > 0 +{pp.p_positive:.1%}", text)
+    assert re.search("System +u0,u1,u2 ", text)
     assert "integrated" not in text
     assert "IIT_4_0_2023" in text
 

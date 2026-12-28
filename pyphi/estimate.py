@@ -53,6 +53,7 @@ from .display import Section
 from .display import system_phi_label
 from .display.numbers import format_value
 from .labels import UnitLabels
+from .models.fmt import fmt_units
 from .models.pandas import ToPandasMixin
 from .provenance import HasProvenance
 from .provenance import Provenance
@@ -873,6 +874,9 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         ``"complex"``: by how much its φₛ exceeds that of the next best system, or
         its own φₛ if there is no other. The search is skipped if this is larger than
         ``screen_margin``. ``None`` in the same cases as ``reference_complex``.
+    unit_labels : tuple of str or None
+        The labels of all units of the substrate. ``None`` if the result was saved by a
+        release candidate of PyPhi 2.0.
     config : ConfigSnapshot or None
         The configuration of the analyses.
     provenance : Provenance
@@ -893,6 +897,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     complex_phi_samples: NDArray[np.float64] | None = None
     reference_complex: tuple[int, ...] | None = None
     mean_margins: dict[str, float | None] | None = None
+    unit_labels: tuple[str, ...] | None = None
     config: ConfigSnapshot | None = None
 
     # The sample array is mutable, so a posterior has no hash.
@@ -921,6 +926,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
             )
             and self.reference_complex == other.reference_complex
             and self.mean_margins == other.mean_margins
+            and self.unit_labels == other.unit_labels
             and self._formalism_and_numerics() == other._formalism_and_numerics()
         )
 
@@ -997,11 +1003,14 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:
         n = len(self.samples)
         phi = system_phi_label(self.config)
-        p_positive = format_value(self.p_positive)
+        p = self.p_positive
+        p_positive = "unknown" if math.isnan(p) else f"{p:.1%}"
+        all_units = range(len(self.state))
+        labels = UnitLabels(self.unit_labels, all_units) if self.unit_labels else None
         rows = [
             Row("Draws", n),
+            Row("System", fmt_units(self.subset or all_units, labels)),
             Row("State", self.state),
-            Row("Subset", "whole substrate" if self.subset is None else self.subset),
             Row("Regime", self.regime),
         ]
         if self.config is not None:
@@ -1635,6 +1644,7 @@ def _phi_posterior(
         ),
         reference_complex=reference_complex,
         mean_margins=mean_margins,
+        unit_labels=tuple(mean.unit_labels),
         config=caller_config,
     )
 
