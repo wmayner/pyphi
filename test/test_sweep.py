@@ -16,6 +16,7 @@ from pyphi.campaign import Campaign
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.exceptions import StateUnreachableError
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.sweeps import SweepResult
 from test.conftest import skip_if_no_emd_backend
@@ -170,6 +171,32 @@ def test_sweep_on_unreachable_overrides_default():
             sweep(substrate, states="all", on_unreachable="raise")
         with pytest.raises(ValueError, match="on_unreachable"):
             sweep(substrate, states=[(1, 0, 0)], on_unreachable="ignore")
+
+
+@pytest.mark.parametrize("subsets", ["full", "all", [(0, 1), (2,)]])
+def test_an_impossible_state_that_was_given_is_an_error_at_once(subsets):
+    def unexpected(system):
+        pytest.fail("began to compute before all states were checked")
+
+    impossible = [(1, 0, 0), (0, 1, 0)]
+    for function in (sweep, Campaign.sweep, Campaign.ces):
+        compute = unexpected if function is sweep else "distinctions"
+        given = {"states": impossible, "subsets": subsets, "compute": compute}
+        with pytest.raises(StateUnreachableError):
+            function(examples.basic_substrate(), **given)
+        with pytest.raises(StateUnreachableError):
+            function(examples.basic_substrate(), **given, on_unreachable="raise")
+
+
+def test_a_system_that_cannot_be_in_a_given_state_is_skipped_if_others_can():
+    """Under IIT 3.0, whether a state is possible depends on the system."""
+    options = {"states": [(0, 0, 1)], "formalisms": "IIT_3_0", "compute": len}
+    result = sweep(examples.basic_substrate(), subsets="all", **options)
+    assert set(result.df.subset) == {(0, 2), (1, 2), (0, 1, 2)}
+    impossible = [subset for _, _, subset, _ in result.skipped]
+    assert impossible == [(0,), (1,), (2,), (0, 1)]
+    with pytest.raises(StateUnreachableError):
+        sweep(examples.basic_substrate(), subsets=[(0, 2), (0, 1)], **options)
 
 
 def test_sweep_parallel_false_overrides_global_parallel():

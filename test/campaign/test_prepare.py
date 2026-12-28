@@ -199,6 +199,7 @@ def test_iterator_states_survive_several_formalisms(tmp_path):
         examples.basic_substrate(),
         states=itertools.product([0, 1], repeat=3),
         formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
+        on_unreachable="skip",
     ).write(tmp_path / "camp")
     assert camp.n_cells == 2 * 8
 

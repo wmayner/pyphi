@@ -135,7 +135,7 @@ pyphi.sweep(pyphi.examples.basic_substrate(), states="all").skipped
 ```
 
 If you give the states yourself, such a state is an error, unless you add
-`on_unreachable="skip"`.
+`on_unreachable="skip"`. The error comes before anything is computed.
 
 ## Long sweeps
 
