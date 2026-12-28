@@ -54,6 +54,7 @@ import argparse
 import json
 import platform
 import resource
+import string
 import subprocess
 import sys
 import time
@@ -111,13 +112,13 @@ def majority_ring(n: int, beta: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
 
 def ring_substrate(n: int, beta: float = 4.0) -> Substrate:
     tpm, cm = majority_ring(n, beta)
-    return Substrate(tpm, cm=cm, unit_labels=pyphi.examples.LABELS[:n])
+    return Substrate(tpm, cm=cm, unit_labels=string.ascii_uppercase[:n])
 
 
 def random_substrate(n: int, seed: int) -> Substrate:
     """Fully connected substrate with uniformly random transition probabilities."""
     tpm = np.random.default_rng(seed).random((2**n, n))
-    return Substrate(tpm, unit_labels=pyphi.examples.LABELS[:n])
+    return Substrate(tpm, unit_labels=string.ascii_uppercase[:n])
 
 
 def sparse_substrate(n: int, seed: int, n_inputs: int = 3) -> Substrate:
@@ -137,7 +138,7 @@ def sparse_substrate(n: int, seed: int, n_inputs: int = 3) -> Substrate:
         factors.append(np.stack([1 - p_on, p_on], axis=-1))
         parents.append(inputs)
     return Substrate.from_factors(
-        factors, parents, unit_labels=pyphi.examples.LABELS[:n]
+        factors, parents, unit_labels=string.ascii_uppercase[:n]
     )
 
 

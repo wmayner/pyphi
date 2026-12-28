@@ -126,13 +126,9 @@ def test_basic_substrate_honors_passed_cm():
 
 def test_fig5b_gates_match_the_2014_paper():
     """Figure 5B of the 2014 paper: A = NULL, B = AND(A, C), C = OR(A, B)."""
-    substrate = examples.iit3_2014_fig5b_substrate()
-    for idx in range(8):
-        state = (idx & 1, (idx >> 1) & 1, (idx >> 2) & 1)
-        a, b, c = state
-        assert substrate.factored_tpm.factor(0)[(*state, 1)] == 1.0  # NULL: always ON
-        assert substrate.factored_tpm.factor(1)[(*state, 1)] == float(a and c)
-        assert substrate.factored_tpm.factor(2)[(*state, 1)] == float(a or b)
+    on = examples.iit3_2014_fig5b_substrate().joint_tpm()[..., 1]
+    for a, b, c in np.ndindex(2, 2, 2):
+        assert on[a, b, c].tolist() == [1.0, a and c, a or b]  # NULL: always ON
 
 
 def test_differentiation_macro_tpm_epsilon_zero_limit():

@@ -28,24 +28,21 @@ Under the default formalism, IIT 4.0 (2026), a system whose next state is certai
 import difflib
 import functools
 import inspect
-import string
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import product
 from typing import Any
 
 import numpy as np
 
 from . import actual
 from .actual import Transition
-from .conf import config
 from .labels import UnitLabels
 from .substrate import Substrate
-from .substrate_generator import build_substrate, ising
+from .substrate_generator import build_substrate, build_tpm, create_substrate, ising
 from .system import System
 from .utils import all_states
-
-LABELS = string.ascii_uppercase
 
 EXAMPLE_CATEGORIES = ("substrate", "system", "tpm", "transition")
 """The kinds of example. Each is the last word of its examples' function names."""
@@ -343,6 +340,51 @@ def register_example(func):
     return func
 
 
+# A gate without inputs, as an entry for ``_gates``.
+_ALWAYS_OFF = ("or", "")
+_ALWAYS_ON = ("and", "")
+_FAIR_COIN = ("or", "", {"floor": 0.5})
+
+
+def _gates(**units):
+    """Return a network of logic gates.
+
+    Each keyword is the label of a unit. Its value is the unit's mechanism, as in
+    :func:`~pyphi.substrate_generator.create_substrate`, the labels of its inputs, and
+    optionally the mechanism's parameters.
+    """
+    labels = tuple(units)
+    specs = [
+        {
+            "mechanism": mechanism,
+            "inputs": tuple(labels.index(label) for label in inputs),
+            "params": params[0] if params else {},
+        }
+        for mechanism, inputs, *params in units.values()
+    ]
+    return create_substrate(specs, unit_labels=labels)
+
+
+def _cellular_automaton(rule, n):
+    """Return a ring of ``n`` units that follow an elementary cellular automaton.
+
+    A unit's next state is a binary digit of the number ``rule``. The states of the
+    preceding unit, the unit itself and the following unit, read as a binary number, say
+    which one.
+    """
+    on = [p for k, p in enumerate(product((0, 1), repeat=3)) if rule >> k & 1]
+    return create_substrate(
+        [
+            {
+                "mechanism": "sor",
+                "inputs": ((i - 1) % n, i, (i + 1) % n),
+                "params": {"pattern_selection": on},
+            }
+            for i in range(n)
+        ]
+    )
+
+
 @register_example
 def grid3_substrate():
     """Three probabilistic units in a row, each connected to itself and its neighbors.
@@ -351,31 +393,12 @@ def grid3_substrate():
 
     B is in the middle, between A and C. A unit is ON next with probability σ(Σᵢ wᵢxᵢ),
     where σ is the logistic function, xᵢ is +1 if input i is ON and −1 if it is OFF, and
-    wᵢ is 2.5 for the unit itself and 0.5 for a neighbor.
+    wᵢ is 2.5 for the unit itself and 0.5 for a neighbor. The probabilities are rounded to
+    eight decimals.
     """
-    # Grid
-    # fmt: off
-    tpm = np.array([
-       [[[0.04742587, 0.02931223, 0.04742587],
-         [0.04742587, 0.07585818, 0.88079708]],
-
-        [[0.11920292, 0.81757448, 0.11920292],
-         [0.11920292, 0.92414182, 0.95257413]]],
-
-
-       [[[0.88079708, 0.07585818, 0.04742587],
-         [0.88079708, 0.18242552, 0.88079708]],
-
-        [[0.95257413, 0.92414182, 0.11920292],
-         [0.95257413, 0.97068777, 0.95257413]]]
-    ])
-    cm = np.array([
-        [1, 1, 0],
-        [1, 1, 1],
-        [0, 1, 1],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=["A", "B", "C"])
+    weights = np.array([[2.5, 0.5, 0.0], [0.5, 2.5, 0.5], [0.0, 0.5, 2.5]])
+    tpm = build_tpm("ising", weights).round(8)
+    return Substrate(tpm, cm=weights != 0, unit_labels=("A", "B", "C"))
 
 
 @register_example
@@ -421,25 +444,12 @@ def basic_substrate(cm: np.ndarray | bool = False):
     (2023) and φₛ = 0 under the default formalism, IIT 4.0 (2026), because the gates are
     deterministic.
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0],
-        [0, 0, 1],
-        [1, 0, 1],
-        [1, 0, 0],
-        [1, 1, 0],
-        [1, 1, 1],
-        [1, 1, 1],
-        [1, 1, 0],
-    ])
+    gates = _gates(A=("or", "BC"), B=("copy", "C"), C=("xor", "AB"))
     if cm is False:
-        cm = np.array([
-            [0, 0, 1],
-            [1, 0, 1],
-            [1, 1, 0],
-        ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+        return gates
+    if cm is None:
+        cm = np.ones((3, 3), dtype=int)
+    return Substrate.from_factored(gates.factored_tpm, cm=cm)
 
 
 def basic_state():
@@ -487,24 +497,13 @@ def basic_noisy_selfloop_substrate():
       |   |                    |   |
       +~~~+                    +~~~+
     """
-    # fmt: off
-    tpm = np.array([
-        [0.271, 0.19, 0.244],
-        [0.919, 0.19, 0.756],
-        [0.919, 0.91, 0.756],
-        [0.991, 0.91, 0.244],
-        [0.919, 0.91, 0.756],
-        [0.991, 0.91, 0.244],
-        [0.991, 0.99, 0.244],
-        [0.999, 0.99, 0.756],
-    ])
-    cm = np.array([
-        [1, 0, 1],
-        [1, 1, 1],
-        [1, 1, 1],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm)
+    gates = _gates(A=("or", "ABC"), B=("or", "BC"), C=("parity", "ABC"))
+    # Average each gate over the states in which its inputs can appear to be. The exact
+    # probabilities have three decimals.
+    flip = np.array([[0.9, 0.1], [0.1, 0.9]])
+    noise = np.kron(np.kron(flip, flip), flip)
+    on = gates.joint_tpm()[..., 1].reshape(8, 3)
+    return Substrate((noise @ on).round(3).reshape(2, 2, 2, 3), cm=gates.cm)
 
 
 @register_example
@@ -516,7 +515,6 @@ def basic_noisy_selfloop_system():
 
 
 @register_example
-@config.override(validate_connectivity=False)
 def residue_substrate():
     """Two AND gates that share an input: A = AND(C, D) and B = AND(D, E).
     It shows how a pair of units can have an irreducible cause of its own when its
@@ -542,21 +540,11 @@ def residue_substrate():
 
     Notes
     -----
-    In the TPM, C, D and E copy their own states, but the connectivity matrix gives them
-    no inputs. PyPhi averages over inputs that the connectivity matrix leaves out, so C,
-    D and E are each ON with probability 0.5 in every effect repertoire.
+    C, D and E have no inputs. Each of them is ON next with probability 0.5.
     """
-    tpm = np.array([[int(s) for s in bin(x)[2:].zfill(5)[::-1]] for x in range(32)])
-    tpm[np.where(np.sum(tpm[0:, 2:4], 1) == 2), 0] = 1
-    tpm[np.where(np.sum(tpm[0:, 3:5], 1) == 2), 1] = 1
-    tpm[np.where(np.sum(tpm[0:, 2:4], 1) < 2), 0] = 0
-    tpm[np.where(np.sum(tpm[0:, 3:5], 1) < 2), 1] = 0
-
-    cm = np.zeros((5, 5))
-    cm[2:4, 0] = 1
-    cm[3:, 1] = 1
-
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(
+        A=("and", "CD"), B=("and", "DE"), C=_FAIR_COIN, D=_FAIR_COIN, E=_FAIR_COIN
+    )
 
 
 @register_example
@@ -585,24 +573,7 @@ def xor_substrate():
           +~~~~>| (XOR) +<~~~~+
                 +~~~~~~~+
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0],
-        [0, 1, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-        [1, 1, 0],
-        [1, 0, 1],
-        [0, 1, 1],
-        [0, 0, 0],
-    ])
-    cm = np.array([
-        [0, 1, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(A=("xor", "BC"), B=("xor", "AC"), C=("xor", "AB"))
 
 
 @register_example
@@ -705,45 +676,17 @@ def propagation_delay_substrate():
     with only OR ON. The same transition here is ``(0, 0, 0, 1, 0, 0, 0, 0, 0)``,
     ``(0, 0, 1, 0, 1, 0, 0, 0, 0)``, ``(1, 0, 0, 0, 0, 0, 0, 0, 0)``.
     """
-    num_units = 9
-    num_states = 2**num_units
-
-    tpm = np.zeros((num_states, num_units))
-
-    for previous_state_index, previous in enumerate(all_states(num_units)):
-        current_state = [0 for i in range(num_units)]
-        if previous[2] == 1 or previous[7] == 1:
-            current_state[0] = 1
-        if previous[0] == 1:
-            current_state[1] = 1
-            current_state[8] = 1
-        if previous[3] == 1:
-            current_state[2] = 1
-            current_state[4] = 1
-        if (previous[1] == 1) ^ (previous[5] == 1):
-            current_state[3] = 1
-        if previous[4] == 1 and previous[8] == 1:
-            current_state[6] = 1
-        if previous[6] == 1:
-            current_state[5] = 1
-            current_state[7] = 1
-        tpm[previous_state_index, :] = current_state
-
-    # fmt: off
-    cm = np.array([
-        [0, 1, 0, 0, 0, 0, 0, 0, 1],
-        [0, 0, 0, 1, 0, 0, 0, 0, 0],
-        [1, 0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 1, 0, 1, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 1, 0, 0],
-        [0, 0, 0, 1, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 1, 0, 0],
-    ])
-    # fmt: on
-
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(
+        A=("or", "CH"),
+        B=("copy", "A"),
+        C=("copy", "D"),
+        D=("xor", "BF"),
+        E=("copy", "D"),
+        F=("copy", "G"),
+        G=("and", "EI"),
+        H=("copy", "G"),
+        I=("copy", "A"),
+    )
 
 
 @register_example
@@ -765,27 +708,14 @@ def macro_substrate():
     each other, so φₛ of {A, B} is 0, and a search across grains with
     :func:`pyphi.macro.complexes` leaves this grouping out.
     """
-    # fmt: off
-    tpm = np.array([
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 1.0, 1.0],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 1.0, 1.0],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 0.3, 0.3],
-        [0.3, 0.3, 1.0, 1.0],
-        [1.0, 1.0, 0.3, 0.3],
-        [1.0, 1.0, 0.3, 0.3],
-        [1.0, 1.0, 0.3, 0.3],
-        [1.0, 1.0, 1.0, 1.0],
-    ])
-    # fmt: on
-    return Substrate(tpm, unit_labels=LABELS[: tpm.shape[1]])
+    noise = {"floor": 0.3}
+    gates = _gates(
+        A=("and", "CD", noise),
+        B=("and", "CD", noise),
+        C=("and", "AB", noise),
+        D=("and", "AB", noise),
+    )
+    return Substrate.from_factored(gates.factored_tpm, cm=np.ones((4, 4), dtype=int))
 
 
 @register_example
@@ -830,36 +760,14 @@ def blackbox_substrate():
     all connections run toward the output, so its φₛ is 0, and a search across grains
     with :func:`pyphi.macro.complexes` leaves this grouping out.
     """
-    num_units = 6
-    num_states = 2**num_units
-    tpm = np.zeros((num_states, num_units))
-
-    for index, previous_state in enumerate(all_states(num_units)):
-        current_state = [0 for i in range(num_units)]
-        if previous_state[5] == 1:
-            current_state[0] = 1
-            current_state[1] = 1
-        if previous_state[0] == 1 and previous_state[1]:
-            current_state[2] = 1
-        if previous_state[2] == 1:
-            current_state[3] = 1
-            current_state[4] = 1
-        if previous_state[3] == 1 and previous_state[4] == 1:
-            current_state[5] = 1
-        tpm[index, :] = current_state
-
-    # fmt: off
-    cm = np.array([
-        [0, 0, 1, 0, 0, 0],
-        [0, 0, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0],
-        [0, 0, 0, 0, 0, 1],
-        [0, 0, 0, 0, 0, 1],
-        [1, 1, 0, 0, 0, 0],
-    ])
-    # fmt: on
-
-    return Substrate(tpm, cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(
+        A=("copy", "F"),
+        B=("copy", "F"),
+        C=("and", "AB"),
+        D=("copy", "C"),
+        E=("copy", "C"),
+        F=("and", "DE"),
+    )
 
 
 @register_example
@@ -869,19 +777,7 @@ def rule110_substrate():
     A unit's next state depends on the preceding unit, itself and the following unit, in
     that order. It is OFF after 000, 100 and 111, and ON after the other five patterns.
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0],
-        [1, 0, 1],
-        [1, 1, 0],
-        [1, 1, 1],
-        [0, 1, 1],
-        [1, 1, 1],
-        [1, 1, 1],
-        [0, 0, 0]
-    ])
-    # fmt: on
-    return Substrate(tpm, unit_labels=LABELS[: tpm.shape[1]])
+    return _cellular_automaton(110, 3)
 
 
 @register_example
@@ -898,50 +794,7 @@ def rule154_substrate():
     that order. It is ON after 001, 011, 100 and 111, and OFF after the other four
     patterns.
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0, 0, 0],
-        [0, 1, 0, 0, 1],
-        [1, 0, 1, 0, 0],
-        [1, 0, 1, 0, 1],
-        [0, 1, 0, 1, 0],
-        [0, 0, 0, 1, 1],
-        [1, 1, 0, 1, 0],
-        [1, 1, 0, 1, 1],
-        [0, 0, 1, 0, 1],
-        [0, 1, 1, 0, 0],
-        [1, 0, 0, 0, 1],
-        [1, 0, 0, 0, 0],
-        [0, 1, 1, 0, 1],
-        [0, 0, 1, 0, 0],
-        [1, 1, 1, 0, 1],
-        [1, 1, 1, 0, 0],
-        [1, 0, 0, 1, 0],
-        [0, 1, 0, 1, 1],
-        [0, 0, 1, 1, 0],
-        [1, 0, 1, 1, 1],
-        [1, 1, 0, 0, 0],
-        [0, 0, 0, 0, 1],
-        [0, 1, 0, 0, 0],
-        [1, 1, 0, 0, 1],
-        [1, 0, 1, 1, 0],
-        [0, 1, 1, 1, 1],
-        [0, 0, 0, 1, 0],
-        [1, 0, 0, 1, 1],
-        [1, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1],
-        [0, 1, 1, 1, 0],
-        [1, 1, 1, 1, 1],
-    ])
-    cm = np.array([
-        [1, 1, 0, 0, 1],
-        [1, 1, 1, 0, 0],
-        [0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1],
-        [1, 0, 0, 1, 1],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _cellular_automaton(154, 5)
 
 
 @register_example
@@ -959,83 +812,14 @@ def iit3_2014_fig1a_substrate():
     and are always OFF next. In the figure, A and E are ON and the other units are OFF:
     state (1, 0, 0, 0, 1, 0).
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0, 0, 0, 0],
-        [0, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [0, 0, 0, 0, 0, 0],
-        [0, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [0, 0, 0, 0, 0, 0],
-        [0, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [0, 0, 0, 0, 0, 0],
-        [0, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 0, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 0, 1, 0],
-        [1, 0, 0, 0, 0, 0],
-        [1, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 1, 0],
-    ])
-    cm = np.array([
-        [0, 1, 1, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0],
-        [1, 1, 0, 0, 0, 0],
-        [1, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(
+        A=("or", "BCD"),
+        B=("and", "AC"),
+        C=("xor", "AB"),
+        D=_ALWAYS_OFF,
+        E=("copy", "B"),
+        F=_ALWAYS_OFF,
+    )
 
 
 @register_example
@@ -1047,33 +831,8 @@ def iit3_2014_fig3a_substrate():
     A has inputs from B, C and D, but is ON next with probability 0.5 whatever their
     state. B, C and D have no inputs and are always OFF next.
     """
-    # fmt: off
-    tpm = np.array([
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-        [0.5, 0, 0, 0],
-    ])
-    cm = np.array([
-        [0, 0, 0, 0],
-        [1, 0, 0, 0],
-        [1, 0, 0, 0],
-        [1, 0, 0, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    noise = {"floor": 0.5, "ceiling": 0.5}
+    return _gates(A=("and", "BCD", noise), B=_ALWAYS_OFF, C=_ALWAYS_OFF, D=_ALWAYS_OFF)
 
 
 @register_example
@@ -1084,33 +843,7 @@ def iit3_2014_fig3b_substrate():
 
     A = AND(B, C, D). B, C and D have no inputs and are always OFF next.
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [1, 0, 0, 0],
-        [1, 0, 0, 0],
-    ])
-    cm = np.array([
-        [0, 0, 0, 0],
-        [1, 0, 0, 0],
-        [1, 0, 0, 0],
-        [1, 0, 0, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(A=("and", "BCD"), B=_ALWAYS_OFF, C=_ALWAYS_OFF, D=_ALWAYS_OFF)
 
 
 @register_example
@@ -1134,24 +867,7 @@ def iit3_2014_fig4_substrate():
         | (AND) +~~~~~~>| (XOR) |
         +~~~~~~~+       +~~~~~~~+
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0],
-        [0, 0, 1],
-        [1, 0, 1],
-        [1, 0, 0],
-        [1, 0, 0],
-        [1, 1, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    cm = np.array([
-        [0, 1, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(A=("or", "BC"), B=("and", "AC"), C=("xor", "AB"))
 
 
 @register_example
@@ -1183,24 +899,7 @@ def iit3_2014_fig5a_substrate():
         | (COPY) +~~~~~~>| (COPY) |
         +~~~~~~~~+       +~~~~~~~~+
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0],
-        [0, 0, 0],
-        [0, 0, 1],
-        [0, 0, 1],
-        [0, 1, 0],
-        [0, 1, 0],
-        [1, 1, 1],
-        [1, 1, 1],
-    ])
-    cm = np.array([
-        [0, 0, 0],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(A=("and", "BC"), B=("copy", "C"), C=("copy", "B"))
 
 
 @register_example
@@ -1232,24 +931,7 @@ def iit3_2014_fig5b_substrate():
         | (AND)  +~~~~~~>|  (OR)  |
         +~~~~~~~~+       +~~~~~~~~+
     """
-    # fmt: off
-    tpm = np.array([
-        [1, 0, 0],
-        [1, 0, 1],
-        [1, 0, 1],
-        [1, 0, 1],
-        [1, 0, 0],
-        [1, 1, 1],
-        [1, 0, 1],
-        [1, 1, 1],
-    ])
-    cm = np.array([
-        [0, 1, 1],
-        [0, 0, 1],
-        [0, 1, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(A=_ALWAYS_ON, B=("and", "AC"), C=("or", "AB"))
 
 
 @register_example
@@ -1281,148 +963,15 @@ def iit3_2014_fig16_substrate():
     (1, 0, 0, 1, 1, 1, 0). It also has units H to L, which belong to no complex and are
     left out here.
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 1, 0, 1, 0, 0],
-        [1, 0, 1, 0, 0, 0, 0],
-        [1, 0, 0, 0, 1, 0, 0],
-        [1, 0, 0, 0, 0, 0, 0],
-        [1, 0, 1, 0, 1, 0, 0],
-        [1, 0, 1, 0, 0, 0, 0],
-        [1, 0, 0, 0, 1, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0],
-        [0, 0, 1, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [1, 1, 1, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 1, 0, 1, 1, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0],
-        [0, 0, 1, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0],
-        [0, 0, 1, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0],
-        [1, 1, 1, 1, 1, 0, 0],
-        [1, 0, 1, 1, 1, 0, 0],
-        [1, 1, 0, 1, 1, 0, 0],
-        [0, 0, 0, 0, 0, 1, 0],
-        [0, 0, 1, 0, 1, 1, 0],
-        [1, 0, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 1, 1, 0],
-        [1, 0, 0, 0, 0, 1, 0],
-        [1, 0, 1, 0, 1, 1, 0],
-        [1, 0, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 1, 1, 0],
-        [0, 0, 0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 1, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 1, 0, 1, 1, 1, 0],
-        [0, 0, 0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [0, 0, 0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 1, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 1, 0, 1, 1, 1, 0],
-        [0, 0, 0, 0, 0, 1, 0],
-        [0, 0, 1, 0, 1, 1, 0],
-        [1, 0, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 1, 1, 0],
-        [1, 0, 0, 0, 0, 1, 0],
-        [1, 0, 1, 0, 1, 1, 0],
-        [1, 0, 1, 0, 0, 1, 0],
-        [1, 0, 0, 0, 1, 1, 0],
-        [0, 0, 0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 1, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 1, 0, 1, 1, 1, 0],
-        [0, 0, 0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [0, 0, 0, 1, 1, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 1, 1, 1, 0],
-        [1, 1, 1, 1, 1, 1, 0],
-        [1, 0, 1, 1, 1, 1, 0],
-        [1, 1, 0, 1, 1, 1, 0],
-        [0, 0, 0, 0, 0, 1, 1],
-        [0, 0, 1, 0, 1, 1, 1],
-        [1, 0, 1, 0, 0, 1, 1],
-        [1, 0, 0, 0, 1, 1, 1],
-        [1, 0, 0, 0, 0, 1, 1],
-        [1, 0, 1, 0, 1, 1, 1],
-        [1, 0, 1, 0, 0, 1, 1],
-        [1, 0, 0, 0, 1, 1, 1],
-        [0, 0, 0, 1, 1, 1, 1],
-        [0, 0, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 1, 0, 1, 1, 1, 1],
-        [0, 0, 0, 1, 1, 1, 1],
-        [0, 0, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [0, 0, 0, 1, 1, 1, 1],
-        [0, 0, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [1, 0, 0, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1],
-        [1, 1, 0, 1, 1, 1, 1],
-    ])
-    cm = np.array([
-        [0, 1, 1, 0, 1, 0, 0],
-        [1, 0, 1, 0, 0, 0, 0],
-        [1, 1, 0, 0, 0, 0, 0],
-        [0, 1, 0, 1, 1, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0],
-        [0, 0, 0, 0, 0, 1, 1],
-        [0, 0, 0, 0, 0, 1, 1],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
+    return _gates(
+        A=("or", "BC"),
+        B=("and", "ACD"),
+        C=("xor", "AB"),
+        D=("or", "DE"),
+        E=("or", "ADE"),
+        F=("or", "FG"),
+        G=("and", "FG"),
+    )
 
 
 # Actual Causation
@@ -1438,19 +987,8 @@ def actual_causation_substrate():
     the OR gate ON, is followed by the same state. To find what caused what in it, build a
     :class:`~pyphi.actual.Transition` and pass it to :func:`pyphi.actual.account`.
     """
-    # fmt: off
-    tpm = np.array([
-        [1, 0, 0, 0],
-        [0, 1, 0, 0],
-        [0, 1, 0, 0],
-        [0, 0, 0, 1],
-    ])
-    cm = np.array([
-        [1, 1],
-        [1, 1],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm, unit_labels=("OR", "AND"))
+    gates = ("OR", "AND")
+    return _gates(OR=("or", gates), AND=("and", gates))
 
 
 @register_example
@@ -1461,33 +999,13 @@ def disjunction_conjunction_substrate():
 
     A, B and C have no inputs and are always OFF next.
     """
-    # fmt: off
-    tpm = np.array([
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-    ])
-    cm = np.array([
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 1],
-        [0, 0, 0, 0],
-    ])
-    # fmt: on
-    return Substrate(tpm, cm, unit_labels=LABELS[: tpm.shape[1]])
+    patterns = [(a, b, c) for a, b, c in product((0, 1), repeat=3) if (a and b) or c]
+    return _gates(
+        A=_ALWAYS_OFF,
+        B=_ALWAYS_OFF,
+        C=_ALWAYS_OFF,
+        D=("sor", "ABC", {"pattern_selection": patterns}),
+    )
 
 
 @register_example
@@ -1543,24 +1061,10 @@ def prevention_transition():
     poisons the king's tea, B a bodyguard who adds an antidote, and F the king's
     survival. A and B are each ON next with probability 0.5 whatever the state.
     """
-    # fmt: off
-    tpm = np.array([
-        [0.5, 0.5, 1],
-        [0.5, 0.5, 0],
-        [0.5, 0.5, 1],
-        [0.5, 0.5, 1],
-        [0.5, 0.5, 1],
-        [0.5, 0.5, 0],
-        [0.5, 0.5, 1],
-        [0.5, 0.5, 1],
-    ])
-    cm = np.array([
-        [0, 0, 1],
-        [0, 0, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    substrate = Substrate(tpm, cm, unit_labels=["A", "B", "F"])
+    patterns = [(0, 0), (0, 1), (1, 1)]
+    substrate = _gates(
+        A=_FAIR_COIN, B=_FAIR_COIN, F=("sor", "AB", {"pattern_selection": patterns})
+    )
     x_state = (1, 1, 1)
     y_state = (1, 1, 1)
 
