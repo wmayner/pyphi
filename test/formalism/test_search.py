@@ -1,6 +1,8 @@
 """Check the search for a minimum partition against an evaluation of every partition."""
 
+import tracemalloc
 from fractions import Fraction
+from itertools import islice
 
 import numpy as np
 import pytest
@@ -109,6 +111,24 @@ def test_lists_every_partition_once(case):
     assert {tuple(row) for row in simple.tolist()} <= {
         tuple(row) for row in expected.tolist()
     }
+
+
+def test_few_partitions_in_memory():
+    """Partitions are listed in batches, before all of them have been found."""
+    n_units = 14
+    partitions = search.SystemPartitions(n_units)
+    factors = np.random.default_rng(0).uniform(0.3, 1.0, (n_units, 1 << n_units))
+    terms = PhiTerms.from_factors(factors, 1.0, n_units, lambda *_: (1, 1))
+    # None of the 420 billion partitions is above the threshold.
+    threshold = search.Threshold(100.0, _weight(n_units))
+    tracemalloc.start()
+    try:
+        n_rows = sum(map(len, islice(partitions.below(terms, threshold), 20)))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert n_rows > 50_000
+    assert peak < 200 * 2**20
 
 
 def test_cheapest_divisions():

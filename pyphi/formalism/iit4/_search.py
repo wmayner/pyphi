@@ -70,6 +70,9 @@ _BATCH_ENTRIES = 1 << 20
 _STATES_PER_GROUP = 4096
 """Number of partial choices that are extended together."""
 
+_MAX_GROWN = 1 << 16
+"""Number of partial choices after which some are completed before others are made."""
+
 
 # ---- sets of units as bitmasks ----
 
@@ -163,14 +166,35 @@ def _cheapest_divisions(
     return best
 
 
-def _push(
-    stack: list[tuple[NDArray, ...]], price: NDArray, columns: Sequence[NDArray]
-) -> None:
-    """Put partial choices on a stack in groups, the cheapest on top."""
-    order = np.argsort(price, kind="stable")
-    for start in reversed(range(0, len(order), _STATES_PER_GROUP)):
+def _in_groups(
+    order: NDArray[np.intp], columns: Sequence[NDArray]
+) -> Iterator[tuple[NDArray, ...]]:
+    """Yield these partial choices in groups, in this order."""
+    for start in range(0, len(order), _STATES_PER_GROUP):
         rows = order[start : start + _STATES_PER_GROUP]
-        stack.append(tuple(column[rows] for column in columns))
+        yield tuple(column[rows] for column in columns)
+
+
+def _grouped(grown: list[tuple[NDArray, ...]]) -> Iterator[tuple[NDArray, ...]]:
+    """Yield partial choices in groups, finished ones first, and then the cheapest.
+
+    Parameters
+    ----------
+    grown : list[tuple[numpy.ndarray, ...]]
+        For some choices each, the least price of completing them, the units that are
+        left, and further columns. The list is emptied, to save memory.
+
+    Yields
+    ------
+    tuple[numpy.ndarray, ...]
+        All columns but the first.
+    """
+    price, *columns = (np.concatenate(x) for x in zip(*grown, strict=True))
+    grown.clear()
+    finished = columns[0] == 0
+    for these in (np.flatnonzero(finished), np.flatnonzero(~finished)):
+        order = these[np.argsort(price[these], kind="stable")]
+        yield from _in_groups(order, columns)
 
 
 # ---- what the search lists ----
@@ -345,7 +369,9 @@ class MechanismPartitions:
         price, slack = self._prices(terms, threshold)
         of_block, of_rest = price.T, _subset_minima(price).T
         blocks = np.zeros((1, self.n_sources), dtype=np.intp)
-        stack = [(np.array([self.full]), of_block[:1], blocks)]
+        stack: list[tuple[NDArray, ...]] = [
+            (np.array([self.full]), of_block[:1], blocks)
+        ]
         entries = max(_STATES_PER_GROUP, _BATCH_ENTRIES // self.n_targets)
         rest: NDArray[np.intp]
         while stack:
@@ -379,10 +405,8 @@ class MechanismPartitions:
                     chosen[np.arange(len(go)), column] = block[go]
                     grown.append((total, left[go], cheapest[go], chosen))
             if grown:
-                total, *columns = (np.concatenate(x) for x in zip(*grown, strict=True))
-                # Finished states come last, so that they are taken first.
-                for these in (columns[0] != 0, columns[0] == 0):
-                    _push(stack, total[these], [x[these] for x in columns])
+                # The first group comes last, so that it is taken first.
+                stack.extend(reversed(list(_grouped(grown))))
 
     def _assigned(
         self, price: NDArray[np.float64], blocks: NDArray[np.intp], slack: float
@@ -394,7 +418,9 @@ class MechanismPartitions:
         after = np.zeros((self.n_targets + 1, len(blocks)))
         after[:-1] = prices.min(axis=2)[::-1].cumsum(axis=0)[::-1]
         rows = np.zeros((len(blocks), 0), dtype=np.intp)
-        stack = [(np.arange(len(blocks)), np.zeros(len(blocks)), rows)]
+        stack: list[tuple[NDArray, ...]] = [
+            (np.arange(len(blocks)), np.zeros(len(blocks)), rows)
+        ]
         while stack:
             state, spent, rows = stack.pop()
             i = rows.shape[1]
@@ -409,7 +435,9 @@ class MechanismPartitions:
             rows = np.column_stack([rows[row], options[state[row], column]])
             state, spent = state[row], total[row, column]
             if len(rows) > _STATES_PER_GROUP:
-                _push(stack, spent + after[i + 1, state], (state, spent, rows))
+                order = np.argsort(spent + after[i + 1, state], kind="stable")
+                groups = _in_groups(order, (state, spent, rows))
+                stack.extend(reversed(list(groups)))
             else:
                 stack.append((state, spent, rows))
 
@@ -521,7 +549,7 @@ class SystemPartitions:
                 yield from self._cut_off(own, inner, slack)
                 continue
             cores = np.flatnonzero((size == k) & (least <= slack))
-            step = max(1, min(256, (1 << 22) >> (n - k)))
+            step = max(1, min(256, (1 << 22) >> max(k, n - k)))
             for start in range(0, len(cores), step):
                 core = cores[start : start + step]
                 yield from self._around(core, k, price, own, inner, slack)
@@ -637,19 +665,19 @@ class SystemPartitions:
         tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]
             Extended rows, in the form of ``start``.
         """
-        column, spent, rows = start
-        if not len(column):
-            return
-        stack = [(column, np.full(len(column), len(sets) - 1), spent, rows)]
-        rest: NDArray[np.intp]
-        while stack:
-            column, rest, spent, rows = stack.pop()
-            if rest[0] == 0:
-                yield column, spent, rows
-                continue
-            grown = []
-            for state, others in _subsets(rest ^ (rest & -rest)):
-                part = others | (rest[state] & -rest[state])
+
+        def extended(
+            rest: NDArray[np.intp],
+            column: NDArray[np.intp],
+            spent: NDArray,
+            rows: NDArray[np.intp],
+        ) -> Iterator[tuple[NDArray, ...]]:
+            """Choose the part to which the lowest unit that is left belongs."""
+            lowest = rest & -rest
+            grown: list[tuple[NDArray, ...]] = []
+            n_grown = 0
+            for state, others in _subsets(rest ^ lowest, _MAX_GROWN):
+                part = others | lowest[state]
                 left, where = rest[state] ^ part, column[state]
                 for price, keep in kinds:
                     total = spent[state] + price[part, where]
@@ -658,11 +686,34 @@ class SystemPartitions:
                     units, kept = sets[part[go], where[go]], keep[part[go], where[go]]
                     inside = (units[:, None] & self.unit) != 0
                     new = np.where(inside, kept[:, None], rows[state[go]])
-                    grown.append((least[go], where[go], left[go], total[go], new))
-            least, *columns = (np.concatenate(x) for x in zip(*grown, strict=True))
-            # Finished rows come last, so that they are taken first.
-            for these in (columns[1] != 0, columns[1] == 0):
-                _push(stack, least[these], [x[these] for x in columns])
+                    grown.append((least[go], left[go], where[go], total[go], new))
+                    n_grown += len(go)
+                if n_grown > _MAX_GROWN:
+                    n_grown = 0
+                    yield from _grouped(grown)
+            if grown:
+                yield from _grouped(grown)
+
+        column, spent, rows = start
+        if not len(column):
+            return
+        # Each iterator continues a group of the one before it. A group is completed
+        # before the next one is made, so few rows are in memory at a time. A function
+        # that calls itself would keep the tables until the garbage collector runs.
+        rest = np.full(len(column), len(sets) - 1)
+        stack: list[Iterator[tuple[NDArray, ...]]] = [
+            iter([(rest, column, spent, rows)])
+        ]
+        while stack:
+            group = next(stack[-1], None)
+            if group is None:
+                stack.pop()
+                continue
+            rest, column, spent, rows = group
+            if rest[0] == 0:
+                yield column, spent, rows
+            else:
+                stack.append(extended(rest, column, spent, rows))
 
 
 # ---- the search ----
