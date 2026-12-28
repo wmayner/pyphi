@@ -419,13 +419,24 @@ _SIMPLE_SPEC_KEYS = ("mechanism", "inputs", "params")
 _COMPOSITE_SPEC_KEYS = ("composite", "mechanism_combination", "combination_params")
 
 
-def _reject_unknown(names: Iterable[str], allowed: Iterable[str], what: str) -> None:
-    """Raise ``TypeError`` for a name outside ``allowed``, with a close match."""
+def _reject_unknown(
+    names: Iterable[str],
+    allowed: Iterable[str],
+    what: str,
+    params: Iterable[str] = (),
+) -> None:
+    """Raise ``TypeError`` for a name outside ``allowed``, with a suggestion.
+
+    The suggestion is a similar name or, for a name in ``params``, to give it in the
+    entry ``"params"``.
+    """
     allowed = sorted(allowed)
     for name in names:
         if name not in allowed:
             close = difflib.get_close_matches(name, allowed, n=1)
             hint = f" Did you mean {close[0]!r}?" if close else ""
+            if name in params:
+                hint = f" Give it in 'params', as in 'params': {{{name!r}: ...}}."
             raise TypeError(
                 f"{what} has an unknown key {name!r}; the keys are {allowed}.{hint}"
             )
@@ -445,6 +456,13 @@ def _named_options(func: Any, skip: int) -> set[str] | None:
         for p in params[skip:]
         if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD) and p.name != "inputs"
     }
+
+
+_MECHANISM_PARAMS = {
+    name
+    for mechanism in MECHANISMS.values()
+    for name in _named_options(mechanism, 3) or ()
+}
 
 
 def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) -> None:
@@ -477,7 +495,7 @@ def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) ->
     """
     composite_unit = "composite" in spec
     keys = _COMPOSITE_SPEC_KEYS if composite_unit else _SIMPLE_SPEC_KEYS
-    _reject_unknown(spec, keys, where)
+    _reject_unknown(spec, keys, where, () if composite_unit else _MECHANISM_PARAMS)
     _reject_iterators(spec, where)
     if composite_unit:
         combine = look_up(

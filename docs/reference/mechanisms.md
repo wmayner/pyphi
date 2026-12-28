@@ -55,7 +55,8 @@ $s_i$
 $w_i$
 : The weight of input $i$. With `build_substrate`, the inputs of a unit are the units with
   a nonzero weight to it, unless you list others with `inputs`. With `create_substrate`,
-  every input has weight 1 unless you give `input_weights`.
+  every input has weight 1 unless you give `input_weights` in the unit's `params`, one
+  weight for each input: `"params": {"input_weights": (0.2, 0.8)}`.
 
 $n$
 : The number of inputs.
