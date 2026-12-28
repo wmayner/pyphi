@@ -144,6 +144,15 @@ NETWORKS = {
         ),
         (1, 1),
     ),
+    # Again every state leads to this one with the same probability, 1/250,000. Both units are
+    # OFF, though rarely. P(OFF) is computed from P(ON), so it has fewer correct digits.
+    "no cause, rarely OFF": (
+        network(
+            [2, 2],
+            lambda i, u: 1 - Fraction(1, 500) * Fraction(4) ** (u[1 - i] - u[i]),
+        ),
+        (0, 0),
+    ),
     # The present state changes the probability of no next state. Rounding makes it look as if
     # it did.
     "no effect, rounded": (

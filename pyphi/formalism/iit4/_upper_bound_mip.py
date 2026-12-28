@@ -1626,7 +1626,7 @@ def factored_sia(
         effect=specs.get(Direction.EFFECT),
     )
 
-    reasons = _has_no_cause_or_effect(system_state)
+    reasons = _has_no_cause_or_effect(system, system_state)
     if reasons:
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
