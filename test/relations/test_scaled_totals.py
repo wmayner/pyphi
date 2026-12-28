@@ -287,12 +287,34 @@ def test_phi_mean_std_matches_enumeration():
             exact_mean = oracle.sum_phi() / count
             exact_variance = oracle.sum_phi_moment(2) / count - exact_mean**2
             mean, std = backend.phi_mean_std()
-            assert relative_error(mean, exact_mean) <= 1e-13
+            assert relative_error(mean, exact_mean) <= 1e-15
             assert math.isclose(
-                std, math.sqrt(exact_variance), rel_tol=1e-6, abs_tol=1e-7
+                std, math.sqrt(exact_variance), rel_tol=1e-14, abs_tol=1e-15
             )
             checked += 1
     assert checked > 150
+
+
+@pytest.mark.parametrize("m", [2, 7, 1100])
+def test_equal_relations_have_no_spread(m):
+    """For two distinctions with 0.7, the mean of the squares minus the square of the
+    mean is not 0."""
+    distinctions = one_atom(m, phi=0.7)
+    assert R.AnalyticalRelations(distinctions).phi_mean_std() == (0.7, 0.0)
+    if m < 10:
+        assert concrete(distinctions).phi_mean_std() == (0.7, 0.0)
+
+
+def test_spread_of_relations_that_differ_little():
+    """The standard deviation is right even if it is 10⁻⁹ times the mean."""
+    specs = [((0,), 0.7, {0: 1}, {0: 1}), ((1,), 0.7 * (1 + 1e-9), {1: 1}, {1: 1})]
+    distinctions = make_distinctions(specs)
+    phis = [Fraction(phi) for _, phi, _, _ in specs]
+    expected = float(phis[1] - phis[0]) / 2
+    for backend in (R.AnalyticalRelations(distinctions), concrete(distinctions)):
+        mean, std = backend.phi_mean_std()
+        assert mean == float(sum(phis) / 2)
+        assert math.isclose(std, expected, rel_tol=1e-6)
 
 
 # --- sample -----------------------------------------------------------------

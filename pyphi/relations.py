@@ -574,24 +574,6 @@ def _cluster_histogram(raw: Mapping[float, int]) -> dict[float, int]:
     return histogram
 
 
-def _scaled_ratio(scaled: tuple[float, int], count: int) -> float:
-    """Return ``mantissa × 2**exponent / count`` for a positive integer
-    ``count`` of any size, saturating to ``inf`` beyond float64 range.
-
-    The division is carried out on exact integers, so neither the scaled
-    value nor the count has to be representable as a float.
-    """
-    mantissa, exponent = scaled
-    numerator = int(math.ldexp(mantissa, 53))
-    exponent -= 53
-    try:
-        if exponent >= 0:
-            return (numerator << exponent) / count
-        return numerator / (count << -exponent)
-    except OverflowError:
-        return math.copysign(math.inf, mantissa)
-
-
 def _scale_by_count(value: float, count: int) -> float:
     """Return ``value × count`` for an integer ``count`` of any size,
     saturating to ``±inf`` beyond float64 range."""
@@ -838,12 +820,19 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         ValueError
             If there are no relations.
         """
-        n = self.num_relations()
-        if n == 0:
+        histogram = self._raw_phi_histogram()
+        number = histogram.total()
+        if not number:
             raise ValueError("no relations to summarize")
-        mean = _scaled_ratio(self.sum_phi_scaled(), n)
-        variance = _scaled_ratio(self._sum_phi_moment_scaled(2), n) - mean**2
-        return mean, math.sqrt(max(variance, 0.0))
+        # The number of relations can be too large for a float, but a ratio is not.
+        weights = {phi: count / number for phi, count in histogram.items()}
+        mean = math.fsum(phi * weight for phi, weight in weights.items())
+        # Rounding errors would hide a small variance in the mean of the squares minus
+        # the square of the mean.
+        variance = math.fsum(
+            (phi - mean) ** 2 * weight for phi, weight in weights.items()
+        )
+        return mean, math.sqrt(variance)
 
     def num_relations_of_degree(self, degree: int) -> int:
         """Return the number of relations among exactly ``degree`` distinctions.
