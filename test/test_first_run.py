@@ -233,14 +233,16 @@ def test_a_state_by_state_tpm_with_a_bad_row_names_the_row(rows, message):
         _tpm(rows)
 
 
-def test_a_conditionally_dependent_tpm_names_the_page_that_explains_it():
+def test_a_conditionally_dependent_tpm_says_what_to_do_and_where_to_read_more():
     # Both units copy one hidden coin: rows are distributions, but the units
     # are not independent given the previous state.
     copied = [[0.5, 0, 0, 0.5]] * 4
     with pytest.raises(ConditionallyDependentError) as raised:
         _tpm(copied)
     assert "theory/conditional-independence" in str(raised.value)
-    assert "common cause" in str(raised.value)
+    assert "a common cause of these units is missing from the model. Add it" in str(
+        raised.value
+    )
 
 
 def test_the_error_for_a_rounded_state_by_state_tpm_says_which_precision_accepts_it():

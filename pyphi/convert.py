@@ -329,7 +329,10 @@ def _dependence_message(tpm, row, batch):
         with np.errstate(divide="ignore", invalid="ignore"):
             fractions = np.abs(_product(_letter_sums(rows)) - rows) / rows
         largest = max(largest, float(np.nanmax(fractions)))
-    cause = "a common cause of these units is missing from the model"
+    cause = (
+        "a common cause of these units is missing from the model. Add it as a unit, or "
+        "build the matrix from each unit's own input-output function"
+    )
     if 0 < largest < 1e-3:
         digits = floor(-log10(largest))
         cause = (
