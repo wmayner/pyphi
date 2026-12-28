@@ -1,6 +1,7 @@
 """The settings used, reported, and replayed by an analysis must agree."""
 
 from copy import copy
+from dataclasses import fields
 from dataclasses import replace
 from functools import wraps
 
@@ -14,6 +15,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import iit4_2026
 from pyphi import serialize
+from pyphi.conf.formalism import IITConfig
 from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import iit3
@@ -213,21 +215,57 @@ def test_replay_of_one_direction_does_not_escalate_to_composition(
         assert replay == fresh
 
 
-@pytest.mark.parametrize(
-    "setting,value",
-    [
-        ("precision", 8),
-        ("specification_measure", II),
-        ("background_conditioning", "CONDITION_CURRENT_STATE"),
-    ],
-)
-def test_incompatible_scientific_settings_fail_before_reuse(system, setting, value):
-    with config.override(**{setting: value}):
-        sia = system.sia()
-        distinctions = system.distinctions()
-    for parts in ({"sia": sia}, {"distinctions": distinctions}):
-        with pytest.raises(ValueError, match=setting):
-            system.ces(**parts)
+# Another value of each setting that a result must share with the analysis that uses it.
+OTHER_VALUES = {
+    "precision": 8,
+    "mechanism_phi_measure": II,
+    "system_phi_measure": GID,
+    "specification_measure": II,
+    "ces_measure": "EMD",
+    "iit.mechanism_partition_scheme": "JOINT_BIPARTITION",
+    "system_partition_scheme": "DIRECTED_BIPARTITION",
+    "system_partition_include_total": True,
+    "distinction_phi_normalization": "NONE",
+    "background_conditioning": "CONDITION_CURRENT_STATE",
+    "assume_partitions_cannot_create_new_concepts": True,
+    "shortcircuit_sia": False,
+    "single_micro_units_with_selfloops_have_phi": False,
+    "state_tie_resolution": "NORMALIZED_PHI",
+    "mip_tie_resolution": ("NORMALIZED_PHI", "PHI"),
+    "purview_tie_resolution": ("PHI", "PURVIEW_SIZE"),
+    "sia_tie_resolution": ("NORMALIZED_PHI", "PHI"),
+}
+# These don't change the distinctions, so only an analysis of the system has to share them.
+ONLY_FOR_THE_SYSTEM = {
+    "system_phi_measure",
+    "ces_measure",
+    "system_partition_scheme",
+    "system_partition_include_total",
+    "assume_partitions_cannot_create_new_concepts",
+    "single_micro_units_with_selfloops_have_phi",
+    "sia_tie_resolution",
+}
+
+
+@pytest.mark.parametrize("setting", OTHER_VALUES)
+def test_results_with_other_settings_are_not_reused(system, setting):
+    sia, distinctions = system.sia(), system.distinctions()
+    name = setting.removeprefix("iit.")
+    with config.override({setting: OTHER_VALUES[setting]}, validate_config=False):
+        with pytest.raises(ValueError, match=name):
+            system.ces(sia=sia)
+        if name not in ONLY_FOR_THE_SYSTEM:
+            with pytest.raises(ValueError, match=name):
+                system.ces(distinctions=distinctions)
+
+
+def test_every_option_is_compared_or_may_differ():
+    """If an option is new, decide which of the two it is."""
+    compared = {setting.removeprefix("iit.") for setting in OTHER_VALUES} - {"precision"}
+    # For the version, see test_reuse_compares_against_requested_version.
+    may_differ = {"mip_search", "relation_computation", "shortcircuit_distinctions"}
+    options = {field.name for field in fields(IITConfig)}
+    assert options == compared | may_differ | {"version"}
 
 
 def test_can_change_execution_options_and_search_when_reusing(system):

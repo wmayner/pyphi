@@ -89,13 +89,19 @@ def _reading(draw):
     return atoms, density, overlap * density
 
 
-A, B = frozenset({0}), frozenset({1})
+A, B, C = frozenset({0}), frozenset({1}), frozenset({2})
 TIE = [(A, 1.0, 1.0), (B, 1.0, 1.0)]
 # Either row can have its first reading at a cost of 0.8 of the tolerance, but not both.
 SMALL = [(A | B, 8e-14, 0.0), (A | B, 8e-14, 8e-14)]
 # The first reading ties with a sum of 1, but not with the next larger number.
 NEARLY = 1 - 901 * 2.0**-53
 TINY = math.nextafter(2.0**-54, math.inf)
+# The sums are 3.75, 4, 3.25 and 4.25. With a tolerance of 10%, the second is the first that
+# ties with the largest. It also ties with the one before it, which the largest doesn't.
+CHAIN = [
+    [(A, 1.0, 1.0), (B | C, 0.75, 0.75)],
+    [(A | B, 1.75, 1.75), (A | B | C, 1.0, 2.0)],
+]
 
 
 @settings(max_examples=example_budget(25), deadline=None)
@@ -107,6 +113,7 @@ TINY = math.nextafter(2.0**-54, math.inf)
 @example(rows=[TIE, TIE], precision=13)
 @example(rows=[TIE, TIE[1:]], precision=13)
 @example(rows=[[(A, NEARLY, NEARLY), (A, 1.0, 1.0)], [(B, TINY, TINY)]], precision=13)
+@example(rows=CHAIN, precision=1)
 def test_matches_enumeration_across_exponents(rows, precision):
     _check(rows, precision)
 
