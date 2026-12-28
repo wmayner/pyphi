@@ -155,7 +155,7 @@ def plot_landscape(
     margins = [
         (column, color)
         for column, color in (
-            ("partition_margin", theme.accent_color),
+            ("partition_margin", theme.text_color),
             ("cause_state_margin", theme.cause_color),
             ("effect_state_margin", theme.effect_color),
         )
@@ -189,7 +189,9 @@ def plot_landscape(
         )
         for row in df.to_dict("records")
     ]
-    colors = series_colors(theme, len(columns))
+    # Next to the margins, the first two colors stand for causes and effects.
+    taken = 2 if margins else 0
+    colors = series_colors(theme, len(columns) + taken)[taken:]
     for values, name, color in zip(columns.values(), names, colors, strict=True):
         trace = line(
             thetas, values, name, color, theme, hovertext=hover, hoverinfo="text"
@@ -214,6 +216,11 @@ def plot_landscape(
         for column, color in margins:
             values = df[column].to_numpy(dtype=float)
             trace = line(thetas, values, quantity_label(column), color, theme)
+            if column == "effect_state_margin":
+                # If it is equal to that of the cause state, both can be seen.
+                trace.update(
+                    line_dash="dash", marker={"symbol": "circle-open", "size": 9}
+                )
             figure.add_trace(trace, **places[1])
         figure.update_yaxes(title_text="margin", **places[1])
         show_zero(figure, **places[1])

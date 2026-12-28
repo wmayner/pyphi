@@ -292,6 +292,13 @@ def test_landscape_shows_the_table(section):
         np.testing.assert_array_equal(shown[name].x, df["theta"])
         np.testing.assert_array_equal(shown[name].y, df[column].astype(float))
         assert shown[name].yaxis == ("y2" if "margin" in name else "y")
+    assert len({shown[name].line.color for name in names}) == len(names)
+    # Where the two margins are equal, the cause shows through the effect.
+    assert (shown["effect-state margin"].line.dash, fig.data[-1].name) == (
+        "dash",
+        "effect-state margin",
+    )
+    assert shown["effect-state margin"].marker.symbol == "circle-open"
     ties = df[df["effectively_tied"]]
     assert list(shown["effectively tied"].x) == list(ties["theta"])
     assert list(shown["effectively tied"].y) == list(ties["phi"])
