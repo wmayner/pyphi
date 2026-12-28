@@ -333,7 +333,7 @@ def landscape_section(
     *,
     subset: Sequence[int] | None = None,
     formalism: str | None = None,
-    on_unreachable: str = "skip",
+    on_unreachable: str = "raise",
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> LandscapeSection:
@@ -356,9 +356,9 @@ def landscape_section(
     formalism : str, optional
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
-    on_unreachable : {"skip", "raise"}, optional
-        What to do with a value at which the state cannot be reached: leave it out
-        of the table and list it in ``skipped`` (the default), or raise an error.
+    on_unreachable : {"raise", "skip"}, optional
+        What to do with a value at which the state cannot be reached: raise an error
+        (the default), or leave it out of the table and list it in ``skipped``.
     parallel : bool, optional
         Whether to analyze the values in parallel processes. By default,
         ``config.infrastructure.parallel`` decides.
@@ -377,8 +377,8 @@ def landscape_section(
     ValueError
         If ``grid`` is empty or ``on_unreachable`` is unknown.
     StateUnreachableError
-        If the state cannot be reached at some value and ``on_unreachable`` is
-        ``"raise"``.
+        If the state cannot be reached at some value and such values are not
+        skipped.
 
     Notes
     -----
@@ -673,7 +673,6 @@ def perturb(
         (theta - h, theta, theta + h),
         subset=subset,
         formalism=formalism,
-        on_unreachable="raise",
         parallel=False,
         progress=False,
     )

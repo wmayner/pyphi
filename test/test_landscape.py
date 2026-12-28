@@ -92,12 +92,12 @@ def _never_reached(**kwargs):
     return landscape_section(lambda _theta: substrate, (0, 1, 1), [0.0, 1.0], **kwargs)
 
 
-def test_section_skips_unreachable():
-    section = _never_reached()
+def test_an_unreachable_state_raises_unless_it_is_skipped():
+    with pytest.raises(exceptions.StateUnreachableError):
+        _never_reached()
+    section = _never_reached(on_unreachable="skip")
     assert section.df.empty
     assert section.skipped == [0.0, 1.0]
-    with pytest.raises(exceptions.StateUnreachableError):
-        _never_reached(on_unreachable="raise")
     with pytest.raises(ValueError, match="on_unreachable"):
         _never_reached(on_unreachable="ignore")
 
@@ -455,7 +455,7 @@ def test_binding_joins_terms_that_are_equal_within_tolerance():
 
 
 def test_an_all_skipped_section_has_every_column_and_displays(axis):
-    section = _never_reached()
+    section = _never_reached(on_unreachable="skip")
     assert section.df.empty
     assert list(section.df.columns) == list(landscape_section(axis, STATE, [0.7]).df)
     assert section.boundaries == []
@@ -467,7 +467,7 @@ def test_an_all_skipped_section_has_every_column_and_displays(axis):
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
 @pytest.mark.usefixtures("parquet")
 def test_an_all_skipped_section_round_trips(tmp_path, suffix):
-    section = _never_reached()
+    section = _never_reached(on_unreachable="skip")
     path = tmp_path / f"section{suffix}"
     pyphi.save(section, path)
     loaded = pyphi.load(path)

@@ -66,6 +66,10 @@ section.df.loc[
 The minimum partition cuts the less reliable of the two connections. Up to 0.25, this is
 the one from A to B. Beyond that, it is the one from B to A.
 
+In other networks, the state may be impossible for some values of the parameter. Such a value
+is an error, unless you add `on_unreachable="skip"`, which leaves it out and lists it in
+`section.skipped`.
+
 ### Where φₛ bends and jumps
 
 The calculation makes several choices: which cause state and effect state the system
