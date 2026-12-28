@@ -173,7 +173,6 @@ include = [
     "/README.md",
     "/LICENSE.md",
     "/CHANGELOG.md",
-    "/pyphi_config.yml",
     "/pyphi/**",
 ]
 
@@ -277,7 +276,7 @@ only_mutate = [
     "pyphi/relations.py",
     "pyphi/resolve_ties.py",
 ]
-also_copy = [".gitignore", "conftest.py", "pyphi_config.yml"]
+also_copy = [".gitignore", "conftest.py"]
 pytest_add_cli_args = ["-o", "addopts=", "--hypothesis-profile=ci"]
 pytest_add_cli_args_test_selection = [
     "test/test_numerics.py",

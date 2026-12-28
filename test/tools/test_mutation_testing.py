@@ -118,7 +118,6 @@ def test_every_edit_runs_outside_the_checkout_and_after_a_clean_control(
     for name in (
         ".gitignore",
         "conftest.py",
-        "pyphi_config.yml",
         "pyphi_config_3.0.yml",
         "pyproject.toml",
     ):
