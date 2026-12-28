@@ -332,7 +332,6 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     skip_uncomputable: bool = False
     # The estimated time of each cell, or of each item of a map, if it is known
     cell_seconds: tuple[float, ...] = ()
-    capped: tuple[bool, ...] = ()
     # CES sharding metadata
     sia_mode: str = "none"
     groups: tuple[CESGroupRecord, ...] = ()

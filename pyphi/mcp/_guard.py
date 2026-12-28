@@ -109,7 +109,7 @@ def _shorter_analyses(estimate: AnalysisEstimate) -> list[str]:
     ]
 
 
-def _time(capped: bool | None, seconds: float) -> str:
+def _time(capped: bool, seconds: float) -> str:
     """Return the end of a sentence about an estimated time above the limit."""
     if capped:
         return (

@@ -132,11 +132,11 @@ def _cell_times(
     substrate_map: dict[Any, Any],
     compute_name: str | None,
     scope: CESScope | None,
-) -> tuple[list[float] | None, list[bool], list[bool]]:
+) -> tuple[list[float] | None, list[bool]]:
     """Estimate how many seconds each cell takes, or return None for a user's function.
 
-    Also return whether each estimate leaves out work that may be needed, and
-    whether that is because counting stopped at :data:`_COUNT_LIMIT`.
+    Also return whether counting stopped at :data:`_COUNT_LIMIT`, so that a time is
+    too short.
 
     The work that is the same for every state is counted once for each version,
     subset and network of connections, since nothing else about the probabilities
@@ -145,8 +145,7 @@ def _cell_times(
     specification is tied.
     """
     if compute_name is None:
-        none = [False] * len(cells)
-        return None, none, none
+        return None, [False] * len(cells)
     networks = {
         label: (
             substrate.tpm.alphabet_sizes,
@@ -156,7 +155,7 @@ def _cell_times(
         for label, substrate in substrate_map.items()
     }
     memo = {}
-    times, capped, uncounted = [], [], []
+    times, uncounted = [], []
     for label, formalism, subset, state in cells:
         key = (networks[label], formalism, subset)
         with config.override(**formalism_preset(formalism), progress_bars=False):
@@ -169,8 +168,8 @@ def _cell_times(
                     limit=_COUNT_LIMIT,
                 )
             est = memo[key]
-            seconds, was_capped = est.estimated_seconds, est.capped
-            uncounted.append(bool(est.walk_capped))
+            seconds = est.estimated_seconds
+            uncounted.append(est.walk_capped)
             if est.conditional_composition:
                 try:
                     system = System(substrate_map[label], tuple(state), subset=subset)
@@ -182,10 +181,8 @@ def _cell_times(
                         system, est, reuse=scope is None and est.compute in (None, "ces")
                     )
                     seconds += reserve.extra_seconds(est)
-                    was_capped |= reserve.capped
             times.append(max(seconds, _LEAST_CELL_SECONDS))
-            capped.append(was_capped)
-    return times, capped, uncounted
+    return times, uncounted
 
 
 def _split_computable_cells(
@@ -578,7 +575,7 @@ def plan_sweep(
     substrate_map, cells, skip_uncomputable = _combinations(
         substrates, states, subsets, formalisms, on_unreachable
     )
-    times, capped, uncounted = _cell_times(cells, substrate_map, compute_name, scope)
+    times, uncounted = _cell_times(cells, substrate_map, compute_name, scope)
     notices: list[str] = []
     for index, seconds in enumerate(times or ()):
         cell = f"cell {cells[index]!r}"
@@ -635,7 +632,6 @@ def plan_sweep(
         compute_ref=compute_ref,
         skip_uncomputable=skip_uncomputable,
         cell_seconds=tuple(times or ()),
-        capped=tuple(capped),
         jobs=jobs,
         seconds_per_job=seconds_per_job,
         warn_above=warn_above,

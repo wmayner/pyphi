@@ -190,7 +190,7 @@ def test_estimate_cost_tool(basic_handle):
     est = out["estimate"]
     assert est["n_units"] == 3
     assert est["mechanisms"] == 7
-    assert est["capped"] is False
+    assert est["walk_capped"] is False
 
 
 def test_estimate_cost_sia_scope(basic_handle):

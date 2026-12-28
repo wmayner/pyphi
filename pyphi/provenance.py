@@ -160,7 +160,8 @@ class Provenance:
     note : str or None
         A note that was added with ``result.with_provenance(note=...)``.
     estimator : mapping or None
-        How the substrate was estimated, if it was estimated from data.
+        How a substrate was estimated from data. Only the results of
+        :func:`pyphi.estimate_substrate` and :func:`pyphi.phi_posterior` record it.
     """
 
     pyphi_version: str
@@ -175,10 +176,12 @@ class Provenance:
     seed: int | None = None
     note: str | None = None
     estimator: Mapping[str, Any] | None = None
-    """How the substrate was estimated, if it was estimated from data. It gives the
-    kind of data, the model, the prior and the numbers of samples, and is
-    ``None`` for a substrate that was given exactly. The mapping cannot be
-    changed, but ``dict(provenance.estimator)`` is a copy that can."""
+    """How a substrate was estimated from data: the kind of data, the model, the
+    prior and the numbers of samples. Only the results of
+    :func:`pyphi.estimate_substrate` and :func:`pyphi.phi_posterior` record it. It is
+    ``None`` in an analysis of a substrate that they return, since such a substrate
+    is like any other. The mapping cannot be changed, but
+    ``dict(provenance.estimator)`` is a copy that can."""
 
     def __post_init__(self) -> None:
         if self.estimator is not None:

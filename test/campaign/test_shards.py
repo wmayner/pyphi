@@ -287,13 +287,13 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
             ("ces", None),
             ("ces", CESScope.up_to_order(1)),
         ):
-            times, capped, uncounted = _cell_times(cells, {"xor": sub}, compute, scope)
+            times, uncounted = _cell_times(cells, {"xor": sub}, compute, scope)
             requested = estimate_analysis(sub, compute=compute, scope=scope)
             expected = requested.estimated_seconds + search
             if compute == "sia" or scope is not None:
                 expected += distinctions
             assert times == [pytest.approx(expected)]
-            assert capped == uncounted == [False]
+            assert uncounted == [False]
 
 
 def test_networks_without_declared_connections_have_their_own_times():
@@ -306,7 +306,7 @@ def test_networks_without_declared_connections_have_their_own_times():
     networks = {"copies": copies, "dense": dense_substrate(3)}
     cells = [(label, "IIT_4_0_2026", (0, 1, 2), (0, 0, 0)) for label in networks]
     with config.override(**presets.iit4_2026, **PIN):
-        times, _, _ = _cell_times(cells, networks, "all_distinctions", None)
+        times, _ = _cell_times(cells, networks, "all_distinctions", None)
         assert times == [
             estimate_analysis(substrate, compute="all_distinctions").estimated_seconds
             for substrate in networks.values()

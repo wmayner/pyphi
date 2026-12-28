@@ -111,7 +111,7 @@ class TestCounts:
         assert est.relations_closed_form is True
         assert est.possible_distinctions == 7
         assert est.possible_relations == 2**7 - 1
-        assert est.capped is False
+        assert est.walk_capped is False
 
     def test_dense_3unit_reference_values(self):
         est = estimate_analysis(_dense3())
@@ -231,7 +231,7 @@ class TestConfigSensitivity:
 class TestBudget:
     def test_limit_truncates_the_walk(self):
         est = estimate_analysis(examples.basic_substrate(), limit=5)
-        assert est.capped is True
+        assert est.walk_capped is True
         assert est.purview_evaluations is not None
         assert est.purview_evaluations < 98
         assert est.mechanism_partition_sweeps < 1102
@@ -283,14 +283,14 @@ class TestBudget:
         monkeypatch.setattr(pyphi.partition, "system_partitions", refuse)
         substrate = majority_ring_substrate(10)
         est = estimate_analysis(substrate, compute="sia", limit=1_000_000)
-        assert est.capped is False
+        assert est.walk_capped is False
         assert est.system_partitions == 40_124_922
 
     def test_memoized_counts_do_not_consume_budget(self):
         # The closed form resolves even under a unit budget.
         est = estimate_analysis(_dense3(), compute="sia", limit=1)
         assert est.system_partitions == 22
-        assert est.capped is False
+        assert est.walk_capped is False
 
 
 class TestPresentation:
@@ -298,7 +298,7 @@ class TestPresentation:
         record = estimate_analysis(_dense3()).to_pandas().iloc[0]
         assert record["n_units"] == 3
         assert record["mechanisms"] == 7
-        assert bool(record["capped"]) is False
+        assert bool(record["walk_capped"]) is False
 
     def test_card_renders(self):
         card = str(estimate_analysis(_dense3()))
@@ -422,7 +422,7 @@ def test_a_limit_on_purview_size_bounds_the_walk():
         effect_purviews=AxisScope(max_order=1),
     )
     estimate = estimate_analysis(substrate, scope=scope, limit=200)
-    assert not estimate.capped
+    assert not estimate.walk_capped
     assert estimate.purview_evaluations == 78 + 12
     assert set(mechanism_workloads(substrate, scope=scope, limit=200)) == {(0, 1, 2)}
 
@@ -480,7 +480,7 @@ def test_large_networks_are_counted_exactly():
     from test.golden.perf_fixtures import noisy_ring
 
     ring = estimate_analysis(noisy_ring(12, seed=0))
-    assert not ring.capped
+    assert not ring.walk_capped
     assert ring.system_partitions == 3_779_988_570
     # Counted by going through all 1,076,206 one by one.
     assert ring.purview_evaluations == 1_076_206
@@ -636,7 +636,7 @@ def test_rejected_purviews_consume_the_budget():
     substrate = pyphi.Substrate(tpm)
     scope = CESScope(mechanisms=AxisScope(explicit=((0, 1),)))
     estimate = estimate_analysis(substrate, limit=4, scope=scope)
-    assert estimate.capped and estimate.purview_evaluations == 0
+    assert estimate.walk_capped and estimate.purview_evaluations == 0
 
 
 def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):
@@ -663,7 +663,7 @@ def test_relation_ceiling_respects_the_representation_budget():
     factors = [np.array([0.5, 0.5]).reshape((1,) * n + (2,))] * n
     substrate = pyphi.Substrate(marginals=factors, cm=np.zeros((n, n), dtype=int))
     estimate = estimate_analysis(substrate)
-    assert estimate.capped
+    assert not estimate.walk_capped
     assert estimate.possible_distinctions == 2**n - 1
     assert estimate.possible_relations is None
     assert estimate.purview_evaluations == estimate.mechanism_partition_sweeps == 0
@@ -970,7 +970,6 @@ def test_modular_sparse_unscoped_is_exact():
     )
     est = estimate_analysis(sub12, compute="all_distinctions")
     assert est.walk_capped is False
-    assert est.capped is False
     assert est.purview_evaluations == 24
     assert est.mechanism_partition_sweeps == 24
 

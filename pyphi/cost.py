@@ -388,10 +388,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     possible_relations : int or None
         The largest number of relations that it could have. ``None`` if a unit has
         more than two states, or if the number is too long to write out.
-    capped : bool
-        Whether a count is incomplete, because of ``walk_capped`` or because
-        ``possible_relations`` is too long to write out.
-    walk_capped : bool or None
+    walk_capped : bool
         Whether counting stopped at ``limit``. The counts are then lower bounds
         that can be far too low (see Notes).
     system_solver : str or None
@@ -445,9 +442,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     relations_closed_form: bool | None
     possible_distinctions: int | None
     possible_relations: int | None
-    capped: bool
+    walk_capped: bool
     system_solver: str | None = None
-    walk_capped: bool | None = None
     mechanism_solver: str | None = None
     system_partition_seconds: float | None = None
     specified_state_seconds: float | None = None
@@ -480,9 +476,6 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             + (self.distinction_seconds or 0.0)
         )
 
-    def _stopped_early(self) -> bool:
-        return self.capped if self.walk_capped is None else self.walk_capped
-
     def _pandas_record(self) -> dict:
         return {
             "n_units": self.n_units,
@@ -504,11 +497,11 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "background_seconds": self.background_seconds,
             "distinction_seconds": self.distinction_seconds,
             "estimated_seconds": self.estimated_seconds,
-            "capped": self.capped,
+            "walk_capped": self.walk_capped,
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        stopped = self._stopped_early()
+        stopped = self.walk_capped
         at_least = "≥ " if stopped else ""
         rows = [
             Row("Units", str(self.n_units)),
@@ -956,7 +949,6 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             system_solver, substrate, indices, system_partitions
         )
 
-    capped = walk_capped
     relations_closed_form = None
     possible_distinctions = None
     possible_relations = None
@@ -971,13 +963,11 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             )
         if indices and all(int(alphabet[i]) == 2 for i in indices):
             possible_distinctions = bounds.number_of_possible_distinctions(m)
-            if unfolds_relations:
-                # Writing the exact integer takes one bit per distinction.
-                # On a 40-unit substrate the result alone would need 128 GiB.
-                if possible_distinctions <= max(1, limit) * sys.int_info.bits_per_digit:
-                    possible_relations = bounds.number_of_possible_relations(m)
-                else:
-                    capped = True
+            # Writing the exact integer takes one bit per distinction. For 40 units, the
+            # result alone would need 128 GiB.
+            longest = max(1, limit) * sys.int_info.bits_per_digit
+            if unfolds_relations and possible_distinctions <= longest:
+                possible_relations = bounds.number_of_possible_relations(m)
 
     return AnalysisEstimate(
         n_units=m,
@@ -991,9 +981,8 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         relations_closed_form=relations_closed_form,
         possible_distinctions=possible_distinctions,
         possible_relations=possible_relations,
-        capped=capped,
-        system_solver=system_solver,
         walk_capped=walk_capped,
+        system_solver=system_solver,
         mechanism_solver=(
             None
             if not counts_distinctions
