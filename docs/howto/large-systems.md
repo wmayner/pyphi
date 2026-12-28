@@ -60,6 +60,18 @@ local = pyphi.analyze(network, state, subset=(0, 1, 2, 3))
 local.phi, local.big_phi
 ```
 
+IIT 3.0 can do this in networks of up to 63 units. In a larger network, first remove the
+units outside the system, which IIT 3.0 holds in their current states:
+
+```python
+others = range(4, 100)
+smaller = pyphi.Substrate(network.tpm.subtpm(others, [state[i] for i in others]))
+pyphi.analyze(smaller, state[:4], formalism="IIT_3_0")
+```
+
+Don't do this for IIT 4.0. It would change the causes, for which IIT 4.0 averages over the
+previous states of the other units.
+
 ## Compute part of a structure
 
 A scope limits the mechanisms, the purviews or both. Most often you will want the
