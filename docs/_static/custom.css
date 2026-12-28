@@ -552,7 +552,10 @@ html .tippy-box {
 }
 html .tippy-box .tippy-content { padding: 0.6rem 0.8rem; }
 html .tippy-box .tippy-arrow { color: var(--pp-raised); }
+html .tippy-box .tippy-header { margin: 0 0 0.4rem; font-size: 1.15rem; }
 html .tippy-box p { margin: 0.3rem 0; }
+/* The buttons at the top of a page that is also a notebook. */
+html .tippy-box p:has(> a.download) { display: none; }
 html .tippy-box dt, .tippy-box .sig-name, .tippy-box .sig-prename { font-weight: 600; }
 html .tippy-box a { color: var(--pp-link); }
 html .tippy-box code { font-family: var(--pst-font-family-monospace); font-size: 0.85em; }

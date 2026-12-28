@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import get_origin
 
 from sphinx.domains.python import PyObject
+from sphinx.ext.mathjax import MATHJAX_URL
 from sphinx.util import logging
 
 # Keep the import-time welcome banner out of autodoc's import of pyphi.
@@ -94,8 +95,8 @@ nb_merge_streams = True
 # pages) show their target's first paragraph on hover.
 tippy_anchor_parent_selector = "article.bd-article"
 tippy_skip_anchor_classes = ("headerlink", "sd-stretched-link", "download")
-# MathJax is not loaded on pages without math, and the tooltip code would
-# call it there.
+# This option would load MathJax on every page. site.js typesets the formulas of a
+# tooltip when it opens.
 tippy_enable_mathjax = False
 # No network fetches at build time: no Wikipedia or DOI tooltips.
 tippy_enable_wikitips = False
@@ -159,7 +160,10 @@ html_title = "PyPhi"
 html_static_path = ["_static"]
 # The first script is tiny and blocking so a remembered sidebar state applies
 # before the first paint; the second is the site behaviour.
-html_js_files = [("sidebar-early.js", {"priority": 100}), "site.js"]
+html_js_files = [
+    ("sidebar-early.js", {"priority": 100}),
+    ("site.js", {"data-mathjax": MATHJAX_URL}),
+]
 html_css_files = [
     "plex.css",
     "custom.css",
