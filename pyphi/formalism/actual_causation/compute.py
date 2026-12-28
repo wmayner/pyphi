@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import logging
+from collections.abc import Callable
 from decimal import Decimal
 from itertools import chain
 from math import inf
@@ -21,15 +22,13 @@ import numpy as np
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
-from pyphi import resolve_ties
-from pyphi._selection import AcSiaSelectionFold
+from pyphi._selection import AlphaTies
 from pyphi._units import NonemptySubsets
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.measures.distribution import actual_causation_measures as measures
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import weighted_pointwise_mutual_information
-from pyphi.measures.protocols import DistributionMeasure
 from pyphi.models import Account
 from pyphi.models import AcRepertoireIrreducibilityAnalysis
 from pyphi.models import AcSystemIrreducibilityAnalysis
@@ -51,8 +50,6 @@ if TYPE_CHECKING:
     from pyphi.actual import Transition
     from pyphi.system import System
 
-    from .formalism import _Algorithms
-
 log = logging.getLogger(__name__)
 
 
@@ -71,9 +68,7 @@ class PartitionedRepertoireSchemeRegistry(Registry):
     the partition (a :class:`~pyphi.models.partitions.JointPartition`). It returns the
     distribution over the states of the purview, in the form that
     :meth:`Transition.repertoire() <pyphi.actual.Transition.repertoire>` returns.
-    Then set the option to its name. Registration applies only to the current
-    process, so the new name cannot be used with
-    ``config.infrastructure.parallel = True``.
+    Then set the option to its name.
 
     Examples
     --------
@@ -108,12 +103,9 @@ The option ``config.formalism.actual_causation.partitioned_repertoire_scheme``
 selects one."""
 
 
-def _resolve_repertoire_scheme(scheme=None):
-    """Return ``scheme``, or the configured one if it is None."""
-    if scheme is None:
-        name = config.formalism.actual_causation.partitioned_repertoire_scheme
-        return partitioned_repertoire_schemes[name]
-    return scheme
+def _configured_repertoire_scheme():
+    name = config.formalism.actual_causation.partitioned_repertoire_scheme
+    return partitioned_repertoire_schemes[name]
 
 
 @partitioned_repertoire_schemes.register("PRODUCT")
@@ -132,9 +124,8 @@ def _partitioned_repertoire_product(
 def probability_distance(
     p: _probability.Probability,
     q: _probability.Probability,
-    measure: str | None = None,
+    measure: str | Callable[..., Any] | None = None,
     *,
-    alpha_measure: DistributionMeasure | None = None,
     signed: bool = False,
 ) -> float:
     """Return how much larger one probability is than another, by the measure of α.
@@ -150,12 +141,10 @@ def probability_distance(
         Decimal, for a probability that is too small for a float.
     q : float or decimal.Decimal
         The probability to compare it with.
-    measure : str, optional
-        The name of a measure in
+    measure : str or callable, optional
+        The measure, as a function or by its name in
         :data:`pyphi.measures.distribution.actual_causation_measures`. Defaults to
         ``config.formalism.actual_causation.alpha_measure``.
-    alpha_measure : callable, optional
-        The measure as a function, in place of ``measure``.
     signed : bool, optional
         What PMI and WPMI return if one of the probabilities is zero. By default,
         this is 0. If True, it is +∞ for ``q`` = 0, and for ``p`` = 0 it is −∞ with
@@ -168,8 +157,6 @@ def probability_distance(
 
     Raises
     ------
-    ValueError
-        If both ``measure`` and ``alpha_measure`` are given.
     KeyError
         If no measure has the name ``measure``.
     FloatingPointError
@@ -182,23 +169,13 @@ def probability_distance(
     >>> probability_distance(0.5, 0.25, measure="WPMI")
     0.5
     """
-    if alpha_measure is not None and measure is not None:
-        raise ValueError(
-            "probability_distance accepts at most one of "
-            "`measure` or `alpha_measure`; got both."
-        )
-    if alpha_measure is None:
-        name = (
-            config.formalism.actual_causation.alpha_measure
-            if measure is None
-            else measure
-        )
-        measure_func = measures[name]
-    else:
-        measure_func = alpha_measure
-    weighted = measure_func is weighted_pointwise_mutual_information
+    if measure is None:
+        measure = config.formalism.actual_causation.alpha_measure
+    if isinstance(measure, str):
+        measure = measures[measure]
+    weighted = measure is weighted_pointwise_mutual_information
     scaled = isinstance(p, Decimal) or isinstance(q, Decimal)
-    if (signed or scaled) and (weighted or measure_func is pointwise_mutual_information):
+    if (signed or scaled) and (weighted or measure is pointwise_mutual_information):
         if p == 0.0:
             return -inf if signed and q > 0.0 and not weighted else 0.0
         if q == 0.0:
@@ -215,7 +192,7 @@ def probability_distance(
             "to a custom actual-causation measure."
         )
     else:
-        dist = measure_func(float(p), float(q))
+        dist = measure(float(p), float(q))
     return float(dist)
 
 
@@ -235,37 +212,17 @@ def account_distance(A1, A2):
     return A1._sum_alpha - A2._sum_alpha
 
 
-def _resolve_mechanism_scheme(scheme):
-    """Return ``scheme``, or the configured one if it is None."""
-    if scheme is None:
-        return partition_types[
-            config.formalism.actual_causation.mechanism_partition_scheme
-        ]
-    return scheme
+def _configured_partition_scheme():
+    """Return the function that generates the partitions of a mechanism and a purview.
 
-
-def _ac_mechanism_partitions(mechanism, purview, unit_labels=None, scheme=None):
-    """Return the partitions of a mechanism and a purview for actual causation.
-
-    ``scheme`` is the function that generates them, by default the configured one.
     The default setting, ``JOINT_PARTITION_ALL``, gives those of Albantakis et al.
     (2019), Eqs. 7 and 9 and Fig. 3. For a mechanism of one unit, that is only the
     partition that separates it from the whole purview.
     """
-    return _resolve_mechanism_scheme(scheme)(mechanism, purview, unit_labels)
+    return partition_types[config.formalism.actual_causation.mechanism_partition_scheme]
 
 
-def _find_mip(
-    transition: Transition,
-    direction,
-    mechanism,
-    purview,
-    allow_neg=False,
-    *,
-    alpha_measure: DistributionMeasure | None = None,
-    partitioned_repertoire_scheme=None,
-    mechanism_partition_scheme=None,
-):
+def _find_mip(transition: Transition, direction, mechanism, purview, allow_neg=False):
     """Return the analysis of a mechanism over a purview, with its α.
 
     α is the smallest value of :func:`probability_distance` over the partitions. Unless
@@ -284,12 +241,6 @@ def _find_mip(
         The unit indices of the purview.
     allow_neg : bool
         Whether α can be negative.
-    alpha_measure : callable, optional
-        The measure of α. Defaults to the configured one.
-    partitioned_repertoire_scheme : callable, optional
-        The rule for the partitioned repertoire. Defaults to the configured one.
-    mechanism_partition_scheme : callable, optional
-        The function that generates the partitions. Defaults to the configured one.
 
     Returns
     -------
@@ -314,22 +265,22 @@ def _find_mip(
     probability = _probability.for_ratio(
         transition.probability, direction, mechanism, purview
     )
+    measure = measures[config.formalism.actual_causation.alpha_measure]
+    repertoire_scheme = _configured_repertoire_scheme()
+    partitions = _configured_partition_scheme()(
+        mechanism, purview, transition.unit_labels
+    )
 
     def candidates():
-        for partition in _ac_mechanism_partitions(
-            mechanism, purview, transition.unit_labels, mechanism_partition_scheme
-        ):
+        for partition in partitions:
             partitioned_probability = _probability.for_ratio(
                 transition.partitioned_probability,
                 direction,
                 partition,
-                partitioned_repertoire_scheme=partitioned_repertoire_scheme,
+                partitioned_repertoire_scheme=repertoire_scheme,
             )
             alpha = probability_distance(
-                probability,
-                partitioned_probability,
-                alpha_measure=alpha_measure,
-                signed=allow_neg,
+                probability, partitioned_probability, measure, signed=allow_neg
             )
             if not allow_neg and (numerics.eq(alpha, 0) or alpha < 0):
                 yield null(NullResultReason.REDUCIBLE_OVER_PARTITION, partition)
@@ -346,16 +297,18 @@ def _find_mip(
                 alpha=alpha,
             )
 
-    outcome = resolve_ties._resolve_ac_search(
-        candidates(), resolve_ties.resolve_ac_partition_tie
-    )
-    if outcome is None:
+    ties = AlphaTies()(candidates())
+    if not ties:
         return null(NullResultReason.NO_PARTITIONS)
-    winner = outcome.resolved
-    assert winner is not None, "AC partition cascade returned no winner"
-    if len(outcome.tied_set) > 1:
-        winner.set_partition_ties(outcome.tied_set)
-    return winner
+    mip = _first(ties, lambda ria: ria.partition.lex_key())
+    mip.set_partition_ties(ties)
+    return mip
+
+
+def _first(ties, key):
+    """Return the tied analysis that comes first by ``key``."""
+    # The key takes longer to compute than the rest of the choice.
+    return ties[0] if len(ties) == 1 else min(ties, key=key)
 
 
 def _keep_alpha(alpha: float, allow_neg: bool) -> bool:
@@ -366,21 +319,14 @@ def _keep_alpha(alpha: float, allow_neg: bool) -> bool:
 
 
 def _find_causal_link(
-    transition: Transition,
-    direction,
-    mechanism,
-    purviews=None,
-    allow_neg=False,
-    *,
-    alpha_measure: DistributionMeasure | None = None,
-    partitioned_repertoire_scheme=None,
-    mechanism_partition_scheme=None,
+    transition: Transition, direction, mechanism, purviews=None, allow_neg=False
 ):
     """Return the actual cause or effect of a mechanism.
 
-    This is the purview with the largest α. If several tie, the link lists them in its
-    ``extended_purview``; :mod:`pyphi.resolve_ties` determines which is its
-    ``purview``.
+    This is the purview with the largest α. If several tie and none contains another,
+    the actual cause or effect is indeterminate (Albantakis et al. 2019, Definitions 1
+    and 2). The link then lists them all in its ``extended_purview``, and its
+    ``purview`` is the first in the order of the unit indices.
 
     Parameters
     ----------
@@ -395,8 +341,6 @@ def _find_causal_link(
         The unit indices of each purview to consider. All of them by default.
     allow_neg : bool
         Whether α can be negative.
-    alpha_measure, partitioned_repertoire_scheme, mechanism_partition_scheme : optional
-        As in :func:`_find_mip`.
 
     Returns
     -------
@@ -422,23 +366,12 @@ def _find_causal_link(
 
     # Finds rias with maximum alpha
     all_ria = (
-        _find_mip(
-            transition,
-            direction,
-            mechanism,
-            purview,
-            allow_neg=allow_neg,
-            alpha_measure=alpha_measure,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-            mechanism_partition_scheme=mechanism_partition_scheme,
-        )
+        _find_mip(transition, direction, mechanism, purview, allow_neg)
         for purview in purviews
     )
     valid_ria = (ria for ria in all_ria if _keep_alpha(ria.alpha, allow_neg))
-    outcome = resolve_ties._resolve_ac_search(
-        valid_ria, resolve_ties.resolve_ac_causal_link_tie
-    )
-    if outcome is None:
+    ties = _minimal_purviews(AlphaTies(maximize=True)(valid_ria))
+    if not ties:
         return CausalLink(
             _null_ac_ria(
                 transition.mechanism_state(direction),
@@ -449,29 +382,35 @@ def _find_causal_link(
                 unit_labels=transition.unit_labels,
             )
         )
-    winner = outcome.resolved
-    assert winner is not None, "AC causal-link cascade returned no winner"
-    extended_purview = tuple(r.purview for r in outcome.tied_set)
-    purview_ties = tuple(outcome.tied_set) if len(outcome.tied_set) > 1 else None
-    return CausalLink(winner, extended_purview, purview_ties=purview_ties)
+    return CausalLink(
+        _first(ties, lambda ria: ria.purview),
+        tuple(ria.purview for ria in ties),
+        purview_ties=ties if len(ties) > 1 else None,
+    )
+
+
+def _minimal_purviews(rias):
+    """Return the analyses whose purview does not contain that of another one.
+
+    An actual cause or effect has no subset with the same α (Albantakis et al. 2019,
+    condition 2 of Definitions 1 and 2).
+    """
+    purviews = [set(ria.purview) for ria in rias]
+    return tuple(
+        ria
+        for ria, purview in zip(rias, purviews, strict=True)
+        if not any(purview > other for other in purviews)
+    )
 
 
 def _directed_account(
-    transition,
-    direction,
-    mechanisms=None,
-    purviews=None,
-    allow_neg=False,
-    *,
-    algorithms: _Algorithms | None = None,
-    **options,
+    transition, direction, mechanisms=None, purviews=None, allow_neg=False, **options
 ):
     """Return the causal links of a transition in one direction.
 
     ``mechanisms`` and ``purviews`` restrict the search to these sets of unit indices.
     Links with α = 0 are left out, and so are those with a negative α unless
-    ``allow_neg`` is True. ``algorithms`` holds the measure and partition rules, and
-    ``options`` the options of parallel computation.
+    ``allow_neg`` is True. ``options`` are the options of parallel computation.
     """
     mechanism_indices = transition.mechanism_indices(direction)
     if mechanisms is None:
@@ -495,7 +434,6 @@ def _directed_account(
             "direction": direction,
             "purviews": purviews,
             "allow_neg": allow_neg,
-            **(algorithms or {}),
         },
         desc="Evaluating causal links",
         **parallel_kwargs,
@@ -508,43 +446,26 @@ def _evaluate_causal_link(mechanism, *, transition, direction, **kwargs):
     return _find_causal_link(transition, direction, mechanism, **kwargs)
 
 
-def _account(
-    transition,
-    direction=Direction.BIDIRECTIONAL,
-    allow_neg=False,
-    **kwargs,
-):
+def _account(transition, direction, **kwargs):
     """Return the causal links of a transition, in both directions or in one.
 
-    The result is an :class:`~pyphi.models.Account` for ``Direction.BIDIRECTIONAL``,
-    the default, and a :class:`~pyphi.models.DirectedAccount` otherwise. The other
-    arguments are those of :func:`_directed_account`.
+    The result is an :class:`~pyphi.models.Account` for ``Direction.BIDIRECTIONAL``
+    and a :class:`~pyphi.models.DirectedAccount` otherwise. The other arguments are
+    those of :func:`_directed_account`.
     """
-
-    def directed(d):
-        return _directed_account(transition, d, allow_neg=allow_neg, **kwargs)
-
     if direction != Direction.BIDIRECTIONAL:
-        return directed(direction)
-    return Account(chain(directed(Direction.CAUSE), directed(Direction.EFFECT)))
+        return _directed_account(transition, direction, **kwargs)
+    return Account(
+        chain(*(_directed_account(transition, d, **kwargs) for d in Direction.both()))
+    )
 
 
-def _evaluate_partition(
-    partition,
-    transition,
-    unpartitioned_account,
-    direction=Direction.BIDIRECTIONAL,
-    algorithms: _Algorithms | None = None,
-):
+def _evaluate_partition(partition, transition, unpartitioned_account, direction):
     """Return the irreducibility analysis of a transition for one partition."""
     partitioned_transition = transition.apply_partition(partition)
     # Inside the partition sweep, so sequential and without its own bar.
     partitioned_account = _account(
-        partitioned_transition,
-        direction,
-        algorithms=algorithms,
-        parallel=False,
-        progress=False,
+        partitioned_transition, direction, parallel=False, progress=False
     )
 
     log.debug("Finished evaluating %s.", partition)
@@ -566,7 +487,7 @@ def _evaluate_partition(
     )
 
 
-def _get_partitions(transition, direction, mechanism_partition_scheme=None):
+def _get_partitions(transition, direction):
     """Yield the partitions of a transition, without repetition.
 
     Two partitions are the same if they sever the same connections, even if one was
@@ -575,7 +496,7 @@ def _get_partitions(transition, direction, mechanism_partition_scheme=None):
     directions = (
         Direction.both() if direction is Direction.BIDIRECTIONAL else (direction,)
     )
-    scheme = _resolve_mechanism_scheme(mechanism_partition_scheme)
+    scheme = _configured_partition_scheme()
     candidates = (
         DirectedJointPartition(d, inner, transition.unit_labels)
         for d in directions
@@ -603,13 +524,7 @@ def _get_partitions(transition, direction, mechanism_partition_scheme=None):
             yield partition
 
 
-def _sia(
-    transition,
-    direction=Direction.BIDIRECTIONAL,
-    *,
-    algorithms: _Algorithms | None = None,
-    **options,
-):
+def _sia(transition, direction, **options):
     """Return the irreducibility analysis of a transition, with its 𝒜.
 
     𝒜 is the smallest value of :func:`account_distance` over the partitions, between
@@ -623,8 +538,6 @@ def _sia(
         The transition.
     direction : Direction
         ``Direction.CAUSE``, ``Direction.EFFECT`` or ``Direction.BIDIRECTIONAL``.
-    algorithms : _Algorithms, optional
-        The measure and partition rules. Defaults to the configured ones.
     **options
         Options of parallel computation.
 
@@ -652,11 +565,7 @@ def _sia(
 
     log.debug("Finding unpartitioned account...")
     unpartitioned_account = _account(
-        transition,
-        direction,
-        algorithms=algorithms,
-        parallel=False,
-        progress=False,
+        transition, direction, parallel=False, progress=False
     )
     log.debug("Found unpartitioned account.")
 
@@ -668,37 +577,31 @@ def _sia(
             reasons=[NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE],
         )
 
-    cuts = _get_partitions(
-        transition, direction, (algorithms or {}).get("mechanism_partition_scheme")
-    )
     options = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_partition_evaluation),
         **options,
     )
     # Zero is a possible minimum, not a certificate of a unique MIP.
-    outcome = map_fold(
+    ties = map_fold(
         _evaluate_partition,
-        cuts,
-        folder=AcSiaSelectionFold(),
+        _get_partitions(transition, direction),
+        folder=AlphaTies(),
         map_kwargs={
             "transition": transition,
             "direction": direction,
             "unpartitioned_account": unpartitioned_account,
-            "algorithms": algorithms,
         },
         ordered=True,
         desc="Evaluating transition partitions",
         **options,
     )
-    if outcome is None:
+    if not ties:
         log.info("No partitions to evaluate; returning null AC SIA.")
         return _null_ac_sia(
             transition, direction, reasons=[NullResultReason.NO_VALID_PARTITIONS]
         )
-    result = outcome.resolved
-    assert result is not None, "AC SIA cascade returned no winner"
-    if len(outcome.tied_set) > 1:
-        result.set_ties(outcome.tied_set)
+    result = _first(ties, lambda sia: sia.partition.lex_key())
+    result.set_ties(ties)
     log.info("Finished calculating big-ac-phi data for %s.", transition)
     log.debug("RESULT: \n%s", result)
     return result

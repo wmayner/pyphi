@@ -203,7 +203,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `MatchingResult.world_differentiation`, `noise_differentiation`, with a value for each trial | `world_by_trial`, `noise_by_trial`. The old names now give the means |
 | `MatchingResult.subsequence`, the window `(a, b)` with the largest estimate | `window_length`. All windows of one length have the same expected value, so PyPhi averages over them |
 | `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=` and `sensory_indices=` are keyword-only |
-| `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews` and `allow_neg` positional on `actual.directed_account` | keyword-only |
+| `actual.directed_account(transition, direction)`; `Transition.find_mice` | `actual.account(transition, direction)`; `Transition.find_causal_link` |
+| `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews` and `allow_neg` positional on `actual.directed_account` | keyword-only, on `actual.account` in place of `directed_account` |
 | `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, ...) with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize` and `sequential_threshold`. Anything else raises a `TypeError` |
 
 ### Configuration, examples and imports
@@ -211,6 +212,7 @@ different structures have the same Φ, and the one you get is only a representat
 | Release candidates | 2.0 |
 | --- | --- |
 | `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (rc1–rc4) | removed (flat kwargs dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
+| The tie rule `"NONE"`, for example in `purview_tie_resolution` | removed, because it compared nothing. Leave it out of a list of rules. If it was the only rule, PyPhi took the first candidate instead of the best, so compute the result again with the default |
 | Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 | `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on |
 | `from pyphi import *` bound the internal modules `cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) |

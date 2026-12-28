@@ -169,8 +169,8 @@ class TestActualCausationLookupAndCausalLinkParity:
         s1 = sub.simulate(s0, 2, seed=0)[1]
         t = pyphi.Transition(sub, s0, s1, (0, 1, 2), (0, 1, 2))
         acc = actual.account(t)
-        cause_acc = actual.directed_account(t, Direction.CAUSE)
-        effect_acc = actual.directed_account(t, Direction.EFFECT)
+        cause_acc = actual.account(t, Direction.CAUSE)
+        effect_acc = actual.account(t, Direction.EFFECT)
         return acc, cause_acc, effect_acc
 
     def test_directed_account_mechanism_lookup(self, accounts):

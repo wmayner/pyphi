@@ -65,37 +65,21 @@ class _ReadOnlyMapping(Mapping[str, Any]):
         return (type(self), (self._data,))
 
 
-# IIT 3.0 — Oizumi/Albantakis/Tononi 2014. Distribution-distance based.
+# IIT 3.0 (Oizumi, Albantakis & Tononi 2014).
 #
-# Tie-resolution paths consulted by the IIT 3.0 code path:
+# Ties: ``mip_tie_resolution`` decides between the partitions of a mechanism and a
+# purview, ``purview_tie_resolution`` between purviews, and ``sia_tie_resolution``
+# between the partitions of a system with the smallest |Φ|. Φ can only be negative
+# with ``ces_measure="SUM_SMALL_PHI"``. No option decides between overlapping
+# systems with the same Φ, and then none of them is a complex.
 #
-#   1. ``mip_tie_resolution`` — mechanism MIP selection
-#      (``formalism.queries._find_mip_single_state`` →
-#      ``resolve_ties.partitions``). Raw φ argmin per Oizumi 2014.
-#   2. ``purview_tie_resolution`` — purview at MICE selection
-#      (``resolve_ties.purviews``). ``["PHI", "PURVIEW_SIZE"]``
-#      matches the canonical PyPhi 1.x ``pyphi_config_3.0.yml``.
-#   3. ``sia_tie_resolution`` — system MIP within a subsystem
-#      (``formalism.iit3._sia_map_reduce`` → ``resolve_ties.iit3_sias``).
-#      The system MIP minimizes |Φ|, which differs from the signed
-#      minimum only for a system-level measure that can be negative
-#      (``ces_measure="SUM_SMALL_PHI"``). The strategy listed here then
-#      breaks ties among the partitions of minimal |Φ|: raw φ argmin
-#      with lex tie-break.
-#   4. Selection of complexes (``condensation.exclusion_cascade``). No
-#      setting affects it: if overlapping systems tie, none of them is a
-#      complex, because IIT 3.0 has no rule for choosing between them.
-#
-# Knobs that have no effect on the IIT 3.0 code path:
-# ``system_phi_measure``, ``specification_measure``,
-# ``system_partition_include_total``, ``relation_computation``,
-# ``state_tie_resolution`` — guarded out at the call boundary or
-# only consumed by 4.0-exclusive code.
-# ``distinction_phi_normalization`` is ``"NONE"``: the 3.0 path never reads
-# ``RIA.normalized_phi`` for any decision, so this skips the per-RIA division.
-# ``shortcircuit_sia`` does NOT gate IIT 3.0's short-circuit logic;
-# 3.0's early-exit conditions live in ``iit3._sia`` independent of
-# the flag.
+# These options have no effect on the results: ``system_phi_measure``,
+# ``specification_measure``, ``system_partition_include_total``,
+# ``relation_computation`` and ``state_tie_resolution``.
+# ``distinction_phi_normalization`` only determines ``normalized_phi``, which IIT 3.0
+# does not use, so ``"NONE"`` saves its computation. ``shortcircuit_sia`` applies to
+# the partitions of mechanisms. The search over the partitions of a system always
+# stops at Φ = 0.
 iit3: Mapping[str, Any] = _ReadOnlyMapping(
     {
         "iit": IITConfig(

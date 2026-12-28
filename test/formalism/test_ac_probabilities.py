@@ -224,6 +224,4 @@ def test_custom_schemes_keep_their_own_distribution_and_zero_semantics(monkeypat
         s is t.effect_system and d is Direction.EFFECT for s, d, _ in calls
     )
     with pytest.raises(FloatingPointError, match="custom"):
-        compute.probability_distance(
-            Decimal("1e-400"), 0.1, alpha_measure=lambda p, q: p - q
-        )
+        compute.probability_distance(Decimal("1e-400"), 0.1, lambda p, q: p - q)

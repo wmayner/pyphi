@@ -19,8 +19,8 @@ from hypothesis import strategies as st
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
+from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi._selection import AcSiaSelectionFold
 from pyphi._selection import ExactSelectionFold
 from pyphi._selection import ReplaySpec
 from pyphi._selection import TolerantSelectionFold
@@ -186,8 +186,6 @@ _exact_cand_st = st.builds(
             ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"),
             ("PHI",),
             ("NORMALIZED_PHI",),
-            ("NONE",),
-            ("NONE", "NORMALIZED_PHI"),
             ("PHI", "PARTITION_LEX"),
         ]
     ),
@@ -200,9 +198,10 @@ def test_exact_selection_fold_matches_reference(
 ) -> None:
     """ExactSelectionFold matches full-list resolve_ties, margin, and runner_up."""
     with config.override(**presets.iit4_2026):
-        strat_arg: Any = "NONE" if strategy == ("NONE",) else list(strategy)
         ref_ties = tuple(
-            resolve_ties.resolve(items, strat_arg, operation=min, exact_partition=True)
+            resolve_ties.resolve(
+                items, list(strategy), operation=min, exact_partition=True
+            )
         )
         ref_winner = ref_ties[0]
         others = [c for c in items if c is not ref_winner]
@@ -394,7 +393,6 @@ _tolerant_cand_st = st.builds(
             ("PHI", "PURVIEW_SIZE"),
             ("NORMALIZED_PHI", "NEGATIVE_PHI"),
             ("PURVIEW_SIZE", "PHI"),
-            ("NONE",),
         ]
     ),
     chunk_size=st.integers(min_value=1, max_value=7),
@@ -408,9 +406,10 @@ def test_tolerant_selection_fold_matches_reference(
     """TolerantSelectionFold matches full-list resolve_ties and margins."""
     with config.override(**presets.iit4_2026):
         op = max if maximize else min
-        strat_arg: Any = "NONE" if strategy == ("NONE",) else list(strategy)
         ref_ties = tuple(
-            resolve_ties.resolve(items, strat_arg, operation=op, exact_partition=False)
+            resolve_ties.resolve(
+                items, list(strategy), operation=op, exact_partition=False
+            )
         )
         ref_winner = ref_ties[0]
         others = [c for c in items if c is not ref_winner]
@@ -455,10 +454,13 @@ def test_iit3_system_partition_fold_matches_reference(
     items: list[_FakeCand],
     chunk_size: int,
 ) -> None:
-    """IIT 3.0 ``|Φ|`` selection fold matches ``resolve_ties.iit3_sias`` and runner-up."""
+    """The fold for IIT 3.0 gives the partitions with the smallest |Φ|, narrowed down by
+    the tie rule, and the runner-up."""
     with config.override(**presets.iit3):
         strategy = tuple(config.formalism.iit.sia_tie_resolution)
-        ref_ties = tuple(resolve_ties.iit3_sias(items, strategy=list(strategy)))
+        smallest = min(abs(item.phi) for item in items)
+        closest = [item for item in items if numerics.eq(abs(item.phi), smallest)]
+        ref_ties = tuple(resolve_ties.sias(closest, strategy=list(strategy)))
         ref_winner = ref_ties[0]
         ref_ru = runner_up_from_candidates(
             items,
@@ -511,38 +513,6 @@ def test_state_fold_positive_beats_zero_within_tolerance() -> None:
         for order in ([zero, tiny], [tiny, zero]):
             res = fold(order)
             assert res.ties == (tiny,)
-
-
-def test_ac_alpha_ties_prunes_staircase_and_fold_matches_reference() -> None:
-    """Slow monotonic α drift prunes stale contenders while matching full-list AC tie."""
-    with config.override(precision=6):
-        # Monotonic descending staircase of steps 5e-7 (< 1e-6 tolerance).
-        cands = [
-            _FakeCand(
-                phi=0.0,
-                normalized_phi=None,
-                signed_normalized_phi=None,
-                partition=_FakePartition(bytes([i])),
-                alpha=1.0 - i * 5e-7,
-            )
-            for i in range(40)
-        ]
-        ref = resolve_ties._resolve_ac_search(cands, resolve_ties.resolve_ac_sia_tie)
-        fold = AcSiaSelectionFold()
-        seq = fold(cands)
-        chunked = _run_chunked_fold(fold, cands, chunk_size=5)
-        assert ref is not None and seq is not None and chunked is not None
-        assert seq.resolved == ref.resolved
-        assert seq.tied_set == ref.tied_set
-        assert chunked.resolved == ref.resolved
-        assert chunked.tied_set == ref.tied_set
-        # Verify incremental pruning kept contenders small during the staircase.
-        acc = fold.create()
-        max_contenders = 0
-        for i, c in enumerate(cands):
-            acc.add(c, i)
-            max_contenders = max(max_contenders, len(acc._contenders))
-        assert max_contenders <= 4
 
 
 def test_custom_tie_strategy_disables_worker_combine_and_matches_reference() -> None:

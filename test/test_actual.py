@@ -1247,27 +1247,23 @@ class TestACMechanismPartitionScheme:
         # Even with the IIT field pinned to the paper-forbidden bipartition
         # family, AC uses its own default JOINT_PARTITION_ALL and returns rho.
         t = self._witness()
-        from pyphi.formalism.actual_causation.compute import _find_mip
-
         with config.override(
             iit=replace(
                 config.formalism.iit, mechanism_partition_scheme="JOINT_BIPARTITION"
             )
         ):
-            ria = _find_mip(t, Direction.CAUSE, (0,), (0, 1))
+            ria = t.find_mip(Direction.CAUSE, (0,), (0, 1))
         assert np.isclose(ria.alpha, np.log2(4 / 3))
 
     def test_iit_field_does_not_affect_ac_but_ac_field_does(self):
         t = self._witness()
-        from pyphi.formalism.actual_causation.compute import _find_mip
-
         # IIT field varies; AC field fixed at the default -> α is constant.
         vals = []
         for iit_scheme in ("JOINT_PARTITION_ALL", "JOINT_BIPARTITION"):
             with config.override(
                 iit=replace(config.formalism.iit, mechanism_partition_scheme=iit_scheme)
             ):
-                vals.append(_find_mip(t, Direction.CAUSE, (0,), (0, 1)).alpha)
+                vals.append(t.find_mip(Direction.CAUSE, (0,), (0, 1)).alpha)
         assert np.isclose(vals[0], vals[1])
 
         # AC field drives the result: bipartition on the AC field gives 0.
@@ -1277,7 +1273,7 @@ class TestACMechanismPartitionScheme:
                 mechanism_partition_scheme="JOINT_BIPARTITION",
             )
         ):
-            assert _find_mip(t, Direction.CAUSE, (0,), (0, 1)).alpha == 0.0
+            assert t.find_mip(Direction.CAUSE, (0,), (0, 1)).alpha == 0.0
 
 
 def test_transition_validates_states_at_construction():
@@ -1354,10 +1350,9 @@ def test_account_honors_allow_neg():
         return sum(float(link.alpha) for link in account)
 
     assert sum_alpha(base) != sum_alpha(neg)
-    directed = actual.directed_account(
-        transition, Direction.CAUSE, allow_neg=True
-    ) + actual.directed_account(transition, Direction.EFFECT, allow_neg=True)
-    assert neg == models.Account(tuple(directed))
+    causes = actual.account(transition, Direction.CAUSE, allow_neg=True)
+    effects = actual.account(transition, Direction.EFFECT, allow_neg=True)
+    assert neg == causes + effects
 
 
 def test_find_mip_resolves_equal_edge_cut_partition_ties():
@@ -1369,8 +1364,6 @@ def test_find_mip_resolves_equal_edge_cut_partition_ties():
     silently dropped the purview from the causal-link search, reporting a
     non-minimal purview).
     """
-    from pyphi.formalism.actual_causation import compute as ac_compute
-
     tpm = np.array(
         [
             [0, 0, 1],
@@ -1387,19 +1380,17 @@ def test_find_mip_resolves_equal_edge_cut_partition_ties():
     transition = actual.Transition(
         Substrate(tpm), (1, 0, 0), (1, 1, 1), (0, 1, 2), (0, 1, 2)
     )
-    ria = ac_compute._find_mip(transition, Direction.EFFECT, (1, 2), (0,))
-    assert ria is not None
-    assert float(ria.alpha) == pytest.approx(0.4150374992788)
+    ria = transition.find_mip(Direction.EFFECT, (1, 2), (0,))
+    assert ria.alpha == pytest.approx(0.4150374992788)
     # The causal link reports the minimal purview, not a larger tied one.
-    link = ac_compute._find_causal_link(transition, Direction.EFFECT, (1, 2))
-    assert tuple(link.purview) == (0,)
+    link = transition.find_causal_link(Direction.EFFECT, (1, 2))
+    assert link.purview == (0,)
 
 
 def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
     """Even if a partition scheme yields the same edge cut twice, the tie
     cascade must resolve to one of the identical-cut survivors instead of
     returning None."""
-    from pyphi.formalism.actual_causation import compute as ac_compute
     from pyphi.partition import all_joint_partitions
     from pyphi.partition import partition_types
 
@@ -1431,7 +1422,7 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
     )
     try:
         with config.override(**{"actual_causation.mechanism_partition_scheme": name}):
-            ria = ac_compute._find_mip(transition, Direction.EFFECT, (1, 2), (0,))
+            ria = transition.find_mip(Direction.EFFECT, (1, 2), (0,))
     finally:
         del partition_types.store[name]
     assert ria is not None
@@ -1439,19 +1430,15 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
 
 @pytest.mark.parametrize("parallel", [False, True])
 def test_account_takes_parallel_and_progress(parallel):
-    """account and directed_account take the parallel and progress options
-    sia takes, and give the same links."""
+    """account takes the parallel and progress options sia takes, and gives the
+    same links."""
     forced = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     transition = examples.prevention_transition()
     reference = actual.account(transition)
     assert len(reference) > 0
     with config.override(parallel_distinction_evaluation=forced):
         got = actual.account(transition, parallel=parallel, progress=False)
-        directed = actual.directed_account(
-            transition, Direction.CAUSE, parallel=parallel, progress=False
-        )
     assert got == reference
-    assert directed == actual.directed_account(transition, Direction.CAUSE)
 
 
 def test_sia_shows_no_progress_bars_for_its_inner_accounts(monkeypatch, capsys):
@@ -1473,8 +1460,8 @@ def test_bidirectional_account_accepts_labeled_restrictions(
     transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
     keys = ("mechanisms", "purviews") if restriction == "both" else (restriction,)
     indexed = {key: [(0,)] for key in keys}
-    cause = actual.directed_account(transition, Direction.CAUSE, **indexed)
-    effect = actual.directed_account(transition, Direction.EFFECT, **indexed)
+    cause = actual.account(transition, Direction.CAUSE, **indexed)
+    effect = actual.account(transition, Direction.EFFECT, **indexed)
     labeled = {key: ["OR"] for key in keys}
 
     account = actual.account(transition, **labeled)
@@ -1501,11 +1488,9 @@ def test_preventive_link_reaches_both_directed_accounts_and_full_account():
         assert mip.alpha == pytest.approx(np.log2(0.1 / 0.5))
         link = transition.find_causal_link(direction, (0,), allow_neg=True)
         assert link.alpha == pytest.approx(mip.alpha)
-        assert list(actual.directed_account(transition, direction, allow_neg=True)) == [
-            link
-        ]
+        assert list(actual.account(transition, direction, allow_neg=True)) == [link]
         assert transition.find_causal_link(direction, (0,)).alpha == 0
-        assert list(actual.directed_account(transition, direction)) == []
+        assert list(actual.account(transition, direction)) == []
 
     assert [link.alpha for link in actual.account(transition, allow_neg=True)] == (
         pytest.approx([np.log2(0.1 / 0.5)] * 2)
@@ -1572,13 +1557,12 @@ def test_signed_mip_probability_boundaries(monkeypatch, p, q, measure, expected)
 def test_signed_partition_minimum_checks_partitions_after_zero(
     monkeypatch, or_and_substrate
 ):
-    from pyphi.formalism.actual_causation.compute import _ac_mechanism_partitions
+    from pyphi.partition import partition_types
 
     transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
     mechanism, purview = (0, 1), (0,)
-    partitions = list(
-        _ac_mechanism_partitions(mechanism, purview, transition.unit_labels)
-    )
+    name = "JOINT_PARTITION_ALL"
+    partitions = list(partition_types[name](mechanism, purview, transition.unit_labels))
     probabilities = iter([0.5, 1.0, 1.0, 0.25])
     partitioned = {id(part): next(probabilities) for part in partitions}
     monkeypatch.setattr(actual.Transition, "probability", lambda *_a: 0.5)
@@ -1587,10 +1571,7 @@ def test_signed_partition_minimum_checks_partitions_after_zero(
         "partitioned_probability",
         lambda _t, _d, partition, **_kw: partitioned[id(partition)],
     )
-    monkeypatch.setattr(
-        "pyphi.formalism.actual_causation.compute._ac_mechanism_partitions",
-        lambda *_a: partitions,
-    )
+    monkeypatch.setitem(partition_types.store, name, lambda *_a: partitions)
 
     default = transition.find_mip(Direction.EFFECT, mechanism, purview)
     signed = transition.find_mip(Direction.EFFECT, mechanism, purview, allow_neg=True)

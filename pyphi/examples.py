@@ -811,6 +811,10 @@ def iit3_2014_fig1a_substrate():
     A = OR(B, C, D), B = AND(A, C), C = XOR(A, B) and E = COPY(B). D and F have no inputs
     and are always OFF next. In the figure, A and E are ON and the other units are OFF:
     state (1, 0, 0, 0, 1, 0).
+
+    Figure 14 gives {A, B} and {B, C} Φ = 0.5. PyPhi gives them 0 and 1, because it holds
+    units outside a system in their current state when it computes causes, and the paper
+    in their actual past state.
     """
     return _gates(
         A=("or", "BCD"),
@@ -962,6 +966,11 @@ def iit3_2014_fig16_substrate():
     F = OR(F, G) and G = AND(F, G). The figure shows A, D, E and F ON: state
     (1, 0, 0, 1, 1, 1, 0). It also has units H to L, which belong to no complex and are
     left out here.
+
+    The figure gives {D, E} and {F, G} Φ = 0.028. PyPhi gives {D, E} Φ = 0, because it
+    holds A in its current state when it computes causes, and the paper in its actual past
+    state. It gives {F, G} Φ = 0.069, because several purviews tie and Φ depends on which
+    of them is used.
     """
     return _gates(
         A=("or", "BC"),

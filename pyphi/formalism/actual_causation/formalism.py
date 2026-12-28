@@ -2,20 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from collections.abc import Iterable
-from dataclasses import dataclass
-from dataclasses import field
-from dataclasses import replace
 from typing import TYPE_CHECKING
-from typing import Any
 from typing import ClassVar
-from typing import TypedDict
 
-from pyphi.conf import config
 from pyphi.direction import Direction
-from pyphi.measures.protocols import DistributionMeasure
-from pyphi.protocols import MechanismPartitionScheme
 
 from . import compute
 
@@ -25,38 +16,8 @@ if TYPE_CHECKING:
     from pyphi.models import AcRepertoireIrreducibilityAnalysis
     from pyphi.models import AcSystemIrreducibilityAnalysis
     from pyphi.models import CausalLink
-    from pyphi.system import System
 
 
-class _Algorithms(TypedDict):
-    """The measure and partition rules used throughout one analysis."""
-
-    alpha_measure: DistributionMeasure
-    mechanism_partition_scheme: MechanismPartitionScheme
-    partitioned_repertoire_scheme: Callable[[System, Direction, Any], Any]
-
-
-def _resolve_ac_measures() -> _Algorithms:
-    """Return the configured measure and partition rules, as functions.
-
-    They are looked up once for an analysis, and the functions themselves are passed
-    to parallel workers.
-    """
-    from pyphi.measures.distribution import resolve_actual_causation_measure
-
-    ac = config.formalism.actual_causation
-    return {
-        "mechanism_partition_scheme": compute.partition_types[
-            ac.mechanism_partition_scheme
-        ],
-        "alpha_measure": resolve_actual_causation_measure(ac.alpha_measure),
-        "partitioned_repertoire_scheme": compute.partitioned_repertoire_schemes[
-            ac.partitioned_repertoire_scheme
-        ],
-    }
-
-
-@dataclass(frozen=True)
 class AC2019Formalism:
     """Actual causation as defined by Albantakis et al. (2019).
 
@@ -73,17 +34,6 @@ class AC2019Formalism:
 
     name: ClassVar[str] = "AC_2019"
     compatible_measures: ClassVar[frozenset[str]] = frozenset({"PMI", "WPMI"})
-    uses_system_phi_measure: ClassVar[bool] = False
-    _resolved: _Algorithms | None = field(default=None, repr=False, compare=False)
-
-    def _for_request(self) -> AC2019Formalism:
-        """Return a copy that keeps the current settings for a series of transitions."""
-        return replace(self, _resolved=self._algorithms())
-
-    def _algorithms(self) -> _Algorithms:
-        # The registered instance stays unbound so the next request sees
-        # configuration changes, even if the previous sweep was interrupted.
-        return self._resolved if self._resolved is not None else _resolve_ac_measures()
 
     def evaluate_account(
         self,
@@ -123,7 +73,6 @@ class AC2019Formalism:
             mechanisms=mechanisms,
             purviews=purviews,
             allow_neg=allow_neg,
-            algorithms=self._algorithms(),
             parallel=parallel,
             progress=progress,
         )
@@ -153,13 +102,7 @@ class AC2019Formalism:
         AcSystemIrreducibilityAnalysis
             The analysis for the minimum information partition.
         """
-        return compute._sia(
-            transition,
-            direction,
-            algorithms=self._algorithms(),
-            parallel=parallel,
-            progress=progress,
-        )
+        return compute._sia(transition, direction, parallel=parallel, progress=progress)
 
     def evaluate_mechanism(
         self,
@@ -190,14 +133,7 @@ class AC2019Formalism:
         AcRepertoireIrreducibilityAnalysis
             The analysis for the minimum information partition.
         """
-        return compute._find_mip(
-            transition,
-            direction,
-            mechanism,
-            purview,
-            allow_neg,
-            **self._algorithms(),
-        )
+        return compute._find_mip(transition, direction, mechanism, purview, allow_neg)
 
     def evaluate_causal_link(
         self,
@@ -231,10 +167,5 @@ class AC2019Formalism:
             actual cause or effect.
         """
         return compute._find_causal_link(
-            transition,
-            direction,
-            mechanism,
-            purviews,
-            allow_neg,
-            **self._algorithms(),
+            transition, direction, mechanism, purviews, allow_neg
         )

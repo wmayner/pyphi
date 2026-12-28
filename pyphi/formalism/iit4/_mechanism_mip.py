@@ -130,19 +130,12 @@ partitions and are tabulated; five over five have 48,001 and are searched, and
 tabulated only if the search cannot decide.
 """
 
-_SUPPORTED_STRATEGIES = frozenset(
-    {
-        "NORMALIZED_PHI",
-        "NEGATIVE_NORMALIZED_PHI",
-        "SIGNED_NORMALIZED_PHI",
-        "PHI",
-        "NEGATIVE_PHI",
-        "PURVIEW_SIZE",
-        "NEGATIVE_PURVIEW_SIZE",
-        "PARTITION_LEX",
-        "NONE",
-    }
-)
+_SUPPORTED_STRATEGIES = resolve_ties.PHI_STRATEGIES | {
+    "PURVIEW_SIZE",
+    "NEGATIVE_PURVIEW_SIZE",
+    "PARTITION_LEX",
+    "NONE",
+}
 """The ``mip_tie_resolution`` components that the search reproduces."""
 
 

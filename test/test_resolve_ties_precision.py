@@ -101,24 +101,6 @@ class TestResolveClustering:
         assert survivors == [b]
 
 
-class TestCascadeClustering:
-    def test_apply_level_clusters_float_keys(self):
-        a, b = _mips((0.3, 0.15, 1), (0.3 + NOISE, 0.15, 2))
-        level = resolve_ties.CascadeLevel(
-            postulate="Integration", op="argmax", key=lambda m: m.phi
-        )
-        assert set(resolve_ties._apply_level([a, b], level)) == {a, b}
-
-    def test_apply_level_exact_for_bytes(self):
-        a, b = _mips((0.3, 0.15, 1), (0.3, 0.15, 2))
-        level = resolve_ties.CascadeLevel(
-            postulate="Determinism",
-            op="argmin",
-            key=lambda m: m.partition.lex_key(),
-        )
-        assert resolve_ties._apply_level([a, b], level) == (a,)
-
-
 @settings(max_examples=example_budget(200), deadline=None)
 @given(
     base=st.floats(min_value=0.01, max_value=10.0, allow_nan=False),
@@ -153,34 +135,6 @@ def test_property_twins_always_coselected(base, n_twins, n_others, seed):
     with IIT_3_CONFIG:
         survivors = set(resolve_ties.partitions(pool, strategy="PHI"))
     assert survivors == set(twins)  # twins are the min tier, all co-selected
-
-
-@dataclass(frozen=True)
-class FakeAcRIA:
-    alpha: float
-    purview: tuple
-    partition: FakePartition
-
-
-class TestAcCascades:
-    def test_causal_link_tie_clusters_alpha(self):
-        # Two purviews with alpha equal up to noise: both must appear in
-        # the tied set (over-determination), not one silently dropped.
-        a = FakeAcRIA(0.2, (0,), FakePartition(b"\x01"))
-        b = FakeAcRIA(0.2 + NOISE, (1,), FakePartition(b"\x02"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_causal_link_tie([a, b], context=ctx)
-        assert set(outcome.tied_set) == {a, b}
-
-    def test_partition_tie_escalates_to_determinism_on_noise_tie(self):
-        # |alpha| tied up to noise -> the cascade must reach the
-        # Determinism (lex) level instead of resolving on the noise.
-        a = FakeAcRIA(0.2, (0,), FakePartition(b"\x02"))
-        b = FakeAcRIA(0.2 + NOISE, (0,), FakePartition(b"\x01"))
-        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_partition_tie([a, b], context=ctx)
-        assert outcome.resolved is b  # lex-smallest partition
-        assert set(outcome.tied_set) == {a, b}
 
 
 class TestMixedIntegerAndFloatKeys:

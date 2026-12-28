@@ -28,7 +28,6 @@ EXPECTED_REGISTRY_CONTENTS = {
         "NEGATIVE_NORMALIZED_PHI",
         "NEGATIVE_PHI",
         "NEGATIVE_PURVIEW_SIZE",
-        "NONE",
         "NORMALIZED_PHI",
         "PARTITION_LEX",
         "PHI",

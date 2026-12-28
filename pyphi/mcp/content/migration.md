@@ -35,6 +35,8 @@ for the 2.0 release candidates. Their markdown sources are under
 | `subsystem.null_concept` / `subsystem.apply_cut(cut)` | `system.null_distinction` / `system.apply_partition(partition)` |
 | `transition.apply_cut(cut)` | `transition.apply_partition(partition)` |
 | `pyphi.actual.events(..., nodes)`; `indices=` on `true_events` / `extrinsic_events` | `subset=nodes`, keyword-only, on all three |
+| `pyphi.actual.directed_account(transition, direction)` | `pyphi.actual.account(transition, direction)` |
+| `transition.find_mice(...)` | `transition.find_causal_link(...)` |
 | `pyphi.convert.b2l`, `sbn2sbs`, and the other short names | the long names (`be2le`, `state_by_unit2state_by_state`, ...) |
 | `subsystem.cause_tpm` / `effect_tpm` (and `proper_*`) (4.0 branch) | `system.cause_marginal` / `effect_marginal` (and `proper_*_marginal`) |
 | `pyphi.jsonify` | `pyphi.serialize` / `pyphi.save` / `pyphi.load` |
@@ -554,7 +556,8 @@ read this section before anything else.
 | `reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
 | `create_substrate(..., labels=)` | `unit_labels=` |
 | `"and_gate"`, `"or_gate"` in `build_substrate` | `"and"`, `"or"` |
-| positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives; positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only |
+| `actual.directed_account(transition, direction)`; `Transition.find_mice` | `actual.account(transition, direction)`; `Transition.find_causal_link` |
+| positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives; positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only, on `actual.account` in place of `directed_account` |
 | `pyphi.substrate.complexes(substrate, state)`, `maximal_complex`, `all_sias`, `irreducible_sias` in the same module | the methods: `substrate.complexes(state)`, ... |
 | `system.all_distinctions()`; `system.forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `system.distinctions()`; `forward_repertoire`, `unconstrained_forward_repertoire`, `forward_probability` with a `Direction` first. The `AttributeError` gives the replacement |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed: an integer in a state is always a position |
@@ -593,6 +596,7 @@ read this section before anything else.
 | `landscape_section(...)` skipped unreachable states by default | raises; `on_unreachable="skip"` |
 | `analyze_trajectory(..., unreachable=...)` / `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` |
 | per-level `parallel_*_evaluation["parallel"] = False` defaults (rc1–rc4) | five recommended levels default to `True`, so `pyphi.config.parallel = True` works uniformly |
+| the tie rule `"NONE"` | removed; leave it out of a list of rules. Results for which it was the only rule can be wrong: compute them again with the default |
 
 The IIT 3.0 and actual-causation methods that dropped unknown keywords
 (`Transition.find_*`, `actual.sia`, `actual.account`, `System.find_mice`,

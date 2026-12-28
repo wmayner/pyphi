@@ -586,8 +586,8 @@ class CauseEffectStructure(
         """
         if system_phi_label(self.config, self.sia) == "Φ":
             raise AttributeError(
-                "IIT 3.0 has no structure integrated information; its Φ is the "
-                "system-level value on `.phi`."
+                "IIT 3.0 has no structure integrated information. Its Φ belongs to "
+                "the system: `sia.phi`."
             )
         return self.sum_phi_distinctions + self.sum_phi_relations
 

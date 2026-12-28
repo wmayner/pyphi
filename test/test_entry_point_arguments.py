@@ -306,7 +306,7 @@ def test_actual_causation_options_are_keyword_only():
     for function, names in [
         (actual.Transition.find_causal_link, ["allow_neg"]),
         (actual.Transition.find_mip, ["allow_neg"]),
-        (actual.directed_account, ["mechanisms", "purviews", "allow_neg"]),
+        (actual.account, ["mechanisms", "purviews", "allow_neg"]),
     ]:
         parameters = inspect.signature(function).parameters
         for name in names:

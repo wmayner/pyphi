@@ -1,0 +1,1 @@
+`pyphi.resolve_ties` no longer has `cascade`, `CascadeLevel`, `CascadeOutcome`, `ResolutionContext`, `NotAComplex`, `resolve_state_tie`, `resolve_complex_tie` and the functions `resolve_ac_…` for actual causation. PyPhi's analyses don't need them any more. How ties are resolved is the same.

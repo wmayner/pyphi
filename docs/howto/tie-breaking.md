@@ -309,7 +309,6 @@ hundreds of millions of others.
 | `PURVIEW_SIZE` | The number of units in the purview |
 | `NEGATIVE_PURVIEW_SIZE` | The same, with the sign reversed |
 | `PARTITION_LEX` | The connections that the partitions cut, in a fixed order |
-| `NONE` | Nothing. Don't use it alone, because PyPhi then takes the first candidate even if it isn't the best. |
 
 A name says what is compared. Whether the largest or the smallest value wins depends on the
 option, so use the `NEGATIVE_` version to prefer the opposite.

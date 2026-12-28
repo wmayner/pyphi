@@ -25,6 +25,7 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import examples
 from pyphi import resolve_ties
+from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.formalism import IITConfig
@@ -498,26 +499,29 @@ class _Iit3Analysis:
         return self.key
 
 
-class TestIit3Sias:
-    def test_keeps_only_the_smallest_absolute_phi(self) -> None:
-        a = _Iit3Analysis(-0.2, b"\x01")
-        b = _Iit3Analysis(0.125, b"\x02")
-        c = _Iit3Analysis(-0.05, b"\x03")
-        for order in itertools.permutations([a, b, c]):
-            assert list(resolve_ties.iit3_sias(order, strategy="NONE")) == [c]
+class TestIit3PartitionSelection:
+    """IIT 3.0 takes the partition whose Φ is closest to 0. The tie rule, here the order
+    of the partitions, decides only among those."""
 
-    def test_opposite_signs_of_equal_magnitude_are_tied(self) -> None:
-        a = _Iit3Analysis(-0.05, b"\x01")
-        b = _Iit3Analysis(0.05 + 3e-16, b"\x02")
-        c = _Iit3Analysis(0.2, b"\x03")
-        for order in itertools.permutations([a, b, c]):
-            assert set(resolve_ties.iit3_sias(order, strategy="NONE")) == {a, b}
+    @staticmethod
+    def _selected(*values: float) -> set[float]:
+        """The Φ that is selected, for every order of the partitions."""
+        analyses = [_Iit3Analysis(v, bytes([i])) for i, v in enumerate(values)]
+        select = iit3_system_partition_fold(strategy=("PARTITION_LEX",))
+        with config.override(**presets.iit3):
+            return {
+                select(order).ties[0].phi for order in itertools.permutations(analyses)
+            }
+
+    def test_smallest_absolute_phi(self) -> None:
+        assert self._selected(-0.2, 0.125, -0.05) == {-0.05}
+
+    def test_values_of_opposite_sign_and_equal_size_tie(self) -> None:
+        assert self._selected(-0.05, 0.05 + 3e-16, 0.2) == {-0.05}
+        assert self._selected(0.05 + 3e-16, -0.05, 0.2) == {0.05 + 3e-16}
 
     def test_zero_wins_over_a_negative_value(self) -> None:
-        a = _Iit3Analysis(-0.2, b"\x01")
-        b = _Iit3Analysis(0.0, b"\x02")
-        for order in ([a, b], [b, a]):
-            assert list(resolve_ties.iit3_sias(order, strategy="NONE")) == [b]
+        assert self._selected(-0.2, 0.0) == {0.0}
 
 
 # Truth value of results
@@ -555,66 +559,3 @@ class TestTruthValue:
             assert examples.basic_system().sia()
         with config.override(**presets.iit3, progress_bars=False):
             assert examples.basic_system().sia()
-
-
-# Actual causation: the signed α
-# -----------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _AcAnalysis:
-    alpha: float
-    key: bytes
-    purview: tuple = (0,)
-
-    @property
-    def partition(self):
-        return self
-
-    def lex_key(self) -> bytes:
-        return self.key
-
-
-class TestAcPartitionTie:
-    """The minimum information partition minimizes a signed difference:
-    the cause or effect information without the partition minus the same
-    with it (Albantakis et al. 2019, Section 2.4, the definition before
-    Eqs. 15 and 16)."""
-
-    @staticmethod
-    def _resolve(analyses):
-        context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        return resolve_ties.resolve_ac_partition_tie(analyses, context=context)
-
-    def test_negative_alpha_is_below_a_small_positive_one(self) -> None:
-        negative = _AcAnalysis(-0.3, b"\x02")
-        positive = _AcAnalysis(0.1, b"\x01")
-        for order in ([negative, positive], [positive, negative]):
-            assert self._resolve(order).resolved is negative
-
-    def test_negative_alpha_is_below_zero(self) -> None:
-        negative = _AcAnalysis(-0.2, b"\x02")
-        zero = _AcAnalysis(0.0, b"\x01")
-        for order in ([negative, zero], [zero, negative]):
-            assert self._resolve(order).resolved is negative
-
-    def test_opposite_signs_are_not_tied(self) -> None:
-        # Equal in magnitude, so tied under an absolute-value key, where the
-        # lexicographic level would then pick ``positive``.
-        negative = _AcAnalysis(-0.2, b"\x02")
-        positive = _AcAnalysis(0.2, b"\x01")
-        for order in ([positive, negative], [negative, positive]):
-            outcome = self._resolve(order)
-            assert outcome.resolved is negative
-            # Decided at the Integration level, not by the fallback.
-            assert outcome.cascade_level == "Integration"
-
-    def test_tie_at_the_signed_minimum_falls_to_the_lexicographic_level(self) -> None:
-        first = _AcAnalysis(-0.2, b"\x01")
-        second = _AcAnalysis(-0.2 + 3e-16, b"\x02")
-        other = _AcAnalysis(0.1, b"\x00")
-        for order in itertools.permutations([first, second, other]):
-            outcome = self._resolve(list(order))
-            assert outcome.resolved is first
-            assert outcome.cascade_level == "Determinism"
-            assert set(outcome.tied_set) == {first, second}

@@ -9,6 +9,7 @@ from pyphi import combinatorics
 from pyphi import partition
 from pyphi import relations
 from pyphi import resolve_ties
+from pyphi._selection import AlphaTies
 from pyphi.models.distinctions import ResolvedDistinctions
 
 
@@ -142,7 +143,7 @@ class AnalyticalRelationsQueries:
 
 
 class TieResolution:
-    """Cascade and φ-object tie resolution throughput."""
+    """Time to find ties among 500 candidates."""
 
     def setup(self) -> None:
         rng = random.Random(99)
@@ -155,14 +156,6 @@ class TieResolution:
             )
             for _ in range(500)
         ]
-        self.ctx = resolve_ties.ResolutionContext("Composition")
-        self.levels = [
-            resolve_ties.CascadeLevel("Integration", "argmax", lambda c: c.phi),
-            resolve_ties.CascadeLevel("Exclusion", "argmax", lambda c: -len(c.purview)),
-        ]
-
-    def time_cascade_500(self) -> None:
-        resolve_ties.cascade(self.candidates, self.levels, context=self.ctx)
 
     def time_resolve_multi_strategy_500(self) -> None:
         list(
@@ -174,4 +167,4 @@ class TieResolution:
         )
 
     def time_ac_alpha_ties_500(self) -> None:
-        resolve_ties._ac_alpha_ties(self.candidates, maximize=True)
+        AlphaTies(maximize=True)(self.candidates)

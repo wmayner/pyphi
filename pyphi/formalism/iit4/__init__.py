@@ -60,6 +60,7 @@ from pyphi.formalism import _distinctions
 from pyphi.formalism._partition_ranges import search_partitions
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
+from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -1580,23 +1581,6 @@ def _apply_ii_cap(
     return sia
 
 
-def _degenerate_sia_reason(system: System) -> NullResultReason | None:
-    """Return why φₛ is zero whatever the partitions, or ``None`` if they must be
-    searched.
-    """
-    if not system:
-        return NullResultReason.NO_SYSTEM
-    if not connectivity.is_strong(system._effective_cm, system.unit_indices):
-        return NullResultReason.NO_STRONG_CONNECTIVITY
-    # Single macro elements have nontrivial bipartitions over their micro elements.
-    if len(system.partition_indices) == 1:
-        if not system._effective_cm[system.unit_indices][system.unit_indices]:
-            return NullResultReason.MONAD_WITH_NO_SELFLOOP
-        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
-            return NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
-    return None
-
-
 def _try_factored_upper_bound_sia(
     system: System,
     *,
@@ -1920,13 +1904,6 @@ def _search_sia(  # noqa: C901
     if system_state is not None:
         system_state = prepare_system_state(system, system_state, directions)
 
-    # Check for degenerate cases
-    # =========================================================================
-    # Phi is necessarily zero if the system is:
-    #   - not strongly connected;
-    #   - empty;
-    #   - an elementary micro mechanism (i.e. no nontrivial bipartitions).
-    # So in those cases we immediately return a null SIA.
     def _null_sia(**kwargs):
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
@@ -1936,10 +1913,9 @@ def _search_sia(  # noqa: C901
             **kwargs,
         )
 
-    degenerate_reason = _degenerate_sia_reason(system)
-    if degenerate_reason is not None:
-        return _null_sia(reasons=[degenerate_reason])
-    # =========================================================================
+    reason = reason_for_zero_phi(system)
+    if reason is not None:
+        return _null_sia(reasons=[reason])
 
     scheme_partitions = partitions is None
     factored_result = _try_factored_upper_bound_sia(
@@ -2229,22 +2205,19 @@ def _resolve_pair_sias(
     partitions. A single search and a campaign that divides the partitions both use
     this function, so they select the same pair.
     """
-    # Apply the per-state max-min cascade at the Integration level.
-    # The Composition step of the cascade requires a ``big_phi`` value
-    # on each per-pair SIA (CES Φ), which the SIA does not carry; the
-    # Integration budget keeps that key out of the resolver's read
-    # path.
-    ctx = resolve_ties.ResolutionContext(max_escalation_level="Integration")
-    outcome = resolve_ties.resolve_state_tie(per_pair_sias, context=ctx)
-    chosen_key = outcome.resolved
-    # If φₛ alone decides, nothing is tied. The outcome then lists every pair
-    # that was compared.
-    tied_keys: list = [] if chosen_key is not None else list(outcome.tied_set)
+    # numerics: exact — zero does not tie with a positive φₛ, however small.
+    positive = [key for key, sia in per_pair_sias.items() if sia.phi > 0]
+    candidates = positive or list(per_pair_sias)
+    # numerics: exact — ties are measured from the largest value itself.
+    best = max(float(per_pair_sias[key].phi) for key in candidates)
+    tied_keys: list = [
+        key for key in candidates if numerics.eq(float(per_pair_sias[key].phi), best)
+    ]
     alternatives: tuple[StatePair, ...] = tuple(tied_keys)
+    chosen_key = tied_keys[0] if len(tied_keys) == 1 else None
     information_violation = False
     winners: list = []
     if chosen_key is None:
-        assert tied_keys, "cascade outcome has neither winner nor ties"
         # S1: readings tied at φ_s escalate to Composition (Φ) — but only
         # among readings that exist. When every tied reading has φ_s = 0
         # the system is not a complex under any of them; nothing remains
@@ -2319,17 +2292,7 @@ def _resolve_pair_sias(
         original_cause=system_state.cause,
         original_effect=system_state.effect,
     )
-    # Only readings genuinely tied with the winner at φ_s are ties; the
-    # other evaluated specified-state readings lost the cascade outright.
-    # numerics: tolerant — same equality the cascade's argmax uses.
-    mip_sia.set_ties(
-        tuple(
-            pair_sia
-            for pair_sia in per_pair_sias.values()
-            if bool(pair_sia) == bool(mip_sia)
-            and numerics.eq(float(pair_sia.phi), float(mip_sia.phi))
-        )
-    )
+    mip_sia.set_ties(tuple(per_pair_sias[key] for key in alternatives))
     return mip_sia
 
 

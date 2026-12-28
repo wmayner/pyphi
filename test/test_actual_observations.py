@@ -16,7 +16,6 @@ from pyphi import utils
 from pyphi import validate
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.formalism.actual_causation import compute
-from pyphi.formalism.actual_causation import formalism
 from pyphi.models.partitions import concise_partition
 from pyphi.serialize import convert
 
@@ -109,24 +108,17 @@ def test_events_of_some_units_or_mechanisms(transition):
 def test_extrinsic_events_reuse_the_scope_without_materializing_it(
     transition, monkeypatch
 ):
-    calls = []
-    original = formalism._resolve_ac_measures
-
-    def record(*args, **kwargs):
-        calls.append(original(*args, **kwargs))
-        return calls[-1]
+    seen = []
 
     def inspect(_fn, groups, **kwargs):
         assert not isinstance(groups, (list, tuple))
         assert kwargs["total"] == 3
-        assert tuple(groups) == ((0,), (1,), (0, 1))
-        assert kwargs["map_kwargs"]["alpha_measure"] is calls[0]["alpha_measure"]
+        seen.append(tuple(groups))
         return []
 
-    monkeypatch.setattr(formalism, "_resolve_ac_measures", record)
     monkeypatch.setattr(compute, "map_reduce", inspect)
     actual.extrinsic_events(transition.substrate, X, X, X, subset=UNITS)
-    assert len(calls) == 1
+    assert seen == [((0,), (1,), (0, 1))] * 2
 
 
 def test_account_of_some_mechanisms_and_purviews(transition):
@@ -151,7 +143,7 @@ def test_unrestricted_account_supplies_total_without_materializing(monkeypatch):
         return []
 
     monkeypatch.setattr(compute, "map_reduce", inspect)
-    actual.directed_account(t, Direction.EFFECT)
+    actual.account(t, Direction.EFFECT)
 
 
 def test_single_link_and_account_accept_the_same_singleton_filters(transition):
@@ -159,7 +151,7 @@ def test_single_link_and_account_accept_the_same_singleton_filters(transition):
     assert expected
     for filters in (["OR"], [0], [("OR",)], [(0,)]):
         assert transition.find_actual_effect((0,), purviews=filters) == expected
-        account = actual.directed_account(
+        account = actual.account(
             transition, Direction.EFFECT, mechanisms=["OR"], purviews=filters
         )
         assert account["OR"] == expected
@@ -167,7 +159,7 @@ def test_single_link_and_account_accept_the_same_singleton_filters(transition):
 
 @pytest.mark.parametrize("invalid", [True, None, "cause", 3, []])
 def test_invalid_directions_fail_at_the_public_boundary(transition, invalid):
-    for query in (actual.account, actual.directed_account, actual.sia):
+    for query in (actual.account, actual.sia):
         with pytest.raises(ValueError, match="direction"):
             query(transition, invalid)
     for query in (actual.nexus, actual.causal_nexus):
@@ -204,8 +196,8 @@ def test_duplicate_filters_are_removed_before_dispatch(transition, monkeypatch):
 
 
 def test_account_identity_on_construction_addition_and_decoding(transition):
-    causes = actual.directed_account(transition, Direction.CAUSE, mechanisms=[0])
-    effects = actual.directed_account(transition, Direction.EFFECT, mechanisms=[0])
+    causes = actual.account(transition, Direction.CAUSE, mechanisms=[0])
+    effects = actual.account(transition, Direction.EFFECT, mechanisms=[0])
     merged = causes + effects
     assert type(merged) is models.Account
     assert (effects + effects).get("OR") is effects[0]
@@ -228,33 +220,6 @@ def test_account_identity_on_construction_addition_and_decoding(transition):
     conflict = type(wire)((*wire.causal_links, convert.to_schema(alternative)))
     with pytest.raises(ValueError, match="Conflicting"):
         convert.from_schema(conflict)
-
-
-def test_query_resolves_algorithms_once_for_all_partitions_and_transitions(
-    transition, monkeypatch
-):
-    calls = []
-    original = formalism._resolve_ac_measures
-
-    def resolve(*args, **kwargs):
-        choices = original(*args, **kwargs)
-        calls.append(choices)
-        return choices
-
-    monkeypatch.setattr(formalism, "_resolve_ac_measures", resolve)
-    result = actual.causal_nexus(transition.substrate, X, X)
-    assert result.alpha == pytest.approx(2)
-    assert len(calls) == 1
-    assert set(calls[0]) == {
-        "alpha_measure",
-        "partitioned_repertoire_scheme",
-        "mechanism_partition_scheme",
-    }
-    assert all(callable(scheme) for scheme in calls[0].values())
-    assert {(p.cause_indices, p.effect_indices) for p in result.nexus_ties} == {
-        ((0,), (0,)),
-        ((1,), (1,)),
-    }
 
 
 def test_support_is_local_to_the_observed_effects_and_background():
@@ -331,7 +296,7 @@ def test_distinct_cuts_match_dense_masks_in_first_seen_order(direction):
     t = actual.Transition(substrate, state, state, (0, 2, 4), (1, 4))
     expected = {}
     for d in Direction.both() if direction is Direction.BIDIRECTIONAL else (direction,):
-        for inner in compute._ac_mechanism_partitions(
+        for inner in compute.all_joint_partitions(
             t.mechanism_indices(d), t.purview_indices(d), t.unit_labels
         ):
             cut = models.DirectedJointPartition(d, inner, t.unit_labels)
@@ -348,7 +313,9 @@ def test_directional_cuts_only_deduplicate_custom_schemes(
             yield inner
             yield inner
 
-    custom = list(compute._get_partitions(transition, direction, repeated))
+    with monkeypatch.context() as patch:
+        patch.setitem(compute.partition_types.store, "JOINT_PARTITION_ALL", repeated)
+        custom = list(compute._get_partitions(transition, direction))
     assert len(custom) == 9
 
     def forbidden(*args):

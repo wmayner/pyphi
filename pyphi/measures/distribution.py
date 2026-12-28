@@ -1227,27 +1227,6 @@ def resolve_distribution_measure(name: str) -> DistributionMeasure:
     return _resolve(name, "distribution", distribution_measures)
 
 
-def resolve_actual_causation_measure(name: str) -> DistributionMeasure:
-    """Return the measure for actual causation that is registered under a name.
-
-    Parameters
-    ----------
-    name : str
-        The name of a measure in :data:`actual_causation_measures`.
-
-    Returns
-    -------
-    callable
-        The measure.
-
-    Raises
-    ------
-    ValueError
-        If no actual causation measure has that name.
-    """
-    return _resolve(name, "actual-causation", actual_causation_measures)
-
-
 @functools.cache
 def _distribution_measure_params(
     func: Callable[..., object],

@@ -52,15 +52,20 @@ import numpy as np
 
 from . import connectivity
 from . import exceptions
-from . import resolve_ties
 from . import utils
 from . import validate
+from ._selection import AlphaTies
 from ._units import NonemptySubsets
 from ._units import coerce_units
 from ._units import unit_groups
 from .conf import config
 from .core import repertoire_algebra
 from .direction import Direction
+from .formalism.actual_causation import _probability
+from .formalism.actual_causation.compute import _configured_repertoire_scheme
+from .formalism.actual_causation.compute import _partitioned_repertoire_product
+from .formalism.actual_causation.compute import probability_distance
+from .formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
 from .models import Event
 from .models import NullCut
 from .models import _null_ac_sia
@@ -71,13 +76,12 @@ from .substrate import Substrate
 from .system import System
 
 if TYPE_CHECKING:
-    from pyphi.formalism.base import ActualCausationFormalism
+    from .formalism.base import ActualCausationFormalism
 
 __all__ = [
     "Transition",
     "account",
     "causal_nexus",
-    "directed_account",
     "events",
     "extrinsic_events",
     "nexus",
@@ -528,8 +532,6 @@ class Transition(Serializable):
             If the mechanism or the purview is not on its side of the transition
             (see :class:`Transition`).
         """
-        from pyphi.formalism.actual_causation import _probability
-
         direction, mechanism, purview = self._repertoire_inputs(
             direction, mechanism, purview
         )
@@ -617,10 +619,7 @@ class Transition(Serializable):
         )
 
     def _ratio(self, direction, mechanism, purview):
-        # Use the pointwise mutual information
-        from pyphi.formalism.actual_causation._probability import for_ratio
-        from pyphi.formalism.actual_causation.compute import probability_distance
-
+        for_ratio = _probability.for_ratio
         mechanism, purview = self._coerce_units(mechanism), self._coerce_units(purview)
         return probability_distance(
             for_ratio(self.probability, direction, mechanism, purview),
@@ -707,13 +706,8 @@ class Transition(Serializable):
             :meth:`repertoire` returns.
         """
         direction = validate._coerce_direction(direction)
-        from pyphi.formalism.actual_causation.compute import _resolve_repertoire_scheme
-
-        partitioned_repertoire_scheme = _resolve_repertoire_scheme(
-            partitioned_repertoire_scheme
-        )
-        system = self.system[direction]
-        return partitioned_repertoire_scheme(system, direction, partition)
+        scheme = partitioned_repertoire_scheme or _configured_repertoire_scheme()
+        return scheme(self.system[direction], direction, partition)
 
     def partitioned_probability(
         self,
@@ -745,28 +739,13 @@ class Transition(Serializable):
             If a positive probability falls below the normal float range. α can still
             be computed in that case.
         """
-        from pyphi.formalism.actual_causation import _probability
-        from pyphi.formalism.actual_causation.compute import (
-            _partitioned_repertoire_product,
-        )
-        from pyphi.formalism.actual_causation.compute import _resolve_repertoire_scheme
-
         direction = validate._coerce_direction(direction)
-        partitioned_repertoire_scheme = _resolve_repertoire_scheme(
-            partitioned_repertoire_scheme
-        )
-        if partitioned_repertoire_scheme is _partitioned_repertoire_product:
-            return _probability.partitioned(
-                self.system[direction],
-                direction,
-                partition,
-                self.purview_state(direction),
-            )
-        repertoire = self.partitioned_repertoire(
-            direction,
-            partition,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-        )
+        scheme = partitioned_repertoire_scheme or _configured_repertoire_scheme()
+        system = self.system[direction]
+        if scheme is _partitioned_repertoire_product:
+            state = self.purview_state(direction)
+            return _probability.partitioned(system, direction, partition, state)
+        repertoire = scheme(system, direction, partition)
         return self.state_probability(direction, repertoire, partition.purview)
 
     def _coerce_units(self, nodes):
@@ -957,10 +936,6 @@ class Transition(Serializable):
             Direction.EFFECT, mechanism, purviews, allow_neg=allow_neg
         )
 
-    def find_mice(self, *args, **kwargs):
-        """The same as :meth:`find_causal_link`, with the same arguments."""
-        return self.find_causal_link(*args, **kwargs)
-
 
 # =============================================================================
 # Accounts
@@ -968,63 +943,8 @@ class Transition(Serializable):
 
 
 def _active_ac_formalism() -> "ActualCausationFormalism":
-    """The actual-causation formalism that the configuration selects.
-
-    This is the entry of ``ACTUAL_CAUSATION_FORMALISM_REGISTRY`` named by
-    ``config.formalism.actual_causation.version``.
-    """
-    from pyphi.conf import config
-    from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
-
+    """The version of actual causation that the configuration selects."""
     return ACTUAL_CAUSATION_FORMALISM_REGISTRY[config.formalism.actual_causation.version]
-
-
-def _sweep_formalism() -> "ActualCausationFormalism":
-    """Reuse one algorithm selection if the registered formalism supports it."""
-    formalism = _active_ac_formalism()
-    bind = getattr(formalism, "_for_request", None)
-    return formalism if bind is None else bind()
-
-
-def directed_account(
-    transition,
-    direction,
-    *,
-    mechanisms=None,
-    purviews=None,
-    allow_neg=False,
-    parallel=None,
-    progress=None,
-):
-    """The causal links of a transition in one direction.
-
-    This is :func:`account` with ``direction`` required.
-
-    Parameters
-    ----------
-    transition : Transition
-        The transition to analyze.
-    direction : Direction
-        ``CAUSE`` for the actual causes, ``EFFECT`` for the actual effects.
-        ``BIDIRECTIONAL`` gives the whole account.
-    mechanisms, purviews, allow_neg, parallel, progress
-        As in :func:`account`.
-
-    Returns
-    -------
-    DirectedAccount or Account
-        A :class:`~pyphi.models.DirectedAccount`, or an
-        :class:`~pyphi.models.Account` when ``direction`` is ``BIDIRECTIONAL``.
-    """
-    return account(
-        transition,
-        direction,
-        mechanisms=mechanisms,
-        purviews=purviews,
-        allow_neg=allow_neg,
-        parallel=parallel,
-        progress=progress,
-    )
 
 
 def account(
@@ -1202,9 +1122,8 @@ def _nexus_candidates(substrate, before_state, after_state, direction):
     """The analyses of the transitions with positive 𝒜, each computed once."""
     validate.is_substrate(substrate)
     candidates = transitions(substrate, before_state, after_state)
-    formalism = _sweep_formalism()
-    analyses = (formalism.evaluate_system(t, direction) for t in candidates)
-    return filter(None, analyses)
+    formalism = _active_ac_formalism()
+    return filter(None, (formalism.evaluate_system(t, direction) for t in candidates))
 
 
 def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONAL):
@@ -1275,13 +1194,10 @@ def causal_nexus(
     log.info("Calculating causal nexus...")
     direction = validate._coerce_direction(direction, allow_bi=True)
     candidates = _nexus_candidates(substrate, before_state, after_state, direction)
-    outcome = resolve_ties._resolve_ac_search(
-        candidates, resolve_ties.resolve_ac_nexus_tie
-    )
-    if outcome is not None:
-        result = outcome.resolved
-        assert result is not None, "causal-nexus cascade returned no winner"
-        result.set_nexus_ties(sorted(outcome.tied_set, reverse=True))
+    ties = AlphaTies(maximize=True)(candidates)
+    if ties:
+        result = min(ties, key=lambda s: (-s.size, s.cause_indices, s.effect_indices))
+        result.set_nexus_ties(sorted(ties, reverse=True))
     else:
         null_transition = Transition(substrate, before_state, after_state, (), ())
         result = _null_ac_sia(null_transition, direction)
@@ -1343,7 +1259,7 @@ def events(
     next_state = validate._coerce_state(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
-    formalism = _sweep_formalism()
+    formalism = _active_ac_formalism()
     past = Transition(substrate, previous_state, current_state, nodes, nodes)
     future = Transition(substrate, current_state, next_state, nodes, nodes)
     causes = formalism.evaluate_account(past, Direction.CAUSE, mechanisms=mechanisms)

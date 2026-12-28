@@ -49,9 +49,9 @@ class IIT3Formalism:
     # between states, the number of units whose states differ.
     #
     # SUM_SMALL_PHI is a signed difference and can be negative. The system
-    # MIP is the partition of smallest |Φ| (``resolve_ties.iit3_sias``), the
-    # reported Φ keeps its sign, and a system is irreducible only if its Φ
-    # is positive, so a negative Φ at the MIP means reducible.
+    # MIP is the partition of smallest |Φ|, the reported Φ keeps its sign, and
+    # a system is irreducible only if its Φ is positive, so a negative Φ at the
+    # MIP means reducible.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset(
         {"EMD", "SUM_SMALL_PHI"}
     )
@@ -68,7 +68,7 @@ class IIT3Formalism:
     # or purview -- so SIA-level tie strategies reading those attributes have
     # nothing to read.
     compatible_sia_tie_strategies: ClassVar[frozenset[str] | None] = frozenset(
-        {"PHI", "NEGATIVE_PHI", "PARTITION_LEX", "NONE"}
+        {"PHI", "NEGATIVE_PHI", "PARTITION_LEX"}
     )
     # IIT 3.0 has no specified-state phase, so specification_measure is never
     # consulted.
@@ -252,10 +252,10 @@ class IIT3Formalism:
         if state is not None and satisfies_stateful_distribution_measure(
             mechanism_measure
         ):
-            if isinstance(state, StateSpecification):
-                state = state.state
             kwargs["state"] = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
-                state, system.substrate.state_space, purview
+                state.state if isinstance(state, StateSpecification) else state,
+                system.substrate.state_space,
+                purview,
             )
         phi = repertoire_distance(
             repertoire,

@@ -22,6 +22,7 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.models.explanation import NullResultReason
 from pyphi.utils import all_states
+from test import example_substrates
 
 
 def _noisy_xor_substrate(p: float = 0.85) -> Substrate:
@@ -349,3 +350,17 @@ def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset
                 assert sia.pre_specificity_phi == pytest.approx(0.147957, abs=1e-5)
                 assert sia.state_tie is not None
                 assert sia.state_tie.status == "nonunique"
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "loky"])
+def test_tied_states_give_the_same_result_every_time(parallel, forced_dispatch):
+    """Fifty searches agree with the same sequential reference."""
+    substrate = example_substrates.and_xor_substrate()
+    with config.override(**presets.iit4_2026, parallel=False):
+        baseline = System(substrate, (0, 1)).sia()
+        assert len(baseline.system_state.cause.ties) == 2
+        with forced_dispatch() if parallel else config.override(parallel=False):
+            for _ in range(50):
+                result = System(substrate, (0, 1)).sia()
+                assert result == baseline
+                assert result.phi == baseline.phi
