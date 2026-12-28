@@ -14,6 +14,7 @@ from pyphi.cost import estimate_analysis
 from pyphi.cost import partition_sweep_count
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
+from pyphi.scope import CESScope
 from test.conftest import IIT_3_CONFIG
 from test.example_substrates import majority_ring_substrate
 
@@ -231,6 +232,41 @@ class TestBudget:
         assert est.purview_evaluations is not None
         assert est.purview_evaluations < 98
         assert est.mechanism_partition_sweeps < 1102
+
+    @pytest.mark.parametrize("scheme", ["JOINT_PARTITION_ALL", "ONLY_ONE_PARTITION"])
+    def test_counts_reached_before_the_limit_are_kept(self, scheme, monkeypatch):
+        """A count that stops early is a lower bound that grows with the limit.
+
+        Checked with a scope, and for a partition scheme without a formula.
+        """
+        from pyphi import partition
+        from test.golden.perf_fixtures import noisy_ring
+
+        def one_partition(mechanism, purview, unit_labels=None):
+            yield mechanism, purview
+
+        monkeypatch.setitem(
+            partition.partition_types.store, "ONLY_ONE_PARTITION", one_partition
+        )
+        ring = noisy_ring(6, seed=0)
+        scope = CESScope.up_to_order(3) if scheme == "JOINT_PARTITION_ALL" else None
+        with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
+            exact = estimate_analysis(ring, scope=scope)
+            partial = [
+                estimate_analysis(ring, scope=scope, limit=limit)
+                for limit in (100, 200, 400)
+            ]
+        assert exact.walk_capped is False
+        assert all(est.walk_capped for est in partial)
+        assert all(est.mechanisms == exact.mechanisms for est in partial)
+        for counted in (
+            "purview_evaluations",
+            "mechanism_partition_sweeps",
+            "total_units",
+        ):
+            values = [getattr(est, counted) for est in (*partial, exact)]
+            assert values[0] > 0
+            assert values == sorted(set(values))
 
     def test_exact_system_count_exceeds_budget_without_enumerating(self, monkeypatch):
         import pyphi.partition

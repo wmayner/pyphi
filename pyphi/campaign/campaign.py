@@ -197,7 +197,7 @@ class Campaign(Displayable, ToPandasMixin):
             task.
         infeasible_threshold : float, optional
             Warn about each cell whose estimated cost is above this many work
-            units. Default ``1e9``.
+            units, or could not be counted completely. Default ``1e9``.
         strict : bool, optional
             If True, such a cell is an error instead of a warning. Default
             False.
@@ -214,8 +214,9 @@ class Campaign(Displayable, ToPandasMixin):
         Raises
         ------
         ValueError
-            If an argument is invalid, no cells result from the axes, or a cell
-            is above ``infeasible_threshold`` and ``strict`` is True.
+            If an argument is invalid, no cells result from the axes, or
+            ``strict`` is True and a cell is above ``infeasible_threshold`` or
+            could not be counted.
         """
         return plan_sweep(
             substrates,
