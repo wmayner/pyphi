@@ -24,8 +24,9 @@ partition shows that the mechanism or system is reducible, so only the first is
 recorded.
 
 Other ties follow a fixed rule. Tied specified states of a system are compared
-by φₛ and then by Φ, and tied causes or effects of a mechanism are chosen so that
-the Φ of the whole structure is largest (Albantakis et al. 2023, S1 Text).
+by φₛ and then by Φ. In a cause-effect structure, the causes or effects of a
+mechanism that are still tied after these options are chosen so that the Φ of
+the whole structure is largest (Albantakis et al. 2023, S1 Text).
 
 See :doc:`/howto/tie-breaking` for worked examples.
 """

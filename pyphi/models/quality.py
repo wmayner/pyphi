@@ -17,8 +17,9 @@ class SystemQuality(TypedDict):
     state_tie_status : str or None
         What happened to specified states that tied in φₛ. ``"resolved"``: one of
         them gives the largest Φ. ``"extrinsic"``: several do, and their structures
-        differ only in the names of the units. ``"nonunique"``: several do, and
-        their structures differ in other ways, so φₛ is set to 0.
+        differ only in the names of the units and of their states.
+        ``"nonunique"``: several do, and their structures differ in other ways, so
+        φₛ is set to 0.
         ``"inapplicable"``: their Φ was not compared, for example because φₛ is 0.
         ``None``: there was no tie.
     system_fingerprint : str or None

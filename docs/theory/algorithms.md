@@ -17,6 +17,7 @@ are 3.8 billion partitions of the system alone. PyPhi finds the same results wit
 work. This page explains how, for readers who want to check the methods or work on the
 code. You don't need it to use PyPhi.
 
+(exact-comparison)=
 ## What "exact" means
 
 By default, PyPhi is exact in this sense: $\varphi_s$, and the $\varphi$ of each mechanism's
@@ -24,10 +25,40 @@ cause and effect, are the same as if every candidate had been evaluated. It skip
 candidate only if it has proved that these values can't change.
 
 The probabilities and the results are ordinary double-precision numbers. When two
-candidates are so close that rounding could change their order, or when a value is close to
+partitions are so close that rounding could change their order, or when a value is close to
 zero, PyPhi repeats the comparison with exact fractions. If that can't decide it either,
-PyPhi raises an error rather than guess. The fractions are those of the probabilities as the
-computer stores them.
+PyPhi raises an error rather than guess.
+
+The fractions are those of the probabilities as the computer stores them, and most decimal
+numbers, such as 0.3, are stored with a tiny error. Partitions that tie on paper can
+therefore differ, even in an exact comparison. For this reason, a partition ties with the one
+that has the lowest normalized $\varphi$, $m$, if its own is higher by no more than
+
+$$
+\max\bigl(10^{-14}\,|m|,\; \min(5 \times 10^{-16}\,p,\; 10^{-6}\,|m|)\bigr),
+$$
+
+where $p$ is the probability of the specified state, which multiplies the logarithm in the
+{doc}`definition <system-integration>` of $\varphi$. Zero ties only with zero, and a negative
+value only with a negative one. This rule is for the partitions of IIT 4.0. All other values
+are compared to `config.numerics.precision` decimal places ({doc}`ties`).
+
+In this example, two units copy each other's state with 30% noise. Cutting one of the two
+connections has the same normalized $\varphi$ as cutting both, but the computer stores 0.3 and
+1 − 0.7 as different numbers. PyPhi finds the tie, and takes the partition with the larger
+$\varphi$, which cuts both:
+
+```{code-cell} python
+import numpy as np
+import pyphi
+
+p_on = np.array([[0.3, 0.3], [0.3, 0.7], [0.7, 0.3], [0.7, 0.7]])
+sia = pyphi.analyze(pyphi.Substrate(p_on), (1, 0), compute="sia")
+
+print("φ_s:", round(float(sia.phi), 6))
+print("connections cut:", sia.partition.num_connections_cut())
+print("margin to the next partition:", sia.partition_margin)
+```
 
 For IIT 4.0, two settings give up exactness: `mip_search="UPPER_BOUND"`, which is described
 {ref}`below <faster-search>`, and `allow_greedy_composition`
@@ -99,10 +130,9 @@ of these arguments applies:
 
 The last argument shows that such a purview can't win, but its $\varphi$ can be positive and
 even equal to the best one. PyPhi leaves out purviews with unconnected units before it
-compares the others, so `purview_margin` doesn't take them into account
-({ref}`missing-margins`), and a tie with one of them goes unnoticed. If a unit always
-goes to the same state, Φ can therefore depend on
-{ref}`whether you declare the connections <substrate-connections>`.
+compares the others, so they don't count as ties, and `purview_margin` doesn't take them into
+account ({ref}`missing-margins`). It finds the connections in the probabilities, so
+{ref}`whether you declare them <substrate-connections>` makes no difference.
 
 (tie-early-stop)=
 ## When a partition counts as zero
@@ -118,9 +148,6 @@ this example one partition makes no difference at all, and the next best one cos
 $10^{-13}$:
 
 ```{code-cell} python
-import numpy as np
-import pyphi
-
 a, b, e = 0.25, 0.875, 3 * 2.0**-44
 tpm = np.array([
     [a, a, a],
@@ -140,8 +167,8 @@ print("φ_s:", sia.phi)
 print("margin to the next partition:", sia.partition_margin)
 ```
 
-`sia.tied_selections` still lists this partition as tied, because it compares values to 13
-decimal places.
+`sia.tied_selections` still lists this partition as tied, because it compares the margin with
+zero to 13 decimal places.
 
 ```{note}
 Passing `formalism=` to {func}`pyphi.analyze` sets all options of that version, including

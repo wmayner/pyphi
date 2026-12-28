@@ -346,23 +346,21 @@ def _format_clique_phi(clique: tuple[ExcludedCandidate, ...]) -> str:
 
 
 class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
-    """The non-overlapping complexes of a substrate, together with any
-    overlapping tie cliques that failed exclusion.
+    """The complexes of a substrate in one state, and the systems that tied.
 
-    Subclasses :class:`tuple` of :class:`Complex` objects in descending-φₛ
-    order, so indexing, unpacking, iteration, length, truthiness, and
-    equality with plain tuples work unchanged. When overlapping candidates
-    tie at φₛ and still tie at Φ (or under IIT 3.0, tie at Φ in a
-    multi-candidate clique), none of them qualifies as a complex;
-    :attr:`ties` records those dropped cliques even when the accepted
-    complexes are empty.
+    This is a tuple of :class:`Complex` objects, from the largest φₛ to the
+    smallest, and can be used like any other tuple. The complexes do not overlap.
+
+    If systems that share units tie for the largest φₛ and then also in Φ, none of
+    them is a complex. IIT 3.0 has no rule for ties, so there none of them is a
+    complex as soon as they tie in Φ. :attr:`ties` lists these systems, also if
+    there are no complexes.
 
     Attributes
     ----------
     ties : tuple[tuple[ExcludedCandidate, ...], ...]
-        Cliques of overlapping candidates that failed the exclusion
-        postulate, in exclusion-round order. Each clique is a tuple of
-        :class:`ExcludedCandidate` records ordered by ``unit_indices``.
+        The groups of systems that tied, in the order in which the search found them.
+        Each group is ordered by the indices of the units.
     """
 
     ties: tuple[tuple[ExcludedCandidate, ...], ...]

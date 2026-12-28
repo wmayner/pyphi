@@ -794,9 +794,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Returns
         -------
-        tuple[Complex, ...]
-            The complexes, from the largest φₛ to the smallest. It is empty if no system
-            has φₛ > 0.
+        Complexes
+            A tuple of the complexes, from the largest φₛ to the smallest. It is empty if
+            no system has φₛ > 0. Its ``ties`` attribute lists systems that share units
+            and tied, so that none of them is a complex.
 
         Notes
         -----

@@ -399,10 +399,9 @@ class SystemIrreducibilityAnalysis(
     or negative, since that proves that φₛ = 0 for the specified state
     (``shortcircuit_sia``). ``signed_phi`` is then the value over that partition,
     which can depend on the order of the units. Set ``shortcircuit_sia=False`` to
-    compare all the partitions. Even then, partitions that sever different
-    numbers of connections can tie exactly on a negative signed normalized φ, and
-    the order of the units decides which ``signed_phi`` is reported. See
-    :ref:`tie-early-stop`.
+    compare all the partitions. The analysis then has the one with the lowest
+    signed normalized φ, and ``signed_phi`` does not depend on the order of the
+    units. See :ref:`tie-early-stop`.
 
     The constructor takes signed values as ``phi`` and ``normalized_phi``. It
     keeps them as ``signed_phi`` and ``signed_normalized_phi``, and sets ``phi``
@@ -2539,8 +2538,8 @@ def _escalate_state_tie_to_composition(
     The state whose cause-effect structure has the largest Φ is selected (Albantakis
     et al. 2023, S1 Text). If several have the largest Φ, the tie is acceptable when
     their structures are isomorphic, that is, identical up to a relabeling of the
-    units. Otherwise the system violates the information postulate and does not
-    qualify as a complex.
+    units and of the states of each unit. Otherwise the system violates the
+    information postulate and does not qualify as a complex.
 
     The distinctions are computed once. For each state, the congruent ones are
     selected and their relations are summed in closed form.

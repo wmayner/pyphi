@@ -11,33 +11,26 @@ kernelspec:
 
 # Ties
 
-An IIT analysis makes a sequence of discrete choices. A system specifies *one*
-cause state and *one* effect state. Its minimum partition (MIP) is the *one*
-that makes the least difference relative to its **capacity** — the total bits
-of connections it severs (for binary units, the number of severed connections,
-not the number of parts). Each mechanism within the system specifies *one*
-cause and *one* effect (its **reading**, consisting of a purview and a
-specified state). And recursive exclusion selects non-overlapping complexes
-from the candidate subsets of a substrate. Every choice maximizes or minimizes
-a numerical quantity; when two candidates score equally, that comparison alone
-does not decide between them.
+An analysis makes a series of choices. A system specifies *one* cause state and *one*
+effect state. Its minimum partition is the *one* that makes the least difference, relative
+to its {ref}`capacity <partition-capacity>`. Each mechanism specifies *one* cause and *one*
+effect. And of several systems that share units, at most *one* is a complex. Each choice
+maximizes or minimizes a number. When two candidates have the same value, that comparison
+alone does not decide between them.
 
-Ties arise from symmetries in a substrate's wiring or input–output functions.
-They are common in small, symmetric, or deterministic toy models and unlikely
-in larger systems with graded weights and noise
+Ties arise from symmetries in the connections of a network or in what its units do. They
+are common in small networks of identical units, and unlikely in larger, more realistic ones
 ([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465),
-[S1 Text](https://doi.org/10.1371/journal.pcbi.1011465.s001), p. 2). IIT still
-needs principled rules for them: without rules, $\Phi$ could depend on
-arbitrary tie-breakers, an objection raised against IIT 3.0
+[S1 Text](https://doi.org/10.1371/journal.pcbi.1011465.s001), p. 2). IIT still needs rules
+for them. Without rules, $\Phi$ could depend on an arbitrary choice, an objection raised
+against IIT 3.0
 ([Moon, 2019](https://doi.org/10.3390/e21040405);
-[Hanson & Walker, 2023](https://doi.org/10.1093/nc/niad014)). At the same time,
-Albantakis et al. (2023, Discussion, p. 40) note that "the resolution of ties
-given symmetries in the TPMs of specific systems" remains open to further
-evaluation.
+[Hanson & Walker, 2023](https://doi.org/10.1093/nc/niad014)). At the same time, Albantakis et
+al. (2023, p. 40) note that "the resolution of ties given symmetries in the TPMs of specific
+systems" remains open to further evaluation.
 
-This page explains the IIT 4.0 tie rules and how PyPhi implements them. For
-checking whether a tie affects your result and what to report, see
-{doc}`../howto/tie-breaking`.
+This page explains the rules of IIT 4.0 and how PyPhi implements them. To check whether a
+tie affects your result, and what to report, see {doc}`../howto/tie-breaking`.
 
 ```{code-cell} python
 import itertools
@@ -50,32 +43,40 @@ pyphi.config.progress_bars = False
 
 ## How IIT 4.0 resolves ties
 
-IIT's principle of maximal existence states that "when it comes to a
-requirement for existence, what exists is what exists the most"
-([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465), Box 2).
-When candidates tie at one step of the algorithm, they are therefore compared
-at the next postulate in order, and the largest value wins
-([S1 Text](https://doi.org/10.1371/journal.pcbi.1011465.s001); the partition
-rule appears in the main text after Eq. 23).
+IIT's principle of maximal existence states that "when it comes to a requirement for
+existence, what exists is what exists the most"
+([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465), Box 2). When
+candidates tie at one step of the calculation, they are therefore compared at the next one,
+in the order of IIT's postulates, and the largest value wins
+([S1 Text](https://doi.org/10.1371/journal.pcbi.1011465.s001)). The rule for partitions is in
+the paper itself, after Eq. 23.
 
-| What ties | Compared next | If that ties too |
+| What ties | What is compared next | If that ties too |
 | --- | --- | --- |
-| **System cause or effect states** | $\varphi_s$, then $\Phi$[^main-vs-s1] | The system does not comply with the information postulate and does not qualify as a complex — unless the tied cause–effect structures (`ces`) are identical from the intrinsic perspective (an *extrinsic* tie). |
-| **Overlapping candidate systems** | $\Phi$ | None of the tied systems qualifies as a complex (there is **no** extrinsic-identity exception); recursive exclusion continues to lower-$\varphi_s$ candidates. |
-| **Mechanism causes or effects (readings)** | Congruence with the system's specified state, then joint $\Phi$ across all distinctions | {ref}`Open in the theory <mechanism-ties>`. $\Phi$ is unique, while individual purviews and relations can differ. |
-| **System partitions with equal normalized $\varphi_s$** | Largest unnormalized $\varphi_s$ (after Eq. 23); at clamped zero, smallest signed normalized $\varphi_s$ | All survivors share the same $\varphi_s$. PyPhi picks one representative in the system's canonical frame (independent of unit numbering, up to exact automorphisms). |
-| **Mechanism partitions with equal normalized $\varphi$** | No separate rule is given in the paper; PyPhi applies the same rule as for system partitions (largest unnormalized $\varphi$) | All survivors share the same $\varphi$ and are retained for ties unless `PARTITION_LEX` is configured. |
+| **Cause or effect states of a system** | $\varphi_s$, then $\Phi$[^main-vs-s1] | The system doesn't specify one definite state, as the information postulate requires, so it isn't a complex. The exception is a tie between structures that are identical from the intrinsic perspective (an *extrinsic* tie). |
+| **Systems that share units** | $\Phi$ | None of them is a complex, and there is **no** such exception. The search continues with systems that have a lower $\varphi_s$. |
+| **Causes or effects of a mechanism** | Whether they are {term}`congruent` with the state that the system specifies, then the $\Phi$ of the whole structure | {ref}`Open in the theory <mechanism-ties>`. $\Phi$ is the same for all of them, while single purviews and relations can differ. |
+| **Partitions of a system with the same normalized $\varphi_s$** | $\varphi_s$ before it is divided by the capacity. The largest value counts. | $\varphi_s$ is the same for all of them, and PyPhi shows one. How the units are numbered matters for this only if the partitions are mirror images of each other. |
+| **Partitions of a mechanism with the same normalized $\varphi$** | The paper gives no rule for these. PyPhi applies the one for systems. | $\varphi$ is the same for all of them. |
 
-[^main-vs-s1]: S1 Text (pp. 2–3) resolves tied system states by $\varphi_s$ and then $\Phi$. The main text after Eq. 20 states an earlier shorthand ("maximizes $\varphi_{c/e}$"). PyPhi follows S1 Text, using $\varphi_s$ (including the intrinsic-information requirement under IIT 4.0 (2026); [Mayner, Marshall & Tononi, 2026](https://doi.org/10.3390/e28040410), Eq. 23) and then $\Phi$.
+[^main-vs-s1]: The paper says after Eq. 20 that the state that maximizes $\varphi_c$ or
+    $\varphi_e$ is chosen. S1 Text (pp. 2–3) is more detailed: it compares $\varphi_s$ and
+    then $\Phi$, and PyPhi follows it. By the current definition, $\varphi_s$ includes the
+    requirement for intrinsic information
+    ([Mayner, Marshall & Tononi, 2026](https://doi.org/10.3390/e28040410), Eq. 23).
 
-## System-state ties: resolved, extrinsic, and nonunique
+## Ties between the states of a system
 
-### Resolved by $\Phi$ (`"resolved"`)
+If several states also tie in $\varphi_s$, `sia.state_tie.status` says how the tie ended.
+There are four cases.
 
-Take three units, each ON when exactly one of the other two was ON, with 15%
-noise. In state `(0, 0, 0)`, both `(0, 0, 0)` and `(1, 1, 1)` are equally good
-causes and yield the same positive $\varphi_s$, but their cause–effect
-structures (`ces`) have different $\Phi$:
+### One state gives the largest Φ (`"resolved"`)
+
+Take three units, each of which turns ON when exactly one of the other two is ON, with 15%
+noise. Suppose that all three are OFF now. Two past states are equally good causes. If all
+units had been OFF, they would most likely be OFF now. And if all had been ON, each would
+have had two inputs ON, and would most likely be OFF too. $\varphi_s$ is the same for both
+states, but the structures that belong to them have a different $\Phi$:
 
 ```{code-cell} python
 p_on = np.zeros((2, 2, 2, 3))
@@ -99,20 +100,19 @@ for tied in sia.ties:
 sia.state_tie.status, sia.system_state.cause.state
 ```
 
-Because `(0, 0, 0)` attains the strictly larger $\Phi$, Composition resolves
-the tie: `sia.state_tie.status` is `"resolved"`.
+$\Phi$ is larger if all units were OFF, so that is the cause state that the system
+specifies.
 
-### Intrinsically identical mirror images (`"extrinsic"`)
+### The structures are identical from the intrinsic perspective (`"extrinsic"`)
 
-In a symmetric network, two tied system states can give the same $\varphi_s$
-and the same $\Phi$ because their cause–effect structures are mirror images of
-one another. S1 Text (p. 3) exempts this case: when the tied structures are
-"actually identical from the intrinsic perspective", the tie is *extrinsic* and
-not a violation of the information postulate.
+In a symmetric network, two states can give the same $\varphi_s$ and the same $\Phi$ because
+their structures are mirror images of each other. S1 Text (p. 3) exempts this case. When the
+tied structures are "actually identical from the intrinsic perspective", the tie is
+*extrinsic*, and not a violation of the information postulate.
 
-Take two units that are each ON when their previous states differed (noisy
-XOR, 10% noise). In state `(1, 1)`, the two tied cause states `(1, 0)` and
-`(0, 1)` produce mirror-image structures with identical $\varphi_s$ and $\Phi$:
+Take two units that both turn ON when exactly one of them is ON, with 10% noise. If both are
+ON now, there are two equally good causes: only A was ON, or only B was. Their structures
+are mirror images:
 
 ```{code-cell} python
 xor2_tpm = np.array([[0.1, 0.1], [0.9, 0.9], [0.9, 0.9], [0.1, 0.1]])
@@ -121,35 +121,30 @@ mirror = pyphi.analyze(xor2, (1, 1))
 
 print("φₛ =", round(float(mirror.phi), 4), " Φ =", round(float(mirror.big_phi), 4))
 print("status:", mirror.sia.state_tie.status)
-print("maximizers:", mirror.sia.state_tie.maximizers)
+print("tied (cause, effect):", mirror.sia.state_tie.maximizers)
 print("selected:", mirror.sia.state_tie.selected)
 ```
 
-Here `sia.state_tie.status` is `"extrinsic"`, the system qualifies with
-positive $\varphi_s$, and PyPhi selects a canonical representative state pair
-(`sia.state_tie.selected`).
+$\varphi_s$ stays positive, and PyPhi shows one of the two states. Which one depends on how
+the units are numbered, but the structures differ only in the names of the units.
 
-When checking whether two cause–effect structures are intrinsically identical
-({func}`~pyphi.automorphism.are_structures_isomorphic`), PyPhi allows any
-bijection of the unit indices **together with** consistent per-unit bijections
-of each unit's state alphabet (applied uniformly across the unit's current
-state, mechanism states, and specified cause and effect states). Because the
-same per-unit bijection applies across time steps, temporal state identity
-(such as whether a unit's specified cause state equals its current or effect
-state) and every relation overlap are strictly preserved, while merely renaming
-a unit's state labels (`0 ↔ 1`) never turns an extrinsic tie into a
-disqualification.
+When are two structures identical from the intrinsic perspective? PyPhi takes this to mean
+that one turns into the other if the units are renamed, and possibly also the states of
+single units, as when ON and OFF are exchanged for one of them
+({func}`~pyphi.automorphism.are_structures_isomorphic`). A unit's states have to be renamed
+in the same way everywhere: in its current state, in the mechanisms, and in the causes and
+effects. A renaming therefore never changes which causes and effects overlap, or whether a
+unit's state in a cause is the one that it is in now.
 
 (specificity-zero)=
-### Genuinely distinct tied structures (`"nonunique"`)
+### The structures differ (`"nonunique"`)
 
-Two tied system states can also reach the same $\varphi_s > 0$ and the same
-$\Phi$ with genuinely non-isomorphic structures. In this three-unit network,
-all units are ON:
+Two states can also give the same positive $\varphi_s$ and the same $\Phi$, but structures
+that differ in more than such names. In this network of three units, all units are ON:
 
 ```{code-cell} python
 def probability_on(a, b, c):
-    usually_on = (b == c, c or not a, a or not b)
+    usually_on = (b == c, c or not a, a or not b)  # the rules for A, B and C
     return [0.75 if on else 0.25 for on in usually_on]
 
 
@@ -162,41 +157,34 @@ print("pre_specificity_phi:", round(unresolved.pre_specificity_phi, 4))
 print("reported φₛ:", float(unresolved.phi))
 ```
 
-Both `(0, 0, 0)` and `(1, 1, 1)` tie on $\varphi_s \approx 0.1480$ and
-$\Phi \approx 0.1578$. Under `(0, 0, 0)`, unit C's single distinction has both
-its cause and its effect on unit B; under `(1, 1, 1)`, its cause is on unit A
-while its effect is on unit B. No relabeling of units or states maps one
-structure onto the other.
+Two past states are equally good causes, all units OFF and all units ON. Each gives a
+structure with a single distinction, that of C, whose effect is on B. If all units were OFF,
+its cause is on B as well. If all were ON, its cause is on A. No renaming turns one structure
+into the other.
 
-S1 Text (p. 3) states that such a system "does not qualify as a complex".
-Setting $\varphi_s = 0$ with reason `NONUNIQUE_SYSTEM_STATE` is **PyPhi's
-convention** for representing that disqualification; the common tied value
-before disqualification is preserved on `sia.pre_specificity_phi`.
+S1 Text (p. 3) says that such a system "does not qualify as a complex". PyPhi's convention is
+to represent this by setting $\varphi_s$ to zero, with the reason `NONUNIQUE_SYSTEM_STATE`. The
+value that the tied states have in common is kept in `sia.pre_specificity_phi`.
 
-### Tied states when $\varphi_s = 0$ (`"inapplicable"`)
+### φₛ is zero for every tied state (`"inapplicable"`)
 
-When every tied specified state already has $\varphi_s = 0$ (for example, in
-any reducible or deterministic system under IIT 4.0 (2026)), the system does
-not exist as a complex under any of them, so Composition does not adjudicate.
-`sia.state_tie.status` is `"inapplicable"`, PyPhi selects a unit-order-invariant
-diagnostic state via {func}`~pyphi.automorphism.canonical_state_pair`, and any
-$\Phi$ subsequently computed for that reducible system is diagnostic and
-conditional on that representative state (flagged on the result card and in
-`explain()`).
+The system is then not a complex whichever of the states it specifies, and IIT has no rule
+that decides between them. In a deterministic network, for example, $\varphi_s$ is always
+zero by the current definition. PyPhi uses one of the states, by a rule that gives the same
+$\Phi$ however the units are numbered. But this $\Phi$ belongs to the state that was chosen,
+and could be different for another. The card of the result and `explain()` point this out
+({doc}`../howto/read-result`).
 
-## Overlapping systems: no extrinsic-identity exception
+## Ties between systems that share units
 
-When overlapping candidate subsets of a substrate tie for the highest $\varphi_s$,
-exclusion escalates to $\Phi$. If overlapping candidates still tie in $\Phi$,
-**none** of them qualifies as a complex — even when they are symmetric mirror
-images of one another (S1 Text, p. 2, gives no extrinsic-identity exception for
-exclusion). Recursive exclusion drops the failed clique and continues to
-lower-$\varphi_s$ candidates.
+When overlapping systems tie for the highest $\varphi_s$, the one with the largest $\Phi$ is
+a complex. If they tie in $\Phi$ too, **none** of them is, even if they are mirror images of
+each other, because S1 Text (p. 2) makes no exception for them. They don't exclude other
+systems either, and the search continues with those that have a lower $\varphi_s$.
 
-Take three symmetric units that are each ON if at least one other unit was ON
-(10% noise). {meth}`~pyphi.substrate.Substrate.complexes` returns a
-{class}`~pyphi.models.complex.Complexes` tuple whose `.ties` attribute records
-every dropped clique, even when no complexes remain:
+Take three units, each of which turns ON when at least one of the others is ON, with 10%
+noise. {meth}`~pyphi.substrate.Substrate.complexes` returns the complexes. Its attribute
+`ties` lists every group of systems that tied, even when no complex remains:
 
 ```{code-cell} python
 or3_tpm = np.array(
@@ -212,67 +200,47 @@ or3_tpm = np.array(
 or3 = pyphi.Substrate(or3_tpm, unit_labels=("A", "B", "C"))
 
 for state in ((1, 0, 0), (0, 0, 0)):
-    found = or3.complexes(state, parallel=False)
-    print(
-        state,
-        "complexes:", [(c.unit_indices, round(float(c.phi), 4)) for c in found],
-        "dropped cliques:", [[(e.unit_indices, round(float(e.phi), 4)) for e in cl] for cl in found.ties],
-    )
+    found = or3.complexes(state)
+    print(state)
+    print("  complexes:", [(c.unit_indices, round(float(c.phi), 4)) for c in found])
+    for group in found.ties:
+        print("  tied:", [(s.unit_indices, round(float(s.phi), 4)) for s in group])
 ```
 
-In state `(1, 0, 0)`, `{A, B}` and `{A, C}` tie at $\varphi_s \approx 0.2706$
-and equal $\Phi$, leaving no complexes (`len(found) == 0`) with the dropped
-clique on `found.ties`. In state `(0, 0, 0)`, all three pairs tie at
-$\varphi_s \approx 0.3040$ and fail exclusion, so the lower-$\varphi_s$ whole
-substrate `{A, B, C}` ($\varphi_s \approx 0.0601$) is accepted while the
-dropped three-pair clique is recorded on `found.ties`.
+If only A is ON, the pairs {A, B} and {A, C} tie, and $\varphi_s$ is zero for all other
+systems. The network then has no complex. If all three units are OFF, all three pairs tie.
+That leaves the whole network, which is a complex although its $\varphi_s$ is much lower.
 
 (mechanism-ties)=
 ## An open question about mechanisms
 
-When a mechanism has several equally irreducible causes or effects, readings
-incongruent with the system's specified cause–effect state are discarded first.
-Among the congruent readings that remain, IIT selects the combination across
-all distinctions that maximizes the structure integrated information $\Phi$
-(S1 Text, p. 3). Because relations exist only where distinctions' purviews
-overlap in matching states, the choices for different mechanisms interact and
-must be solved jointly.
+When a mechanism has several equally irreducible causes or effects, those that aren't
+{term}`congruent` with the state that the system specifies are discarded first. From the
+rest, IIT selects the combination that maximizes $\Phi$ (S1 Text, p. 3). Relations exist only
+where causes and effects overlap in the same state, so the choices for different mechanisms
+depend on each other and are made together.
 
-S1 Text does not settle what follows when several combinations reach the same
-maximal $\Phi$ yet produce structurally different cause–effect structures.
-PyPhi retains the maximal $\Phi$, displays one deterministic representative,
-and records what is known on `ces.reading_status`:
-
-| `ces.reading_status` | Meaning |
-| --- | --- |
-| `"unique"` | Exactly one combination of congruent mechanism readings attains the maximal $\Phi$ (whether or not individual mechanisms had ties before Composition resolved them). |
-| `"tied"` | Multiple combinations attain the maximal $\Phi$ and PyPhi found no structural witness separating them (their intrinsic identity remains open). |
-| `"indeterminate"` | Multiple combinations attain the maximal $\Phi$ and PyPhi proved that at least two produce structurally different cause–effect structures (`ces.distinctions.composition.distinct_witness`). |
-| `"unknown"` | The bounded exact solver certified that the selected combination attains the maximal $\Phi$, without proving whether other combinations tie it. |
-| `"uncertified"` | A greedy fallback ran (only when `allow_greedy_composition=True`); $\Phi$ itself may fall short of the maximum. |
+S1 Text does not settle what follows when several combinations give the same maximal $\Phi$,
+but different structures. For the states of a system, the answer is that the system isn't a
+complex. For mechanisms, the question is open. PyPhi shows one of the structures, and
+`ces.reading_status` says whether there are others ({ref}`the guide <what-to-report>` lists
+its values). $\Phi$ is the same for all of them. The purviews of single distinctions, and the
+relations between them, can differ.
 
 ## What counts as equal
 
-Floating-point calculations carry rounding error, so PyPhi separates three
-regimes of numerical comparison:
+Computed numbers have rounding errors. PyPhi therefore treats two values as equal if they
+agree to `config.numerics.precision` decimal places, 13 by default. This holds for states,
+purviews, $\Phi$ and overlapping systems. There are two exceptions:
 
-1. **Exact zero versus positive.** A value of zero never ties a positive value,
-   however small: zero versus positive is the boundary between reducible and
-   irreducible.
-2. **States, purviews, $\Phi$, and overlapping systems.** Positive values are
-   compared up to `config.numerics.precision` decimal places (13 by default;
-   {func}`pyphi.numerics.eq`).
-3. **IIT 4.0 partitions (fixed-state MIPs).** Close partition candidates are
-   refined from the stored transition probabilities in rational arithmetic and
-   enclosed logarithms so intermediate calculation roundoff never flips a cut.
-   Because binary64 inputs themselves store decimal probabilities (such as
-   `0.3` versus `1 - 0.7`) with ~1-ULP representation error, PyPhi treats
-   nonzero same-sign partition scores within a fixed storage-noise band of
-   $\max\bigl(10^{-14}|m|,\; \min(5\times 10^{-16}\,s,\; 10^{-6}|m|)\bigr)$
-   of the minimum $m$ (where $s$ is the selectivity) as tied — independent of
-   `config.numerics.precision` — while keeping exact zero strictly separate
-   from every nonzero loss.
+- **Zero never ties with a positive value,** however small, because this is the boundary
+  between reducible and irreducible.
+- **Partitions are compared exactly** under IIT 4.0. But a computer stores most
+  probabilities, such as 0.3, with a tiny error, so partitions that tie on paper can still
+  differ. Two partitions therefore tie if the difference is no larger than these errors can
+  explain, whatever `precision` is. {ref}`Algorithms <exact-comparison>` gives the exact rule
+  and an example.
 
-A near-tie that stays outside the tie band can still matter if your transition
-probabilities are uncertain. {doc}`../howto/tie-breaking` explains how to check
-ties, margins, and sensitivity on your own results.
+A difference that is just large enough to count can matter as much as a tie, if the
+probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to find out
+how close each choice was.
