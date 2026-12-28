@@ -1,124 +1,80 @@
----
-jupytext:
-  text_representation:
-    extension: .md
-    format_name: myst
-kernelspec:
-  display_name: Python 3
-  language: python
-  name: python3
----
+# What PyPhi computes
 
-# What IIT computes
+Integrated information theory (IIT) starts from experience. It identifies the
+properties that every experience has, and asks what the physical substrate of an
+experience must be like to account for them. It answers in terms of
+**cause-effect power**: the power to be affected by something and to have an effect on
+something, or, in the words of the theory, to *take and make a difference*.
 
-Integrated Information Theory (IIT) starts from the properties of experience and
-formulates them as requirements on the *cause–effect power* of a physical
-{term}`substrate`. PyPhi is a computational implementation of the resulting
-formalism, IIT 4.0 (Albantakis et al., 2023; Mayner, Marshall & Tononi, 2026).
-This section explains what PyPhi computes and why, mapping each quantity of the
-theory to the type or function that computes it, and following one small
-example the whole way through.
+PyPhi does the calculation. For a network of units in a given state, it
+answers two questions:
 
-For a broad orientation to the theory itself, see the [IIT wiki](https://www.iit.wiki);
-the authoritative sources for the formalism are Albantakis et al. (2023) and
-Mayner, Marshall & Tononi (2026). You don't need to have read them to follow
-this section, but the papers are cited for the full derivations that aren't
-repeated here.
+1. **Which sets of units exist as one whole?** Every set of units is a candidate, and
+   *system integrated information*, $\varphi_s$, measures how strong a candidate it is. The
+   set with the highest $\varphi_s$ is a *complex*. It excludes every set that shares a unit
+   with it, and the next complex is found among those that remain. According to IIT, every
+   experience has a complex as its physical substrate. (In PyPhi, a *substrate* is the
+   whole network, in which the complexes are found.)
+2. **What is the structure of that whole?** The *distinctions* and *relations*
+   specified by a complex form its *$\Phi$-structure*. According to IIT, this structure
+   corresponds to the quality of the experience: what it is like. Its size, *structure
+   integrated information* $\Phi$, corresponds to the quantity.
 
-## What PyPhi computes
+For the reasoning behind the theory, start with the [IIT wiki](https://www.iit.wiki).
+The mathematics is defined in
+[Albantakis et al. (2023)](https://doi.org/10.1371/journal.pcbi.1011465) and
+[Mayner, Marshall & Tononi (2026)](https://doi.org/10.3390/e28040410), and
+{doc}`../reference/papers` lists where PyPhi follows each paper.
 
-Given a **substrate** (a set of interacting units, defined by how they influence
-one another) and a **state** of that substrate, PyPhi answers two questions:
+## What it starts from
 
-1. **Is a set of units a subject of experience, and how much?** IIT identifies
-   the units that form a {term}`complex`, found by recursive exclusion over
-   the candidate sets, and measures its irreducibility as the **system integrated
-   information**, $\varphi_s$.
-2. **What is the structure of that experience?** From the complex, PyPhi unfolds
-   the **$\Phi$-structure**: the **{term}`distinctions <distinction>`** the units specify and the
-   **{term}`relations <relation>`** among them. The $\Phi$-structure's total irreducibility is the
-   **structure integrated information**, $\Phi$ ("big phi").
+The calculation needs two things from you:
 
-The rest of this section builds these two answers up in the order PyPhi computes
-them.
+- **A model of the network**: how likely each unit is to be in each of its states next,
+  for every state that the network could be put in.
+- **The current state** of the network.
 
-## The pipeline
+Any model that gives these probabilities will do, such as model neurons or a gene network,
+as long as something in it is left to chance. In ordinary logic gates and most cellular
+automata, every state has only one possible next state. Such a network leaves itself no
+alternatives, and its $\varphi_s$ is zero, however the units are connected
+({ref}`deterministic-systems`).
 
-PyPhi's objects mirror the theory's layering:
+How often the network is in each of its states doesn't matter. IIT asks what the units
+*can* do to each other, and not what they usually do, so every state counts equally.
 
-$$ \textsf{Substrate} \;\rightarrow\; \textsf{System} \;\rightarrow\; \Phi\textsf{-structure} $$
+## From postulates to code
 
-- A {class}`~pyphi.substrate.Substrate` is the causal model: the units and their transition
-  probabilities.
-- A {class}`~pyphi.system.System` is a candidate subset of the substrate's units, in a state.
-- The **$\Phi$-structure** is the result: the distinctions and relations the
-  complex specifies, with their integrated-information values.
+IIT states what a substrate of consciousness must be like in the form of *postulates*.
+There has to be cause-effect power at all (existence), and it has to be exerted within the
+system and upon itself (intrinsicality). It also has to be specific (information), unitary
+(integration), definite (exclusion) and structured (composition). In the calculation, each
+postulate becomes a question about a set of units:
 
-## The postulates
+| Postulate | The question | Where PyPhi answers it | Page |
+| --- | --- | --- | --- |
+| Existence | Do the units take and make a difference at all? | The transition probabilities of a {class}`~pyphi.substrate.Substrate` | {doc}`substrate-and-system` |
+| Intrinsicality | Do they do so within the system itself? | A {class}`~pyphi.system.System`. The units outside it are {term}`background units`: they influence it, but aren't part of it | {doc}`substrate-and-system` |
+| Information | Which past state and which next state do they pick out, and from how many alternatives? | The specified cause and effect state, and the intrinsic information | {doc}`intrinsic-information` |
+| Integration | Do they pick these out as one whole, or could separate parts do the same? | The minimum partition, and $\varphi_s$ | {doc}`system-integration` |
+| Exclusion | Exactly which units belong to the system? | The search for complexes | {doc}`system-integration` |
+| Composition | What do the units of the system pick out one by one and in groups? | The distinctions, the relations and $\Phi$ | {doc}`distinctions-and-relations` |
 
-IIT derives its formalism from six *postulates of physical existence*, each the
-physical counterpart of a property of experience (Albantakis et al., 2023):
+## The example on these pages
 
-- **Existence** — the units must have cause–effect power: they take and make a
-  difference.
-- **Intrinsicality** — that power must be *intrinsic*: the units must take and
-  make a difference *within themselves*, from their own perspective.
-- **Information** — the power must be *specific*: the system in its state selects
-  a particular cause–effect state, the one with maximal *intrinsic
-  specification* ($i_{\mathrm{spec}}$).
-- **Integration** — the power must be *unitary*: the cause–effect state must be
-  irreducible to independent parts, measured by *integrated information* over the
-  system's minimum partition ($\varphi_s$).
-- **Exclusion** — the power must be *definite*: among overlapping sets of units,
-  only one counts. Accept the set with the highest integrated information as a
-  complex, exclude every set that overlaps it, and repeat on the rest.
-- **Composition** — the power must be *structured*: subsets of the units
-  ({term}`mechanisms <mechanism>`) specify cause–effect states over subsets of units ({term}`purviews <purview>`) —
-  the **distinctions** — which overlap in **relations**, together forming the
-  $\Phi$-structure.
+All of these pages use the network that introduces the theory in the 2023 paper (Figs. 1,
+2 and 4) and in {doc}`../getting-started/index`. The paper analyzes two of its three
+units, A and B, while A is OFF and B and C are ON. It writes the pair as "aB", with a
+lowercase letter for a unit that is OFF.
 
-Each page that follows covers one step of the pipeline and the postulate it
-enforces.
+PyPhi {doc}`reproduces the numbers <../tutorials/worked-example>` that the paper gives for
+the pair, except for one. The paper has $\varphi_s$ = 0.17, and PyPhi has 0.04, because the
+definition of $\varphi_s$ was extended in 2026:
 
-## The worked example
+- **In 2023**, $\varphi_s$ was how much less the units would specify their cause and their
+  effect if they were divided. For the pair, that is 0.17.
+- **Since 2026**, a system must also have alternatives to the states that it specifies. The
+  pair has almost none: its next state is nearly certain. This limits $\varphi_s$ to 0.04.
 
-We use one substrate throughout this section: the three-unit logistic network
-the IIT 4.0 paper itself uses to introduce the theory (Figs 1, 2 and 4),
-available as `pyphi.examples.iit4_2023_fig1a_substrate()`.
-
-```{code-cell} python
-import pyphi
-
-pyphi.config.progress_bars = False
-
-substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-substrate
-```
-
-The paper analyzes the candidate system $\{A, B\}$ — written "aB" — in the
-state where $A$ is off and $B$ and $C$ are on. Analyzing it runs the whole
-pipeline:
-
-```{code-cell} python
-analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))
-analysis.phi  # the system integrated information, φ_s
-```
-
-This value, $\varphi_s \approx 0.04$, answers the first question: aB exists
-as one system, and $\varphi_s$ measures how irreducible it is. (Fig 1E of the
-paper reports $0.17$, a value computed before intrinsic information entered
-the definition of $\varphi_s$; see {doc}`/howto/earlier-versions`.) The
-second question — the structure — is answered by the $\Phi$-structure it
-specifies:
-
-```{code-cell} python
-(len(analysis.ces.distinctions), analysis.ces.relations.num_relations(), round(float(analysis.ces.big_phi), 3))
-```
-
-Three distinctions, seven relations, and a structure integrated information
-$\Phi \approx 1.563$. The following pages cover each of these: the [substrate and
-system](substrate-and-system.md) it starts from, the [system integrated
-information](system-integration.md) $\varphi_s$ that finds the complex, the
-[distinctions and relations](distinctions-and-relations.md) that compose the
-structure, and [the $\Phi$-structure](phi-structure.md) itself with the full map
-from paper symbols to PyPhi types.
+The distinctions, the relations and $\Phi$ are the same under both definitions. PyPhi uses
+the current one unless you {doc}`ask for an earlier one <../howto/earlier-versions>`.

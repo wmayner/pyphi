@@ -11,69 +11,74 @@ kernelspec:
 
 # The Φ-structure
 
-The distinctions and relations of a complex, taken together, are its
-**$\Phi$-structure** — the cause–effect structure that, in IIT, corresponds to
-the quality of an experience. Its total irreducibility is the **structure
-integrated information** $\Phi$ ("big phi"), the sum of the integrated
-information of every distinction and relation it contains (Albantakis et al.,
-2023):
-
-$$ \Phi = \sum_{d} \varphi_d \;+\; \sum_{r} \varphi_r. $$
-
-In PyPhi the $\Phi$-structure is a {class}`~pyphi.models.ces.CauseEffectStructure`, returned as
-`analysis.ces`:
+The distinctions of a system and the relations that bind them form its **cause-effect
+structure**. If the system is a complex, the structure is called a
+**$\Phi$-structure**. According to IIT, an experience is identical to the
+$\Phi$-structure of a complex: every property of the experience should correspond to a
+property of the structure, with nothing added
+([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465)).
 
 ```{code-cell} python
 import pyphi
 
 pyphi.config.progress_bars = False
 
-analysis = pyphi.analyze(pyphi.examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1))
-ces = analysis.ces
-
-(round(float(ces.sum_phi_distinctions), 3),
- round(float(ces.sum_phi_relations), 3),
- round(float(ces.big_phi), 3))
+substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+analysis = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B"))
+analysis.ces
 ```
 
-The three distinction $\varphi_d$ values sum to $0.728$, the seven relation
-$\varphi_r$ values to $0.835$, and their total is $\Phi \approx 1.563$. The whole
-structure can be viewed as a table:
+## Φ measures the size of the structure
+
+**Structure integrated information**, $\Phi$ ("big phi"), is the sum of the integrated
+information of all distinctions and all relations (Eq. 59):
+
+$$ \Phi = \sum_{d} \varphi_d \;+\; \sum_{r} \varphi_r. $$
+
+For the pair in the example, the three distinctions add up to 0.73 and the seven relations
+to 0.83, which makes 1.56. In code, these are `sum_phi_distinctions`, `sum_phi_relations`
+and `big_phi` of `analysis.ces`.
+
+## φₛ and Φ answer different questions
+
+| | System integrated information, $\varphi_s$ | Structure integrated information, $\Phi$ |
+| --- | --- | --- |
+| Question | How strong a candidate is this set of units for existing as one whole? | How much structure does it specify? |
+| Obtained from | The minimum partition of the whole system, and its intrinsic information | A sum over distinctions and relations |
+| Used to | Decide which sets of units are complexes | Quantify the structure of a complex |
+| In PyPhi | `analysis.phi` | `analysis.big_phi` |
+
+One can't be calculated from the other, and they are not on the same scale. Because the
+number of relations grows so fast, a system with a modest $\varphi_s$ can have an enormous
+$\Phi$. PyPhi calculates $\Phi$ for any system that you ask about, even if its
+$\varphi_s$ is zero. It measures the structure of an experience only if the system is a
+complex, which {meth}`~pyphi.substrate.Substrate.complexes` finds out.
+
+## Parts of the structure
+
+Two $\Phi$-structures with the same $\Phi$ can be organized very differently, so the
+number is only the start. A part of a $\Phi$-structure is called a **$\Phi$-fold**. The
+simplest one is a single distinction with every relation that it takes part in. This is the
+$\Phi$-fold of the distinction specified by B:
 
 ```{code-cell} python
-ces.to_pandas()
+analysis.ces.fold(["B"])
 ```
 
-This is the complete answer to the two questions from the [overview](overview.md):
-the system exists with system integrated information $\varphi_s \approx 0.04$,
-and the experience it specifies has the $\Phi$-structure above, of quantity
-$\Phi \approx 1.563$.
+B is the *seed*, the distinction that was asked for. Four of the seven relations include it.
+They also bind other distinctions, so only a part of their $\varphi_r$ is counted for B: each
+relation's value is divided equally among the distinctions that it binds. This is the
+*apportioned* sum. Together with the $\varphi_d$ of B, it makes $\Phi_d$, the contribution of
+this distinction to $\Phi$ ([Mayner, Juel & Tononi, 2024](https://arxiv.org/abs/2412.21111),
+Eq. 3). The contributions of all three distinctions add up to $\Phi$.
 
-## From paper to code
+From here you can:
 
-Every named quantity of IIT 4.0 corresponds to a type or attribute in PyPhi. The
-table maps the symbols of Albantakis et al. (2023) and Mayner, Marshall &
-Tononi (2026) to the code that implements them, using the worked example (`analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))`).
+- {doc}`ask questions about the relations <../howto/query-relations>`: which units are
+  bound together, and by which distinctions;
+- {doc}`draw the structure <../howto/visualize>`;
+- {doc}`compare it <../howto/compare-results>` with the structure of the same network in
+  another state, or with other parameters.
 
-| Symbol | Quantity | In PyPhi |
-| --- | --- | --- |
-| $U$ | substrate (units and their interactions) | {class}`~pyphi.substrate.Substrate`, e.g. {func}`~pyphi.examples.iit4_2023_fig1a_substrate` |
-| $\mathcal{T}_U$ | transition probability matrix (Eq. 1) | `substrate.tpm`, {attr}`substrate.factored_tpm <pyphi.substrate.Substrate.factored_tpm>` |
-| $S$ | candidate system in a state | {class}`~pyphi.system.System`; analyzed via {func}`pyphi.analyze` |
-| $i_{\mathrm{spec}}$ | intrinsic specification, maximized by the specified cause–effect state (2026, Eqs. 7, 9, 12) | `analysis.sia.intrinsic_specification` (per direction); the states are `analysis.sia.system_state` |
-| $\mathit{ii}(s)$ | intrinsic information, the minimum of intrinsic differentiation and intrinsic specification (2026, Eq. 13) | `analysis.sia.intrinsic_information` |
-| $\varphi_c,\ \varphi_e$ | cause- and effect-side integrated information | `analysis.sia.cause.phi`, `analysis.sia.effect.phi` |
-| MIP | minimum partition | `analysis.sia.partition` |
-| $\varphi_s$ | system integrated information, $\min(\varphi_c, \varphi_e, \mathit{ii}(s))$ (see {doc}`intrinsic-information`) | `analysis.phi` (`analysis.sia.phi`) |
-| $\varphi_s^{\ast}$ | maximal system integrated information (the complex's) | the $\varphi_s$ of a complex from {meth}`~pyphi.substrate.Substrate.complexes` |
-| complex | maximal substrate | {meth}`~pyphi.substrate.Substrate.complexes`; the analyzed candidate is `analysis.system` |
-| mechanism | subset specifying a distinction | `distinction.mechanism` |
-| purview | subset a mechanism constrains | {attr}`distinction.cause_purview <pyphi.models.distinction.Distinction.cause_purview>`, {attr}`distinction.effect_purview <pyphi.models.distinction.Distinction.effect_purview>` |
-| distinction | mechanism with its cause and effect state | {class}`~pyphi.models.distinction.Distinction`; `analysis.ces.distinctions` |
-| $\varphi_d$ | distinction integrated information | `distinction.phi` |
-| relation | congruent overlap of distinctions | `Relation`; `analysis.ces.relations` (closed-form by default, enumerate with `.materialize()`/`.strongest()`) |
-| $\varphi_r$ | relation integrated information | `relation.phi` |
-| $\Phi$-structure | the distinctions and relations together | {class}`~pyphi.models.ces.CauseEffectStructure`; `analysis.ces` |
-| $\Phi$ | structure integrated information | `analysis.ces.big_phi` |
-
-The worked example on the preceding pages walks this table from top to bottom.
+{doc}`../reference/symbols` lists the symbols used in the papers, with the names of the
+same quantities in PyPhi.
