@@ -24,6 +24,7 @@ from pyphi.display import Table
 from pyphi.display import tone_of
 
 from . import cmp
+from . import fmt
 
 
 @dataclass(frozen=True)
@@ -279,9 +280,11 @@ def _config_diff(a: Any, b: Any) -> dict[str, tuple[Any, Any]]:
 def _substrate_note(a: Any, b: Any) -> str | None:
     a_idx = getattr(a, "unit_indices", None)
     b_idx = getattr(b, "unit_indices", None)
-    if a_idx is not None and b_idx is not None and a_idx != b_idx:
-        return f"substrates differ ({a_idx} vs {b_idx}); deltas keyed by mechanism"
-    return None
+    if a_idx is None or b_idx is None or a_idx == b_idx:
+        return None
+    a_units = fmt.fmt_units(a_idx, getattr(a, "unit_labels", None))
+    b_units = fmt.fmt_units(b_idx, getattr(b, "unit_labels", None))
+    return f"Different units: {a_units} and {b_units}."
 
 
 def _diff_common(a: Any, b: Any) -> dict[str, Any]:

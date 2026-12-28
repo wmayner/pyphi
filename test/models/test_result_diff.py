@@ -446,3 +446,15 @@ def test_actual_causation_diffs_name_the_compared_quantity():
     for diff in (sia_diff, account_diff):
         assert "Δφ_s" not in _summary_row_labels(diff)
         assert "Δφ" not in _summary_row_labels(diff)
+
+
+def test_a_different_subset_is_not_a_different_substrate():
+    substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    with pyphi.config.override(**presets.iit4_2026):
+        ab, bc = (
+            pyphi.analyze(substrate, (0, 1, 1), subset=subset)
+            for subset in (("A", "B"), ("B", "C"))
+        )
+    for delta in (ab.diff(bc), ab.sia.diff(bc.sia), ab.ces.diff(bc.ces)):
+        assert delta.substrate_note == "Different units: AB and BC."
+    assert ab.diff(ab).substrate_note is None
