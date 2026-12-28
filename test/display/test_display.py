@@ -72,6 +72,14 @@ def test_counts_have_all_digits_up_to_a_limit(count, text):
     assert format_count(count) == text
 
 
+def test_a_count_with_millions_of_digits_takes_no_time():
+    """24 binary units have fewer than 2^(2^24) possible relations.
+
+    Converting this number to decimal digits takes many minutes.
+    """
+    assert format_count(2**2**24) == "~1.82e+5050445"
+
+
 @pytest.mark.parametrize(
     "seconds, text",
     [

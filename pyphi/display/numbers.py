@@ -3,7 +3,6 @@
 
 import math
 from collections.abc import Iterable
-from decimal import Decimal
 from numbers import Integral
 from numbers import Real
 from typing import Any
@@ -25,7 +24,13 @@ def format_count(n: int) -> str:
         All the digits, as in ``"1,061"``, if ``n`` is less than 10¹². Otherwise a
         rounded form, such as ``"~1.07e+301"``.
     """
-    return f"{n:,}" if n < 10**12 else f"~{Decimal(int(n)):.2e}"
+    if n < 10**12:
+        return f"{n:,}"
+    # The logarithm takes no time for an integer with millions of digits. Its fraction
+    # gives the leading digits, which can round up to 10.00.
+    log = math.log10(n)
+    digits, carry = f"{10 ** (log % 1):.2e}".split("e")
+    return f"~{digits}e+{int(log) + int(carry)}"
 
 
 def format_duration(seconds: float) -> str:
