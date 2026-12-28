@@ -52,7 +52,7 @@ def plot_dynamics(
         Width and height of a new figure, in inches. By default, it is higher for more
         units.
     theme : Theme, optional
-        Background color, colormap and fonts. The default is Matplotlib's settings.
+        Colors and fonts. The default is Matplotlib's settings.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
 

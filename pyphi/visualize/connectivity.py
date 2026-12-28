@@ -15,6 +15,7 @@ from pyphi.visualize._deps import require_matplotlib_colors
 from pyphi.visualize._deps import require_networkx
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._matplotlib import colormap
+from pyphi.visualize._matplotlib import css_color
 from pyphi.visualize._matplotlib import finish
 from pyphi.visualize._matplotlib import name_positions
 from pyphi.visualize._matplotlib import new_axes
@@ -61,7 +62,7 @@ def plot_graph(
     figsize : tuple of float, optional
         Width and height of a new figure, in inches.
     theme : Theme, optional
-        Background color and fonts. The default is Matplotlib's settings.
+        Colors and fonts. The default is Matplotlib's settings.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
     **kwargs : Any
@@ -104,7 +105,7 @@ def plot_graph(
         circle = (circle * min(1, len(g) - 1)).round(12)
         pos = dict(zip(g, circle, strict=True))
         ax.update_datalim([(-1, -1), (1, 1)])
-    line_color = plt.rcParams["text.color"]
+    line_color = css_color(theme.text_color) if theme else plt.rcParams["text.color"]
     options = {
         "with_labels": True,
         "arrowsize": 20,
@@ -317,7 +318,7 @@ def plot_tpm(
         Width and height of a new figure, in inches. By default, it is larger for more
         states.
     theme : Theme, optional
-        Background color, colormap and fonts. The default is Matplotlib's settings.
+        Colors and fonts. The default is Matplotlib's settings.
     ax : matplotlib.axes.Axes, optional
         Axes to draw in. By default, a new figure is made.
 

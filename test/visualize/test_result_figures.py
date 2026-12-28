@@ -870,3 +870,35 @@ def test_differentiation_of_no_structures():
     fig = Differentiation(()).plot()
     assert not fig.data
     assert fig.layout.annotations[0].text == "There are no structures"
+
+
+# ---- themes ----
+
+
+def test_a_theme_colors_the_background_and_the_text_of_every_figure(
+    trajectory, section, estimate, posterior, grains, analyses, analysis, perceptions
+):
+    axes = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
+    with IIT_4_CONFIG:
+        optimization = pyphi.optimize(
+            axes, (1, 0, 0), [(0.1, 1.2)], seed=7, popsize=2, maxiter=1
+        )
+    results = {
+        "plot_sweep": sweep_table(),
+        "plot_trajectory": trajectory,
+        "plot_landscape": section,
+        "plot_optimization": optimization,
+        "plot_phi_posterior": posterior,
+        "plot_coverage": estimate.coverage,
+        "plot_edge_probability": np.eye(3),
+        "plot_complexes": grains,
+        "plot_diff": analyses["first"].diff(analyses["cut"]),
+        "plot_matching": analysis.exact_matching(k=2),
+        "plot_perception": perceptions[0, 1],
+        "plot_differentiation": Differentiation(tuple(perceptions.values())),
+    }
+    theme = visualize.Theme(background="#111111", text_color="#eeeeee")
+    for name, result in results.items():
+        layout = getattr(visualize, name)(result, theme=theme).layout
+        assert layout.paper_bgcolor == layout.plot_bgcolor == "#111111", name
+        assert layout.font.color == "#eeeeee", name

@@ -14,6 +14,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from matplotlib.colors import to_rgb
+from matplotlib.legend import Legend
+from matplotlib.patches import FancyArrowPatch
+from matplotlib.text import Text
 
 import pyphi
 from pyphi import examples
@@ -90,12 +93,24 @@ def test_a_plot_goes_into_the_axes_it_is_given(draw):
 
 
 @pytest.mark.parametrize("draw", CALLS.values(), ids=CALLS)
-def test_figsize_and_the_background_of_a_theme_reach_the_figure(draw):
+def test_figsize_and_the_colors_of_a_theme_reach_the_figure(draw):
     # Colors of a theme are written as in CSS.
-    theme = visualize.Theme(background="rgba(255, 0, 51, 0.5)", cause_color="rgb(0,0,0)")
+    theme = visualize.Theme(
+        background="rgba(255, 0, 51, 0.5)",
+        text_color="#ffff00",
+        cause_color="rgb(0,0,0)",
+    )
     figure, axes = draw(figsize=(4, 3), theme=theme)
     assert tuple(figure.get_size_inches()) == (4, 3)
     assert figure.get_facecolor() == axes.get_facecolor() == (1, 0, 0.2, 0.5)
+    # The names on nodes have a color that can be read on the node, and a legend has a
+    # background of its own.
+    legends = figure.findobj(Legend)
+    others = {*axes.texts, *(text for box in legends for text in box.findobj(Text))}
+    written = [t for t in figure.findobj(Text) if t.get_text() and t not in others]
+    colors = {to_rgb(text.get_color()) for text in written}
+    colors |= {to_rgb(a.get_edgecolor()) for a in figure.findobj(FancyArrowPatch)}
+    assert colors == {(1, 1, 0)}
 
 
 @pytest.mark.parametrize("name", ["plot_tpm", "plot_dynamics"])

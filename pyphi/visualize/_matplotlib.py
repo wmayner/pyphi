@@ -56,7 +56,7 @@ def css_color(color: str) -> Any:
 
 
 def finish(ax: Any, theme: Theme | None) -> tuple[Any, Any]:
-    """Apply the background and the fonts of a theme, and return the figure and the axes.
+    """Apply the background and the text of a theme, and return the figure and the axes.
 
     Without a theme, the settings of Matplotlib stay in force.
     """
@@ -64,11 +64,19 @@ def finish(ax: Any, theme: Theme | None) -> tuple[Any, Any]:
     if theme is not None:
         figure.patch.set_facecolor(css_color(theme.background))
         ax.set_facecolor(css_color(theme.background))
+        color = css_color(theme.text_color)
         # Matplotlib needs one name, where CSS has a list.
         font = theme.font_family.split(",")[0].strip(" '\"")
-        for text in (ax.title, ax.xaxis.label, ax.yaxis.label):
-            text.set_fontsize(theme.text_size)
-            text.set_fontfamily([font, "sans-serif"])
+        color_bars = [image.colorbar.ax for image in ax.get_images() if image.colorbar]
+        for axes in (ax, *color_bars):
+            for text in (axes.title, axes.xaxis.label, axes.yaxis.label):
+                text.set(
+                    color=color,
+                    fontsize=theme.text_size,
+                    fontfamily=[font, "sans-serif"],
+                )
+            axes.tick_params(colors=color)
+            axes.spines[:].set_color(color)
     return figure, ax
 
 

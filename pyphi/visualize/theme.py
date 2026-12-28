@@ -33,6 +33,8 @@ class Theme:
         Fonts, in order of preference, as in CSS. Matplotlib figures use the first.
     background : str, optional
         Color of the background.
+    text_color : str, optional
+        Color of titles, names and numbers.
     role_colors : tuple of tuple of str, optional
         Colors of the scatter view of :func:`~pyphi.visualize.plot_ces`, as pairs of a
         role and its color. The roles are ``"includes"``, ``"included"``, ``"extended"``
@@ -77,6 +79,7 @@ class Theme:
     edge_width: float = 2.0
     font_family: str = "Helvetica, Arial, sans-serif"
     background: str = "white"
+    text_color: str = "#2a3f5f"
     role_colors: tuple[tuple[str, str], ...] = (
         ("extended", "#e6b422"),
         ("includes", "#2f6fdb"),
