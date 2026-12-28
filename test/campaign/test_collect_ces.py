@@ -21,6 +21,7 @@ from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
 from test.campaign.helpers import _run_all
+from test.campaign.helpers import output_path
 
 PIN = {"parallel": False, "progress_bars": False}
 
@@ -246,7 +247,7 @@ def test_scope_report_written_and_certified(tmp_path):
     victim = next(
         row["task_id"] for row in manifest["tasks"] if row["kind"] == "ces_shard"
     )
-    (directory / "outputs" / f"task-{victim:04d}.json.gz").unlink()
+    output_path(directory, victim).unlink()
     with pytest.warns(PyPhiWarning):
         partial = collect_one(directory, partial=True)
     report = scope_report(directory)
@@ -301,13 +302,13 @@ def test_partial_collect_reports_missing_groups(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
     assert {d.mechanism for d in collect_one(directory).distinctions} == {(1,), (2,)}
     (victim,) = (
-        path.name
+        task.task_id
         for path in (directory / "tasks").glob("task-*.json.gz")
         if (task := load(path)).kind == "ces_shard"
         and getattr(task.spec, "mechanism", None) == (1,)
         and getattr(task.spec, "direction", None) == "CAUSE"
     )
-    (directory / "outputs" / victim).unlink()
+    output_path(directory, victim).unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
         collect(directory)
     with pytest.warns(PyPhiWarning):

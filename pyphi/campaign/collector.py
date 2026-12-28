@@ -17,7 +17,6 @@ from typing import Any
 
 import pandas as pd
 
-from pyphi import serialize
 from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
@@ -43,6 +42,7 @@ from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
 from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import load_manifest
+from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
@@ -771,9 +771,11 @@ def _collect(
 ) -> SweepResult | list[Any]:
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
-    synced = sync_directory(directory, manifest=manifest, return_outputs=True)
-    assert isinstance(synced, tuple)
-    st, outputs_by_id = synced
+    outputs = list(read_outputs(directory, manifest))
+    st = sync_directory(directory, manifest=manifest, outputs=outputs)
+    outputs_by_id = {
+        record.task_id: output for record, output in outputs if output is not None
+    }
     if manifest.kind == "sweep":
         return _collect_sweep(manifest, st, outputs_by_id, partial)
     if manifest.kind == "map":
@@ -914,36 +916,18 @@ def collect_errors(directory: Path | str) -> list[TaskError]:
         has failed so far.
     """
     directory = Path(directory)
-    manifest = load_manifest(directory)
-    outputs_dir = directory / "outputs"
-    errors: list[TaskError] = []
-    for record in manifest.tasks:
-        path = outputs_dir / task_filename(record.task_id)
-        if not path.is_file():
-            continue
-        try:
-            output = serialize.load(path)
-        except Exception as exc:
-            errors.append(
-                TaskError(
-                    task_id=record.task_id,
-                    entry_index=0,
-                    kind=record.kind,
-                    traceback=f"Failed to load {path.name}: {type(exc).__name__}: {exc}",
-                )
-            )
-            continue
-        for idx, entry in enumerate(output.entries):
-            if entry.status == "error":
-                errors.append(
-                    TaskError(
-                        task_id=record.task_id,
-                        entry_index=idx,
-                        kind=record.kind,
-                        traceback=entry.traceback or "(no traceback recorded)",
-                    )
-                )
-    return errors
+    return [
+        TaskError(
+            task_id=record.task_id,
+            entry_index=index,
+            kind=record.kind,
+            traceback=entry.traceback or "(no traceback recorded)",
+        )
+        for record, output in read_outputs(directory, load_manifest(directory))
+        if output is not None
+        for index, entry in enumerate(output.entries)
+        if entry.status == "error"
+    ]
 
 
 def collect_metrics(directory: Path | str) -> pd.DataFrame:
@@ -964,30 +948,20 @@ def collect_metrics(directory: Path | str) -> pd.DataFrame:
         threads, which share their caches.
     """
     directory = Path(directory)
-    manifest = load_manifest(directory)
-    outputs_dir = directory / "outputs"
     rows: list[dict[str, Any]] = []
-    for record in manifest.tasks:
-        path = outputs_dir / task_filename(record.task_id)
-        if not path.is_file():
-            continue
-        try:
-            output = serialize.load(path)
-        except Exception:
+    for record, output in read_outputs(directory, load_manifest(directory)):
+        if output is None:
             continue
         metrics = output.metrics or {}
         cpu_s = metrics.get("cpu_s")
         wall_s = metrics.get("wall_s")
         units = float(metrics.get("units", record.units))
-        status_str = (
-            "error" if any(e.status == "error" for e in output.entries) else "ok"
-        )
         rows.append(
             {
                 "task_id": record.task_id,
                 "kind": record.kind,
                 "payload_kind": metrics.get("payload_kind", record.kind),
-                "status": status_str,
+                "status": "ok" if output.succeeded else "error",
                 "units": units,
                 "memory_bytes": int(metrics.get("memory_bytes", record.memory_bytes)),
                 "wall_s": None if wall_s is None else float(wall_s),

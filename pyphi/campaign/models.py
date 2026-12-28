@@ -20,6 +20,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.provenance import _pyphi_version
 from pyphi.scope import CESScope
 
 __all__ = [
@@ -290,6 +291,24 @@ class CampaignTaskOutput:
     entries: tuple[CellOutput, ...]
     metrics: dict[str, Any] | None = None
 
+    @property
+    def succeeded(self) -> bool:
+        """Whether no part of the task had an error."""
+        return all(entry.status != "error" for entry in self.entries)
+
+    @classmethod
+    def from_error(cls, task_id: int, reason: str) -> CampaignTaskOutput:
+        """Return the output of a task that failed as a whole.
+
+        Parameters
+        ----------
+        task_id : int
+            The number of the task.
+        reason : str
+            What went wrong. It takes the place of a traceback.
+        """
+        return cls(task_id, _pyphi_version(), (CellOutput("error", traceback=reason),))
+
 
 class MissingResult(Enum):
     """The type of ``pyphi.campaign.MISSING``."""
@@ -306,7 +325,7 @@ None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
@@ -435,12 +454,9 @@ class CampaignStatus(Displayable, ToPandasMixin):
         The tasks with an error in at least one cell or item, or an output file
         that can't be read.
     pending : tuple of int
-        The tasks without an output.
+        The tasks without a complete output.
     total_units : float
         The estimated cost of all the tasks together, in work units.
-    incoming : tuple of int
-        The tasks whose outputs HTCondor has returned but that
-        :meth:`.Campaign.sync` has not taken in yet.
     """
 
     directory: str
@@ -450,7 +466,6 @@ class CampaignStatus(Displayable, ToPandasMixin):
     failed: tuple[int, ...]
     pending: tuple[int, ...]
     total_units: float
-    incoming: tuple[int, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -465,7 +480,6 @@ class CampaignStatus(Displayable, ToPandasMixin):
             "done": len(self.done),
             "failed": len(self.failed),
             "pending": len(self.pending),
-            "incoming": len(self.incoming),
             "total_units": self.total_units,
         }
 
@@ -477,10 +491,8 @@ class CampaignStatus(Displayable, ToPandasMixin):
             Row("Done", str(len(self.done))),
             Row("Failed", str(len(self.failed))),
             Row("Pending", str(len(self.pending))),
+            Row("Total work units", f"{self.total_units:.3g}"),
         ]
-        if self.incoming:
-            rows.append(Row("Incoming (unsynced)", str(len(self.incoming))))
-        rows.append(Row("Total work units", f"{self.total_units:.3g}"))
         return Description(
             title="CampaignStatus",
             subtitle=f"{len(self.done)}/{self.n_tasks} tasks done",

@@ -41,7 +41,6 @@ __all__ = [
     "execution_overrides",
     "file_digest",
     "format_memory",
-    "is_successful_output",
     "load_artifact",
     "parse_memory",
     "resolve_callable_ref",
@@ -357,15 +356,6 @@ def compute_arg(name: str | None) -> Any:
     return None if name == FULL_COMPUTE else name
 
 
-def is_successful_output(output: Any) -> bool:
-    """Return whether an object is a task output without errors."""
-    return (
-        isinstance(output, CampaignTaskOutput)
-        and bool(output.entries)
-        and all(entry.status in ("ok", "skipped") for entry in output.entries)
-    )
-
-
 def is_error_output(output: Any) -> bool:
     """Return whether an object is a task output with at least one error."""
     return (
@@ -395,21 +385,22 @@ def validate_output(output: Any, task_id: int, manifest: CampaignManifest) -> No
 
     Notes
     -----
-    A task that failed before it could read its inputs has no checksums. It is
-    accepted, so that it counts as failed and doesn't stop the whole campaign
-    from being checked.
+    An output that has errors only is accepted if it comes from the task, since
+    nothing in it is used as a result.
     """
     if not isinstance(output, CampaignTaskOutput) or output.task_id != task_id:
         raise RuntimeError(f"task ID mismatch for output of task {task_id}")
+    if not output.entries or any(
+        entry.status not in ("ok", "skipped", "error") for entry in output.entries
+    ):
+        raise RuntimeError(f"invalid entries in output for task {task_id}")
+    if all(entry.status == "error" for entry in output.entries):
+        return
     if output.pyphi_version != manifest.pyphi_version:
         raise RuntimeError(
             f"task {task_id} ran under pyphi {output.pyphi_version} but the campaign "
             f"was prepared under {manifest.pyphi_version}; re-run the task"
         )
-    if not output.entries or any(
-        entry.status not in ("ok", "skipped", "error") for entry in output.entries
-    ):
-        raise RuntimeError(f"invalid entries in output for task {task_id}")
 
     record = manifest.tasks[task_id]
     if record.kind == "sweep_cells" and len(output.entries) != len(record.cell_indices):
@@ -418,23 +409,13 @@ def validate_output(output: Any, task_id: int, manifest: CampaignManifest) -> No
         raise RuntimeError(f"wrong number of items in output for task {task_id}")
 
     metrics = output.metrics or {}
-    all_errored = all(entry.status == "error" for entry in output.entries)
-    observed_task_digest = metrics.get("task_digest")
-    if observed_task_digest is None and all_errored:
-        # Worker failed before input files could be hashed (e.g. missing
-        # transfer on one execute node); let status() report it as failed.
-        return
-    if observed_task_digest != record.digest:
+    if metrics.get("task_digest") != record.digest:
         raise RuntimeError(f"shard identity digest mismatch for task {task_id}")
-
-    observed_config_digests = metrics.get("config_digests")
-    if observed_config_digests is None and all_errored:
-        return
     expected_keys = {f or "ambient" for f in (record.formalisms or (None,))}
     expected_digests = {
         key: manifest.config_digests[key]
         for key in expected_keys
         if key in manifest.config_digests
     }
-    if observed_config_digests != expected_digests:
+    if metrics.get("config_digests") != expected_digests:
         raise RuntimeError(f"config digest mismatch for task {task_id}")

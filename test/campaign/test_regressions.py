@@ -28,6 +28,7 @@ from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import presets
 from pyphi.cost import MechanismWorkload
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import load_output
 from test.campaign.helpers import requires_slurm_shell
 
 
@@ -348,7 +349,7 @@ def test_unsupported_output_is_a_per_item_failure(tmp_path):
     (error,) = camp.errors()
     assert error.entry_index == 1
     assert "cannot serialize value of type set" in error.traceback
-    output = serialize.load(camp.directory / "outputs" / "task-0000.json.gz")
+    output = load_output(camp.directory, 0)
     assert [e.status for e in output.entries] == ["ok", "error", "ok"]
 
 

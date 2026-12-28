@@ -44,6 +44,7 @@ from pyphi.campaign.models import SweepTask
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
+from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.cost import shard_cache_budget_bytes
 from pyphi.formalism.iit4 import _partition_scores as scores
@@ -690,13 +691,7 @@ def execute_task_in_memory(
             raise TypeError(f"unsupported campaign task type {type(task).__name__}")
     except Exception:
         failed = True
-        err = CellOutput(status="error", traceback=_traceback.format_exc())
-        if isinstance(task, SweepTask):
-            entries = [err] * len(task.cells)
-        elif isinstance(task, MapTask):
-            entries = [err] * len(task.items)
-        else:
-            entries = [err]
+        entries = [CellOutput(status="error", traceback=_traceback.format_exc())]
 
     cache_delta: tuple[int | None, ...] = (None, None, None)
     if before is not None:
@@ -737,7 +732,8 @@ def run_task(
     substrates_dir : str or os.PathLike, optional
         The directory with the campaign's substrates.
     outputs_dir : str or os.PathLike, optional
-        The directory to write the output to, as ``task-<number>.json.gz``.
+        The directory to write the output to. Every run writes a new file, named
+        ``task-<number>.<random characters>.json.gz``.
     shared_path : str or os.PathLike, optional
         For a map, the file with the keyword arguments that every call shares.
         By default, ``shared.msgpack.gz`` in the current directory if it exists,
@@ -756,9 +752,6 @@ def run_task(
     input_digests: dict[str, str] = {}
     substrates: dict[str | int, Any] = {}
     shared: dict[str, Any] | None = None
-    task_digest: str | None = None
-    setup_error: str | None = None
-
     try:
         if staged := os.environ.get("PYPHI_STAGED_INPUTS"):
             verify_staged_inputs(task_path.parent.parent, staged)
@@ -783,32 +776,8 @@ def run_task(
             )
         task_digest = combine_digests(task_hash, input_digests)
     except Exception:
-        setup_error = _traceback.format_exc()
-
-    if setup_error is not None:
-        err = CellOutput(status="error", traceback=setup_error)
-        if isinstance(task, SweepTask):
-            entries = (err,) * len(task.cells)
-        elif isinstance(task, MapTask):
-            entries = (err,) * len(task.items)
-        else:
-            entries = (err,)
-        output = CampaignTaskOutput(
-            task_id=task.task_id,
-            pyphi_version=importlib.metadata.version("pyphi"),
-            entries=entries,
-            metrics={
-                "task_digest": task_digest,
-                "config_digests": None,
-                "wall_s": 0.0,
-                "cpu_s": 0.0,
-                "cache_hits": 0,
-                "cache_misses": 0,
-                "cache_evictions": 0,
-                **_spec_metrics(task),
-            },
-        )
-        checkpoint_output(output, Path(outputs_dir))
+        error = CampaignTaskOutput.from_error(task.task_id, _traceback.format_exc())
+        write_output(error, outputs_dir)
         return 1
 
     output, _failed = execute_task_in_memory(

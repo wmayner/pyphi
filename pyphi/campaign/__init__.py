@@ -584,13 +584,12 @@ def status(directory: Path | str) -> CampaignStatus:
     return inspect_status(directory)
 
 
-def sync(directory: Path | str, *, write_remaining_file: bool = True) -> CampaignStatus:
-    """Take in the outputs that HTCondor jobs have returned.
+def sync(directory: Path | str) -> CampaignStatus:
+    """Report the state of each task, and list those that are left for new jobs.
 
-    HTCondor puts returned outputs in ``outputs/incoming/``. This moves the
-    complete ones to ``outputs/``, where they count as results. If the campaign
-    has job files, it also rewrites ``remaining.txt``, the list of tasks that
-    the next submission runs, and keeps any memory requests you edited there.
+    If the campaign has job files, this rewrites ``remaining.txt``, the list of
+    tasks that the next HTCondor submission runs. Memory requests that you
+    edited there are kept.
 
     Running, staging and collecting a campaign do this too. Call it yourself
     before you submit the existing job file again.
@@ -599,13 +598,11 @@ def sync(directory: Path | str, *, write_remaining_file: bool = True) -> Campaig
     ----------
     directory : Path or str
         The campaign directory.
-    write_remaining_file : bool, optional
-        False leaves ``remaining.txt`` as it is. Default True.
 
     Returns
     -------
     CampaignStatus
-        The task numbers in each state afterwards.
+        The task numbers in each state.
 
     Raises
     ------
@@ -613,9 +610,7 @@ def sync(directory: Path | str, *, write_remaining_file: bool = True) -> Campaig
         If an output file doesn't belong to this campaign, for example because
         the task ran under another version of PyPhi.
     """
-    result = sync_directory(directory, write_remaining_file=write_remaining_file)
-    assert isinstance(result, CampaignStatus)
-    return result
+    return sync_directory(directory)
 
 
 def run(

@@ -80,7 +80,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     p_sync = sub.add_parser(
-        "sync", help="promote incoming transfers and refresh remaining.txt"
+        "sync", help="update remaining.txt, the list of tasks for the next submission"
     )
     p_sync.add_argument("directory", help="campaign directory")
     p_sync.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")

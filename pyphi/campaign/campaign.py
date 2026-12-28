@@ -505,27 +505,20 @@ class Campaign(Displayable, ToPandasMixin):
         """
         return inspect_status(self._directory, manifest=self._manifest)
 
-    def sync(self, *, write_remaining_file: bool = True) -> CampaignStatus:
-        """Take in the outputs that HTCondor jobs have returned.
+    def sync(self) -> CampaignStatus:
+        """Report the state of each task, and list those that are left for new jobs.
 
-        HTCondor puts returned outputs in ``outputs/incoming/``. This moves the
-        complete ones to ``outputs/``, where they count as results. If the
-        campaign has job files, it also rewrites ``remaining.txt``, the list of
-        tasks that the next submission runs, and keeps any memory requests you
-        edited there.
+        If the campaign has job files, this rewrites ``remaining.txt``, the list
+        of tasks that the next HTCondor submission runs. Memory requests that
+        you edited there are kept.
 
         :meth:`run`, :meth:`stage` and :meth:`collect` do this too. Call it
         yourself before you submit the existing job file again.
 
-        Parameters
-        ----------
-        write_remaining_file : bool, optional
-            False leaves ``remaining.txt`` as it is. Default True.
-
         Returns
         -------
         CampaignStatus
-            The task numbers in each state afterwards.
+            The task numbers in each state.
 
         Raises
         ------
@@ -533,13 +526,7 @@ class Campaign(Displayable, ToPandasMixin):
             If an output file doesn't belong to this campaign, for example
             because the task ran under another version of PyPhi.
         """
-        result = sync_directory(
-            self._directory,
-            manifest=self._manifest,
-            write_remaining_file=write_remaining_file,
-        )
-        assert isinstance(result, CampaignStatus)
-        return result
+        return sync_directory(self._directory, manifest=self._manifest)
 
     def stage(self, backend: CampaignBackend | str) -> list[Path]:
         """Write the job files for running the remaining tasks on a cluster.
@@ -850,10 +837,8 @@ class Campaign(Displayable, ToPandasMixin):
             Row("Items / Cells", str(self.n_cells)),
             Row("Failed", str(len(st.failed))),
             Row("Pending", str(len(st.pending))),
+            Row("Total work units", f"{st.total_units:.3g}"),
         ]
-        if st.incoming:
-            rows.append(Row("Incoming (unsynced)", str(len(st.incoming))))
-        rows.append(Row("Total work units", f"{st.total_units:.3g}"))
         return Description(
             title="Campaign",
             subtitle=f"{self.kind} ({len(st.done)}/{st.n_tasks} tasks done)",

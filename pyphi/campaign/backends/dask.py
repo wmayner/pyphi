@@ -7,7 +7,6 @@ campaign directory.
 
 from __future__ import annotations
 
-import importlib.metadata
 import traceback as _traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -22,10 +21,8 @@ from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.integrity import validate_output
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
-from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
-from pyphi.campaign.models import SweepTask
 from pyphi.campaign.runner import _task_labels
 from pyphi.campaign.runner import execute_task_in_memory
 from pyphi.campaign.store import SHARED_FILENAME
@@ -53,32 +50,6 @@ def _execute_dask_task(
         substrates=substrate_map,
         shared=shared,
         task_digest=task_digest,
-    )
-
-
-def _worker_crash_output(task: Any, exc: BaseException) -> CampaignTaskOutput:
-    tb = "".join(_traceback.format_exception(type(exc), exc, exc.__traceback__))
-    err = CellOutput(status="error", traceback=tb)
-    if isinstance(task, SweepTask):
-        entries = (err,) * len(task.cells)
-    elif isinstance(task, MapTask):
-        entries = (err,) * len(task.items)
-    else:
-        entries = (err,)
-    return CampaignTaskOutput(
-        task_id=task.task_id,
-        pyphi_version=importlib.metadata.version("pyphi"),
-        entries=entries,
-        metrics={
-            "task_digest": None,
-            "config_digests": None,
-            "wall_s": 0.0,
-            "cpu_s": 0.0,
-            "cache_hits": 0,
-            "cache_misses": 0,
-            "cache_evictions": 0,
-            "payload_kind": getattr(task, "kind", "unknown"),
-        },
     )
 
 
@@ -245,7 +216,8 @@ class DaskBackend:
                 try:
                     output, _failed = fut.result()
                 except Exception as exc:
-                    output = _worker_crash_output(tasks_by_id[tid], exc)
+                    reason = "".join(_traceback.format_exception(exc))
+                    output = CampaignTaskOutput.from_error(tid, reason)
                 validate_output(output, tid, manifest)
                 checkpoint_output(output, outputs_dir)
                 if pbar is not None:

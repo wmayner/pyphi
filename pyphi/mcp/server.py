@@ -1085,17 +1085,16 @@ def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     directory : str
         The directory of the campaign, as an absolute path.
     sync : bool
-        Whether to first take in the outputs that HTCondor has returned, and to update
-        the list of tasks that the next submission runs. Do this before the user submits
-        the campaign again. By default, nothing in the directory is changed.
+        Whether to also update the list of tasks that the next submission runs. Do this
+        before the user submits the campaign again. By default, nothing in the directory
+        is changed.
 
     Returns
     -------
     dict
         ``card``, the report as text, and ``status``, with the numbers of the tasks that
-        are ``done``, ``failed`` and ``pending``. ``incoming`` has the tasks whose
-        outputs were returned but not taken in yet, and ``total_units`` is the estimated
-        work of all the tasks.
+        are ``done``, ``failed`` and ``pending``. ``total_units`` is the estimated work
+        of all the tasks.
     """
     return _campaign.run_campaign_status(directory=directory, sync=sync)
 
