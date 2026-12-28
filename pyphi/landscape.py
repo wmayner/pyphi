@@ -64,7 +64,6 @@ from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi._workflow import WeightAxis as _WeightAxis
-from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import same_mapping as _same_dict
 from pyphi._workflow import same_value as _same
@@ -271,7 +270,7 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.sias[index]
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
         # A section with no rows that was saved without its columns has no
         # ``regime`` to count.
@@ -302,7 +301,7 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
             )
         return Description(
             title="LandscapeSection",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=f"LandscapeSection({len(df)} points, {n_regimes} regimes)",
         )
 
@@ -548,7 +547,7 @@ class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
         """
         return super().to_pandas()
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         rows = [
             Row("θ", self.theta),
             Row("h", self.h),
@@ -564,7 +563,7 @@ class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="Perturbation",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=(
                 f"Perturbation(d{self.quantity}/dθ={self.derivative:.6g}"
                 f" at θ={self.theta:g})"

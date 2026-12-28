@@ -15,7 +15,6 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 from pyphi import numerics
 from pyphi._units import as_integer
-from pyphi._workflow import append_provenance_section
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -190,7 +189,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
             rows = [{name: getattr(self, name) for name in names}]
         return records_to_frame(rows)
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         value = format_value(self.value)
         if self.n_trials > 1:
             value += f" ± {format_value(self.standard_error)}"
@@ -218,7 +217,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         trials = f", trials={self.n_trials}" if self.n_trials else ""
         return Description(
             title="MatchingResult",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=tuple(sections),
             compact=f"MatchingResult(M={value}, k={self.k}{trials})",
         )
 

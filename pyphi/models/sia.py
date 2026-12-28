@@ -18,7 +18,6 @@ from typing import Self
 
 from pyphi import numerics
 from pyphi.conf import config
-from pyphi.display import PROVENANCE
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -162,7 +161,7 @@ class IIT3SystemIrreducibilityAnalysis(
             **system_quality(self),
         }
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         sections = [
             Section(
@@ -180,10 +179,6 @@ class IIT3SystemIrreducibilityAnalysis(
         sections.append(Section(label="MIP", rows=mip_rows, body=mip_body))
         if self.reasons:
             sections.append(reasons_section(self.reasons))
-        if verbosity >= PROVENANCE and self.provenance is not None:
-            from pyphi.display.provenance import provenance_section
-
-            sections.append(provenance_section(self.provenance))
         return Description(
             title=cls,
             sections=tuple(sections),

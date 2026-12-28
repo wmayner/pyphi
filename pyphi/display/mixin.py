@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from pyphi.conf import config
 from pyphi.display.description import Description
+from pyphi.display.description import Row
+from pyphi.display.description import Section
 from pyphi.display.render import render
 
 LOW = 0
 MEDIUM = 1
 HIGH = 2
 FULL = 3  # HIGH plus all mathematical content (e.g. RIA/MICE cut grids)
-PROVENANCE = 4  # FULL plus the provenance metadata section
+PROVENANCE = 4  # FULL plus how the result was computed
 
 
 def _verbosity() -> int:
@@ -40,7 +43,8 @@ class Displayable:
     -----
     A subclass implements ``_describe(verbosity)``, which returns a
     :class:`~pyphi.display.description.Description`. At ``LOW`` it should set only
-    the title and the one-line form, and leave out anything slow to compute.
+    the title and the one-line form, and leave out anything slow to compute. The
+    provenance is added here for every class with an attribute ``provenance``.
 
     ``__repr__`` and ``_repr_pretty_`` are copied into each subclass when it is
     created. Without this, the :func:`~dataclasses.dataclass` decorator would
@@ -63,9 +67,19 @@ class Displayable:
     def _describe(self, verbosity: int) -> Description:
         raise NotImplementedError
 
+    def _card(self, verbosity: int) -> Description:
+        """Return the description to show at a level of detail."""
+        description = self._describe(verbosity)
+        provenance = getattr(self, "provenance", None)
+        if verbosity < PROVENANCE or provenance is None:
+            return description
+        rows = tuple(Row(label, value) for label, value in provenance.display_rows())
+        section = Section(label="Provenance", rows=rows)
+        return replace(description, sections=(*description.sections, section))
+
     def __repr__(self) -> str:
         verbosity = _verbosity()
-        description = self._describe(verbosity)
+        description = self._card(verbosity)
         if verbosity == LOW and description.compact is not None:
             return description.compact
         return render(description, backend="ascii", verbosity=verbosity)
@@ -81,7 +95,7 @@ class Displayable:
 
     def _repr_html_(self) -> str:
         verbosity = _verbosity()
-        description = self._describe(verbosity)
+        description = self._card(verbosity)
         if verbosity == LOW and description.compact is not None:
             # Match __repr__: a compact leaf, not a full card, at LOW.
             description = Description(

@@ -26,10 +26,7 @@ from pyphi.conf import presets
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.snapshot import ConfigSnapshot
-from pyphi.display import PROVENANCE
-from pyphi.display import Section
 from pyphi.parallel import map_reduce
-from pyphi.provenance import Provenance
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
 # φ cannot be computed; these are the errors that signal unreachability.
@@ -154,28 +151,6 @@ def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None
     if snapshot is None:
         return None
     return (snapshot.formalism, snapshot.numerics)
-
-
-def append_provenance_section(
-    sections: list[Section], provenance: Provenance | None, verbosity: int
-) -> tuple[Section, ...]:
-    """Return the sections of a summary, with one on how it was computed if asked for.
-
-    Parameters
-    ----------
-    sections : list[Section]
-        The other sections. The new one is appended to this list.
-    provenance : Provenance or None
-        When, how and with which versions the result was computed.
-    verbosity : int
-        The level of detail. The section is added at level 4, the highest value of
-        ``config.infrastructure.repr_verbosity``.
-    """
-    if verbosity >= PROVENANCE and provenance is not None:
-        from pyphi.display.provenance import provenance_section
-
-        sections.append(provenance_section(provenance))
-    return tuple(sections)
 
 
 def validate_weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
