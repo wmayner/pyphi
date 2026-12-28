@@ -223,29 +223,31 @@ def distribution_grid(
 
 
 def matrix_grid(
-    labels: Sequence[str],
+    row_labels: Sequence[str],
     cell: Callable[[int, int], str],
     *,
+    column_labels: Sequence[str] | None = None,
+    corner: str = "",
     max_size: int = MAX_GRID_COLUMNS,
 ) -> Table:
-    """Return a square matrix as a table with labeled rows and columns.
+    """Return a matrix as a table with labeled rows and columns.
 
-    At most ``max_size`` rows and columns are shown.
+    The columns have the labels of the rows, unless ``column_labels`` are given.
+    ``corner`` is the text above the row labels. At most ``max_size`` rows and columns
+    are shown.
     """
-    str_labels = [str(label) for label in labels]
-    n = len(str_labels)
-    shown = min(n, max_size)
-    hidden = max(0, n - shown)
-    if hidden:
-        headers: tuple[str, ...] = ("", *str_labels[:shown], f"…+{hidden}")
-        rows = tuple(
-            (str_labels[i], *(cell(i, j) for j in range(shown)), "…")
-            for i in range(shown)
-        )
-    else:
-        headers = ("", *str_labels)
-        rows = tuple((str_labels[i], *(cell(i, j) for j in range(n))) for i in range(n))
-    return Table(headers=headers, rows=rows, grid=True, overflow=hidden)
+    columns = row_labels if column_labels is None else column_labels
+    more = len(columns) - max_size
+    shown = range(min(len(columns), max_size))
+    return Table(
+        headers=(corner, *columns[:max_size], *([f"…+{more}"] if more > 0 else [])),
+        rows=tuple(
+            (label, *(cell(i, j) for j in shown), *(["…"] if more > 0 else []))
+            for i, label in enumerate(row_labels[:max_size])
+        ),
+        grid=True,
+        overflow=max(0, len(row_labels) - max_size),
+    )
 
 
 def connectivity_grid(unit_labels: Sequence[str], cm: Any) -> Table:

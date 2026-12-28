@@ -374,6 +374,39 @@ def test_cut_grid_marks_match_removed_edges():
     assert row1 == ("1", "·", "·", "·")
 
 
+def test_cut_grid_of_a_mechanism_partition_has_a_row_for_each_mechanism_unit():
+    from pyphi.labels import UnitLabels
+    from pyphi.models.partitions import JointPartition
+    from pyphi.models.partitions import Part
+    from pyphi.models.partitions import _cut_grid
+
+    parts = (Part((0, 2), (1,)), Part((1,), (0, 2, 3)))
+    grid = _cut_grid(JointPartition(*parts, unit_labels=UnitLabels("ABCD", range(4))))
+    assert grid.headers == ("mechanism \\ purview", "A", "B", "C", "D")
+    assert grid.rows == (
+        ("A", "✕", "·", "✕", "✕"),
+        ("B", "·", "✕", "·", "·"),
+        ("C", "✕", "·", "✕", "✕"),
+    )
+
+
+def test_cards_of_a_cause_and_an_effect_name_the_axes_of_the_cut_grid():
+    # B copies A, and nothing else is connected.
+    substrate = pyphi.Substrate(
+        [[0.5, 0.1], [0.5, 0.9], [0.5, 0.1], [0.5, 0.9]],
+        cm=[[0, 1], [0, 0]],
+        unit_labels=("A", "B"),
+    )
+    system = pyphi.System(substrate, (1, 1))
+    with pyphi.config.override(repr_verbosity=3):
+        for card in (repr(system.mic(("B",))), repr(system.mic(("B",)).partition)):
+            assert "│ mechanism \\ purview   A" in card
+            assert "│ B                     ✕" in card
+        for card in (repr(system.mie(("A",))), repr(system.mie(("A",)).partition)):
+            assert "│ mechanism \\ purview   B" in card
+            assert "│ A                     ✕" in card
+
+
 def test_sia_embeds_concise_partition_one_line():
     pyphi.config.progress_bars = False
     sia = pyphi.examples.basic_system().sia()

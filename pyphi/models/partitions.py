@@ -82,18 +82,30 @@ _NO_CUT_MARK = "·"
 def _cut_grid(partition: _PartitionBase) -> Table:
     """Return a labeled table of the connections that a partition cuts.
 
-    Rows are the units that connections leave and columns the units they reach.
-    A cell is ``✕`` if the connection is cut and ``·`` otherwise. At most 16 rows
-    and columns are shown.
+    Rows are the units that connections leave and columns the units they reach. A
+    :class:`JointPartition` doesn't know whether its purview is a cause or an effect,
+    so there the rows are the units of the mechanism and the columns those of the
+    purview. A cell is ``✕`` if the connection is cut and ``·`` otherwise. At most 16
+    rows and columns are shown.
     """
     from pyphi.core.tpm import _display
 
-    indices = list(partition.indices)
+    if isinstance(partition, JointPartition):
+        rows, columns = sorted(set(partition.mechanism)), partition.purview
+        corner = "mechanism \\ purview"
+    else:
+        rows = columns = partition.indices
+        corner = ""
     removed = partition.removed_edges()
-    labels = [fmt.fmt_units((i,), partition.unit_labels) for i in indices]
+    row_labels, column_labels = (
+        [fmt.fmt_units((i,), partition.unit_labels) for i in units]
+        for units in (rows, columns)
+    )
     return _display.matrix_grid(
-        labels,
-        lambda r, c: _CUT_MARK if (indices[r], indices[c]) in removed else _NO_CUT_MARK,
+        row_labels,
+        lambda r, c: _CUT_MARK if (rows[r], columns[c]) in removed else _NO_CUT_MARK,
+        column_labels=column_labels,
+        corner=corner,
     )
 
 

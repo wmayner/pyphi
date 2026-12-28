@@ -180,7 +180,7 @@ sia
 | **ii(s)**, **Requirement binds**, **Why φₛ = 0** | The same as on the card of the analysis. |
 | **Intrinsic specification** | How strongly and selectively the system picks out its specified state. |
 | **Intrinsic differentiation** | How much of an alternative the system had to that state. Zero for a deterministic effect. |
-| **Partition** and grid | The parts, and the connections (✕) that the partition cuts. |
+| **Partition** and grid | The parts, and the connections (✕) that the partition cuts. They go from the unit of the row to the unit of the column. |
 | **Tied specified states**, **Tied MIPs** | Shown if there are any: how many other states tie with the specified one, and how many other minimum partitions those states have. Partitions that tie for the same state aren't counted. For them, see the margin of the MIP below. |
 :::
 
