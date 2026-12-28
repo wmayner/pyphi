@@ -902,10 +902,12 @@ class SystemIrreducibilityAnalysis(
                 )
             )
         if self.runner_up is not None:
+            # Partitions that tie with the minimum partition are not runners-up.
+            after_tie = "partition" in self.tied_selections
             findings.append(
                 Finding(
                     kind="runner_up",
-                    label="Runner-up partition",
+                    label="Runner-up partition" + " (after the tie)" * after_tie,
                     value=concise_partition(self.runner_up.partition),
                 )
             )

@@ -11,6 +11,7 @@ hold these; together they make up a
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import chain
 
 import numpy as np
@@ -22,13 +23,11 @@ from pyphi.display import LOW
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
-from pyphi.display import Section
 from pyphi.display import tone_of
 from pyphi.display.mixin import FULL
 from pyphi.display.numbers import format_value
 from pyphi.exceptions import WrongDirectionError
 from pyphi.models import fmt
-from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.serializable import Serializable
 
@@ -280,19 +279,20 @@ class MaximallyIrreducibleCauseOrEffect(
         explanation = self.ria.explain()
         if self.purview_margin is None:
             return explanation
-        return Explanation(
-            subject=explanation.subject,
-            level=explanation.level,
-            findings=(
-                *explanation.findings,
-                Finding(
-                    kind="purview_margin",
-                    label="Purview selection margin (φ)",
-                    value=self.purview_margin,
-                    tone=tone_of(self.direction),
-                ),
-            ),
+        margin = Finding(
+            kind="purview_margin",
+            label="Purview selection margin (φ)",
+            value=self.purview_margin,
+            tone=tone_of(self.direction),
         )
+        # The analysis of the purview doesn't know about the other purviews.
+        tied = Finding(
+            kind="effectively_tied",
+            label="Selection effectively tied",
+            value=self.effectively_tied,
+        )
+        findings = [f for f in explanation.findings if f.kind != tied.kind]
+        return replace(explanation, findings=(*findings, margin, tied))
 
     def diff(self, other):
         """Compare this cause or effect with another and return what changed.
@@ -455,23 +455,20 @@ class MaximallyIrreducibleCauseOrEffect(
         compact = f"{title}({fmt.SMALL_PHI}={format_value(self.phi)})"
         if verbosity == LOW:
             return Description(title=title, compact=compact)
-        # Inherit the RIA's sections, adding the purview-ties count (and, at
-        # FULL verbosity, the purview-selection margin) to its "Ties" section.
-        extra_rows = [Row("Purview ties", self.num_purview_ties)]
-        if verbosity >= FULL and self.purview_margin is not None:
-            extra_rows.append(Row("Purview margin", self.purview_margin))
+        # The sections of the analysis, with what the choice among purviews adds.
         sections = []
-        injected = False
-        for sec in self.ria._describe(verbosity).sections:
-            if sec.label == "Ties":
-                sections.append(
-                    Section(label="Ties", rows=(*sec.rows, *extra_rows), body=sec.body)
-                )
-                injected = True
-            else:
-                sections.append(sec)
-        if not injected:
-            sections.append(Section(label="Ties", rows=tuple(extra_rows)))
+        for section in self.ria._describe(verbosity).sections:
+            rows = [
+                replace(row, value=self.effectively_tied)
+                if row.label == "Effectively tied"
+                else row
+                for row in section.rows
+            ]
+            if section.label == "Ties":
+                rows.append(Row("Purview ties", self.num_purview_ties))
+                if verbosity >= FULL and self.purview_margin is not None:
+                    rows.append(Row("Purview margin", self.purview_margin))
+            sections.append(replace(section, rows=tuple(rows)))
         return Description(title=title, sections=tuple(sections), compact=compact)
 
     def order_by(self):
