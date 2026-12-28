@@ -541,7 +541,7 @@ read this section before anything else.
   `unit_indices`; `Analysis.to_pandas()` starts with `formalism`, `subset`,
   `state` (the substrate's state, as in sweep rows) and `current_state` (the
   subset's); sweep, landscape and optimization tables describe a SIA with the
-  same columns, whose `partition` uses the SIA string (`2 parts: AB | C; cut C→A, C→B`,
+  same columns, whose `partition` uses the SIA string (`2 parts: AB | C; cut C→AB`,
   `None` for no partition).
   Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no

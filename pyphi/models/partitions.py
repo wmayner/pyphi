@@ -34,6 +34,7 @@ that are cut, ``cut_matrix(n)``, which gives them as a matrix, and
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
@@ -216,17 +217,23 @@ class _PartitionBase(Frozen, ToPandasMixin):
         return pd.DataFrame(sub, index=pd.Index(labels), columns=pd.Index(labels))
 
     def _severed(self) -> str:
-        """Return the connections that are cut, as ``A→B, B→A`` in index order."""
-        n_cut = self.num_connections_cut()
-        if n_cut > 24:
-            return f"{n_cut:,} connections"
+        """Return the connections that are cut, as ``AB→C | C→A``.
 
-        def label(i: int) -> str:
-            return fmt.fmt_units((i,), self.unit_labels)
-
-        return ", ".join(
-            f"{label(a)}→{label(b)}" for a, b in sorted(self.removed_edges())
+        Units that lose their connections to the same units are written together. If
+        this takes more than 80 characters, only the number of connections is given.
+        """
+        targets: dict[int, list[int]] = defaultdict(list)
+        for source, target in sorted(self.removed_edges()):
+            targets[source].append(target)
+        sources: dict[tuple[int, ...], list[int]] = defaultdict(list)
+        for source, reached in targets.items():
+            sources[tuple(reached)].append(source)
+        text = " | ".join(
+            f"{fmt.fmt_units(group, self.unit_labels)}"
+            f"→{fmt.fmt_units(reached, self.unit_labels)}"
+            for reached, group in sources.items()
         )
+        return text if len(text) <= 80 else f"{self.num_connections_cut():,} connections"
 
     def _concise(self) -> str:
         """Return the one-line description; each subclass has its own."""

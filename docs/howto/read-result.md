@@ -54,8 +54,9 @@ purview `b` therefore means that the mechanism specifies unit B having been
 OFF. The mechanism's current state points to this cause. It isn't a record of what
 happened, and B may really have been ON.
 
-The MIP cuts connections in one direction or in both. PyPhi lists every connection from
-one part to the other, even if the network doesn't have it.
+The MIP cuts connections in one direction or in both. For example, `cut C→AB` stands for
+those from C to A and from C to B. PyPhi lists every connection from one part to the other,
+even if the network doesn't have it.
 
 :::{dropdown} Rows that appear only on some results
 - **Formalism**: the version of IIT that was used, if it is an earlier one
