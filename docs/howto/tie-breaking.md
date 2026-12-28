@@ -9,480 +9,177 @@ kernelspec:
   name: python3
 ---
 
-# Control tie-breaking
+# Check for ties and control tie-breaking
 
-At several points in an IIT analysis, PyPhi compares $\varphi$ values to pick a
-single winner: the candidate state of a mechanism, the minimum-information
-partition of a mechanism, the purview that a mechanism specifies, and the system
-partition that defines $\varphi_s$. When multiple candidates attain the
-same score, PyPhi applies an ordered list of tie breakers. For fixed-state
-IIT 4.0 partitions the exact search refines close scores using the
-underlying probabilities. Other comparisons, including positive state and
-purview scores, use the configured numerical `precision`.
-
-In theoretical research on IIT, we often use deterministic systems with
-symmetric inputs and outputs. These are especially prone to ties, and different
-tie-resolution rules can change which object is returned — and therefore the
-reported purviews and, in some cases, the composition of the cause-effect
-structure. They can also change reported values. Candidates tie on the
-quantity being compared, but can differ in others: two system partitions can
-tie on normalized $\varphi$ while one has twice the raw $\varphi$ of the
-other, and IIT 4.0 then reports the larger raw value as $\varphi_s$. Tied
-specified states of a system can give different $\varphi_s$, and tied
-purviews can support different relations and so give different $\Phi$. The
-sections below describe how each kind of tie is resolved.
-
-```{note}
-A search can stop as soon as it finds a cut with zero clamped loss.
-A full sweep may choose a different zero cut or report a different
-signed loss. See {ref}`tie-early-stop`.
-```
-
-For treatments of ties in the formalism, see Krohn & Ostwald (2017), Moon
-(2019), and Hanson & Walker (2021).
+An IIT analysis makes several discrete choices: the system's specified cause
+and effect states, its minimum partition (MIP), each mechanism's cause and
+effect **reading** (purview and specified state) in the cause–effect structure
+(`ces`), and which overlapping candidate subsets qualify as complexes. When
+candidates tie — or nearly tie — small perturbations can switch the choice.
+This guide shows how to inspect ties and margins, what to report, and how to
+configure PyPhi's tie-resolution options. For the IIT 4.0 rules behind these
+outcomes, see {doc}`../theory/ties`.
 
 ```{code-cell} python
+import numpy as np
 import pyphi
 
 pyphi.config.progress_bars = False
 ```
 
-## The four tie-resolution options
+## Quick reference: what tied, and what to report
 
-Tie resolution is governed by four options under
-`pyphi.config.formalism.iit`, one for each place a tie can arise:
-
-```{code-cell} python
-iit = pyphi.config.formalism.iit
-{
-    "state_tie_resolution": iit.state_tie_resolution,
-    "mip_tie_resolution": iit.mip_tie_resolution,
-    "purview_tie_resolution": iit.purview_tie_resolution,
-    "sia_tie_resolution": iit.sia_tie_resolution,
-}
-```
-
-| Option | Resolves ties between | Selects |
+| What you see | Are $\varphi_s$ and $\Phi$ unique? | What to report |
 | --- | --- | --- |
-| `state_tie_resolution` | candidate states of a mechanism | maximum |
-| `mip_tie_resolution` | mechanism partitions (the MIP) | minimum |
-| `purview_tie_resolution` | purviews a mechanism could specify | maximum |
-| `sia_tie_resolution` | system partitions (the system MIP) | minimum |
+| `"partition"` in `sia.tied_selections` | $\varphi_s$ is unique; the displayed MIP is one of several tied cuts (chosen canonically, independent of unit numbering up to exact automorphisms). | Report $\varphi_s$; if you display the MIP, note that other cuts tie it. |
+| `"cause_state"` or `"effect_state"` in `sia.tied_selections`, and `sia.state_tie.status == "resolved"` | Both $\varphi_s$ and $\Phi$ are unique (IIT's Composition rule selected one state). | Report $\varphi_s$, $\Phi$, the selected state, and that Composition resolved the state tie. |
+| `sia.state_tie.status == "extrinsic"` | Both $\varphi_s$ and $\Phi$ are unique; tied states give mirror-image structures (identical up to unit and per-unit state relabelings). | Report $\varphi_s$ and $\Phi$; note that tied specified states yield intrinsically identical structures and a canonical representative is shown. |
+| `sia.state_tie.status == "nonunique"` ($\varphi_s = 0$, reason `NONUNIQUE_SYSTEM_STATE`) | No state qualifies; the system does not qualify as a complex. | Report $\varphi_s = 0$, the `NONUNIQUE_SYSTEM_STATE` reason, and `sia.pre_specificity_phi` (the tied value before disqualification). |
+| `sia.state_tie.status == "inapplicable"` ($\varphi_s = 0$ and specified states tied) | $\varphi_s = 0$ is unique; $\Phi$ is **diagnostic** and conditional on the canonical tie-break state (Composition does not adjudicate when $\varphi_s = 0$). | Report $\varphi_s = 0$; if you show $\Phi$ for diagnostics, note that specified states tied at $\varphi_s = 0$. |
+| `ces.reading_status` is `"unique"` | $\Phi$ and the mechanism readings are unique (including when Composition uniquely resolved mechanism ties). | Report $\Phi$ and individual distinctions/relations normally. |
+| `ces.reading_status` is `"tied"` or `"unknown"` | $\Phi$ is unique (certified maximum); individual mechanism readings may not be unique. | Report $\Phi$; avoid over-interpreting a single distinction's purview or relations without checking `ces.distinctions.composition`. |
+| `ces.reading_status` is `"indeterminate"` | $\Phi$ is unique; PyPhi proved structurally distinct reading combinations tie at $\Phi$. | Report $\Phi$; explicitly note that single distinctions and relations are one representative among structurally distinct maximizers. |
+| `ces.reading_status` is `"uncertified"` (requires `allow_greedy_composition=True`) | $\Phi$ may be suboptimal (greedy fallback). | Treat $\Phi$ as an uncertified lower bound and note the greedy fallback. |
+| `complexes.ties` is non-empty (from `substrate.complexes(state)`) | Overlapping candidates tied in $\varphi_s$ and $\Phi$ and failed exclusion (even if mirror images). | Report the accepted complexes together with the dropped cliques in `complexes.ties`. |
+| `complex_.effectively_tied` is `True` (on an element `complex_` of `substrate.complexes(state)`) | An overlapping rival had $\varphi_s$ within `precision` of this complex's $\varphi_s$. | Report `complex_.exclusion_margin` alongside the complex. |
 
-Each value is a **strategy**: either a single strategy name (a string) or a
-list of names forming a *cascade*. A cascade is applied left to right — the
-first strategy narrows the field, the next breaks any remaining ties among the
-survivors, and so on. At each numerical step, candidates must tie the
-best remaining value. A chain of pairwise ties does not suffice. The
-default for `sia_tie_resolution` prefers the
-smallest normalized $\varphi$, then the smallest signed normalized
-$\varphi$, then the largest raw $\varphi$ (the rule IIT 4.0 states after
-Eq. 23). A later comparison applies only to genuine ties. The final
-step chooses the lexicographically first remaining partition.
+## Was anything tied?
 
-```{code-cell} python
-pyphi.config.formalism.iit.sia_tie_resolution
-```
-
-Even with every partition considered, `signed_phi` can depend on unit
-order. For example, two cuts of weights two and four can have the same
-negative `signed_normalized_phi`. Both have clamped $\varphi_s=0$, so
-the order of the units can decide the tie. The second cut's `signed_phi`
-is twice the first's.
-
-## Available strategies
-
-The following strategy names can appear in any of the four options. A name
-stands for a comparison key, not for a direction: the option applies its own
-operation (the maximum or the minimum, from the table above) to that key. The
-`NEGATIVE_` keys are the negatives of the plain ones, so they reverse the
-preference. For `mip_tie_resolution` and `sia_tie_resolution`, which select the
-minimum, `PHI` prefers the smallest raw $\varphi$ and `NEGATIVE_PHI` the
-largest; for the two options that select the maximum, the reverse holds.
-
-| Name | Comparison key |
-| --- | --- |
-| `PHI` | raw $\varphi$ |
-| `NEGATIVE_PHI` | raw $\varphi$ with its sign reversed |
-| `NORMALIZED_PHI` | $\varphi$ normalized by the number of cut connections |
-| `SIGNED_NORMALIZED_PHI` | normalized $\varphi$ before the positive-part clamp |
-| `NEGATIVE_NORMALIZED_PHI` | normalized $\varphi$ with its sign reversed |
-| `PURVIEW_SIZE` | number of units in the purview |
-| `NEGATIVE_PURVIEW_SIZE` | number of units in the purview, with its sign reversed |
-| `PARTITION_LEX` | lexicographic ordering of the partition |
-| `NONE` | leave ties unresolved (no preference applied) |
+Check the system analysis (`analysis.sia`), the cause–effect structure
+(`analysis.ces`), and substrate exclusion (`substrate.complexes(state)`):
 
 ```{code-cell} python
-from pyphi.resolve_ties import phi_object_tie_resolution_strategies
+grid = pyphi.examples.grid3_substrate()
+analysis = pyphi.analyze(grid, (0, 0, 0))
 
-sorted(phi_object_tie_resolution_strategies)
+print("System ties:", analysis.sia.tied_selections)
+print("State tie:  ", analysis.sia.state_tie)
+print("Readings:   ", analysis.ces.reading_status)
 ```
 
-When a cascade does not fully resolve a tie, PyPhi falls back to a stable choice:
-the first candidate encountered in its fixed evaluation order (purviews and
-partitions are enumerated in a deterministic, lexicographic-by-index order). The
-choice is therefore always reproducible for a given configuration, even when no
-strategy strictly prefers one candidate over another.
+On the 3-unit grid, two system partitions tie (`"partition"` in
+`tied_selections`, `partition_margin == 0.0`), while no system states tie
+(`state_tie is None`) and the mechanism readings are `"unique"`. Note that
+`sia.ties` lists analyses for tied **system states**; tied partitions are
+suppressed by default because `PARTITION_LEX` selects one canonical cut
+({ref}`see below <list-tied-partitions>`).
 
-## A worked example: a purview tie
-
-The basic example system has an exact tie in the effect purview of one of its
-mechanisms. Mechanism `C` (index `2`) specifies its effect over two different
-purviews that are exactly tied at $\varphi = 1$: the single unit `(1,)` and the
-pair `(0, 1)`. Which one PyPhi reports depends entirely on
-`purview_tie_resolution`.
+For overlapping candidate systems, `substrate.complexes(state)` returns a
+{class}`~pyphi.models.complex.Complexes` tuple whose `.ties` attribute lists
+every clique that failed exclusion — even when no complex survives:
 
 ```{code-cell} python
-system = pyphi.examples.basic_system()
-system.state, list(system.unit_labels)
+or3_tpm = np.array(
+    [
+        [
+            0.9 if (b or c) else 0.1,
+            0.9 if (a or c) else 0.1,
+            0.9 if (a or b) else 0.1,
+        ]
+        for a, b, c in pyphi.utils.all_states(3)
+    ]
+)
+or3 = pyphi.Substrate(or3_tpm, unit_labels=("A", "B", "C"))
+complexes = or3.complexes((1, 0, 0), parallel=False)
+complexes
 ```
 
-Under the default (`"PHI"` alone), the two purviews are tied on $\varphi$ and
-nothing further distinguishes them, so PyPhi returns the first in its evaluation
-order:
+When a complex *is* accepted, each element `complex_` of `complexes` also
+carries `complex_.exclusion_margin` and `complex_.effectively_tied`:
 
 ```{code-cell} python
-mie = system.mie((2,))
-mie.purview, round(mie.phi, 6)
+fig1a = pyphi.examples.iit4_2023_fig1a_substrate()
+fig1a_complexes = fig1a.complexes((0, 1, 1), parallel=False)
+complex_ = fig1a_complexes[0]
+complex_.unit_indices, round(float(complex_.exclusion_margin), 4), complex_.effectively_tied
 ```
 
-Adding `PURVIEW_SIZE` to the cascade breaks the tie in favor of the larger
-purview:
+For individual mechanisms, inspect `distinction.cause.purview_ties` and
+`distinction.effect.purview_ties` (each is a `MaximallyIrreducibleCause` or
+`MaximallyIrreducibleEffect`, collectively `mice`).
+
+## Was anything nearly tied?
+
+A **margin** is the gap between the winning candidate and the best competitor,
+measured in the units of the comparison key. A result is flagged
+**effectively tied** (`effectively_tied`) when a margin is within
+`config.numerics.precision` of zero (or within the storage-noise tie band for
+partitions).
+
+| Margin | Compares | In units of |
+| --- | --- | --- |
+| `sia.partition_margin` | Partitions of the system | Normalized $\varphi$ ($\varphi$ divided by cut capacity, in bits of severed connections) |
+| `sia.state_margins` | Cause and effect states of the system | Intrinsic specification |
+| `complex_.exclusion_margin` | Overlapping candidate systems | $\varphi_s$ |
+| `mice.purview_margin`, `mice.state_margin`, `mice.partition_margin` | Candidates for one mechanism | $\varphi$, intrinsic specification, normalized $\varphi$ |
 
 ```{code-cell} python
-with pyphi.config.override(purview_tie_resolution=["PHI", "PURVIEW_SIZE"]):
-    mie_large = system.mie((2,))
+sia = pyphi.analyze(fig1a, (0, 1, 1), compute="sia")
 
-mie_large.purview, round(mie_large.phi, 6)
+print("φₛ:       ", round(float(sia.phi), 4))
+print("Partition:", round(sia.partition_margin, 4))
+print("States:   ", {str(d): round(m, 4) for d, m in sia.state_margins.items()})
 ```
 
-Using `NEGATIVE_PURVIEW_SIZE` instead prefers the smaller purview:
+`explain()` reports every margin on a result, and `sia.to_pandas()` includes
+them as columns. Look at `sia.runner_up` and `sia.system_state.*.runner_up_state`
+to see what would have won next:
 
 ```{code-cell} python
-with pyphi.config.override(purview_tie_resolution=["PHI", "NEGATIVE_PURVIEW_SIZE"]):
-    mie_small = system.mie((2,))
-
-mie_small.purview, round(mie_small.phi, 6)
+print("Runner-up cause state:", sia.system_state.cause.runner_up_state)
+print("Winner cut φ / capacity:", round(float(sia.phi), 4), "/", sia.partition.num_connections_cut())
+print("Runner-up cut φ / capacity:", round(float(sia.runner_up.phi), 4), "/", sia.runner_up.partition.num_connections_cut())
+sia.runner_up.partition
 ```
 
-The $\varphi$ value is `1.0` in every case; only the selected purview changes.
-Within a cause–effect structure, the purview a distinction uses can still
-change $\Phi$ through the relations it supports; see the section on
-distinction ties below.
+Notice why normalized margins matter: here the winning 2-link cut has raw
+$\varphi \approx 0.1339$ (normalized $0.1339 / 2 \approx 0.0670$) while the
+runner-up 4-link cut has raw $\varphi \approx 0.3755$ (normalized
+$0.3755 / 4 \approx 0.0939$). Two partitions can be only $0.0269$ apart after
+normalization while differing nearly threefold in raw $\varphi$.
 
-## System-state ties: the postulate ladder
-
-The specified cause and effect states of a *system* are selected by maximal
-intrinsic specification (Mayner et al. 2026, Eq. 12), and symmetric
-substrates routinely tie. These
-ties are not resolved by a configurable cascade: they follow the postulate
-ladder of the S1 tie-resolution supplement (Albantakis et al. 2023, S1),
-applied to $\varphi_s$ including its intrinsic-information term.
-
-1. **Integration.** Each tied $(\text{cause}, \text{effect})$ reading gets
-   its own MIP search, and the readings are compared on $\varphi_s$. A unique
-   maximum wins.
-2. **Composition.** Readings still tied at $\varphi_s > 0$ are compared on
-   the structure integrated information $\Phi$ of the cause–effect structure
-   each reading resolves (the mechanism sweep is shared; each reading pays
-   congruence resolution plus the closed-form relation sum). The
-   $\Phi$-maximal reading wins — "it is the integrated information
-   $\varphi_s$ that determines in which cause-effect state the system exists
-   the most", and past $\varphi_s$, the structure does.
-3. **A $\Phi$ tie** is *extrinsic* when the tied readings' structures are
-   intrinsically identical (isomorphic up to a relabeling of the units): the
-   system still qualifies, PyPhi reports a canonical representative, and the
-   full tied set is surfaced on ``sia.ties``. A $\Phi$ tie between genuinely
-   *distinct* structures violates the information postulate: the system does
-   not qualify as a complex, and the SIA is null with reason
-   ``NONUNIQUE_SYSTEM_STATE`` (the common tied $\varphi_s$ before specificity
-   failure is preserved on ``sia.pre_specificity_phi`` and reported by
-   ``sia.explain()``).
-
-When every tied reading has $\varphi_s = 0$, as in every deterministic
-system, the system is not a complex under any reading,
-so nothing remains for $\Phi$ to adjudicate. The ladder stops: no
-cause–effect structure is computed, and the reported state is a canonical
-representative whose choice is presentational. Exact invariance under unit
-order holds while at most 5,040 relabelings of the units are equivalent.
-If more than 5,040 relabelings tie, as with many interchangeable units,
-PyPhi compares only the sorted per-unit states. When those fallback
-invariants still distinguish the remaining candidates, the choice remains
-independent of unit order. When they do not, PyPhi warns and takes the
-first remaining state in input order. That index-order choice can still
-change $\Phi$.
-
-A noisy XOR loop shows the Composition step live. At $(0, 0, 0)$ its two
-specified cause readings tie at a positive $\varphi_s$, and the
-congruent reading supports more relation structure, so $\Phi$ selects it:
+If your transition probabilities come from an exact theoretical model, small
+margins tell you how close the model sits to a discrete boundary; if they were
+estimated from data, perturb the probabilities by their measurement
+uncertainty to see whether the winning state or partition flips:
 
 ```{code-cell} python
-import numpy as np
+rng = np.random.default_rng(0)
+p_on = np.asarray(fig1a.tpm)
 
-p, n = 0.85, 3
-tpm = np.zeros((2**n, n))
-for i, s in enumerate(pyphi.utils.all_states((2,) * n)):
-    for j in range(n):
-        tpm[i, j] = p if (sum(s) - s[j]) % 2 == 1 else 1 - p
-noisy_xor = pyphi.Substrate(tpm, cm=np.ones((n, n), dtype=int) - np.eye(n, dtype=int))
-
-sia = pyphi.System(noisy_xor, (0, 0, 0)).sia()
-{
-    "phi": round(float(sia.phi), 6),
-    "chosen cause state": sia.system_state.cause.state,
-    "tied readings": len(sia.ties),
-}
+for _ in range(6):
+    perturbed = np.clip(p_on + rng.normal(0, 0.01, p_on.shape), 0, 1)
+    result = pyphi.analyze(pyphi.Substrate(perturbed), (0, 1, 1), compute="sia")
+    specified = result.system_state
+    print(
+        "cause", specified.cause.state,
+        "effect", specified.effect.state,
+        "φₛ =", round(float(result.phi), 3),
+    )
 ```
 
-## Distinction ties: congruence and the structure
-
-A mechanism's tied readings — tied specified states within a purview, or
-tied purviews — are carried along rather than discarded, and the choice
-among them is made when the $\Phi$-structure is assembled. Readings whose
-specified state is not congruent with the system's own cause–effect state
-cannot enter the structure and are excluded first. If more than one
-congruent reading remains for some distinctions, PyPhi selects the
-combination of readings that maximizes the structure integrated information
-$\Phi$, following the S1 supplement's rule for distinction ties. The
-selection is joint across distinctions, because how much relation structure
-a reading supports depends on which readings the *other* distinctions adopt.
-PyPhi computes the relation sum in closed form and displays one deterministic
-representative of any residual $\Phi$ tie.
-
-The standard search groups readings with the same purview union of
-unit-state pairs, density and self-relation contribution. These readings
-give the same relation sum for every choice of the other distinctions.
-PyPhi keeps the first reading in deterministic order from each group.
-
-Check `ces.distinctions.resolution_method` to see how PyPhi chose the readings.
-
-| Method | How the choice was made |
-| --- | --- |
-| `"unique"` | Only one combination was congruent, or the structure was empty. |
-| `"equivalent"` | Grouping left one combination. |
-| `"exhaustive"` | PyPhi scored every remaining combination, up to 4,096. |
-| `"exact"` | Above 4,096, PyPhi proved which reading the exhaustive rule would choose without scoring every combination. |
-| `"greedy"` | The exact search could not certify a choice. With best effort enabled, PyPhi selected each distinction’s reading in turn. This can fall short of the maximum. |
-| `None` | No method was recorded, for example in an older file. |
-
-A relation cannot be stronger than its weakest member. From this bound,
-PyPhi can sometimes certify the first combination in deterministic order or
-the first one that maximizes the sum of self-relations at the configured
-precision. Otherwise the exact search looks for a reading that performs at
-least as well as its alternatives however the other distinctions are read.
-When choices conflict, it bounds the best score still possible after fixing
-some readings. It can then skip combinations that cannot improve the score.
-Finally, PyPhi selects the first combination in deterministic order whose
-relation sum ties the global maximum at the configured precision. Even a
-reading set aside when finding the maximum can win this last comparison.
-
-Both `"equivalent"` and `"exact"` can describe a choice among several
-maximizers. Even if every relation has the same strength across two
-choices, their cause and effect purviews can overlap differently and
-produce different numbers of relation faces. Keep the selected readings
-and unit order if those details matter to your analysis.
-
-Check `ces.big_phi_is_lower_bound` before using scoped $\Phi$ as a lower
-bound for the same specified state.
-
-### Inspecting a tie after Composition
-
-`sia.state_tie` records system state pairs that survived Integration, the
-Φ-maximizing subset, the selected pair and the outcome. The status is
-`resolved` when one pair wins, `extrinsic` for isomorphic maximizers and
-`nonunique` when distinct tied structures disqualify the system. A tie at
-zero or in a single direction has status `inapplicable` because there is
-no appeal to Φ. The record is absent if no tie reached that stage.
-
-`ces.distinctions.composition` records the appeal for mechanisms.
-Its `options` are grouped by mechanism and then by equal contribution to
-the objective. Each entry records a cause and effect with their purviews
-and specified states. Each row in `maximizers` indexes those groups jointly.
-Combining choices from different rows can yield a losing combination.
-`complete` says whether the record covers every maximizing combination.
-`selected` names the groups used for the displayed representative.
-
-For example, the following substrate has two choices of effect for the
-second mechanism. The choices give the same Φ. One has 41 relation faces
-and the other has 57, so a permutation of the units cannot identify them.
-
-```{code-cell} python
-import numpy as np
-
-off = np.array([[12, 12], [2, 2], [1, 6], [11, 6]]) / 16
-with pyphi.config.override(**pyphi.iit4_2023, parallel=False):
-    ces = pyphi.Substrate(1 - off).ces((0, 0))
-evidence = ces.distinctions.composition
-assert ces.reading_status == "indeterminate"
-evidence.options, evidence.selected, evidence.distinct_witness
-```
-
-A different profile of unit participation proves a structural difference.
-PyPhi looks for a witness among at most eight alternatives. In the absence
-of such a witness, `tied` means that multiple readings reached the maximum
-and their intrinsic identity remains open. `unknown` means that the search
-certified the selected reading but did not establish uniqueness.
-`unique` means only one reading survived.
-
-The system-state rule in Albantakis et al. (2023), S1 Text, pp. 2–3,
-addresses intrinsically different structures specified by tied **system
-states**. For a **mechanism** the text specifies the appeal to Φ and leaves
-the consequence of a further tie open. The question for the IIT authors
-is whether intrinsically different maximizing readings should exclude
-the affected mechanism, invalidate the structure or leave the maximum
-and alternatives available. PyPhi retains the computed maximum
-and evidence. It applies no additional exclusion rule to these mechanisms.
-Report the ambiguity when interpreting the faces or purviews of such a
-structure.
-
-### When the budget runs out
-
-A search that cannot certify a maximum raises
-`pyphi.exceptions.UnresolvedCompositionError`. Its `distinctions` attribute
-contains a feasible representative. Its `composition.status` is
-`"uncertified"`. For exploratory reporting, use
-`with pyphi.config.override(allow_greedy_composition=True):` around the
-analysis. A warning accompanies that result. Even with that setting,
-system-state selection and exclusion stop if a comparison would depend
-on an uncertified score.
-
-For the bounded exact search, `composition.search_nodes` counts branches
-visited and `composition.search_work` counts the work units charged by
-the solver across both selection passes. These counters exclude repertoire
-construction and any subsequent greedy pass.
-
-When a finite ceiling is available, `composition.gap_upper_bound` bounds
-how much the analytical relation sum of a greedy choice could improve over
-the same set of eligible readings. The ceiling can be loose. Even a zero
-gap leaves open whether the displayed choice is first among tied winners.
-`None` means no gap was reported. The corresponding table and MCP fields
-are `composition_search_nodes`, `composition_search_work` and
-`composition_gap_upper_bound`.
-
-## Changing the rules
-
-Set a tie-resolution option globally like any other configuration value. The
-flat write is routed to the `formalism.iit` layer automatically:
-
-```{code-cell} python
-pyphi.config.purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]
-pyphi.config.formalism.iit.purview_tie_resolution
-```
-
-```{code-cell} python
-# restore the default
-pyphi.config.purview_tie_resolution = "PHI"
-pyphi.config.formalism.iit.purview_tie_resolution
-```
-
-For a temporary change scoped to a single computation, prefer
-`config.override`, as in the example above — it restores the previous value
-even if the block raises.
-
-## Selection margins: how close was the call?
-
-The **margin** measures how far the selected candidate is from its best
-competitor in the units of the selection's comparison key. Under the
-default partition rule a zero margin means at least one other partition
-attains the same clamped normalized loss, even if a later rule selects
-one of them uniquely. A small positive margin can trigger a sensitivity
-flag such as `effectively_tied`. The flag has no role in selecting a cut.
-
-At the system level, the SIA reports the margin of the system-partition
-selection (in normalized $\varphi$) and of the specified cause and effect
-states (in intrinsic specification), along with which selections are
-effectively tied at the configured `precision`:
-
-```{code-cell} python
-sia = pyphi.examples.basic_system().sia()
-{
-    "partition_margin": round(float(sia.partition_margin), 6),
-    "cause_state_margin": round(float(sia.state_margins[pyphi.Direction.CAUSE]), 6),
-    "effect_state_margin": round(float(sia.state_margins[pyphi.Direction.EFFECT]), 6),
-    "tied_selections": sia.tied_selections,
-    "effectively_tied": sia.effectively_tied,
-}
-```
-
-A symmetric substrate produces an exact tie: the two best system partitions
-of the 3-unit grid are symmetry-related and tie exactly in normalized
-$\varphi$:
-
-```{code-cell} python
-grid_sia = pyphi.examples.grid3_system().sia()
-grid_sia.tied_selections, float(grid_sia.partition_margin)
-```
-
-Mechanism-level analyses report margins the same way. The purview tie from
-the worked example above is a purview margin of exactly zero:
-
-```{code-cell} python
-mie = system.mie((2,))
-float(mie.purview_margin), mie.effectively_tied
-```
-
-Margins also appear in `explain()` findings and, at `FULL` repr verbosity
-(`pyphi.config.repr_verbosity = 3`), as rows on the result cards:
-
-```{code-cell} python
-[
-    (finding.label, finding.value)
-    for finding in grid_sia.explain().findings
-    if "margin" in finding.kind or finding.kind == "effectively_tied"
-]
-```
-
-A truncated partition sweep has no `partition_margin` (the value is
-`None`). The same holds if there is no competitor. At the mechanism
-level, `shortcircuit_distinctions` (on by default) can skip the remaining
-search for a maximally irreducible cause or effect when the other
-direction is reducible. The skipped direction carries no margins or
-ties and reports `OTHER_DIRECTION_REDUCIBLE`. Set this option to
-`False` to request both directions. The early stop within each
-partition sweep is controlled separately.
-
-Under both IIT 4.0 presets, the search skips purviews that the
-transition probabilities prove reducible in every state. These purviews
-still count as rivals with φ = 0 when computing the exact purview margin.
-If the winner has φ = 0, its ties include only the purviews actually
-searched. If the probabilities rule out every candidate, the cause or
-effect has φ = 0, an empty purview, no margins or ties, and the reason
-`TPM_REDUCIBLE`. To inspect a specific pair, use `System.find_mip`.
-
-In IIT 4.0, `mip_search="UPPER_BOUND"` leaves `purview_margin` unset.
-Two upper bounds can differ even when the exact scores tie.
-
-To move from margins in value units to distances in *parameter* units — how
-far a connection weight can move before a selection switches — see
-{doc}`Explore substrate parameter landscapes <landscape>`.
+In the last two draws, a 1% perturbation flips the specified effect or cause
+state and drops $\varphi_s$ to zero. To measure exact distances to selection
+boundaries in parameter space, see {doc}`Explore substrate parameter landscapes <landscape>`.
 
 (tie-early-stop)=
-## When a cut counts as zero
+## Missing margins and when a cut counts as zero
 
-For a fixed state, a valid cut has positive capacity. Its normalized
-loss is zero precisely when its signed loss is nonpositive. In both
-IIT 4.0 presets the first such cut can stop an exact search. A positive
-loss, however small, cannot end the search or tie zero.
+`partition_margin` is `None` when only one partition existed or when the
+partition search stopped early. For a fixed state, a valid cut has positive
+capacity $K > 0$, so its clamped normalized loss $\max(0, L) / K$ is zero
+precisely when its signed loss $L \le 0$. Under both IIT 4.0 presets,
+`shortcircuit_sia=True` (the default) stops as soon as it finds a cut with
+zero clamped loss; a positive loss, however small, can never stop the search
+or tie zero.
 
-For example, suppose a cut loses $1.5\times10^{-13}$ and severs two
-binary connections. Its normalized loss is $7.5\times10^{-14}$. A cut
-losing zero always wins against it. If every other cut has a larger
-normalized loss, the two-link cut wins and its positive raw loss counts.
-
-For signed loss $L$ and capacity $K > 0$, the score is $\max(0,L)/K$.
-A negative signed loss therefore rules out irreducibility for that
-specified state too. The same argument applies to a mechanism in a
-fixed direction over a given purview. Evaluate other states separately.
-The preference for larger raw loss applies only after a true normalized
-tie. Systems also compare signed normalized losses among tied cuts
-([Albantakis et al. 2023, Eqs. 19–23 and 41–44](https://doi.org/10.1371/journal.pcbi.1011465)).
-The 2026 preset can further limit the system value by intrinsic information.
-
-Try this three-unit substrate. The rows give ON probabilities in little-endian order.
+Set `shortcircuit_sia=False` when you need the complete partition sweep, the
+signed loss of the full-search winner, or the partition margin at $\varphi_s = 0$.
+Pass the formalism preset into `config.override` rather than passing
+`formalism=` to `analyze` (because `formalism=` reapplies the preset's
+defaults, including `shortcircuit_sia=True`):
 
 ```{code-cell} python
-import numpy as np
-
 a, b, e = 0.25, 0.875, 3 * 2.0**-44
 tpm = np.array(
     [
@@ -497,73 +194,174 @@ tpm = np.array(
     ]
 )
 with pyphi.config.override(**pyphi.iit4_2026, precision=13, parallel=False):
-    substrate = pyphi.Substrate(tpm)
+    tiny_sub = pyphi.Substrate(tpm)
     for stop in (True, False):
         with pyphi.config.override(shortcircuit_sia=stop):
-            result = pyphi.analyze(substrate, (0, 0, 0), compute="sia")
-            print(stop, result.phi, result.partition_margin)
+            res = pyphi.analyze(tiny_sub, (0, 0, 0), compute="sia")
+            print("shortcircuit=", stop, " φₛ=", float(res.phi), " margin=", res.partition_margin)
 ```
 
-Both runs give $\varphi_s=0$. The stopped sweep gives `None` for the
-partition margin. The full sweep gives a positive margin of about
-$7.28\times10^{-14}$. Only A qualifies as a complex in all six unit
-orders at this precision. Reordering can still change which zero cut
-appears first, or which representative of a tied state or purview is
-reported.
+The same option stops mechanism partition sweeps at zero. Separately,
+`shortcircuit_distinctions=True` (the default) skips searching the other
+direction of a distinction when one direction is already reducible
+(`OTHER_DIRECTION_REDUCIBLE`). The heuristic search `mip_search="UPPER_BOUND"`
+leaves system `partition_margin` and `purview_margin` unset.
 
-Use `shortcircuit_sia=False` when the complete set of partition ties,
-the signed value of the full-search winner or a margin matters. Pass
-the preset to `config.override` as above. Passing `formalism=` directly
-to `analyze` reapplies its preset, including the early-stop setting.
+Under IIT 4.0, purview eligibility uses the **effective connectivity** implied
+by the TPM (intersected with any cuts or restrictions in `cm`), so passing
+`cm=None` versus the true connectivity matrix gives identical purviews,
+identical `purview_margin`, and identical $\Phi$ (even at $\varphi_s = 0$).
+Purviews that are effectively connected yet proven reducible in every state by
+the transition probabilities (such as averaged-out XOR inputs) are skipped
+before partition evaluation, still count as zero rivals for exact
+`purview_margin`, and report `TPM_REDUCIBLE` when none remain; use
+`System.find_mip` to inspect a specific pair directly.
 
-The [partition score tests](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_partition_scores.py)
-and [lazy tie tests](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_lazy_ties.py)
-cover the following boundaries.
+## How PyPhi compares scores and handles storage noise
 
-| Example | Result |
-| --- | --- |
-| Zero versus a positive two-link cut | The two-unit system has zero loss. Only B qualifies as a complex. |
-| Three-unit example above | Only A qualifies in all six orders at precision 13. |
-| Two small positive losses | Both label orders select φₛ ≈ 9.22587 × 10⁻¹⁴. |
-| 16 sources and four targets | One zero witness suffices at precision 6. The full search represents 348,524,008 zero partitions lazily. |
-| Weak three-unit cycle | All 22 cuts have positive loss. ABC qualifies with φₛ ≈ 8.68317 × 10⁻¹⁴. |
+For states, purviews, $\Phi$, and overlapping systems, PyPhi compares positive
+values up to `config.numerics.precision` decimal places (13 by default) while
+never letting zero tie a positive value.
 
-## Interaction with precision and presets
-
-For IIT 4.0, `precision` affects the selection of states, purviews and
-systems and the interpretation of small margins. A positive candidate
-is always preferred to a reducible one when maximizing φ. Apart from
-that boundary, tolerant comparisons accept agreement to
-$10^{-\text{precision}}$ relatively or absolutely. Changing the selected
-state can change the minimum partition indirectly.
-
-The exact partition search uses floating-point arithmetic to locate
-candidates. Near a decision boundary it recomputes uniform averages and
-products from the stored probability cells as rational numbers. It
-compares likelihood ratios directly or bounds their logarithms at
-increasing precision. The input probabilities and reported results
-are still floating-point values. For a large background contraction, the
-stored conditioned factors define the inputs. PyPhi raises an arithmetic
-error if it cannot resolve the ordering or if a refined nonzero loss or
-gap would round to zero on output. The optional `UPPER_BOUND` search
-remains a heuristic. IIT 3.0 retains its tolerance for
-partition comparisons, including when computing EMD.
-
-The presets for earlier versions of IIT (see {doc}`earlier-versions`) set
-tie-resolution options to match their respective papers. Applying the `iit3` preset, for instance, switches
-`purview_tie_resolution` to the two-step cascade `["PHI", "PURVIEW_SIZE"]` used
-by PyPhi 1.x, and sets the MIP and system-partition options to break remaining
-ties lexicographically:
+For fixed-state IIT 4.0 partitions, PyPhi refines close candidates from the
+stored probability cells using rational arithmetic and enclosed logarithms,
+keeps exact zero strictly separate from every nonzero loss, and treats nonzero
+same-sign partition scores (including `SIGNED_NORMALIZED_PHI`) within a fixed
+storage-noise band of
+$\max\bigl(10^{-14}|m|,\; \min(5\times 10^{-16}\,s,\; 10^{-6}|m|)\bigr)$
+of the minimum $m$ (where $s$ is the selectivity) as tied — independent of
+`precision`. As a result, binary64 representation noise in decimal
+probabilities (such as `0.3` versus `1 - 0.7`, equal ratios like
+$0.2 \times 0.8 = 0.4 \times 0.4$, or weak couplings $0.5 \pm c$) does not
+split symmetric cuts, and `partition_margin` reports `0.0` whenever another
+cut ties within that band:
 
 ```{code-cell} python
-from pyphi import iit3
-
-with pyphi.config.override(**iit3):
-    print("purview:", pyphi.config.formalism.iit.purview_tie_resolution)
-    print("mip:    ", pyphi.config.formalism.iit.mip_tie_resolution)
-    print("sia:    ", pyphi.config.formalism.iit.sia_tie_resolution)
+copy_tpm = np.array([[0.3, 0.3], [0.3, 0.7], [0.7, 0.3], [0.7, 0.7]])
+copy_sia = pyphi.analyze(pyphi.Substrate(copy_tpm), (1, 0), compute="sia")
+(
+    round(float(copy_sia.phi), 6),
+    copy_sia.partition.num_connections_cut(),
+    copy_sia.partition_margin,
+    copy_sia.tied_selections,
+)
 ```
 
-For the full list of configuration options, see the configuration classes in
-the {doc}`API reference </reference/index>`; for how to read, set, and load
-configuration in general, see {doc}`Configure PyPhi <configure>`.
+IIT 3.0 retains `config.numerics.precision` tolerance for partition comparisons
+(including EMD).
+
+## Inspecting Composition ties and search budgets
+
+When multiple congruent mechanism readings tie, PyPhi maximizes $\Phi$ jointly
+across all distinctions and records how the choice was made on
+`ces.distinctions.resolution_method`:
+
+| `resolution_method` | Meaning |
+| --- | --- |
+| `"unique"` | Only one congruent combination existed, or the structure is empty. |
+| `"equivalent"` | Grouping readings with identical relation contributions left one combination. |
+| `"exhaustive"` | Every remaining combination (up to 4,096) was scored directly. |
+| `"exact"` | Above 4,096, the bounded branch-and-bound solver certified the maximum without scoring every combination. |
+| `"greedy"` | Best-effort greedy fallback (requires `allow_greedy_composition=True`); $\Phi$ may be suboptimal. |
+| `None` | Not recorded (for example, in a legacy file). |
+
+Note that `resolution_method` reports *how* the solver ran, whereas
+`ces.reading_status` reports *whether* the maximizing readings are unique
+(`"unique"`, `"tied"`, `"indeterminate"`, `"unknown"`, or `"uncertified"`).
+For example, `"equivalent"` or `"exact"` can still have multiple maximizing
+readings (`"tied"` or `"indeterminate"`).
+
+`ces.distinctions.composition` holds the evidence: each entry of `options`
+groups a mechanism's congruent readings by equal contribution to $\Phi$, each
+row of `maximizers` selects one group index per mechanism jointly, `selected`
+is the displayed row, and `distinct_witness` (when present) witnesses a
+structurally different maximizer:
+
+```{code-cell} python
+off = np.array([[12, 12], [2, 2], [1, 6], [11, 6]]) / 16
+with pyphi.config.override(**pyphi.iit4_2023, parallel=False):
+    ces = pyphi.Substrate(1 - off).ces((0, 0))
+
+ev = ces.distinctions.composition
+print("status:", ces.reading_status, " selected:", ev.selected, " maximizers:", ev.maximizers)
+for opt in ev.options:
+    for group_idx, group in enumerate(opt.groups):
+        for (cause, cause_state), (effect, effect_state) in group:
+            print(
+                f"mechanism {opt.mechanism} group {group_idx}:",
+                "cause", cause, cause_state, "effect", effect, effect_state,
+            )
+```
+
+If the bounded exact solver exhausts its budget without certifying a maximum,
+PyPhi raises `pyphi.exceptions.UnresolvedCompositionError` (carrying a
+feasible representative on `.distinctions` with `status == "uncertified"`).
+For exploratory work, pass `allow_greedy_composition=True` via
+`config.override`; system-state escalation and complex exclusion still refuse
+to decide on an uncertified score. Check `composition.search_nodes`,
+`composition.search_work`, and `composition.gap_upper_bound` to inspect solver
+effort and any remaining gap bound.
+
+## Configuring tie-resolution strategies
+
+Four options under `pyphi.config.formalism.iit` govern tie-breaking cascades
+(each takes one strategy name or an ordered sequence applied left to right):
+
+| Option | Resolves ties between | Selects | IIT 4.0 default |
+| --- | --- | --- | --- |
+| `state_tie_resolution` | Candidate states of a mechanism | maximum | `"PHI"` |
+| `purview_tie_resolution` | Purviews of a mechanism | maximum | `"PHI"` |
+| `mip_tie_resolution` | Partitions of a mechanism | minimum | `("NORMALIZED_PHI", "NEGATIVE_PHI")` |
+| `sia_tie_resolution` | Partitions of a system | minimum | `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")` |
+
+System-state ties always follow the S1 postulate ladder described in
+{doc}`../theory/ties`, and within a cause–effect structure mechanism ties
+always escalate to joint $\Phi$.
+
+For standalone mechanism queries, you can override `purview_tie_resolution` to
+prefer larger or smaller purviews:
+
+```{code-cell} python
+system = pyphi.examples.basic_system()
+with pyphi.config.override(purview_tie_resolution=["PHI", "PURVIEW_SIZE"]):
+    large = system.mie(("C",)).purview
+with pyphi.config.override(purview_tie_resolution=["PHI", "NEGATIVE_PURVIEW_SIZE"]):
+    small = system.mie(("C",)).purview
+large, small
+```
+
+(list-tied-partitions)=
+The final strategy in `sia_tie_resolution`, `PARTITION_LEX`, chooses one
+canonical partition in the system's canonical frame (independent of how units
+are numbered, up to exact automorphisms of the system and specified states).
+Because it selects a single partition, `sia.ties` lists only tied system
+states. Omit `PARTITION_LEX` to inspect every partition that tied on the
+numeric criteria:
+
+```{code-cell} python
+criteria = ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI"]
+with pyphi.config.override(sia_tie_resolution=criteria):
+    all_tied_cuts = pyphi.analyze(grid, (0, 0, 0), compute="sia")
+
+len(all_tied_cuts.ties)
+```
+
+All registered strategy keys:
+
+| Name | Comparison key |
+| --- | --- |
+| `PHI` | raw $\varphi$ |
+| `NEGATIVE_PHI` | raw $\varphi$ with sign reversed |
+| `NORMALIZED_PHI` | $\varphi$ divided by cut capacity |
+| `NEGATIVE_NORMALIZED_PHI` | normalized $\varphi$ with sign reversed |
+| `SIGNED_NORMALIZED_PHI` | normalized $\varphi$ before clamping negatives to zero |
+| `PURVIEW_SIZE` | number of units in the purview |
+| `NEGATIVE_PURVIEW_SIZE` | purview size with sign reversed |
+| `PARTITION_LEX` | canonicalized cut matrix in the system's canonical frame |
+| `NONE` | leave ties unresolved (do not use alone as the only criterion) |
+
+Presets for {doc}`earlier versions of IIT <earlier-versions>` pin these options
+to match their papers (for example, `pyphi.iit3` sets
+`purview_tie_resolution=("PHI", "PURVIEW_SIZE")` and
+`sia_tie_resolution=("PHI", "PARTITION_LEX")`). See {doc}`configure` and the
+{doc}`configuration reference </reference/configuration>` for details.

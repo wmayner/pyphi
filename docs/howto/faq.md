@@ -61,10 +61,13 @@ turn on the disk result cache ({doc}`cache`) or shard across a cluster with
 
 ## The result says "effectively tied"
 
-Two partitions or two specified states came within the configured
-precision of each other; small symmetric networks do this constantly. The
-selection is still deterministic and follows the postulates, and the
-margins say how close it was. {doc}`tie-breaking`.
+Two candidate states, purviews, or overlapping systems came within the
+configured numerical `precision` of each other, or two nonzero partition
+scores fell within PyPhi's fixed storage-noise tie band (or tied exactly at
+zero); small symmetric networks do this constantly. The selection is still
+deterministic and follows the postulates, and the margins say how close it
+was. See {doc}`tie-breaking` for how to check what tied and what to report,
+and {doc}`../theory/ties` for the underlying rules.
 
 ## Two calls with the same inputs gave different results
 
