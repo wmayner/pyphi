@@ -249,61 +249,16 @@ def test_mechanism_positions(xor_projection):
 
 @pytest.fixture
 def antipodal_projection():
-    """Four singleton purviews whose faces pair them antipodally under
-    lexicographic ring placement: (0,)-(2,) and (1,)-(3,). An angular
-    barycentric layout makes each pair adjacent, shortening the faces.
+    """A structure in which related purviews are opposite each other if sorted.
+
+    The purviews are (0, 6), (1, 7), (2, 6) and (3, 7), on one circle.
     """
-    from pyphi.labels import UnitLabels
-    from pyphi.visualize.projection import CESProjection
-    from pyphi.visualize.projection import DistinctionNode
-    from pyphi.visualize.projection import EndpointNode
-    from pyphi.visualize.projection import InclusionOrder
-    from pyphi.visualize.projection import RelationFaceEdge
+    from pyphi.visualize.projection import project_ces
+    from test.visualize.structures import chosen_structure
 
-    def node(i):
-        return DistinctionNode(
-            id=i,
-            mechanism=(i,),
-            label="abcd"[i],
-            cause_purview=(i,),
-            effect_purview=(i,),
-            mechanism_state=(0,),
-            phi=1.0,
-            sum_phi_relations=0.0,
-            includes=False,
-            included=False,
-        )
-
-    def endpoint(eid, i, direction):
-        return EndpointNode(
-            id=eid,
-            distinction_id=i,
-            direction=direction,
-            purview=(i,),
-            specified_state=(0,),
-            phi=1.0,
-            label="abcd"[i],
-        )
-
-    endpoints = tuple(
-        endpoint(2 * i + j, i, d)
-        for i in range(4)
-        for j, d in enumerate(("cause", "effect"))
-    )
-    faces = (
-        RelationFaceEdge(endpoints=(0, 4), degree=2, phi=1.0, overlap=()),
-        RelationFaceEdge(endpoints=(2, 6), degree=2, phi=1.0, overlap=()),
-    )
-    order = InclusionOrder(covers=((), (), (), ()), rank=(0, 0, 0, 0), size=(1, 1, 1, 1))
-    return CESProjection(
-        nodes=tuple(node(i) for i in range(4)),
-        edges=(),
-        mechanism_inclusion=order,
-        purview_union_inclusion=order,
-        unit_labels=UnitLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
-        endpoints=endpoints,
-        faces=faces,
-    )
+    purviews = [{i: 1, 6 + i % 2: 1} for i in range(4)]
+    specs = [((i,), 0.5, purview, purview) for i, purview in enumerate(purviews)]
+    return project_ces(chosen_structure(specs))
 
 
 def _total_face_length(projection, pos):

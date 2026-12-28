@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from itertools import combinations
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -13,22 +12,6 @@ from pyphi.visualize.theme import Theme
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
-
-
-def _pair_sums_from_edges(projection: CESProjection) -> np.ndarray:
-    """Return the sum of φ_r over the relations in ``edges``, by pair of distinctions."""
-    n = len(projection.nodes)
-    sums = np.zeros((n, n))
-    for e in projection.edges:
-        relata = set(e.relata)
-        if len(relata) == 1:
-            (i,) = relata
-            sums[i, i] += e.phi
-        else:
-            for a, b in combinations(sorted(relata), 2):
-                sums[a, b] += e.phi
-                sums[b, a] += e.phi
-    return sums
 
 
 def render_matrix(
@@ -45,8 +28,7 @@ def render_matrix(
     Parameters
     ----------
     projection : CESProjection
-        The structure, from :func:`~pyphi.visualize.project_ces`. If you made it yourself
-        without ``pair_sum_phi``, its ``edges`` are taken to be all the relations.
+        The structure, from :func:`~pyphi.visualize.project_ces`.
     theme : Theme
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -61,13 +43,8 @@ def render_matrix(
     order = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.label))
     labels = [n.label for n in order]
     n = len(order)
-    by_id = (
-        _pair_sums_from_edges(projection)
-        if projection.pair_sum_phi is None
-        else np.array(projection.pair_sum_phi, dtype=float).reshape(n, n)
-    )
     ids = [node.id for node in order]
-    z = by_id[np.ix_(ids, ids)]
+    z = projection.pair_sum_phi[np.ix_(ids, ids)]
     hover = [
         [f"{labels[r]} · {labels[c]}<br>Σφ_r = {z[r, c]:.4g}" for c in range(n)]
         for r in range(n)

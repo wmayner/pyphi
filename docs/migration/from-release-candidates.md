@@ -168,6 +168,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `plot_tpm(tpm, (5, 5))` and other options given by position | keyword-only, as in `plot_tpm(tpm, figsize=(5, 5))` |
 | `fig=` in `plot_tpm`, `plot_dynamics` and `plot_distribution` | removed; use `ax=` |
 | `plot_distribution(..., label=, labels=)` | `unit_labels=` (the labels of the units, as a sequence) and `series_labels=` |
+| `pyphi.visualize.projection.CESProjection(nodes=..., edges=..., ...)`, put together by hand | `pyphi.visualize.project_ces(ces)` |
 
 ### Workflows
 

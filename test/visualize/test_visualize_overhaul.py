@@ -195,7 +195,8 @@ def test_saturated_inf_sum_phi_relations_renders_cleanly_in_all_views():
         dataclasses.replace(f, phi=math.inf) if i == 0 else f
         for i, f in enumerate(proj.faces)
     )
-    saturated = dataclasses.replace(proj, nodes=saturated_nodes, faces=saturated_faces)
+    saturated = dataclasses.replace(proj, nodes=saturated_nodes)
+    vars(saturated)["faces"] = saturated_faces
 
     lat_fig = render_lattice(saturated, DEFAULT_THEME)
     lat_sizes = list(lat_fig.data[1].marker.size)
@@ -213,55 +214,8 @@ def test_saturated_inf_sum_phi_relations_renders_cleanly_in_all_views():
 
 
 # ---------------------------------------------------------------------------
-# 3. Projection algorithm equivalence + k-ary / scoped CES / label_separator
+# 3. k-ary / scoped CES / label_separator
 # ---------------------------------------------------------------------------
-
-
-def test_inclusion_order_matches_naive_across_random_posets_and_empty():
-    from pyphi.visualize.projection import InclusionOrder
-    from pyphi.visualize.projection import _inclusion_order
-
-    assert _inclusion_order(()) == InclusionOrder(covers=(), rank=(), size=())
-
-    def naive(unit_sets):
-        n = len(unit_sets)
-        below = [set() for _ in range(n)]
-        for a in range(n):
-            for b in range(n):
-                if a != b and unit_sets[b] < unit_sets[a]:
-                    below[a].add(b)
-        covers = tuple(
-            tuple(
-                sorted(
-                    b
-                    for b in below[a]
-                    if not any(b in below[c] for c in below[a] if c != b)
-                )
-            )
-            for a in range(n)
-        )
-        memo = {}
-
-        def longest(a):
-            if a not in memo:
-                memo[a] = 1 + max(longest(b) for b in below[a]) if below[a] else 0
-            return memo[a]
-
-        return InclusionOrder(
-            covers=covers,
-            rank=tuple(longest(a) for a in range(n)),
-            size=tuple(len(s) for s in unit_sets),
-        )
-
-    rng = np.random.default_rng(123)
-    for _ in range(20):
-        n_units = int(rng.integers(3, 10))
-        n_sets = int(rng.integers(1, 35))
-        sets = tuple(
-            frozenset(int(u) for u in range(n_units) if rng.random() < 0.45)
-            for _ in range(n_sets)
-        )
-        assert _inclusion_order(sets) == naive(sets)
 
 
 def test_label_separator_propagates_to_lattice_scatter_and_hypergraph_hover():

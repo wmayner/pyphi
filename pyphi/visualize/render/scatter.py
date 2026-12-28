@@ -58,22 +58,6 @@ def _role(node) -> str:
     return "none"
 
 
-def _connected(projection: CESProjection) -> set[int]:
-    """Return the ids of the distinctions that have a relation with at least one other.
-
-    If ``projection.related`` is ``None``, ``projection.edges`` are taken to be all the
-    relations.
-    """
-    if projection.related is not None:
-        return set(projection.related)
-    connected: set[int] = set()
-    for e in projection.edges:
-        relata = set(e.relata)
-        if len(relata) > 1:
-            connected |= relata
-    return connected
-
-
 def render_scatter(
     projection: CESProjection,
     theme: Theme,
@@ -108,7 +92,6 @@ def render_scatter(
     check_choice("color_by", color_by, ("role", *CHANNEL_TITLES))
     nodes = projection.nodes
     coords = _pca_coords(projection)
-    connected = _connected(projection)
     roles = [_role(n) for n in nodes]
     if color_by == "role":
         palette = dict(theme.role_colors)
@@ -139,7 +122,9 @@ def render_scatter(
         hoverinfo="text",
         marker={
             "size": sizes,
-            "symbol": ["circle" if n.id in connected else "diamond-open" for n in nodes],
+            "symbol": [
+                "circle" if n.id in projection.related else "diamond-open" for n in nodes
+            ],
             "line": {"width": 1, "color": "rgba(0,0,0,0.5)"},
             **marker_color,
         },

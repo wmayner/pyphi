@@ -6,6 +6,7 @@ import dataclasses
 from html import escape
 from typing import Any
 
+from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import PhiFold
 from pyphi.visualize.projection import project_ces
 from pyphi.visualize.render._hypergraph_layout import _ELEMENTS as ELEMENTS
@@ -27,34 +28,20 @@ from pyphi.visualize.theme import Theme
 _VIEWS = ("lattice", "hypergraph", "scatter", "matrix", "spectrum")
 
 
-def _as_structure(obj: Any, function: str) -> Any:
-    """Return the cause-effect structure in ``obj``, for use by ``function``.
-
-    A structure (anything with ``distinctions`` and ``relations``) is returned as it is,
-    and a full analysis gives its ``ces``.
+def _structure_of(obj: Any, function: str) -> CauseEffectStructure:
+    """Return the structure given to ``function``, or that of the analysis given to it.
 
     Raises
     ------
     TypeError
-        For anything else. The message says what was passed and what to pass instead.
+        If it is neither. The message says what was passed and what to pass instead.
     """
-    distinctions = getattr(obj, "distinctions", None)
-    if (
-        distinctions is not None
-        and not callable(distinctions)
-        and hasattr(obj, "relations")
-    ):
-        return obj
-    try:
-        ces = getattr(obj, "ces", None)
-    except Exception:  # an analysis computed without its structure
-        ces = None
-    if ces is not None and not callable(ces) and hasattr(ces, "distinctions"):
-        return ces
+    structure = getattr(obj, "ces", obj)
+    if isinstance(structure, CauseEffectStructure):
+        return structure
     raise TypeError(
-        f"{function} draws a cause-effect structure, not a "
-        f"{type(obj).__name__}; pass the structure itself (analysis.ces, or "
-        "system.ces())"
+        f"{function} draws a cause-effect structure, not a {type(obj).__name__}; pass "
+        "the structure itself (analysis.ces, or system.ces())"
     )
 
 
@@ -191,7 +178,7 @@ def plot_ces(
     >>> ces = examples.grid3_system().ces()
     >>> fig = plot_ces(ces, view="matrix")
     """
-    ces_ = _as_structure(ces_, "plot_ces")
+    ces_ = _structure_of(ces_, "plot_ces")
     if not getattr(ces_, "relation_closed", True):
         raise TypeError(
             "cannot plot a view that is not relation-closed (e.g. a PhiFold); "
@@ -348,7 +335,7 @@ def highlight_phi_fold(
             )
         phi_fold = ces_
         ces_ = phi_fold.parent
-    ces_ = _as_structure(ces_, "highlight_phi_fold")
+    ces_ = _structure_of(ces_, "highlight_phi_fold")
 
     projection = project_ces(ces_, unit_labels=unit_labels, max_relations=max_relations)
     dimmed = dataclasses.replace(

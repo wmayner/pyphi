@@ -11,58 +11,24 @@ def xor_projection():
     return project_ces(examples.xor_system().ces())
 
 
-def _make_projection(nodes, edges=()):
+def _project(specs):
     from pyphi.labels import UnitLabels
-    from pyphi.visualize.projection import CESProjection
-    from pyphi.visualize.projection import InclusionOrder
+    from pyphi.visualize.projection import project_ces
+    from test.visualize.structures import chosen_structure
 
-    n = len(nodes)
-    order = InclusionOrder(covers=((),) * n, rank=(0,) * n, size=(1,) * n)
-    return CESProjection(
-        nodes=tuple(nodes),
-        edges=tuple(edges),
-        mechanism_inclusion=order,
-        purview_union_inclusion=order,
-        unit_labels=UnitLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
-    )
-
-
-def _node(i, label, purview, phi=1.0, sum_phi=0.0, includes=False, included=False):
-    from pyphi.visualize.projection import DistinctionNode
-
-    return DistinctionNode(
-        id=i,
-        mechanism=(i,),
-        label=label,
-        cause_purview=purview,
-        effect_purview=purview,
-        mechanism_state=(0,),
-        phi=phi,
-        sum_phi_relations=sum_phi,
-        includes=includes,
-        included=included,
-    )
+    letters = UnitLabels(tuple("ABCDEFGH"), tuple(range(8)))
+    return project_ces(chosen_structure(specs), unit_labels=letters)
 
 
 @pytest.fixture
 def varied_projection():
-    """Distinct singleton purview unions (non-degenerate PCA), varied roles,
-    one node disconnected."""
-    from pyphi.visualize.projection import RelationEdge
+    """One distinction of each kind.
 
-    nodes = [
-        _node(0, "a", (0,), sum_phi=1.0, includes=True, included=True),
-        _node(1, "b", (1,), sum_phi=2.0, includes=True),
-        _node(2, "c", (2,), sum_phi=3.0, included=True),
-        _node(3, "d", (3,), sum_phi=0.0),
-    ]
-    edges = (
-        RelationEdge(relata=(0, 1), degree=2, phi=1.0, overlap=()),
-        RelationEdge(relata=(0, 1, 2), degree=3, phi=0.5, overlap=()),
-        # A self-relation does not make node 3 "connected".
-        RelationEdge(relata=(3,), degree=1, phi=0.2, overlap=()),
-    )
-    return _make_projection(nodes, edges)
+    The purviews of b include those of a, which include those of c. Distinction d has a
+    relation only with itself.
+    """
+    purviews = [{0: 1, 1: 1}, {0: 1, 1: 1, 2: 1}, {0: 1}, {3: 1}]
+    return _project([((i,), 0.6, {**p}, {**p}) for i, p in enumerate(purviews)])
 
 
 def _render(projection, **kwargs):
@@ -83,7 +49,7 @@ def test_scatter_figure_structure(varied_projection):
     assert tuple(trace.text) == ("a", "b", "c", "d")
     # Largest marker belongs to the highest sum_phi_relations.
     sizes = list(trace.marker.size)
-    assert sizes.index(max(sizes)) == 2
+    assert sizes == sorted(sizes, reverse=True) and len(set(sizes)) == 4
     # Role colors from the theme.
     from pyphi.visualize.theme import DEFAULT_THEME
 
@@ -128,7 +94,7 @@ def test_scatter_xor_coords_distinct(xor_projection):
 
 def test_scatter_numeric_color_channel(varied_projection):
     trace = _render(varied_projection, color_by="phi").data[0]
-    assert tuple(trace.marker.color) == (1.0, 1.0, 1.0, 1.0)
+    assert tuple(trace.marker.color) == pytest.approx((0.6, 0.6, 0.6, 0.6))
 
 
 def test_scatter_invalid_channels_raise(varied_projection):
@@ -151,16 +117,13 @@ def test_matrix_exact_values(varied_projection):
     # Order: all mechanisms size 1, so label order a, b, c, d.
     assert tuple(trace.x) == ("a", "b", "c", "d")
     z = [list(row) for row in trace.z]
-    # Off-diagonal: (0,1) edge phi 1.0 plus (0,1,2) edge phi 0.5.
-    assert z[0][1] == pytest.approx(1.5)
-    assert z[1][0] == pytest.approx(1.5)
-    assert z[0][2] == pytest.approx(0.5)
-    assert z[1][2] == pytest.approx(0.5)
-    # Diagonal: only node 3 has a self-relation.
-    assert z[3][3] == pytest.approx(0.2)
-    assert z[0][0] == z[1][1] == z[2][2] == 0.0
-    # Node 3 shares no relations.
-    assert z[0][3] == z[3][0] == 0.0
+    # {a, b} and {a, b, c}, {a, c} and {a, b, c}, {b, c} and {a, b, c}.
+    assert z[0][1] == z[1][0] == pytest.approx(0.4 + 0.2)
+    assert z[0][2] == z[2][0] == pytest.approx(0.3 + 0.2)
+    assert z[1][2] == z[2][1] == pytest.approx(0.2 + 0.2)
+    # Every distinction has a relation with itself, and d no other.
+    assert [z[i][i] for i in range(4)] == pytest.approx([0.6] * 4)
+    assert [z[i][3] for i in range(3)] == [z[3][i] for i in range(3)] == [0.0] * 3
 
 
 def test_matrix_xor_smoke(xor_projection):
@@ -189,17 +152,12 @@ def test_plot_ces_scatter_and_matrix_views():
 
 
 def test_scatter_coincident_points_are_spread():
-    # Two distinctions with identical composition vectors (only possible in
-    # hand-crafted data) land on the same PCA point; the renderer spreads
-    # them apart deterministically so markers and labels stay legible.
-    nodes = [
-        _node(0, "a", (0,)),
-        _node(1, "b", (0,)),  # same mechanism units and purviews as node 0
-        _node(2, "c", (2,)),
-        _node(3, "d", (3,)),
-    ]
-    nodes[1] = nodes[0].__class__(**{**nodes[1].__dict__, "mechanism": (0,)})
-    projection = _make_projection(nodes)
+    """The first two principal components of two distinctions of this structure are
+    equal."""
+    from pyphi.visualize.projection import project_ces
+    from test.visualize.structures import example_structure
+
+    projection = project_ces(example_structure("grid3"))
     trace = _render(projection).data[0]
     coords = list(zip(trace.x, trace.y, strict=True))
     assert _min_pairwise_distance(coords) > 0.01 * _span(coords)
@@ -287,21 +245,6 @@ def test_matrix_is_exact_whatever_the_relation_limit(max_relations):
         assert found[key] == pytest.approx(value, abs=1e-12), key
     # The cells are not all zero, so the comparison has something to miss.
     assert sum(1 for value in expected.values() if value > 0) > len(ces.distinctions)
-
-
-def test_matrix_from_capped_edges_would_understate_the_cells():
-    """The truncated sums the heatmap is no longer drawn from: with one
-    relation carried, the edges account for a small part of the total."""
-    import numpy as np
-
-    from pyphi.visualize.projection import project_ces
-    from pyphi.visualize.render.matrix import _pair_sums_from_edges
-
-    projection = project_ces(_fig1a_ces(), max_relations=1)
-    from_edges = _pair_sums_from_edges(projection)
-    exact = np.array(projection.pair_sum_phi)
-    assert from_edges.sum() < 0.25 * exact.sum()
-    assert ((from_edges == 0) & (exact > 0)).sum() > 0
 
 
 def test_matrix_hover_and_colorbar_name_the_quantity():

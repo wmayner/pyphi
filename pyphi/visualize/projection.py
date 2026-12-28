@@ -7,20 +7,25 @@ plotting package is needed.
 
 from __future__ import annotations
 
-import operator
-from collections.abc import Callable
+from collections import defaultdict
 from collections.abc import Iterable
-from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
-from dataclasses import field
+from functools import cached_property
+from itertools import permutations
+from typing import TYPE_CHECKING
 from typing import Any
-from typing import overload
+from typing import cast
 
 import numpy as np
 
 from pyphi import combinatorics
 from pyphi.labels import UnitLabels
+from pyphi.relations import AnalyticalRelations
+from pyphi.relations import Relations
+
+if TYPE_CHECKING:
+    from pyphi.models.ces import CauseEffectStructure
 
 DEFAULT_MAX_ANALYTICAL_RELATIONS = 1000
 """How many relations :func:`~pyphi.visualize.project_ces` includes by default.
@@ -34,95 +39,10 @@ __all__ = [
     "DistinctionNode",
     "EndpointNode",
     "InclusionOrder",
-    "LazyTuple",
     "RelationEdge",
     "RelationFaceEdge",
     "project_ces",
 ]
-
-
-class LazyTuple[T](Sequence[T]):
-    """A read-only sequence whose items are computed when they are first needed.
-
-    Any use of it (indexing, iterating, taking its length, comparing it) computes the
-    items once and keeps them. The relations in a :class:`CESProjection` have this form,
-    so that figures that do not draw them do not have to wait for them.
-
-    Parameters
-    ----------
-    factory : Callable[[], Iterable]
-        Returns the items. Called at most once.
-
-    Examples
-    --------
-    >>> items = LazyTuple(lambda: (1, 2, 3))
-    >>> items.computed
-    False
-    >>> len(items), items[0], items.computed
-    (3, 1, True)
-    >>> items == (1, 2, 3)
-    True
-    """
-
-    __slots__ = ("_factory", "_items")
-
-    def __init__(self, factory: Callable[[], Iterable[T]]) -> None:
-        self._factory: Callable[[], Iterable[T]] | None = factory
-        self._items: tuple[T, ...] | None = None
-
-    @property
-    def computed(self) -> bool:
-        """Whether the items have been computed."""
-        return self._items is not None
-
-    def _get(self) -> tuple[T, ...]:
-        if self._items is None:
-            assert self._factory is not None
-            self._items = tuple(self._factory())
-            self._factory = None
-        return self._items
-
-    @overload
-    def __getitem__(self, index: int) -> T: ...
-
-    @overload
-    def __getitem__(self, index: slice) -> tuple[T, ...]: ...
-
-    def __getitem__(self, index: int | slice) -> T | tuple[T, ...]:
-        return self._get()[index]
-
-    def __len__(self) -> int:
-        return len(self._get())
-
-    def __iter__(self) -> Iterator[T]:
-        return iter(self._get())
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, LazyTuple):
-            return self._get() == other._get()
-        if isinstance(other, tuple):
-            return self._get() == other
-        return NotImplemented
-
-    # Unhashable: it compares by value with tuples of its items.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __repr__(self) -> str:
-        if self._items is None:
-            return f"{type(self).__name__}(<not computed>)"
-        return f"{type(self).__name__}({self._items!r})"
-
-    # The factory is usually a closure, which cannot be pickled; the items can.
-    def __reduce__(self) -> tuple[Any, ...]:
-        return (_computed_lazy_tuple, (self._get(),))
-
-
-def _computed_lazy_tuple(items: tuple) -> LazyTuple:
-    """Rebuild a :class:`LazyTuple` that already holds its items."""
-    lazy: LazyTuple = LazyTuple(tuple)
-    lazy._items = items
-    lazy._factory = None
-    return lazy
 
 
 @dataclass(frozen=True)
@@ -270,65 +190,36 @@ class InclusionOrder:
 class CESProjection:
     """A cause-effect structure as plain numbers and labels, ready to be drawn.
 
-    :func:`project_ces` returns this.
+    :func:`project_ces` returns this. What depends on the relations can take long to
+    compute, so it is computed when it is first used.
 
     Attributes
     ----------
     nodes : tuple of DistinctionNode
         The distinctions.
-    edges : Sequence of RelationEdge
-        The relations, or the strongest of them if ``max_relations`` in
-        :func:`project_ces` is lower than their number.
+    endpoints : tuple of EndpointNode
+        The cause and the effect of each distinction: those of distinction ``i`` are at
+        positions ``2*i`` and ``2*i + 1``.
+    unit_labels : UnitLabels
+        Labels of the units.
     mechanism_inclusion : InclusionOrder
         Which distinctions include which others, comparing the units of their mechanisms.
     purview_union_inclusion : InclusionOrder
         The same, comparing the units of their cause and effect purviews combined.
-    unit_labels : UnitLabels
-        Labels of the units.
-    endpoints : tuple of EndpointNode
-        The cause and the effect of each distinction: those of distinction ``i`` are at
-        positions ``2*i`` and ``2*i + 1``.
-    faces : Sequence of RelationFaceEdge
-        The faces of the relations in ``edges``.
-    degree_spectrum : dict of int to tuple of int and float
-        For each degree, the number of relations and the sum of their φ_r.
-    pair_sum_phi : Sequence of Sequence of float or None
-        ``pair_sum_phi[i][j]`` is the sum of φ_r over the relations that contain both
-        distinction ``i`` and distinction ``j``. ``pair_sum_phi[i][i]`` is the φ_r of the
-        relation of distinction ``i`` with itself, or 0.
-    related : Sequence of int or None
-        The distinctions that have a relation with at least one other.
-
-    Notes
-    -----
-    ``edges`` and ``faces`` can be limited to the strongest relations. All other
-    attributes are computed from every relation. ``edges``, ``faces``, ``pair_sum_phi``
-    and ``related`` are computed when they are first used (see :class:`LazyTuple`).
-
-    If you construct a projection without ``pair_sum_phi`` or ``related``, the figures
-    that need them take ``edges`` to be all the relations.
+    relations : pyphi.relations.Relations
+        The relations of the structure.
+    max_relations : int or None
+        How many of them ``edges`` and ``faces`` have at most. Everything else covers all
+        of them.
     """
 
     nodes: tuple[DistinctionNode, ...]
-    edges: Sequence[RelationEdge]
+    endpoints: tuple[EndpointNode, ...]
+    unit_labels: UnitLabels
     mechanism_inclusion: InclusionOrder
     purview_union_inclusion: InclusionOrder
-    unit_labels: UnitLabels
-    endpoints: tuple[EndpointNode, ...] = ()
-    faces: Sequence[RelationFaceEdge] = ()
-    degree_spectrum: dict[int, tuple[int, float]] = field(default_factory=dict)
-    pair_sum_phi: Sequence[Sequence[float]] | None = None
-    related: Sequence[int] | None = None
-
-    @property
-    def num_relations(self) -> int | None:
-        """The number of relations in the whole structure.
-
-        ``None`` if ``degree_spectrum`` is empty.
-        """
-        if not self.degree_spectrum:
-            return None
-        return sum(count for count, _ in self.degree_spectrum.values())
+    relations: Relations
+    max_relations: int | None = None
 
     def inclusion(self, order: str) -> InclusionOrder:
         """Return one of the two inclusion orders, by name.
@@ -355,76 +246,119 @@ class CESProjection:
             return self.purview_union_inclusion
         raise ValueError(f"unknown order {order!r}")
 
+    @cached_property
+    def _ids(self) -> dict[tuple[int, ...], int]:
+        return {node.mechanism: node.id for node in self.nodes}
 
-def _inclusion_order(unit_sets: Sequence[frozenset]) -> InclusionOrder:
-    """Partial order by strict subset relation on unit sets.
+    @cached_property
+    def _strongest(self) -> tuple[Any, ...]:
+        return tuple(self.relations.strongest(k=self.max_relations))
 
-    Encodes each unit set as a Python integer bitmask and sweeps elements in
-    ascending cardinality order, maintaining each element's strict-descendant
-    bitmask. Immediate covers are found in one descending-size pass over
-    smaller elements, reducing transitive reduction from O(D³) to O(D² / w).
-    """
+    @cached_property
+    def edges(self) -> tuple[RelationEdge, ...]:
+        """The relations, or the ``max_relations`` strongest of them."""
+        return tuple(
+            RelationEdge(
+                relata=tuple(sorted(self._ids[tuple(m)] for m in relation.mechanisms)),
+                degree=len(relation),
+                phi=float(relation.phi),
+                overlap=tuple(sorted(unit.index for unit in relation.purview)),
+            )
+            for relation in self._strongest
+        )
+
+    @cached_property
+    def faces(self) -> tuple[RelationFaceEdge, ...]:
+        """The faces of the relations in ``edges``."""
+        faces = [
+            RelationFaceEdge(
+                endpoints=tuple(
+                    sorted(
+                        2 * self._ids[tuple(relatum.mechanism)]
+                        + (relatum.direction.name == "EFFECT")
+                        for relatum in face
+                    )
+                ),
+                degree=len(face),
+                phi=float(face.phi),
+                overlap=tuple(sorted(face.overlap)),
+            )
+            for relation in self._strongest
+            for face in relation.faces
+        ]
+        # numerics: exact — the key has no φ.
+        return tuple(sorted(faces, key=lambda f: (f.degree, f.endpoints)))
+
+    @property
+    def num_relations(self) -> int:
+        """The number of relations in the whole structure."""
+        return self.relations.num_relations()
+
+    @cached_property
+    def degree_spectrum(self) -> dict[int, tuple[int, float]]:
+        """For each degree, the number of relations and the sum of their φ_r."""
+        return self.relations.degree_spectrum()
+
+    @cached_property
+    def pair_sum_phi(self) -> np.ndarray:
+        """The sum of φ_r over the relations that contain two given distinctions.
+
+        Entry ``[i, j]`` is that for distinctions ``i`` and ``j``. Entry ``[i, i]`` is
+        the φ_r of the relation of distinction ``i`` with itself, or 0.
+        """
+        sums = np.zeros((len(self.nodes), len(self.nodes)))
+        if isinstance(self.relations, AnalyticalRelations):
+            for relation in self.relations.self_relations:
+                (mechanism,) = relation.mechanisms
+                sums[self._ids[tuple(mechanism)], self._ids[tuple(mechanism)]] = float(
+                    relation.phi
+                )
+            for mechanisms, shared in _pair_sums_by_atom(self.relations.distinctions):
+                ids = [self._ids[mechanism] for mechanism in mechanisms]
+                sums[np.ix_(ids, ids)] += shared
+        else:
+            for relation in self.relations.materialize():
+                ids = [self._ids[tuple(m)] for m in relation.mechanisms]
+                for pair in permutations(ids, 2) if len(ids) > 1 else [ids * 2]:
+                    sums[*pair] += float(relation.phi)
+        return sums
+
+    @cached_property
+    def related(self) -> frozenset[int]:
+        """The distinctions that have a relation with at least one other."""
+        with_others = self.pair_sum_phi > 0
+        np.fill_diagonal(with_others, False)
+        return frozenset(np.flatnonzero(with_others.any(axis=1)).tolist())
+
+
+def _inclusion_order(unit_sets: Sequence[frozenset[int]]) -> InclusionOrder:
+    """Return which sets of units include which others."""
     n = len(unit_sets)
-    sizes = [len(s) for s in unit_sets]
-    if n == 0:
-        return InclusionOrder(covers=(), rank=(), size=())
-    unit_bit: dict[Any, int] = {}
-    masks: list[int] = []
-    for s in unit_sets:
-        mask = 0
-        for u in s:
-            bit = unit_bit.get(u)
-            if bit is None:
-                bit = 1 << len(unit_bit)
-                unit_bit[u] = bit
-            mask |= bit
-        masks.append(mask)
-
-    by_size: dict[int, list[int]] = {}
-    for i, sz in enumerate(sizes):
-        by_size.setdefault(sz, []).append(i)
-    distinct_sizes = sorted(by_size)
-
-    covers_list: list[tuple[int, ...]] = [()] * n
-    rank_list: list[int] = [0] * n
-    descendants: list[int] = [0] * n
-
-    for pos, sz in enumerate(distinct_sizes):
-        smaller_sizes = distinct_sizes[:pos]
-        if not smaller_sizes:
-            continue
-        for a in by_size[sz]:
-            mask_a = masks[a]
-            covered = 0
-            node_covers: list[int] = []
-            max_child_rank = -1
-            for sub_sz in reversed(smaller_sizes):
-                for b in by_size[sub_sz]:
-                    if (masks[b] & mask_a) == masks[b]:
-                        bit_b = 1 << b
-                        if not (covered & bit_b):
-                            node_covers.append(b)
-                            max_child_rank = max(max_child_rank, rank_list[b])
-                            covered |= bit_b | descendants[b]
-            node_covers.sort()
-            covers_list[a] = tuple(node_covers)
-            descendants[a] = covered
-            if node_covers:
-                rank_list[a] = max_child_rank + 1
-
-    return InclusionOrder(
-        covers=tuple(covers_list),
-        rank=tuple(rank_list),
-        size=tuple(sizes),
-    )
+    # Sets as integers, with one bit for each unit.
+    masks = [sum(1 << unit for unit in units) for units in unit_sets]
+    by_size = sorted(range(n), key=lambda i: len(unit_sets[i]))
+    covers: list[tuple[int, ...]] = [()] * n
+    rank = [0] * n
+    below = [0] * n  # everything that a set includes, with one bit for each set
+    for position, a in enumerate(by_size):
+        found: list[int] = []
+        # The larger sets come first, so what lies below them is known when it is met.
+        for b in reversed(by_size[:position]):
+            if (
+                masks[b] & ~masks[a] == 0
+                and masks[b] != masks[a]
+                and not below[a] >> b & 1
+            ):
+                found.append(b)
+                below[a] |= 1 << b | below[b]
+        covers[a] = tuple(sorted(found))
+        rank[a] = max((rank[b] + 1 for b in found), default=0)
+    return InclusionOrder(tuple(covers), tuple(rank), tuple(map(len, unit_sets)))
 
 
-def _unit_indices(units) -> tuple[int, ...]:
-    """Sorted integer indices from an iterable of units (or bare ints)."""
-    return tuple(sorted(getattr(u, "index", u) for u in units))
-
-
-def _endpoints(distinctions, unit_labels) -> tuple[EndpointNode, ...]:
+def _endpoints(
+    distinctions: Iterable[Any], unit_labels: UnitLabels
+) -> tuple[EndpointNode, ...]:
     endpoints = []
     for i, d in enumerate(distinctions):
         for j, (direction, mice) in enumerate(
@@ -448,259 +382,46 @@ def _endpoints(distinctions, unit_labels) -> tuple[EndpointNode, ...]:
     return tuple(endpoints)
 
 
-def _edges(relations, mechanism_to_id) -> tuple[RelationEdge, ...]:
-    return tuple(
-        RelationEdge(
-            relata=tuple(sorted(mechanism_to_id[tuple(m)] for m in relation.mechanisms)),
-            degree=len(relation),
-            phi=float(relation.phi),
-            overlap=_unit_indices(relation.purview),
-        )
-        for relation in relations
-    )
+def _pair_sums_by_atom(
+    distinctions: Iterable[Any],
+) -> Iterable[tuple[list[tuple[int, ...]], np.ndarray]]:
+    """Return the sums of φ_r by pair of distinctions, without listing the relations.
 
-
-def _faces(relations, mechanism_to_id) -> tuple[RelationFaceEdge, ...]:
-    faces = []
-    for relation in relations:
-        for face in relation.faces:
-            endpoint_ids = tuple(
-                sorted(
-                    2 * mechanism_to_id[tuple(relatum.mechanism)]
-                    + (0 if relatum.direction.name == "CAUSE" else 1)
-                    for relatum in face
-                )
-            )
-            faces.append(
-                RelationFaceEdge(
-                    endpoints=endpoint_ids,
-                    degree=len(face),
-                    phi=float(face.phi),
-                    overlap=_unit_indices(face.overlap),
-                )
-            )
-    faces.sort(key=lambda f: (f.degree, f.endpoints, f.phi))
-    return tuple(faces)
-
-
-def _is_enumerable(relations) -> bool:
-    """Whether the relation set can be iterated (it holds its relations)."""
-    try:
-        iter(relations)
-    except TypeError:
-        return False
-    return True
-
-
-def _generating_distinctions(relations):
-    """The distinctions whose relations a closed-form relation set summarizes.
-
-    Raises
-    ------
-    TypeError
-        If the set is restricted to the relations of a Φ-fold, or does not
-        say which distinctions generate it.
-    """
-    from pyphi.relations import AnalyticalFoldRelations
-
-    generating = getattr(relations, "distinctions", None)
-    if generating is None or isinstance(relations, AnalyticalFoldRelations):
-        raise TypeError(
-            f"cannot total the relations of a {type(relations).__name__} per "
-            "pair of distinctions: it neither enumerates its relations nor "
-            "is the complete relation set of its distinctions; project the "
-            "parent structure or an induced substructure"
-        )
-    return generating
-
-
-def _atom_groups(generating, mechanism_to_id):
-    """Group distinctions by the atoms of their purview unions.
-
-    An atom is a unit tagged with the state a distinction specifies for it.
-    Each group lists, for the distinctions whose purview union contains the
-    atom, the distinction's φ per unit of its purview union and its node id
-    (None for a distinction that is not a node of the projection).
-    """
-    groups: dict[Any, list[tuple[float, int | None]]] = {}
-    for distinction in generating:
-        union = distinction.purview_union
-        density = float(distinction.phi) / len(union)
-        node_id = mechanism_to_id.get(tuple(distinction.mechanism))
-        for atom in union:
-            groups.setdefault(atom, []).append((density, node_id))
-    return groups
-
-
-def _pair_sums_enumerated(relations, mechanism_to_id) -> np.ndarray:
-    n = len(mechanism_to_id)
-    sums = np.zeros((n, n))
-    for relation in relations:
-        phi = float(relation.phi)
-        ids = sorted(
-            mechanism_to_id[mechanism]
-            for mechanism in map(tuple, relation.mechanisms)
-            if mechanism in mechanism_to_id
-        )
-        if len(relation) == 1:
-            for i in ids:
-                sums[i, i] += phi
-            continue
-        for a, i in enumerate(ids):
-            for j in ids[a + 1 :]:
-                sums[i, j] += phi
-                sums[j, i] += phi
-    return sums
-
-
-def _pair_sums_closed_form(generating, mechanism_to_id) -> np.ndarray:
-    """Pairwise relation sums from the distinctions, enumerating no relation.
+    There is one item for each unit in a state that any distinction specifies: the
+    mechanisms of these distinctions, and the part of the sums that is due to this unit.
 
     Notes
     -----
-    Write U_d for the purview union of a distinction d as a set of atoms
-    (units tagged with their specified states), q_d for φ_d divided by the
-    size of U_d, and Z(n) for the distinctions whose U_d contains the atom
-    n. A set S of two or more distinctions is a relation exactly when some
-    Z(n) contains it, and its φ_r is the number of such atoms times the
-    smallest q in S (Albantakis et al. 2023, S3 Text; the same structure
-    that :class:`pyphi.relations.AnalyticalRelations` sums). The sum of φ_r
-    over the relations that contain both i and j is therefore, per atom n
-    shared by i and j, the sum of min(S) over the subsets S of Z(n) that
-    contain both.
+    A set of two or more distinctions is a relation if all of them specify the same state
+    of at least one unit. Its φ_r is the number of these units times the lowest density
+    among the distinctions, which is φ_d divided by the number of units in both purviews
+    together (Albantakis et al. 2023, S3 Text). So each unit contributes to the sum for a
+    pair the lowest density of every set of distinctions that contains the pair and
+    specifies the unit.
 
-    Rank the m values of q in Z(n) in ascending order, v₀ ≤ … ≤ v_{m−1}, and
-    let a be the lower of the two ranks of i and j. A subset containing both
-    has its minimum at rank a when it holds no lower rank, and its other
-    members are then drawn freely from the m − 2 − a higher ranks besides
-    the pair's other member; or at a rank r < a, with the other members
-    drawn freely from the m − 3 − r ranks above r besides the pair. The sum
-    is ::
-
-        v_a · 2**(m − 2 − a) + Σ_{r < a} v_r · 2**(m − 3 − r)
-
-    which does not depend on the higher rank of the pair. Every term is
-    non-negative. Each per-atom value is accumulated exactly and rounded
-    once (:class:`pyphi.combinatorics.ScaledSum`), saturating to ``inf``
-    beyond float64 range, and the per-atom values of a pair are then added
-    as floats.
+    Take the densities of the m distinctions that specify a unit in ascending order, and
+    let v_k be the one with k lower ones. The lowest density of a set is the sum of the
+    steps v_k − v_(k − 1) up to it. A step is part of it if the set has only members from
+    k on, and 2^(m − k − 2) such sets contain a given pair. The sum for a pair therefore
+    has the steps up to its lower member, each times this number. It is computed exactly
+    and rounded once.
     """
-    from pyphi.relations import Relation
-
-    n = len(mechanism_to_id)
-    sums = np.zeros((n, n))
-    for distinction in generating:
-        node_id = mechanism_to_id.get(tuple(distinction.mechanism))
-        if node_id is not None:
-            sums[node_id, node_id] = float(Relation([distinction]).phi)
-    for members in _atom_groups(generating, mechanism_to_id).values():
-        m = len(members)
-        if m < 2:
-            continue
-        members.sort(key=operator.itemgetter(0))
-        values = np.array([value for value, _ in members], dtype=float)
-        if not np.isfinite(values).all():
-            raise ValueError("a scaled sum requires finite values")
-        # Single-pass O(m) prefix accumulation in exact integer arithmetic
-        # aligned to 320 guard bits below the running maximum exponent
-        # (matching ScaledSum's 256-bit guarantee on non-negative terms).
-        mantissas, binary_exps = np.frexp(values)
-        significands = np.ldexp(mantissas, 53).astype(np.int64).tolist()
-        exps = binary_exps.tolist()
-        shared = np.zeros(m)
-        guard_bits = 320
-        has_prefix = False
-        prefix_int = 0
-        prefix_top = 0
-        prefix_low = 0
-        for a in range(m - 1):
-            sig = significands[a]
-            if sig == 0:
-                if prefix_int:
-                    shared[a] = combinatorics.scaled_to_float(
-                        *combinatorics._round_scaled(prefix_int, prefix_low)
-                    )
-                continue
-            e_half = exps[a] + m - 3 - a
-            if not has_prefix:
-                has_prefix = True
-                prefix_top = e_half
-                prefix_low = e_half - guard_bits
-                shared[a] = combinatorics.scaled_to_float(
-                    float(mantissas[a]), e_half + 1
-                )
-                prefix_int = sig << (guard_bits - 53)
-                if prefix_top > 1025:
-                    shared[a + 1 : m - 1] = float("inf")
-                    break
-                continue
-            if e_half > prefix_top:
-                new_low = e_half - guard_bits
-                shift = new_low - prefix_low
-                prefix_int = (
-                    prefix_int >> shift if shift < prefix_int.bit_length() else 0
-                )
-                prefix_top = e_half
-                prefix_low = new_low
-            offset = e_half - 53 - prefix_low
-            if offset >= 0:
-                term_int = sig << offset
-            elif e_half > prefix_low:
-                term_int = sig >> -offset
-            else:
-                term_int = 0
-            shared[a] = combinatorics.scaled_to_float(
-                *combinatorics._round_scaled(prefix_int + (term_int << 1), prefix_low)
+    groups: dict[Any, list[tuple[float, tuple[int, ...]]]] = defaultdict(list)
+    for d in distinctions:
+        for atom in d.purview_union:
+            groups[atom].append(
+                (float(d.phi) / len(d.purview_union), tuple(d.mechanism))
             )
-            prefix_int += term_int
-            if prefix_top > 1025:
-                shared[a + 1 : m - 1] = float("inf")
-                break
-        drawn = [
-            (a, node_id) for a, (_, node_id) in enumerate(members) if node_id is not None
-        ]
-        ranks = [a for a, _ in drawn]
-        ids = [node_id for _, node_id in drawn]
-        k = len(ranks)
-        upper = np.triu(np.broadcast_to(shared[ranks][:, None], (k, k)), k=1)
-        sums[np.ix_(ids, ids)] += upper + upper.T
-    return sums
-
-
-def _pair_sum_phi(relations, mechanism_to_id) -> tuple[tuple[float, ...], ...]:
-    """Σφ_r per pair of distinctions, over every relation of the structure.
-
-    Entry ``[i][j]`` for ``i != j`` sums φ_r over the relations that contain
-    both distinctions; entry ``[i][i]`` is the φ_r of the self-relation.
-    """
-    if _is_enumerable(relations):
-        sums = _pair_sums_enumerated(relations, mechanism_to_id)
-    else:
-        sums = _pair_sums_closed_form(
-            _generating_distinctions(relations), mechanism_to_id
-        )
-    return tuple(tuple(float(x) for x in row) for row in sums)
-
-
-def _related(relations, mechanism_to_id) -> tuple[int, ...]:
-    """Ids of the distinctions that share a relation with another one."""
-    related: set[int] = set()
-    if _is_enumerable(relations):
-        for relation in relations:
-            if len(relation) > 1:
-                related.update(
-                    mechanism_to_id[mechanism]
-                    for mechanism in map(tuple, relation.mechanisms)
-                    if mechanism in mechanism_to_id
-                )
-    else:
-        # Two or more distinctions are related exactly when their purview
-        # unions share an atom.
-        groups = _atom_groups(_generating_distinctions(relations), mechanism_to_id)
-        for members in groups.values():
-            if len(members) > 1:
-                related.update(node_id for _, node_id in members if node_id is not None)
-    return tuple(sorted(related))
+    for members in groups.values():
+        members.sort()
+        m = len(members)
+        shared, total, previous = np.zeros((m, m)), 0, 0
+        for k, (density, _) in enumerate(members[:-1]):
+            units = combinatorics._density_units(density)
+            total += (units - previous) << (m - k - 2)
+            previous = units
+            shared[k, k + 1 :] = combinatorics._rounded_total(total, 1)
+        yield [mechanism for _, mechanism in members], shared + shared.T
 
 
 def _validated_max_relations(max_relations):
@@ -717,7 +438,11 @@ def _validated_max_relations(max_relations):
     return int(max_relations)
 
 
-def project_ces(ces, unit_labels=None, max_relations=None) -> CESProjection:
+def project_ces(
+    ces: CauseEffectStructure,
+    unit_labels: UnitLabels | None = None,
+    max_relations: int | None = None,
+) -> CESProjection:
     """Convert a cause-effect structure into plain numbers and labels, ready to be drawn.
 
     :func:`~pyphi.visualize.plot_ces` uses this. Call it to draw a structure in your own
@@ -756,7 +481,7 @@ def project_ces(ces, unit_labels=None, max_relations=None) -> CESProjection:
     >>> [node.mechanism for node in projection.nodes]
     [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)]
     """
-    if not getattr(ces, "relation_closed", True):
+    if not ces.relation_closed:
         raise TypeError(
             "cannot project a view that is not relation-closed (e.g. a PhiFold, "
             "whose relations may reference distinctions outside it); project "
@@ -771,50 +496,37 @@ def project_ces(ces, unit_labels=None, max_relations=None) -> CESProjection:
             "(no mechanism specifies an irreducible cause and effect)"
         )
     if unit_labels is None:
-        unit_labels = distinctions[0].unit_labels
-    mechanism_to_id = {tuple(d.mechanism): i for i, d in enumerate(distinctions)}
-    relations = ces.relations
-    if max_relations is None and not _is_enumerable(relations):
+        unit_labels = cast(UnitLabels, distinctions[0].unit_labels)
+    if max_relations is None and isinstance(ces.relations, AnalyticalRelations):
         max_relations = DEFAULT_MAX_ANALYTICAL_RELATIONS
-    # The strongest relations are selected once, when the edges or the faces
-    # are first read, and shared by both.
-    strongest = LazyTuple(lambda: relations.strongest(k=max_relations))
-    mechanism_inclusion = _inclusion_order(
-        tuple(frozenset(d.mechanism) for d in distinctions)
+    # Not from ``purview_union``, whose units have states, which IIT 3.0 doesn't specify.
+    purview_union_inclusion = _inclusion_order(
+        [frozenset(d.cause_purview) | frozenset(d.effect_purview) for d in distinctions]
     )
-    # Purview unions as index sets, from the purviews directly: the
-    # projection needs only unit indices, and IIT 3.0 distinctions carry no
-    # specified states for their purview units.
-    unions = tuple(
-        frozenset(d.cause_purview) | frozenset(d.effect_purview) for d in distinctions
-    )
-    purview_union_inclusion = _inclusion_order(unions)
-    sums = relations.sum_phi_by_distinction(distinctions)
-    included_ids = {b for cov in purview_union_inclusion.covers for b in cov}
-    nodes = tuple(
-        DistinctionNode(
-            id=i,
-            mechanism=tuple(d.mechanism),
-            label=unit_labels.label_string(d.mechanism, d.mechanism_state),
-            cause_purview=tuple(d.cause_purview),
-            effect_purview=tuple(d.effect_purview),
-            mechanism_state=tuple(d.mechanism_state),
-            phi=float(d.phi),
-            sum_phi_relations=sums[i],
-            includes=bool(purview_union_inclusion.covers[i]),
-            included=i in included_ids,
-        )
-        for i, d in enumerate(distinctions)
-    )
+    included = {b for covered in purview_union_inclusion.covers for b in covered}
+    sums = ces.relations.sum_phi_by_distinction(distinctions)
     return CESProjection(
-        nodes=nodes,
-        edges=LazyTuple(lambda: _edges(strongest, mechanism_to_id)),
-        mechanism_inclusion=mechanism_inclusion,
-        purview_union_inclusion=purview_union_inclusion,
-        unit_labels=unit_labels,
+        nodes=tuple(
+            DistinctionNode(
+                id=i,
+                mechanism=tuple(d.mechanism),
+                label=unit_labels.label_string(d.mechanism, d.mechanism_state),
+                cause_purview=tuple(d.cause_purview),
+                effect_purview=tuple(d.effect_purview),
+                mechanism_state=tuple(d.mechanism_state),
+                phi=float(d.phi),
+                sum_phi_relations=sums[i],
+                includes=bool(purview_union_inclusion.covers[i]),
+                included=i in included,
+            )
+            for i, d in enumerate(distinctions)
+        ),
         endpoints=_endpoints(distinctions, unit_labels),
-        faces=LazyTuple(lambda: _faces(strongest, mechanism_to_id)),
-        degree_spectrum=relations.degree_spectrum(),
-        pair_sum_phi=LazyTuple(lambda: _pair_sum_phi(relations, mechanism_to_id)),
-        related=LazyTuple(lambda: _related(relations, mechanism_to_id)),
+        unit_labels=unit_labels,
+        mechanism_inclusion=_inclusion_order(
+            [frozenset(d.mechanism) for d in distinctions]
+        ),
+        purview_union_inclusion=purview_union_inclusion,
+        relations=ces.relations,
+        max_relations=max_relations,
     )

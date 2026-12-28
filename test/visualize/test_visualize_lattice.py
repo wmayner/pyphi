@@ -13,42 +13,16 @@ def xor_projection():
 
 @pytest.fixture
 def crossing_projection():
-    """Two ranks whose cover edges cross under label-sorted placement.
+    """A structure with two lines that cross if its rows are in sorted order.
 
-    Rank 0 holds ``a`` (id 0) and ``b`` (id 1); rank 1 holds ``c`` (id 2,
-    covering ``b``) and ``d`` (id 3, covering ``a``). Label order puts ``c``
-    left of ``d``, so the edges c-b and d-a cross; barycentric ordering
-    swaps them.
+    Mechanism (0, 3) includes (3,), and (1, 2) includes (2,).
     """
-    from pyphi.labels import UnitLabels
-    from pyphi.visualize.projection import CESProjection
-    from pyphi.visualize.projection import DistinctionNode
-    from pyphi.visualize.projection import InclusionOrder
+    from pyphi.visualize.projection import project_ces
+    from test.visualize.structures import chosen_structure
 
-    def node(i, label):
-        return DistinctionNode(
-            id=i,
-            mechanism=(i,),
-            label=label,
-            cause_purview=(i,),
-            effect_purview=(i,),
-            mechanism_state=(0,),
-            phi=1.0,
-            sum_phi_relations=0.0,
-            includes=False,
-            included=False,
-        )
-
-    order = InclusionOrder(
-        covers=((), (), (1,), (0,)), rank=(0, 0, 1, 1), size=(1, 1, 2, 2)
-    )
-    return CESProjection(
-        nodes=(node(0, "a"), node(1, "b"), node(2, "c"), node(3, "d")),
-        edges=(),
-        mechanism_inclusion=order,
-        purview_union_inclusion=order,
-        unit_labels=UnitLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
-    )
+    mechanisms = ((2,), (3,), (0, 3), (1, 2))
+    specs = [(mechanism, 0.5, {0: 1}, {0: 1}) for mechanism in mechanisms]
+    return project_ces(chosen_structure(specs))
 
 
 def test_sorted_layout_orders_by_label(crossing_projection):

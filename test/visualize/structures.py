@@ -1,0 +1,57 @@
+"""Cause-effect structures whose distinctions and relations are known.
+
+Tests of the plots read the data back from a figure and compare them with these.
+"""
+
+from itertools import combinations
+
+import pyphi
+from pyphi import examples
+from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.models.ces import CauseEffectStructure
+from pyphi.relations import AnalyticalRelations
+from test.conftest import IIT_4_CONFIG
+from test.relations.oracle import Oracle
+from test.relations.oracle import make_distinctions
+
+
+def example_structure(name, relations="ANALYTICAL"):
+    """Return the structure of an example system under IIT 4.0 (2023)."""
+    with (
+        IIT_4_CONFIG,
+        pyphi.config.override(progress_bars=False, relation_computation=relations),
+    ):
+        return examples.EXAMPLES["system"][name]().ces()
+
+
+def chosen_structure(specs):
+    """Return a structure with the distinctions described by ``specs``.
+
+    Each item is ``(mechanism, φ_d, cause, effect)``. The cause and the effect map each
+    unit of the purview to its state.
+    """
+    distinctions = make_distinctions(specs)
+    return CauseEffectStructure(
+        sia=NullSystemIrreducibilityAnalysis(unit_indices=tuple(range(8))),
+        distinctions=distinctions,
+        relations=AnalyticalRelations(distinctions),
+    )
+
+
+def faces_by_definition(ces):
+    """Return the φ_r of every relation face, by the positions of its members.
+
+    A face is a set of at least two causes and effects whose purviews have a unit in the
+    same state in common (Albantakis et al. 2023, Eqs. 49-50). The cause of distinction
+    ``i`` has position ``2*i``, and its effect ``2*i + 1``.
+    """
+    oracle = Oracle(ces.distinctions)
+    sides = [
+        side for both in zip(oracle.causes, oracle.effects, strict=True) for side in both
+    ]
+    return {
+        members: float(oracle.relations[frozenset(i // 2 for i in members)]["phi"])
+        for size in range(2, len(sides) + 1)
+        for members in combinations(range(len(sides)), size)
+        if frozenset.intersection(*(sides[i] for i in members))
+    }
