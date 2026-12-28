@@ -7,6 +7,8 @@ size. The same structure always gives the same positions.
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -21,14 +23,21 @@ _MECHANISM_WEIGHT = 0.5
 _DIRECTION_WEIGHT = 0.5
 
 
-def _units(projection) -> list[int]:
-    return sorted(
-        {
-            u
-            for n in projection.nodes
-            for u in (*n.mechanism, *n.cause_purview, *n.effect_purview)
-        }
-    )
+def membership(subsets: Sequence[Collection[int]]) -> np.ndarray:
+    """Return which units are in which sets, as a row of 0s and 1s for each set.
+
+    Parameters
+    ----------
+    subsets : sequence of collection of int
+        The sets, as indices of units.
+
+    Returns
+    -------
+    numpy.ndarray
+        One column for each unit that is in any of them, in order.
+    """
+    units = sorted({unit for subset in subsets for unit in subset})
+    return np.array([[unit in subset for unit in units] for subset in subsets], float)
 
 
 def _mice_vectors(
@@ -43,20 +52,16 @@ def _mice_vectors(
     it is a cause or an effect. Each of these parts is multiplied by its weight. The rows
     are in the order of the ids.
     """
-    units = _units(projection)
-    column = {u: k for k, u in enumerate(units)}
-    width = len(units)
-    nodes_by_id = {n.id: n for n in projection.nodes}
-    vectors = np.zeros((len(projection.endpoints), 2 * width + 1))
-    for e in projection.endpoints:
-        for u in e.purview:
-            vectors[e.id, column[u]] = purview_weight
-        for u in nodes_by_id[e.distinction_id].mechanism:
-            vectors[e.id, width + column[u]] = mechanism_weight
-        vectors[e.id, 2 * width] = (
-            direction_weight if e.direction == "effect" else -direction_weight
-        )
-    return vectors
+    endpoints = projection.endpoints
+    mechanisms = [projection.nodes[e.distinction_id].mechanism for e in endpoints]
+    direction = [[1.0 if e.direction == "effect" else -1.0] for e in endpoints]
+    return np.hstack(
+        [
+            purview_weight * membership([e.purview for e in endpoints]),
+            mechanism_weight * membership(mechanisms),
+            direction_weight * np.array(direction),
+        ]
+    )
 
 
 def _pairwise_jaccard(indicator: np.ndarray) -> np.ndarray:
@@ -81,39 +86,14 @@ def _mice_distance(
     This is a weighted sum of the Jaccard distance between their purviews, that between
     their mechanisms, and 1 if one is a cause and the other an effect.
     """
-    eps = projection.endpoints
-    nodes_by_id = {n.id: n for n in projection.nodes}
-    n = len(eps)
-    if n == 0:
-        return np.zeros((0, 0), dtype=float)
-    unit_set = {
-        u
-        for n_ in projection.nodes
-        for u in (*n_.mechanism, *n_.cause_purview, *n_.effect_purview)
-    }
-    for e in eps:
-        unit_set.update(e.purview)
-    units = sorted(unit_set)
-    column = {u: k for k, u in enumerate(units)}
-    width = len(units)
-    p_mat = np.zeros((n, width), dtype=float)
-    m_mat = np.zeros((n, width), dtype=float)
-    is_effect = np.zeros(n, dtype=bool)
-    for idx, e in enumerate(eps):
-        for u in e.purview:
-            p_mat[idx, column[u]] = 1.0
-        for u in nodes_by_id[e.distinction_id].mechanism:
-            m_mat[idx, column[u]] = 1.0
-        is_effect[idx] = e.direction == "effect"
-    dist = np.zeros((n, n), dtype=float)
-    if purview_weight:
-        dist += purview_weight * _pairwise_jaccard(p_mat)
-    if mechanism_weight:
-        dist += mechanism_weight * _pairwise_jaccard(m_mat)
-    if direction_weight:
-        dist += direction_weight * (is_effect[:, None] != is_effect[None, :])
-    np.fill_diagonal(dist, 0.0)
-    return dist
+    endpoints = projection.endpoints
+    mechanisms = [projection.nodes[e.distinction_id].mechanism for e in endpoints]
+    is_effect = np.array([e.direction == "effect" for e in endpoints])
+    return (
+        purview_weight * _pairwise_jaccard(membership([e.purview for e in endpoints]))
+        + mechanism_weight * _pairwise_jaccard(membership(mechanisms))
+        + direction_weight * (is_effect[:, None] != is_effect)
+    )
 
 
 def _fallback_axis(n: int) -> np.ndarray:

@@ -35,10 +35,6 @@ class Theme:
         Color of the background.
     text_color : str, optional
         Color of titles, names and numbers.
-    role_colors : tuple of tuple of str, optional
-        Colors of the scatter view of :func:`~pyphi.visualize.plot_ces`, as pairs of a
-        role and its color. The roles are ``"includes"``, ``"included"``, ``"extended"``
-        (both) and ``"none"``.
     cause_color, effect_color : str, optional
         Color of causes, and color of effects. Figures without causes and effects use
         these two as their main colors.
@@ -78,12 +74,6 @@ class Theme:
     font_family: str = "Helvetica, Arial, sans-serif"
     background: str = "white"
     text_color: str = "#2a3f5f"
-    role_colors: tuple[tuple[str, str], ...] = (
-        ("extended", "#e6b422"),
-        ("includes", "#2f6fdb"),
-        ("included", "#d85a46"),
-        ("none", "#b0b0b0"),
-    )
     cause_color: str = "#8D3D00"
     effect_color: str = "#006146"
     accent_color: str = "#2f6fdb"

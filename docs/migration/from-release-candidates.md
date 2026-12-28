@@ -170,6 +170,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `plot_distribution(..., label=, labels=)` | `unit_labels=` (the labels of the units, as a sequence) and `series_labels=` |
 | `pyphi.visualize.projection.CESProjection(nodes=..., edges=..., ...)`, put together by hand | `pyphi.visualize.project_ces(ces)` |
 | `Theme(face_colorscale=...)` | removed; the bars of the spectrum view have the `accent_color` |
+| `Theme(role_colors=...)` | removed; the scatter view uses `accent_color`, `warning_color`, `highlight_color` and `neutral_color` |
 
 ### Workflows
 
