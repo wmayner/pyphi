@@ -81,7 +81,7 @@ class RepertoireCache:
         pyphi.cache.clear_all()
         with (
             self.fixture.config_context(),
-            config.override(cache_repertoires=True, parallel=False, progress_bars=False),
+            config.override(parallel=False, progress_bars=False),
         ):
             self.system = build_system(self.fixture)
             if warm:
@@ -93,7 +93,7 @@ class RepertoireCache:
     def time_repertoires(self, _warm: bool) -> None:
         with (
             self.fixture.config_context(),
-            config.override(cache_repertoires=True, parallel=False, progress_bars=False),
+            config.override(parallel=False, progress_bars=False),
         ):
             system = self.system
             for mechanism in system.unit_indices:

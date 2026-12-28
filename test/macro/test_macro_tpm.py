@@ -227,8 +227,7 @@ def test_macro_tpms_match_their_definition(monkeypatch, seed):
         return
     # Without tables of integers, the calculation uses floats.
     monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 0)
-    with config.override(cache_macro_construction=False):
-        tpms = macro_tpms(*system)
+    tpms = macro_tpms(*_random_system(seed, tiny))
     for tpm, factors in zip(tpms, expected, strict=True):
         for i, factor in enumerate(factors):
             np.testing.assert_allclose(tpm.factor(i), factor, rtol=0, atol=1e-14)
@@ -523,11 +522,11 @@ def test_large_universe_tau1_macro_tpms_stay_stochastic(n):
 
     if n == 16:
         # A single table over all states of the substrate would need more memory.
-        with config.override(cache_macro_construction=False):
-            tracemalloc.start()
-            macro_tpms(substrate, pairs, (state,))
-            peak = tracemalloc.get_traced_memory()[1]
-            tracemalloc.stop()
+        substrate = pair_ring_substrate(n)
+        tracemalloc.start()
+        macro_tpms(substrate, pairs, (state,))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
         assert peak < (1 << n) * 2 * np.dtype(np.float64).itemsize
 
 

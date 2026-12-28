@@ -66,14 +66,13 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
             assert float(records[0].phi) == pytest.approx(expected, abs=1e-13)
 
 
-@pytest.mark.parametrize("cache", [True, False])
-def test_temporal_unit_keeps_rare_off_branch(cache):
+def test_temporal_unit_keeps_rare_off_branch():
     q = 2.0**-60
     sub = Substrate(
         FactoredTPM.from_factors([np.array([[q, 1.0], [0.0, 1.0]])], parents=[(0,)])
     )
     unit = MacroUnit((0,), 2, (0, 0, 1, 1))
-    with IIT_4_CONFIG, config.override(cache_macro_construction=cache):
+    with IIT_4_CONFIG:
         cause, effect = macro_tpms(sub, (unit,), ((0,), (0,)))
     assert cause.factor(0)[0, 0] == effect.factor(0)[0, 0] == q * q
 
@@ -601,7 +600,6 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         **preset,
         parallel=False,
         progress_bars=False,
-        cache_macro_construction=False,
     ):
         # 1. Opposing column peaks in cause marginalization (2^-500, 2^-600).
         for exp in (500, 600):

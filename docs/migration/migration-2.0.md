@@ -304,9 +304,9 @@ works and gives a warning. For the others, the error gives the new name.
 | `PARALLEL_CUT_EVALUATION` | `infrastructure.parallel_partition_evaluation` |
 | `PARALLEL_CONCEPT_EVALUATION` | `infrastructure.parallel_distinction_evaluation`; see {doc}`/howto/parallel` |
 | `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` (and `memory_ceiling_bytes`) |
-| `CACHE_REPERTOIRES` | `infrastructure.cache_repertoires`; see {doc}`/howto/cache` |
+| `CACHE_REPERTOIRES` | removed. `infrastructure.memory_ceiling_percentage=0` keeps no repertoires; see {doc}`/howto/cache` |
 | `CACHE_POTENTIAL_PURVIEWS` | removed, because finding the purviews takes less time than looking them up |
-| `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` | `infrastructure.clear_system_caches_after_computing_sia` |
+| `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` | removed. Call `system.clear_caches()` |
 | `REDIS_CACHE`, `REDIS_CONFIG` | removed. `infrastructure.disk_cache_results` stores results on disk |
 | `LOG_FILE`, `LOG_FILE_LEVEL`, `LOG_STDOUT_LEVEL` | `pyphi.enable_logging(level, file)` |
 | `PROGRESS_BARS` | `infrastructure.progress_bars` |
@@ -439,7 +439,8 @@ get the same values.
 | `STATE_TIE_RESOLUTION`, `MIP_TIE_RESOLUTION`, `PURVIEW_TIE_RESOLUTION` | `formalism.iit.state_tie_resolution`, `mip_tie_resolution`, `purview_tie_resolution` (plus the new `sia_tie_resolution`); see {doc}`/howto/tie-breaking` |
 | `SHORTCIRCUIT_SIA` | `formalism.iit.shortcircuit_sia` |
 | `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `infrastructure.parallel`, `parallel_workers`, `parallel_backend` |
-| `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION`, `PARALLEL_RELATION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
+| `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
+| `PARALLEL_RELATION_EVALUATION` | removed: listing relations in parallel took longer |
 | `RAY_CONFIG` | removed |
 | `LABEL_SEPARATOR` | `infrastructure.label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
 | `VALIDATE_JSON_VERSION` | removed |

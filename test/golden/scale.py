@@ -105,12 +105,7 @@ def scale_case(name):
         raise ValueError(name)
 
     def run():
-        with config.override(
-            **presets.iit4_2026,
-            parallel=False,
-            progress_bars=False,
-            cache_macro_construction=False,
-        ):
+        with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
             return compute()
 
     return run

@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from pyphi import Direction
-from pyphi import cache as pyphi_cache
 from pyphi import config
 from pyphi import examples
 from pyphi import serialize
@@ -38,30 +37,6 @@ def _pin_iit4_2023():
     it locally with a ``with`` block, which nests inside this pin."""
     with IIT_4_CONFIG:
         yield
-
-
-@pytest.mark.parametrize(
-    "preset", [presets.iit4_2023, presets.iit4_2026], ids=["2023", "2026"]
-)
-def test_clear_system_caches_after_computing_sia_config_option(s, preset):
-    pyphi_cache.clear_all()
-    with config.override(
-        **preset,
-        clear_system_caches_after_computing_sia=False,
-        parallel=False,
-        cache_repertoires=True,
-    ):
-        s.sia()
-        assert pyphi_cache.info()["repertoires"].currsize > 0
-
-    with config.override(
-        **preset,
-        clear_system_caches_after_computing_sia=True,
-        parallel=False,
-        cache_repertoires=True,
-    ):
-        s.sia()
-        assert pyphi_cache.info()["repertoires"].currsize == 0
 
 
 @skip_if_no_emd_backend

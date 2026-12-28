@@ -97,10 +97,9 @@ pyphi.config.parallel_distinction_evaluation = {"sequential_threshold": 32}
 | `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
 | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 256, or 64 under IIT 3.0 |
 | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
-| `parallel_relation_evaluation` | Relations, if they are listed | no | 8192 |
 
-The last two are off because sending such small tasks to other processes takes longer than
-doing them.
+The last one is off because sending such small tasks to other processes usually takes longer
+than doing them.
 :::
 
 ## Apply your own function to many items

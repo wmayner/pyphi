@@ -255,7 +255,6 @@ def test_parallelization_topic_covers_the_gates():
     # The master switch engages the default levels; fine-grained levels stay off.
     assert "master switch" in doc
     assert "mechanism_partitions" in doc
-    assert "relations" in doc
 
 
 def test_analyze_parallel_matches_sequential(basic_handle, forced_dispatch):
@@ -369,7 +368,7 @@ def test_configure_parallel_roundtrip():
         assert state["parallel"] is True
         assert state["workers"] == 2
         assert state["levels"]["partitions"]["parallel"] is True
-        assert state["levels"]["relations"]["parallel"] is False
+        assert state["levels"]["purviews"]["parallel"] is False
         # A subsequent read agrees with what was set.
         assert srv.configure_parallel() == state
 
@@ -385,7 +384,6 @@ def test_configure_parallel_roundtrip():
         ):
             assert state["levels"][name]["parallel"] is True
         assert state["levels"]["mechanism_partitions"]["parallel"] is False
-        assert state["levels"]["relations"]["parallel"] is False
 
 
 def test_analyze_parallel_false_overrides_server_config(basic_handle):

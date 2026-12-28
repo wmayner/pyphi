@@ -165,13 +165,20 @@ def test_repertoires_are_kept_with_their_system():
     system = examples.basic_system()
     repertoire = system.cause_repertoire((0,), (1,))
     assert system.cause_repertoire((0,), (1,)) is repertoire
-    with config.override(cache_repertoires=False):
-        assert system.cause_repertoire((0,), (1,)) is not repertoire
     system.clear_caches()
     assert not any(system._averages.values())
     again = system.cause_repertoire((0,), (1,))
     assert again is not repertoire
     np.testing.assert_array_equal(again, repertoire)
+
+
+def test_no_repertoires_are_kept_with_a_limit_of_zero():
+    system = examples.basic_system()
+    before = _size("repertoires")
+    with config.override(memory_ceiling_percentage=0, memory_ceiling_bytes=None):
+        repertoire = system.cause_repertoire((0,), (1,))
+        assert system.cause_repertoire((0,), (1,)) is not repertoire
+    assert _size("repertoires") == before
 
 
 @pytest.mark.parametrize("direction", Direction.both())

@@ -29,7 +29,6 @@ _PARALLEL_LEVEL_FIELDS = (
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
-    "parallel_relation_evaluation",
     "parallel_macro_system_evaluation",
 )
 
@@ -39,9 +38,6 @@ _NUMPY_SCALAR = (np.bool_, np.integer)
 
 _BOOL_FIELDS = (
     "parallel",
-    "cache_repertoires",
-    "cache_macro_construction",
-    "clear_system_caches_after_computing_sia",
     "disk_cache_results",
     "progress_bars",
     "print_fractions",
@@ -87,9 +83,6 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
         2**8, 2**12, parallel=True, progress=True
     ),
     "parallel_mechanism_partition_evaluation": _default_parallel_map(
-        2**13, 2**12, parallel=False, progress=True
-    ),
-    "parallel_relation_evaluation": _default_parallel_map(
         2**13, 2**12, parallel=False, progress=True
     ),
     "parallel_macro_system_evaluation": _default_parallel_map(
@@ -164,8 +157,7 @@ class InfrastructureConfig:
     # Below its sequential_threshold, a level runs in the calling process, because it
     # would take longer to send the work to other processes. System partitions, purviews,
     # distinctions, complexes and macro systems take about 1 ms to 10 s each, so these
-    # levels are on if ``parallel`` is. The other two are off. A relation takes a few µs,
-    # less than it takes to send it back. A partition of a mechanism takes about 10 µs
+    # levels are on if ``parallel`` is. A partition of a mechanism takes about 10 µs
     # (0.3 ms under IIT 3.0, where workers help with 5 units or more), and there are
     # usually many mechanisms, which are divided instead. Workers do not start parallel
     # work of their own, so there are never more of them than cores. The chunksize is
@@ -209,13 +201,6 @@ class InfrastructureConfig:
     """Parallel evaluation of the partitions of a mechanism and its purview. It is
     off by default, because each partition takes too little time for this to
     help. The keys are those of ``parallel_complex_evaluation``."""
-    parallel_relation_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
-        "parallel_relation_evaluation"
-    ]
-    """Parallel evaluation of the relations of a Φ-structure, when
-    ``relation_computation`` is ``"CONCRETE"``. It is off by default, because
-    sending the relations between processes takes longer than finding them. The
-    keys are those of ``parallel_complex_evaluation``."""
     parallel_macro_system_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_macro_system_evaluation"
     ]
@@ -248,20 +233,6 @@ class InfrastructureConfig:
     ``None``). Use it when a job has a memory limit that the system does not
     report. It is compared with all the memory that the process uses, not only
     its caches, so choose it with the limit of the whole process in mind."""
-    cache_repertoires: bool = True
-    """Whether to keep the repertoires that are computed for a system, so that they
-    can be used again (default ``True``). ``False`` saves memory, but each
-    repertoire is then computed every time it is needed."""
-    cache_macro_construction: bool = True
-    """Whether to keep intermediate results when the TPMs of macro systems are
-    computed, so that systems with a macro unit in common can share them (default
-    ``True``). ``False`` saves memory in a grain search, but takes longer."""
-    clear_system_caches_after_computing_sia: bool = False
-    """Whether to empty the caches of a system once its φₛ is computed (default
-    ``False``). ``True`` saves memory if you keep many :class:`~pyphi.system.System`
-    objects, but anything else that is computed for one of them then takes longer.
-    It is not needed for :func:`pyphi.analyze`, which empties the caches of its
-    system when it is finished."""
     disk_cache_results: bool = False
     """Whether to save each system irreducibility analysis and cause-effect
     structure in the folder ``__pyphi_cache__`` of the working directory, and to

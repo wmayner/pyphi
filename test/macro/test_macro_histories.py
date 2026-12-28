@@ -50,8 +50,7 @@ def test_child_order_history_order_and_cache_isolation(tau):
             flat = MacroUnit(unit.micro_constituents, tau, unit.micro_mapping, (1,))
             other = micro_unit(4)
             reference = _factors(substrate, (other, flat), history)
-            with config.override(cache_macro_construction=False):
-                fresh = _factors(substrate, (other, unit), history)
+            fresh = _factors(Substrate(substrate.tpm), (other, unit), history)
             for _ in range(2):
                 cached = _factors(substrate, (other, unit), history)
                 for a, b, c in zip(cached, fresh, reference, strict=True):

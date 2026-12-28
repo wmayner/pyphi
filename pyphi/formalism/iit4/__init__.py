@@ -1729,8 +1729,6 @@ def _search_sia(
     )
 
     def finish(found: SystemIrreducibilityAnalysis) -> SystemIrreducibilityAnalysis:
-        if config.infrastructure.clear_system_caches_after_computing_sia:
-            system.clear_caches()
         if config.infrastructure.validate_phi_bounds:
             _check_system_phi_bounds(
                 system, found, requirement_applied=applies_requirement

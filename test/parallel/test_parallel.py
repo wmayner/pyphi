@@ -363,7 +363,7 @@ class TestGetNumProcesses:
 
 
 def test_parallel_turns_on_the_levels_for_which_it_helps():
-    """Relations and the partitions of a mechanism take too little time."""
+    """The partitions of a mechanism take too little time."""
     levels = {
         name: getattr(config.infrastructure, name)
         for name in config.infrastructure.__dataclass_fields__
@@ -376,10 +376,7 @@ def test_parallel_turns_on_the_levels_for_which_it_helps():
             for name, level in levels.items()
             if not parallel_kwargs(level)["parallel"]
         }
-    assert off == {
-        "parallel_mechanism_partition_evaluation",
-        "parallel_relation_evaluation",
-    }
+    assert off == {"parallel_mechanism_partition_evaluation"}
 
 
 def test_arguments_of_a_call_take_precedence_unless_they_are_none():

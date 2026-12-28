@@ -51,9 +51,6 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
     "parallel_concept_evaluation": ("infrastructure.parallel_distinction_evaluation",),
     "maximum_cache_memory_percentage": ("infrastructure.memory_ceiling_percentage",),
     "maximum_cache_memory_bytes": ("infrastructure.memory_ceiling_bytes",),
-    "clear_subsystem_caches_after_computing_sia": (
-        "infrastructure.clear_system_caches_after_computing_sia",
-    ),
     "validate_subsystem_states": ("infrastructure.validate_system_states",),
 }
 """The options that take the place of each renamed option.
@@ -92,7 +89,16 @@ REMOVED_FIELDS: dict[str, str] = {
     "validate_json_version": "",
     "alpha_aggregation": "it had a single value and did not affect results",
     "background_scheme": "it had a single value and did not affect results",
+    "cache_repertoires": (
+        "to keep no repertoires, set infrastructure.memory_ceiling_percentage=0"
+    ),
+    "cache_macro_construction": (
+        "to keep no intermediate results, set infrastructure.memory_ceiling_percentage=0"
+    ),
     "cache_potential_purviews": "looking the purviews up took longer than finding them",
+    "clear_subsystem_caches_after_computing_sia": "call system.clear_caches()",
+    "clear_system_caches_after_computing_sia": "call system.clear_caches()",
+    "parallel_relation_evaluation": "listing relations in parallel took longer",
 }
 """What to do in place of each option that was removed.
 
