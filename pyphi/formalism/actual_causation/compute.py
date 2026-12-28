@@ -404,7 +404,9 @@ def _find_causal_link(
         The link. Its α is 0 and its purview is None if there is no actual cause or
         effect. A purview with α = 0 is never one.
     """
-    purviews = transition._potential_purviews(direction, mechanism, purviews)
+    purviews = transition._potential_purviews(
+        direction, mechanism, purviews, allow_neg=allow_neg
+    )
 
     # Find the maximal RIA over the remaining purviews.
     if not purviews:

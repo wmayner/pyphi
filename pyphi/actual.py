@@ -50,6 +50,7 @@ from typing import Any
 
 import numpy as np
 
+from . import connectivity
 from . import exceptions
 from . import resolve_ties
 from . import utils
@@ -61,6 +62,7 @@ from ._units import read_once
 from ._units import unit_groups
 from ._units import unit_pair
 from .conf import config
+from .core import repertoire_algebra
 from .direction import Direction
 from .models import Event
 from .models import NullCut
@@ -826,9 +828,11 @@ class Transition(Serializable):
         """The candidate purviews in the search for an actual cause or effect.
 
         A purview is left out if its connections with the mechanism fall into separate
-        groups, because α is then zero. Without ``purviews``, one with a unit that has no
-        connection with the mechanism is left out too. Its α is no larger than without
-        this unit, and the smaller purview is then the cause or effect.
+        groups, because α is then zero. It can be negative with ``allow_neg``, so
+        :meth:`find_causal_link` considers these purviews too if this option is set.
+        Without ``purviews``, one with a unit that has no connection with the mechanism
+        is left out too. Its α is no larger than without this unit, and the smaller
+        purview is then the cause or effect.
 
         Parameters
         ----------
@@ -856,17 +860,20 @@ class Transition(Serializable):
         mechanism, purviews = self._link_inputs(mechanism, purviews)
         return list(self._potential_purviews(direction, mechanism, purviews))
 
-    def _potential_purviews(self, direction, mechanism, purviews):
-        from .core import repertoire_algebra
-
+    def _potential_purviews(self, direction, mechanism, purviews, allow_neg=False):
         self._check_mechanism(direction, mechanism)
-        return repertoire_algebra.potential_purviews(
-            self.system[direction],
-            direction,
-            mechanism,
-            purviews,
-            purview_indices=self.purview_indices(direction),
+        system, units = self.system[direction], self.purview_indices(direction)
+        if not allow_neg:
+            return repertoire_algebra.potential_purviews(
+                system, direction, mechanism, purviews, purview_indices=units
+            )
+        # A partition that cuts no connection gives α = 0, but another can give less.
+        if purviews is not None:
+            return utils.explicit_subsets(units, purviews)
+        units = connectivity.reachable_units(
+            system._effective_cm, direction, mechanism, units
         )
+        return tuple(utils.powerset(units, nonempty=True))
 
     def find_causal_link(self, direction, mechanism, purviews=None, *, allow_neg=False):
         """The actual cause or the actual effect of a mechanism.

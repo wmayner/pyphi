@@ -1513,6 +1513,28 @@ def test_preventive_link_reaches_both_directed_accounts_and_full_account():
     assert list(actual.account(transition)) == []
 
 
+@pytest.mark.parametrize("purviews", [None, [(0,), (1,), (0, 1)]])
+@pytest.mark.parametrize("direction", Direction.both())
+def test_preventive_link_of_a_mechanism_with_an_unconnected_unit(direction, purviews):
+    """A partition that cuts no connection gives 0, but another can give less."""
+    # Each unit copies the other with probability 0.9. Only A copied B's state.
+    substrate = Substrate([[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]])
+    transition = actual.Transition(substrate, (0, 1), (1, 1), (0, 1), (0, 1))
+    alphas = {
+        purview: transition.find_mip(direction, (0, 1), purview, allow_neg=True).alpha
+        for purview in [(0,), (1,), (0, 1)]
+    }
+    copied = (1,) if direction is Direction.CAUSE else (0,)
+    prevented = (0,) if direction is Direction.CAUSE else (1,)
+    assert alphas == pytest.approx(
+        {copied: 0, prevented: np.log2(0.1 / 0.5), (0, 1): np.log2(0.1 / 0.5)}
+    )
+    link = transition.find_causal_link(direction, (0, 1), purviews, allow_neg=True)
+    assert link.purview == prevented
+    assert link.alpha == alphas[prevented]
+    assert transition.find_causal_link(direction, (0, 1), purviews).alpha == 0
+
+
 def test_signed_account_excludes_zero_alpha():
     substrate = Substrate([[0.5], [0.5]], cm=[[1]])
     transition = actual.Transition(substrate, (0,), (1,), (0,), (0,))
