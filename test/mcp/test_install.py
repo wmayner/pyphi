@@ -347,6 +347,13 @@ class TestInstructionBlock:
             assert f"{path} holds a damaged PyPhi block" in out
         assert path.read_text(encoding="utf-8") == text
 
+    def test_a_file_in_another_encoding_is_named_and_not_changed(self, pyphi_mcp):
+        path = pyphi_mcp.project / mod.INSTRUCTIONS_FILE
+        path.write_bytes("# Für mich\n".encode("latin-1"))
+        for command in ("install", "uninstall"):
+            assert f"{path} is not UTF-8" in pyphi_mcp(command, status=1)
+        assert path.read_bytes() == "# Für mich\n".encode("latin-1")
+
     def test_a_text_about_the_markers_is_not_a_block(self, tmp_path):
         path = tmp_path / mod.INSTRUCTIONS_FILE
         mine = "Don't edit the text between `pyphi:begin` and `pyphi:end`.\n"
@@ -425,10 +432,11 @@ class TestClaudeImport:
         b"# Mine\n\nBuild with make.\n",
         b"# Mine\r\n\r\nBuild with make.\r\n",
         b"\n    An indented first line.\n\n\n",
+        b"# Mine\n\nThe last line doesn't end.",
         b"   \n",
         b"",
     ],
-    ids=["plain", "windows-line-endings", "blank-lines", "spaces", "empty"],
+    ids=["plain", "windows-line-endings", "blank-lines", "open-end", "spaces", "empty"],
 )
 def test_uninstall_gives_back_the_users_files(pyphi_mcp, mine):
     claude = pyphi_mcp.project / mod.CLAUDE_FILE
@@ -465,6 +473,37 @@ class TestCommandLine:
         assert getattr(parse(["install"]), name) is None
         assert getattr(parse(["install", f"--{option}"]), name) is True
         assert getattr(parse(["install", f"--no-{option}"]), name) is False
+
+    @pytest.mark.parametrize("option", ["--skills", "--iit-expert"])
+    def test_what_was_asked_for_and_not_installed_is_an_error(
+        self, pyphi_mcp, isolated_home, monkeypatch, option
+    ):
+        assert "Claude Code, Codex" in pyphi_mcp("install", option, status=1)
+        # The command, and the folder that the user made, are in the way.
+        (isolated_home / ".claude" / "skills" / "pyphi").mkdir(parents=True)
+        commands = Clients()
+
+        def execute(command, directory=None):
+            if command[1] == "plugin":
+                raise RuntimeError("no network")
+            return commands(command, directory)
+
+        monkeypatch.setattr(agents, "execute", execute)
+        assert "could not" in pyphi_mcp("install", option, status=1)
+
+    def test_ctrl_c_at_a_question_stops_without_a_traceback(
+        self, pyphi_mcp, isolated_home, monkeypatch, capsys
+    ):
+        (isolated_home / ".claude").mkdir()
+
+        def ctrl_c(_question):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(agents, "interactive", lambda: True)
+        monkeypatch.setattr("builtins.input", ctrl_c)
+        args = ["install", "--directory", str(pyphi_mcp.project)]
+        assert mod.run(mod.build_parser().parse_args(args)) == 130
+        assert capsys.readouterr().out.endswith("\nstopped\n")
 
     @pytest.mark.parametrize("command", ["install", "uninstall"])
     @pytest.mark.parametrize("wrong", [("--agent", "nope"), ("--directory", "nope")])

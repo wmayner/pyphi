@@ -78,6 +78,8 @@ command that removes it.
 
 To update the instructions after you upgrade PyPhi, run `install` again. In a script, answer its
 two questions with `--skills` or `--no-skills`, and `--iit-expert` or `--no-iit-expert`.
+`--agent codex` names the assistant to install these for, if it shouldn't be all that are found.
+`--agent-path` gives the skills folder of another assistant.
 
 If you have written a skill named `pyphi` yourself, `install` leaves it as it is and says so. Rename
 it if you want to have PyPhi's as well.
