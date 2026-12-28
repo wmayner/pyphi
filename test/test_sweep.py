@@ -506,7 +506,6 @@ def test_subset_column_holds_resolved_indices(mixed_subset_sweep):
     assert list(mixed_subset_sweep.df.subset) == [(0, 1), (0, 1, 2)]
 
 
-@pytest.mark.usefixtures("parquet")
 def test_mixed_subset_sweep_round_trips(mixed_subset_sweep, tmp_path):
     path = tmp_path / "mixed.json"
     mixed_subset_sweep.save(path)
@@ -583,7 +582,6 @@ def test_callable_scalar_fills_a_value_column():
     assert result.df.value.tolist() == [42]
 
 
-@pytest.mark.usefixtures("parquet")
 def test_a_function_that_returns_an_analysis_adds_no_second_subset_column(tmp_path):
     result = sweep(
         examples.basic_substrate(),
