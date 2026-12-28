@@ -8,6 +8,7 @@ This guide is for code written for PyPhi 1.x. Names from the IIT 4.0 development
 in {ref}`their own section <migrate-development-branch>`, and those from the 2.0 release
 candidates on {doc}`their own page <from-release-candidates>`.
 
+(changed-without-error)=
 ## What changes without an error
 
 - **The version of IIT.** PyPhi 1.x computed IIT 3.0. PyPhi 2.0 computes IIT 4.0 unless you
@@ -33,6 +34,16 @@ candidates on {doc}`their own page <from-release-candidates>`.
   `pyphi.config["actual_causation.mechanism_partition_scheme"] = "JOINT_BIPARTITION"`.
 - **Actual causes and effects can be smaller.** If a purview has the same α as a part of it,
   2.0 reports the part, as the paper does. 1.x reported the larger one.
+- **Φ can differ under IIT 3.0 too, if purviews tie.** When several purviews of a mechanism
+  have the same φ, both versions choose the largest, as the paper does (Oizumi et al. 2014,
+  Figure S1). But the earth mover's distance of 1.x has errors of about 10⁻⁶, so it missed
+  many exact ties and chose a smaller purview. You can tell by a concept that has a larger
+  purview in 2.0. Φ then differs by several percent, in rare cases by more than 20 %. In random
+  networks of three units, this happened in 7 of 40 without noise and in 3 of 120 with noise.
+- **State-by-state matrices in big-endian order are converted correctly.** `b2l_sbs`, `l2b_sbs`
+  and `be2le_state_by_state` of 1.x changed the order of the rows, but not that of the columns,
+  which gave the matrix of another network. 2.0 changes both. Compute results again if they
+  depend on such a conversion.
 
 ## Port an analysis
 
@@ -79,7 +90,7 @@ The other functions of `pyphi.compute` have these replacements:
 | --- | --- |
 | `compute.phi(subsystem)`, IIT 3.0's Φ | `analyze(substrate, state, subset=nodes, formalism="IIT_3_0").phi`. Under IIT 3.0, `.big_phi` raises an error, because it is a quantity of IIT 4.0 |
 | `compute.sia(subsystem).phi` | `analyze(..., subset=nodes, formalism="IIT_3_0").sia.phi` |
-| `compute.ces(subsystem)`, the concepts | `analyze(..., subset=nodes, formalism="IIT_3_0").ces.distinctions`. The `.ces` is a `CauseEffectStructure`, and under IIT 3.0 it has no `.relations` |
+| `compute.ces(subsystem)`, the concepts | `analyze(..., subset=nodes, formalism="IIT_3_0").ces.distinctions`. The `.ces` is a `CauseEffectStructure`, and under IIT 3.0 its `.relations` are empty |
 | `ces.phis`, `ces.mechanisms` | `ces.distinctions.phis`, `ces.distinctions.mechanisms` |
 | `concept.phi`, `concept.mechanism` | unchanged on each distinction |
 | `compute.major_complex(network, state)` | `substrate.maximal_complex(state, formalism="IIT_3_0")`, a `Complex` whose `.sia` is the analysis. If there is no complex, the result counts as `False` |
@@ -87,9 +98,10 @@ The other functions of `pyphi.compute` have these replacements:
 | `compute.condensed(network, state)`: the complexes, which don't overlap | `substrate.complexes(state, formalism="IIT_3_0")`, with the highest value first. The result can be empty, so check before you take its first item |
 | `compute.all_complexes(network, state)`: the analysis of every subsystem, reducible ones included | `substrate.all_sias(state, formalism="IIT_3_0")` |
 
-IIT 3.0 values from 1.x and 2.0 agree to about 10⁻⁵. Some differ in the sixth decimal
-place: a cause information of 0.214284 in 1.x is 0.214286 in 2.0. Allow for this when you
-compare ported results with stored ones.
+IIT 3.0 values from 1.x and 2.0 agree to about 10⁻⁵, unless
+{ref}`purviews tie <changed-without-error>`. Some differ in the sixth decimal place: a cause
+information of 0.214284 in 1.x is 0.214286 in 2.0. Allow for this when you compare ported
+results with stored ones.
 
 ## Names
 
@@ -110,6 +122,7 @@ message.
 | `pyphi.Subsystem(network, state, nodes)` | `pyphi.System(substrate, state, subset=nodes)` |
 | `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) |
 | `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` |
+| `n0`, `n1`, …: the names of units without labels | `u0`, `u1`, … |
 | `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)`, which gives the indices in ascending order, and `coerce_to_labels(indices)` |
 | `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm`. They contain the connections that the probabilities show, not the matrix that you gave. |
 | `subsystem.tpm_size` | `system.substrate.size` |
@@ -162,7 +175,7 @@ message.
 | 1.x | 2.0 |
 | --- | --- |
 | `pyphi.convert.b2l`, `l2b`, `l2s`, `b2s`, `s2l`, `s2b` | `be2le`, `le2be`, `le_index2state`, `be_index2state`, `state2le_index`, `state2be_index` |
-| `pyphi.convert.b2l_sbs`, `l2b_sbs` | `be2le_state_by_state`, `le2be_state_by_state` |
+| `pyphi.convert.b2l_sbs`, `l2b_sbs` | `be2le_state_by_state`, `le2be_state_by_state`, which now also change the order of the columns ({ref}`see above <changed-without-error>`) |
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` |
 | `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
 | `pyphi.convert.state_by_node2state_by_state`, `state_by_state2state_by_node` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
@@ -207,6 +220,7 @@ units = [
     for group in [(0, 1), (2, 3)]
 ]
 macro = MacroSystem.from_micro(substrate, units, (0, 0, 0, 0))
+macro.substrate.tpm  # the TPM of the macro units
 macro.sia().phi
 ```
 
@@ -266,7 +280,7 @@ works and gives a warning. For the others, the error gives the new name.
 | PyPhi 1.2.x option | 2.0 option |
 | --- | --- |
 | `MEASURE` | `formalism.iit.mechanism_phi_measure` and `formalism.iit.system_phi_measure`. Start with the `iit3` preset. |
-| `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"` (the signed difference of summed φ). The default is `"EMD"`. |
+| `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"` (the signed difference of summed φ). The default is `"EMD"`. 2.0 looks for the partition with the smallest absolute difference (Gómez et al. 2020, Section 5.2). 1.x looked for the smallest signed one, so the partition and Φ can differ if a partition increases the sum. |
 | `CUT_ONE_APPROXIMATION` | Under IIT 3.0, `True` selects `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"`. Considering only cuts that isolate one unit can change the winning partition and Φ. |
 | `PARTITION_TYPE` | `formalism.iit.mechanism_partition_scheme` for IIT and `formalism.actual_causation.mechanism_partition_scheme` for actual causation. Set it with `pyphi.config["iit.mechanism_partition_scheme"] = ...`, because the short name could mean either. Its values were renamed (see below) |
 | `SYSTEM_CUTS` | removed. The `iit3` preset uses `system_partition_scheme="DIRECTED_BIPARTITION"`, and concept-style cuts no longer exist |
@@ -309,14 +323,16 @@ These values changed as well:
 ## Saved results
 
 PyPhi 2.0 can't read results saved with `pyphi.jsonify`, so compute them again. A saved 1.x
-network holds its TPM and connectivity matrix as plain lists, and you can rebuild it from
-them:
+network holds its TPM, connectivity matrix and labels as plain lists, and you can rebuild it
+from them:
 
 ```python
 import json
 
 data = json.load(open("network.json"))
-substrate = pyphi.Substrate(data["tpm"], cm=data["cm"])
+substrate = pyphi.Substrate(
+    data["tpm"], cm=data["cm"], unit_labels=data["node_labels"]["labels"]
+)
 ```
 
 {func}`pyphi.save` and {func}`pyphi.load` replace `jsonify`
@@ -364,8 +380,15 @@ is available.
 | `examples.frog_example()` | `examples.frog_substrate()` and `examples.frog_transition()` |
 | `examples.differentiation_micro_1_subsystem()` | `examples.differentiation_micro_1_system()` |
 
-`iit3_2014_fig5b_substrate()` follows Figure 5B of the paper, in which unit B is
-AND(A, C). In 1.x, `fig5b()` computed OR(A, C), so its results differ.
+Three networks aren't the same as in 1.x:
+
+- `iit3_2014_fig5b_substrate()` follows Figure 5B of the paper, in which unit B is AND(A, C).
+  In 1.x, `fig5b()` computed OR(A, C), so its results differ.
+- In `propagation_delay_substrate()`, unit D is XOR(B, F). In 1.x, D was by mistake ON only if
+  B had been ON and F OFF, so the results differ.
+- In `residue_substrate()`, the units C, D and E have no inputs, and each is ON with
+  probability 0.5. In 1.x, each of them kept its state. The cause and effect repertoires are
+  the same, but more states of the network can occur.
 
 (migrate-development-branch)=
 ## From the IIT 4.0 development branch
