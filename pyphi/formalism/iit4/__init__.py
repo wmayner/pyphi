@@ -830,7 +830,12 @@ class SystemIrreducibilityAnalysis(
         if self._is_upper_bound_search():
             mip_rows.append(Row("Search", self._upper_bound_search_label()))
             if self.partition_score is not None:
-                mip_rows.append(Row("Pre-cap partition score", self.partition_score))
+                mip_rows.append(
+                    Row(
+                        "Normalized φ before the ii(s) requirement",
+                        self.partition_score,
+                    )
+                )
         if self.partition is not None:
             mip_rows.append(Row("Partition", concise_partition(self.partition)))
             if self.partition.num_connections_cut():
@@ -999,10 +1004,12 @@ class SystemIrreducibilityAnalysis(
             False: "heuristic specified state s*",
             None: "no factored certificate recorded",
         }[self.specified_state_certified]
+        values = "φₛ and normalized φₛ" if self._applies_requirement() else "φₛ"
         return (
-            f"UPPER_BOUND ({state}). For the reported s*, the pre-cap partition "
-            f"score {self.partition_score:.8g} bounds the minimum score from above. "
-            "This guarantee does not extend to φₛ or capped normalized φₛ."
+            f"UPPER_BOUND ({state}). For the reported s*, the smallest normalized φ "
+            "of any partition, before the ii(s) requirement, is at most "
+            f"{self.partition_score:.8g}. The exact {values} can be larger or smaller "
+            "than reported."
         )
 
     def _applies_requirement(self) -> bool:

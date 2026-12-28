@@ -1110,4 +1110,4 @@ def test_partition_score_precedes_the_requirement():
     assert sia.partition_score == pytest.approx(target)
     assert sia.partition_score > sia.normalized_phi
     assert "UPPER_BOUND" in str(result)
-    assert "pre-cap" in str(sia.explain())
+    assert "before the ii(s) requirement" in str(sia.explain())
