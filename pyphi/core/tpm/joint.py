@@ -23,7 +23,6 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.exceptions import InvalidTPM
 from pyphi.models.pandas import ToPandasMixin
-from pyphi.utils import all_states
 from pyphi.utils import np_hash
 
 from . import _display
@@ -275,33 +274,12 @@ class JointTPM(Displayable, ToPandasMixin):
         )
 
     def _to_pandas(self):
-        import pandas as pd
-
-        n = self.n_units
-        a = self.alphabet_sizes
-        labels = self.unit_labels_for_display()
-        arr = self._array
-        states = list(all_states(self._input_axis_sizes))
-        if all(size == 2 for size in a):
-            data = [[float(arr[s][i][1]) for i in range(n)] for s in states]
-            index = (
-                pd.MultiIndex.from_tuples(states, names=[f"in_{i}" for i in range(n)])
-                if n > 1
-                else pd.Index([s[0] for s in states], name="in_0")
-            )
-            return pd.DataFrame(data, index=index, columns=pd.Index(labels))
-        rows = [
-            {
-                "state": s,
-                "unit": labels[i],
-                "next_state": next_state,
-                "probability": float(p),
-            }
-            for s in states
-            for i in range(n)
-            for next_state, p in enumerate(arr[s][i][: a[i]])
-        ]
-        return pd.DataFrame(rows)
+        return _display.next_state_frame(
+            self.unit_labels_for_display(),
+            self._alphabet_sizes,
+            self._input_axis_sizes,
+            lambda unit, state: self._array[state][unit],
+        )
 
     def to_xarray(self) -> Any:
         """Return the TPM as a labeled :class:`xarray.DataArray`.

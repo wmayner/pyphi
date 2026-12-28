@@ -1753,35 +1753,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return Section(label=label, body=(grid,))
 
     def _to_pandas(self):
-        import pandas as pd
-
-        from pyphi import utils
-
-        n = self.n_units
-        a = self._alphabet_sizes
-        _require_dense((*a, n), "table of next-state probabilities")
-        labels = list(self.unit_labels_for_display())
-        states = list(utils.all_states(a))
-        if all(size == 2 for size in a):
-            data = [[float(self._factor_at(i, s)[1]) for i in range(n)] for s in states]
-            index = (
-                pd.MultiIndex.from_tuples(states, names=[f"in_{i}" for i in range(n)])
-                if n > 1
-                else pd.Index([s[0] for s in states], name="in_0")
-            )
-            return pd.DataFrame(data, index=index, columns=pd.Index(labels))
-        rows = [
-            {
-                "state": s,
-                "unit": labels[i],
-                "next_state": next_state,
-                "probability": float(p),
-            }
-            for s in states
-            for i in range(n)
-            for next_state, p in enumerate(self._factor_at(i, s))
-        ]
-        return pd.DataFrame(rows)
+        sizes = self._alphabet_sizes
+        _require_dense((*sizes, self.n_units), "table of next-state probabilities")
+        return _display.next_state_frame(
+            self.unit_labels_for_display(), sizes, sizes, self._factor_at
+        )
 
     def _describe(self, verbosity: int) -> Description:
         from pyphi.display.numbers import format_count
