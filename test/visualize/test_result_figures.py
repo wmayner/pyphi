@@ -912,6 +912,12 @@ def test_every_plot_takes_its_options_by_name(plot):
     assert parameters[figure].default is None
 
 
+def test_the_complexes_of_a_substrate_have_no_figure():
+    complexes = examples.basic_substrate().complexes((1, 0, 0))
+    with pytest.raises(TypeError, match=r"pyphi\.macro\.complexes.*to_pandas\(\)"):
+        visualize.plot_complexes(complexes)
+
+
 def test_a_theme_colors_the_background_and_the_text_of_every_figure(
     trajectory, section, estimate, posterior, grains, analyses, analysis, perceptions
 ):

@@ -1017,7 +1017,19 @@ def plot_complexes(
     -------
     plotly.graph_objects.Figure
         The figure.
+
+    Raises
+    ------
+    TypeError
+        If ``result`` is something else, such as the list from
+        :meth:`Substrate.complexes() <pyphi.substrate.Substrate.complexes>`.
     """
+    if not hasattr(result, "records"):
+        raise TypeError(
+            "plot_complexes draws the result of pyphi.macro.complexes, or of "
+            f"pyphi.analyze with grains, not a {type(result).__name__}. For the "
+            "complexes of a substrate, use to_pandas()"
+        )
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     complexes = {frozenset(complex_.macro_units) for complex_ in result.complexes}

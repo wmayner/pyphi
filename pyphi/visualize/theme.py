@@ -31,7 +31,7 @@ class Theme:
     edge_width : float, optional
         Width of those lines and of the lines in line charts. Default 2.
     font_family : str, optional
-        Fonts, in order of preference, as in CSS. Matplotlib figures use the first.
+        Fonts, in order of preference, as in CSS.
     background : str, optional
         Color of the background.
     text_color : str, optional

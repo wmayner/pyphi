@@ -7,6 +7,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from pyphi._optional import font_manager
 from pyphi._optional import plt
 from pyphi.visualize.theme import Theme
 
@@ -66,15 +67,17 @@ def finish(ax: Any, theme: Theme | None) -> tuple[Any, Any]:
         figure.patch.set_facecolor(css_color(theme.background))
         ax.set_facecolor(css_color(theme.background))
         color = css_color(theme.text_color)
-        # Matplotlib needs one name, where CSS has a list.
-        font = theme.font_family.split(",")[0].strip(" '\"")
+        # Matplotlib prints a message for each text whose font isn't installed.
+        known = {*font_manager.get_font_names(), *font_manager.font_family_aliases}
+        fonts = [name.strip(" '\"") for name in theme.font_family.split(",")]
+        fonts = [name for name in fonts if name in known] or ["sans-serif"]
         color_bars = [image.colorbar.ax for image in ax.get_images() if image.colorbar]
         for axes in (ax, *color_bars):
             for text in (axes.title, axes.xaxis.label, axes.yaxis.label):
                 text.set(
                     color=color,
                     fontsize=theme.text_size,
-                    fontfamily=[font, "sans-serif"],
+                    fontfamily=fonts,
                 )
             axes.tick_params(colors=color)
             axes.spines[:].set_color(color)

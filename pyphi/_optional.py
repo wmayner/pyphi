@@ -50,11 +50,13 @@ if TYPE_CHECKING:
     import plotly.graph_objects as go
     import plotly.subplots as plotly_subplots
     import seaborn as sns
+    from matplotlib import font_manager
 else:
     go = _OptionalModule("plotly.graph_objects")
     plotly_colors = _OptionalModule("plotly.colors")
     plotly_subplots = _OptionalModule("plotly.subplots")
     plt = _OptionalModule("matplotlib.pyplot")
     matplotlib_colors = _OptionalModule("matplotlib.colors")
+    font_manager = _OptionalModule("matplotlib.font_manager")
     nx = _OptionalModule("networkx")
     sns = _OptionalModule("seaborn")
