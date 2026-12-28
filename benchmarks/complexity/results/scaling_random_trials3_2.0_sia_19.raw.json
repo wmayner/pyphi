@@ -1,0 +1,18 @@
+{
+ "meta": {
+  "beta": 4.0,
+  "trials": 3,
+  "family": "random",
+  "construction": "fully connected, uniformly random probabilities (seed = trial)",
+  "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "cpu": "Intel(R) Xeon(R) Gold 6138 CPU @ 2.00GHz",
+  "python": "3.13.18",
+  "pyphi_version": "2.0.0rc5.dev1267+g22e44452e"
+ },
+ "trials": [
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 19, "trial": 0, "seconds": 29.970872526988387, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 0, "peak_rss_mb": 863.724},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 19, "trial": 1, "seconds": 1003.8399102999829, "n_distinctions": -1, "n_relations": -1, "phi": 1.826652103464814e-05, "family": "random", "seed": 1, "peak_rss_mb": 990.008},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 19, "trial": 2, "seconds": 1453.0612788919825, "n_distinctions": -1, "n_relations": -1, "phi": 0.0001266493228714734, "family": "random", "seed": 2, "peak_rss_mb": 990.008}
+]
+}
