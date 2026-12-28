@@ -425,6 +425,9 @@ def compare_system(found, expected, version):
         assert len(expected.structures(version)) > 1, where
         return
     assert found.phi == approx(expected.phi_s(version)), where
+    if found.system_state is None:  # not strongly connected
+        assert found.phi == 0, where
+        return
     states = states_of(found)
     for direction, z in zip(DIRECTIONS, states, strict=True):
         key = Direction[direction]
@@ -476,6 +479,8 @@ def test_structures(name, version):
 
 
 def compare_structure(found, expected, version, tpm):
+    if found.sia.system_state is None:  # not strongly connected
+        return
     distinctions = [d for d in found.distinctions if d.phi > 1e-12]
     states = states_of(found.sia)
     tied = {
