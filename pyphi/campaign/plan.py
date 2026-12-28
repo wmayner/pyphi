@@ -17,7 +17,6 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
-from dataclasses import replace
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
@@ -74,7 +73,6 @@ from pyphi.display.numbers import format_duration
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.parallel.chunking import cost_balanced_partition
 from pyphi.provenance import _pyphi_version
-from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import _UNREACHABLE
@@ -659,41 +657,6 @@ def plan_sweep(
     )
 
 
-def _workload_axis(
-    workloads: Mapping[tuple[int, ...], Any] | None,
-    indices: tuple[int, ...],
-    axis: AxisScope,
-    admitted_count: int,
-) -> AxisScope | None:
-    """Return the restriction implied by a ``workloads`` mapping, or None.
-
-    A mapping that leaves out mechanisms admitted by the scope narrows the
-    scope, unlike mechanisms that planning drops because their φ is provably 0.
-    """
-    if workloads is None:
-        return None
-    if not workloads:
-        raise ValueError("workloads admits zero mechanisms")
-    # Build the explicit membership set once for large supplied tables.
-    explicit = (
-        {tuple(sorted(m)) for m in axis.explicit} if axis.explicit is not None else None
-    )
-    for mechanism in workloads:
-        admitted = (
-            mechanism in explicit if explicit is not None else axis.admits(mechanism)
-        )
-        if (
-            not mechanism
-            or tuple(sorted(set(mechanism))) != mechanism
-            or not set(mechanism).issubset(indices)
-            or not admitted
-        ):
-            raise ValueError(f"invalid or out-of-scope workload mechanism {mechanism!r}")
-    if len(workloads) < admitted_count:
-        return AxisScope(explicit=tuple(workloads))
-    return None
-
-
 def _cell_sia_specs(
     specs: list,
     estimate: Any,
@@ -748,7 +711,6 @@ def plan_ces(
     on_unreachable: str | None = None,
     seconds_per_job: float | None = None,
     limit: int = 100_000_000,
-    workloads: dict[tuple[int, ...], Any] | None = None,
     sia: Any = None,
     resolution_state: Any = None,
     warn_above: float = 86_400,
@@ -798,11 +760,6 @@ def plan_ces(
     limit : int, optional
         The most steps to spend on counting the work of each system. Raise it if
         planning fails because the limit was exceeded. Default 10⁸.
-    workloads : dict, optional
-        The mechanisms to evaluate, with the time and memory for each, as returned by
-        :func:`pyphi.cost.mechanism_workloads`, to avoid counting them again.
-        Leaving out mechanisms narrows the scope of the result. Only for a single
-        substrate, version and candidate system.
     sia : optional
         The system irreducibility analysis, if you have it already. The search for
         φₛ is then left out. Only for a single cell.
@@ -871,14 +828,6 @@ def plan_ces(
         raise ValueError("sia applies only to single-cell campaigns")
     resolution_states = normalize_resolution_states(resolution_state, cells)
 
-    unique_groups = {(c[0], c[1], c[2]) for c in cells}
-    if workloads is not None and len(unique_groups) > 1:
-        raise ValueError(
-            "workloads applies to a single planning group; this campaign has "
-            "several (substrate, formalism, subset) groups, whose workloads "
-            "differ"
-        )
-
     needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
     groups: dict[tuple[Any, ...], CESGroupRecord] = {}
     # The scope and the tasks of each group, and the estimate of its search for φₛ.
@@ -896,31 +845,16 @@ def plan_ces(
             admitted_count = scoped_mechanism_count(
                 system.unit_indices, resolved.mechanisms
             )
-            axis = _workload_axis(
-                workloads, system.unit_indices, resolved.mechanisms, admitted_count
-            )
-            if axis is not None:
-                resolved = replace(resolved, mechanisms=axis)
-                user_scope = replace(user_scope, mechanisms=axis)
-                admitted_count = len(axis.explicit or ())
             if admitted_count == 0:
                 raise ValueError("the scope admits zero mechanisms")
-            group_workloads = (
-                workloads
-                if workloads is not None
-                else mechanism_workloads(
-                    substrate_map[label],
-                    subset=system.unit_indices,
-                    scope=resolved,
-                    limit=limit,
-                )
+            workloads = mechanism_workloads(
+                substrate_map[label],
+                subset=system.unit_indices,
+                scope=resolved,
+                limit=limit,
             )
             ces_specs = plan_ces_shards(
-                system,
-                resolved,
-                time_limit,
-                workloads=group_workloads,
-                memory_floor_bytes=memory_floor,
+                system, resolved, time_limit, workloads, memory_floor
             )
             sia_est = (
                 estimate_analysis(
@@ -951,7 +885,7 @@ def plan_ces(
                 formalism=formalism_,
                 subset=subset,
                 mechanisms_admitted=admitted_count,
-                mechanisms_connected=len(group_workloads),
+                mechanisms_connected=len(workloads),
                 system_solver=None if sia_est is None else sia_est.system_solver,
                 estimated_seconds=math.fsum(times),
             )

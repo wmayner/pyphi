@@ -477,58 +477,6 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
     assert len(result.distinctions) == len(reference.distinctions)
 
 
-def test_workloads_override_replaces_the_counting_walk(tmp_path):
-    from pyphi.cost import MechanismWorkload
-
-    override = {(0,): MechanismWorkload(seconds=7, max_repertoire_cells=2)}
-    directory = tmp_path / "camp"
-    Campaign.ces(
-        examples.basic_substrate(),
-        states=BASIC_STATE,
-        formalisms="IIT_4_0_2026",
-        seconds_per_job=3600,
-        workloads=override,
-    ).write(directory)
-    manifest = json.loads((directory / "manifest.json").read_text())
-    assert manifest["groups"][0]["mechanisms_admitted"] == 1
-    assert manifest["groups"][0]["mechanisms_connected"] == 1
-    ces_tasks = [t for t in manifest["tasks"] if t["kind"] != "whole_sia"]
-    assert [t["estimated_seconds"] for t in ces_tasks] == [7.0]
-    spec = load(directory / f"tasks/task-{ces_tasks[0]['task_id']:04d}.json.gz").spec
-    assert spec.mechanisms == ((0,),)
-
-
-def test_workloads_override_splits_a_mechanism_the_model_would_not(tmp_path):
-    """A mechanism is divided according to the time that is given for it."""
-    from pyphi.cost import MechanismWorkload
-
-    override = {(0, 1, 2): MechanismWorkload(seconds=44, max_repertoire_cells=8)}
-    directory = tmp_path / "camp"
-    Campaign.ces(
-        examples.basic_substrate(),
-        states=BASIC_STATE,
-        formalisms="IIT_4_0_2026",
-        seconds_per_job=0.22,
-        workloads=override,
-    ).write(directory)
-    manifest = json.loads((directory / "manifest.json").read_text())
-    kinds = {t["kind"] for t in manifest["tasks"]}
-    assert kinds == {"purview_range", "whole_sia"}
-
-
-def test_workloads_override_rejects_multiple_planning_groups(tmp_path):
-    from pyphi.cost import MechanismWorkload
-
-    with pytest.raises(ValueError, match="single planning group"):
-        Campaign.ces(
-            {"a": examples.basic_substrate(), "b": examples.basic_substrate()},
-            states=BASIC_STATE,
-            formalisms="IIT_4_0_2026",
-            seconds_per_job=3600,
-            workloads={(0,): MechanismWorkload(seconds=7, max_repertoire_cells=2)},
-        ).write(tmp_path / "camp")
-
-
 def test_formalisms_default_to_the_active_configuration(tmp_path):
     camp = Campaign.ces(
         examples.basic_substrate(), states=BASIC_STATE, seconds_per_job=60
