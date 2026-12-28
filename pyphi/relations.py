@@ -41,6 +41,7 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from dataclasses import dataclass
 from functools import cached_property
 from numbers import Integral
 from typing import TYPE_CHECKING
@@ -69,6 +70,8 @@ from .models import fmt
 from .models.distinctions import ResolvedDistinctions
 from .models.distinctions import UnresolvedDistinctions
 from .models.distinctions import _concept_sort_key
+from .models.frozen import Frozen
+from .models.frozen import set_fields
 from .models.pandas import ToPandasMixin
 from .models.pandas import plain_record
 from .models.pandas import records_to_frame
@@ -101,7 +104,7 @@ def _purview_columns(purview: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
     return {"purview": tuple(names), "specified_state": tuple(u.state for u in units)}
 
 
-class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
+class RelationFace(Frozen, Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
     """A set of causes and effects that all specify some unit in the same state.
 
     A face takes the cause, the effect or both from every distinction of a
@@ -125,8 +128,7 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
 
     def __new__(cls, relata, *, phi, distinctions):
         self = super().__new__(cls, relata)
-        self.phi = float(phi)
-        self.distinctions = frozenset(distinctions)
+        set_fields(self, phi=float(phi), distinctions=frozenset(distinctions))
         return self
 
     # Orderable.__eq__ raises NotImplementedError; keep frozenset's set
@@ -232,7 +234,9 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return Displayable._repr_html_(self)
 
 
-class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, frozenset):
+class Relation(
+    Frozen, Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, frozenset
+):
     """A set of distinctions that all specify some unit in the same state.
 
     Each distinction takes part through its cause, its effect or both. The units
@@ -683,7 +687,7 @@ def maximal_faces(distinctions, atoms=None):
     )
 
 
-class Relations(Displayable, ToPandasMixin, Serializable):
+class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
     """The relations among a set of distinctions.
 
     This is the base class of :class:`AnalyticalRelations`, the default form of
@@ -1276,6 +1280,7 @@ class ConcreteRelations(frozenset, Relations):
         return Displayable._repr_html_(self)
 
 
+@dataclass(frozen=True, eq=False, repr=False)
 class RelationSample:
     """A random sample of relations, for estimating sums over all of them.
 
@@ -1306,19 +1311,11 @@ class RelationSample:
     probability, which makes the estimates unbiased (the Hansen-Hurwitz estimator).
     """
 
-    def __init__(
-        self,
-        relations,
-        normalization,
-        seed,
-        num_self_relations,
-        sum_phi_self_relations,
-    ):
-        self.relations = tuple(relations)
-        self.normalization = normalization
-        self.seed = seed
-        self.num_self_relations = num_self_relations
-        self.sum_phi_self_relations = sum_phi_self_relations
+    relations: tuple[Relation, ...]
+    normalization: int
+    seed: int
+    num_self_relations: int
+    sum_phi_self_relations: float
 
     def __len__(self):
         return len(self.relations)
@@ -1571,13 +1568,14 @@ class AnalyticalRelations(Relations):
        19(10): e1011465, S3 Text.
     """
 
+    distinctions: ResolvedDistinctions
     #: Mechanisms of the seed distinctions to which every sum is restricted
     #: (the relations that contain at least one of them), or None for the
     #: sums over all relations.
     _seed_mechanisms: frozenset | None = None
 
     def __init__(self, distinctions):
-        self.distinctions = distinctions
+        set_fields(self, distinctions=distinctions)
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):
@@ -1738,7 +1736,7 @@ class AnalyticalRelations(Relations):
                     )
                 )
         return RelationSample(
-            relations=sampled,
+            relations=tuple(sampled),
             normalization=normalization,
             seed=seed,
             num_self_relations=len(self.self_relations),
@@ -1822,7 +1820,7 @@ class AnalyticalRelations(Relations):
         the divisor that converts these integers to φ.
         """
         totals = dict.fromkeys(keys, 0)
-        own = self.distinctions._by_mechanism()
+        own = self.distinctions._by_mechanism
         requested = Counter()
         for key in totals:
             d = own.get(key)
@@ -2060,14 +2058,21 @@ class AnalyticalFoldRelations(AnalyticalRelations):
             "CauseEffectStructure (or its AnalyticalRelations) instead"
         )
 
+    _relations: AnalyticalRelations
+    _seeds: tuple[Distinction, ...]
+
     def __init__(self, relations, seeds):
         super().__init__(relations.distinctions)
         # The Φ-fold of some distinctions in a Φ-fold is the one in the whole structure.
         while isinstance(relations, AnalyticalFoldRelations):
             relations = relations._relations
-        self._relations: AnalyticalRelations = relations
-        self._seeds = tuple(sorted(seeds, key=_concept_sort_key))
-        self._seed_mechanisms = frozenset(tuple(d.mechanism) for d in self._seeds)
+        seeds = tuple(sorted(seeds, key=_concept_sort_key))
+        set_fields(
+            self,
+            _relations=relations,
+            _seeds=seeds,
+            _seed_mechanisms=frozenset(tuple(d.mechanism) for d in seeds),
+        )
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):

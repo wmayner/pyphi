@@ -257,9 +257,6 @@ class CauseEffectStructure(
             container_name="cause-effect structure",
         )
 
-    def _by_mechanism(self) -> dict[tuple[int, ...], Distinction]:
-        return self.distinctions._by_mechanism()
-
     def __len__(self) -> int:
         return len(self.distinctions)
 
@@ -562,7 +559,7 @@ class CauseEffectStructure(
         names an unknown unit.
         """
 
-        by_mechanism = self._by_mechanism()
+        by_mechanism = self.distinctions._by_mechanism
         members = {}
         for item in items:
             if isinstance(item, Distinction):
