@@ -262,8 +262,13 @@ class Provenance:
         return rows
 
 
-def _stem_value(value: Any) -> str:
-    """Return a parameter value as text that can be part of a file name."""
+# File systems allow 255 bytes. This leaves room for a version number and a suffix.
+_LONGEST_STEM = 200
+_LONGEST_VALUE = 32
+
+
+def _stem_part(value: Any) -> str:
+    """Return a value as text that can be part of a file name."""
     return re.sub(r"[^A-Za-z0-9_+-]", "-", str(value).replace(".", "p"))
 
 
@@ -277,7 +282,9 @@ def format_stem(
     It is ``name``, then each parameter with its value, and then ``run_label``,
     joined by underscores. A ``.`` in a value becomes ``p``, and any other
     character that is not a letter, a digit, ``_``, ``+`` or ``-`` becomes
-    ``-``.
+    ``-``. A value is cut after 32 characters, and a parameter with which the name
+    would have more than 200 is left out, because file names cannot be longer than
+    255.
 
     Parameters
     ----------
@@ -299,12 +306,12 @@ def format_stem(
     >>> format_stem("study", {"seed": 42, "noise": 0.7}, "pilot")
     'study_seed42_noise0p7_pilot'
     """
-    parts = [name]
+    label = f"_{_stem_part(run_label)}" if run_label else ""
     for key, value in (params or {}).items():
-        parts.append(f"{key}{_stem_value(value)}")
-    if run_label:
-        parts.append(_stem_value(run_label))
-    return "_".join(parts)
+        part = f"_{_stem_part(key)}{_stem_part(value)[:_LONGEST_VALUE]}"
+        if len(name) + len(part) + len(label) <= _LONGEST_STEM:
+            name += part
+    return name + label
 
 
 def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
@@ -417,9 +424,10 @@ def save_data(
 ) -> Path:
     """Save data to a file, together with its parameters and provenance.
 
-    The parameters are also part of the file name (see :func:`format_stem`). An
-    existing file is never replaced: ``_v2``, ``_v3`` and so on is added to the
-    name instead. :func:`read_metadata` returns the parameters and the provenance.
+    The parameters are also part of the file name, shortened if they are long (see
+    :func:`format_stem`). An existing file is never replaced: ``_v2``, ``_v3`` and so
+    on is added to the name instead. :func:`read_metadata` returns the parameters and
+    the provenance.
 
     Parameters
     ----------
@@ -428,7 +436,7 @@ def save_data(
     directory : str or Path
         The folder. It is created if it does not exist.
     name : str
-        The first part of the file name.
+        The first part of the file name, without a folder.
     format : {"json", "npz", "parquet"}, optional
         The format of the file, and its suffix:
 
@@ -465,8 +473,9 @@ def save_data(
         If ``params``, or ``data`` for JSON, has a value that cannot be saved as
         JSON.
     ValueError
-        If ``params``, or ``data`` for JSON, has a number that is infinite or not a
-        number, or if an array contains Python objects or has a reserved name.
+        If ``name`` contains a folder, if ``params``, or ``data`` for JSON, has a
+        number that is infinite or not a number, or if an array contains Python
+        objects or has a reserved name.
     MissingOptionalDependenciesError
         If the format is ``"parquet"`` and ``pyarrow`` is not installed. The
         ``parquet`` extra installs it.
@@ -484,6 +493,8 @@ def save_data(
     """
     if format not in _WRITERS:
         raise ValueError(f"format must be 'json', 'npz' or 'parquet'; got {format!r}")
+    if Path(name).name != name:
+        raise ValueError(f"name must be a file name without a folder; got {name!r}")
     params = dict(params or {})
     if seed is None and params.get("seed") is not None:
         seed = int(params["seed"])
