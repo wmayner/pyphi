@@ -250,7 +250,7 @@ class UnitTables:
         if table is None:
             table = self._source.compact_factor(unit)[..., state]
             table = marginalize_out(table, self._outside(unit, purview))
-            table = np.ascontiguousarray(self._align(table, unit, purview))
+            table = np.asarray(self._align(table, unit, purview), order="C")
             self._keep(key, table)
         return table
 

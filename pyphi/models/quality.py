@@ -38,8 +38,8 @@ class SystemQuality(TypedDict):
         ``"φₛ"``, or ``"Φ"`` under IIT 3.0.
     specified_state_certified : bool or None
         Whether the specified state is proved to be the only one with the greatest
-        intrinsic specification. Recorded only for a system with more than 2²⁴
-        states that was analyzed with ``mip_search="UPPER_BOUND"``.
+        intrinsic specification. Recorded only for a system with more than 2²⁰
+        states, which are not compared one by one.
     null_reason : str or None
         Why φₛ is 0 without a full search: the names of one or more
         :class:`~pyphi.models.explanation.NullResultReason`, separated by commas.

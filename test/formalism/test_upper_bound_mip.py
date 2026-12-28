@@ -1,4 +1,8 @@
-"""Tests of the faster partition search (``mip_search="UPPER_BOUND"``)."""
+"""The faster search for the partition of a system, ``mip_search="UPPER_BOUND"``.
+
+What it finds in small systems is compared with the minimum partition that the exact
+search finds.
+"""
 
 from __future__ import annotations
 
@@ -8,52 +12,40 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import Substrate
+from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.dynamics import simulate
 from pyphi.formalism.iit4 import _upper_bound_mip
-from pyphi.formalism.iit4 import evaluate_partition as evaluate_system_partition
-from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.measures.distribution import resolve_system_measure
-from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import TotalCut
-from test.conftest import IIT_4_CONFIG
-from test.example_substrates import majority_ring_substrate as _majority_ring_substrate
+from pyphi.partition import directed_set_partitions
+from test.example_substrates import majority_ring_substrate
+from test.example_substrates import noisy_copy_ring
+from test.formalism.search_systems import first_state
+from test.formalism.search_systems import random_substrate
+from test.formalism.search_systems import settings
 
 
-def _dense_ising(
-    n: int, *, ferro: bool = True, beta: float = 1.8, seed: int = 42
-) -> pyphi.Substrate:
-    rng = np.random.default_rng(seed)
-    idx = np.arange(1 << n, dtype=np.uint32)
-    bits = ((idx[:, None] >> np.arange(n, dtype=np.uint32)) & 1).astype(float)
-    spins = 2.0 * bits - 1.0
-    if ferro:
-        weights = (1.0 + 0.2 * rng.normal(size=(n, n))) / n
-    else:
-        weights = rng.normal(0.0, 1.0 / np.sqrt(n), size=(n, n))
-        np.fill_diagonal(weights, 0.8)
-    tpm = 1.0 / (1.0 + np.exp(-beta * (spins @ weights)))
-    return pyphi.Substrate(tpm, cm=np.ones((n, n), dtype=int))
+@pytest.fixture
+def small_systems_too(monkeypatch):
+    """Let the faster search apply to systems of any size."""
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
 
 
-def _mixed_alphabet_substrate(sizes: tuple[int, ...], seed: int = 7) -> pyphi.Substrate:
-    rng = np.random.default_rng(seed)
-    n = len(sizes)
-    parents = [tuple(range(n)) for _ in range(n)]
-    factors = []
-    for k in sizes:
-        raw = rng.uniform(0.05, 1.0, size=(*sizes, k))
-        raw /= raw.sum(axis=-1, keepdims=True)
-        factors.append(raw)
-    return pyphi.Substrate.from_factors(factors, parents=parents)
-
-
-# ---------------------------------------------------------------------------
-# Configuration, constraints, and presets
-# ---------------------------------------------------------------------------
+def _search(substrate, state, preset="iit4_2023", *, early_stop=True, **options):
+    """Return the results of the exact search and of the faster one."""
+    results = []
+    for method in ("EXACT", "UPPER_BOUND"):
+        options["mip_search"] = method
+        with config.override(**settings(preset, early_stop, **options)):
+            results.append(System(substrate, state).sia())
+    return results
 
 
 class TestMipSearchConfig:
@@ -61,15 +53,11 @@ class TestMipSearchConfig:
         assert config.formalism.iit.mip_search == "EXACT"
         assert config.mip_search == "EXACT"
 
-    def test_invalid_value_rejected(self):
+    @pytest.mark.parametrize("value", ["BOGUS", 123])
+    def test_invalid_value_rejected(self, value):
         with (
             pytest.raises(ConfigurationError, match="mip_search"),
-            config.override(mip_search="BOGUS"),
-        ):
-            pass
-        with (
-            pytest.raises(ConfigurationError, match="mip_search"),
-            config.override(mip_search=123),  # type: ignore[arg-type]
+            config.override(mip_search=value),
         ):
             pass
         assert config.formalism.iit.mip_search == "EXACT"
@@ -90,815 +78,371 @@ class TestMipSearchConfig:
                 assert config.mip_search == "EXACT"
 
 
-# ---------------------------------------------------------------------------
-# System SIA upper-bound soundness, display, and serialization
-# ---------------------------------------------------------------------------
+# ---- when it applies ----
 
 
+@pytest.mark.parametrize(("n_units", "used"), [(12, "EXACT"), (13, "UPPER_BOUND")])
+def test_systems_of_up_to_12_units_are_searched_exactly(n_units, used):
+    exact, found = _search(majority_ring_substrate(n_units), (1,) * n_units)
+    assert exact.mip_search == "EXACT"
+    assert found.mip_search == used
+    assert found.phi == pytest.approx(exact.phi, rel=1e-12)
+    assert found.partition_score == pytest.approx(exact.partition_score, rel=1e-12)
+    assert ("the partition isn't certain" in str(found)) == (used == "UPPER_BOUND")
+    assert ("UPPER_BOUND" in str(found.explain())) == (used == "UPPER_BOUND")
+
+
+@pytest.mark.usefixtures("small_systems_too")
 @pytest.mark.parametrize(
-    "formalism_preset",
-    [presets.iit4_2023, presets.iit4_2026],
-    ids=["iit4_2023", "iit4_2026"],
+    "scheme", ["DIRECTED_BIPARTITION", "DIRECTED_BIPARTITION_CUT_ONE"]
 )
-@pytest.mark.parametrize(
-    ("sub_fn", "state"),
-    [
-        (examples.iit4_2023_fig1a_substrate, (0, 1, 1)),
-        (examples.iit4_2023_fig7_substrate, (0, 0, 0, 0, 0)),
-        (examples.iit4_2023_fig6a_substrate, (0, 0, 0, 0, 0, 0)),
-        (examples.iit4_2023_fig6d_substrate, (0, 0, 0, 0, 0, 0)),
-        (lambda: _majority_ring_substrate(6), (1,) * 6),
-        (lambda: _dense_ising(6, ferro=True), (1,) * 6),
-        (lambda: _dense_ising(6, ferro=False, beta=1.4), (1,) * 6),
-    ],
-)
-def test_system_sia_upper_bound_soundness(formalism_preset, sub_fn, state):
-    sub = sub_fn()
-    with config.override(**formalism_preset, progress_bars=False):
-        exact = pyphi.analyze(sub, state, compute="sia")
-        with config.override(mip_search="UPPER_BOUND"):
-            ub = pyphi.analyze(sub, state, compute="sia")
-            ub2 = pyphi.analyze(sub, state, compute="sia")
-
-        assert ub == ub2  # deterministic
-        assert isinstance(ub.partition, (DirectedSetPartition, TotalCut))
-        assert ub.partition_margin is None
-        assert ub.config is not None
-        assert ub.config.formalism.iit.mip_search == "UPPER_BOUND"
-        assert "UPPER_BOUND" in str(ub)
-        assert "UPPER_BOUND" in str(ub.explain())
-
-        # Re-evaluating the returned partition directly matches its reported values.
-        sys_obj = pyphi.System(sub, state)
-        sys_measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-        re_eval = evaluate_system_partition(
-            ub.partition,
-            sys_obj,
-            ub.system_state,
-            system_measure=sys_measure,
-        )
-        # Under 2023, normalized_phi is directly the cut's normalized phi, so
-        # the upper-bound guarantee holds directly against exact.normalized_phi.
-        if formalism_preset is presets.iit4_2023:
-            assert math.isclose(
-                float(re_eval.normalized_phi),
-                float(ub.normalized_phi),
-                rel_tol=1e-11,
-                abs_tol=1e-11,
-            )
-            assert float(ub.normalized_phi) >= float(exact.normalized_phi) - 1e-11
-        else:
-            # Under 2026, compare the underlying cut's normalized phi (before
-            # the Eq. 23 ii(s) cap) against the exact MIP's cut normalized phi.
-            ex_re_eval = evaluate_system_partition(
-                exact.partition,
-                sys_obj,
-                exact.system_state,
-                system_measure=sys_measure,
-            )
-            assert (
-                float(re_eval.normalized_phi) >= float(ex_re_eval.normalized_phi) - 1e-11
-            )
-
-
-def test_a_unit_with_three_states_counts_log2_of_3_bits():
-    """The minimum partition cuts the ternary unit's output.
-
-    φ over it is larger than over the partition that cuts the output of the binary unit.
-    It is smaller only relative to its largest possible value.
-    """
-    sub = _mixed_alphabet_substrate((3, 2), seed=4)
-    with config.override(**presets.iit4_2023, progress_bars=False):
-        exact = pyphi.System(sub, (0, 0)).sia()
-        with config.override(mip_search="UPPER_BOUND"):
-            result = pyphi.System(sub, (0, 0)).sia()
-    assert result.mip_search == "UPPER_BOUND"
-    assert result.partition == exact.partition
-    assert result.partition.removed_edges() == {(0, 1)}
-    assert result.normalized_phi == pytest.approx(result.phi / math.log2(3), abs=1e-13)
-    assert exact.runner_up.phi < exact.phi
-
-
-def test_system_sia_upper_bound_kary_and_include_total():
-    sub = _mixed_alphabet_substrate((2, 3, 2, 2))
-    state = (0, 1, 0, 1)
-    with config.override(
-        **presets.iit4_2023,
-        system_partition_include_total=True,
-        shortcircuit_sia=False,
-        progress_bars=False,
-    ):
-        exact = pyphi.analyze(sub, state, compute="sia")
-        with config.override(mip_search="UPPER_BOUND"):
-            ub = pyphi.analyze(sub, state, compute="sia")
-    assert ub.partition_margin is None
-    assert float(ub.normalized_phi) >= float(exact.normalized_phi) - 1e-11
-
-
-def test_system_sia_upper_bound_serialization_round_trip(tmp_path):
-    sub = examples.iit4_2023_fig7_substrate()
-    with config.override(
-        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        ub = pyphi.analyze(sub, (0, 0, 0, 0, 0), compute="sia")
-    for ext in (".json", ".msgpack"):
-        path = tmp_path / f"sia_ub{ext}"
-        pyphi.save(ub, path)
-        loaded = pyphi.load(path)
-        assert loaded == ub
-        assert loaded.config.formalism.iit.mip_search == "UPPER_BOUND"
-
-
-def _rare_cycle(a: int, b: int, k: int) -> pyphi.System:
-    """Unit i turns on with probability (a or b) * 2**-k given its predecessor."""
-    p = np.array([a, b]) * 2.0**-k
-    table = np.stack([1 - p, p], axis=1)
-    sub = pyphi.Substrate.from_factors([table] * 3, parents=[(2,), (0,), (1,)])
-    return pyphi.System(sub, (1, 1, 1))
-
-
-@pytest.mark.parametrize("weight", [0, 2])
-def test_sparse_cause_selectivity_preserves_positive_likelihoods(monkeypatch, weight):
-    # Use the sparse evaluation on a three-unit cycle. The likelihood of
-    # all ON is (weight * 2**-400)**3, but its posterior is order one
-    # unless an ON input actually makes the transition impossible.
-    from pyphi.core import repertoire_algebra as ra
-
-    monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
-    with IIT_4_CONFIG:
-        system = _rare_cycle(1, weight, 400)
-        if weight == 0:
-            # The intact cell proves impossibility even if the normalizer
-            # would require a table beyond the elimination limit.
-            def forbidden(*args, **kwargs):
-                pytest.fail("an impossible history needs no posterior table")
-
-            monkeypatch.setattr(_upper_bound_mip, "contract_log_posteriors", forbidden)
-            monkeypatch.setattr(ra, "repertoire", forbidden)
-            posterior = _upper_bound_mip._cause_log_posterior_at(system, (1, 1, 1))
-            assert posterior == (-math.inf, -math.inf)
-        ev = _upper_bound_mip._SparseSystemEvaluator(
-            system, {Direction.CAUSE: (1, 1, 1)}
-        )
-        cut = [0b110, 0, 0]
-        sel, _, _ = ev.eval_direction_cut(Direction.CAUSE, cut)
-        _, phi = ev.eval_severed(cut)
-    expected = (weight / (1 + weight)) ** 3
-    assert sel == pytest.approx(expected, abs=1e-13, rel=0)
-    assert phi == pytest.approx(expected * math.log2(4 / 3), abs=1e-13, rel=0)
-
-
-@pytest.mark.parametrize(("a", "b", "k"), [(0, 1, 1074), (1, 2, 359), (1, 2, 1074)])
-def test_factored_cause_score_keeps_subnormal_ratios(a, b, k):
-    # In the first cycle each severed input gives a mean of 2**-1075.
-    # In the second the intact and winning cut probabilities both round
-    # to 2**-1074, although their ratio is 16/9. In the third, the mean
-    # alone rounds to the same value as the intact factor.
-    gid = generalized_intrinsic_difference
-    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND"):
-        system = _rare_cycle(a, b, k)
-        result = _upper_bound_mip.factored_sia(
-            system,
-            specification_measure=gid,
-            directions=[Direction.CAUSE],
-        )
-    # The best directed cut severs two cycle edges among five links.
-    expected = (b / (a + b)) ** 3 * math.log2(2 * b / (a + b))
-    assert result is not None
-    assert result.partition.num_connections_cut() == 5
-    assert float(result.phi) == pytest.approx(2 * expected, abs=1e-14, rel=0)
-
-
-@pytest.mark.parametrize("delta", [0.0, 2.0**-45, 2.0**-39, -(2.0**-39)])
-def test_factored_cause_opposing_likelihoods(delta):
-    """Two histories have likelihoods 2**-739 and (1 + delta) * 2**-739."""
-    from pyphi.formalism import iit4
-
-    n = 25
-    # The first three units read x. An AND and the remaining copy gates
-    # pin every other input to 1. Every nonzero cell is normal.
-    pins = np.zeros((2, 2, 2))
-    pins[1, 1, 1] = 1.0
-    p = [
-        np.array([2.0**-23, 1.0]),
-        np.array([2.0**-716, 1.0]),
-        np.array([1.0, (1 + delta) * 2.0**-739]),
-        pins,
-    ]
-    factors = [np.stack([1 - f, f], axis=-1) for f in p] + [np.eye(2)] * (n - 4)
-    parents = [(0,)] * 3 + [(1, 2, 3)] + [(i,) for i in range(4, n)]
-    substrate = pyphi.Substrate.from_factors(factors, parents=parents)
-    state = (1,) * n
-    with IIT_4_CONFIG, config.override(precision=13, mip_search="UPPER_BOUND"):
-        pyphi.estimate_analysis(substrate, state, compute="sia")
-        system = pyphi.System(substrate, state)
-        result = _upper_bound_mip._exact_cause_specification_factored(system)
-        assert result is not None
-        spec, sel, _, _, certified = result
-        p_on = (1 + delta) / (2 + delta)
-        p_best = max(1 - p_on, p_on)
-        assert sel == pytest.approx(p_best, rel=0, abs=1e-15)
-        posterior = _upper_bound_mip._cause_log_posterior_at(system, state)
-        assert math.exp(posterior[0]) == pytest.approx(p_on, rel=0, abs=1e-15)
-
-        def public():
-            return iit4.system_intrinsic_specification(
-                system,
-                directions=(Direction.CAUSE,),
-                specification_measure=generalized_intrinsic_difference,
-            ).cause
-
-        if abs(delta) <= 2.0**-45:
-            assert not certified
-            if delta == 0:
-                assert spec.intrinsic_specification == 12.0
-                assert spec.runner_up_intrinsic_specification == 12.0
-            # The exact public entry point requires the whole family.
-            with pytest.raises(ValueError, match="infeasible"):
-                public()
-        else:
-            assert certified
-            cause = public()
-            assert cause.state == (int(delta > 0), *state[1:])
-            assert len(cause.ties) == 1 and cause.ties[0] is cause
-
-
-@pytest.mark.parametrize("p", [1.0, math.nextafter(1.0, 0.0)])
-def test_factored_cause_reports_the_intact_likelihood(p):
-    # The all-ON cause has one likelihood p and 24 unit likelihoods.
-    # Recovering their product from the normalized posterior and its
-    # normalizer can overshoot 1. Clipping would lose the adjacent value.
-    n = 25
-    parents = [((i - 1) % n,) for i in range(n)]
-    on = np.array([19 / 256, 1.0])
-    table = np.stack([1 - on, on], axis=-1)
-    first = table.copy()
-    first[1] = [1 - p, p]
-    sub = pyphi.Substrate.from_factors([first] + [table] * (n - 1), parents=parents)
-    state = (1,) * n
-    directions = (Direction.CAUSE,)
-    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND"):
-        pyphi.estimate_analysis(sub, state, compute="sia")
-        system = pyphi.System(sub, state)
-        auto = system.sia(directions=directions)
-        replay = system.sia(system_state=auto.system_state, directions=directions)
-    assert auto.system_state.cause.state == state
-    assert auto.system_state.cause.repertoire.item() == p
-    assert auto.cause.repertoire == replay.cause.repertoire == p
-
-
-def test_factored_cause_without_supported_histories_is_uncertified():
-    # Only this treatment of the background accepts a state without a predecessor.
-    with (
-        IIT_4_CONFIG,
-        config.override(
-            validate_system_states=False,
-            background_conditioning="CONDITION_CURRENT_STATE",
-        ),
-    ):
-        result = _upper_bound_mip._exact_cause_specification_factored(
-            _rare_cycle(0, 0, 1)
-        )
-    assert result is not None
-    spec, sel, log_p, _, certified = result
-    assert not certified and not spec.ties
-    assert sel == 0.0 and log_p == -math.inf
-
-
-def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
-    from pyphi.core import repertoire_algebra as ra
-
-    # Factored cause-selectivity parity on both binary and mixed-alphabet systems.
-    for sub, state in [
-        (examples.iit4_2023_fig7_substrate(), (0, 0, 0, 0, 0)),
-        (_mixed_alphabet_substrate((2, 3, 2, 2)), (0, 1, 0, 1)),
-    ]:
-        sys_small = pyphi.System(sub, state)
-        units = sys_small.unit_indices
-        expected = ra.repertoire(sys_small, Direction.CAUSE, units, units)
-        posterior = _upper_bound_mip._cause_log_posterior_at(sys_small, state)
-        assert math.exp(posterior[0]) == pytest.approx(expected.squeeze()[state])
-
-    # 26-unit sparse ring (> 2**24 states): both applicability and direct
-    # find_system_mip succeed without allocating a 2**26 repertoire.
-    sub26 = _majority_ring_substrate(26)
-    state26 = (1,) * 26
-    sys26 = pyphi.System(sub26, state26)
-    with config.override(mip_search="UPPER_BOUND"):
-        assert _upper_bound_mip.applies(26)
-    part = _upper_bound_mip.find_system_mip(
-        sys26, {Direction.CAUSE: state26, Direction.EFFECT: state26}
+def test_other_partition_schemes_are_searched_exactly(scheme):
+    exact, found = _search(
+        examples.iit4_2023_fig1a_substrate(), (0, 1, 1), system_partition_scheme=scheme
     )
-    assert isinstance(part, DirectedSetPartition)
-    assert part.num_connections_cut() > 0
+    assert found.mip_search == "EXACT"
+    assert found.partition == exact.partition
+    assert found.partition_margin == exact.partition_margin > 0
+    assert "UPPER_BOUND" not in str(found) + str(found.explain())
 
 
-# ---------------------------------------------------------------------------
-# Mechanism MIP and CES upper bounds
-# ---------------------------------------------------------------------------
-
-
-def test_mechanisms_are_still_evaluated_exactly():
-    """``UPPER_BOUND`` applies only to the partitions of the system."""
-    sub = examples.iit4_2023_fig7_substrate()
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        exact = pyphi.analyze(sub, (0,) * 5, compute="ces")
+@pytest.mark.usefixtures("small_systems_too")
+def test_mechanisms_are_searched_exactly():
+    substrate, state = examples.iit4_2023_fig1a_substrate(), (0, 1, 1)
+    with config.override(**settings("iit4_2026", True)):
+        exact = pyphi.analyze(substrate, state)
         with config.override(mip_search="UPPER_BOUND"):
-            found = pyphi.analyze(sub, (0,) * 5, compute="ces")
+            found = pyphi.analyze(substrate, state)
+    assert "UPPER_BOUND" in str(found.explain())
+    assert found.big_phi == exact.big_phi
     for one, other in zip(found.distinctions, exact.distinctions, strict=True):
-        assert one.phi == other.phi
+        assert one == other
         for side in ("cause", "effect"):
             mice, expected = getattr(one, side), getattr(other, side)
             assert mice.partition == expected.partition
             assert mice.partition_margin == expected.partition_margin
             assert mice.purview_margin == expected.purview_margin
-    assert "UPPER_BOUND" in str(found.explain())
 
 
+@pytest.mark.usefixtures("small_systems_too")
 def test_a_structure_doesnt_depend_on_the_search_for_the_system_partition():
     """Φ of some of the mechanisms is a lower bound with either search."""
     system, scope = examples.iit4_2023_fig1a_system(), pyphi.CESScope.up_to_order(2)
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        for search in ("EXACT", "UPPER_BOUND"):
-            with config.override(mip_search=search):
-                found = system.ces(scope=scope)
-            assert found.sia.mip_search == search
-            assert found.big_phi_is_lower_bound
+    for search in ("EXACT", "UPPER_BOUND"):
+        with config.override(**settings("iit4_2026", True, mip_search=search)):
+            found = system.ces(scope=scope)
+        assert found.sia.mip_search == search
+        assert found.big_phi_is_lower_bound
 
 
-def test_an_exact_result_is_not_called_uncertain():
-    """Another partition scheme is searched exactly, whatever ``mip_search`` is."""
-    system = examples.iit4_2023_fig1a_system()
-    with config.override(
-        **presets.iit4_2026,
-        mip_search="UPPER_BOUND",
-        system_partition_scheme="DIRECTED_BIPARTITION",
-        progress_bars=False,
-    ):
-        sia = system.sia()
-    assert sia.mip_search == "EXACT"
-    assert sia.partition_margin > 0
-    assert "UPPER_BOUND" not in str(sia) + str(sia.explain())
+# ---- the partition that it finds ----
 
 
-# ---------------------------------------------------------------------------
-# Factored system-state & SIA for large sparse systems (> 2**24 states)
-# ---------------------------------------------------------------------------
+def _follower_substrate(seed, sizes, density):
+    """Return units that tend to take the states of their inputs.
 
-
-def _noisy_copy_cycle_substrate(n: int, eps: float = 0.002) -> pyphi.Substrate:
-    """Sparse 2-input cycle with strong unique cause & effect specified states."""
-    parents = [tuple(sorted({(i - 1) % n, (i + 1) % n})) for i in range(n)]
-    factors = []
-    for i, ps in enumerate(parents):
-        prev_pos = ps.index((i - 1) % n)
-        tbl = np.zeros((2, 2, 2), dtype=float)
-        for a in (0, 1):
-            for b in (0, 1):
-                vals = (a, b)
-                p1 = (1.0 - eps) if vals[prev_pos] == 1 else eps
-                if a == b:
-                    p1 = min(
-                        1.0 - eps / 5.0,
-                        max(eps / 5.0, p1 + (0.005 if vals[prev_pos] == 1 else -0.005)),
-                    )
-                tbl[a, b] = [1.0 - p1, p1]
-        factors.append(tbl)
-    return pyphi.Substrate.from_factors(factors, parents=parents)
-
-
-@pytest.mark.parametrize("n", [25, 66])
-def test_replay_factored_system_state_without_dense_repertoires(monkeypatch, n):
-    """Supplying s* skips state search and keeps the sparse cut value and cap."""
-    from pyphi.core import repertoire_algebra as ra
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("a supplied state requested a joint repertoire or a new state")
-
-    sub = _noisy_copy_cycle_substrate(n)
-    state = (1,) * n
-    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND"):
-        pyphi.estimate_analysis(sub, state, compute="sia")
-        system = pyphi.System(sub, state)
-        original = system.sia()
-        monkeypatch.setattr(
-            _upper_bound_mip, "_exact_cause_specification_factored", forbidden
-        )
-        monkeypatch.setattr(
-            _upper_bound_mip, "_effect_specification_factored", forbidden
-        )
-        monkeypatch.setattr(ra, "forward_repertoire", forbidden)
-        monkeypatch.setattr(ra, "repertoire", forbidden)
-        monkeypatch.setattr(ra, "repertoire", forbidden)
-        monkeypatch.setattr(pyphi.System, "forward_repertoire", forbidden)
-        replay = system.sia(system_state=original.system_state)
-
-    assert original.specified_state_certified is True
-    assert replay.specified_state_certified is None
-    assert replay.system_state is original.system_state
-    assert replay.partition == original.partition
-    assert original.phi > 0.0
-    assert replay.phi == pytest.approx(original.phi, abs=1e-13, rel=0)
-    assert replay.normalized_phi == pytest.approx(
-        original.normalized_phi, abs=1e-13, rel=0
-    )
-    assert replay.intrinsic_differentiation == pytest.approx(
-        original.intrinsic_differentiation, abs=1e-13, rel=0
-    )
-
-
-def test_replay_factored_supplied_alternative(monkeypatch):
-    """One prescribed cause differs from the maximizer, even at very low scale."""
-    from dataclasses import replace
-
-    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", shortcircuit_sia=False):
-        system = _rare_cycle(1, 2, 400)
-        directions = (Direction.CAUSE,)
-        monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
-        best = system.sia(directions=directions).system_state
-        assert best.cause.state == (1, 1, 1)
-        other = replace(best.cause, state=(0, 1, 1), _ties=())
-        supplied = replace(best, cause=other)
-        replay = system.sia(system_state=supplied, directions=iter(directions))
-
-    assert replay.system_state.cause is other
-    assert replay.specified_state_certified is None
-    assert replay.cause.selectivity == pytest.approx(4 / 27, rel=0, abs=1e-13)
-    assert replay.intrinsic_differentiation[Direction.CAUSE] == pytest.approx(
-        -math.log2(4 / 27), rel=0, abs=1e-13
-    )
-
-
-def test_over_limit_posterior_does_not_retry_a_dense_repertoire(monkeypatch):
-    from pyphi.core import repertoire_algebra as ra
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("elimination limit led to an even larger dense array")
-
-    monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
-    monkeypatch.setattr(
-        _upper_bound_mip, "contract_log_posteriors", lambda *_args, **_kwargs: None
-    )
-    monkeypatch.setattr(ra, "repertoire", forbidden)
-    with IIT_4_CONFIG, pytest.raises(ValueError, match="elimination"):
-        _upper_bound_mip._SparseSystemEvaluator(
-            _rare_cycle(1, 2, 400), {Direction.CAUSE: (1, 1, 1)}
-        )
-
-
-def test_iter_top_product_states_exact_descending_order_no_duplicates():
-    rng = np.random.default_rng(7)
-    qs = [
-        rng.dirichlet([1.0, 2.0]),
-        rng.dirichlet([3.0, 1.0, 0.5]),
-        np.array([0.8, 0.2]),
-        np.array([0.5, 0.3, 0.2, 0.0]),  # includes a 0-prob state
-    ]
-    with np.errstate(divide="ignore"):
-        log_qs = [np.log(q) for q in qs]
-
-    expected = []
-    for s0 in range(2):
-        for s1 in range(3):
-            for s2 in range(2):
-                for s3 in range(4):
-                    lp = float(
-                        log_qs[0][s0] + log_qs[1][s1] + log_qs[2][s2] + log_qs[3][s3]
-                    )
-                    if math.isfinite(lp):
-                        expected.append((lp, (s0, s1, s2, s3)))
-    expected.sort(key=lambda item: item[0], reverse=True)
-
-    got = list(_upper_bound_mip._iter_top_product_states(log_qs, max_yield=100))
-    assert len(got) == len(expected)
-    assert len({st for _, st in got}) == len(expected)
-    for (lp_g, _), (lp_e, _) in zip(got, expected, strict=True):
-        assert math.isclose(lp_g, lp_e, rel_tol=1e-12, abs_tol=1e-12)
-
-
-@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-def test_factored_sia_matches_dense_upper_bound_sia(preset):
-    """Factored SIA reproduces dense upper-bound SIA to machine epsilon on both
-    binary and mixed-alphabet systems under 2023 and 2026 formalisms."""
-    cases = [
-        (examples.iit4_2023_fig7_substrate(), (0, 0, 0, 0, 0)),
-        (_mixed_alphabet_substrate((2, 3, 2, 2)), (0, 1, 0, 1)),
-    ]
-    for sub, state in cases:
-        with config.override(**preset, mip_search="UPPER_BOUND", progress_bars=False):
-            dense_ub = pyphi.analyze(sub, state, compute="sia")
-            sys_obj = pyphi.System(sub, state)
-            sm = resolve_system_measure(config.formalism.iit.system_phi_measure)
-            apply_cap = bool(
-                getattr(sm, "applies_intrinsic_information_requirement", False)
-            )
-            fact = _upper_bound_mip.factored_sia(
-                sys_obj,
-                specification_measure=sm.partition_measure or sm,
-                directions=Direction.both(),
-            )
-            if apply_cap and fact is not None:
-                from pyphi.formalism import iit4
-
-                fact = iit4._apply_ii_cap(
-                    fact, iit4._alphabet_sizes_unless_binary(sys_obj)
-                )
-        assert fact is not None
-        assert fact.specified_state_certified is True
-        assert fact.partition_margin is None
-        assert math.isclose(
-            float(fact.phi), float(dense_ub.phi), rel_tol=1e-11, abs_tol=1e-11
-        )
-        assert math.isclose(
-            float(fact.normalized_phi),
-            float(dense_ub.normalized_phi),
-            rel_tol=1e-11,
-            abs_tol=1e-11,
-        )
-        assert "the specified state is certain" in str(fact)
-        assert "the specified state is certain" in str(fact.explain())
-
-
-@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-@pytest.mark.parametrize("steps", [2, 3])
-@pytest.mark.parametrize("stop", ["exhausted", "bound", "budget"])
-def test_factored_effect_retains_a_close_competitor(preset, steps, stop):
-    # In pop order, state 1 beats state 0 within tolerance. State 2
-    # then replaces 0. Its closest competitor is still 1.
-    n = 24 if stop == "exhausted" else 3
-    p = 1 / 4 if stop == "exhausted" else 5 / 16
-    dx = (6 if n == 24 else 1) * 2**-20
-    a = 3 / 16
-    other = [a, a - dx, a - steps * dx, 1 - 3 * a + (steps + 1) * dx]
-    factors = [
-        np.array([[p, p, p, 1 - 3 * p], other]),
-        np.eye(2)[[0, 1, 1, 1]],
-        *(np.eye(2) for _ in range(n - 2)),
-    ]
-    parents = [((i - 1) % n,) for i in range(n)]
-    sub = pyphi.Substrate.from_factors(factors, parents=parents)
-    with config.override(
-        **preset, mip_search="UPPER_BOUND", precision=6, parallel=False
-    ):
-        system = pyphi.System(sub, (0,) * n)
-        if stop == "exhausted":
-            sia = system.sia()
-            effect = sia.system_state.effect
-            certified = sia.specified_state_certified
-        else:
-            # The fourth state's upper bound is 1/4. Inspect it either
-            # at the budget limit or during ordinary best-first search.
-            result = _upper_bound_mip._effect_specification_factored(
-                system, max_pops=3 if stop == "budget" else 4
-            )
-            assert result is not None
-            effect, *_, certified = result
-
-    # At (i, 0, ..., 0) the unconstrained mass is (p + other[i]) / 2**(n+1).
-    scores = [p * (n + math.log2(2 * p / (p + x))) for x in other[:3]]
-    assert math.isclose(scores[0], scores[1], rel_tol=1e-6, abs_tol=1e-6)
-    assert not math.isclose(scores[0], scores[2], rel_tol=1e-6, abs_tol=1e-6)
-    assert math.isclose(scores[1], scores[2], rel_tol=1e-6, abs_tol=1e-6) == (steps == 2)
-    assert effect.state == (2,) + (0,) * (n - 1)
-    assert effect.intrinsic_specification == pytest.approx(scores[2], abs=1e-13)
-    assert certified is (steps == 3)
-    if steps == 2:
-        assert effect.runner_up_state is None
-        assert effect.state_margin is None
-    else:
-        assert effect.runner_up_state == (1,) + (0,) * (n - 1)
-        assert effect.state_margin == pytest.approx(scores[2] - scores[1], abs=1e-13)
-
-
-def test_factored_effect_uncertified_flag_when_budget_hit():
-    """When A* hits its budget on a noisy system, certified is False and surfaced."""
-    sub = _majority_ring_substrate(8, beta=0.2)
-    res = _upper_bound_mip._effect_specification_factored(
-        pyphi.System(sub, (1,) * 8), max_pops=1
-    )
-    assert res is not None
-    _spec, _sel, _lp, _idiff, certified = res
-    assert certified is False
-
-
-def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
-    """End-to-end ``pyphi.analyze(..., compute='sia')`` reaches 70+ sparse units
-    (past both the 2**24 dense repertoire limit and NumPy's 64-axis cap),
-    with a certain specified state, compact display, pandas export, and save/load."""
-    sub = _noisy_copy_cycle_substrate(70, eps=0.002)
-    state = (1,) * 70
-    with config.override(
-        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        sia70 = pyphi.analyze(sub, state, compute="sia")
-
-    assert isinstance(sia70.partition, DirectedSetPartition)
-    assert sia70.specified_state_certified is True
-    for spec in (sia70.system_state.cause, sia70.system_state.effect):
-        assert len(spec.ties) == 1 and spec.ties[0] is spec
-    assert sia70.partition_margin is None
-    assert float(sia70.phi) > 0.0
-    assert float(sia70.normalized_phi) > 0.0
-    assert "the specified state is certain" in str(sia70)
-    assert len(str(sia70)) < 15_000
-    assert "the specified state is certain" in str(sia70.explain())
-    # Pandas export and msgpack round-trip work cleanly on 0-D scalar repertoires
-    _ = sia70.system_state.cause.to_pandas()
-    path = tmp_path / "sia70.msgpack"
-    pyphi.save(sia70, path)
-    assert pyphi.load(path) == sia70
-
-
-def test_large_noisy_system_with_a_very_small_phi():
-    """Intrinsic information of 2e-15 is a cause and an effect, and φₛ is positive."""
-    n, p = 60, 0.55
-    copy = np.array([[p, 1 - p], [1 - p, p]])
-    ring = pyphi.Substrate.from_factors(
-        [copy] * n, parents=[((i - 1) % n,) for i in range(n)]
-    )
-    with config.override(
-        **presets.iit4_2023, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        sia = pyphi.System(ring, (0,) * n).sia()
-    assert not sia.reasons
-    of_one_connection = p**n * math.log2(p / 0.5)
-    assert float(sia.phi) >= of_one_connection * (1 - 1e-9)
-
-
-@pytest.mark.parametrize("bg", ["CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"])
-def test_factored_sia_matches_dense_on_proper_subsystems_with_background(bg):
-    """Factored SIA matches dense UB SIA on contiguous and non-contiguous subsets."""
-    from pyphi.formalism import iit4
-
-    sub = examples.iit4_2023_fig7_substrate()
-    state = (0, 0, 0, 0, 0)
-    for subset in ((0, 1, 2, 3), (0, 2, 4)):
-        with config.override(
-            **presets.iit4_2026,
-            background_conditioning=bg,
-            mip_search="UPPER_BOUND",
-            progress_bars=False,
-        ):
-            sys_sub = pyphi.System(sub, state, subset=subset)
-            dense_ub = sys_sub.sia()
-            sm = resolve_system_measure(config.formalism.iit.system_phi_measure)
-            fact = _upper_bound_mip.factored_sia(
-                sys_sub,
-                specification_measure=sm.partition_measure or sm,
-                directions=Direction.both(),
-            )
-            assert fact is not None
-            fact = iit4._apply_ii_cap(fact, iit4._alphabet_sizes_unless_binary(sys_sub))
-        assert fact.specified_state_certified is True
-        assert math.isclose(
-            float(fact.phi), float(dense_ub.phi), rel_tol=1e-11, abs_tol=1e-11
-        )
-
-
-def test_factored_sia_adversarial_random_soundness_and_certified_runner_up():
-    """Stress-test factored SIA on 25 randomized systems (zeros, k-ary, noisy):
-    certified ``s*`` and any reported runner-up must match exact values, and
-    normalized φ must never violate the exact upper bound."""
-    from pyphi.formalism import iit4
-
-    rng = np.random.default_rng(2026)
-    for trial in range(25):
-        n = int(rng.integers(3, 6))
-        sizes = (
-            tuple(int(x) for x in rng.choice([2, 2, 3], size=n))
-            if trial % 4 == 0
-            else (2,) * n
-        )
-        parents = []
-        factors = []
-        for u in range(n):
-            ps = tuple(sorted({(u - 1) % n, u, (u + 1) % n}))
-            parents.append(ps)
-            in_shape = tuple(sizes[p] for p in ps)
-            alpha = 0.3 if trial % 5 == 0 else (5.0 if trial % 5 == 1 else 0.8)
-            arr = rng.dirichlet(np.full(sizes[u], alpha), size=in_shape)
-            if trial % 5 == 0:
-                arr[arr < 0.08] = 0.0
-                sums = arr.sum(axis=-1, keepdims=True)
-                zero_rows = sums[..., 0] == 0
-                if np.any(zero_rows):
-                    arr[zero_rows, 0] = 1.0
-                    sums = arr.sum(axis=-1, keepdims=True)
-                arr /= sums
-            factors.append(arr)
-        sub = pyphi.Substrate.from_factors(factors, parents=parents)
-        state = tuple(int(rng.integers(0, s)) for s in sizes)
-        try:
-            sys_obj = pyphi.System(sub, state)
-        except Exception:
-            continue
-        with config.override(**presets.iit4_2023, progress_bars=False):
-            exact = sys_obj.sia()
-            with config.override(mip_search="UPPER_BOUND"):
-                sm = resolve_system_measure(config.formalism.iit.system_phi_measure)
-                fact = _upper_bound_mip.factored_sia(
-                    sys_obj,
-                    specification_measure=sm.partition_measure or sm,
-                    directions=Direction.both(),
-                )
-            assert fact is not None
-            if fact.specified_state_certified:
-                for d in Direction.both():
-                    ex_s = exact.system_state[d]
-                    fa_s = fact.system_state[d]
-                    assert math.isclose(
-                        float(ex_s.intrinsic_specification),
-                        float(fa_s.intrinsic_specification),
-                        rel_tol=1e-9,
-                        abs_tol=1e-9,
-                    )
-                    if (
-                        fa_s.runner_up_intrinsic_specification is not None
-                        and ex_s.runner_up_intrinsic_specification is not None
-                    ):
-                        assert math.isclose(
-                            float(fa_s.runner_up_intrinsic_specification),
-                            float(ex_s.runner_up_intrinsic_specification),
-                            rel_tol=1e-9,
-                            abs_tol=1e-9,
-                        )
-                assert float(fact.normalized_phi) >= float(exact.normalized_phi) - 1e-9
-                if not isinstance(fact, iit4.NullSystemIrreducibilityAnalysis):
-                    re_eval = evaluate_system_partition(
-                        fact.partition, sys_obj, fact.system_state, system_measure=sm
-                    )
-                    assert math.isclose(
-                        float(re_eval.phi), float(fact.phi), rel_tol=1e-9, abs_tol=1e-9
-                    )
-
-
-def test_incremental_delta_scoring_matches_full_eval_severed():
-    """Incremental ``eval_delta`` + ``cap_from_moments`` must reproduce full
-    ``eval_severed`` across direction flips, relocations, splits, and merges
-    on both binary and mixed-alphabet systems with zero-probability factors."""
-    for sub, state in [
-        (examples.iit4_2023_fig7_substrate(), (0, 0, 0, 0, 0)),
-        (_mixed_alphabet_substrate((2, 3, 2, 2)), (0, 1, 0, 1)),
-    ]:
-        sys_obj = pyphi.System(sub, state)
-        spec_states = {Direction.CAUSE: state, Direction.EFFECT: state}
-        ev = _upper_bound_mip._SparseSystemEvaluator(sys_obj, spec_states)
-        n = ev.n
-        tol = 1e-12
-        starts = [
-            ([1 << u for u in range(n)], [0 if u % 2 == 0 else 1 for u in range(n)]),
-            ([0b0011, ((1 << n) - 1) ^ 0b0011], [2, 1]),
+    The connections have random strengths. If all units are in the same state, the
+    system is irreducible.
+    """
+    rng = np.random.default_rng(seed)
+    n_units = len(sizes)
+    parents, factors = [], []
+    for unit, size in enumerate(sizes):
+        inputs = [
+            u
+            for u in range(n_units)
+            if u == (unit - 1) % n_units or rng.random() < density
         ]
-        for blocks, dirs in starts:
-            st = _upper_bound_mip._PartitionEvalState(ev, list(blocks), list(dirs))
-            cap_closed = ev.cap_from_moments(st.c_eff, st.e_weight, st.s_diag)
-            cap_full = ev._capacity(_upper_bound_mip._blocks_to_severed(blocks, dirs, n))
-            assert math.isclose(cap_closed, cap_full, rel_tol=1e-12, abs_tol=1e-12)
-            # Every winning incremental move must match full eval_severed exactly
-            worst_key = (math.inf, math.inf, math.inf)
-            for fn in (
-                _upper_bound_mip._best_flip_move,
-                _upper_bound_mip._best_relocate_or_split_move,
-                _upper_bound_mip._best_merge_move,
+        states = np.indices([sizes[u] for u in inputs])
+        weights = np.zeros((*states.shape[1:], size))
+        for own, strength in zip(states, rng.exponential(3, len(inputs)), strict=True):
+            followed = np.minimum(own, size - 1)[..., None] == np.arange(size)
+            weights += strength * followed
+        table = np.exp(weights)
+        parents.append(inputs)
+        factors.append(table / table.sum(axis=-1, keepdims=True))
+    return Substrate.from_factors(factors, parents)
+
+
+def _sparse_substrate(seed, n_units, sizes=(2,)):
+    """Return units with two or three inputs and some transitions that never happen."""
+    rng = np.random.default_rng(seed)
+    sizes = rng.choice(sizes, n_units).tolist()
+    parents, factors = [], []
+    for unit, size in enumerate(sizes):
+        others = rng.permutation(
+            [u for u in range(n_units) if u != (unit - 1) % n_units]
+        )
+        inputs = [(unit - 1) % n_units, *others[: rng.integers(1, 3)].tolist()]
+        shape = [sizes[u] for u in inputs]
+        table = rng.dirichlet(np.full(size, 0.8), size=shape)
+        table[table < 0.05] = 0
+        parents.append(inputs)
+        factors.append(table / table.sum(axis=-1, keepdims=True))
+    return Substrate.from_factors(factors, parents)
+
+
+def _later_state(substrate, seed):
+    """Return a state in which the units can be, a few updates after the first one."""
+    start = first_state(substrate)
+    states = simulate(substrate.tpm, start, timesteps=10, seed=seed)
+    return tuple(int(x) for x in states[-1])
+
+
+@pytest.mark.usefixtures("small_systems_too")
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize(
+    ("create", "state"),
+    [
+        (examples.iit4_2023_fig1a_substrate, (0, 1, 1)),
+        (examples.iit4_2023_fig6a_substrate, (0,) * 6),
+        (examples.iit4_2023_fig6d_substrate, (0,) * 6),
+        (examples.iit4_2023_fig7_substrate, (0,) * 5),
+        (examples.rule110_substrate, (1, 0, 1)),
+        (lambda: majority_ring_substrate(6), (1,) * 6),
+    ],
+)
+def test_finds_the_minimum_partition_of_examples(create, state, preset, tmp_path):
+    exact, found = _search(create(), state, preset)
+    assert found.mip_search == "UPPER_BOUND"
+    assert found.partition_score == pytest.approx(exact.partition_score, rel=1e-12)
+    assert found.phi == pytest.approx(exact.phi, rel=1e-12)
+    # Nothing is known about the partitions that weren't evaluated.
+    assert found.partition_margin is None
+    assert found.runner_up is None
+
+    # The search uses its own random numbers, always the same ones.
+    assert _search(create(), state, preset)[1] == found
+    path = tmp_path / "found.json"
+    pyphi.save(found, path)
+    loaded = pyphi.load(path)
+    assert loaded == found
+    assert loaded.mip_search == "UPPER_BOUND"
+    assert loaded.partition_score == found.partition_score
+    assert str(loaded.explain()) == str(found.explain())
+
+
+@pytest.mark.usefixtures("small_systems_too")
+@pytest.mark.parametrize(
+    ("sizes", "density"),
+    [((2,) * 6, 1.0), ((2,) * 7, 0.2), ((3,) * 5, 0.2), ((2, 3, 4, 2), 0.5)],
+)
+def test_finds_the_minimum_partition_of_irreducible_systems(sizes, density):
+    for seed in range(12):
+        substrate = _follower_substrate(seed, sizes, density)
+        exact, found = _search(substrate, (1,) * len(sizes))
+        assert found.mip_search == "UPPER_BOUND"
+        assert exact.phi > 0
+        assert found.phi == pytest.approx(exact.phi, rel=1e-12)
+        assert found.normalized_phi == pytest.approx(exact.normalized_phi, rel=1e-12)
+
+
+@pytest.mark.usefixtures("small_systems_too")
+@pytest.mark.parametrize("early_stop", [True, False])
+@pytest.mark.parametrize(
+    "create",
+    [
+        lambda seed: random_substrate(seed, (2,) * 5),
+        lambda seed: random_substrate(seed, (2, 3, 4, 2)),
+        lambda seed: _sparse_substrate(seed, 6),
+        lambda seed: _sparse_substrate(seed, 5, sizes=(2, 3)),
+    ],
+    ids=["dense", "dense, 2-4 states", "sparse", "sparse, 2-3 states"],
+)
+def test_most_random_systems_are_reducible(create, early_stop):
+    """Without an early stop, the lowest value is found, and it can be negative."""
+    n_reducible = 0
+    for seed in range(12):
+        substrate = create(seed)
+        state = _later_state(substrate, seed)
+        exact, found = _search(substrate, state, early_stop=early_stop)
+        if exact.mip_search is None:
+            # There is no cause or no effect, or the system isn't strongly connected.
+            assert found == exact
+            continue
+        assert found.mip_search == "UPPER_BOUND"
+        n_reducible += exact.phi == 0
+        assert (found.phi > 0) == (exact.phi > 0)
+        if exact.phi > 0 or not early_stop:
+            lowest = pytest.approx(exact.signed_normalized_phi, rel=1e-10, abs=1e-14)
+            assert found.signed_normalized_phi == lowest
+    assert n_reducible > 2
+
+
+@pytest.mark.usefixtures("small_systems_too")
+def test_a_unit_with_three_states_counts_log2_of_3_bits():
+    """The minimum partition cuts the output of the unit with three states.
+
+    φ over it is larger than over the partition that cuts the output of the binary unit.
+    It is smaller only relative to its largest possible value.
+    """
+    exact, found = _search(random_substrate(75, (3, 2)), (0, 0))
+    assert found.partition == exact.partition
+    assert found.partition.removed_edges() == {(0, 1)}
+    assert found.normalized_phi == pytest.approx(found.phi / math.log2(3), rel=1e-13)
+    assert exact.runner_up.phi < exact.phi
+
+
+@pytest.mark.usefixtures("small_systems_too")
+def test_finds_a_partition_in_which_no_single_connection_matters():
+    """Cutting both extra inputs matters even though neither matters alone."""
+    # A' = F or (C and D). The other five units copy their predecessor. If all units
+    # are OFF, changing one input has the same effect as in a ring of copies.
+    a, b, c, d, e, f = (np.arange(64)[:, None] >> np.arange(6) & 1).T
+    substrate = Substrate(np.stack([f | (c & d), a, b, c, d, e], axis=1).astype(float))
+    exact, found = _search(substrate, (0,) * 6, early_stop=False)
+    assert len(found.partition.removed_edges()) == 20
+    assert found.partition_score == pytest.approx(2 / 20, abs=1e-13)
+    assert exact.partition_score == pytest.approx(2 / 20, abs=1e-13)
+
+
+@pytest.mark.usefixtures("small_systems_too")
+def test_the_partition_that_cuts_every_connection():
+    """Each unit is the parity of the two others, so cutting one input is enough.
+
+    The maximum of φ is largest if all connections are cut. Then φ is also cut from the
+    units to themselves, if the option allows it.
+    """
+    substrate = examples.xor_substrate()
+    for total, n_cut in ((False, 6), (True, 9)):
+        exact, found = _search(
+            substrate, (0, 0, 0), system_partition_include_total=total
+        )
+        assert isinstance(found.partition, TotalCut) == total
+        assert len(found.partition.removed_edges()) == n_cut
+        assert found.partition == exact.partition
+        assert found.phi == exact.phi > 0
+
+
+@pytest.mark.usefixtures("small_systems_too")
+def test_specified_states_that_tie():
+    """Each pair of tied states has its own search, and the best pair is chosen."""
+    exact, found = _search(examples.xor_substrate(), (0, 0, 0), "iit4_2026")
+    assert len(found.ties) == len(exact.ties) == 2
+    for tie, expected in zip(found.ties, exact.ties, strict=True):
+        assert tie.mip_search == "UPPER_BOUND"
+        assert tie.system_state == expected.system_state
+        assert tie.phi == expected.phi
+
+
+def _rare_cycle(on_after_off, on_after_on, exponent):
+    """Return a cycle in which each unit is ON with a tiny probability.
+
+    This is one of the two numbers times 2**-exponent, by the state of its input.
+    """
+    p = np.array([on_after_off, on_after_on]) * 2.0**-exponent
+    table = np.stack([1 - p, p], axis=1)
+    return Substrate.from_factors([table] * 3, parents=[(2,), (0,), (1,)])
+
+
+@pytest.mark.usefixtures("small_systems_too")
+@pytest.mark.parametrize(
+    ("off", "on", "exponent"), [(0, 1, 1074), (1, 2, 359), (1, 2, 1074)]
+)
+def test_probabilities_near_the_smallest_number(off, on, exponent):
+    """In the first cycle, the mean over a cut input is 2**-1075, which rounds to 0.
+
+    In the second, the probability of the state with and without the partition is about
+    2**-1074, although their ratio is 16/9. In the third, the mean over an input rounds
+    to the probability given this input.
+    """
+    substrate = _rare_cycle(off, on, exponent)
+    with config.override(**settings("iit4_2023", True, mip_search="UPPER_BOUND")):
+        found = System(substrate, (1, 1, 1)).sia(directions=[Direction.CAUSE])
+    # Two of the three connections are cut. The maximum is that of five.
+    expected = (on / (off + on)) ** 3 * math.log2(2 * on / (off + on))
+    assert found.partition.num_connections_cut() == 5
+    assert found.phi == pytest.approx(2 * expected, rel=1e-13)
+
+
+# ---- its parts ----
+
+
+def _all_partitions(n_units):
+    """Return every row of integers that describes a partition."""
+    rows = np.indices((3 * n_units,) * n_units).reshape(n_units, -1).T
+    return _upper_bound_mip._divided(rows)
+
+
+def test_rows_describe_the_directed_set_partitions():
+    """Every partition of a system has a row, and every row is a partition."""
+    substrate, _ = noisy_copy_ring(3)
+    system = System(substrate, (0, 0, 0))
+    found = {_upper_bound_mip._partition(system, row) for row in _all_partitions(3)}
+    expected = set(directed_set_partitions((0, 1, 2)))
+    assert len(expected) == 22
+    assert {p.removed_edges() for p in found} == {p.removed_edges() for p in expected}
+
+
+def test_all_partitions_can_be_reached():
+    """There is a series of single changes from each partition to every other."""
+    linked = np.ones((4, 4), dtype=bool)
+
+    def name(row):
+        """Write a partition in a way that doesn't depend on the order of the parts."""
+        return frozenset(
+            (tuple(np.flatnonzero(row == part)), part % 3) for part in np.unique(row)
+        )
+
+    start = np.array([0, 1, 1, 1])
+    reached, new = {name(start)}, [start]
+    while new:
+        changed = np.concatenate([_upper_bound_mip._changed(row, linked) for row in new])
+        new = []
+        for row in changed:
+            if name(row) not in reached:
+                reached.add(name(row))
+                new.append(row)
+    assert reached == set(map(name, _all_partitions(4)))
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize(
+    "substrate",
+    [
+        random_substrate(1, (2,) * 5, 0.6),
+        random_substrate(2, (2, 3, 4, 2)),
+        _sparse_substrate(3, 6, sizes=(2, 3)),
+    ],
+)
+def test_values_of_many_partitions(substrate, preset):
+    """φ_c and φ_e over many partitions at once are the same as over each of them."""
+    rng = np.random.default_rng(0)
+    system = System(substrate, _later_state(substrate, 0))
+    with config.override(**settings(preset, True)):
+        states = system.sia().system_state
+        assert states is not None
+        rows = rng.integers(0, 3 * rng.integers(1, 4, size=(60, 1)), (60, len(system)))
+        rows = _upper_bound_mip._divided(rows)
+        values = [
+            _upper_bound_mip._DirectionPhi(system, direction, states[direction].state)(
+                rows
+            )
+            for direction in Direction.both()
+        ]
+        for i, row in enumerate(rows):
+            expected = evaluate_partition(
+                _upper_bound_mip._partition(system, row),
+                system,
+                states,
+                system_measure=resolve_system_measure(
+                    config.formalism.iit.system_phi_measure
+                ),
+            )
+            for (phi, normalized), side in zip(
+                values, (expected.cause, expected.effect), strict=True
             ):
-                mv = fn(ev, st, worst_key, tol)
-                if mv is not None:
-                    ck, nb, nd = mv
-                    sn_ref, sp_ref = ev.eval_severed(
-                        _upper_bound_mip._blocks_to_severed(nb, nd, n)
-                    )
-                    ck_ref = _upper_bound_mip._cut_key(sn_ref, sp_ref)
-                    for a, b in zip(ck, ck_ref, strict=True):
-                        assert math.isclose(a, b, rel_tol=1e-11, abs_tol=1e-11)
+                assert phi[i] == pytest.approx(side.signed_phi, abs=1e-13)
+                assert normalized[i] == pytest.approx(
+                    side.signed_normalized_phi, abs=1e-13
+                )
 
 
-@pytest.mark.parametrize("fmt", ["json", "msgpack"])
-@pytest.mark.parametrize(("beta", "expected"), [(0.2, True), (0.02, False)])
-def test_factored_search_metadata_survives_save_load(beta, expected, fmt):
-    from dataclasses import replace
-
-    sub = _majority_ring_substrate(25, beta=beta)
-    with config.override(
-        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        sia = pyphi.analyze(sub, (1,) * 25, compute="sia")
-    assert sia.specified_state_certified is expected
-    loaded = pyphi.serialize.loads(pyphi.serialize.dumps(sia, format=fmt), format=fmt)
-    assert loaded.specified_state_certified is expected
-    assert replace(sia).specified_state_certified is expected
-    assert loaded.partition_score == sia.partition_score
-    assert str(loaded.explain()) == str(sia.explain())
-
-
-def test_partition_score_precedes_the_requirement():
-    sub = examples.iit4_2023_fig1a_substrate()
-    with config.override(
-        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
-    ):
-        result = pyphi.analyze(sub, (0, 1, 1), subset=(0, 1))
-    sia = result.sia
-    target = min(sia.cause.phi, sia.effect.phi) / sia.partition.max_possible_phi()
-    assert sia.partition_score == pytest.approx(target)
-    assert sia.partition_score > sia.normalized_phi
-    assert "UPPER_BOUND" in str(result)
-    assert "before the ii(s) requirement" in str(sia.explain())
+def test_an_impossible_state_makes_no_difference_over_any_partition():
+    """φ is zero, because the probability of the specified state is a factor of it."""
+    # A unit that is ON was ON before, and can also turn OFF.
+    table = np.array([[1.0, 0.0], [0.5, 0.5]])
+    substrate = Substrate.from_factors([table] * 3, parents=[(2,), (0,), (1,)])
+    system = System(substrate, (1, 1, 1))
+    phi_c = _upper_bound_mip._DirectionPhi(system, Direction.CAUSE, (0, 1, 1))
+    assert not phi_c(_all_partitions(3)).any()

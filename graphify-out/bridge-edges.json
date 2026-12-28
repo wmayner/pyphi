@@ -641,19 +641,10 @@
     },
     {
       "confidence": "EXTRACTED",
-      "confidence_score": 0.95,
-      "relation": "implements",
-      "source": "iit4_upper_bound_mip_factored_sia",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
-      "target": "papers_2026_intrinsic_cause_effect_power_system_integrated_information",
-      "weight": 1.0
-    },
-    {
-      "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "iit4_upper_bound_mip_factored_system_intrinsic_specification",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "source": "iit4_large_systems_specified_states",
+      "source_file": "pyphi/formalism/iit4/_large_systems.py",
       "target": "papers_2026_intrinsic_cause_effect_power_intrinsic_specification",
       "weight": 1.0
     },
@@ -2688,19 +2679,10 @@
       "_origin": "ast",
       "community": 31,
       "file_type": "code",
-      "id": "iit4_upper_bound_mip_factored_sia",
-      "label": "factored_sia()",
-      "norm_label": "factored_sia()",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 31,
-      "file_type": "code",
-      "id": "iit4_upper_bound_mip_factored_system_intrinsic_specification",
-      "label": "factored_system_intrinsic_specification()",
-      "norm_label": "factored_system_intrinsic_specification()",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
+      "id": "iit4_large_systems_specified_states",
+      "label": "specified_states()",
+      "norm_label": "specified_states()",
+      "source_file": "pyphi/formalism/iit4/_large_systems.py"
     },
     {
       "_origin": "ast",

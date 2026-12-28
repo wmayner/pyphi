@@ -13,6 +13,7 @@ from pyphi import examples
 from pyphi.analysis import AnalysisRequest
 from pyphi.exceptions import StateUnreachableError
 from test.conftest import IIT_4_CONFIG
+from test.example_substrates import noisy_copy_ring
 
 
 def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
@@ -37,8 +38,7 @@ def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
 
 def test_a_request_is_estimated_and_run_with_its_own_settings():
     request = AnalysisRequest(
-        examples.basic_substrate(),
-        examples.basic_state(),
+        *noisy_copy_ring(13),
         formalism="IIT_4_0_2023",
         compute="sia",
         mip_search="UPPER_BOUND",

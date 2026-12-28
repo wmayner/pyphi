@@ -693,6 +693,6 @@ def test_analyze_all_distinctions_of_a_high_treewidth_grid(monkeypatch):
             return orig(*args, **kwargs)
 
         monkeypatch.setattr(_distinctions, "compute_distinctions", spy)
-        with pytest.raises(ValueError, match=r"infeasible.*all_distinctions"):
+        with pytest.raises(ValueError, match=r"these 100 units.*all_distinctions"):
             pyphi.analyze(grid, state, compute="distinctions", scope=patch_scope)
         assert calls == 0

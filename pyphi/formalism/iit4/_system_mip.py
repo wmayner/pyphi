@@ -41,7 +41,6 @@ from pyphi import combinatorics
 from pyphi import resolve_ties
 from pyphi.cache import cache
 from pyphi.conf import config
-from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.formalism._ranking import Rule
 from pyphi.formalism._ranking import system_criterion
@@ -50,6 +49,7 @@ from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import TotalCut
 from pyphi.partition import _part_directions
 
+from . import _large_systems
 from . import _tables
 from ._minimum import PARTITION_RULES
 from ._minimum import MinimumPartition
@@ -209,25 +209,6 @@ class SpecifiedSystem:
         )
 
 
-def selectivities(
-    system: Any, states: Mapping[Direction, tuple[int, ...]]
-) -> dict[Direction, float]:
-    """Return the probability of each specified state in the cause or effect repertoire.
-
-    Parameters
-    ----------
-    system : pyphi.system.System
-        The system.
-    states : Mapping[Direction, tuple[int, ...]]
-        The specified cause state, effect state or both.
-    """
-    units = tuple(system.unit_indices)
-    return {
-        direction: float(ra.repertoire(system, direction, units, units).squeeze()[state])
-        for direction, state in states.items()
-    }
-
-
 def minimum_partition(
     system: Any, states: Mapping[Direction, tuple[int, ...]]
 ) -> MinimumPartition | None:
@@ -247,7 +228,10 @@ def minimum_partition(
     """
     units = tuple(system.unit_indices)
     sizes = system.substrate.factored_tpm.alphabet_sizes
-    selectivity = selectivities(system, states)
+    selectivity = {
+        direction: _large_systems.selectivity(system, direction, state)
+        for direction, state in states.items()
+    }
     values = PartitionPhi(
         [
             phi_terms(system, direction, units, units, state, selectivity[direction])
@@ -299,6 +283,5 @@ __all__ = [
     "minimum_partition",
     "partition_rules",
     "partition_table",
-    "selectivities",
     "solver",
 ]

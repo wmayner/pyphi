@@ -99,7 +99,7 @@ calculates them once and then reads the probability under any partition from the
 | --- | --- | --- |
 | Up to 7 | Up to 61,888 | All are evaluated at once, as arrays. |
 | 8 to 20 | 510,313 to $1.4 \times 10^{18}$ | A branch-and-bound search rules out most of them without evaluating them. |
-| More than 20 | | Only the {ref}`faster search <faster-search>` is practical. |
+| More than 20 | | Only a {ref}`faster search <faster-search>`, which can miss the minimum, is practical. |
 
 The search uses the fact that the logarithm turns the product into a sum. The $\varphi$ of a
 partition is therefore a sum with one term for each unit, $a_i$. So is its largest possible
@@ -255,18 +255,33 @@ then raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
 ring of ten identical units.
 
 (faster-search)=
-## The faster search
+## Very large systems
 
-With `mip_search="UPPER_BOUND"`, PyPhi looks for a partition with low normalized $\varphi$
-without proving that it is the minimum. It starts from partitions that are likely to be
-good: those that cut off a single unit, and divisions along weak connections. It then
-improves the best ones by one change at a time. It moves a unit to another part, splits off a unit,
-merges two parts, or changes which connections of a part are cut. It stops when no change helps.
+**A partition with low $\varphi$.** With `mip_search="UPPER_BOUND"`, PyPhi looks for a
+partition with low normalized $\varphi$ without proving that it is the minimum. Systems of up to
+12 units are searched exactly in any case, because that takes no longer.
 
-Every partition is evaluated exactly. The value that is minimized, `sia.partition_score`, is
-therefore never below the true minimum for the same specified state.
-{doc}`/howto/large-systems` shows how often it was above it in a test, and how to use this
-search.
+$\varphi_s$ is the smaller of $\varphi_c$ and $\varphi_e$, so PyPhi looks for a partition with low
+$\varphi_c$ and for one with low $\varphi_e$ separately. It starts from partitions that are
+likely to be good, such as divisions along weak connections, and from random ones. It
+improves each of them step by step: it merges two parts, moves a unit to another part,
+makes it a part of its own, or changes which connections of a part are cut. In each step it
+evaluates all of these changes, and makes the best one or several of the best ones together.
+It stops when no change helps.
+
+The value that is minimized, `sia.partition_score`, is never below the true minimum for the
+same specified state. {doc}`/howto/large-systems` shows how often it was above it in a test,
+and how to use this search.
+
+**The specified state.** A system of 20 units has a million states. For larger ones PyPhi
+doesn't compare all states, whichever search for the partition you choose. The specified cause
+state is the most probable one. PyPhi finds it by taking out one unit at a time, as for the
+previous states of the background above, but with the maximum in place of the sum. The
+specified effect state doesn't have to be the most probable one. But a state with
+probability $p$ can't have more intrinsic specification than $p$ times the logarithm of the
+number of states. So PyPhi goes through the states from the most probable one down, until this
+limit is below the best value found. If that doesn't happen within 64 states, it improves
+the best one by changing single units, and `sia.specified_state_certified` is `False`.
 
 (upper-bounds)=
 ## Upper bounds

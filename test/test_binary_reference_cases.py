@@ -18,6 +18,7 @@ from pyphi import validate
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import cause_marginal
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import bounds
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
@@ -549,9 +550,10 @@ def _six_unit_copy_cycle_substrate(variant: str) -> Substrate:
         ("xor_or", (62, 1, 1, 1, 1, 31), 14),
     ],
 )
-def test_six_unit_copy_cycle_regressions(variant, expected_masks, expected_k):
-    """Pin both 6-unit COPY-cycle exact optima and verify UPPER_BOUND returns a
-    legal partition whose normalized score bounds the exact optimum above."""
+def test_six_unit_copy_cycle_regressions(
+    variant, expected_masks, expected_k, monkeypatch
+):
+    """The exact and the faster search find the minimum partition of two rings."""
     sub = _six_unit_copy_cycle_substrate(variant)
     state = (0,) * 6
     with config.override(
@@ -579,10 +581,12 @@ def test_six_unit_copy_cycle_regressions(variant, expected_masks, expected_k):
         parallel=False,
         progress_bars=False,
     ):
+        monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
         upper = sub.sia(state)
+    assert upper.mip_search == "UPPER_BOUND"
     assert isinstance(upper.partition, DirectedSetPartition)
     assert set(upper.partition.removed_edges()) == set(removed)
-    assert float(upper.partition_score) >= float(exact.partition_score)
+    assert float(upper.partition_score) == pytest.approx(2.0 / expected_k, abs=1e-13)
 
     # Under 2026 the deterministic intrinsic-information cap sets phi to 0.
     with config.override(
@@ -593,47 +597,6 @@ def test_six_unit_copy_cycle_regressions(variant, expected_masks, expected_k):
     ):
         capped = sub.sia(state)
     assert float(capped.phi) == pytest.approx(0.0, abs=1e-13)
-
-
-def test_copy_cycle_with_a_hidden_and():
-    """Cutting both extra inputs matters even though neither matters alone."""
-    # A' = F or (C and D). The other five units copy their predecessor.
-    # At all-OFF the single-edge sensitivities are identical to bare COPY.
-    rows = []
-    for x in range(64):
-        a, b, c, d, e, f = _bits(x, 6)
-        rows.append([f | (c & d), a, b, c, d, e])
-    sub = Substrate(np.array(rows, dtype=float))
-    with config.override(
-        **presets.iit4_2023,
-        mip_search="UPPER_BOUND",
-        shortcircuit_sia=False,
-        parallel=False,
-        progress_bars=False,
-    ):
-        upper = sub.sia((0,) * 6)
-    assert len(upper.partition.removed_edges()) == 20
-    assert float(upper.partition_score) == pytest.approx(2 / 20, abs=1e-13)
-    assert upper.partition_margin is None
-
-
-def test_uniform_copy_cycle_uses_one_balanced_trial():
-    from pyphi.direction import Direction
-    from pyphi.formalism.iit4 import _upper_bound_mip as ub
-
-    # The cycle follows connectivity, even when it differs from label order.
-    n = 7
-    parents = [((j - 3) % n,) for j in range(n)]
-    sub = Substrate.from_factors([np.eye(2)] * n, parents=parents)
-    state = (0,) * n
-    with config.override(**presets.iit4_2023, mip_search="UPPER_BOUND", parallel=False):
-        ev = ub._SparseSystemEvaluator(
-            System(sub, state), dict.fromkeys(Direction.both(), state)
-        )
-        (blocks,) = ub._cycle_trials(ev, ev.sensitivity_matrix())
-    cuts = ub._blocks_to_severed(blocks, ub._ALL_DIRS, n)
-    assert sum(mask.bit_count() for mask in cuts) == 4 * n * n // 7
-    assert sum(mask >> p & 1 for mask, (p,) in zip(cuts, parents, strict=True)) == 2
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])

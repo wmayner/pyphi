@@ -504,9 +504,9 @@ def test_repertoire_computation_on_over_63_unit_substrate_fails_clearly():
         sys_obj.cause_repertoire((0,), (1,))
     with pytest.raises(ValueError, match=r"at most 63 units.*subtpm"):
         sys_obj.effect_repertoire((0,), (1,))
-    # The whole system has too many states. A small part of it can be analyzed.
+    # The whole system is too large. A small part of it can be analyzed.
     full_sys = pyphi.System(sub, (0,) * 70)
-    with pytest.raises(ValueError, match=r"over 70 units .* is infeasible"):
+    with pytest.raises(ValueError, match="specified by these 70 units can't be found"):
         full_sys.sia()
     assert sys_obj.sia().phi >= 0.0
 

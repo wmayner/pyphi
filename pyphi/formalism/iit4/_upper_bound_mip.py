@@ -1,115 +1,79 @@
 # pyright: strict
-"""Heuristic search for system partitions with low φ, for large systems.
+"""A faster search for a system partition with low φ, which can miss the minimum.
 
-The search is used when ``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``. It
-evaluates a selection of partitions instead of proving which one is the minimum. Each
-φ that it reports is exact for a valid partition of the configured scheme. For a fixed
-specified state, its normalized φ is therefore an upper bound on that of the minimum
-partition. φ itself need not be an upper bound, because the minimum partition is the
-one with the least normalized φ. Normalized φ here is the value before the
-intrinsic-information requirement, which can change the order of the values. The
-minimum partitions of mechanisms are always searched for exactly.
+The exact search (:mod:`pyphi.formalism.iit4._system_mip`) ends at about 20 units. If
+``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``, large systems are searched in
+this way instead. Only some of the partitions are evaluated, and nothing is proved about
+the others. Over the partition that is found, normalized φ is at least as large as over
+the minimum partition for the same specified states, before the intrinsic-information
+requirement. φ itself can also be smaller.
 
-*The search* (:func:`find_system_mip`). A partition is evaluated from a table for
-each unit over the sets of its own inputs, so sparsely connected systems can be
-large. The search starts from the cuts of single units, from divisions
-suggested by how strongly each connection affects the probabilities, from the
-partition into single units and from three random partitions with a fixed seed.
-It improves the best of them by one change at a time: changing the direction of
-a part, moving or separating a unit, or merging two parts. For binary units
-arranged in a cycle it also tries three consecutive blocks.
+*A partition* is written as one integer for each unit. Units with the same integer form
+a part. The remainder of the integer after division by three says which connections of
+the part are cut: those from the other parts, those to them, or both (Albantakis et al.
+2023, Eqs. 14-16).
 
-*Systems with more than* :data:`DENSE_STATE_LIMIT` *states*
-(:func:`factored_sia`). The specified states are found by variable elimination
-over the units' own tables, without an array over all states, and the search for
-a partition is the same. Whatever ``mip_search`` is,
-:func:`pyphi.formalism.iit4.system_intrinsic_specification` finds the specified
-states of a large system in this way too, and accepts them only if they are
-proved to be the unique maxima.
-
-Because the search is not exhaustive, ``partition_margin`` is ``None`` and tied
-partitions are not reported.
+*The search* looks for low integrated cause information and for low integrated effect
+information separately, because φ is the smaller of both. It starts from many partitions,
+the best of some simple ones and random ones. It changes each of them for as long as the
+normalized value gets smaller: two parts become one, a unit goes to another part or
+forms its own, or other connections of a part are cut. In each step every such change is
+evaluated, and also some of the best ones together. This takes a table for each unit over
+its own inputs only. So sparsely connected systems of 100 units can be searched in a few
+seconds.
 """
 
 from __future__ import annotations
 
-import heapq
-import itertools
-import math
 from collections.abc import Iterator
+from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
-from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi import numerics
-from pyphi import utils
 from pyphi.conf import config
-from pyphi.core import repertoire_algebra as ra
-from pyphi.core._elimination import contract_log_posteriors
-from pyphi.core._elimination import contract_log_sum_exp
-from pyphi.core._elimination import elimination_work_entries
-from pyphi.core._unit_tables import Scaled
-from pyphi.core._unit_tables import UnitTables
 from pyphi.direction import Direction
-from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.models import RepertoireIrreducibilityAnalysis
-from pyphi.models import StateSpecification
-from pyphi.models import SystemStateSpecification
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import TotalCut
 
+from . import _large_systems
+from . import _system_mip
 from . import _tables
-from ._phi_terms import log2_ratio
+from ._phi_terms import TargetFactors
+from ._phi_terms import information_lost
+from ._phi_terms import rounding_error
 
-# Part-direction codes for directed set partitions (Albantakis et al. 2023, Eq. 16).
-_CAUSE_DIR = 0
-_EFFECT_DIR = 1
-_COMPLETE_DIR = 2
-_ALL_DIRS = (_CAUSE_DIR, _EFFECT_DIR, _COMPLETE_DIR)
-_TWO_BLOCK_DIRS = (
-    [_CAUSE_DIR, _EFFECT_DIR],
-    [_EFFECT_DIR, _CAUSE_DIR],
-    [_COMPLETE_DIR, _COMPLETE_DIR],
-)
+MAX_EXACT_UNITS = 12
+"""Systems with at most this many units are searched exactly. That takes no longer."""
 
-_CutKey = tuple[float, float, float]
+SIMPLE_STARTS = 6
+RANDOM_STARTS = 16
+"""How many simple and random partitions the search starts from."""
 
+SEED = 0
+"""The seed of the random partitions."""
 
-# ============================================================================
-# Shared comparison helpers
-# ============================================================================
+_INPUTS, _OUTPUTS, _BOTH = range(3)
+"""What is cut: the connections of a part from the others, to the others, or both."""
 
+_TOLERANCE = 1e-12
+"""Relative difference up to which two values of φ count as equal."""
 
-def _cut_key(signed_norm: float, signed_phi: float) -> _CutKey:
-    """Return the key that ranks partitions: least normalized φ, then largest φ."""
-    clamped_norm = float(utils.positive_part(signed_norm))
-    clamped_phi = float(utils.positive_part(signed_phi))
-    return (clamped_norm, signed_norm, -clamped_phi)
+_MAX_COMBINED = 64
+"""How many changes are made at once at most."""
 
+_MAX_ENTRIES = 2**18
+"""How many partitions are evaluated at a time, times the number of connections."""
 
-def _strictly_better(cand: _CutKey, incumbent: _CutKey, tol: float) -> bool:
-    """Whether ``cand`` ranks before ``incumbent`` by more than ``tol``."""
-    if cand[0] < incumbent[0] - tol:
-        return True
-    if abs(cand[0] - incumbent[0]) <= tol:
-        if cand[1] < incumbent[1] - tol:
-            return True
-        if abs(cand[1] - incumbent[1]) <= tol and cand[2] < incumbent[2] - tol:
-            return True
-    return False
-
-
-# ============================================================================
-# System MIP upper-bound search (DIRECTED_SET_PARTITION)
-# ============================================================================
+type _Partitions = NDArray[np.int16]
+"""One partition in each row, with one integer for each unit."""
 
 
 def applies(n_units: int, scheme: str | None = None, measure: Any = None) -> bool:
-    """Whether the configuration asks for this search, and it can be used.
+    """Whether the minimum partition of a system is searched for in this way.
 
     Parameters
     ----------
@@ -120,1622 +84,314 @@ def applies(n_units: int, scheme: str | None = None, measure: Any = None) -> boo
     measure : callable, optional
         The measure of φₛ. By default, the configured one.
     """
-    return (
-        config.formalism.iit.mip_search == "UPPER_BOUND"
-        and n_units >= 2
-        and _tables.cover_system_partitions(scheme, measure)
-    )
-
-
-def estimate_factored_spec_entries(
-    substrate: Any,
-    indices: Sequence[int],
-) -> int | None:
-    """Count the table entries needed to find a large system's specified states.
-
-    The order of elimination is planned as in
-    :func:`factored_system_intrinsic_specification`, but no table is allocated.
-
-    Parameters
-    ----------
-    substrate : pyphi.substrate.Substrate
-        The substrate.
-    indices : Sequence[int]
-        The units of the system.
-
-    Returns
-    -------
-    int or None
-        ``None`` if every order found needs a table above the size limit, or if the
-        configuration does not support this method.
-    """
-    measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
-    if not (_tables.enabled() and _tables.compares_by_gid(measure)):
-        return None
-
-    ftpm = substrate.factored_tpm._essential()
-    index_set = frozenset(indices)
-    alphabet = ftpm.alphabet_sizes
-    sizes: dict[Any, int] = {("m", u): int(alphabet[u]) for u in indices}
-    scopes = [
-        tuple(("m", p) for p in ftpm.parents(u) if p in index_set) for u in indices
-    ]
-    return elimination_work_entries(scopes, sizes, ra.MAX_FORWARD_ARRAY_ENTRIES)
-
-
-_LN2 = math.log(2.0)
-
-DENSE_STATE_LIMIT = 2**24
-"""Number of system states above which no array over all states is stored.
-
-The specified states are then found by variable elimination over the units' own
-tables.
-"""
-
-_DENSE_CAUSE_CACHE_LIMIT = DENSE_STATE_LIMIT
-
-_MAX_EFFECT_ASTAR_POPS = 64
-"""Largest number of effect states evaluated in order of decreasing probability.
-
-If they do not settle which effect state is specified, the best of them is
-improved by changing one unit at a time.
-"""
-
-
-type _Factor = tuple[Scaled, tuple[Any, ...]]
-
-
-def _sizes(system: Any) -> dict[Any, int]:
-    """Return the number of states of each unit of a system, by its variable."""
-    sizes = system.substrate.factored_tpm.alphabet_sizes
-    return {("m", unit): sizes[unit] for unit in system.unit_indices}
-
-
-def _cause_factors(system: Any) -> list[_Factor]:
-    """Return the probability of each unit's current state, and the variables it has."""
-    tables = system._unit_tables(Direction.CAUSE)
-    factors: list[_Factor] = []
-    for unit in system.unit_indices:
-        inputs = tuple(sorted(tables.inputs(unit).intersection(system.unit_indices)))
-        likelihood = tables.scaled_likelihood(unit, system.state[unit], inputs)
-        factors.append((likelihood, tuple(("m", i) for i in inputs)))
-    return factors
-
-
-_ELIMINATION_LIMIT = (
-    "the specified cause posterior is infeasible at this size because "
-    "the elimination table exceeds the entry limit"
-)
-
-
-def _cause_log_likelihood(factors: Sequence[_Factor], at: dict[Any, int]) -> float:
-    """Return the log probability of the current state given a selected cause state.
-
-    Adding the log posterior to the log normalizer can turn a certain
-    outcome into a probability above or below one. The cells used for elimination
-    are read instead.
-    """
-    terms: list[float] = []
-    for (mantissas, exponents), axes in factors:
-        index = tuple(at[v] for v in axes)
-        if not mantissas[index]:
-            return -math.inf
-        terms.append(math.log(mantissas[index]) + int(exponents[index]) * _LN2)
-    return math.fsum(terms)
-
-
-def _cause_log_posterior_at(
-    system: Any, state: tuple[int, ...]
-) -> tuple[float, float] | None:
-    """Return the log posterior and log likelihood of a given cause state."""
-    factors, sizes = _cause_factors(system), _sizes(system)
-    at = dict(zip(sizes, state, strict=True))
-    log_prob = _cause_log_likelihood(factors, at)
-    if log_prob == -math.inf:
-        return -math.inf, -math.inf
-    result = contract_log_posteriors(factors, sizes, at=at)
-    if result is None:
-        return None
-    return result[0], log_prob
-
-
-def _unit_terms(
-    tables: UnitTables, unit: int, state: int, given: dict[int, int]
-) -> tuple[NDArray[np.float64], NDArray[np.float64], tuple[int, ...]]:
-    """Return what every cut of a unit's inputs does to the probability of its state.
-
-    Returns
-    -------
-    losses : numpy.ndarray
-        For each set of severed inputs, as a bitmask, log₂ of the ratio of the
-        unpartitioned to the partitioned probability. All zero if the state is
-        impossible without a cut.
-    log_probabilities : numpy.ndarray
-        The natural logarithms of the partitioned probabilities.
-    inputs : tuple of int
-        The inputs, in the order of the bits.
-    """
-    probabilities, inputs = tables.subsets(unit, state, given)
-    # These are ordered by the inputs that are kept.
-    probabilities = probabilities[::-1]
-    if probabilities.min() >= numerics.SMALLEST_NORMAL:
-        losses = np.log2(probabilities[0] / probabilities)
-        return losses, np.log(probabilities), inputs
-    # Compute logarithms of numbers that are too small for a float from fractions.
-    losses = np.zeros(len(probabilities))
-    logs = np.full(len(probabilities), -np.inf)
-    whole = tables.fraction(unit, state, given)
-    for severed in range(len(probabilities)):
-        left = {i: given[i] for bit, i in enumerate(inputs) if not severed >> bit & 1}
-        part = tables.fraction(unit, state, left)
-        if part[0]:
-            logs[severed] = log2_ratio(*part) * _LN2
-        if whole[0]:
-            losses[severed] = log2_ratio(whole[0] * part[1], whole[1] * part[0])
-    return losses, logs, inputs
-
-
-class _SparseDirection(NamedTuple):
-    """Per-unit cut probabilities and log ratios for one specified state."""
-
-    selectivity: float
-    log_prob: float
-    log_tables: list[NDArray[np.float64]]
-    losses: list[NDArray[np.float64]]
-    inputs: list[tuple[int, ...]]
-    input_masks: list[int]
-    full_losses: list[float]
-
-    def mask(self, j: int, severed: int) -> int:
-        """Index by the severed inputs that actually reach unit j."""
-        mask = 0
-        for bit, src in enumerate(self.inputs[j]):
-            if (severed >> src) & 1:
-                mask |= 1 << bit
-        return mask
-
-    def loss(self, j: int, severed: int) -> float:
-        """Return log2(p_j / q_j) for the given cut."""
-        # Most cuts of a sparse input set keep it whole or lose it
-        # entirely. Only partial cuts need a global-to-local index.
-        inputs = self.input_masks[j]
-        removed = severed & inputs
-        if not removed:
-            return 0.0
-        if removed == inputs:
-            return self.full_losses[j]
-        return float(self.losses[j][self.mask(j, removed)])
-
-    def score(self, severed: Sequence[int]) -> float:
-        """Sum the unit log ratios before weighting by selectivity."""
-        if not math.isfinite(self.log_prob):
-            return 0.0
-        return self.selectivity * math.fsum(
-            self.loss(j, cut) for j, cut in enumerate(severed)
-        )
-
-
-class _PartitionEvalState:
-    """A directed set partition with running sums, to evaluate small changes to it."""
-
-    __slots__ = (
-        "block_count",
-        "block_weight",
-        "blocks",
-        "c_eff",
-        "dirs",
-        "e_mask",
-        "e_weight",
-        "loss_sum",
-        "s_diag",
-        "unit_block",
-        "unit_loss",
-    )
-
-    def __init__(
-        self,
-        ev: _SparseSystemEvaluator,
-        blocks: list[int],
-        dirs: list[int],
-    ) -> None:
-        self.blocks = blocks
-        self.dirs = dirs
-        n = ev.n
-        self.unit_block = [0] * n
-        self.block_count: list[int] = []
-        self.block_weight: list[float] = []
-        e_mask = 0
-        e_weight = 0.0
-        c_eff = 0
-        s_diag = 0.0
-        unit_bits = ev.unit_bits
-        for bi, (mask, d) in enumerate(zip(blocks, dirs, strict=True)):
-            cnt = mask.bit_count()
-            if ev.is_binary:
-                wt = float(cnt)
-            else:
-                wt = 0.0
-            rem = mask
-            while rem:
-                lsb = rem & -rem
-                u = lsb.bit_length() - 1
-                self.unit_block[u] = bi
-                if not ev.is_binary:
-                    wt += unit_bits[u]
-                rem ^= lsb
-            self.block_count.append(cnt)
-            self.block_weight.append(wt)
-            s_diag += cnt * wt
-            if d != _CAUSE_DIR:
-                e_mask |= mask
-                e_weight += wt
-            if d == _EFFECT_DIR:
-                c_eff += cnt
-        self.e_mask = e_mask
-        self.e_weight = e_weight
-        self.c_eff = c_eff
-        self.s_diag = s_diag
-
-        severed = _blocks_to_severed(blocks, dirs, n)
-        self.unit_loss: list[list[float]] = []
-        self.loss_sum: list[float] = []
-        for data in ev.directions.values():
-            terms = [data.loss(j, cut) for j, cut in enumerate(severed)]
-            self.unit_loss.append(terms)
-            self.loss_sum.append(math.fsum(terms))
-
-
-class _SparseSystemEvaluator:
-    """Evaluates φ over system partitions from a table for each unit.
-
-    The table of a unit with m inputs has 2ᵐ entries, one per set of severed
-    inputs.
-    """
-
-    def __init__(
-        self,
-        system: Any,
-        specified_states: dict[Direction, tuple[int, ...]],
-        *,
-        precomputed: dict[Direction, tuple[float, float]] | None = None,
-    ) -> None:
-        self.units: tuple[int, ...] = tuple(system.unit_indices)
-        self.n: int = len(self.units)
-        self.full_mask: int = (1 << self.n) - 1
-        pos = {u: i for i, u in enumerate(self.units)}
-        sizes = _sizes(system).values()
-        n_states = math.prod(sizes)
-        self.is_binary: bool = all(size == 2 for size in sizes)
-        self.unit_bits: tuple[float, ...] = tuple(math.log2(size) for size in sizes)
-        self.total_bits: float = sum(self.unit_bits)
-        self.directions: dict[Direction, _SparseDirection] = {}
-        out_sets: list[set[int]] = [set() for _ in range(self.n)]
-        adj_masks = [0] * self.n
-        for direction, state in specified_states.items():
-            losses: list[NDArray[np.float64]] = []
-            log_tables: list[NDArray[np.float64]] = []
-            unit_in_bits: list[tuple[int, ...]] = []
-            tables = system._unit_tables(direction)
-            # The state of each unit as an input, and as the unit that has the inputs.
-            before, after = direction.order(system.proper_state, state)
-            given = dict(zip(self.units, before, strict=True))
-            for idx_u, (u, own) in enumerate(zip(self.units, after, strict=True)):
-                loss, log_arr, inps = _unit_terms(tables, u, own, given)
-                in_bits = tuple(pos[inp] for inp in inps)
-                losses.append(loss)
-                log_tables.append(log_arr)
-                unit_in_bits.append(in_bits)
-                for src_pos in in_bits:
-                    out_sets[src_pos].add(idx_u)
-                    adj_masks[src_pos] |= 1 << idx_u
-                    adj_masks[idx_u] |= 1 << src_pos
-            log_prob = math.fsum(float(logs[0]) for logs in log_tables)
-
-            if precomputed is not None and direction in precomputed:
-                sel, log_prob = precomputed[direction]
-            elif direction == Direction.EFFECT or log_prob == -math.inf:
-                # An impossible history needs neither elimination nor a dense fallback.
-                sel = math.exp(log_prob)
-            elif n_states <= _DENSE_CAUSE_CACHE_LIMIT:
-                posterior = ra.repertoire(system, direction, self.units, self.units)
-                sel = float(posterior.squeeze()[state])
-            else:
-                posterior = _cause_log_posterior_at(system, state)
-                if posterior is None:
-                    raise ValueError(_ELIMINATION_LIMIT)
-                sel = math.exp(posterior[0])
-            self.directions[direction] = _SparseDirection(
-                sel,
-                log_prob,
-                log_tables,
-                losses,
-                unit_in_bits,
-                [sum(1 << src for src in inputs) for inputs in unit_in_bits],
-                [float(row[-1]) for row in losses],
-            )
-
-        self.out_adj: tuple[tuple[int, ...], ...] = tuple(
-            tuple(sorted(s)) for s in out_sets
-        )
-        self.adj_masks: tuple[int, ...] = tuple(adj_masks)
-
-    def _capacity(self, severed: Sequence[int]) -> float:
-        if self.is_binary:
-            return float(sum(mask.bit_count() for mask in severed))
-        total = 0.0
-        bits = self.unit_bits
-        for mask in severed:
-            rem = mask
-            while rem:
-                lsb = rem & -rem
-                total += bits[lsb.bit_length() - 1]
-                rem ^= lsb
-        return total
-
-    def cap_from_moments(self, c_eff: int, e_weight: float, s_diag: float) -> float:
-        """Return the capacity, the maximum possible φ, from sums over the parts."""
-        return c_eff * e_weight + (self.n - c_eff) * self.total_bits - s_diag
-
-    def eval_direction_cut(
-        self, direction: Direction, severed: Sequence[int]
-    ) -> tuple[float, float, float]:
-        """Return (selectivity, log probability, log cut probability)."""
-        data = self.directions[direction]
-        log_q = math.fsum(
-            float(data.log_tables[j][data.mask(j, cut)]) for j, cut in enumerate(severed)
-        )
-        return data.selectivity, data.log_prob, log_q
-
-    def eval_delta(
-        self,
-        state: _PartitionEvalState,
-        new_cap: float,
-        updates: Sequence[tuple[int, int]],
-    ) -> tuple[float, float]:
-        """Evaluate a changed partition by updating only the units it affects.
-
-        Returns normalized φ and φ, before the positive-part operator.
-        """
-        if new_cap <= 0.0:
-            return (math.inf, math.inf)
-        best_signed = math.inf
-        for i, data in enumerate(self.directions.values()):
-            value = 0.0
-            if math.isfinite(data.log_prob):
-                total = state.loss_sum[i]
-                old = state.unit_loss[i]
-                for j, cut in updates:
-                    total += data.loss(j, cut) - old[j]
-                value = data.selectivity * total
-            best_signed = min(best_signed, value)
-        return (best_signed / new_cap, best_signed)
-
-    def eval_severed(self, severed: Sequence[int]) -> tuple[float, float]:
-        """Return normalized φ and φ for the severed inputs of each unit.
-
-        Both are values before the positive-part operator.
-        """
-        cap = self._capacity(severed)
-        if cap <= 0.0:
-            return (math.inf, math.inf)
-        best = min(data.score(severed) for data in self.directions.values())
-        return (best / cap, best)
-
-    def uniform_cycle(self, successor: Sequence[int]) -> bool:
-        """Whether each unit's only input is its predecessor, with equal losses."""
-        return all(
-            data.inputs[dst] == (src,)
-            and np.array_equal(data.losses[dst], data.losses[0])
-            for data in self.directions.values()
-            for src, dst in enumerate(successor)
-        )
-
-    def sensitivity_matrix(self) -> NDArray[np.float64]:
-        """Return how much severing each single connection changes log probability."""
-        w = np.zeros((self.n, self.n), dtype=np.float64)
-        for data in self.directions.values():
-            for dst, inputs in enumerate(data.inputs):
-                for bit, src in enumerate(inputs):
-                    w[src, dst] += abs(float(data.losses[dst][1 << bit]))
-        return w / max(1, len(self.directions))
-
-
-def _blocks_to_severed(blocks: Sequence[int], dirs: Sequence[int], n: int) -> list[int]:
-    """Return the severed inputs of each unit under a directed set partition."""
-    full = (1 << n) - 1
-    e_union = 0
-    for b, d in zip(blocks, dirs, strict=True):
-        if d in (_EFFECT_DIR, _COMPLETE_DIR):
-            e_union |= b
-    severed = [0] * n
-    for b, d in zip(blocks, dirs, strict=True):
-        sev = (e_union & ~b) if d == _EFFECT_DIR else (full & ~b)
-        rem = b
-        while rem:
-            lsb = rem & -rem
-            severed[lsb.bit_length() - 1] = sev
-            rem ^= lsb
-    return severed
-
-
-def _build_system_partition(
-    units: tuple[int, ...],
-    unit_labels: Any,
-    blocks: Sequence[int] | None,
-    dirs: Sequence[int] | None,
-) -> EdgeCut:
-    """Build the partition object from its parts, or the total cut if there are none."""
-    if blocks is None or dirs is None:
-        return TotalCut(units, unit_labels=unit_labels)
-    n = len(units)
-    severed = _blocks_to_severed(blocks, dirs, n)
-    cut_matrix = np.zeros((n, n), dtype=int)
-    for dst, mask in enumerate(severed):
-        rem = mask
-        while rem:
-            lsb = rem & -rem
-            cut_matrix[lsb.bit_length() - 1, dst] = 1
-            rem ^= lsb
-    parts = sorted(
-        (tuple(pos for pos in range(n) if (b >> pos) & 1) for b in blocks),
-        key=lambda part: part[0],
-    )
-    return DirectedSetPartition(
-        units,
-        cut_matrix,
-        unit_labels=unit_labels,
-        set_partition=tuple(parts),
-    )
-
-
-def _cycle_trials(
-    ev: _SparseSystemEvaluator, w: NDArray[np.float64]
-) -> Iterator[list[int]]:
-    """Try three consecutive blocks along a cycle of strongest inputs.
-
-    The blocks cut inputs, outputs, and both, in that order. This breaks
-    two cycle edges. With the first two blocks spanning s units, splitting
-    them evenly maximizes the number of severed potential links at
-    2s(n − s) + floor(s²/4). A second shape isolates two adjacent units
-    to avoid cutting extra inputs within a long middle block.
-    """
-    n = len(w)
-    if n < 3:
-        return
-
-    # Ignore self-loops. Only use a cycle forced by the strongest inputs,
-    # so permuting the units cannot break an ambiguous choice arbitrarily.
-    off_diag = w.copy()
-    np.fill_diagonal(off_diag, 0.0)
-    peak = off_diag.max(axis=0)
-    if np.any(peak <= 0.0):
-        return
-    possible = off_diag == peak
-    counts = possible.sum(axis=0)
-    successor = [-1] * n
-    for _ in range(n):
-        forced = np.flatnonzero(counts == 1)
-        if not forced.size:
-            return
-        dst = int(forced[0])
-        src = int(np.argmax(possible[:, dst]))
-        successor[src] = dst
-        counts -= possible[src]
-        possible[src] = False
-
-    # The assignment is a permutation. Reject disjoint cycles.
-    order = [0]
-    while successor[order[-1]] != 0:
-        order.append(successor[order[-1]])
-    if len(order) != n:
-        return
-
-    span = max(range(n - 1, 1, -1), key=lambda s: 2 * s * (n - s) + s * s // 4)
-    bits = [1 << i for i in order] * 2
-    full = (1 << n) - 1
-    uniform = ev.uniform_cycle(successor)
-    for left, end in dict.fromkeys(((span // 2, span), (1, n - 1))):
-        for start in range(n):
-            a = sum(bits[start : start + left])
-            b = sum(bits[start + left : start + end])
-            yield [a, b, full ^ a ^ b]
-            if uniform:
-                return
-
-
-def _system_seeds(
-    n: int, full: int, w_sym: NDArray[np.float64]
-) -> list[tuple[list[int], list[int]]]:
-    """List the partitions from which the search starts.
-
-    These are the cuts of single units; the divisions along the ordering of units
-    given by the second eigenvector of the graph Laplacian of the connection
-    strengths (a Fiedler sweep); the groups that remain connected when weak
-    connections are removed; the partition into single units; and three random
-    partitions with a fixed seed.
-    """
-    seeds: list[tuple[list[int], list[int]]] = []
-    # 1. All 3n single-unit directed cuts
-    for u in range(n):
-        bit = 1 << u
-        rest = full ^ bit
-        seeds.extend(([bit, rest], list(d)) for d in _TWO_BLOCK_DIRS)
-
-    # 2. Fiedler spectral sweep cuts of symmetrized sensitivity graph
-    deg = w_sym.sum(axis=1)
-    _, eigvecs = np.linalg.eigh(np.diag(deg) - w_sym)
-    order = np.argsort(eigvecs[:, 1])
-    left_mask = 0
-    for split in range(1, n):
-        left_mask |= 1 << int(order[split - 1])
-        right_mask = full ^ left_mask
-        seeds.extend(([left_mask, right_mask], list(d)) for d in _TWO_BLOCK_DIRS)
-
-    # 3. Weak-edge percolation components
-    edges = sorted(
-        (
-            (float(w_sym[i, j]), i, j)
-            for i in range(n)
-            for j in range(i + 1, n)
-            if w_sym[i, j] > 0.0
-        ),
-        reverse=True,
-    )
-    parent = list(range(n))
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    seen_parts: set[tuple[int, ...]] = set()
-    for _weight, u, v in edges:
-        ru, rv = find(u), find(v)
-        if ru == rv:
-            continue
-        parent[ru] = rv
-        comps: dict[int, int] = {}
-        for node in range(n):
-            root = find(node)
-            comps[root] = comps.get(root, 0) | (1 << node)
-        blocks = sorted(comps.values())
-        if 2 <= len(blocks) <= min(n, 6) and tuple(blocks) not in seen_parts:
-            seen_parts.add(tuple(blocks))
-            if len(blocks) <= 3:
-                seeds.extend(
-                    (blocks, list(dc))
-                    for dc in itertools.product(_ALL_DIRS, repeat=len(blocks))
-                )
-            else:
-                seeds.append((blocks, [_COMPLETE_DIR] * len(blocks)))
-                seeds.append(
-                    (
-                        blocks,
-                        [
-                            _CAUSE_DIR if i % 2 == 0 else _EFFECT_DIR
-                            for i in range(len(blocks))
-                        ],
-                    )
-                )
-
-    # 4. All-singletons (complete + alternating 2-coloring)
-    all_sing = [1 << u for u in range(n)]
-    seeds.append((all_sing, [_COMPLETE_DIR] * n))
-    seeds.append(
-        (all_sing, [_CAUSE_DIR if i % 2 == 0 else _EFFECT_DIR for i in range(n)])
-    )
-    seeds.append(
-        (all_sing, [_EFFECT_DIR if i % 2 == 0 else _CAUSE_DIR for i in range(n)])
-    )
-
-    # 5. Deterministic seeded random multi-part starts
-    rng = np.random.default_rng(0)
-    for _ in range(3):
-        k = int(rng.integers(2, min(4, n) + 1))
-        assign = rng.integers(0, k, size=n)
-        blocks_map: dict[int, int] = {}
-        for u, group in enumerate(assign):
-            g = int(group)
-            blocks_map[g] = blocks_map.get(g, 0) | (1 << u)
-        blocks = list(blocks_map.values())
-        if len(blocks) >= 2:
-            dirs = [int(x) for x in rng.integers(0, 3, size=len(blocks))]
-            seeds.append((blocks, dirs))
-    return seeds
-
-
-_Move = tuple[_CutKey, list[int], list[int]]
-
-
-def _mask_units(mask: int) -> list[int]:
-    """Return unit positions whose bits are set in ``mask``."""
-    out: list[int] = []
-    rem = mask
-    while rem:
-        lsb = rem & -rem
-        out.append(lsb.bit_length() - 1)
-        rem ^= lsb
-    return out
-
-
-def _best_flip_move(
-    ev: _SparseSystemEvaluator,
-    state: _PartitionEvalState,
-    best_key: _CutKey,
-    tol: float,
-) -> _Move | None:
-    """Find the best change of the direction of one part."""
-    cur_b = state.blocks
-    cur_d = state.dirs
-    full = ev.full_mask
-    best_move: _Move | None = None
-    for bi, old_d in enumerate(cur_d):
-        mask = cur_b[bi]
-        cnt = state.block_count[bi]
-        wt = state.block_weight[bi]
-        old_in_e = old_d != _CAUSE_DIR
-        old_is_eff = old_d == _EFFECT_DIR
-        block_units = _mask_units(mask)
-        # Out-neighbors of this block in other EFFECT blocks (affected only if E changes)
-        ext_eff: list[int] = []
-        seen_ext: set[int] = set()
-        for u in block_units:
-            for dst in ev.out_adj[u]:
-                j_bi = state.unit_block[dst]
-                if j_bi != bi and cur_d[j_bi] == _EFFECT_DIR and dst not in seen_ext:
-                    seen_ext.add(dst)
-                    ext_eff.append(dst)
-
-        for nd in _ALL_DIRS:
-            if nd == old_d:
-                continue
-            new_in_e = nd != _CAUSE_DIR
-            new_is_eff = nd == _EFFECT_DIR
-            new_c_eff = state.c_eff + (
-                cnt
-                if (new_is_eff and not old_is_eff)
-                else (-cnt if (old_is_eff and not new_is_eff) else 0)
-            )
-            new_ew = state.e_weight + (
-                wt
-                if (new_in_e and not old_in_e)
-                else (-wt if (old_in_e and not new_in_e) else 0.0)
-            )
-            new_cap = ev.cap_from_moments(new_c_eff, new_ew, state.s_diag)
-            new_e = (state.e_mask | mask) if new_in_e else (state.e_mask & ~mask)
-
-            updates: list[tuple[int, int]] = []
-            if new_is_eff != old_is_eff:
-                b_sev = (new_e & ~mask) if new_is_eff else (full & ~mask)
-                updates.extend((u, b_sev) for u in block_units)
-            if new_in_e != old_in_e:
-                for dst in ext_eff:
-                    j_bi = state.unit_block[dst]
-                    updates.append((dst, new_e & ~cur_b[j_bi]))
-
-            sn, sp = ev.eval_delta(state, new_cap, updates)
-            ck = _cut_key(sn, sp)
-            if _strictly_better(ck, best_key, tol):
-                best_key = ck
-                nd_list = list(cur_d)
-                nd_list[bi] = nd
-                best_move = (ck, list(cur_b), nd_list)
-    return best_move
-
-
-def _best_relocate_or_split_move(
-    ev: _SparseSystemEvaluator,
-    state: _PartitionEvalState,
-    best_key: _CutKey,
-    tol: float,
-) -> _Move | None:
-    """Find the best move of one unit to another part or to a part of its own."""
-    cur_b = state.blocks
-    cur_d = state.dirs
-    n = ev.n
-    k = len(cur_b)
-    full = ev.full_mask
-    unit_bits = ev.unit_bits
-    unit_block = state.unit_block
-    best_move: _Move | None = None
-
-    for u in range(n):
-        bit = 1 << u
-        wu = unit_bits[u]
-        src_bi = unit_block[u]
-        src_mask = cur_b[src_bi]
-        src_without = src_mask ^ bit
-        src_d = cur_d[src_bi]
-        src_cnt = state.block_count[src_bi]
-        src_wt = state.block_weight[src_bi]
-        src_in_e = src_d != _CAUSE_DIR
-        src_is_eff = src_d == _EFFECT_DIR
-        # Only u and units that take u as an input can change their local_mask.
-        neighbors_u = ev.out_adj[u]
-        affected_u = neighbors_u if u in neighbors_u else (u, *neighbors_u)
-
-        # Removing u from src_bi changes s_diag by:
-        # (src_cnt - 1)*(src_wt - wu) - src_cnt*src_wt = wu - src_wt - src_cnt*wu
-        base_s_diag = state.s_diag + (src_cnt - 1) * (src_wt - wu) - src_cnt * src_wt
-
-        # Relocations into existing blocks
-        if src_without != 0 or k > 2:
-            for dst_bi in range(k):
-                if dst_bi == src_bi:
-                    continue
-                dst_mask = cur_b[dst_bi]
-                dst_d = cur_d[dst_bi]
-                dst_cnt = state.block_count[dst_bi]
-                dst_wt = state.block_weight[dst_bi]
-                dst_in_e = dst_d != _CAUSE_DIR
-                dst_is_eff = dst_d == _EFFECT_DIR
-
-                new_dst_mask = dst_mask | bit
-                new_s_diag = (
-                    base_s_diag + (dst_cnt + 1) * (dst_wt + wu) - dst_cnt * dst_wt
-                )
-                new_c_eff = state.c_eff + int(dst_is_eff) - int(src_is_eff)
-                new_ew = state.e_weight + (
-                    wu
-                    if (dst_in_e and not src_in_e)
-                    else (-wu if (src_in_e and not dst_in_e) else 0.0)
-                )
-                new_cap = ev.cap_from_moments(new_c_eff, new_ew, new_s_diag)
-                new_e = (state.e_mask | bit) if dst_in_e else (state.e_mask & ~bit)
-
-                updates: list[tuple[int, int]] = []
-                for j in affected_u:
-                    if j == u:
-                        j_b, j_d = new_dst_mask, dst_d
-                    else:
-                        j_bi = unit_block[j]
-                        j_d = cur_d[j_bi]
-                        if j_bi == src_bi:
-                            j_b = src_without
-                        elif j_bi == dst_bi:
-                            j_b = new_dst_mask
-                        else:
-                            j_b = cur_b[j_bi]
-                    j_sev = (new_e & ~j_b) if j_d == _EFFECT_DIR else (full & ~j_b)
-                    updates.append((j, j_sev))
-
-                sn, sp = ev.eval_delta(state, new_cap, updates)
-                ck = _cut_key(sn, sp)
-                if _strictly_better(ck, best_key, tol):
-                    best_key = ck
-                    nb = list(cur_b)
-                    nd_list = list(cur_d)
-                    nb[dst_bi] = new_dst_mask
-                    if src_without == 0:
-                        nb.pop(src_bi)
-                        nd_list.pop(src_bi)
-                    else:
-                        nb[src_bi] = src_without
-                    best_move = (ck, nb, nd_list)
-
-        # Splits into a new singleton block {u}
-        if src_without != 0 and k < n:
-            split_s_diag = base_s_diag + wu
-            for new_d in _ALL_DIRS:
-                new_in_e = new_d != _CAUSE_DIR
-                new_is_eff = new_d == _EFFECT_DIR
-                new_c_eff = state.c_eff + int(new_is_eff) - int(src_is_eff)
-                new_ew = state.e_weight + (
-                    wu
-                    if (new_in_e and not src_in_e)
-                    else (-wu if (src_in_e and not new_in_e) else 0.0)
-                )
-                new_cap = ev.cap_from_moments(new_c_eff, new_ew, split_s_diag)
-                new_e = (state.e_mask | bit) if new_in_e else (state.e_mask & ~bit)
-
-                updates = []
-                for j in affected_u:
-                    if j == u:
-                        j_b, j_d = bit, new_d
-                    else:
-                        j_bi = unit_block[j]
-                        j_d = cur_d[j_bi]
-                        j_b = src_without if j_bi == src_bi else cur_b[j_bi]
-                    j_sev = (new_e & ~j_b) if j_d == _EFFECT_DIR else (full & ~j_b)
-                    updates.append((j, j_sev))
-
-                sn, sp = ev.eval_delta(state, new_cap, updates)
-                ck = _cut_key(sn, sp)
-                if _strictly_better(ck, best_key, tol):
-                    best_key = ck
-                    nb = list(cur_b)
-                    nb[src_bi] = src_without
-                    nb.append(bit)
-                    best_move = (ck, nb, [*cur_d, new_d])
-    return best_move
-
-
-def _best_merge_move(
-    ev: _SparseSystemEvaluator,
-    state: _PartitionEvalState,
-    best_key: _CutKey,
-    tol: float,
-) -> _Move | None:
-    """Find the best merger of two parts."""
-    cur_b = state.blocks
-    cur_d = state.dirs
-    k = len(cur_b)
-    if k < 3:
-        return None
-    full = ev.full_mask
-    unit_block = state.unit_block
-    block_units = [_mask_units(m) for m in cur_b]
-    # For large block counts (e.g. singleton starts at n >= 16), restrict merges
-    # to adjacent blocks sharing a causal edge to avoid O(n²) disconnected pairs.
-    block_adj_masks: list[int] | None = None
-    if k > 12:
-        block_adj_masks = []
-        for us in block_units:
-            am = 0
-            for u in us:
-                am |= ev.adj_masks[u]
-            block_adj_masks.append(am)
-
-    best_move: _Move | None = None
-    for i in range(k):
-        bi_mask = cur_b[i]
-        ci, wi, di = state.block_count[i], state.block_weight[i], cur_d[i]
-        in_e_i = di != _CAUSE_DIR
-        is_eff_i = di == _EFFECT_DIR
-        for j in range(i + 1, k):
-            if block_adj_masks is not None and (block_adj_masks[i] & cur_b[j]) == 0:
-                continue
-            bj_mask = cur_b[j]
-            cj, wj, dj = state.block_count[j], state.block_weight[j], cur_d[j]
-            in_e_j = dj != _CAUSE_DIR
-            is_eff_j = dj == _EFFECT_DIR
-
-            merged = bi_mask | bj_mask
-            cm, wm = ci + cj, wi + wj
-            new_s_diag = state.s_diag - ci * wi - cj * wj + cm * wm
-            merged_units = block_units[i] + block_units[j]
-
-            for md in _ALL_DIRS:
-                in_e_m = md != _CAUSE_DIR
-                is_eff_m = md == _EFFECT_DIR
-                new_c_eff = (
-                    state.c_eff
-                    - (ci if is_eff_i else 0)
-                    - (cj if is_eff_j else 0)
-                    + (cm if is_eff_m else 0)
-                )
-                new_ew = (
-                    state.e_weight
-                    - (wi if in_e_i else 0.0)
-                    - (wj if in_e_j else 0.0)
-                    + (wm if in_e_m else 0.0)
-                )
-                new_cap = ev.cap_from_moments(new_c_eff, new_ew, new_s_diag)
-                new_e = (state.e_mask | merged) if in_e_m else (state.e_mask & ~merged)
-
-                merged_sev = (new_e & ~merged) if is_eff_m else (full & ~merged)
-                updates: list[tuple[int, int]] = [(u, merged_sev) for u in merged_units]
-                seen_ext: set[int] = set()
-                if in_e_i != in_e_m:
-                    for u in block_units[i]:
-                        for dst in ev.out_adj[u]:
-                            dbi = unit_block[dst]
-                            if (
-                                dbi not in (i, j)
-                                and cur_d[dbi] == _EFFECT_DIR
-                                and dst not in seen_ext
-                            ):
-                                seen_ext.add(dst)
-                                updates.append((dst, new_e & ~cur_b[dbi]))
-                if in_e_j != in_e_m:
-                    for u in block_units[j]:
-                        for dst in ev.out_adj[u]:
-                            dbi = unit_block[dst]
-                            if (
-                                dbi not in (i, j)
-                                and cur_d[dbi] == _EFFECT_DIR
-                                and dst not in seen_ext
-                            ):
-                                seen_ext.add(dst)
-                                updates.append((dst, new_e & ~cur_b[dbi]))
-
-                sn, sp = ev.eval_delta(state, new_cap, updates)
-                ck = _cut_key(sn, sp)
-                if _strictly_better(ck, best_key, tol):
-                    best_key = ck
-                    nb = [cur_b[idx] for idx in range(k) if idx not in (i, j)]
-                    nd_list = [cur_d[idx] for idx in range(k) if idx not in (i, j)]
-                    nb.append(merged)
-                    nd_list.append(md)
-                    best_move = (ck, nb, nd_list)
-    return best_move
-
-
-def _refine_system_partition(
-    start_key: _CutKey,
-    start_b: list[int],
-    start_d: list[int],
-    ev: _SparseSystemEvaluator,
-    tol: float,
-    shortcircuit: bool,
-) -> tuple[_CutKey, list[int], list[int]]:
-    """Improve a partition by the best single change, up to 25 times."""
-    cur_b = list(start_b)
-    cur_d = list(start_d)
-    cur_key = start_key
-    for _ in range(25):
-        state = _PartitionEvalState(ev, cur_b, cur_d)
-        next_key = cur_key
-        next_move: _Move | None = None
-        for move in (
-            _best_flip_move(ev, state, next_key, tol),
-            _best_relocate_or_split_move(ev, state, next_key, tol),
-            _best_merge_move(ev, state, next_key, tol),
-        ):
-            if move is not None and _strictly_better(move[0], next_key, tol):
-                next_key = move[0]
-                next_move = move
-        if next_move is None:
-            break
-        cur_key, cur_b, cur_d = next_move
-        if shortcircuit and cur_key[0] <= tol:
-            break
-    return cur_key, cur_b, cur_d
-
-
-def _find_system_mip_with_evaluator(
-    system: Any,
-    ev: _SparseSystemEvaluator,
-) -> tuple[EdgeCut, list[int]]:
-    """Search for a partition with low normalized φ, given an evaluator.
-
-    Also returns the severed inputs of each unit.
-    """
-    n = ev.n
-    full = ev.full_mask
-    tol = 10.0 ** -int(config.numerics.precision)
-    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    include_total = bool(config.formalism.iit.system_partition_include_total)
-
-    eval_cache: dict[tuple[int, ...], tuple[float, float]] = {}
-
-    def score(blocks: Sequence[int], dirs: Sequence[int]) -> tuple[float, float]:
-        sev = _blocks_to_severed(blocks, dirs, n)
-        key = tuple(sev)
-        cached = eval_cache.get(key)
-        if cached is not None:
-            return cached
-        res = ev.eval_severed(sev)
-        eval_cache[key] = res
-        return res
-
-    w = ev.sensitivity_matrix()
-    seeds = _system_seeds(n, full, 0.5 * (w + w.T))
-
-    best_blocks: list[int] | None = None
-    best_dirs: list[int] | None = None
-    best_key: _CutKey = (math.inf, math.inf, math.inf)
-
-    if include_total:
-        sn, sp = ev.eval_severed([full] * n)
-        best_key = _cut_key(sn, sp)
-        if shortcircuit and best_key[0] <= tol:
-            return (
-                _build_system_partition(ev.units, system.unit_labels, None, None),
-                [full] * n,
-            )
-
-    scored_seeds: list[tuple[_CutKey, list[int], list[int]]] = []
-    for blocks, dirs in seeds:
-        sn, sp = score(blocks, dirs)
-        ck = _cut_key(sn, sp)
-        scored_seeds.append((ck, blocks, dirs))
-        if _strictly_better(ck, best_key, tol):
-            best_key = ck
-            best_blocks = list(blocks)
-            best_dirs = list(dirs)
-            if shortcircuit and best_key[0] <= tol:
-                return (
-                    _build_system_partition(
-                        ev.units, system.unit_labels, best_blocks, best_dirs
-                    ),
-                    _blocks_to_severed(best_blocks, best_dirs, n),
-                )
-
-    scored_seeds.sort(key=lambda item: item[0])
-    starts = list(scored_seeds[:4])
-    multi_seed = next((s for s in scored_seeds[4:] if len(s[1]) >= 3), None)
-    if multi_seed is not None:
-        starts.append(multi_seed)
-
-    for ck0, b0, d0 in starts:
-        if shortcircuit and best_key[0] <= tol:
-            break
-        ck, cb, cd = _refine_system_partition(ck0, b0, d0, ev, tol, shortcircuit)
-        if _strictly_better(ck, best_key, tol):
-            best_key = ck
-            best_blocks = cb
-            best_dirs = cd
-
-    # Extra trials cannot displace a local-search start or worsen its score.
-    if ev.is_binary and best_key[0] > tol:
-        for blocks in _cycle_trials(ev, w):
-            ck = _cut_key(*score(blocks, _ALL_DIRS))
-            if ck[0] <= best_key[0] and _strictly_better(ck, best_key, tol):
-                best_key = ck
-                best_blocks = blocks
-                best_dirs = list(_ALL_DIRS)
-
-    part = _build_system_partition(ev.units, system.unit_labels, best_blocks, best_dirs)
-    severed = (
-        [full] * n
-        if best_blocks is None or best_dirs is None
-        else _blocks_to_severed(best_blocks, best_dirs, n)
-    )
-    return part, severed
+    if (
+        config.formalism.iit.mip_search != "UPPER_BOUND"
+        or n_units == 1
+        or not _tables.cover_system_partitions(scheme, measure)
+    ):
+        return False
+    exact = _system_mip.solver(n_units, scheme, measure)
+    return n_units > MAX_EXACT_UNITS or exact == "enumerated"
 
 
 def find_system_mip(
     system: Any,
-    specified_states: dict[Direction, tuple[int, ...]],
+    states: Mapping[Direction, tuple[int, ...]],
 ) -> EdgeCut:
-    """Find a partition of a system with low normalized φ for given specified states.
+    """Find a partition of a system with low normalized φ.
 
     Parameters
     ----------
     system : pyphi.system.System
-        The unpartitioned system.
-    specified_states : dict[Direction, tuple[int, ...]]
-        The specified cause and/or effect state of the system.
+        A system of at least two units, without a partition.
+    states : Mapping[Direction, tuple[int, ...]]
+        The specified cause state, effect state or both.
 
     Returns
     -------
     DirectedSetPartition or TotalCut
-        The best partition found. It need not be the minimum.
+        The best partition that was found. It need not be the minimum partition. If
+        ``shortcircuit_sia`` is on, the search ends with a partition over which φ is
+        zero.
     """
-    ev = _SparseSystemEvaluator(system, specified_states)
-    part, _ = _find_system_mip_with_evaluator(system, ev)
-    return part
-
-
-# ============================================================================
-# Factored system-state & SIA for large sparse systems (> 2**24 states)
-# ============================================================================
-
-
-def _iter_top_product_states(
-    log_qs: Sequence[NDArray[np.float64]],
-    *,
-    max_yield: int,
-) -> Iterator[tuple[float, tuple[int, ...]]]:
-    """Yield the states of independent units in order of decreasing probability.
-
-    Each state has at most three successors in a tree that reaches every state once
-    (Lawler's method), so the cost per state stays small for many units.
-    """
-    n = len(log_qs)
-    orders: list[list[int]] = []
-    sorted_lq: list[list[float]] = []
-    for lq in log_qs:
-        order = sorted(range(len(lq)), key=lambda s: float(lq[s]), reverse=True)
-        orders.append(order)
-        sorted_lq.append([float(lq[s]) for s in order])
-
-    # Units with >= 2 states, sorted ascending by first drop Δ_j = lq[0] - lq[1].
-    active = [j for j in range(n) if len(sorted_lq[j]) > 1]
-    active.sort(key=lambda j: sorted_lq[j][0] - sorted_lq[j][1])
-    m = len(active)
-
-    base_lp = sum(sorted_lq[j][0] for j in range(n))
-    mode = tuple(orders[j][0] for j in range(n))
-    if max_yield <= 0:
-        return
-    yield base_lp, mode
-    if max_yield == 1 or m == 0 or not math.isfinite(base_lp):
-        return
-
-    active_lq = [sorted_lq[j] for j in active]
-    drops = [lq[0] - lq[1] for lq in active_lq]
-
-    def _to_state(ranks: tuple[int, ...]) -> tuple[int, ...]:
-        st = list(mode)
-        for pos, rank in enumerate(ranks):
-            if rank:
-                u = active[pos]
-                st[u] = orders[u][rank]
-        return tuple(st)
-
-    first_ranks = (1,) + (0,) * (m - 1)
-    first_lp = base_lp - drops[0]
-    if not math.isfinite(first_lp):
-        return
-
-    heap: list[tuple[float, int, int, tuple[int, ...]]] = [
-        (-first_lp, 0, 0, first_ranks)
+    iit = config.formalism.iit
+    directions = [
+        _DirectionPhi(system, direction, state) for direction, state in states.items()
     ]
-    counter = 1
-    yielded = 1
-    while heap and yielded < max_yield:
-        neg_lp, _tie, pivot, ranks = heapq.heappop(heap)
-        lp = -neg_lp
-        if not math.isfinite(lp):
+    found: list[_Partitions] = []
+    for row, phi, rounding in _local_minima(directions):
+        found.append(row)
+        # numerics: exact — φ that may be zero after rounding ends the search.
+        if iit.shortcircuit_sia and phi <= rounding:
             break
-        yield lp, _to_state(ranks)
-        yielded += 1
-
-        # Child 1: advance pivot to next rank
-        r_piv = ranks[pivot]
-        if r_piv + 1 < len(active_lq[pivot]):
-            next_lp = lp - (active_lq[pivot][r_piv] - active_lq[pivot][r_piv + 1])
-            if math.isfinite(next_lp):
-                nr = list(ranks)
-                nr[pivot] = r_piv + 1
-                heapq.heappush(heap, (-next_lp, counter, pivot, tuple(nr)))
-                counter += 1
-
-        if pivot + 1 < m:
-            # Child 2: open pivot + 1 at rank 1 (keeping pivot at r_piv)
-            next_lp = lp - drops[pivot + 1]
-            if math.isfinite(next_lp):
-                nr = list(ranks)
-                nr[pivot + 1] = 1
-                heapq.heappush(heap, (-next_lp, counter, pivot + 1, tuple(nr)))
-                counter += 1
-
-            # Child 3: shift a lone rank-1 from pivot to pivot + 1
-            if r_piv == 1:
-                next_lp = lp + drops[pivot] - drops[pivot + 1]
-                if math.isfinite(next_lp):
-                    nr = list(ranks)
-                    nr[pivot] = 0
-                    nr[pivot + 1] = 1
-                    heapq.heappush(heap, (-next_lp, counter, pivot + 1, tuple(nr)))
-                    counter += 1
+    rows = np.array(found)
+    values = np.min([phi_of(rows) for phi_of in directions], axis=0)
+    best = _least(*values)
+    if iit.system_partition_include_total:
+        total = min(phi_of.total() for phi_of in directions)
+        if total <= values[1, best]:
+            return TotalCut(tuple(system.unit_indices), unit_labels=system.unit_labels)
+    return _partition(system, rows[best])
 
 
-def _exact_cause_specification_factored(
-    system: Any,
-) -> tuple[StateSpecification, float, float, float, bool] | None:
-    """Find the specified cause state by variable elimination.
+def _local_minima(
+    directions: Sequence[_DirectionPhi],
+) -> Iterator[tuple[_Partitions, float, float]]:
+    """Yield partitions that no single change improves in one of the directions.
 
-    Intrinsic information increases with the posterior probability wherever it is
-    nonnegative, so the state with the largest posterior is specified, and the
-    second-largest posterior gives the margin.
+    With each, φ in that direction is returned, and how far it can be off.
     """
-    units = tuple(system.unit_indices)
-    factors, sizes = _cause_factors(system), _sizes(system)
-    result = contract_log_posteriors(factors, sizes)
-    if result is None:
-        return None
-    log_sel_1, log_sel_2, assign, log_z = result
-    log_top1 = _cause_log_likelihood(factors, assign)
-    state_c = tuple(assign[("m", u)] for u in units)
+    for starts in zip(*map(_starts, directions), strict=True):
+        for phi_of, start in zip(directions, starts, strict=True):
+            yield *_improved(start, phi_of), phi_of.rounding
 
-    log_omega = math.fsum(map(math.log, sizes.values()))
-    log2_omega = log_omega / _LN2
 
-    if not math.isfinite(log_z) or not math.isfinite(log_top1):
-        sel_c = 0.0
-        score_1 = 0.0
-        i_diff_c = 0.0
-        reported_runner_up: float | None = 0.0
-        # With no supported history, a zero score cannot certify uniqueness.
-        certified = False
-    else:
-        sel_c = math.exp(log_sel_1)
-        score_1 = sel_c * (log2_omega + log_sel_1 / _LN2)
-        i_diff_c = -log_sel_1 / _LN2
-        if math.isfinite(log_sel_2):
-            score_2 = math.exp(log_sel_2) * (log2_omega + log_sel_2 / _LN2)
-        else:
-            score_2 = 0.0
-        # g(L) = (L/Z) log2(|Ω| L/Z) is strictly increasing on [Z/|Ω|, ∞)
-        # (where g >= 0), but dips below 0 on (0, Z/|Ω|) while g(0) = 0.
-        # Thus every non-winner state satisfies g(L) <= max(score_2, 0.0), and
-        # score_2 is the exact runner-up iff score_2 >= 0.0.
-        runner_upper_bound = max(score_2, 0.0)
-        certified = not numerics.eq(score_1, runner_upper_bound)
-        reported_runner_up = score_2 if score_2 >= 0.0 else None
+def _improved(row: _Partitions, phi_of: _DirectionPhi) -> tuple[_Partitions, float]:
+    """Change a partition for as long as normalized φ gets smaller."""
+    before = phi_of(row[None])
+    while True:
+        changed = _changed(row, phi_of.linked)
+        after = phi_of(changed)
+        first = np.lexsort((-after[0], after[1]))[:_MAX_COMBINED]
+        several = _combined(row, changed[first])
+        partitions = np.concatenate([row[None], changed[first[:1]], several])
+        values = np.concatenate([before, after[:, first[:1]], phi_of(several)], axis=1)
+        best = _least(*values)
+        if not best:
+            return row, float(before[0, 0])
+        row = _renumbered(partitions[best])
+        # Normalized φ never gets larger, so that no partition comes twice.
+        before = np.array([values[0, [best]], np.minimum(values[1, [best]], before[1])])
 
-    rep_scalar = np.asarray(
-        math.exp(log_top1) if math.isfinite(log_top1) else 0.0, dtype=np.float64
-    )
-    uc_scalar = np.asarray(
-        math.exp(log_z - log_omega) if math.isfinite(log_z) else 0.0, dtype=np.float64
-    )
-    spec = StateSpecification(
-        direction=Direction.CAUSE,
-        purview=units,
-        state=state_c,
-        intrinsic_specification=score_1,
-        repertoire=rep_scalar,
-        unconstrained_repertoire=uc_scalar,
-        runner_up_intrinsic_specification=reported_runner_up,
+
+def _least(phi: NDArray[np.float64], normalized: NDArray[np.float64]) -> int:
+    """Return where normalized φ is least, and among equal ones, where φ is largest."""
+    least = normalized.min()
+    tied = np.flatnonzero(normalized <= least + _TOLERANCE * abs(least))
+    return int(tied[phi[tied].argmax()])
+
+
+def _keeps(partitions: _Partitions) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
+    """Return which units keep their outputs and lose their inputs, or the opposite.
+
+    Connections from the first to the second are the only ones between parts that are
+    not cut.
+    """
+    cut = partitions % 3
+    return cut == _INPUTS, cut == _OUTPUTS
+
+
+def _partition(system: Any, row: _Partitions) -> DirectedSetPartition:
+    """Return a partition of a system."""
+    sources, targets = _keeps(row)
+    kept = (row[:, None] == row) | (sources[:, None] & targets)
+    parts = [tuple(np.flatnonzero(row == part).tolist()) for part in np.unique(row)]
+    return DirectedSetPartition(
+        tuple(system.unit_indices),
+        1 - kept,
+        set_partition=sorted(parts),
         unit_labels=system.unit_labels,
     )
-    if certified:
-        spec.set_ties((spec,))
-    return spec, sel_c, log_top1, i_diff_c, certified
 
 
-def _eval_effect_unconstrained_log(
-    system: Any, sizes: dict[Any, int], log_omega: float, candidate: Sequence[int]
-) -> float | None:
-    """Return the log unconstrained probability of an effect state by elimination."""
-    tables = system._unit_tables(Direction.EFFECT)
-    units = system.unit_indices
-    log_factors: list[tuple[Any, tuple[Any, ...]]] = []
-    for unit, state in zip(units, candidate, strict=True):
-        probabilities, inputs = tables.average(unit, units)
-        with np.errstate(divide="ignore"):
-            logs = np.log(probabilities[..., state])
-        log_factors.append((logs, tuple(("m", i) for i in inputs)))
-    log_sum = contract_log_sum_exp(log_factors, sizes)
-    if log_sum is None:
-        return None
-    return log_sum - log_omega
+# ---- φ over many partitions ----
 
 
-def _effect_specification_factored(
-    system: Any, *, max_pops: int = _MAX_EFFECT_ASTAR_POPS
-) -> tuple[StateSpecification, float, float, float, bool] | None:
-    """Find the specified effect state by evaluating states in order of probability.
+class _DirectionPhi:
+    """Integrated cause or effect information of a system over many partitions at once.
 
-    The intrinsic information of a state is at most its probability times log₂|Ω|.
-    The search is settled once this bound for the next state is below the best value
-    found. Otherwise the best state after ``max_pops`` evaluations is improved one
-    unit at a time, and it is not certified.
-    """
-    units = tuple(system.unit_indices)
-    tables = system._unit_tables(Direction.EFFECT)
-    current = dict(zip(units, system.proper_state, strict=True))
-    sizes = _sizes(system)
-    log_omega = math.fsum(map(math.log, sizes.values()))
-    log2_omega = log_omega / _LN2
+    It is a sum of one term for each unit, which depends on the inputs that the unit
+    keeps.
 
-    with np.errstate(divide="ignore"):
-        log_qs = [np.log(tables.distribution(unit, current)) for unit in units]
-    has_zero_prob = any(not math.isfinite(float(x)) for lq in log_qs for x in lq)
-
-    best_score = -math.inf
-    best_state: tuple[int, ...] | None = None
-    best_lp = -math.inf
-    best_lpu = -math.inf
-    runner_score: float | None = None
-    runner_state: tuple[int, ...] | None = None
-    exhausted = False
-    last_unvisited_ub = math.inf
-
-    gen = _iter_top_product_states(log_qs, max_yield=max_pops + 1)
-    for popped, (lp, cand) in enumerate(gen):
-        cand_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
-        # The next state's probability bounds every remaining score,
-        # including when we only peek because the budget ran out.
-        if popped >= max_pops or (
-            best_state is not None and numerics.lt(cand_ub, best_score)
-        ):
-            last_unvisited_ub = cand_ub
-            break
-
-        lpu = _eval_effect_unconstrained_log(system, sizes, log_omega, cand)
-        if lpu is None:
-            return None
-
-        if not math.isfinite(lp) or not math.isfinite(lpu):
-            score = 0.0
-        else:
-            score = math.exp(lp) * (lp - lpu) / _LN2
-
-        if best_state is None or numerics.lt(best_score, score):
-            # A previous competitor can exceed the incumbent within
-            # tolerance. Preserve the larger score when replacing it.
-            if best_state is not None and (
-                runner_score is None or best_score >= runner_score
-            ):
-                runner_score = best_score
-                runner_state = best_state
-            best_score = score
-            best_state = cand
-            best_lp = lp
-            best_lpu = lpu
-        elif runner_score is None or score > runner_score:
-            runner_score = score
-            runner_state = cand
-    else:
-        # All positive-probability states were visited. Any skipped
-        # zero-probability states have exactly zero intrinsic information.
-        exhausted = True
-        last_unvisited_ub = 0.0
-
-    assert best_state is not None
-    # Tolerance ties are not transitive. Test the strongest alternative
-    # against the final choice, including competitors seen before it won.
-    certified = (runner_score is None or numerics.lt(runner_score, best_score)) and (
-        (exhausted and not has_zero_prob) or numerics.lt(last_unvisited_ub, best_score)
-    )
-    # If A* did not prove global optimality within ``max_pops``, polish with a
-    # bounded single-unit coordinate-ascent pass on exact i_spec_e.
-    if not certified:
-        n = len(units)
-        cur = list(best_state)
-        for j in range(min(n, 32)):
-            k_j = len(log_qs[j])
-            if k_j <= 1:
-                continue
-            orig = cur[j]
-            for val in range(k_j):
-                if val == orig:
-                    continue
-                cand_lp = best_lp - float(log_qs[j][orig]) + float(log_qs[j][val])
-                if not math.isfinite(cand_lp):
-                    continue
-                cur[j] = val
-                lpu = _eval_effect_unconstrained_log(system, sizes, log_omega, cur)
-                if lpu is None:
-                    cur[j] = orig
-                    break
-                cand_score = math.exp(cand_lp) * (cand_lp - lpu) / _LN2
-                if numerics.lt(best_score, cand_score):
-                    best_score = cand_score
-                    best_state = tuple(cur)
-                    best_lp = cand_lp
-                    best_lpu = lpu
-                    orig = val
-                else:
-                    cur[j] = orig
-
-    sel_e = math.exp(best_lp) if math.isfinite(best_lp) else 0.0
-    i_diff_e = (-best_lp / _LN2) if math.isfinite(best_lp) else 0.0
-    rep_scalar = np.asarray(sel_e, dtype=np.float64)
-    uc_scalar = np.asarray(
-        math.exp(best_lpu) if math.isfinite(best_lpu) else 0.0, dtype=np.float64
-    )
-    # Only report runner-up when unvisited states (including skipped zero-prob
-    # states with i_spec = 0.0) cannot beat it either; otherwise ``state_margin``
-    # would be overestimated.
-    runner_certified = (
-        certified
-        and runner_score is not None
-        and (not has_zero_prob or runner_score >= 0.0)
-        and (exhausted or numerics.lt(last_unvisited_ub, runner_score))
-    )
-    spec = StateSpecification(
-        direction=Direction.EFFECT,
-        purview=units,
-        state=best_state,
-        intrinsic_specification=best_score,
-        repertoire=rep_scalar,
-        unconstrained_repertoire=uc_scalar,
-        runner_up_state=runner_state if runner_certified else None,
-        runner_up_intrinsic_specification=runner_score if runner_certified else None,
-        unit_labels=system.unit_labels,
-    )
-    if certified:
-        spec.set_ties((spec,))
-    return spec, sel_e, best_lp, i_diff_e, certified
-
-
-def factored_system_intrinsic_specification(
-    system: Any,
-    *,
-    specification_measure: Any,
-    directions: Sequence[Direction] = (Direction.CAUSE, Direction.EFFECT),
-) -> tuple[SystemStateSpecification, bool] | None:
-    """Find a system's specified states without an array over all its states.
-
-    The cause state is found by variable elimination, which gives the two states
-    with the largest posterior probability. Effect states are evaluated in order of
-    decreasing probability, with ``p_e(s'|s) log₂|Ω|`` as an upper bound on the
-    intrinsic information of each remaining state.
-
-    Parameters
+    Attributes
     ----------
-    system : pyphi.system.System
-        The system.
-    specification_measure : callable
-        The measure of intrinsic information. Only the generalized intrinsic
-        difference is supported.
-    directions : Sequence[Direction], optional
-        The directions to evaluate. Both by default.
-
-    Returns
-    -------
-    tuple[SystemStateSpecification, bool] or None
-        The specified states, and whether each is proved to be the unique maximum
-        at the configured precision. ``None`` if an elimination table would exceed
-        the size limit, or if the system or measure is not supported.
+    linked : numpy.ndarray
+        1 if two units are the same or have a connection in either direction, else 0.
+    strength : numpy.ndarray
+        How much the probabilities change if only the connections between two units are
+        cut.
+    rounding : float
+        How far the sum can be off.
     """
-    if not (_tables.enabled() and _tables.compares_by_gid(specification_measure)):
-        return None
-    specs: dict[Direction, StateSpecification] = {}
-    all_certified = True
-    for direction in directions:
-        if direction == Direction.CAUSE:
-            res = _exact_cause_specification_factored(system)
-        else:
-            res = _effect_specification_factored(system)
-        if res is None:
-            return None
-        spec, _, _, _, cert = res
-        specs[direction] = spec
-        all_certified = all_certified and cert
-    system_state = SystemStateSpecification(
-        cause=specs.get(Direction.CAUSE),
-        effect=specs.get(Direction.EFFECT),
-    )
-    return system_state, all_certified
+
+    def __init__(
+        self, system: Any, direction: Direction, state: tuple[int, ...]
+    ) -> None:
+        units = tuple(system.unit_indices)
+        sizes = system.substrate.factored_tpm.alphabet_sizes
+        self._bits = np.log2([sizes[unit] for unit in units])
+        factors = TargetFactors(system, direction, units, units, state)
+        selectivity = _large_systems.selectivity(system, direction, state)
+        found = [
+            _lost_over_inputs(factors, target, selectivity)
+            for target in range(len(units))
+        ]
+        self.linked = np.eye(len(units), dtype=np.float32)
+        self.strength = np.zeros((len(units), len(units)))
+        # The inputs of each unit, and what they add to the bitmask of those that it
+        # keeps. A unit with few inputs is an input of itself that adds nothing.
+        shape = len(units), max(len(inputs) for _, inputs in found)
+        self._inputs = np.indices(shape)[0]
+        self._bit = np.zeros(shape, dtype=np.intp)
+        for target, (table, inputs) in enumerate(found):
+            for place, source in enumerate(inputs):
+                self._inputs[target, place] = source
+                self._bit[target, place] = 1 << place
+                self.linked[source, target] = self.linked[target, source] = 1
+                # The entry for all inputs but this one.
+                strength = abs(table[len(table) - 1 - (1 << place)])
+                self.strength[source, target] += strength
+                self.strength[target, source] += strength
+        # The terms of all units for every bitmask, and where those of each unit begin.
+        tables = [table for table, _ in found]
+        self._terms = selectivity * np.concatenate(tables)
+        self._start = np.cumsum([0, *map(len, tables[:-1])])
+        largest = np.array([np.abs(table).max() for table in tables])
+        self.rounding = rounding_error(largest, selectivity, factors.roundings)
+
+    def __call__(self, partitions: _Partitions) -> NDArray[np.float64]:
+        """Return φ, before negative values are set to zero, and normalized φ.
+
+        They are the two rows of the array.
+        """
+        step = max(1, _MAX_ENTRIES // (self._inputs.size + 3 * len(self._bits)))
+        blocks = [
+            self._evaluate(partitions[start : start + step])
+            for start in range(0, len(partitions), step)
+        ]
+        phi, maximum = np.concatenate(blocks, axis=1)
+        return np.array([phi, phi / maximum])
+
+    def _evaluate(self, partitions: _Partitions) -> NDArray[np.float64]:
+        """Return φ and the maximum possible φ over each partition."""
+        n_units, n_partitions = len(self._bits), len(partitions)
+        # With one partition in each column, this is several times faster.
+        part = np.ascontiguousarray(partitions.T)
+        sources, targets = _keeps(part)
+        kept = part[self._inputs] == part[:, None]
+        kept |= sources[self._inputs] & targets[:, None]
+        kept_inputs = np.einsum("tip,ti->tp", kept, self._bit)
+        phi = self._terms[self._start[:, None] + kept_inputs].sum(axis=0)
+        # The maximum counts all pairs of units, connected or not, except those in the
+        # same part and those from ``sources`` to ``targets``.
+        place = part + (int(part.max()) + 1) * np.arange(n_partitions)
+        size = np.bincount(place.reshape(-1))[place]
+        together = self._bits @ size + (self._bits @ sources) * targets.sum(axis=0)
+        return np.array([phi, n_units * self._bits.sum() - together])
+
+    def total(self) -> float:
+        """Return normalized φ over the partition that cuts every connection."""
+        phi = float(self._terms[self._start].sum())
+        return phi / float(len(self._bits) * self._bits.sum())
 
 
-def factored_sia(
-    system: Any,
-    *,
-    specification_measure: Any,
-    directions: Sequence[Direction],
-) -> Any | None:
-    """Analyze the integration of a system with too many states to store in an array.
+def _lost_over_inputs(
+    factors: TargetFactors, target: int, selectivity: float
+) -> tuple[NDArray[np.float64], tuple[int, ...]]:
+    """Return how much less probable a unit's state gets, for each set of kept inputs."""
+    table, inputs = factors.table_over_inputs(target)
+    if not selectivity:
+        # An impossible state makes φ zero over every partition.
+        return np.zeros(len(table)), inputs
 
-    The specified states are found as in
-    :func:`factored_system_intrinsic_specification`, and a partition as in
-    :func:`find_system_mip`.
+    def exact_ratio(_: int, kept: int) -> tuple[int, int]:
+        sources = (1 << source for bit, source in enumerate(inputs) if kept >> bit & 1)
+        return factors.ratio(target, sum(sources))
 
-    Parameters
-    ----------
-    system : pyphi.system.System
-        The system.
-    specification_measure : callable
-        The measure of intrinsic information.
-    directions : Sequence[Direction]
-        The directions to evaluate.
+    return information_lost(table[None], exact_ratio)[0], inputs
 
-    Returns
-    -------
-    SystemIrreducibilityAnalysis or None
-        The analysis over the best partition found. Its
-        ``specified_state_certified`` says whether the specified states are proved
-        to be the unique maxima; nothing is proved about the partition. ``None`` if
-        an elimination table would exceed the size limit, or if the measure is not
-        supported.
+
+# ---- the partitions to look at ----
+
+
+def _starts(phi_of: _DirectionPhi) -> _Partitions:
+    """Return the partitions from which the search starts."""
+    simple = _in_two(_groups(phi_of.strength))
+    phi, normalized = phi_of(simple)
+    simple = simple[np.lexsort((-phi, normalized))[:SIMPLE_STARTS]]
+    n_units = len(phi_of.linked)
+    # Every unit alone, without any connections or with those from every second unit.
+    unit = np.arange(n_units)
+    alone = 3 * unit + np.array([np.full(n_units, _BOTH), unit % 2])
+    rng = np.random.default_rng(SEED)
+    # Up to three parts, or up to six.
+    n_parts = rng.choice([3, 6], size=(RANDOM_STARTS, 1))
+    random = rng.integers(0, n_parts, size=(RANDOM_STARTS, n_units))
+    return _divided(np.concatenate([simple, alone, random]).astype(np.int16))
+
+
+def _groups(strength: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Return groups of units that are strongly connected with each other.
+
+    This is spectral partitioning. Strongly connected units have similar values in the
+    first eigenvectors of the graph Laplacian. The groups are neighbors in the order of
+    the second eigenvector, which separates two modules, or on the circle given by the
+    second and the third, which divides a ring. Each unit alone is a group too.
     """
-    from . import NullSystemIrreducibilityAnalysis
-    from . import _has_no_cause_or_effect  # pyright: ignore[reportPrivateUsage]
-
-    if not _tables.compares_by_gid(specification_measure):
-        return None
-
-    specs: dict[Direction, StateSpecification] = {}
-    precomputed: dict[Direction, tuple[float, float]] = {}
-    i_diff: dict[Direction, float] = {}
-    all_certified = True
-
-    for direction in directions:
-        if direction == Direction.CAUSE:
-            res = _exact_cause_specification_factored(system)
-        else:
-            res = _effect_specification_factored(system)
-        if res is None:
-            return None
-        spec, sel, log_prob, diff_val, cert = res
-        specs[direction] = spec
-        precomputed[direction] = (sel, log_prob)
-        i_diff[direction] = diff_val
-        all_certified = all_certified and cert
-
-    system_state = SystemStateSpecification(
-        cause=specs.get(Direction.CAUSE),
-        effect=specs.get(Direction.EFFECT),
-    )
-
-    reasons = _has_no_cause_or_effect(system_state)
-    if reasons:
-        return NullSystemIrreducibilityAnalysis(
-            system_state=system_state,
-            current_state=system.proper_state,
-            unit_indices=tuple(system.unit_indices),
-            unit_labels=system.unit_labels,
-            reasons=reasons,
-            specified_state_certified=all_certified,
-        )
-
-    specified_states = {d: tuple(specs[d].state) for d in directions}
-    ev = _SparseSystemEvaluator(system, specified_states, precomputed=precomputed)
-    return _factored_cut_result(system, system_state, ev, i_diff, all_certified)
-
-
-def factored_mip_at_state(
-    system: Any,
-    system_state: SystemStateSpecification,
-    directions: Sequence[Direction],
-) -> Any:
-    """Find a partition with low normalized φ for one supplied specified state.
-
-    ``specified_state_certified`` is ``None`` in the result, because the state is
-    not compared with others.
-    """
-    specified = {d: tuple(system_state.require(d).state) for d in directions}
-    precomputed: dict[Direction, tuple[float, float]] = {}
-    i_diff: dict[Direction, float] = {}
-    if Direction.CAUSE in specified:
-        result = _cause_log_posterior_at(system, specified[Direction.CAUSE])
-        if result is None:
-            raise ValueError(_ELIMINATION_LIMIT)
-        log_sel, log_prob = result
-        precomputed[Direction.CAUSE] = math.exp(log_sel), log_prob
-        i_diff[Direction.CAUSE] = -log_sel / _LN2 if math.isfinite(log_sel) else 0.0
-    ev = _SparseSystemEvaluator(system, specified, precomputed=precomputed)
-    if Direction.EFFECT in specified:
-        log_sel = ev.directions[Direction.EFFECT].log_prob
-        i_diff[Direction.EFFECT] = -log_sel / _LN2 if math.isfinite(log_sel) else 0.0
-    # This call established no optimality certificate for the supplied state.
-    return _factored_cut_result(system, system_state, ev, i_diff, None)
-
-
-def _factored_cut_result(
-    system: Any,
-    system_state: SystemStateSpecification,
-    ev: _SparseSystemEvaluator,
-    i_diff: dict[Direction, float],
-    certified: bool | None,
-) -> Any:
-    """Search for a partition and build the analysis from the same unit ratios."""
-    from . import SystemIrreducibilityAnalysis
-    from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
-    from . import normalization_factor
-    from .formalism import signed_normalized_phi
-
-    units = ev.units
-    unit_labels = system.unit_labels
-    winner_part, severed = _find_system_mip_with_evaluator(system, ev)
-    alphabet_sizes = _alphabet_sizes_unless_binary(system)
-    norm = normalization_factor(winner_part, alphabet_sizes)
-
-    integration: dict[Direction, RepertoireIrreducibilityAnalysis] = {}
-    raw_dir_vals: list[float] = []
-    for direction in ev.directions:
-        sel, log_prob, log_pcut = ev.eval_direction_cut(direction, severed)
-        prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
-        prob_cut = math.exp(log_pcut) if math.isfinite(log_pcut) else 0.0
-        # Preserve the raw probabilities as metadata even if both round
-        # to zero. The search and reported score use the same unit ratios.
-        raw_val = ev.directions[direction].score(severed)
-        raw_dir_vals.append(raw_val)
-        integration[direction] = RepertoireIrreducibilityAnalysis(
-            signed_phi=raw_val,
-            direction=direction,
-            mechanism=units,
-            purview=units,
-            partition=winner_part,
-            repertoire=np.asarray(prob),
-            partitioned_repertoire=np.asarray(prob_cut),
-            mechanism_state=system.proper_state,
-            current_state=system.proper_state,
-            specified_state=system_state.require(direction),
-            unit_labels=unit_labels,
-            selectivity=sel,
-            signed_normalized_phi=signed_normalized_phi(
-                raw_val, winner_part, direction, alphabet_sizes
-            ),
-        )
-
-    raw_sys_val = min(raw_dir_vals)
-    return SystemIrreducibilityAnalysis(
-        phi=raw_sys_val,
-        normalized_phi=raw_sys_val * norm,
-        partition_score=float(utils.positive_part(raw_sys_val * norm)),
-        mip_search="UPPER_BOUND",
-        specified_state_certified=certified,
-        cause=integration.get(Direction.CAUSE),
-        effect=integration.get(Direction.EFFECT),
-        partition=winner_part,
-        system_state=system_state,
-        current_state=system.proper_state,
-        unit_indices=units,
-        unit_labels=unit_labels,
-        intrinsic_differentiation=i_diff,
+    n_units = len(strength)
+    _, vectors = np.linalg.eigh(np.diag(strength.sum(axis=0)) - strength)
+    x, y = vectors[:, 1], vectors[:, min(2, n_units - 1)]
+    rank, place = (np.argsort(np.argsort(value)) for value in (x, np.arctan2(y, x)))
+    first, length = np.indices((n_units, n_units // 2)).reshape(2, -1, 1)
+    return np.concatenate(
+        [(place - first) % n_units <= length, rank < np.arange(1, n_units)[:, None]]
     )
 
 
-__all__ = [
-    "applies",
-    "find_system_mip",
-]
+def _in_two(groups: NDArray[np.bool_]) -> _Partitions:
+    """Return the partitions into each group and the rest, in all three directions."""
+    group = np.array([[_INPUTS], [_OUTPUTS], [_BOTH]])
+    rest = np.array([[_OUTPUTS], [_INPUTS], [_BOTH + 3]])
+    partitions = np.where(groups[:, None], group, rest).astype(np.int16)
+    return partitions.reshape(-1, groups.shape[1])
+
+
+def _divided(partitions: _Partitions) -> _Partitions:
+    """Leave out rows with only one part."""
+    return partitions[(partitions != partitions[:, :1]).any(axis=1)]
+
+
+def _changed(row: _Partitions, linked: NDArray[np.float32]) -> _Partitions:
+    """Return the partitions that differ from one by a single change.
+
+    Units and parts that aren't connected are not put together. This would leave φ as it
+    is and lower its maximum. A new part has a larger integer than all others.
+    """
+    n_units = len(row)
+    parts = np.unique(row)
+    new = 3 * (parts[-1] // 3 + 1) + np.arange(3, dtype=row.dtype)
+    inside = (row == parts[:, None]).astype(linked.dtype)
+    near = inside @ linked
+    # Two parts become one. If they are the same, only what is cut changes.
+    one, two = np.nonzero(np.triu(near @ inside.T))
+    joined = np.where((inside[one] + inside[two])[:, None] > 0, new[:, None], row)
+    # A unit goes to another part or forms its own.
+    part, unit = np.nonzero(near * (1 - inside))
+    unit = np.append(unit, np.repeat(np.arange(n_units), 3))
+    moved = np.tile(row, (len(unit), 1))
+    moved[np.arange(len(unit)), unit] = np.append(parts[part], np.tile(new, n_units))
+    return _divided(np.concatenate([joined.reshape(-1, n_units), moved]))
+
+
+def _combined(row: _Partitions, changed: _Partitions) -> _Partitions:
+    """Return partitions with the first two, four, eight … of some changes of one.
+
+    Units that one change concerns stay as they are in the later ones.
+    """
+    # Two changes with a new part each make two new parts.
+    number = np.arange(len(changed), dtype=row.dtype)[:, None]
+    changed = np.where(changed > row.max(), changed + 3 * number, changed)
+    combined = [row]
+    for other in changed:
+        combined.append(np.where(combined[-1] == row, other, combined[-1]))
+    first = 2 ** np.arange(1, len(changed).bit_length())
+    return _divided(np.array(combined)[first])
+
+
+def _renumbered(row: _Partitions) -> _Partitions:
+    """Return the same partition with integers that are as small as possible."""
+    parts, part = np.unique(row, return_inverse=True)
+    return (3 * part + parts[part] % 3).astype(row.dtype)
+
+
+__all__ = ["applies", "find_system_mip"]

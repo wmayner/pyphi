@@ -1159,7 +1159,6 @@ def _by_order_available() -> bool:
     return (
         iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
-        and iit.mip_search == "EXACT"
         and first == "NORMALIZED_PHI"
     )
 
@@ -1282,8 +1281,8 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
         If ``bound`` is unknown, ``n`` is not positive, or the configuration is
         outside the confirmed domain. ``"BY_ORDER"`` and ``"JOINT"`` also
         require the ``JOINT_PARTITION_ALL`` scheme, the
-        ``NUM_CONNECTIONS_CUT`` normalization, ``mip_search="EXACT"`` and
-        ``NORMALIZED_PHI`` first in ``mip_tie_resolution``.
+        ``NUM_CONNECTIONS_CUT`` normalization, and ``NORMALIZED_PHI`` first in
+        ``mip_tie_resolution``.
 
     Notes
     -----

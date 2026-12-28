@@ -2,7 +2,9 @@
 """How often the faster partition search finds the minimum partition.
 
 Compares ``mip_search="UPPER_BOUND"`` with the exact search on random networks that
-are small enough for both. There are three families:
+are small enough for both. PyPhi always searches systems of up to 12 units exactly. Here
+they are searched in both ways, so that there are more systems to compare. There are
+three families:
 
 - ``random``: every unit is an input to every unit, and the transition probabilities
   are uniformly distributed.
@@ -41,8 +43,10 @@ from scaling import sparse_substrate
 from scaling import write_records
 
 import pyphi
+from pyphi.formalism.iit4 import _upper_bound_mip
 
 TOLERANCE = 1e-9
+"""The largest relative difference between two equal values."""
 
 
 def logistic_substrate(n: int, seed: int, n_inputs: int = 3) -> pyphi.Substrate:
@@ -70,6 +74,7 @@ FAMILIES = {
 def compare(family: str, n: int, seed: int, max_states: int) -> dict:
     """Analyze one network with both searches, in the first state with positive φₛ."""
     pyphi.config.progress_bars = False
+    _upper_bound_mip.MAX_EXACT_UNITS = 1
     substrate = FAMILIES[family](n, seed)
     rng = np.random.default_rng([seed, 1])
     for _ in range(max_states):
@@ -79,6 +84,7 @@ def compare(family: str, n: int, seed: int, max_states: int) -> dict:
             break
     with pyphi.config.override(mip_search="UPPER_BOUND"):
         faster = pyphi.analyze(substrate, state, compute="sia")
+    assert faster.mip_search in (None, "UPPER_BOUND")
     return {
         "family": family,
         "n": n,
@@ -94,11 +100,16 @@ def compare(family: str, n: int, seed: int, max_states: int) -> dict:
 def summarize(rows: list[dict]) -> dict:
     """Count the systems for which the faster search found the minimum partition."""
     positive = [row for row in rows if row["phi"] > 0]
-    missed = [row for row in positive if row["score_faster"] - row["score"] > TOLERANCE]
+    missed = [
+        row for row in positive if row["score_faster"] > row["score"] * (1 + TOLERANCE)
+    ]
     return {
         "systems": len(rows),
         "positive_phi": len(positive),
         "found_minimum": len(positive) - len(missed),
+        "score_ratio_when_missed": sorted(
+            round(row["score_faster"] / row["score"], 3) for row in missed
+        ),
         "phi_ratio_when_missed": sorted(
             round(row["phi_faster"] / row["phi"], 3) for row in missed
         ),
@@ -109,7 +120,7 @@ def summarize(rows: list[dict]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--families", nargs="+", default=list(FAMILIES))
-    parser.add_argument("--sizes", nargs="+", type=int, default=[6, 8, 10, 12])
+    parser.add_argument("--sizes", nargs="+", type=int, default=[8, 10, 12, 14])
     parser.add_argument("--n-networks", type=int, default=100)
     parser.add_argument("--max-states", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=8)

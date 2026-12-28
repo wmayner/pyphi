@@ -45,6 +45,7 @@ from pyphi.utils import state_of
 from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
+from . import _large_systems
 from . import _mechanism_mip
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
@@ -91,13 +92,13 @@ def _evaluate_partition_iit4(
 
     # Not the method of System: these units are already sorted indices, and
     # checking them again would only cost time in this inner loop.
-    if repertoire is None:
-        repertoire = ra.repertoire(system, direction, mechanism, purview)
-
-    assert not isinstance(repertoire, (int, float)), "GID requires full repertoire"
-
     specified_state = state.state
-    selectivity = float(repertoire.squeeze()[specified_state])
+    if system_partition and repertoire is None:
+        selectivity = _large_systems.selectivity(system, direction, specified_state)
+    else:
+        if repertoire is None:
+            repertoire = ra.repertoire(system, direction, mechanism, purview)
+        selectivity = float(repertoire.squeeze()[specified_state])
     # A probability given by the caller belongs to the system's own partition, or to
     # something that only the caller knows.
     exact = mechanism_measure is generalized_intrinsic_difference and (

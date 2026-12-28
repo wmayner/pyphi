@@ -817,12 +817,14 @@ def test_workloads_of_the_mechanisms_add_up_to_the_estimate():
         )
 
 
-def test_mip_search_changes_only_the_estimate_for_the_system():
-    substrate = dense_substrate(8)
-    exact = estimate_analysis(substrate, compute="full")
+@pytest.mark.parametrize(("n_units", "solver"), [(12, "searched"), (13, "upper_bound")])
+def test_mip_search_changes_only_the_estimate_for_a_large_system(n_units, solver):
+    substrate, scope = dense_substrate(n_units), CESScope.up_to_order(1)
+    exact = estimate_analysis(substrate, compute="full", scope=scope)
     with pyphi.config.override(mip_search="UPPER_BOUND"):
-        bound = estimate_analysis(substrate, compute="full")
-    assert bound.system_solver == "upper_bound" != exact.system_solver
+        bound = estimate_analysis(substrate, compute="full", scope=scope)
+    assert exact.system_solver == "searched"
+    assert bound.system_solver == solver
     assert bound.mechanism_solver == exact.mechanism_solver == "fast"
     assert bound.distinction_seconds == exact.distinction_seconds > 0
 

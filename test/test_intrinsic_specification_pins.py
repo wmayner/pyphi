@@ -171,14 +171,13 @@ def test_forward_cause_repertoire_single_state_is_not_a_sweep(monkeypatch):
     assert np.isnan(result).sum() == 3
 
 
-def test_both_sweep_guards_fire_before_the_specified_state_search_runs(monkeypatch):
-    """The intrinsic-information search refuses rather than half-running."""
+def test_a_system_with_too_many_states_is_refused_before_any_is_evaluated(monkeypatch):
     from pyphi.formalism.iit4 import system_intrinsic_specification
     from pyphi.measures.distribution import resolve_mechanism_measure
 
     monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     system = _tiny_system()
-    with pytest.raises(ValueError, match="infeasible"):
+    with pytest.raises(ValueError, match="specified by these 3 units can't be found"):
         system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(

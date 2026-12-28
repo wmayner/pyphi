@@ -53,22 +53,20 @@ SCIENCE = "test/formalism/test_scientific_mutations.py::"
 PHI_TERMS = "formalism/iit4/_phi_terms.py"
 SEARCH = "formalism/iit4/_search.py"
 UPPER_BOUND = "formalism/iit4/_upper_bound_mip.py"
-TERNARY = (
-    "test/formalism/test_upper_bound_mip.py::"
-    "test_a_unit_with_three_states_counts_log2_of_3_bits"
-)
 FAULTS = {
     "normalize ternary cuts as bits": Fault(
         UPPER_BOUND,
-        "tuple(math.log2(size) for size in sizes)",
-        "tuple(1.0 for size in sizes)",
-        TERNARY,
+        "np.log2([sizes[unit] for unit in units])",
+        "np.log2([2 for unit in units])",
+        "test/formalism/test_upper_bound_mip.py::"
+        "test_a_unit_with_three_states_counts_log2_of_3_bits",
     ),
-    "multiply the precision exponent by ten": Fault(
-        UPPER_BOUND,
-        "tol = 10.0 ** -int(config.numerics.precision)",
-        "tol = 10.0 * -int(config.numerics.precision)",
-        TERNARY,
+    "leave out what the least probable effect states could have": Fault(
+        "formalism/iit4/_large_systems.py",
+        "max(limit, second.specification if second else 0.0)",
+        "second.specification if second else 0.0",
+        "test/formalism/test_large_systems.py::"
+        "test_a_noisy_system_has_too_many_states_to_evaluate",
     ),
     "rank nearly tied partitions by rounded values": Fault(
         "formalism/iit4/_minimum.py",

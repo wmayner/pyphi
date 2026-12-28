@@ -372,15 +372,13 @@ def _specified_state_work(
     of the table entries to compute instead, if the connections allow this.
     """
     from pyphi.core._mean_product import multiplications
-    from pyphi.formalism.iit4 import _requires_factored_specification
-    from pyphi.formalism.iit4._upper_bound_mip import estimate_factored_spec_entries
+    from pyphi.formalism.iit4 import _large_systems
 
     sizes = [int(substrate.factored_tpm.alphabet_sizes[u]) for u in units]
     states = math.prod(sizes)
-    entries = products = None
-    if _requires_factored_specification(len(units), states):
-        entries = estimate_factored_spec_entries(substrate, units)
-    else:
+    products = None
+    entries = _large_systems.elimination_entries(substrate, units)
+    if entries is None and not _large_systems.too_large(substrate, units):
         # The effect is compared with the average over all states of the system. Inputs
         # that only one unit has are averaged over beforehand.
         connected = substrate._effective_cm[np.ix_(units, units)] != 0

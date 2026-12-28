@@ -148,8 +148,8 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
       4.0. ``"EXACT"``, or ``"UPPER_BOUND"`` for the faster search, which can miss
       it.
     - ``specified_state_certified``: whether the system's specified state is proven
-      to be the only maximum. Recorded only with ``"UPPER_BOUND"`` for systems with
-      more than 2²⁴ states, where the state is also found by a search.
+      to be the only maximum. Recorded only for systems with more than 2²⁰ states,
+      which are not compared one by one.
     - ``search_domain``: ``"configured"`` if every candidate that the
       configuration allows was considered.
     - ``null_reason``: why φₛ is zero, such as ``"NO_STRONG_CONNECTIVITY"``. It is

@@ -137,7 +137,9 @@ cross-cutting regression gates that small-N unit tests routinely miss:
   `Campaign`, and `save`/`load`.
 - **Zero-tolerance bound and certificate soundness**: `exact <= upper_bound`
   and certified `scoped <= exact` with zero slack, plus persistence of
-  `specified_state_certified` and `partition_score`.
+  `specified_state_certified` and `partition_score`. PyPhi searches systems of up
+  to 12 units exactly even with `mip_search="UPPER_BOUND"`, so a test of the other
+  search on a small system has to lower `_upper_bound_mip.MAX_EXACT_UNITS`.
 - **Estimator parity and base-install gates**: ensures `estimate_analysis`
   accounts for congruent specified-state search, scopes, and `UPPER_BOUND`,
   while `.github/workflows/test.yml` (`test-no-xarray`) enforces zero skips

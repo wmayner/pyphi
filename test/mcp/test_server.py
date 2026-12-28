@@ -21,6 +21,7 @@ pytest.importorskip("mcp")
 
 from pyphi.mcp import content
 from pyphi.mcp import server as srv
+from test.example_substrates import noisy_copy_ring
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -690,13 +691,14 @@ def test_all_distinctions_need_no_specified_state(basic_handle):
     assert result["summary"]["congruence"] == "unresolved"
 
 
-def test_the_summary_says_if_the_partition_is_not_certain_to_be_the_minimum(
-    basic_handle,
-):
+@pytest.mark.usefixtures("fresh_server_state")
+def test_the_summary_says_if_the_partition_is_not_certain_to_be_the_minimum():
+    substrate, state = noisy_copy_ring(13)
+    handle = srv.substrates.add(substrate, "a test")
     request = {"compute": "sia", "mip_search": "UPPER_BOUND"}
-    estimate = srv.estimate_cost(basic_handle, **request)["estimate"]
+    estimate = srv.estimate_cost(handle, **request)["estimate"]
     assert estimate["system_solver"] == "upper_bound"
-    summary = srv.analyze(basic_handle, BASIC_STATE, **request)["summary"]
+    summary = srv.analyze(handle, list(state), **request)["summary"]
     assert summary["mip_search"] == "UPPER_BOUND"
     assert summary["partition_score"] >= 0
     assert "before the ii(s) requirement" in summary["bound_target"]

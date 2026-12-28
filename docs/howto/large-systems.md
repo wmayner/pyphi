@@ -114,7 +114,8 @@ pyphi.estimate_analysis(ring(12), scope=in_region).mechanisms
 The exact search for the minimum partition is out of reach beyond about 20 units. With
 `mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising ones
 and improving them step by step. It works for networks of 100 units and more, if each unit
-has few inputs.
+has few inputs. Systems of up to 12 units are searched exactly anyway, because that takes no
+longer.
 
 ```{code-cell} python
 with pyphi.config.override(mip_search="UPPER_BOUND"):
@@ -128,22 +129,24 @@ This search can miss the minimum partition, and it doesn't tell you when it does
 such a value as an approximation.
 ```
 
-We compared it with the exact search on random systems of 6 to 12 units with
+We compared it with the exact search on random systems of 8 to 16 units with
 $\varphi_s > 0$ ([script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/search_accuracy.py)):
 
 | Network | Minimum partition found |
 | --- | --- |
-| Every unit is an input to every unit | 383 of 398 systems (96%) |
-| Three inputs per unit | 164 of 190 systems (86%) |
+| Every unit is an input to every unit | in 1,246 of 1,247 systems |
+| Three inputs per unit | in 245 of 247 systems |
 
-When it missed the minimum, $\varphi_s$ was usually between a fifth of the true value and
-twice that value, but in one system it was 54 times too high. In the 612 systems with
-$\varphi_s = 0$, it always gave zero.
+In the three others, the normalized $\varphi$ of the partition was up to twice as high as that
+of the minimum partition, and $\varphi_s$ was 0.5 to 1.8 times as high. Larger systems have many
+more partitions, so there the search may miss the minimum more often.
 
 For the state that it reports, `sia.partition_score` is an upper bound on the smallest
 normalized $\varphi$ of any partition, before the intrinsic-information requirement is applied.
-`sia.phi` itself is not a bound in either direction. In a very large system PyPhi also has
-to search for the state that the system specifies. This attribute tells you whether that
+`sia.phi` itself is not a bound in either direction.
+
+A system of more than 20 binary units also has too many states to compare them all. PyPhi
+then finds the state that the system specifies in another way, and tells you whether this
 state is certain:
 
 ```{code-cell} python
@@ -162,9 +165,10 @@ len(ces.distinctions), ces.big_phi
 
 :::{dropdown} If PyPhi can't find the specified state
 The search for the specified state works well for rings, chains and narrow strips, and for
-square grids of up to about 8 × 8 units. In larger networks with many loops it can become too
-large. You can still compute all distinctions, including those that aren't {term}`congruent`
-with the specified state and therefore don't belong to the structure:
+square grids of up to about 8 × 8 units. In larger networks with many loops, its tables can
+become too large, and you get an error. You can still compute all distinctions, including
+those that aren't {term}`congruent` with the specified state and therefore don't belong to
+the structure:
 
 ```python
 pyphi.analyze(network, state, compute="all_distinctions", scope=scope)

@@ -40,6 +40,7 @@ from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.conf import presets
 from pyphi.formalism._ranking import tie_width
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
 from pyphi.macro import coarse_grain
@@ -181,8 +182,9 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
                 assert np.isfinite(ub_res.phi)
                 assert len(ub_res.partition.indices) == 33
         elif n >= 64:
-            # The whole system has too many states.
-            with pytest.raises(ValueError, match=rf"over {n} units.* is infeasible"):
+            # The whole system has too many partitions to compare them all.
+            message = f"partitions of these {n} units is infeasible"
+            with pytest.raises(ValueError, match=message):
                 System(sub, state).sia()
 
 
@@ -400,10 +402,14 @@ def _check_bound_ordering(sub, state, preset):
     with config.override(**preset, parallel=False, progress_bars=False):
         exact = pyphi.analyze(sub, state)
 
-        # (a) UPPER_BOUND MIP partition_score bounds exact partition_score from above
-        # whenever both evaluate the same specified state. The two searches compute φ in
-        # different ways, so it can round to different numbers.
-        with config.override(mip_search="UPPER_BOUND"):
+        # (a) If both searches evaluate the same specified state, the faster one finds
+        # a normalized φ that is at least as large. The two compute φ in different ways,
+        # so it can round to different numbers.
+        with (
+            config.override(mip_search="UPPER_BOUND"),
+            pytest.MonkeyPatch.context() as patch,
+        ):
+            patch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
             ub = pyphi.analyze(sub, state, compute="sia")
         if (
             ub.system_state == exact.sia.system_state
@@ -462,8 +468,8 @@ def test_certificate_flags_separate_positive_and_negative_cases(
         assert full4.big_phi_is_lower_bound is False
         assert scoped4.big_phi <= full4.big_phi
 
-        # Factored UPPER_BOUND on a 26u ring certifies specified_state_certified=True;
-        # exact solver leaves specified_state_certified=None. Both survive save/load.
+        # All states of four units were compared. Those of 26 units weren't, but the
+        # specified state is certain. This is saved with the analysis.
         exact_sia = pyphi.analyze(ring4, st4, compute="sia")
         with config.override(mip_search="UPPER_BOUND"):
             ub26 = pyphi.analyze(ring26, st26, compute="sia")

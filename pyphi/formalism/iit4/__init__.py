@@ -118,6 +118,7 @@ from pyphi.serializable import Serializable
 from pyphi.system import System
 
 from . import _escalation
+from . import _large_systems
 from . import _system_mip
 from . import _tables
 from . import _upper_bound_mip
@@ -134,15 +135,10 @@ its ``config`` and ``provenance`` unset, to be filled in by
 ##############################################################################
 
 
-def _requires_factored_specification(n_units: int, n_states: int) -> bool:
-    """Whether a system has too many units or states for dense repertoires."""
-    return (
-        n_units > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
-        or n_states > ra.MAX_FORWARD_ARRAY_ENTRIES
-    )
-
-
 _BOTH_DIRECTIONS = Direction.both()
+
+MAX_ENUMERATED_PARTITIONS = 10**12
+"""To compare more partitions than this one after the other would take years."""
 
 
 def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Direction, ...]:
@@ -201,23 +197,40 @@ def system_intrinsic_specification(
         many states to compare one by one and is too densely connected for an
         exact search by variable elimination.
     """
-    directions = _resolve_directions(directions)
-    alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
-    n_states = math.prod(int(alphabet_sizes[u]) for u in system.unit_indices)
-    if _requires_factored_specification(len(system.unit_indices), n_states):
-        factored = _upper_bound_mip.factored_system_intrinsic_specification(
-            system,
-            specification_measure=specification_measure,
-            directions=directions,
-        )
-        if factored is not None and factored[1]:
-            return factored[0]
+    return _specify_states(
+        system,
+        specification_measure=specification_measure,
+        directions=_resolve_directions(directions),
+        accept_uncertain=False,
+    )[0]
+
+
+def _specify_states(
+    system: System,
+    *,
+    specification_measure: Any,
+    directions: tuple[Direction, ...],
+    accept_uncertain: bool,
+) -> tuple[SystemStateSpecification, bool | None]:
+    """Return the cause and effect states that a system specifies.
+
+    The second value says whether they are certain. It is ``None`` if all states were
+    compared. ``accept_uncertain`` is whether to return the best states that were found
+    if that isn't possible and it isn't certain that they are the right ones.
+    """
+    found = _large_systems.specified_states(
+        system, specification_measure=specification_measure, directions=directions
+    )
+    too_large = _large_systems.too_large(system.substrate, system.unit_indices)
+    if found is not None and (found.certain or (too_large and accept_uncertain)):
+        return found
+    if too_large:
         raise ValueError(
-            f"exact system-level specified state over {len(system.unit_indices)} "
-            f"units ({n_states:,} states) is infeasible: it exceeds dense and "
-            "bounded-treewidth elimination limits. The distinctions can be computed "
-            "without it, whether or not they are part of the structure, with "
-            "pyphi.analyze(..., compute='all_distinctions') or "
+            f"the states specified by these {len(system)} units can't be found. There "
+            "are too many states to compare them all, and the units are too densely "
+            "connected, or the states too similar in probability, to do without that. "
+            "The distinctions can be computed anyway, whether or not they are part of "
+            "the structure, with pyphi.analyze(..., compute='all_distinctions') or "
             "System.all_distinctions()"
         )
     ii = {
@@ -229,10 +242,10 @@ def system_intrinsic_specification(
         )
         for direction in directions
     }
-    return SystemStateSpecification(
-        cause=ii.get(Direction.CAUSE),
-        effect=ii.get(Direction.EFFECT),
+    state = SystemStateSpecification(
+        cause=ii.get(Direction.CAUSE), effect=ii.get(Direction.EFFECT)
     )
+    return state, None
 
 
 def diagnostic_system_state(
@@ -375,8 +388,8 @@ class SystemIrreducibilityAnalysis(
         How a tie in φₛ among tied specified states was resolved, if there was
         one.
     specified_state_certified : bool or None
-        Whether the specified state of a very large system is proved to be the
-        unique maximum.
+        Whether it is certain that the specified states are the only ones with the
+        greatest intrinsic specification. ``None`` if all states were compared.
     partition_score : float or None
         Normalized φ over the partition before the intrinsic-information
         requirement.
@@ -444,10 +457,9 @@ class SystemIrreducibilityAnalysis(
     """Whether the specified state of a very large system is proved to be the
     unique state of greatest intrinsic specification.
 
-    It is recorded when the states are too many to compare one by one and are
-    searched by variable elimination. ``False`` means that states tie or that the
-    search reached its limit first. ``None`` means that nothing was recorded, as
-    for a search that compares every state.
+    It is recorded for systems with more than 2²⁰ states, whose states are not
+    compared one by one. ``False`` means that states tie, or that another state may
+    be the right one. ``None`` means that all states were compared.
     """
     partition_score: float | None = None
     """Normalized φ over the partition, before the intrinsic-information requirement.
@@ -1264,10 +1276,8 @@ def intrinsic_differentiation_value(
     float
         The intrinsic differentiation, in ibits.
     """
-    units = system.unit_indices
-    return measures.distribution.intrinsic_differentiation(
-        ra.repertoire(system, direction, units, units), state=tuple(specified_state)
-    )
+    selectivity = _large_systems.selectivity(system, direction, tuple(specified_state))
+    return measures.distribution.intrinsic_differentiation(np.array(selectivity), ())
 
 
 def evaluate_partition(
@@ -1700,6 +1710,8 @@ def _search_sia(
     if system_state is not None:
         system_state = prepare_system_state(system, system_state, directions)
 
+    certain: bool | None = None
+
     def null_sia(reasons: list[NullResultReason]) -> NullSystemIrreducibilityAnalysis:
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
@@ -1707,6 +1719,7 @@ def _search_sia(
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
             reasons=reasons,
+            specified_state_certified=certain,
         )
 
     reason = reason_for_zero_phi(system._effective_cm, system.unit_indices)
@@ -1726,28 +1739,15 @@ def _search_sia(
             )
         return found
 
-    n_units = len(system.unit_indices)
     upper_bound = partitions is None and _upper_bound_mip.applies(
-        n_units, partition_scheme, system_measure
+        len(system), partition_scheme, system_measure
     )
-    sizes = system.substrate.factored_tpm.alphabet_sizes
-    n_states = math.prod(int(sizes[unit]) for unit in system.unit_indices)
-    # There are too many states to enumerate.
-    eliminate = upper_bound and n_states > _upper_bound_mip.DENSE_STATE_LIMIT
-    if eliminate and system_state is None:
-        found = _upper_bound_mip.factored_sia(
-            system, specification_measure=specification_measure, directions=directions
-        )
-        if found is not None:
-            if applies_requirement:
-                _apply_ii_cap(found, _alphabet_sizes_unless_binary(system))
-            return finish(found)
-
     if system_state is None:
-        system_state = system_intrinsic_specification(
+        system_state, certain = _specify_states(
             system,
             specification_measure=specification_measure,
             directions=directions,
+            accept_uncertain=upper_bound,
         )
     no_power = _has_no_cause_or_effect(system_state)
     if no_power:
@@ -1771,7 +1771,6 @@ def _search_sia(
         partition_scheme=partition_scheme,
         partitions=partitions,
         upper_bound=upper_bound,
-        eliminate=eliminate,
         no_partitions=null_sia([NullResultReason.NO_VALID_PARTITIONS]),
         parallel_kwargs=conf.parallel_kwargs(
             dict(config.infrastructure.parallel_partition_evaluation), **kwargs
@@ -1780,6 +1779,7 @@ def _search_sia(
 
     def analyze(state: SystemStateSpecification) -> SystemIrreducibilityAnalysis:
         found = find_mip(state)
+        _set(found, "specified_state_certified", certain)
         if applies_requirement:
             _apply_ii_cap(found, _alphabet_sizes_unless_binary(system))
         return found
@@ -1906,16 +1906,15 @@ def _resolve_pair_sias(
             and system_state.cause is not None
             and system_state.effect is not None
         )
-        # A sparse replay can finish at Integration. The next steps still
-        # require the full structure or a canonicalized joint TPM.
-        if composition or len(system.unit_indices) == system.substrate.tpm.n_units:
-            sizes = system.substrate.factored_tpm.alphabet_sizes
-            n_states = math.prod(int(sizes[u]) for u in system.unit_indices)
-            if _requires_factored_specification(len(system.unit_indices), n_states):
-                raise ValueError(
-                    "resolving tied specified states beyond system integration "
-                    "is infeasible above the dense repertoire limit"
-                )
+        # What follows needs the structures, or the TPM of the whole substrate.
+        whole = len(system) == system.substrate.tpm.n_units
+        if (composition or whole) and _large_systems.too_large(
+            system.substrate, system.unit_indices
+        ):
+            raise ValueError(
+                f"choosing between tied specified states of these {len(system)} units "
+                "is infeasible, because there are too many states"
+            )
         if composition:
             winners, violation = _escalate_state_tie_to_composition(
                 system, per_pair_sias, tied_keys
@@ -2088,7 +2087,6 @@ def _find_mip(
     partition_scheme: str,
     partitions: Iterable | None,
     upper_bound: bool,
-    eliminate: bool,
     no_partitions: SystemIrreducibilityAnalysis,
     parallel_kwargs: dict[str, Any],
 ) -> SystemIrreducibilityAnalysis:
@@ -2112,15 +2110,11 @@ def _find_mip(
         The partitions to evaluate, in place of those of the scheme.
     upper_bound : bool
         Whether to use the first method.
-    eliminate : bool
-        Whether the system has too many states for an array over them.
     no_partitions : SystemIrreducibilityAnalysis
         The result if there is no partition.
     parallel_kwargs : dict
         Options of :func:`~pyphi.parallel.map_reduce` for evaluating partitions.
     """
-    if eliminate:
-        return _upper_bound_mip.factored_mip_at_state(system, system_state, directions)
     states = {
         direction: tuple(system_state.require(direction).state)
         for direction in directions
@@ -2172,10 +2166,21 @@ def _find_mip(
             # Every directed set partition disconnects the system. Others may not.
             keep = partial(_disconnects, system)
     if total is not None:
+        if total > MAX_ENUMERATED_PARTITIONS:
+            raise ValueError(
+                f"comparing all {total:.1e} partitions of these {len(system)} units is "
+                "infeasible. The exact search ends at "
+                f"{_system_mip.MAX_UNITS} units. With mip_search='UPPER_BOUND', PyPhi "
+                "looks at some of the partitions only, and may miss the minimum "
+                "partition"
+            )
         _work.charge("system partitions", total)
     selectivity = None
     if _tables.compares_by_gid(system_measure):
-        selectivity = max(_system_mip.selectivities(system, states).values())
+        selectivity = max(
+            _large_systems.selectivity(system, direction, state)
+            for direction, state in states.items()
+        )
     evaluated = search_partitions(
         "system",
         evaluate,

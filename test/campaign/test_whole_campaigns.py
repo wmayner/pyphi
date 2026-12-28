@@ -14,6 +14,7 @@ from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import mechanism_workloads
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.scope import CESScope
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
@@ -266,7 +267,7 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
 
 
 def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_bound(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
     sub = examples.basic_substrate()
     state = (1, 0, 0)
@@ -283,6 +284,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
     with config.override(
         **presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
     ):
+        monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
         ub_sia = System(sub, state).sia()
     assert ub_sia.mip_search == "UPPER_BOUND"
 

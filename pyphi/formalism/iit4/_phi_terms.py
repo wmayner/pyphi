@@ -27,10 +27,10 @@ fraction is one.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from collections.abc import Collection
 from collections.abc import Sequence
 from typing import Any
-from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -47,25 +47,13 @@ EXACT_BELOW = 1e-6
 """φ below this, times the selectivity, is computed from exact fractions."""
 
 
-class ExactRatio(Protocol):
-    """Computes exactly by what factor a target's probability changes."""
+type ExactRatio = Callable[[int, int], tuple[int, int]]
+"""Computes exactly by what factor a target's probability changes.
 
-    def __call__(self, target: int, kept: int) -> tuple[int, int]:
-        """Return the ratio of the unpartitioned to the partitioned probability.
-
-        Parameters
-        ----------
-        target : int
-            The number of the target.
-        kept : int
-            The sources from which it keeps its connection, as a bitmask.
-
-        Returns
-        -------
-        tuple[int, int]
-            Two integers whose ratio is that of the probabilities.
-        """
-        ...
+The arguments are the number of the target and the sources from which it keeps its
+connection, as a bitmask. The ratio of the two integers is that of the unpartitioned to
+the partitioned probability.
+"""
 
 
 def _certain(target: int, kept: int) -> tuple[int, int]:  # noqa: ARG001
@@ -134,10 +122,30 @@ class TargetFactors:
             row[...] = cells.reshape([2 if s in inputs else 1 for s in reversed(given)])
         return table.reshape(len(table), -1)
 
+    def table_over_inputs(
+        self, target: int
+    ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
+        """Return the probability of one target's state for every set of its inputs.
+
+        This is its row of :meth:`table` without the sources that make no difference.
+
+        Returns
+        -------
+        table : numpy.ndarray
+            Entry ``kept`` is the probability if the target keeps the inputs in the
+            bitmask ``kept``.
+        inputs : tuple[int, ...]
+            The inputs, in the order of the bits, by their number among the sources.
+        """
+        unit, state = self._targets[target]
+        cells, inputs = self._tables.subsets(unit, state, dict(self._sources))
+        numbers = {source: i for i, (source, _) in enumerate(self._sources)}
+        return cells, tuple(numbers[source] for source in inputs)
+
     def ratio(self, target: int, kept: int) -> tuple[int, int]:
         """Return the exact ratio of the entries for all sources and for ``kept``.
 
-        This is an :class:`ExactRatio`.
+        This is an :data:`ExactRatio`.
         """
         unit, state = self._targets[target]
         whole = self._tables.fraction(unit, state, dict(self._sources))
@@ -155,6 +163,58 @@ def log2_ratio(numerator: int, denominator: int) -> float:
         return math.log2(numerator / denominator)
     # The quotient could be out of range.
     return math.log2(numerator) - math.log2(denominator)
+
+
+def information_lost(
+    factors: NDArray[np.float64], exact_ratio: ExactRatio
+) -> NDArray[np.float64]:
+    """Return how much less probable each target's state gets if connections are cut.
+
+    Parameters
+    ----------
+    factors : numpy.ndarray
+        Shape ``(targets, sets)``. Entry ``[i, kept]`` is the probability of target i's
+        state when it keeps its connections from ``kept``, and the last entry of a row is
+        the one with all connections. All of them are positive, but they can be too small
+        for a float.
+    exact_ratio : ExactRatio
+        Computes the ratio of a target's factors without rounding.
+
+    Returns
+    -------
+    numpy.ndarray
+        The binary logarithm of the ratio of the last entry in the row to each entry.
+    """
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        bits = np.log2(factors[:, -1:] / factors)
+    # Floats below the smallest normal one have fewer digits.
+    small = factors.min(axis=1) < numerics.SMALLEST_NORMAL
+    for target in np.flatnonzero(small).tolist():
+        ratios = (exact_ratio(target, kept) for kept in range(factors.shape[1]))
+        bits[target] = [log2_ratio(*ratio) for ratio in ratios]
+    return bits
+
+
+def rounding_error(
+    largest: NDArray[np.float64], selectivity: float, n_roundings: int
+) -> float:
+    """Return how far a sum of one term per target can be off.
+
+    Parameters
+    ----------
+    largest : numpy.ndarray
+        For each target, the largest absolute value of :func:`information_lost`.
+    selectivity : float
+        The selectivity π, which scales every term.
+    n_roundings : int
+        The largest number of rounded operations by which a probability was averaged.
+    """
+    # A ratio has the roundings of two averages and of the division. The logarithm, the
+    # product and the sum are off by a few times the last digit of their values.
+    n = len(largest)
+    ratios = n * (2 * n_roundings + 2) / math.log(2)
+    sums = (n + 8) * float(largest.sum())
+    return UNIT_ROUNDOFF * selectivity * (ratios + sums)
 
 
 def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float:
@@ -271,31 +331,17 @@ class PhiTerms:
 
         Parameters
         ----------
-        factors : numpy.ndarray
-            Shape ``(targets, 2**sources)``. Entry ``[i, kept]`` is the probability
-            of target i's state when it keeps its connections from ``kept``. All of
-            them are positive, but they can be too small for a float.
+        factors, exact_ratio
+            As for :func:`information_lost`, with the sets of sources as bitmasks.
         selectivity : float
             The selectivity π.
         n_roundings : int
             The largest number of rounded operations by which a factor was averaged.
-        exact_ratio : ExactRatio
-            Computes the ratio of a target's factors without rounding.
         """
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            bits = np.log2(factors[:, -1:] / factors)
-        # Floats below the smallest normal one have fewer digits.
-        small = factors.min(axis=1) < numerics.SMALLEST_NORMAL
-        for target in np.flatnonzero(small).tolist():
-            ratios = (exact_ratio(target, kept) for kept in range(factors.shape[1]))
-            bits[target] = [log2_ratio(*ratio) for ratio in ratios]
-        table = selectivity * bits
-        # A ratio has the roundings of two averages and of the division. The logarithm,
-        # the product and the sum are off by a few times the last digit of their values.
-        n = len(factors)
-        ratios = selectivity * n * (2 * n_roundings + 2) / math.log(2)
-        sums = (n + 8) * float(np.abs(table).max(axis=1).sum())
-        return cls(table, selectivity, UNIT_ROUNDOFF * (ratios + sums), exact_ratio)
+        bits = information_lost(factors, exact_ratio)
+        largest = np.abs(bits).max(axis=1)
+        rounding = rounding_error(largest, selectivity, n_roundings)
+        return cls(selectivity * bits, selectivity, rounding, exact_ratio)
 
     @classmethod
     def zero(cls, n_targets: int, n_sets: int) -> PhiTerms:
@@ -470,7 +516,9 @@ __all__ = [
     "PhiTerms",
     "TargetFactors",
     "exact_phi",
+    "information_lost",
     "log2_ratio",
     "phi_terms",
+    "rounding_error",
     "severed_weight",
 ]

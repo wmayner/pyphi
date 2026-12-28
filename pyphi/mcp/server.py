@@ -371,7 +371,8 @@ def analyze(
     mip_search : str, optional
         ``"EXACT"``, the default, or ``"UPPER_BOUND"``, a heuristic search for IIT 4.0
         systems that are too large for the exact one. It can miss the minimum partition,
-        and its φₛ is not a bound in either direction.
+        and its φₛ is not a bound in either direction. Systems of up to 12 units are
+        searched exactly in any case.
     confirm_large : bool
         Whether to run an analysis that is estimated to take more than five minutes on
         one core. Otherwise it is refused. If all units are connected, this begins at 9

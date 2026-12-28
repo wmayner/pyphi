@@ -436,7 +436,6 @@ class TestByOrder:
         [
             {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
             {"distinction_phi_normalization": "NONE"},
-            {"mip_search": "UPPER_BOUND"},
             {"mip_tie_resolution": ("NEGATIVE_PHI",)},
         ],
     )

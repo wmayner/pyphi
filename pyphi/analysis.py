@@ -389,7 +389,8 @@ class AnalysisRequest:
     grains : SearchBounds or None
         The limits of a search over grains. None stands for the analysis of one system.
     mip_search : {"EXACT", "UPPER_BOUND"} or None
-        How to search for minimum partitions. None stands for the active configuration.
+        How to search for the minimum partition of the system. None stands for the
+        active configuration.
 
     Raises
     ------

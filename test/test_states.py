@@ -14,6 +14,7 @@ from pyphi import serialize
 from pyphi.actual import Transition
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.exceptions import InvalidTPM
+from pyphi.formalism.iit4 import _large_systems
 from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.measures.distribution import absolute_information_density
 from pyphi.measures.protocols import MeasureRegistry
@@ -348,8 +349,9 @@ def test_wrong_pin_type_identifies_the_expected_specification():
             system.sia(system_state=(0, 0, 0))
 
 
-def test_sparse_replay_checks_all_tied_states_before_scoring(monkeypatch):
-    monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 4)
+def test_all_given_states_are_checked_before_the_search(monkeypatch):
+    monkeypatch.setattr(_large_systems, "MAX_COMPARED_STATES", 1)
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
     with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", parallel=False):
         t = np.array([[0.875, 0.125], [0.125, 0.875]])
         system = System(Substrate.from_factors([t] * 3, [(2,), (0,), (1,)]), (1, 0, 1))
@@ -363,9 +365,9 @@ def test_sparse_replay_checks_all_tied_states_before_scoring(monkeypatch):
         assert replay.cause.selectivity == result.cause.selectivity
 
         def unexpected(*args, **kwargs):
-            pytest.fail("a malformed state reached sparse scoring")
+            pytest.fail("the search began with a malformed state")
 
-        monkeypatch.setattr(_upper_bound_mip, "factored_mip_at_state", unexpected)
+        monkeypatch.setattr(_upper_bound_mip, "find_system_mip", unexpected)
         for positions in [(-1, 1, 0), (2, 1, 0), (0, 1), (1, 1, 0, 0)]:
             other = replace(cause, state=positions, _ties=())
             tied = replace(cause, _ties=(cause, other))
