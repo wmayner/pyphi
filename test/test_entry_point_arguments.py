@@ -321,31 +321,3 @@ def test_actual_star_exports_its_event_functions():
         "true_ces",
     ]:
         assert name in actual.__all__
-
-
-@pytest.mark.parametrize(
-    "name", ["all_sias", "irreducible_sias", "complexes", "maximal_complex"]
-)
-def test_module_complex_functions_match_the_substrate_methods(name):
-    import inspect
-
-    from pyphi import substrate as substrate_module
-
-    function = getattr(substrate_module, name)
-    method = getattr(pyphi.Substrate, name)
-    function_parameters = inspect.signature(function).parameters
-    assert function_parameters["candidates"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert (
-        list(function_parameters)[2:] == list(inspect.signature(method).parameters)[2:]
-    )
-
-
-def test_module_complexes_takes_formalism():
-    from pyphi import substrate as substrate_module
-
-    s = examples.basic_substrate()
-    with pyphi.config.override(**pyphi.iit4_2026):
-        expected = s.complexes((1, 0, 0), formalism="IIT_3_0")
-        found = substrate_module.complexes(s, (1, 0, 0), formalism="IIT_3_0")
-    assert [c.phi for c in found] == [c.phi for c in expected]
-    assert [c.unit_indices for c in found] == [c.unit_indices for c in expected]

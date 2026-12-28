@@ -473,7 +473,7 @@ def setup_complexes():
     """One SIA per candidate system (complexes-sweep shape)."""
     import pyphi
     from pyphi import examples
-    from pyphi.substrate import _resolved_sia
+    from pyphi._substrate_search import _resolved_sia
     from pyphi.substrate import possible_complexes
 
     substrate = examples.rule154_substrate()

@@ -45,7 +45,6 @@ from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as _ra
 from pyphi.direction import Direction
 from pyphi.formalism import queries
-from pyphi.substrate import all_sias
 
 BINARY = [
     ("basic", examples.basic_substrate, (1, 0, 0)),
@@ -58,7 +57,7 @@ BINARY = [
 
 def study_a(substrate, state) -> dict:
     """complexes()/major_complex: n(n-1) ceiling vs candidate phi_s (n>=2)."""
-    sias = all_sias(substrate, state)
+    sias = substrate.all_sias(state)
     cands = [(len(s.unit_indices), float(s.phi)) for s in sias if s.unit_indices]
     if not cands:
         return {"candidates": 0}

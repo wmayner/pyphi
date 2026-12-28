@@ -6,7 +6,6 @@ from pyphi import validate
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.models.complex import Complex
 from pyphi.models.complex import ExcludedCandidate
-from pyphi.substrate import irreducible_sias
 from test.conftest import IIT_4_CONFIG
 
 
@@ -55,7 +54,7 @@ def test_excluded_candidate_json_round_trip():
 def _basic_sia():
     """Return (substrate, a real irreducible SIA) under IIT 4.0 defaults."""
     substrate = examples.basic_substrate()
-    sias = irreducible_sias(substrate, (1, 0, 0))
+    sias = substrate.irreducible_sias((1, 0, 0))
     return substrate, sias[0]
 
 

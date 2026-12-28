@@ -1,9 +1,9 @@
 # substrate.py
 """The substrate: a network of units and their transition probabilities.
 
-Every analysis starts from a :class:`Substrate`. This module also has the functions that
-search a substrate for its complexes, such as :func:`complexes`. They are methods of the
-class as well.
+Every analysis starts from a :class:`Substrate`. Its method
+:meth:`~Substrate.complexes` finds the systems that are complexes.
+:func:`possible_complexes` gives the systems that this method compares.
 """
 
 from __future__ import annotations
@@ -22,20 +22,13 @@ import numpy as np
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
+from . import _substrate_search
 from . import connectivity
 from . import convert
 from . import utils
 from . import validate
-from ._substrate_search import _candidate_systems  # noqa: F401
-from ._substrate_search import _evaluate_candidates  # noqa: F401
-from ._substrate_search import _resolved_sia  # noqa: F401
-from ._substrate_search import all_sias
-from ._substrate_search import complexes
-from ._substrate_search import irreducible_sias
-from ._substrate_search import maximal_complex
 from ._substrate_search import possible_complexes
 from ._substrate_search import reachable_systems
-from .condensation import _sia_unit_indices  # noqa: F401
 from .core.tpm import _display
 from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
@@ -545,13 +538,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
         return tuple(filter(irreducible, utils.powerset(units, max_size=max_order)))
 
-    # ---- substrate-level analysis ----
-    #
-    # Thin convenience methods that delegate to the formalism-agnostic
-    # module-level functions defined below. ``sia`` and ``ces`` construct
-    # a :class:`pyphi.system.System` over the requested node subset; the
-    # remaining methods (``all_sias``, ``irreducible_sias``, ``complexes``,
-    # ``maximal_complex``) walk the candidate space.
+    # ---- analysis ----
 
     def sia(
         self,
@@ -642,9 +629,12 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         ----------
         state : Sequence
             The current state of every unit, in order.
-        candidates : Iterable of Sequence of int or str, optional
-            The systems to evaluate, each as a set of units. By default, all of them,
-            except for some that must have φₛ = 0.
+        candidates : Iterable, optional
+            The systems to evaluate. Each is a set of units, by index or label, or a
+            :class:`~pyphi.system.System` of this substrate in this state, which keeps
+            its partition and background conditioning. Those with the same units are
+            evaluated once. By default, all systems are evaluated, up to 2ⁿ − 1 for n
+            units, except for some that must have φₛ = 0.
         formalism : str, optional
             An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
         parallel : bool, optional
@@ -658,7 +648,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         list[SystemIrreducibilityAnalysis]
             The analysis of each system.
         """
-        return all_sias(
+        return _substrate_search.all_sias(
             self,
             state,
             candidates=candidates,
@@ -693,7 +683,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         list[SystemIrreducibilityAnalysis]
             The analysis of each system.
         """
-        return irreducible_sias(
+        return _substrate_search.irreducible_sias(
             self,
             state,
             candidates=candidates,
@@ -715,7 +705,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         The system with the largest φₛ is a complex. All systems that share units with
         it are excluded, and the rule is applied again to the rest (Albantakis et al.
-        2023, Eq. 25).
+        2023, Eq. 25). The complexes therefore do not overlap.
 
         Parameters
         ----------
@@ -728,13 +718,19 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         -------
         Complexes
             A tuple of the complexes, from the largest φₛ to the smallest. It is empty if
-            no system has φₛ > 0. Its ``ties`` attribute lists systems that share units
-            and tied, so that none of them is a complex.
+            no system has φₛ > 0. The ``excluded`` attribute of each complex lists the
+            systems that overlap it. The ``ties`` attribute of the tuple lists systems
+            that share units and tied, so that none of them is a complex.
 
         Notes
         -----
-        Up to ``2**n - 1`` systems are analyzed for ``n`` units. See :func:`complexes`
-        for what happens if several systems tie.
+        If systems that share units tie for the largest φₛ, the one with the largest Φ
+        is the complex, which requires computing their cause-effect structures. If Φ
+        also ties, none of them is a complex. IIT 3.0 has no rule for ties, so there
+        none of the tied systems is a complex.
+
+        Up to 2ⁿ − 1 systems are analyzed for n units. Give ``candidates`` to consider
+        fewer. The result then depends on which ones you give.
 
         Examples
         --------
@@ -745,7 +741,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         (2,) 0.2122
         (0, 1) 0.0405
         """
-        return complexes(
+        return _substrate_search.complexes(
             self,
             state,
             candidates=candidates,
@@ -765,6 +761,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     ) -> Any:
         """Find the complex with the largest φₛ in a state.
 
+        This is the first of :meth:`complexes`, and takes as long to compute.
+
         Parameters
         ----------
         state : Sequence
@@ -778,7 +776,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             The complex. If there is none, it has no units and φₛ = 0, and is false in a
             condition such as ``if found:``.
         """
-        return maximal_complex(
+        return _substrate_search.maximal_complex(
             self,
             state,
             candidates=candidates,
@@ -1231,30 +1229,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
 __all__ = [
     "Substrate",
-    "all_sias",
-    "complexes",
-    "irreducible_sias",
-    "maximal_complex",
     "possible_complexes",
     "reachable_systems",
 ]
 
 
-# Keep the public search functions' canonical module as ``pyphi.substrate``
-# so Sphinx autosummary, help(), and pickle attribute them here rather than
-# to the private implementation module ``pyphi._substrate_search``.
-def _set_public_module() -> None:
-    """Show this module as the origin of the search functions."""
-    for fn in (
-        all_sias,
-        complexes,
-        irreducible_sias,
-        maximal_complex,
-        possible_complexes,
-        reachable_systems,
-    ):
-        fn.__module__ = __name__
-
-
-_set_public_module()
-del _set_public_module
+# ``help()`` and the documentation show these functions as part of this module.
+for _function in (possible_complexes, reachable_systems):
+    _function.__module__ = __name__

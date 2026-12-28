@@ -250,7 +250,7 @@ class TestSubstrateMethodsIIT40:
 
     @staticmethod
     def _indices(sia):
-        from pyphi.substrate import _sia_unit_indices
+        from pyphi.condensation import _sia_unit_indices
 
         return _sia_unit_indices(sia)
 

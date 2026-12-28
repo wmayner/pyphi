@@ -175,42 +175,7 @@ def all_sias(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> list[Any]:
-    """Return the irreducibility analysis of every candidate system of a substrate.
-
-    This includes the candidates with φₛ = 0. A candidate with φₛ > 0 is not
-    necessarily a complex; use :func:`complexes` for those.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-    state : tuple
-        The state of the substrate's units.
-    candidates : Iterable, optional
-        The systems to evaluate. Each is a set of units, as indices or labels, or a
-        :class:`~pyphi.system.System` of this substrate in this state, which keeps
-        its partition and background conditioning. Candidates with the same units
-        are evaluated once. Defaults to :func:`possible_complexes`, which leaves out
-        only systems with φₛ = 0.
-    formalism : str or Mapping, optional
-        The version of IIT for this call, as in :func:`pyphi.analyze`. Defaults to
-        the one in the configuration.
-    parallel : bool, optional
-        Whether to evaluate candidates in parallel. Defaults to
-        ``config.infrastructure.parallel_complex_evaluation``.
-    progress : bool, optional
-        Whether to show a progress bar. Defaults to the configuration.
-
-    Returns
-    -------
-    list[SystemIrreducibilityAnalysis]
-        The analysis of each candidate.
-
-    Notes
-    -----
-    There are up to 2ⁿ − 1 candidates for n units. Give ``candidates`` to evaluate
-    fewer.
-    """
+    """See :meth:`~pyphi.substrate.Substrate.all_sias`."""
     from pyphi.conf import presets
 
     with presets.use(formalism):
@@ -295,25 +260,7 @@ def irreducible_sias(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> list[Any]:
-    """Return the irreducibility analysis of every candidate system with φₛ > 0.
-
-    These systems can overlap, so they are not necessarily complexes; use
-    :func:`complexes` for those.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-    state : tuple
-        The state of the substrate's units.
-    candidates, formalism, parallel, progress : optional
-        As in :func:`all_sias`.
-
-    Returns
-    -------
-    list[SystemIrreducibilityAnalysis]
-        The analysis of each candidate with φₛ > 0.
-    """
+    """See :meth:`~pyphi.substrate.Substrate.irreducible_sias`."""
     from pyphi.conf import presets
 
     with presets.use(formalism):
@@ -337,49 +284,7 @@ def complexes(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> Any:
-    """Return the complexes of a substrate in a state.
-
-    The candidate system with the highest φₛ is a complex. Every candidate that shares
-    units with it is excluded, and the rule is repeated among the rest (Albantakis et
-    al. 2023, Eq. 25). The complexes therefore do not overlap.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-    state : tuple
-        The state of the substrate's units.
-    candidates, formalism, parallel, progress : optional
-        As in :func:`all_sias`.
-
-    Returns
-    -------
-    Complexes
-        A tuple of the complexes, from the highest φₛ to the lowest. It is empty if
-        no candidate has φₛ > 0. The ``excluded`` attribute of each complex lists the
-        candidates that overlap it.
-
-    Examples
-    --------
-    >>> from pyphi import examples
-    >>> system = examples.grid3_system()
-    >>> for found in complexes(system.substrate, system.state):
-    ...     print(found.unit_indices, round(found.phi, 3))
-    (2,) 0.07
-    (0,) 0.07
-    (1,) 0.043
-
-    Notes
-    -----
-    If candidates that share units tie for the highest φₛ, the one with the highest Φ
-    is the complex, which requires computing their cause-effect structures. If Φ
-    also ties, none of them is a complex. IIT 3.0 has no rule for ties, so there none
-    of the tied candidates is a complex. In both cases the ``ties`` attribute of the
-    result lists them, also if there are no complexes.
-
-    There are up to 2ⁿ − 1 candidates for n units. Give ``candidates`` to consider
-    fewer. The result then depends on which candidates you give.
-    """
+    """See :meth:`~pyphi.substrate.Substrate.complexes`."""
     from pyphi.conf import presets
     from pyphi.models.complex import Complexes
     from pyphi.models.complex import ExcludedCandidate
@@ -437,25 +342,7 @@ def maximal_complex(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> Any:
-    """Return the complex with the highest φₛ of a substrate in a state.
-
-    This is the first of :func:`complexes`, which takes as long to compute.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-    state : tuple
-        The state of the substrate's units.
-    candidates, formalism, parallel, progress : optional
-        As in :func:`all_sias`.
-
-    Returns
-    -------
-    Complex
-        The complex. If there is none, the object returned has no units and φₛ = 0,
-        and is false in a condition such as ``if found:``.
-    """
+    """See :meth:`~pyphi.substrate.Substrate.maximal_complex`."""
     from pyphi.conf import presets
     from pyphi.models.complex import Complex
     from pyphi.system import System

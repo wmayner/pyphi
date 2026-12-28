@@ -892,13 +892,11 @@ def test_complex_identity_above_needs_the_per_draw_values():
 
 
 def test_complex_phi_samples_are_those_of_each_draws_complex(flipped_copy_posterior):
-    from pyphi.substrate import maximal_complex
-
     with pyphi.config.override(**presets.iit4_2026):
         pp = phi_posterior(flipped_copy_posterior, (1, 0), n_samples=6, seed=11)
         rng = np.random.default_rng(11)
         for units, value in zip(pp.complex_samples, pp.complex_phi_samples, strict=True):
-            found = maximal_complex(flipped_copy_posterior.sample(rng=rng), (1, 0))
+            found = flipped_copy_posterior.sample(rng=rng).maximal_complex((1, 0))
             assert units == tuple(found.unit_indices)
             assert value == (float(found.phi) if found else 0.0)
 

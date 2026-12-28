@@ -7,7 +7,6 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
-from pyphi import substrate as substrate_mod
 from pyphi.substrate import Substrate
 
 
@@ -127,7 +126,7 @@ def test_overlapping_iit3_systems_with_the_same_phi_are_not_complexes():
     substrate = examples.basic_substrate()
     state = (0, 0, 1)
     with config.override(**presets.iit3):
-        result = substrate_mod.complexes(substrate, state)
+        result = substrate.complexes(state)
     assert len(result) == 1
     assert tuple(result[0].unit_indices) == (0, 1, 2)
     assert abs(float(result[0].phi) - 0.1875) < 1e-4
