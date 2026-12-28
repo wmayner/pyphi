@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from numbers import Real
 from typing import Any
 
+from pyphi.display.numbers import format_count
 from pyphi.display.render.html import subscripts
 
 # The columns of result tables, with the symbols of the cards. ``φ_s`` stands for the
@@ -63,7 +64,8 @@ def system_phi_of(df: Any) -> str:
 def hover_text(heading: str, values: Mapping[str, Any]) -> str:
     """Return a heading, and a line for each value that isn't missing, as HTML."""
     lines = [f"<b>{heading}</b>"]
-    for name, value in values.items():
+    for symbol, value in values.items():
+        name = subscripts(symbol)
         if isinstance(value, Real):
             if not math.isnan(value):
                 lines.append(f"{name} = {value:.4g}")
@@ -72,9 +74,13 @@ def hover_text(heading: str, values: Mapping[str, Any]) -> str:
     return "<br>".join(lines)
 
 
-def count(n: int, noun: str, plural: str | None = None) -> str:
-    """Return a number of things as text, such as ``"1 state"`` or ``"2 states"``."""
-    return f"{n:,} {noun if n == 1 else plural or noun + 's'}"
+def count(n: int, noun: str = "", plural: str | None = None) -> str:
+    """Return a number of things as text, such as ``"1 state"`` or ``"2,000 states"``.
+
+    From 10¹² on, it is rounded.
+    """
+    amount = f"{n:,}" if n < 10**12 else format_count(n)
+    return f"{amount} {noun if n == 1 or not noun else plural or noun + 's'}".rstrip()
 
 
 def number(value: float, sign: str = "-") -> str:

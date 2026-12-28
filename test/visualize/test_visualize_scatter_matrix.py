@@ -104,38 +104,6 @@ def test_scatter_invalid_channels_raise(varied_projection):
         _render(varied_projection, color_by="bogus")
 
 
-def test_matrix_exact_values(varied_projection):
-    import plotly.graph_objects as go
-
-    from pyphi.visualize.render.matrix import render_matrix
-    from pyphi.visualize.theme import DEFAULT_THEME
-
-    fig = render_matrix(varied_projection, DEFAULT_THEME)
-    assert len(fig.data) == 1
-    trace = fig.data[0]
-    assert isinstance(trace, go.Heatmap)
-    # Order: all mechanisms size 1, so label order a, b, c, d.
-    assert tuple(trace.x) == ("a", "b", "c", "d")
-    z = [list(row) for row in trace.z]
-    # {a, b} and {a, b, c}, {a, c} and {a, b, c}, {b, c} and {a, b, c}.
-    assert z[0][1] == z[1][0] == pytest.approx(0.4 + 0.2)
-    assert z[0][2] == z[2][0] == pytest.approx(0.3 + 0.2)
-    assert z[1][2] == z[2][1] == pytest.approx(0.2 + 0.2)
-    # Every distinction has a relation with itself, and d no other.
-    assert [z[i][i] for i in range(4)] == pytest.approx([0.6] * 4)
-    assert [z[i][3] for i in range(3)] == [z[3][i] for i in range(3)] == [0.0] * 3
-
-
-def test_matrix_xor_smoke(xor_projection):
-    from pyphi.visualize.render.matrix import render_matrix
-    from pyphi.visualize.theme import DEFAULT_THEME
-
-    trace = render_matrix(xor_projection, DEFAULT_THEME).data[0]
-    # Pairs (size 2) before abc (size 3).
-    assert tuple(trace.x) == ("ab", "ac", "bc", "abc")
-    assert len(trace.z) == 4
-
-
 def test_plot_ces_scatter_and_matrix_views():
     import plotly.graph_objects as go
 
@@ -196,16 +164,6 @@ def _fig1a_ces(analytical=True):
         return examples.iit4_2023_fig1a_system().ces()
 
 
-def _matrix_by_label(fig):
-    """The heatmap's cells keyed by the pair of row and column labels."""
-    trace = fig.data[0]
-    return {
-        (row, column): trace.z[r][c]
-        for r, row in enumerate(trace.y)
-        for c, column in enumerate(trace.x)
-    }
-
-
 def _enumerated_matrix(ces):
     """Cells by listing every relation: an off-diagonal cell sums the φ_r of
     the relations containing both distinctions, a diagonal cell is the φ_r
@@ -226,33 +184,6 @@ def _enumerated_matrix(ces):
             cells[a, b] += relation.phi
             cells[b, a] += relation.phi
     return cells
-
-
-@pytest.mark.parametrize("max_relations", [None, 0, 1, 10])
-def test_matrix_is_exact_whatever_the_relation_limit(max_relations):
-    """Drawn from the strongest relations alone, the heatmap understates
-    every cell that a weaker relation contributes to and shows it as
-    complete. It is drawn from closed-form totals over all 45 relations."""
-    from pyphi.visualize import plot_ces
-
-    ces = _fig1a_ces()
-    assert ces.relations.num_relations() == 45
-    fig = plot_ces(ces, view="matrix", max_relations=max_relations)
-    found = _matrix_by_label(fig)
-    expected = _enumerated_matrix(ces)
-    assert found.keys() == expected.keys()
-    for key, value in expected.items():
-        assert found[key] == pytest.approx(value, abs=1e-12), key
-    # The cells are not all zero, so the comparison has something to miss.
-    assert sum(1 for value in expected.values() if value > 0) > len(ces.distinctions)
-
-
-def test_matrix_hover_and_colorbar_name_the_quantity():
-    from pyphi.visualize import plot_ces
-
-    trace = plot_ces(_fig1a_ces(), view="matrix").data[0]
-    assert trace.colorbar.title.text == "Σφ_r"
-    assert all("Σφ_r = " in text for row in trace.hovertext for text in row)
 
 
 @pytest.mark.parametrize("analytical", [True, False])

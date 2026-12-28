@@ -5,8 +5,6 @@ definition (``test/relations/oracle.py``).
 """
 
 import random
-from fractions import Fraction
-from itertools import combinations
 
 import numpy as np
 import pytest
@@ -30,6 +28,7 @@ from test.relations.oracle import random_specs
 from test.visualize.structures import chosen_structure
 from test.visualize.structures import example_structure
 from test.visualize.structures import faces_by_definition
+from test.visualize.structures import pair_sums_by_definition
 
 # --- Which distinctions include which others --------------------------------
 
@@ -161,20 +160,10 @@ def test_relations_and_their_faces_are_those_of_the_definition(structure):
 def test_sums_over_relations_are_those_of_the_definition(structure):
     projection = project_ces(structure)
     oracle = Oracle(structure.distinctions)
-    n = len(projection.nodes)
-    pairs = np.array([[Fraction(0)] * n for _ in range(n)])
-    for members, relation in oracle.relations.items():
-        for i, j in combinations(sorted(members), 2):
-            pairs[i, j] += relation["phi"]
-            pairs[j, i] += relation["phi"]
-        if len(members) == 1:
-            (i,) = members
-            pairs[i, i] += relation["phi"]
-    found = projection.pair_sum_phi
-    assert found == pytest.approx(pairs.astype(float), rel=1e-12, abs=0)
-    assert projection.related == {
-        i for i in range(n) if any(pairs[i, j] for j in range(n) if j != i)
-    }
+    pairs = pair_sums_by_definition(structure)
+    assert projection.pair_sum_phi == pytest.approx(pairs, rel=1e-12, abs=0)
+    np.fill_diagonal(pairs, 0)
+    assert projection.related == set(np.flatnonzero(pairs.any(axis=1)))
     assert [node.sum_phi_relations for node in projection.nodes] == pytest.approx(
         [float(total) for total in oracle.sum_phi_by_distinction()], rel=1e-12
     )

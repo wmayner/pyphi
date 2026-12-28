@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
 
+from pyphi.display.render.html import subscripts
 from pyphi.models.fmt import fmt_units
+from pyphi.visualize._labels import count
+
+if TYPE_CHECKING:
+    from pyphi.visualize.projection import CESProjection
 
 CHANNEL_TITLES = {"phi": "φ", "sum_phi_relations": "Σφ_r"}
 
@@ -107,6 +114,67 @@ def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
             f"expected any of {expected}"
         )
     return names
+
+
+def structure_title(projection: CESProjection, shown: int | None = None) -> str:
+    """Return the numbers of distinctions and relations, as the title of a figure.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure.
+    shown : int, optional
+        How many relations the figure shows, if not all of them.
+    """
+    title = count(len(projection.nodes), "distinction")
+    total = projection.num_relations
+    if total:
+        strongest = "" if shown is None or shown >= total else f"strongest {shown:,} of "
+        title += f", {strongest}{count(total, 'relation')}"
+    return title
+
+
+def color_scale(
+    values: Sequence[float],
+    title: str,
+    scale: Any,
+    show: bool = True,
+    all_values: Sequence[float] | None = None,
+    **bar: Any,
+) -> dict[str, Any]:
+    """Return the options that color markers or lines by their values, from 0 up.
+
+    Parameters
+    ----------
+    values : sequence of float
+        The values.
+    title : str
+        What they are, for the color bar.
+    scale : Any
+        A color scale of Plotly.
+    show : bool, optional
+        Whether to draw the color bar. Default True.
+    all_values : sequence of float, optional
+        The values that the scale has to cover, if others share it.
+    **bar : Any
+        More options of the color bar.
+    """
+    finite = [
+        v for v in (values if all_values is None else all_values) if math.isfinite(v)
+    ]
+    return {
+        "color": values,
+        "colorscale": scale,
+        "cmin": 0,
+        "cmax": max(finite, default=0) or 1,
+        "showscale": show,
+        "colorbar": {
+            "title": {"text": subscripts(title)},
+            "x": 1,
+            "exponentformat": "power",
+            **bar,
+        },
+    }
 
 
 def purview_labels(projection: Any, node: Any) -> tuple[str, str]:

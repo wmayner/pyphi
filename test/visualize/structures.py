@@ -3,7 +3,10 @@
 Tests of the plots read the data back from a figure and compare them with these.
 """
 
+from fractions import Fraction
 from itertools import combinations
+
+import numpy as np
 
 import pyphi
 from pyphi import examples
@@ -55,3 +58,17 @@ def faces_by_definition(ces):
         for members in combinations(range(len(sides)), size)
         if frozenset.intersection(*(sides[i] for i in members))
     }
+
+
+def pair_sums_by_definition(ces):
+    """Return the sum of φ_r over the relations that contain two given distinctions.
+
+    The diagonal of the array holds the φ_r of each distinction's relation with itself.
+    """
+    n = len(ces.distinctions)
+    sums = np.array([[Fraction(0)] * n for _ in range(n)])
+    for members, relation in Oracle(ces.distinctions).relations.items():
+        pairs = [(i, j) for i in members for j in members if i != j]
+        for pair in pairs or [tuple(members) * 2]:
+            sums[pair] += relation["phi"]
+    return sums.astype(float)
