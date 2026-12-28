@@ -20,6 +20,7 @@ pytest.importorskip("mcp")
 
 import anyio
 
+from pyphi.mcp import _state
 from pyphi.mcp import content
 from pyphi.mcp import server as srv
 from test.example_substrates import noisy_copy_ring
@@ -526,7 +527,7 @@ class TestCampaignTools:
         prepared = srv.prepare_campaign(
             handles=[handle],
             states="all",
-            formalisms=["IIT_4_0_2026"],
+            formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
             directory=str(directory),
             jobs=2,
         )
@@ -551,8 +552,9 @@ class TestCampaignTools:
         assert not st["status"]["pending"]
 
         collected = srv.collect_campaign(directory=str(directory))
-        assert "result_ref" in collected
-        assert collected["rows"] >= 1
+        table = _state.get_result(collected["result_ref"]).df
+        assert len(table) == collected["rows"] >= 1
+        assert set(table["formalism"]) == {"IIT_4_0_2023", "IIT_4_0_2026"}
 
 
 class TestCESCampaignTools:

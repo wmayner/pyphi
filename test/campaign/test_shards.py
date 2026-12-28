@@ -16,6 +16,8 @@ from pyphi.conf import presets
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
 from pyphi.cost import partition_sweep_count
+from pyphi.cost import round_memory_bytes
+from pyphi.cost import shard_memory_bytes
 from pyphi.direction import Direction
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
@@ -78,6 +80,8 @@ def test_short_tasks_have_a_part_of_the_partitions_of_a_purview(settings):
             if spec.kind == "partition_range":
                 key = spec.mechanism, spec.direction, spec.purview
                 ranges.setdefault(key, []).append(spec.partitions)
+                memory = shard_memory_bytes(2 ** len(spec.purview))
+                assert spec.memory_bytes == round_memory_bytes(memory) > 0
         assert len(ranges[(0, 1, 2), "EFFECT", (0, 1, 2)]) > 1
         for (mechanism, _, purview), found in ranges.items():
             _assert_covered(found, partition_sweep_count(len(mechanism), len(purview)))
@@ -197,9 +201,6 @@ def test_packing_never_mixes_memory_classes():
 def test_memory_classes_stratify_purview_ranges():
     """Purview-range shards carry the memory of their own purviews, not the
     global maximum. There are only as many as the work in each group needs."""
-    from pyphi.cost import round_memory_bytes
-    from pyphi.cost import shard_memory_bytes
-
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         # Longer than any single purview takes, but shorter than any whole
         # mechanism, so that the purviews are divided (rung 2).

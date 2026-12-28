@@ -35,6 +35,19 @@ def test_create_substrate_matches_substrate_modeler(config_id):
     assert np.allclose(native, reference, atol=1e-12)
 
 
+def test_a_function_of_your_own_can_depend_on_a_unit_without_a_weight():
+    """PyPhi doesn't know which units it reads, so it tries the states of all."""
+
+    def follow_the_last(element, weights, state):
+        return 0.1 + 0.8 * state[-1]
+
+    weights = np.zeros((3, 3))
+    tpm = build_tpm(follow_the_last, weights)
+    assert tpm[0, 0, :, 0] == pytest.approx([0.1, 0.9])
+    with pytest.raises(ValueError, match="omits C -> A"):
+        build_substrate(follow_the_last, weights)
+
+
 def test_every_paper_mechanism_has_a_golden():
     """The matching-paper mechanisms must all appear in a golden config."""
     used = set()

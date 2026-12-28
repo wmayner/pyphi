@@ -255,6 +255,14 @@ def test_the_pool_of_other_code_still_works_after_a_parallel_computation():
     pool.shutdown()
 
 
+@pytest.mark.parametrize("workers", [2, 3])
+def test_no_more_processes_are_used_than_the_option_allows(workers):
+    with config.override(parallel_workers=workers):
+        processes = set(_in_processes([0.1] * 20, chunksize=1))
+    assert os.getpid() not in processes
+    assert len(processes) <= workers
+
+
 def test_workers_follow_the_caller_to_another_folder(tmp_path, monkeypatch):
     for name in ("monday", "tuesday"):
         (tmp_path / name).mkdir()

@@ -95,6 +95,24 @@ def test_relabel_round_trip(grid3_ces, relabeled):
     assert structure_signature(back) == structure_signature(grid3_ces)
 
 
+@pytest.mark.parametrize("direction", pyphi.Direction.both())
+def test_a_renumbered_partition_gives_the_same_phi_in_the_renumbered_network(
+    relabeled, direction
+):
+    system = es.permuted_system(examples.grid3_system(), PERM)
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        for distinction in relabeled.distinctions:
+            found = distinction[direction]
+            again = system.evaluate_partition(
+                direction,
+                found.mechanism,
+                found.purview,
+                found.partition,
+                state=found.specified_state,
+            )
+            assert again.phi == pytest.approx(found.phi)
+
+
 def test_identity_relabel_is_signature_noop(grid3_ces):
     identity = {i: i for i in range(3)}
     assert structure_signature(grid3_ces.relabel(identity)) == structure_signature(
