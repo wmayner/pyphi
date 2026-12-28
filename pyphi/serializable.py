@@ -59,6 +59,7 @@ class Serializable:
         obj = serialize.load(target, format=format)
         if not isinstance(obj, cls):
             raise TypeError(
-                f"{target!r} contains a {type(obj).__name__}, not a {cls.__name__}"
+                f"{target!r} contains an object of type {type(obj).__name__}, "
+                f"not {cls.__name__}"
             )
         return obj

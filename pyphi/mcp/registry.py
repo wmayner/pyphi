@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import threading
 from collections import OrderedDict
 from collections.abc import Collection
 from collections.abc import Hashable
@@ -104,7 +105,8 @@ class Registry:
     """A limited number of objects, each stored under a short handle.
 
     When there are more than the limit, the object that was used least recently is
-    dropped. :meth:`entry` and :meth:`find` count as use.
+    dropped. :meth:`entry` and :meth:`find` count as use. Several threads can use a
+    registry at the same time.
 
     Parameters
     ----------
@@ -148,6 +150,7 @@ class Registry:
         self._by_key: dict[Hashable, str] = {}
         self._dropped: OrderedDict[str, tuple[str, str]] = OrderedDict()
         self._counter = itertools.count(1)
+        self._lock = threading.RLock()
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -157,14 +160,16 @@ class Registry:
 
     def handles(self) -> list[str]:
         """Return the handles of all objects, the most recently used first."""
-        return list(reversed(self._entries))
+        with self._lock:
+            return list(reversed(self._entries))
 
     def items(self) -> list[tuple[str, Entry]]:
         """Return the handle and entry of each object, the most recently used first.
 
         This does not count as use.
         """
-        return list(reversed(self._entries.items()))
+        with self._lock:
+            return list(reversed(self._entries.items()))
 
     def add(
         self,
@@ -200,18 +205,21 @@ class Registry:
         The new object and the pinned ones are never dropped here, so there can be more
         objects than the limit if many are pinned.
         """
-        handle = f"{self.prefix}{next(self._counter)}"
-        self._entries[handle] = Entry(value, origin, key, dict(info))
-        if key is not None:
-            self._by_key[key] = handle
-        excess = len(self._entries) - self.limit
-        if excess > 0:
-            candidates = [
-                held for held in self._entries if held != handle and held not in pinned
-            ]
-            for held in candidates[:excess]:
-                self.drop(held, EVICTED)
-        return handle
+        with self._lock:
+            handle = f"{self.prefix}{next(self._counter)}"
+            self._entries[handle] = Entry(value, origin, key, dict(info))
+            if key is not None:
+                self._by_key[key] = handle
+            excess = len(self._entries) - self.limit
+            if excess > 0:
+                candidates = [
+                    held
+                    for held in self._entries
+                    if held != handle and held not in pinned
+                ]
+                for held in candidates[:excess]:
+                    self.drop(held, EVICTED)
+            return handle
 
     def find(self, key: Hashable) -> str | None:
         """Return the handle of the object that was stored with ``key``, or ``None``.
@@ -223,10 +231,11 @@ class Registry:
         key : Hashable
             What identifies the call that created it.
         """
-        handle = self._by_key.get(key)
-        if handle is not None:
-            self._entries.move_to_end(handle)
-        return handle
+        with self._lock:
+            handle = self._by_key.get(key)
+            if handle is not None:
+                self._entries.move_to_end(handle)
+            return handle
 
     def entry(self, handle: Any) -> Entry:
         """Return the entry for a handle, and count it as used.
@@ -247,11 +256,12 @@ class Registry:
             If there is no such object. The message says whether it was dropped, and if
             so, how to get it back.
         """
-        entry = self._entries.get(handle) if isinstance(handle, str) else None
-        if entry is None:
-            raise UnknownHandle(self._missing(handle))
-        self._entries.move_to_end(handle)
-        return entry
+        with self._lock:
+            entry = self._entries.get(handle) if isinstance(handle, str) else None
+            if entry is None:
+                raise UnknownHandle(self._missing(handle))
+            self._entries.move_to_end(handle)
+            return entry
 
     def drop(self, handle: str, reason: str = FORGOTTEN) -> bool:
         """Drop an object, and remember how it was created.
@@ -270,22 +280,24 @@ class Registry:
         bool
             Whether there was such an object.
         """
-        entry = self._entries.pop(handle, None)
-        if entry is None:
-            return False
-        if entry.key is not None and self._by_key.get(entry.key) == handle:
-            del self._by_key[entry.key]
-        self._dropped[handle] = (reason, entry.origin)
-        while len(self._dropped) > MAX_DROPPED_RECORDS:
-            self._dropped.popitem(last=False)
-        return True
+        with self._lock:
+            entry = self._entries.pop(handle, None)
+            if entry is None:
+                return False
+            if entry.key is not None and self._by_key.get(entry.key) == handle:
+                del self._by_key[entry.key]
+            self._dropped[handle] = (reason, entry.origin)
+            while len(self._dropped) > MAX_DROPPED_RECORDS:
+                self._dropped.popitem(last=False)
+            return True
 
     def reset(self) -> None:
         """Drop all objects, forget how they were created, and start numbering again."""
-        self._entries.clear()
-        self._by_key.clear()
-        self._dropped.clear()
-        self._counter = itertools.count(1)
+        with self._lock:
+            self._entries.clear()
+            self._by_key.clear()
+            self._dropped.clear()
+            self._counter = itertools.count(1)
 
     def _missing(self, handle: Any) -> str:
         """Return the message for a handle that does not refer to any object."""

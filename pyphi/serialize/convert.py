@@ -1887,6 +1887,7 @@ def _register_causal_link() -> None:
 def _register_account() -> None:
     from pyphi.models.actual_causation import Account
     from pyphi.models.actual_causation import DirectedAccount
+    from pyphi.models.actual_causation import Event
 
     _ENCODERS[Account] = lambda a: schema.AccountSchema(
         causal_links=tuple(to_schema(link) for link in a)
@@ -1899,6 +1900,10 @@ def _register_account() -> None:
     )
     _DECODERS[schema.DirectedAccountSchema] = lambda s: DirectedAccount(
         [from_schema(link) for link in s.causal_links]
+    )
+    _ENCODERS[Event] = lambda e: schema.EventSchema(*map(to_schema, e))
+    _DECODERS[schema.EventSchema] = lambda s: Event(
+        from_schema(s.actual_cause), from_schema(s.actual_effect)
     )
 
 

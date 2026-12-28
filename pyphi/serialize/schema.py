@@ -637,6 +637,11 @@ class DirectedAccountSchema(msgspec.Struct, frozen=True, tag="directed_account")
 AccountAnySchema = AccountSchema | DirectedAccountSchema
 
 
+class EventSchema(msgspec.Struct, frozen=True, tag="event"):
+    actual_cause: CausalLinkSchema
+    actual_effect: CausalLinkSchema
+
+
 class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia", omit_defaults=True):
     alpha: NumberSchema | None
     direction: DirectionSchema | None
@@ -1148,6 +1153,7 @@ Schema = (
     | CausalLinkSchema
     | AccountSchema
     | DirectedAccountSchema
+    | EventSchema
     | AcSIASchema
     | ComplexSchema
     | ComplexesSchema

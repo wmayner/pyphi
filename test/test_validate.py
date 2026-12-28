@@ -180,6 +180,8 @@ def test_validate_unit_labels():
         validate.unit_labels(["A", "A"], (0, 1))
     with pytest.raises(ValueError, match="unique"):
         validate.unit_labels(["A", "B"], (0, 0))
+    with pytest.raises(ValueError, match="nonempty"):
+        validate.unit_labels(["A", ""], (0, 1))
 
 
 @pytest.mark.parametrize("alphabets", [(2, 2, 2, 2), (2, 3, 2), (3, 3, 3)])

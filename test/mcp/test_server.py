@@ -7,6 +7,7 @@ and reference material.
 
 import asyncio
 import importlib.util
+import re
 
 import numpy as np
 import pytest
@@ -135,10 +136,12 @@ def test_inspect_serializes_sia(basic_handle):
     assert detail["serialized"] is not None
 
 
-def test_detail_full_embeds_serialization(basic_handle):
-    result = srv.analyze(basic_handle, BASIC_STATE, detail="full")
-    assert result["serialized"] is not None
-    assert len(result["serialized"]) > 0
+def test_detail_full_returns_the_complete_analysis(basic_handle):
+    out = srv.analyze(basic_handle, BASIC_STATE, detail="full")
+    loaded = pyphi.serialize.loads(out["serialized"].encode())
+    expected = pyphi.analyze(pyphi.examples.basic_substrate(), BASIC_STATE)
+    assert loaded == expected
+    assert loaded.sia == expected.sia
 
 
 def test_build_substrate_from_tpm():
@@ -277,9 +280,14 @@ def test_analyze_parallel_matches_sequential(basic_handle, forced_dispatch):
     assert result["summary"]["big_phi"] == pytest.approx(BASIC_BIG_PHI)
 
 
-def test_analyze_parallel_unknown_level_errors(basic_handle):
+@pytest.mark.parametrize("reused", [False, True])
+def test_analyze_checks_the_parallel_arguments(basic_handle, reused):
+    if reused:
+        srv.analyze(basic_handle, BASIC_STATE)
     with pytest.raises(ValueError, match="Unknown parallel level"):
         srv.analyze(basic_handle, BASIC_STATE, parallel=["bogus"])
+    with pytest.raises(ValueError, match="parallel_workers must not be 0"):
+        srv.analyze(basic_handle, BASIC_STATE, workers=0)
 
 
 def _call_tool(name, arguments):
@@ -646,19 +654,17 @@ class TestCESCampaignTools:
         assert scoped["mechanisms"] < full["mechanisms"]
 
 
-def test_instructions_carry_the_gotchas():
-    """The gotchas load with the primer rather than waiting behind a tool call.
-
-    An instruction to go read them is skipped exactly when the task feels too
-    small to need theory, which is when these mistakes get made.
-    """
-    from pyphi.mcp.server import _INSTRUCTIONS
-
-    assert "φₛ and Φ are different quantities" in _INSTRUCTIONS
-    assert "States are little-endian" in _INSTRUCTIONS
-    assert "StateUnreachableForwardsError" in _INSTRUCTIONS
-    # The primer's own abbreviated version is gone, not duplicated.
-    assert "Two things to keep straight" not in _INSTRUCTIONS
+def test_what_claude_code_keeps_of_the_instructions_has_every_common_mistake():
+    """Claude Code cuts the instructions and descriptions of a server at 4,096
+    characters."""
+    instructions = srv.mcp.instructions
+    assert len(instructions) < 4000
+    mistakes = re.findall(r"^## (\d+\. .+)$", content.load("gotchas"), re.MULTILINE)
+    assert len(mistakes) > 10
+    text = " ".join(instructions.split())
+    assert [mistake for mistake in mistakes if mistake not in text] == []
+    for tool in srv.mcp._tool_manager.list_tools():
+        assert len(tool.description) < 4000, tool.name
 
 
 def test_analyze_distinctions_only(basic_handle):
@@ -917,12 +923,14 @@ def test_analyze_surfaces_pre_specificity_phi_on_nonunique_state():
     assert "Pre-specificity φ_s" in out["card"]
 
 
-def test_estimate_cost_states_what_the_seconds_cover(basic_handle):
-    full = srv.estimate_cost(basic_handle, compute="full")
-    sia = srv.estimate_cost(basic_handle, compute="sia")
-    assert "system-partition" in full["estimated_cpu_seconds_covers"]
-    assert sia["estimated_cpu_seconds"] is None
-    assert "system-partition" in sia["estimated_cpu_seconds_covers"]
+@pytest.mark.parametrize("compute", ["full", "sia", "distinctions"])
+def test_estimate_cost_gives_the_time_of_the_whole_analysis(basic_handle, compute):
+    out = srv.estimate_cost(basic_handle, compute=compute)
+    estimate = pyphi.estimate_analysis(
+        pyphi.examples.basic_substrate(), compute=None if compute == "full" else compute
+    )
+    assert out["estimated_seconds"] == estimate.estimated_seconds > 0
+    assert [key for key in out if "seconds" in key] == ["estimated_seconds"]
 
 
 def test_substrate_summary_carries_the_tpm_as_rows(basic_handle):
@@ -1241,9 +1249,8 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     assert partial["summary"]["certified_lower_bound"] is False
 
 
-def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
-    """UPPER_BOUND admits dense 7u CES (refused under EXACT), refuses dense 9u,
-    and estimate_cost exposes total_estimated_cpu_seconds."""
+def test_guard_upper_bound_distinction_axis():
+    """UPPER_BOUND admits dense 7u CES (refused under EXACT) and refuses dense 9u."""
     import pyphi
 
     dense7 = pyphi.Substrate(_dense_tpm(7))
@@ -1258,10 +1265,6 @@ def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
         est9_ub = pyphi.estimate_analysis(dense9, compute="full")
         with pytest.raises(ValueError, match="upper-bound distinction work units"):
             srv._refuse_if_large(est9_ub, "full", 9)
-
-    sia_cost = srv.estimate_cost(basic_handle, compute="sia")
-    assert sia_cost["estimated_cpu_seconds"] is None
-    assert sia_cost["total_estimated_cpu_seconds"] > 0.0
 
 
 def test_workflows_topic_covers_2_0_ecosystems():
@@ -1474,6 +1477,26 @@ def test_generate_substrate_ising_sparse_and_validation():
         srv.generate_substrate("isng", weights)
     with pytest.raises(ValueError, match="square 2-D matrix"):
         srv.generate_substrate("ising", [[1.0, 0.0]])
+
+
+@pytest.mark.parametrize(("n_units", "allowed"), [(18, True), (19, False)])
+def test_generate_substrate_limits_the_size_of_the_tables(monkeypatch, n_units, allowed):
+    from pyphi import substrate_generator
+
+    built = []
+
+    def build(*args, **kwargs):
+        built.append(args)
+        return pyphi.examples.basic_substrate()
+
+    monkeypatch.setattr(substrate_generator, "build_substrate", build)
+    every_connection = np.ones((n_units, n_units)).tolist()
+    if allowed:
+        srv.generate_substrate("sigmoid", every_connection)
+    else:
+        with pytest.raises(ValueError, match="9,961,472 entries"):
+            srv.generate_substrate("sigmoid", every_connection)
+    assert bool(built) == allowed
 
 
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")

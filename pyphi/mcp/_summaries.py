@@ -376,7 +376,7 @@ def explain_payload(obj: Any, path: str) -> dict[str, Any]:
     if not callable(explain_fn):
         where = f"{path!r}" if path else "the result"
         raise ValueError(
-            f"{where} (a {type(obj).__name__}) does not support explain(); "
+            f"{where} ({type(obj).__name__}) does not support explain(); "
             "call explain on an Analysis, SystemIrreducibilityAnalysis, "
             "CauseEffectStructure, Distinction, or MICE."
         )

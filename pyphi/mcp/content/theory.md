@@ -14,9 +14,10 @@ described completely by its **transition probability matrix** (TPM), the probabi
 next state given each current state. The matrix is found by intervention: setting the units
 to every state and observing what follows.
 
-Given the current state, the units change independently of one another. This is called
-**conditional independence**, and it is why one probability per unit is enough to describe
-the next state. PyPhi rejects a matrix for which it doesn't hold.
+IIT assumes that the units are **conditionally independent** (Albantakis et al. 2023, Eq. 2):
+given the current state, the next state of one unit doesn't depend on the next state of
+another. One probability per unit is then enough to describe the next state. PyPhi rejects a
+matrix for which this doesn't hold.
 
 ## The postulates, and what PyPhi computes for each
 

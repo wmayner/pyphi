@@ -22,10 +22,9 @@ additional unit makes an analysis two to four times longer, and under IIT 3.0 ab
 Use `estimate_cost`, or `pyphi.estimate_analysis` in Python, with the same arguments as the
 analysis. It takes a few seconds and computes no φ. Then tell the user what to expect.
 
-- `total_estimated_cpu_seconds` (in Python, `estimated_seconds`) is the time on one core. For
-  φₛ it is usually right within a factor of three. For a structure it is usually too high,
-  often by a factor of ten or more, because PyPhi can skip many purviews that the estimate
-  counts. Use it to tell seconds from days.
+- `estimated_seconds` is the time on one core. For φₛ it is usually right within a factor of
+  three. For a structure it is usually too high, often by a factor of ten or more, because
+  PyPhi can skip many purviews that the estimate counts. Use it to tell seconds from days.
 - If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
   can be far too low. In Python, raise `limit`.
 - Ties are not included. If a symmetric system specifies several states equally well, even
@@ -44,6 +43,8 @@ These keep the result exact:
 - **Analyze fewer units** with `subset`.
 - **Use several cores** (`get_iit_reference("parallelization")`), or a cluster
   (`get_iit_reference("campaigns")`). Ten times as many cores allow one or two more units.
+- **Call `analyze` several times at once** for several states or systems. The server runs up
+  to four analyses at the same time.
 
 Keep the default settings for partitions and relations. The other ones are slower, and other
 partitions define a different quantity.

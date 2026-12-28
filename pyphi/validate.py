@@ -157,14 +157,16 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
     Raises
     ------
     ValueError
-        If a label is not a string, if a label or an index occurs twice, or if there
-        are more labels than units or fewer.
+        If a label is not a string or is empty, if a label or an index occurs twice, or
+        if there are more labels than units or fewer.
     """
-    not_text = [label for label in unit_labels if not isinstance(label, str)]
+    not_text = [
+        label for label in unit_labels if not isinstance(label, str) or not label
+    ]
     if not_text:
         raise ValueError(
-            f"unit labels must be str; got {not_text!r}. An integer refers to "
-            "a unit by its index, so labels are text, such as ('A', 'B')."
+            f"unit labels must be nonempty strings; got {not_text!r}. An integer "
+            "refers to a unit by its index, so labels are text, such as ('A', 'B')."
         )
     if len(unit_labels) != len(unit_indices):
         raise ValueError(

@@ -1,6 +1,8 @@
+import numpy as np
 import pytest
 
 from pyphi import config
+from pyphi import serialize
 from pyphi.labels import UnitLabels
 from pyphi.labels import label_with_state
 
@@ -13,6 +15,13 @@ def nl():
 def test_defaults():
     nd = UnitLabels(None, (0, 1, 2))
     assert nd.labels == ("u0", "u1", "u2")
+
+
+def test_labels_from_a_numpy_array_are_ordinary_strings():
+    labels = UnitLabels(np.array(["A", "B"]), (0, 1))
+    assert [type(label) for label in labels] == [str, str]
+    assert repr(labels) == "UnitLabels(('A', 'B'))"
+    assert serialize.loads(serialize.dumps(labels)) == labels
 
 
 def test_coerce_to_indices(nl):

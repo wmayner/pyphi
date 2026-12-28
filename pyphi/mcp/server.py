@@ -17,22 +17,26 @@ from __future__ import annotations
 
 import atexit
 import difflib
+import functools
+from collections.abc import Callable
 from dataclasses import asdict
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 import numpy as np
 from mcp.server.fastmcp import FastMCP
 
 import pyphi
+from pyphi import _work
 from pyphi import examples
 from pyphi import serialize
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.cost import estimate_analysis
-from pyphi.cost import runtime_seconds
+from pyphi.cost import format_count
 from pyphi.formalism.iit4 import _escalation
 from pyphi.formalism.iit4 import _system_mip
 
@@ -40,6 +44,7 @@ from . import _campaign
 from . import _guard
 from . import _inspect
 from . import _plot
+from . import _worker
 from . import content
 from ._state import DEFAULT_MAX_RESULTS
 from ._state import DEFAULT_MAX_SUBSTRATES
@@ -84,6 +89,11 @@ _SPECIFIED_STATE_LIMIT = _guard.SPECIFIED_STATE_LIMIT
 _GUARD_COUNT_BUDGET = _guard.GUARD_COUNT_BUDGET
 _INSPECT_MAX_CHARS = _inspect.INSPECT_MAX_CHARS
 
+# The largest number of entries that the tables of a generated substrate may have
+# together. 18 units with all connections fit, the largest binary system whose
+# specified state `analyze` computes without a confirmation.
+_GENERATED_TABLES_LIMIT = 5_000_000
+
 # Plot folder state (kept here so test fixtures can isolate per-test dirs).
 _plot_directories: dict[int, Path] = {}
 _remove_plot_directory = _plot.remove_plot_directory
@@ -119,21 +129,33 @@ def _plot_directory() -> Path:
     )
 
 
-# The gotchas are loaded rather than linked. They are the list of mistakes that
-# produce wrong results — reporting φₛ as Φ, reading a state as big-endian — and
-# an instruction to go read them is skipped exactly when the task feels small
-# enough not to need theory. The remaining topics stay behind
-# ``get_iit_reference``; only this one has to be present before the first tool
-# call. It costs roughly 1,900 tokens.
-_INSTRUCTIONS = f"{content.load('primer')}\n\n{content.load('gotchas')}"
+# Claude Code keeps only the first 4,096 characters of these instructions, so they have
+# the common mistakes in one line each. An advice to read about them elsewhere would be
+# skipped when a task looks easy, which is when they are made.
+mcp = FastMCP("pyphi", instructions=content.load("primer"))
 
-mcp = FastMCP("pyphi", instructions=_INSTRUCTIONS)
+
+def _tool[F: Callable[..., Any]](fn: F) -> F:
+    """Register a tool that runs in a thread.
+
+    FastMCP would call the function on its event loop. The server could then not answer
+    any other request, or cancel this one, before the function returns.
+    """
+
+    @functools.wraps(fn)
+    async def call(**arguments: Any) -> Any:
+        return await anyio.to_thread.run_sync(
+            functools.partial(fn, **arguments), abandon_on_cancel=True
+        )
+
+    mcp.add_tool(call)
+    return fn
 
 
 # --- Substrates -----------------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def list_examples() -> dict[str, str]:
     """List the built-in example substrates, with a short description of each.
 
@@ -201,7 +223,7 @@ def _example_state(name: str, substrate: Any) -> dict[str, Any]:
     return out
 
 
-@mcp.tool()
+@_tool
 def load_example(name: str) -> dict[str, Any]:
     """Load a built-in example substrate and return its handle.
 
@@ -239,7 +261,7 @@ def load_example(name: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@_tool
 def build_substrate(
     tpm: list[Any],
     cm: list[Any] | None = None,
@@ -313,7 +335,7 @@ def build_substrate(
     return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
 
 
-@mcp.tool()
+@_tool
 def build_sparse_substrate(
     factors: list[Any],
     parents: list[list[UnitIndex]],
@@ -391,7 +413,7 @@ def build_sparse_substrate(
     return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
 
 
-@mcp.tool()
+@_tool
 def generate_substrate(
     unit_functions: str | list[str],
     weights: list[list[float]],
@@ -412,7 +434,9 @@ def generate_substrate(
         ``"naka_rushton"``. The error for an unknown name lists all of them.
     weights : list of list of float
         ``weights[i][j]`` is the weight of the connection from unit i to unit j, or 0 if
-        there is none. Logic gates ignore the size of the weights.
+        there is none. Logic gates ignore the size of the weights. A unit with k inputs
+        needs a table of 2^k entries. Together, the tables can have 5 million, enough for
+        18 units with all connections.
     unit_labels : list of str, optional
         A name for each unit. By default, A, B, C and so on, or u0, u1 and so on if there
         are more than 26 units.
@@ -455,6 +479,15 @@ def generate_substrate(
             "reused": True,
             **_substrate_summary(_get_substrate(handle)),
         }
+    entries = sum(1 << int(k) for k in np.count_nonzero(weight_array, axis=0))
+    if entries > _GENERATED_TABLES_LIMIT:
+        raise ValueError(
+            f"with these weights, the tables of the units have {format_count(entries)} "
+            f"entries, and the limit is {_GENERATED_TABLES_LIMIT:,}. A unit with k "
+            "inputs needs 2^k entries. Set the weight to 0 where there is no "
+            "connection, or build the substrate in a script with "
+            "pyphi.substrate_generator.build_substrate."
+        )
     labels_arg = (
         pyphi.UnitLabels(unit_labels, range(weight_array.shape[0]))
         if unit_labels is not None
@@ -475,7 +508,7 @@ def generate_substrate(
     return {"handle": handle, "reused": False, **_substrate_summary(substrate)}
 
 
-@mcp.tool()
+@_tool
 def describe_substrate(handle: str) -> dict[str, Any]:
     """Return the units, the connectivity matrix and the TPM of a substrate.
 
@@ -514,7 +547,93 @@ def describe_substrate(handle: str) -> dict[str, Any]:
 # --- Analysis & cost estimation -------------------------------------------
 
 
-@mcp.tool()
+def _run_analysis(
+    substrate: Any,
+    state: tuple[int, ...],
+    subset: tuple[int, ...] | None,
+    compute: str,
+    scope: Any,
+    congruent: bool,
+    confirm_large: bool,
+) -> Any:
+    """Analyze a system, or raise an error if that needs too much work.
+
+    ``confirm_large`` lifts the limits.
+    """
+    compute_arg = _compute_arg(compute)
+    budget = None
+    fallback_rows = None
+    check_composition: Callable[[], None] | None = None
+    if not confirm_large:
+        estimate = estimate_analysis(
+            substrate,
+            subset=subset,
+            compute=compute_arg,
+            scope=scope,
+            congruent=congruent,
+            limit=_GUARD_COUNT_BUDGET,
+        )
+        _refuse_if_large(
+            estimate, compute, substrate.size if subset is None else len(subset)
+        )
+        budget = _guard.runtime_budget(
+            estimate,
+            partition_limit=_SIA_PARTITION_LIMIT,
+            solver_limit=_SIA_DP_UNIT_LIMIT,
+        )
+        if estimate.system_solver == "dp":
+            fallback_rows = _SIA_PARTITION_LIMIT
+
+        def check_full_structure() -> None:
+            # Scope governs the requested output. The preceding state
+            # selection always compares full candidate structures.
+            if compute in ("full", "ces") and scope is None:
+                return  # Already priced, with the same unrestricted sweep.
+            full = estimate_analysis(
+                substrate, subset=subset, compute="ces", limit=_GUARD_COUNT_BUDGET
+            )
+            if scope is not None:
+                # The scoped sweep is independent of the full sweep.
+                full = replace(
+                    full,
+                    mechanism_partition_sweeps=(full.mechanism_partition_sweeps or 0)
+                    + (estimate.mechanism_partition_sweeps or 0),
+                    solver_distinction_units=(full.distinction_units or 0)
+                    + (estimate.distinction_units or 0),
+                )
+            try:
+                _refuse_if_large(full, "sia", full.n_units)
+            except ValueError as exc:
+                raise ValueError(
+                    f"A specified-state tie requires unrestricted Composition. {exc}"
+                ) from exc
+
+        check_composition = check_full_structure
+
+    try:
+        with (
+            _system_mip.fallback_limit(fallback_rows),
+            _work.using(budget),
+            _escalation.guard(check_composition),
+        ):
+            return pyphi.analyze(
+                substrate,
+                state,
+                subset=subset,
+                compute=compute_arg,
+                scope=scope,
+                congruent=congruent,
+            )
+    except _system_mip.FallbackLimitReached as exc:
+        raise ValueError(
+            "Dynamic programming fell back to enumerating system partitions. "
+            f"This exceeds the soft limit of {_SIA_PARTITION_LIMIT:,} "
+            "fallback rows. Pass confirm_large=true to allow the additional "
+            "work, which may take a long time and exhaust memory."
+        ) from exc
+
+
+@_tool
 def analyze(
     handle: str,
     state: list[StateValue],
@@ -552,11 +671,10 @@ def analyze(
         - ``"sia"``: only φₛ, which is much faster.
         - ``"ces"``: the same quantities as ``"full"``, returned as a cause-effect
           structure.
-        - ``"distinctions"``: only the distinctions. This leaves out the search for the
-          minimum partition of the system. If ``congruence`` in the summary is
-          ``"unresolved"``, they include distinctions that may not be part of the
-          cause-effect structure, so their number and their sum of φ are only upper
-          bounds.
+        - ``"distinctions"``: only the distinctions, without φₛ. If ``congruence`` in
+          the summary is ``"unresolved"``, they include distinctions that may not be
+          part of the cause-effect structure, so their number and their sum of φ are
+          only upper bounds.
     scope : dict, optional
         Limits on the mechanisms and purviews, in the form that ``estimate_cost``
         describes, such as ``{"mechanisms": {"max_order": 2}}``. Φ then covers only a
@@ -564,24 +682,20 @@ def analyze(
         is certain not to exceed the Φ of the complete structure for the same specified
         state. Not for ``compute="sia"``.
     congruent : bool
-        Only for ``compute="distinctions"``. If false, the state that the system
-        specifies is not computed, and distinctions that are not congruent with it are
-        included. Use this if the system is too large for that computation.
+        Only for ``compute="distinctions"``. If false, all distinctions are returned,
+        also those that are not congruent with the state that the system specifies. Use
+        this if the system is too large to compute that state.
     mip_search : str, optional
         ``"EXACT"``, the default, or ``"UPPER_BOUND"``, a heuristic search for IIT 4.0
-        systems that are too large for the exact one. It can miss the minimum partition.
-        ``partition_score`` in the summary is then an upper bound on the smallest
-        normalized φ of any partition, for the reported specified state and before the
-        intrinsic-information requirement. ``system_phi`` is not a bound.
+        systems that are too large for the exact one. It can miss the minimum partition,
+        and its φₛ is not a bound in either direction.
     detail : str
         ``"summary"``, the default, or ``"full"``, which adds the complete result as
-        JSON. That can be megabytes. To read a part of the result, use ``inspect``
-        instead.
+        JSON. That can be megabytes. ``inspect`` reads a part of it.
     confirm_large : bool
-        Whether to run an analysis that is otherwise refused because it needs too much
-        work and could take hours. This applies from about 7 binary units for a full
-        analysis, and from 17 for ``compute="sia"`` (7 under IIT 3.0). Using several
-        cores does not change these limits.
+        Whether to run an analysis that is otherwise refused because it could take
+        hours: from about 7 binary units for a full analysis, and from 17 for
+        ``compute="sia"`` (7 under IIT 3.0), whatever the number of cores.
     parallel : bool or list of str, optional
         Whether this call uses several cores. True divides the work at the levels
         ``"partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the levels.
@@ -628,7 +742,9 @@ def analyze(
 
     # Parallelism never changes a result, so it is no part of what identifies
     # one; the effective formalism and numerics settings in force are.
-    with pyphi.config.override(**formalism_overrides):
+    with pyphi.config.override(
+        **formalism_overrides, **_parallel_overrides(parallel, workers)
+    ):
         key = (
             "analyze",
             handle,
@@ -643,79 +759,16 @@ def analyze(
         ref = _results.find(key)
         reused = ref is not None
         if ref is None:
-
-            def check_composition() -> None:
-                # Scope governs the requested output. The preceding state
-                # selection always compares full candidate structures.
-                if request.compute in (None, "ces") and resolved_scope is None:
-                    return  # Already priced, with the same unrestricted sweep.
-                full = estimate_analysis(
-                    substrate, subset=indices, compute="ces", limit=_GUARD_COUNT_BUDGET
-                )
-                if resolved_scope is not None:
-                    # The scoped sweep is independent of the full sweep.
-                    full = replace(
-                        full,
-                        mechanism_partition_sweeps=(full.mechanism_partition_sweeps or 0)
-                        + (estimate.mechanism_partition_sweeps or 0),
-                        solver_distinction_units=(full.distinction_units or 0)
-                        + (estimate.distinction_units or 0),
-                    )
-                try:
-                    _refuse_if_large(full, "sia", full.n_units)
-                except ValueError as exc:
-                    raise ValueError(
-                        f"A specified-state tie requires unrestricted Composition. {exc}"
-                    ) from exc
-
-            from pyphi import _work
-
-            budget = None
-            fallback_rows: int | None = None
-            if not confirm_large:
-                estimate = estimate_analysis(
-                    substrate,
-                    subset=indices,
-                    compute=compute_arg,
-                    scope=resolved_scope,
-                    congruent=congruent,
-                    limit=_GUARD_COUNT_BUDGET,
-                )
-                _refuse_if_large(
-                    estimate,
-                    compute,
-                    substrate.size if indices is None else len(indices),
-                )
-                budget = _guard.runtime_budget(
-                    estimate,
-                    partition_limit=_SIA_PARTITION_LIMIT,
-                    solver_limit=_SIA_DP_UNIT_LIMIT,
-                )
-                if estimate.system_solver == "dp":
-                    fallback_rows = _SIA_PARTITION_LIMIT
-
-            try:
-                with (
-                    pyphi.config.override(**_parallel_overrides(parallel, workers)),
-                    _system_mip.fallback_limit(fallback_rows),
-                    _work.using(budget),
-                    _escalation.guard(None if confirm_large else check_composition),
-                ):
-                    result = pyphi.analyze(
-                        substrate,
-                        tuple(coerced_state),
-                        subset=indices,
-                        compute=compute_arg,
-                        scope=resolved_scope,
-                        congruent=congruent,
-                    )
-            except _system_mip.FallbackLimitReached as exc:
-                raise ValueError(
-                    "Dynamic programming fell back to enumerating system partitions. "
-                    f"This exceeds the soft limit of {_SIA_PARTITION_LIMIT:,} "
-                    "fallback rows. Pass confirm_large=true to allow the additional "
-                    "work, which may take a long time and exhaust memory."
-                ) from exc
+            result = _worker.run(
+                _run_analysis,
+                substrate,
+                tuple(coerced_state),
+                indices,
+                compute,
+                resolved_scope,
+                congruent,
+                confirm_large,
+            )
             summary = _result_summary(
                 result,
                 canonical_formalism or pyphi.config.formalism.iit.version,
@@ -748,12 +801,11 @@ def analyze(
         "summary": dict(entry.info["summary"]),
     }
     if detail == "full":
-        target = getattr(result, "ces", result)
-        out["serialized"] = serialize.dumps(target).decode("utf-8")
+        out["serialized"] = serialize.dumps(result).decode("utf-8")
     return out
 
 
-@mcp.tool()
+@_tool
 def estimate_cost(
     handle: str,
     subset: list[UnitIndex | str] | None = None,
@@ -794,10 +846,9 @@ def estimate_cost(
         ``mechanism_partition_sweeps``. If ``walk_capped`` in it is true, counting
         stopped early, and the counts are lower bounds that can be far too low.
 
-        ``total_estimated_cpu_seconds`` is the approximate time on one core. The part of
-        it for the distinctions is ``estimated_cpu_seconds``, or null if there is none.
-        Use these numbers to tell seconds from days. They describe the tasks of large
-        campaigns, and a system of a few units can take much less time.
+        ``estimated_seconds`` is the approximate time of the whole analysis on one core.
+        Use it to tell seconds from days. For a cause-effect structure it is usually too
+        high, often by a factor of ten or more.
     """
     compute_arg = _compute_arg(compute)
     substrate = _get_substrate(handle)
@@ -810,7 +861,6 @@ def estimate_cost(
             congruent=congruent,
             scope=_guard.scope_from_json(scope, substrate),
         )
-    units = estimate.distinction_units
     return {
         "card": str(estimate),
         # The tool's own spelling of the full analysis, as its argument takes it.
@@ -820,25 +870,14 @@ def estimate_cost(
             "conditional_composition": estimate.conditional_composition,
             "system_partition_units": estimate.system_partition_units,
         },
-        "estimated_cpu_seconds": (None if units is None else runtime_seconds(units)),
-        "total_estimated_cpu_seconds": estimate.estimated_seconds,
-        "estimated_cpu_seconds_covers": (
-            "the distinction axis only (mechanisms, purviews, mechanism "
-            "partitions); the system-partition axis is not calibrated to "
-            "seconds and is excluded, so a 'sia' estimate has no seconds and "
-            "a 'full' estimate leaves that axis out. The conversion to "
-            "seconds is calibrated on campaign shards over 16- and 21-unit "
-            "substrates; analyze on a system of a few units can finish far "
-            "sooner, so this is a figure for planning a campaign, not the "
-            "running time of analyze"
-        ),
+        "estimated_seconds": estimate.estimated_seconds,
     }
 
 
 # --- Inspection, explanation, and comparison ------------------------------
 
 
-@mcp.tool()
+@_tool
 def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
     """Read one part of a stored result, or list the parts that it has.
 
@@ -867,7 +906,7 @@ def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
     return _inspect.inspect_result(result_ref, path, max_chars=_INSPECT_MAX_CHARS)
 
 
-@mcp.tool()
+@_tool
 def explain(result_ref: str, path: str = "") -> dict[str, Any]:
     """Explain what determined the φ of a result, or of one part of it.
 
@@ -895,7 +934,7 @@ def explain(result_ref: str, path: str = "") -> dict[str, Any]:
     return _explain_payload(obj, path)
 
 
-@mcp.tool()
+@_tool
 def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
     """Compare two stored results and return what changes from the first to the second.
 
@@ -932,7 +971,7 @@ def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
         if not callable(diff_fn):
             where = f"{path!r} of {ref_a}" if path else ref_a
             raise ValueError(
-                f"{where} (a {type(obj_a).__name__}) does not support diff(); "
+                f"{where} ({type(obj_a).__name__}) does not support diff(); "
                 "compare Analysis, SystemIrreducibilityAnalysis, "
                 "CauseEffectStructure, Distinction, or MICE results."
             )
@@ -946,7 +985,7 @@ def diff_results(ref_a: str, ref_b: str, path: str = "") -> dict[str, Any]:
 # --- Campaigns ------------------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def prepare_ces_campaign(
     handle: str,
     state: list[StateValue],
@@ -1007,7 +1046,7 @@ def prepare_ces_campaign(
     )
 
 
-@mcp.tool()
+@_tool
 def prepare_campaign(
     handles: list[str],
     directory: str,
@@ -1069,7 +1108,7 @@ def prepare_campaign(
     )
 
 
-@mcp.tool()
+@_tool
 def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     """Report which tasks of a campaign are done, failed or pending.
 
@@ -1092,7 +1131,7 @@ def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     return _campaign.run_campaign_status(directory=directory, sync=sync)
 
 
-@mcp.tool()
+@_tool
 def campaign_errors(directory: str) -> dict[str, Any]:
     """Return the traceback of each failed analysis in a campaign.
 
@@ -1111,7 +1150,7 @@ def campaign_errors(directory: str) -> dict[str, Any]:
     return _campaign.run_campaign_errors(directory=directory)
 
 
-@mcp.tool()
+@_tool
 def campaign_metrics(directory: str) -> dict[str, Any]:
     """Return the running time, estimated work and cache use of a campaign's tasks.
 
@@ -1134,7 +1173,7 @@ def campaign_metrics(directory: str) -> dict[str, Any]:
     return _campaign.run_campaign_metrics(directory=directory)
 
 
-@mcp.tool()
+@_tool
 def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
     """Combine the outputs of a campaign's tasks into one result.
 
@@ -1166,7 +1205,7 @@ def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
 # --- Parallelism & visualization ------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def configure_parallel(
     enable: bool | None = None,
     levels: list[str] | None = None,
@@ -1233,6 +1272,7 @@ def configure_parallel(
     return _parallel_state()
 
 
+# Matplotlib can't draw in several threads at a time.
 @mcp.tool()
 def plot(
     target: str,
@@ -1295,7 +1335,7 @@ def plot(
 # --- Registry management --------------------------------------------------
 
 
-@mcp.tool()
+@_tool
 def list_results() -> dict[str, Any]:
     """List the results and substrates that the server holds.
 
@@ -1332,7 +1372,7 @@ def list_results() -> dict[str, Any]:
     }
 
 
-@mcp.tool()
+@_tool
 def forget(refs: list[str] | None = None, all_results: bool = False) -> dict[str, Any]:
     """Drop stored results or substrates to free memory.
 

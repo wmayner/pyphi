@@ -13,6 +13,7 @@ import functools
 import io
 import math
 import struct
+import tokenize
 from collections.abc import Callable
 from typing import Any
 from typing import cast
@@ -85,13 +86,13 @@ def array_to_bytes(arr: np.ndarray[Any, Any]) -> bytes:
     Raises
     ------
     ValueError
-        If ``arr`` holds Python objects.
+        If ``arr`` holds something other than numbers and booleans.
     """
     if arr.dtype.kind not in _NUMERIC_KINDS:
-        # Delegate to NumPy so object/structured dtypes raise the exact same error.
-        buffer = io.BytesIO()
-        np.save(buffer, arr, allow_pickle=False)
-        return buffer.getvalue()
+        raise ValueError(
+            f"cannot save an array of dtype {arr.dtype}, only arrays of numbers "
+            "and booleans; text can be saved as a list, with array.tolist()"
+        )
     fortran_order = bool(arr.flags.f_contiguous and not arr.flags.c_contiguous)
     header = _npy_header(arr.dtype.str, arr.shape, fortran_order)
     return header + arr.tobytes(order="F" if fortran_order else "C")
@@ -144,6 +145,7 @@ def bytes_to_array(data: bytes) -> np.ndarray[Any, Any]:
         EOFError,
         LookupError,
         OverflowError,
+        tokenize.TokenError,
     ) as error:
         # numpy's own messages for unreadable input suggest unpickling the
         # data, which is never safe here, so they are not passed on.

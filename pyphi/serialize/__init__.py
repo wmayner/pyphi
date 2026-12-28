@@ -88,7 +88,7 @@ _TOO_DEEP = (
 def _decode(data: bytes, fmt: str) -> _Document:
     try:
         return _document_decoder(fmt)(data)
-    except msgspec.MsgspecError as error:
+    except (msgspec.MsgspecError, TypeError) as error:
         raise ValueError(_unreadable(data, fmt, error)) from error
     except RecursionError as error:
         raise ValueError(_TOO_DEEP) from error
@@ -98,7 +98,7 @@ def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
     """Say why ``data`` is not a document that this version of PyPhi can read."""
     try:
         content = _codec(fmt).decode(data)
-    except msgspec.MsgspecError:
+    except (msgspec.MsgspecError, TypeError):  # TypeError: a map as a map key
         hint = (
             " If it was saved as msgpack, pass format='msgpack'."
             if fmt == "json"

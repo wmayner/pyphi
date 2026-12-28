@@ -46,8 +46,10 @@ __all__ = [
 
 
 def _check_dict_keys(data: Mapping[str, Any], cls: type, where: str) -> None:
-    """Reject unknown keys when constructing scope dataclasses from mappings."""
+    """Reject anything but a mapping from the names of the fields of a class."""
     known = [f.name for f in fields(cls)]
+    if not isinstance(data, Mapping):
+        raise ValueError(f"{where} must be a dictionary with keys from {known}")
     unknown = sorted(set(data) - set(known))
     if unknown:
         raise ValueError(f"unknown {where} key(s) {unknown}; expected any of {known}")
@@ -76,7 +78,8 @@ class AxisScope:
     Raises
     ------
     ValueError
-        If ``explicit`` is combined with another limit.
+        If ``explicit`` is combined with another limit, or if a number of units is
+        below 1.
     """
 
     explicit: tuple[tuple[int | str, ...], ...] | None = None
@@ -92,6 +95,11 @@ class AxisScope:
                 "explicit is exclusive: an explicit list is the axis and "
                 "cannot combine with other constraint fields"
             )
+        for order in (self.min_order, self.max_order):
+            if order is not None and order < 1:
+                raise ValueError(
+                    f"min_order and max_order must be at least 1; got {order!r}"
+                )
 
     @classmethod
     def from_dict(
@@ -109,9 +117,9 @@ class AxisScope:
         Raises
         ------
         ValueError
-            If a key is not the name of a field.
+            If ``data`` is not a dictionary, or if a key is not the name of a field.
         """
-        if not data:
+        if data is None:
             return cls()
         _check_dict_keys(data, cls, where)
         return cls(
@@ -308,7 +316,7 @@ class CESScope:
         Raises
         ------
         ValueError
-            If a key is not the name of a field.
+            If ``data`` is not a dictionary, or if a key is not the name of a field.
         """
         if data is None:
             return cls()
@@ -356,21 +364,10 @@ class CESScope:
             If a number is below 1, or the smallest mechanism size exceeds the
             largest.
         """
-        if max_mechanism_order < 1:
+        if min_mechanism_order is not None and min_mechanism_order > max_mechanism_order:
             raise ValueError(
-                f"max_mechanism_order must be positive; got {max_mechanism_order!r}"
-            )
-        if min_mechanism_order is not None and (
-            min_mechanism_order < 1 or min_mechanism_order > max_mechanism_order
-        ):
-            raise ValueError(
-                "min_mechanism_order must satisfy "
-                f"1 <= min_mechanism_order <= {max_mechanism_order}; "
+                f"min_mechanism_order must be at most {max_mechanism_order}; "
                 f"got {min_mechanism_order!r}"
-            )
-        if max_purview_order is not None and max_purview_order < 1:
-            raise ValueError(
-                f"max_purview_order must be positive; got {max_purview_order!r}"
             )
         purview_axis = (
             AxisScope()

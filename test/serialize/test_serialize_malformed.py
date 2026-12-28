@@ -14,6 +14,7 @@ from pathlib import Path
 
 import msgspec
 import numpy as np
+import pandas as pd
 import pytest
 
 from pyphi import config
@@ -301,15 +302,26 @@ def _npz_bytes():
     return buffer.getvalue()
 
 
+def _string_array_bytes():
+    buffer = io.BytesIO()
+    np.save(buffer, np.array(["a", "bc"]))
+    return buffer.getvalue()
+
+
+_FLOATS = array_to_bytes(np.arange(3.0))
+
 NOT_ARRAYS = {
     "empty": b"",
     "text": b"this is not npy data at all",
     "pickle": pickle.dumps([1, 2, 3]),
     "object-array": _object_array_bytes(),
     "npz": _npz_bytes(),
-    "strings": array_to_bytes(np.array(["a", "bc"])),
+    "strings": _string_array_bytes(),
     "magic-only": b"\x93NUMPY",
     "unknown-version": b"\x93NUMPY\x09\x00" + b"\x00" * 64,
+    "null-byte-in-header": _FLOATS.replace(b"'<f8'", b"'\x00f8'"),
+    "open-quote-in-header": _FLOATS.replace(b"'<f8'", b"'<f8 "),
+    "open-bracket-in-header": _FLOATS.replace(b"(3,)", b"(3, "),
 }
 
 
@@ -320,6 +332,34 @@ def test_bytes_that_are_not_a_numeric_array_are_rejected(raw):
     # numpy's own messages recommend unpickling; none of that reaches the user.
     message = _full_message(excinfo.value)
     assert "pickle" not in message
+
+
+@pytest.mark.parametrize(
+    "array",
+    [np.array(["a", "bc"]), np.array(["2026-01-01"], dtype="datetime64[D]")],
+    ids=["text", "dates"],
+)
+def test_arrays_that_could_not_be_loaded_are_not_saved(array):
+    with pytest.raises(ValueError, match="cannot save an array of dtype"):
+        serialize.dumps([array])
+
+
+def test_a_damaged_map_key_is_a_value_error():
+    """In MessagePack, damage can turn the key of a map into another map."""
+    with pytest.raises(ValueError, match="not valid msgpack"):
+        serialize.loads(b"\x81\x80\x01", format="msgpack")
+
+
+def test_a_damaged_table_is_a_value_error():
+    pytest.importorskip("pyarrow")
+    table = pd.DataFrame({"x": np.arange(100.0)})
+
+    def edit(doc):
+        raw = doc["payload"]["items"][0]["parquet"]
+        doc["payload"]["items"][0]["parquet"] = raw[:8] + bytes(100) + raw[108:]
+
+    with pytest.raises(ValueError, match="a saved table is corrupt"):
+        serialize.loads(_edited([table], "msgpack", edit), format="msgpack")
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

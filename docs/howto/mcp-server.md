@@ -75,10 +75,8 @@ also installed IIT Expert, it prints the command that removes it.
 To update the instructions after you upgrade PyPhi, run `install` again. In a script, answer its
 two questions with `--skills` or `--no-skills`, and `--iit-expert` or `--no-iit-expert`.
 
-:::{warning}
-If you have written a skill named `pyphi` yourself, rename it first. `install` overwrites it, and
-`uninstall` deletes it.
-:::
+If you have written a skill named `pyphi` yourself, `install` leaves it as it is and says so. Rename
+it if you want to have PyPhi's as well.
 
 ## What the assistant can do
 
@@ -104,6 +102,8 @@ parameters, and estimating a network from data.
 - **Large analyses.** The server refuses an analysis that could take hours, unless you confirm
   it. This begins at about 7 units for a complete analysis, and at 17 if you only want φₛ.
   {doc}`estimate-cost` explains what such an analysis costs.
+- **Several analyses.** The server runs up to four at the same time, each in a process of its
+  own. The other tools work meanwhile. If you cancel a request, its analysis ends.
 - **Memory.** The server keeps the 64 results and 128 networks that were used last. The
   environment variables `PYPHI_MCP_MAX_RESULTS` and `PYPHI_MCP_MAX_SUBSTRATES` change these
   numbers. Everything is lost when the server stops.

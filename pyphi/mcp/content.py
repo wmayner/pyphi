@@ -1,10 +1,9 @@
 # pyright: strict
 """The reference documents on IIT and PyPhi that the server gives to assistants.
 
-They are the Markdown files in ``pyphi/mcp/content``. An assistant receives the topics
-``"primer"`` and ``"gotchas"`` when it connects, and can read every topic as a resource
-or with the ``get_iit_reference`` tool. The functions here read the documents without the
-server.
+They are the Markdown files in ``pyphi/mcp/content``. An assistant receives the topic
+``"primer"`` when it connects, and can read every topic as a resource or with the
+``get_iit_reference`` tool. The functions here read the documents without the server.
 """
 
 from __future__ import annotations
@@ -18,8 +17,8 @@ from importlib import resources
 TOPICS: dict[str, tuple[str, str]] = {
     "primer": (
         "primer.md",
-        "What IIT computes, what each of the server's tools does, and what they don't "
-        "cover.",
+        "The most common mistakes in one line each, and how to work with the server's "
+        "tools.",
     ),
     "theory": (
         "theory.md",
