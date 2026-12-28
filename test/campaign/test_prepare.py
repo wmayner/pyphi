@@ -62,6 +62,17 @@ def test_prepare_refuses_existing_directory(tmp_path):
         Campaign.sweep(examples.basic_substrate(), **AXES).write(directory)
 
 
+def test_a_campaign_stays_in_its_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Campaign.map(abs, [-1, -2]).write("camp")
+    camp = Campaign.open("camp")
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir("elsewhere")
+    assert camp.run(mode="sequential", progress=False).complete
+    assert camp.collect() == [1, 2]
+    assert not list(tmp_path.glob("elsewhere/*"))
+
+
 def test_default_packing_is_one_cell_per_task(tmp_path):
     Campaign.sweep(examples.basic_substrate(), **AXES).write(tmp_path / "c")
     manifest = json.loads((tmp_path / "c" / "manifest.json").read_text())

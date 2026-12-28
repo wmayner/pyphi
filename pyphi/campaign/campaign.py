@@ -91,7 +91,7 @@ class Campaign(Displayable, ToPandasMixin):
     """
 
     def __init__(self, directory: Path | str) -> None:
-        self._directory = Path(directory)
+        self._directory = Path(directory).absolute()
         self._manifest = load_manifest(self._directory)
 
     # ---- constructors ----
@@ -129,7 +129,7 @@ class Campaign(Displayable, ToPandasMixin):
 
     @property
     def directory(self) -> Path:
-        """The campaign directory."""
+        """The absolute path of the campaign directory."""
         return self._directory
 
     @property
