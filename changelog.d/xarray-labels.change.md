@@ -1,0 +1,1 @@
+`to_xarray()` of a TPM names everything after the units. The variable of unit A is `A`, with the axes `A_now`, `B_now` and so on for the current states and `A_next` for its next state. They were `unit_0`, `u0`, `u1` and `u0_next`, even if the units had labels.

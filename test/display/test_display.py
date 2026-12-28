@@ -1152,26 +1152,34 @@ def test_factored_tpm_node_labels_survive_pickle():
     assert restored.unit_labels == ("A", "B", "F")
 
 
-def test_factored_tpm_to_xarray():
+def test_tpm_to_xarray_names_units_by_label():
     pytest.importorskip("xarray")
-    import numpy as np
+    substrate = pyphi.examples.prevention_transition().substrate
+    table = substrate.tpm.to_pandas()
+    tpm = substrate.tpm.to_xarray()
+    joint = substrate.joint_tpm().to_xarray()
 
-    tpm = _binary_factored_tpm()
-    ds = tpm.to_xarray()
-    assert list(ds.data_vars) == ["unit_0", "unit_1", "unit_2"]
-    # unit i's "on" slot matches the factor's P(on).
-    assert np.allclose(np.asarray(ds["unit_2"].isel(u2_next=1)), tpm.factor(2)[..., 1])
+    now = ("A_now", "B_now", "F_now")
+    assert list(tpm.data_vars) == ["A", "B", "F"]
+    assert tpm["F"].dims == (*now, "F_next")
+    assert joint.dims == (*now, "unit", "out")
+    for state in table.index:
+        current = dict(zip(now, state, strict=True))
+        for unit in table.columns:
+            on = table.loc[state, unit]
+            assert float(tpm[unit].sel(current).sel({f"{unit}_next": 1})) == on
+            assert float(joint.sel(current).sel(unit=unit, out=1)) == pytest.approx(on)
 
 
-def test_joint_tpm_to_xarray():
+def test_tpm_to_xarray_accepts_any_unit_label():
+    # The joint array also has the axes "unit" and "out".
     pytest.importorskip("xarray")
-    import numpy as np
-
-    tpm = _binary_factored_tpm()
-    joint = np.asarray(tpm.to_joint())
-    da = pyphi.JointTPM(joint).to_xarray()
-    assert da.dims == ("u0", "u1", "u2", "unit", "out")
-    assert np.allclose(np.asarray(da), joint)
+    substrate = pyphi.Substrate(
+        pyphi.examples.xor_substrate().tpm, unit_labels=("unit", "out", "next")
+    )
+    joint = substrate.joint_tpm().to_xarray()
+    assert joint.dims == ("unit_now", "out_now", "next_now", "unit", "out")
+    assert list(joint.coords["unit"].values) == ["unit", "out", "next"]
 
 
 def test_tpm_to_xarray_without_xarray_raises(monkeypatch):

@@ -62,14 +62,15 @@ substrate.tpm.to_pandas()
 If a unit has more than two states, each row gives one probability instead: that of one state
 of one unit.
 
-`to_xarray` returns the same probabilities as an array from which you can select by state. It
-numbers the units, so `unit_0` is A. This gives the probabilities that A is OFF and ON after the
-state (0, 1, 1):
+`to_xarray` returns the same probabilities as an array from which you can select by state. This
+gives the probabilities that A is OFF and ON after the state (0, 1, 1):
 
 ```{code-cell} python
 array = substrate.tpm.to_xarray()
-array["unit_0"].sel(u0=0, u1=1, u2=1).values
+array["A"].sel(A_now=0, B_now=1, C_now=1).values
 ```
+
+The axis for the next state of A is called `A_next`.
 
 ## Graphs
 

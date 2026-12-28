@@ -289,9 +289,10 @@ class JointTPM(Displayable, ToPandasMixin):
         Returns
         -------
         xarray.DataArray
-            The array with dimensions ``u0`` to ``u{N-1}`` for the units' current
-            states, ``unit`` for the unit whose next state is described and ``out``
-            for that next state. The coordinates are integer indices.
+            The array. For units A and B, its dimensions are ``A_now`` and ``B_now``
+            for the current states, ``unit`` for the unit whose next state is described
+            and ``out`` for that next state. The coordinates of ``unit`` are the
+            units' labels, and the others are integers.
 
         Raises
         ------
@@ -299,12 +300,13 @@ class JointTPM(Displayable, ToPandasMixin):
             If ``xarray`` is not installed.
         """
         xr = _display.require_xarray()
-        n = self.n_units
-        in_dims = tuple(f"u{j}" for j in range(n))
-        coords: dict[str, list[int]] = {
-            in_dims[j]: list(range(self._input_axis_sizes[j])) for j in range(n)
+        labels = self.unit_labels_for_display()
+        in_dims = tuple(f"{label}_now" for label in labels)
+        coords: dict[str, list[Any]] = {
+            dim: list(range(size))
+            for dim, size in zip(in_dims, self._input_axis_sizes, strict=True)
         }
-        coords["unit"] = list(range(n))
+        coords["unit"] = labels
         coords["out"] = list(range(int(self._array.shape[-1])))
         return xr.DataArray(
             self._array,
