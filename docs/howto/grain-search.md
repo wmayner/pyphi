@@ -213,6 +213,12 @@ before you interpret the system that they form.
 
 ## If something goes wrong
 
+`WorkLimitExceeded`
+: The units of this network can form more than a million systems, which would need more than
+  15 GB of memory. This happens when almost any group of units holds together, for example if
+  all units follow the average of the others. Set a lower `max_micro_units`. If you have the
+  memory and the time, set a higher `max_systems` instead.
+
 A warning says that systems "were dropped from the search"
 : No earlier state could have led to the current state of these systems, so they have no
   $\varphi_s$. If all of them have longer update grains, the search only compared the

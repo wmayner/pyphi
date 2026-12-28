@@ -19,6 +19,7 @@ from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.criteria import unit_integration
 from pyphi.macro.search import ComplexesResult
 from pyphi.macro.search import SearchBounds
+from pyphi.macro.search import _assemble_systems
 from pyphi.macro.search import _Search
 from pyphi.macro.search import candidate_mappings
 from pyphi.macro.search import competing_systems
@@ -115,6 +116,10 @@ class TestSearchBounds:
     def test_negative_max_depth_rejected(self):
         with pytest.raises(ValueError, match="max_depth"):
             SearchBounds(max_depth=-1)
+
+    def test_max_systems_below_one_rejected(self):
+        with pytest.raises(ValueError, match="max_systems must be >= 1"):
+            SearchBounds(max_systems=0)
 
     def test_unknown_mappings_policy_rejected(self):
         with pytest.raises(ValueError, match="mappings"):
@@ -618,6 +623,41 @@ def test_max_background_is_a_limit_for_the_whole_system():
     ]
     assert len({units[0] for units in apportioned if units}) > 1
     assert max(map(len, apportioned)) == 1
+
+
+@given(data=st.data())
+@settings(max_examples=example_budget(100), deadline=None)
+def test_systems_are_counted_before_they_are_listed(data):
+    """The limit is the number of sets, with disjoint units and a limited background."""
+    n = data.draw(st.integers(1, 6))
+    pool = [micro_unit(i) for i in data.draw(st.sets(st.integers(0, n - 1)))]
+    for _ in range(data.draw(st.integers(0, 6))):
+        order = data.draw(st.permutations(range(n)))
+        size = data.draw(st.integers(1, min(n, 2)))
+        background = order[size : size + data.draw(st.integers(0, 2))]
+        mapping = (0,) * (2 ** (2 * size) - 1) + (1,)
+        pool.append(MacroUnit(tuple(order[:size]), 2, mapping, tuple(background)))
+    options = {
+        "max_update_grain": 2,
+        "apportionment": "ENUMERATE",
+        "max_background": data.draw(st.integers(1, 3)),
+    }
+    number = len(_assemble_systems(pool, SearchBounds(**options)))
+    if number:
+        _assemble_systems(pool, SearchBounds(**options, max_systems=number))
+    if number > 1:
+        with pytest.raises(exceptions.WorkLimitExceeded) as error:
+            _assemble_systems(pool, SearchBounds(**options, max_systems=number - 1))
+        assert error.value.required == number
+
+
+@pytest.mark.parametrize("search", [complexes, valid_systems])
+def test_a_search_with_too_many_systems_is_an_error(search):
+    message = r"8 candidate systems \(limit 7\).*max_micro_units.*max_systems"
+    with config.override(**presets.iit4_2023):
+        with pytest.raises(exceptions.WorkLimitExceeded, match=message):
+            search(min_substrate(), (0, 0), bounds=SearchBounds(max_systems=7))
+        search(min_substrate(), (0, 0), bounds=SearchBounds(max_systems=8))
 
 
 class TestMinDriver:

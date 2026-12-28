@@ -51,7 +51,7 @@ def _listed(n, bounds):
         units.append(len(pool))
         if not last:
             break
-    systems = Counter(map(len, _assemble_systems(pool, bounds.max_background)))
+    systems = Counter(map(len, _assemble_systems(pool, bounds)))
     return tuple(judgments), tuple(units), systems
 
 

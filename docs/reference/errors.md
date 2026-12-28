@@ -95,10 +95,12 @@ states, catch `StateUnreachableError`. All of them are of that kind.
 `WorkLimitExceeded`
 : The calculation would fill the memory or take too long, and was stopped before it
   began. The message says what to reduce. {func}`pyphi.sweep` takes up to 10 million
-  combinations, {func}`pyphi.estimate_substrate` up to 22 binary units, and perceptual
-  differentiation and matching about a billion relations that several of the structures
-  have in common. The {doc}`MCP server <../howto/mcp-server>` has lower limits for
-  everything that takes long. Confirm such a request, or run it from Python.
+  combinations, {func}`pyphi.estimate_substrate` up to 22 binary units, a
+  {doc}`search across grains <../howto/grain-search>` a million systems
+  (`SearchBounds.max_systems`), and perceptual differentiation and matching about a
+  billion relations that several of the structures have in common. The
+  {doc}`MCP server <../howto/mcp-server>` has lower limits for everything that takes
+  long. Confirm such a request, or run it from Python.
 
 `BoundViolationError`
 : A computed value exceeded a proven upper bound, which would be a bug in PyPhi.

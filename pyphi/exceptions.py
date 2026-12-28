@@ -344,14 +344,15 @@ class WorkLimitExceeded(ValueError):
     - the number of combinations in a :func:`pyphi.sweep` or a
       :class:`~pyphi.campaign.Campaign`;
     - the size of the tables that :func:`pyphi.estimate_substrate` makes;
+    - the number of systems in a search across grains (``max_systems`` of
+      :class:`~pyphi.macro.SearchBounds`);
     - the relations that several structures have in common, in
       :attr:`.Differentiation.perceptual_differentiation` and in matching.
 
     Attributes
     ----------
     axis : str
-        What was counted, such as ``"specified-state pairs"`` or
-        ``"concrete relations"``.
+        What was counted, such as ``"candidate systems"`` or ``"concrete relations"``.
     required : int
         How much the calculation needs, at least.
     limit : int
