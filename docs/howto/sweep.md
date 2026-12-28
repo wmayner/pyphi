@@ -109,7 +109,8 @@ The complete result behind each row is `full[0]`, `full[1]` and so on. Here, eac
 `Analysis`, as {func}`pyphi.analyze` returns it.
 
 A function gets a {class}`~pyphi.system.System`. If it returns a number, the number is in the
-column `value`. This one gives the $\varphi$ of the distinction that A and B specify together:
+column `value`. If it returns a dictionary, there is a column for each key. This function
+gives the $\varphi$ of the distinction that A and B specify together:
 
 ```{code-cell} python
 def phi_of_ab(system):

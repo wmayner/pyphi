@@ -125,6 +125,7 @@ def test_unreachable_steps_keep_their_time_positions():
             result.summary().loc["mean", "phi"] == analyze(sub, good, compute="sia").phi
         )
     assert result.skipped == (bad,)
+    assert "precision" in frame and "precision" not in result.summary()  # a setting
     assert list(frame.reachable) == [False, True, False]
     assert list(frame.phi.isna()) == [True, False, True]
     assert list(result.unique_results) == [good]

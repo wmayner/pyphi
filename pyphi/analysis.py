@@ -777,7 +777,9 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
         pandas.DataFrame
             The table that :meth:`pandas.DataFrame.describe` gives.
         """
-        values = self._frame.drop(columns=["time"]).select_dtypes(include="number")
+        settings = ["time", "precision"]
+        values = self._frame.drop(columns=settings, errors="ignore")
+        values = values.select_dtypes(include="number")
         return values.describe() if len(values.columns) else values
 
     def plot(self, **kwargs: Any) -> Any:

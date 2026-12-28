@@ -89,6 +89,16 @@ def test_dirty_tree_returns_none(monkeypatch):
         assert disk.result_cache_key(s, "sia", config.snapshot()) is None
 
 
+def test_other_code_of_pyphi_has_other_keys(monkeypatch):
+    """A commit identifies the code or, if PyPhi is not in a repository, its version."""
+    system, keys = examples.basic_system(), set()
+    for commit, version in (("a", "2.0"), ("b", "2.0"), (None, "2.0"), (None, "2.1")):
+        monkeypatch.setattr(disk, "_git_info", lambda sha=commit: (sha, False))
+        monkeypatch.setattr(disk, "_pyphi_version", lambda version=version: version)
+        keys.add(disk.result_cache_key(system, "sia", config.snapshot()))
+    assert len(keys) == 4
+
+
 def test_config_digest_covers_every_formalism_and_numerics_field():
     """Complete by construction: no result-affecting config field may be
     missing from the key digest (an omitted field means a config change can
