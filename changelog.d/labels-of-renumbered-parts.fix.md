@@ -1,1 +1,0 @@
-The functions of `pyphi.relabel` for parts of a result, such as `relabel_distinction` and `relabel_ria`, keep the labels of the units, as `ces.relabel(mapping)` does. They dropped them, and the result failed later with an error that didn't say why.
