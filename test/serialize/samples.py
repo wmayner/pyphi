@@ -47,6 +47,8 @@ from pyphi.matching import segment
 from pyphi.matching import triggering_coefficient
 from pyphi.optimization import optimize
 from pyphi.optimization import weight_axes
+from pyphi.partition import partition_types
+from pyphi.partition import system_partition_types
 from pyphi.relations import Relation
 from pyphi.serialize import convert
 from pyphi.substrate_generator import ising
@@ -87,6 +89,17 @@ def reducible_systems() -> Iterator[Any]:
                 system = pyphi.System(substrate, (1, 0))
                 yield system.mic((0, 1))
                 yield system.find_mip(Direction.CAUSE, (0,), (1,))
+
+
+def partition_schemes() -> Iterator[Any]:
+    system = pyphi.System(random_substrate(11, (2, 3, 2)), (1, 2, 0))
+    with config.override(**pyphi.iit4_2026):
+        for scheme in system_partition_types:
+            with config.override(system_partition_scheme=scheme):
+                yield system.sia()
+        for scheme in partition_types:
+            with config.override({"iit.mechanism_partition_scheme": scheme}):
+                yield system.mic((0, 1, 2))
 
 
 def ties_and_relations() -> Iterator[Any]:
@@ -177,6 +190,7 @@ def perceptions() -> Iterator[Any]:
 COMPUTED: tuple[Callable[[], Iterator[Any]], ...] = (
     named_states,
     reducible_systems,
+    partition_schemes,
     ties_and_relations,
     actual_causation,
     complexes_and_macro_units,

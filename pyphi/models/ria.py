@@ -38,6 +38,7 @@ from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import reason_rows
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import _cut_grid
@@ -121,7 +122,7 @@ class RepertoireIrreducibilityAnalysis(
         The mechanism, as unit indices.
     purview : tuple[int, ...]
         The purview, as unit indices.
-    partition : JointPartition or EdgeCut
+    partition : JointPartition, EdgeCut or DirectedBipartition
         The partition that φ is measured over. This is normally the minimum
         partition, the one that makes the least difference: a
         :class:`~pyphi.models.partitions.JointPartition` of the mechanism and
@@ -202,7 +203,7 @@ class RepertoireIrreducibilityAnalysis(
     direction: Direction
     mechanism: tuple[int, ...]
     purview: tuple[int, ...]
-    partition: JointPartition | EdgeCut = field(compare=False)
+    partition: JointPartition | EdgeCut | DirectedBipartition = field(compare=False)
     signed_phi: float = field(compare=False)
     signed_normalized_phi: float | None = field(default=None, compare=False)
     phi: float = field(init=False, hash=False)
