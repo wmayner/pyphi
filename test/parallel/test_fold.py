@@ -190,6 +190,33 @@ def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers):
     }
 
 
+def test_an_infinite_generator_is_read_only_up_to_a_limit() -> None:
+    """While one item takes long, the workers go on with others, but not without end."""
+    read_many = threading.Event()
+
+    def items():
+        for i in itertools.count():
+            if i == 200:  # more than 64 chunks of one item for each of two workers
+                read_many.set()
+            yield i
+
+    def evaluate(i: int) -> int:
+        if i == 1:  # the first item for a worker, because item 0 is evaluated here
+            read_many.wait(timeout=0.5)
+        return i
+
+    map_fold(
+        evaluate,
+        items(),
+        folder=FilterFold(),
+        shortcircuit_func=lambda i: i == 1,
+        backend="thread",
+        chunksize=1,
+        progress=False,
+    )
+    assert not read_many.is_set()
+
+
 def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
     """An infinite generator short-circuiting early pulls only a bounded window."""
     pulled = 0
@@ -219,8 +246,9 @@ def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
     )
     assert res["evaluated"] == 6
     assert res["complete"] is False
-    # At most a tiny bounded sliding window of chunks was pulled from the infinite stream.
-    assert pulled < 64
+    # Two items are evaluated here and a third is read. While the first chunk is not
+    # finished, each of the two workers can go on with up to 64 chunks of 4 items.
+    assert pulled <= 3 + 2 * 64 * 4
 
 
 def test_map_fold_multi_iterable_and_size_func(backend: str) -> None:

@@ -49,6 +49,9 @@ from .fold import Fold
 _CHUNKS_PER_WORKER = 16
 # The largest chunk by default. It limits how many items are in memory at a time.
 _LARGEST_CHUNK = 4096
+# How many later chunks, for each worker, can wait for one that takes long. This applies
+# if the number of items is unknown, because there may be infinitely many.
+_WAITING_PER_WORKER = 64
 
 
 def _keep(_result: Any) -> bool:
@@ -91,14 +94,16 @@ def _fold_chunks(
     workers: _workers.Workers,
     chunks: Iterator[Sequence[Item]],
     window: int,
+    ahead: float,
     acc: Accumulator[Any, Any, Any],
     update: Callable[[int], Any] | None,
 ) -> tuple[int, bool]:
     """Let the workers evaluate the chunks, and combine the results in the same order.
 
-    The workers have at most ``window`` chunks at a time. This limits the memory needed,
-    and how much is evaluated in vain when the computation stops early. Returns the
-    number of items evaluated and whether these are all.
+    The workers have at most ``window`` chunks at a time, which limits how much is
+    evaluated in vain when the computation stops early. While one chunk takes long, they
+    go on with later ones, until ``ahead`` chunks have been read but not combined yet.
+    Returns the number of items evaluated and whether these are all.
     """
     pending: deque[tuple[Any, int]] = deque()
     free = threading.Semaphore(window)
@@ -107,8 +112,9 @@ def _fold_chunks(
     interrupted = False
     try:
         while True:
-            # While one chunk takes long, the workers go on with the others.
-            while more and not (pending and pending[0][0].done()):
+            while (
+                more and len(pending) < ahead and not (pending and pending[0][0].done())
+            ):
                 free.acquire()
                 chunk = next(chunks, None)
                 more = chunk is not None
@@ -271,6 +277,7 @@ def map_fold[T, R](
                     size_func,
                 ),
                 workers.count + 1 if shortcircuit_func else 2 * workers.count,
+                math.inf if total is not None else _WAITING_PER_WORKER * workers.count,
                 acc,
                 update,
             )
