@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -58,12 +59,22 @@ def panels(
     ]
 
 
-def finish(figure: Any, theme: Theme, title: str, *, empty: str | None = None) -> Any:
+def finish(
+    figure: Any,
+    theme: Theme,
+    title: str,
+    *,
+    details: str = "",
+    empty: str | None = None,
+) -> Any:
     """Apply the theme and the title to a figure, and return it.
 
-    ``empty`` is the text to show in the middle of a figure that has nothing to draw.
+    ``details`` is a second, smaller line of the title, and ``empty`` the text to show in
+    the middle of a figure that has nothing to draw.
     """
     font = {"family": theme.font_family, "size": theme.text_size}
+    if details:
+        title += f'<br><span style="font-size: {theme.text_size}px">{details}</span>'
     figure.update_layout(
         plot_bgcolor=theme.background,
         paper_bgcolor=theme.background,
@@ -81,6 +92,22 @@ def finish(figure: Any, theme: Theme, title: str, *, empty: str | None = None) -
         figure.update_xaxes(visible=False)
         figure.update_yaxes(visible=False)
     return figure
+
+
+def name_rows(figure: Any, labels: Sequence[str]) -> None:
+    """Name the rows of a figure, the first at the top, and fit its height to them.
+
+    The rows are at 0, 1, 2 and so on, because two of them can have the same label. Long
+    labels are shortened.
+    """
+    figure.update_yaxes(
+        tickvals=list(range(len(labels))),
+        ticktext=[x if len(x) <= 40 else f"{x[:39]}…" for x in labels],
+        autorange="reversed",
+        showgrid=False,
+        zeroline=False,
+    )
+    figure.update_layout(height=max(300, 130 + 20 * len(labels)))
 
 
 def show_zero(figure: Any, **panel: int) -> None:

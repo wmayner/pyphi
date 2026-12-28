@@ -12,8 +12,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from pyphi import numerics
 from pyphi import utils
 from pyphi.display import system_phi_label
+from pyphi.display.numbers import format_count
+from pyphi.display.render.html import subscripts
 from pyphi.labels import UnitLabels
 from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
@@ -29,6 +32,7 @@ from pyphi.visualize._plotly import NAMES
 from pyphi.visualize._plotly import finish
 from pyphi.visualize._plotly import line
 from pyphi.visualize._plotly import marks
+from pyphi.visualize._plotly import name_rows
 from pyphi.visualize._plotly import panels
 from pyphi.visualize._plotly import series_colors
 from pyphi.visualize._plotly import show_zero
@@ -1117,14 +1121,7 @@ def plot_complexes(
             )
         figure.add_trace(trace)
     figure.update_xaxes(title_text="φ<sub>s</sub>")
-    figure.update_yaxes(
-        tickvals=list(range(len(rows))),
-        ticktext=[x if len(x) <= 40 else f"{x[:39]}…" for x in labels],
-        autorange="reversed",
-        showgrid=False,
-        zeroline=False,
-    )
-    figure.update_layout(height=max(300, 130 + 20 * len(rows)))
+    name_rows(figure, labels)
     return finish(figure, theme, title)
 
 
@@ -1133,53 +1130,36 @@ def plot_complexes(
 # ---------------------------------------------------------------------------
 
 
-def _numeric_delta(change: Any) -> float | None:
-    """Return the value in ``b`` minus the value in ``a``, or None if not numbers.
-
-    A value that one of the results lacks counts as 0.
-    """
-    a_val = change.a_value
-    b_val = change.b_value
-    a_num = (
-        float(a_val)
-        if isinstance(a_val, (int, float, np.number)) and not isinstance(a_val, bool)
-        else None
-    )
-    b_num = (
-        float(b_val)
-        if isinstance(b_val, (int, float, np.number)) and not isinstance(b_val, bool)
-        else None
-    )
-    if a_num is not None and b_num is not None:
-        return b_num - a_num
-    if b_num is not None and a_val is None:
-        return b_num
-    if a_num is not None and b_val is None:
-        return -a_num
-    return None
-
-
 def plot_diff(
     diff: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    max_changes: int = 25,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot the differences between two results, as one bar for each.
+    """Plot by how much the φ of each distinction, relation or causal link changed.
 
-    A green bar to the right means that the value is higher in the second result, and a
-    red bar to the left that it is lower. The bars at the top show the differences in φₛ
-    and Φ, or in the quantity by which such results are compared. The others show the
-    distinctions, relations or causal links that were gained, lost or changed. One that
-    is in only one of the results counts with its full value.
+    Each row is a distinction, relation or causal link that differs between the two
+    results, and its bar is the difference in its φ (or α). The largest are at the top. A
+    green bar is one that only the second result has, a red bar one that only the first
+    has, both with their full φ. A blue bar is one that both have. If its φ is the same,
+    another state, purview or repertoire is what changed.
 
-    Differences that are not numbers, such as a different purview, are not in the plot.
-    Display the :class:`~pyphi.models.diff.ResultDiff` to see them.
+    The title gives the difference in φₛ and Φ, or in the quantity by which such results
+    are compared. The line below it gives the number of relations in each result and the
+    sum of their φ. Individual relations have rows only if both structures list them,
+    which is not the default (see :meth:`CauseEffectStructure.diff
+    <pyphi.models.ces.CauseEffectStructure.diff>`).
+
+    For results without such parts, for example two system analyses, there is one bar,
+    for the difference in φ itself.
 
     Parameters
     ----------
     diff : ResultDiff
         The differences, from ``a.diff(b)``.
+    max_changes : int, optional
+        The largest number of rows. Default 25. The title says how many are not shown.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1191,76 +1171,88 @@ def plot_diff(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-
-    entries: list[tuple[str, float, str]] = []
-    if diff.delta_phi is not None and isinstance(
-        diff.delta_phi, (int, float, np.number)
-    ):
-        val = float(diff.delta_phi)
-        if math.isfinite(val):
-            entries.append(
-                (
-                    diff.delta_phi_symbol,
-                    val,
-                    f"<b>{diff.delta_phi_symbol}</b> = {val:+.4g}"
-                    f"<br>MIP changed: {diff.mip_changed}",
-                )
-            )
-    if diff.delta_big_phi is not None and isinstance(
-        diff.delta_big_phi, (int, float, np.number)
-    ):
-        val = float(diff.delta_big_phi)
-        if math.isfinite(val):
-            entries.append(
-                (
-                    "ΔΦ",
-                    val,
-                    f"<b>ΔΦ</b> = {val:+.4g}",
-                )
-            )
-
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    symbol = "φ"
+    rows = []
     for change in diff.changes:
-        if change.kind == "big_phi":
-            continue
-        delta = _numeric_delta(change)
-        if delta is None or not math.isfinite(delta):
-            continue
-        label = f"{change.kind}: {change.key}" if change.key is not None else change.kind
-        hover = (
-            f"<b>{label}</b><br>a = {change.a_value}<br>b = {change.b_value}"
-            f"<br>Δ = {delta:+.4g}"
-        )
-        entries.append((label, delta, hover))
+        item, _, kind = change.kind.rpartition("_")
+        if item in ("distinction", "relation", "link") and kind in (
+            "gained",
+            "lost",
+            "changed",
+        ):
+            symbol = "α" if item == "link" else "φ"
+            before, after = change.a_value or 0.0, change.b_value or 0.0
+            delta = 0.0 if numerics.eq(before, after) else after - before
+            label = diff._item_label(change)
+            if item == "relation" and len(change.key) == 1:
+                label = f"self-relation of {label}"
+            values = {"before": change.a_value, "after": change.b_value}
+            rows.append((kind, label, delta, hover_text(f"{label}: {kind}", values)))
+    rows.sort(key=lambda row: -abs(row[2]))
+    n_changes = len(rows)
+    if not rows and diff.delta_phi:
+        symbol = diff.delta_phi_symbol.removeprefix("Δ")
+        rows = [("total", symbol, diff.delta_phi, "")]
+    rows = rows[:max_changes]
 
-    if not entries:
-        _empty_annotation(figure, "No numeric changes to plot", theme)
-        _apply_base_layout(figure, theme, title=diff.subject)
-        return figure
-
-    entries.reverse()
-    labels = [e[0] for e in entries]
-    deltas = [e[1] for e in entries]
-    hovers = [e[2] for e in entries]
-    colors = [
-        theme.effect_color if d > 0 else ("#d85a46" if d < 0 else "#b0b0b0")
-        for d in deltas
-    ]
-    figure.add_trace(
-        go.Bar(
-            y=labels,
+    for kind, color in (
+        ("gained", theme.effect_color),
+        ("lost", theme.warning_color),
+        ("changed", theme.accent_color),
+        ("total", theme.accent_color),
+    ):
+        positions = [i for i, row in enumerate(rows) if row[0] == kind]
+        if not positions:
+            continue
+        deltas = [rows[i][2] for i in positions]
+        trace = go.Bar(
+            name=kind,
             x=deltas,
+            y=positions,
             orientation="h",
-            marker={"color": colors},
-            hovertext=hovers,
+            # The line makes a bar of length 0 visible.
+            marker={"color": color, "line": {"color": color, "width": 2}},
+            text=[
+                f"{x:+.3g}".replace("-", "−") if x else f"same {symbol}" for x in deltas
+            ],
+            textposition="outside",
+            textangle=0,
+            cliponaxis=False,
+            hovertext=[rows[i][3] for i in positions],
             hoverinfo="text",
-            showlegend=False,
+            showlegend=kind != "total",
         )
+        figure.add_trace(trace)
+    if rows and fig is None:
+        # Leave room for the numbers at the ends of the bars.
+        deltas = [row[2] for row in rows]
+        low, high = min(0, *deltas), max(0, *deltas)
+        width = high - low or 1
+        left = low - (0.15 if low < 0 else 0.03) * width
+        right = high + (0.15 if max(deltas) >= 0 else 0.03) * width
+        figure.update_xaxes(range=[left, right])
+    figure.update_xaxes(title_text=f"change in {subscripts(symbol)}")
+    name_rows(figure, [subscripts(row[1]) for row in rows])
+
+    details = []
+    for change in diff.changes:
+        if change.kind == "relation_count":
+            numbers = map(format_count, (change.a_value, change.b_value))
+            details.append(" → ".join(numbers) + " relations")
+        elif change.kind == "relation_sum_phi":
+            numbers = (f"{value:.3g}" for value in (change.a_value, change.b_value))
+            details.append("Σφ<sub>r</sub> " + " → ".join(numbers))
+    if n_changes > len(rows):
+        details.append(f"{n_changes - len(rows):,} smaller changes not shown")
+    return finish(
+        figure,
+        theme,
+        subscripts(diff.subject).replace("-", "−"),
+        details=", ".join(details),
+        empty=None if rows else f"No {symbol} changed",
     )
-    figure.add_vline(x=0.0, line_color="rgba(100, 100, 100, 0.6)", line_width=1)
-    figure.update_xaxes(title_text="change (b − a)")
-    _apply_base_layout(figure, theme, title=diff.subject)
-    return figure
 
 
 # ---------------------------------------------------------------------------

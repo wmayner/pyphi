@@ -628,3 +628,123 @@ def test_complexes_describe_units_of_several_levels_and_steps(grains):
     assert fig.data[0].hovertext == full
     # A long label is shortened on the axis.
     assert fig.layout.yaxis.ticktext == (full[0], full[1][:39] + "…")
+
+
+# ---- differences ----
+
+
+@pytest.fixture(scope="module")
+def analyses():
+    with IIT_4_CONFIG:
+        return {
+            "first": pyphi.analyze(NAMED, (1, 0, 0)),
+            "other state": pyphi.analyze(NAMED, (0, 0, 0)),
+            "opposite state": pyphi.analyze(NAMED, (0, 1, 1)),
+            "cut": pyphi.analyze(NAMED.lesion([("V1", "Ret")]), (1, 0, 0)),
+        }
+
+
+def bars_in(fig):
+    """The label, series, length and text of each row of bars, from the top."""
+    labels = fig.layout.yaxis.ticktext
+    bars = sorted(
+        (y, trace.name, x, text)
+        for trace in fig.data
+        for y, x, text in zip(trace.y, trace.x, trace.text or trace.x, strict=True)
+    )
+    return [(labels[y] if labels else y, *bar) for y, *bar in bars]
+
+
+def name_of(units):
+    return ",".join(NAMED.unit_labels[i] for i in units)
+
+
+def differences(a, b):
+    """The change in each value from ``a`` to ``b``, a missing one counting as 0."""
+    changes = {name: b.get(name, 0) - a.get(name, 0) for name in a | b}
+    return {name: change for name, change in changes.items() if abs(change) > 1e-9}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kind"),
+    [
+        ("first", "other state", "lost"),
+        ("other state", "first", "gained"),
+        ("first", "cut", "changed"),
+    ],
+)
+def test_diff_shows_the_change_in_each_distinction(analyses, before, after, kind):
+    a, b = analyses[before], analyses[after]
+    diff = a.diff(b)
+    fig = diff.plot()
+    bars = bars_in(fig)
+    phis = ({name_of(d.mechanism): float(d.phi) for d in x.distinctions} for x in (a, b))
+    assert {label: x for label, _, x, _ in bars} == pytest.approx(differences(*phis))
+    assert {series for _, series, *_ in bars} == {kind}
+    sizes = [abs(x) for _, _, x, _ in bars]
+    assert sizes == sorted(sizes, reverse=True)
+    # The numbers of relations and their sum are above the plot. With the sum, the bars
+    # add up to the difference in Φ.
+    counts, sums = zip(
+        *((x.relations.num_relations(), x.relations.sum_phi()) for x in (a, b)),
+        strict=True,
+    )
+    total = sum(x for _, _, x, _ in bars) + sums[1] - sums[0]
+    assert total == pytest.approx(diff.delta_big_phi)
+    assert f"{counts[0]} → {counts[1]} relations" in fig.layout.title.text
+    assert f"{sums[0]:.3g} → {sums[1]:.3g}" in fig.layout.title.text
+
+
+def test_diff_names_changes_that_leave_phi_the_same(analyses):
+    bars = bars_in(analyses["first"].diff(analyses["opposite state"]).plot())
+    assert len(bars) == len(analyses["first"].distinctions)
+    assert {bar[1:] for bar in bars} == {("changed", 0, "same φ")}
+
+
+def test_diff_shows_the_largest_changes_of_relations():
+    with IIT_4_CONFIG, pyphi.config.override(relation_computation="CONCRETE"):
+        a, b = (pyphi.analyze(NAMED, state).ces for state in [(1, 0, 0), (0, 0, 0)])
+    fig = a.diff(b).plot(max_changes=8)
+    kept = {d.mechanism for d in b.distinctions}
+    lost = [
+        (name_of(d.mechanism), -d.phi) for d in a.distinctions if d.mechanism not in kept
+    ]
+    for relation in a.relations:
+        if not relation.mechanisms <= kept:
+            names = [name_of(units) for units in sorted(relation.mechanisms)]
+            label = " | ".join(names)
+            label = f"self-relation of {label}" if len(names) == 1 else label
+            lost.append((label, -relation.phi))
+    bars = bars_in(fig)
+    assert len(bars) == 8
+    assert {(label, x) for label, _, x, _ in bars} <= set(lost)
+    assert [x for _, _, x, _ in bars] == sorted(x for _, x in lost)[:8]
+    assert f"{len(lost) - 8} smaller changes not shown" in fig.layout.title.text
+
+
+def test_diff_of_causal_links_shows_alpha():
+    a, b = (
+        pyphi.actual.account(
+            pyphi.actual.Transition(NAMED, *states, (0, 1, 2), (0, 1, 2))
+        )
+        for states in [((1, 0, 0), (0, 1, 1)), ((0, 1, 1), (1, 1, 1))]
+    )
+    fig = a.diff(b).plot()
+    alphas = (
+        {
+            f"{str(link.direction).lower()} of {name_of(link.mechanism)}: "
+            f"{name_of(link.purview)}": link.alpha
+            for link in account
+        }
+        for account in (a, b)
+    )
+    shown = {label: x for label, _, x, _ in bars_in(fig)}
+    assert shown == pytest.approx(differences(*alphas))
+    assert fig.layout.xaxis.title.text == "change in α"
+
+
+def test_diff_without_parts_shows_the_total(analyses):
+    a, b = analyses["first"].sia, analyses["other state"].sia
+    ((label, _, x, _),) = bars_in(a.diff(b).plot())
+    assert (label, x) == ("φ<sub>s</sub>", b.phi - a.phi)
+    assert a.diff(a).plot().layout.annotations[0].text == "No φ changed"
