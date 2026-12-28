@@ -1,0 +1,1 @@
+`PerceptualSystem.triggered_tpm` and the methods that use it no longer raise a `FloatingPointError` for nearly deterministic networks, for example 4 sigmoid units with slope 100. A response with a probability below about 1e-308 now has probability 0. That has no effect on perceptions, which start from the most probable response.
