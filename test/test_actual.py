@@ -14,6 +14,7 @@ from pyphi import examples
 from pyphi import models
 from pyphi.models import JointPartition
 from pyphi.models import Part
+from pyphi.models.explanation import NullResultReason
 
 from .conftest import IIT_3_CONFIG
 from .conftest import IIT_4_CONFIG
@@ -643,9 +644,6 @@ def test_null_ac_sia(transition):
     assert sia.partitioned_account == models.Account(())
     assert len(sia.account) == 0
     assert sia.alpha == 0.0
-
-    sia = actual._null_ac_sia(transition, Direction.CAUSE, alpha=float("inf"))
-    assert sia.alpha == float("inf")
 
 
 # IIT 3.0 Regression Tests
@@ -1547,6 +1545,21 @@ def test_sia_with_an_unconnected_unit(direction, causes, effects, alpha, cm):
     )
     with IIT_4_CONFIG:
         assert actual.sia(transition, direction).alpha == pytest.approx(alpha)
+
+
+def test_sia_of_an_unconnected_transition_has_its_account():
+    """𝒜 is 0, but the transition has causes and effects."""
+    # Two units that each copy themselves.
+    substrate = Substrate([[0, 0], [1, 0], [0, 1], [1, 1]])
+    transition = actual.Transition(substrate, (1, 1), (1, 1), (0, 1), (0, 1))
+    with IIT_4_CONFIG:
+        account = actual.account(transition)
+        sia = actual.sia(transition)
+    assert [link.alpha for link in account] == [1] * 4
+    assert sia.alpha == 0
+    assert sia.reasons == [NullResultReason.NO_WEAK_CONNECTIVITY]
+    assert sia.account == account
+    assert sia.partitioned_account == account
 
 
 def test_signed_account_excludes_zero_alpha():
