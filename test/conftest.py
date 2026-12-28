@@ -130,8 +130,8 @@ def _forced_dispatch(
         try:
             yield
         finally:
-            # A short circuit can leave prefetched chunks running. Drain them
-            # before the next test resizes loky's shared two-worker pool.
+            # A short circuit can leave chunks running. Wait for them, so that
+            # they do not take time from the next test.
             wait(process_futures)
     assert tasks > 0, f"{backend} submitted no {operation} work"
 

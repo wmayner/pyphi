@@ -1,11 +1,16 @@
 import os
+import signal
+import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import fields
 from threading import Barrier
+from threading import Timer
 from threading import get_ident
 
+import joblib
+import psutil
 import pytest
 
 from pyphi.conf import config
@@ -219,3 +224,36 @@ def test_warnings_in_workers_reach_the_caller(backend, combine):
         )
         with pytest.raises(PyPhiWarning, match="look at"):
             _warnings_with_filter("error", compute)
+
+
+def _wait_for(seconds):
+    time.sleep(seconds)
+    return os.getpid()
+
+
+def _in_processes(items, **options):
+    return map_reduce(
+        _wait_for, items, backend="process", parallel=True, progress=False, **options
+    )
+
+
+def test_joblib_works_after_a_parallel_computation():
+    """PyPhi must not use the worker processes that joblib keeps for itself."""
+    with config.override(parallel_workers=2):
+        assert os.getpid() not in _in_processes([0, 0], chunksize=1)
+        jobs = [joblib.delayed(abs)(x) for x in (-1, 2)]
+        assert joblib.Parallel(n_jobs=2)(jobs) == [1, 2]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows interrupts processes differently")
+def test_an_interruption_stops_the_workers():
+    """The next computation must not wait for work that nobody needs any more."""
+    with config.override(parallel_workers=2):
+        workers = set(_in_processes([0.2] * 4, chunksize=1))
+        Timer(0.5, os.kill, (os.getpid(), signal.SIGINT)).start()
+        with pytest.raises(KeyboardInterrupt):
+            _in_processes([20] * 8, chunksize=1)
+    deadline = time.monotonic() + 10
+    while any(map(psutil.pid_exists, workers)):
+        assert time.monotonic() < deadline, "the workers are still running"
+        time.sleep(0.05)
