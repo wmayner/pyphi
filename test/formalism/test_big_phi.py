@@ -1,7 +1,8 @@
-"""Full SIA references for IIT 3.0 and 4.0, including tied partitions.
+"""System irreducibility analyses under IIT 3.0 and 4.0.
 
-The 2023 cases compare the entire result. The symmetric IIT 3.0 XOR and
-Rule 152 examples allow any member of the stored set of co-optimal MIPs.
+:mod:`test.integration.test_iit4_reference` compares φₛ and Φ of IIT 4.0 with an
+independent implementation, and :mod:`test.integration.test_golden_regression` compares Φ
+of IIT 3.0 with PyPhi 1.2.0.
 """
 
 from pathlib import Path
@@ -23,12 +24,6 @@ from pyphi.system import System
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 from test.conftest import skip_if_no_emd_backend
-
-DATA = Path(__file__).parents[1] / "data" / "sia"
-
-
-def _expected(name):
-    return serialize.load(DATA / f"{name}.json")
 
 
 @pytest.fixture(autouse=True)
@@ -127,40 +122,19 @@ def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
     assert s_single.sia().phi == 0.0
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "s",
-        "s_noised",
-        "micro_s",
-        "macro_s",
-        "big_subsys_all_complete",
-        "big_subsys_0_thru_3",
-    ],
-)
-def test_iit4_sia_matches_golden(fixture, request):
-    system = request.getfixturevalue(fixture)
-    with config.override(parallel=False):
-        assert system.sia() == _expected(fixture)
-
-
 @pytest.mark.emd
 @skip_if_no_emd_backend
-def test_sia_basic_iit3_sequential(s):
-    with IIT_3_CONFIG, config.override(parallel=False):
-        assert s.sia() == _expected("basic_iit3_s")
+def test_iit3_minimum_partitions(s, xor_iit3_s):
+    """The basic network has one minimum partition, which cuts B and C from A.
 
-
-def _matches_tied_fixture(live, name):
-    expected = _expected(name)
-    return live in (expected.ties or (expected,))
-
-
-@pytest.mark.emd
-@skip_if_no_emd_backend
-def test_sia_xor_iit3_sequential(xor_iit3_s):
-    with IIT_3_CONFIG, config.override(parallel=False):
-        assert _matches_tied_fixture(xor_iit3_s.sia(), "xor_iit3_s")
+    Three XOR gates are symmetric, so all six cuts tie. None of them leaves a concept.
+    """
+    with IIT_3_CONFIG:
+        basic, xor = s.sia(), xor_iit3_s.sia()
+    assert basic.partition == DirectedBipartition(Direction.EFFECT, (1, 2), (0,))
+    assert basic.ties == (basic,)
+    assert len({x.partition for x in xor.ties}) == 6
+    assert not any(x.partitioned_distinctions for x in xor.ties)
 
 
 @pytest.mark.emd
@@ -168,8 +142,9 @@ def test_sia_xor_iit3_sequential(xor_iit3_s):
 @skip_if_no_emd_backend
 def test_sia_rule152_s(rule152_s):
     """The IIT 3.0 winner must be one of the recorded co-optimal partitions."""
+    expected = serialize.load(Path(__file__).parents[1] / "data/sia/rule152_s.json")
     with IIT_3_CONFIG, config.override(parallel=False):
-        assert _matches_tied_fixture(rule152_s.sia(), "rule152_s")
+        assert rule152_s.sia() in (expected.ties or (expected,))
 
 
 @pytest.mark.emd

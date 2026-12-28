@@ -438,6 +438,24 @@ def big_phi(distinctions):
     return total
 
 
+def relations(distinctions):
+    """Return φ of every relation among some distinctions, Eqs. (54) and (55).
+
+    The keys are the sets of the related distinctions. :func:`big_phi` has the same sum
+    without listing them.
+    """
+    found = {}
+    for related in subsets(distinctions):
+        unions = [d.cause | d.effect for d in related]
+        purview = frozenset.intersection(*unions)
+        if len(related) == 1:
+            purview = related[0].cause & related[0].effect
+        if purview:
+            densities = (d.phi / len(x) for d, x in zip(related, unions, strict=True))
+            found[frozenset(related)] = len(purview) * min(densities)
+    return found
+
+
 def largest_big_phi(distinctions):
     """Return the largest Φ over all choices between tied distinctions ([S1]).
 

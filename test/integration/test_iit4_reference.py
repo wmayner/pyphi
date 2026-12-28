@@ -6,7 +6,8 @@ with both: φₛ and everything that it is made of, every mechanism over every p
 distinctions, Φ, and the complexes. The smaller candidates have background units.
 
 The networks are small, but chosen for what goes wrong most easily: ties, probabilities that
-are not floats, units with more than two states, and unequal numbers of states.
+are not floats, units with more than two states, and unequal numbers of states. The examples
+that other tests use are among them.
 
 If φ is exactly 0, PyPhi can find about 1e-17 instead, because probabilities such as 0.1 are
 rounded when they are stored. Which states, partitions and distinctions have a φ of 0 is
@@ -25,9 +26,11 @@ from hypothesis import given
 from hypothesis import settings
 
 import pyphi
+from pyphi import examples
 from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.partitions import EdgeCut
+from test import example_substrates
 from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
 from test.reference import iit4
@@ -88,6 +91,13 @@ def reachable(tpm, state):
     return any(
         all(p[v] for p, v in zip(row, state, strict=True)) for row in tpm.values()
     )
+
+
+def network_of(substrate):
+    """Return the transition probabilities of a PyPhi substrate of binary units."""
+    n = substrate.size
+    p = [np.broadcast_to(substrate.tpm.factor(i), [2] * (n + 1)) for i in range(n)]
+    return network([2] * n, lambda i, u: str(float(p[i][u][1])))
 
 
 def copy_with_errors(num_states):
@@ -236,6 +246,21 @@ MORE_NETWORKS |= {
         *product([(2, 2, 2)], [1, 4, 10, 1000], range(3)),
         *product([(2, 3, 2)], [1, 10, 16], [0]),
     ]
+}
+MORE_NETWORKS |= {
+    name: (network_of(system.substrate), system.state)
+    for name, system in {
+        "basic": examples.basic_system(),
+        "basic with noise": example_substrates.s_noised(),
+        "basic with a noisy self-loop": examples.basic_noisy_selfloop_system(),
+        "grid": examples.grid3_system(),
+        "Oizumi et al. (2014), Fig. 4": examples.iit3_2014_fig4_system(),
+        "Oizumi et al. (2014), Fig. 5A": examples.iit3_2014_fig5a_system(),
+        "Oizumi et al. (2014), Fig. 5B": examples.iit3_2014_fig5b_system(),
+        "rule 110": examples.rule110_system(),
+        "three XOR gates": examples.xor_system(),
+        "two macro units": example_substrates.macro_s(),
+    }.items()
 }
 NETWORKS |= MORE_NETWORKS
 NETWORKS["2, 3 and 4 states"] = random_network(0, [2, 3, 4], 16)  # for repertoires only
@@ -564,10 +589,30 @@ def compare_structure(found, expected, version, tpm):
     ]
     assert len(chosen) == len(tied)
     assert found.big_phi == approx(iit4.big_phi(chosen))
+    if len(chosen) < 10:  # every further distinction doubles the number of sets
+        compare_relations(distinctions, chosen)
     assert found.big_phi == approx(iit4.largest_big_phi(tied))
     if expected.phi_s(version) > iit4.EQUAL:
         assert states in expected.structures(version)
         assert found.big_phi == approx(expected.big_phi(version))
+
+
+def compare_relations(found, expected):
+    """Compare φ of every relation between the distinctions of a structure."""
+    listed = iit4.relations(expected)
+    total = sum(d.phi for d in expected) + sum(listed.values())
+    assert abs(total - iit4.big_phi(expected)) < iit4.EQUAL
+    with pyphi.config.override(relation_computation="CONCRETE"):
+        relations = pyphi.relations.relations(found)
+    assert {
+        frozenset(d.mechanism for d in relation): relation.phi for relation in relations
+    } == pytest.approx(
+        {
+            frozenset(iit4.units_of(d.mechanism) for d in related): float(phi)
+            for related, phi in listed.items()
+        },
+        abs=1e-12,
+    )
 
 
 @VERSIONS
@@ -594,14 +639,54 @@ def test_more_networks(name):
         test_complexes(name, version)
 
 
+LARGER_SYSTEMS = {
+    "four units": example_substrates.micro_s,
+    "four units and one in the background": example_substrates.big_subsys_0_thru_3,
+    "five units, all connected": example_substrates.big_subsys_all_complete,
+    "rule 152": example_substrates.rule152_s,
+    "rule 154": examples.rule154_system,
+}
+
+
+@cache
+def larger_reference(name):
+    system = LARGER_SYSTEMS[name]()
+    return iit4.System(network_of(system.substrate), system.state, system.unit_indices)
+
+
+@VERSIONS
+@pytest.mark.parametrize("name", LARGER_SYSTEMS)
+def test_larger_systems(name, version):
+    with pyphi.config.override(**PRESETS[version]):
+        found = LARGER_SYSTEMS[name]().sia()
+    compare_system(found, larger_reference(name), version)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "four units",
+        "four units and one in the background",
+        pytest.param("rule 152", marks=pytest.mark.slow),
+        pytest.param("rule 154", marks=pytest.mark.slow),
+    ],
+)
+def test_larger_structures(name):
+    """For five units, the reference takes two or three minutes."""
+    for version, preset in PRESETS.items():
+        with pyphi.config.override(**preset):
+            system = LARGER_SYSTEMS[name]()
+            found = system.ces()
+        tpm = network_of(system.substrate)
+        compare_structure(found, larger_reference(name), version, tpm)
+
+
 @settings(max_examples=example_budget(10), deadline=None)
 @given(binary_transition(levels=(0, 1, 0.5, 0.25, 0.1, 0.3, 0.9)))
 def test_random_networks(transition):
     """The nightly run draws many more of them."""
     substrate, _, state = transition
-    n = len(state)
-    p = [np.broadcast_to(substrate.tpm.factor(i), [2] * (n + 1)) for i in range(n)]
-    tpm = network([2] * n, lambda i, u: str(float(p[i][u][1])))
+    tpm = network_of(substrate)
     expected = iit4.System(tpm, state)
     for version, preset in PRESETS.items():
         with pyphi.config.override(**preset):

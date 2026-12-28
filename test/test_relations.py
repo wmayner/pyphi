@@ -43,31 +43,10 @@ def test_null_relations_len_is_zero():
 
 @pytest.fixture(autouse=True)
 def _pin_formalism():
-    """Pin IIT 4.0 (2023) with concrete relations: the golden CES/relation
-    files in this module are 2023-sourced and compared relation-by-relation,
-    so the comparisons must not depend on the ambient default. (Under the
-    2026 default, deterministic fixtures cap to φ_s = 0 and their
-    congruence-resolved structures are empty.)"""
+    """List the relations, and use the version of 2023, in which more of the examples have
+    distinctions."""
     with IIT_4_CONFIG, config.override(relation_computation="CONCRETE"):
         yield
-
-
-NETWORKS = ["grid3", "basic", "xor", "rule110", "iit3_2014_fig4"]
-
-
-@pytest.mark.parametrize("case_name", NETWORKS)
-@config.override(
-    parallel=False,
-)
-def test_all_relations(case_name):
-    with open(f"test/data/relations/ces_{case_name}.json") as f:
-        answer_ces = serialize.load(f)
-    system = getattr(examples, f"{case_name}_system")()
-    assert system.all_distinctions() == answer_ces
-
-    with open(f"test/data/relations/relations_{case_name}.json") as f:
-        answers = serialize.load(f)
-    assert set(system.ces().relations) == set(answers)
 
 
 @pytest.mark.parametrize("case_name", ["basic", "xor"])
