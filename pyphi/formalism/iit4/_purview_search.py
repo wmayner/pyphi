@@ -68,6 +68,21 @@ def ranks_purviews() -> bool:
     return names[0] in resolve_ties.POSITIVE_BEATS_ZERO and _RULES.issuperset(names)
 
 
+def applies() -> bool:
+    """Whether the configuration allows :func:`find_mice` to be used.
+
+    Otherwise, every purview has to be evaluated in full. This depends on the version of
+    IIT, the measure of φ, the partition scheme and the rules for ties.
+    """
+    return (
+        _mechanism_mip.applies()
+        and ranks_purviews()
+        and _RULES.issuperset(
+            resolve_ties.rules(config.formalism.iit.state_tie_resolution)
+        )
+    )
+
+
 # ---- the specified states of each purview ----
 
 
@@ -585,8 +600,8 @@ def find_mice(
     *,
     left_out: Iterable[float] = (),
     show_progress: bool = False,
-) -> tuple[tuple[Any, ...], float | None] | None:
-    """Find the candidate purviews with the largest φ.
+) -> tuple[tuple[Any, ...], float | None]:
+    """Find the candidate purviews with the largest φ, if :func:`applies` allows it.
 
     Parameters
     ----------
@@ -605,20 +620,12 @@ def find_mice(
 
     Returns
     -------
-    tuple or None
+    tuple
         The analyses of the purviews that tie, beginning with the one to use, and the
-        purview margin. ``None`` if the configuration doesn't allow this search. The
-        caller then runs the general one.
+        purview margin.
     """
     iit = config.formalism.iit
     measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
-    if not (
-        _mechanism_mip.applies(measure)
-        and ranks_purviews()
-        and _RULES.issuperset(resolve_ties.rules(iit.state_tie_resolution))
-    ):
-        return None
-
     search = _Search(system, direction, mechanism, measure)
     candidates = _candidates(
         system,

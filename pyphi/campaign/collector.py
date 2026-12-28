@@ -13,7 +13,6 @@ import statistics
 import warnings
 from collections.abc import Iterable
 from collections.abc import Iterator
-from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -247,42 +246,6 @@ def _load_collection_input(
     return value
 
 
-def _best_purview(found: Sequence[Any], purviews: Sequence[tuple[int, ...]]) -> Any:
-    """Return the best of the causes or effects that a mechanism's tasks found.
-
-    Each task searched some of the purviews. The result is that of one search over all
-    of them, except that the margin can differ by rounding.
-
-    Parameters
-    ----------
-    found : sequence of MaximallyIrreducibleCauseOrEffect
-        The results of the tasks.
-    purviews : sequence of tuple[int, ...]
-        All the purviews. If several still tie, the first of them is chosen.
-
-    Returns
-    -------
-    MaximallyIrreducibleCauseOrEffect
-        The cause or effect over the best purview.
-    """
-    from pyphi.formalism._queries import best_purviews
-
-    order = {purview: index for index, purview in enumerate(purviews)}
-    candidates = sorted(
-        (tie for best in found for tie in best.purview_ties),
-        # If φ is certain to be 0 over all purviews of a task, its result has none.
-        key=lambda tie: order.get(tie.purview, len(order)),
-    )
-    # φ over the closest other purview that each task searched.
-    others = [
-        best.phi - best.purview_margin
-        for best in found
-        if best.purview_margin is not None
-    ]
-    ties, margin = best_purviews(candidates, others)
-    return type(ties[0]).from_analysis(ties[0], ties, margin)
-
-
 def _merge_distinctions(
     tasks: Iterable[tuple[Any, CampaignTaskOutput | None]], system: Any, scope: Any
 ) -> tuple[dict[tuple[int, ...], Any], set[tuple[int, ...]]]:
@@ -345,7 +308,8 @@ def _merge_distinctions(
             axis = scope.purview_axis(direction, mechanism)
             purviews = axis.potential_purviews(system, direction, mechanism)
             if purviews:
-                maxima.append(_best_purview(found[mechanism, direction.name], purviews))
+                parts = found[mechanism, direction.name]
+                maxima.append(_queries.combine_mice(parts, purviews))
         computed[mechanism] = (
             Distinction(mechanism, *maxima) if len(maxima) == 2 else None
         )

@@ -8,6 +8,7 @@ fixtures cannot silently run sequentially or bypass the workers via a table.
 from __future__ import annotations
 
 import threading
+from itertools import product
 
 import numpy as np
 import pytest
@@ -17,8 +18,12 @@ from pyphi import System
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.direction import Direction
+from pyphi.formalism import _queries
 from pyphi.formalism import iit3
+from pyphi.utils import powerset
 from test.conftest import skip_if_no_emd_backend
+from test.formalism.search_results import assert_same_mice
 
 _SUBSTRATES = {
     "basic": (examples.basic_substrate, (1, 0, 0)),
@@ -63,6 +68,34 @@ def test_iit4_sia_parallel_equals_sequential(name, backend, request, forced_disp
     with config.override(**presets.iit4_2023), forced_dispatch(backend=backend):
         par = System(factory(), state).sia()
     assert seq == par
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+@pytest.mark.parametrize("version", ["iit3", "iit4_2026"])
+@pytest.mark.parametrize("name", _SUBSTRATES)
+def test_purviews_parallel_equals_sequential(name, version, monkeypatch):
+    """Each worker searches a part of the purviews, if the version has a search."""
+    factory, state = _SUBSTRATES[name]
+    counts = set()
+    combine = _queries.combine_mice
+
+    def recording(parts, purviews):
+        counts.add(len(parts))
+        return combine(parts, purviews)
+
+    monkeypatch.setattr(_queries, "combine_mice", recording)
+    with config.override(
+        **getattr(presets, version), parallel_backend="thread", parallel_workers=2
+    ):
+        system = System(factory(), state)
+        for direction, mechanism in product(Direction.both(), powerset(range(3))):
+            options = {"parallel": True, "sequential_threshold": 1}
+            assert_same_mice(
+                _queries.find_mice(system, direction, mechanism, **options),
+                _queries.find_mice(system, direction, mechanism, parallel=False),
+            )
+    assert counts == ({2} if version == "iit4_2026" else set())
 
 
 def _record_threads(monkeypatch, owner, name):
