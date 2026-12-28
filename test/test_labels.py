@@ -240,6 +240,15 @@ def test_a_transition_has_the_labels_of_its_own_units():
             transition.repertoire(Direction.EFFECT, mechanism, purview)
 
 
+def test_the_analysis_of_an_unconnected_transition_has_the_labels_of_its_units():
+    copies_of_a_and_c = [(a, a, c) for a, _, c in pyphi.utils.all_states(3)]
+    substrate = pyphi.Substrate(copies_of_a_and_c, unit_labels="ABC")
+    transition = pyphi.actual.Transition(substrate, (1, 1, 1), (1, 1, 1), ("A",), ("C",))
+    sia = pyphi.actual.sia(transition)
+    assert sia.alpha == 0
+    assert sia.unit_labels == of_units(0, 2)
+
+
 def test_limits_can_name_a_unit_outside_the_system(version):
     """The same limits can then be used for several systems of a network."""
     substrate = examples.iit4_2023_fig1a_substrate()
