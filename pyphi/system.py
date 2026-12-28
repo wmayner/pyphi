@@ -188,15 +188,19 @@ class System(Displayable, ToPandasMixin, Serializable):
         connection is cut. :meth:`apply_partition` returns the system with a partition.
     external_indices : Sequence of int or str, optional
         The background units, if they are not simply the units outside the system. Only
-        needed for special cases, such as actual causation. An analysis with IIT 4.0
-        needs all units outside the system to be background units.
+        needed for special cases, such as actual causation. In IIT 4.0, the background
+        is every unit outside the system in its current state, so causes and φ are
+        undefined for another one, unless ``background_conditioning`` is
+        ``"CONDITION_CURRENT_STATE"``. Units that are neither in the system nor in the
+        background are then averaged over.
     background_conditioning : str, optional
         How the previous states of the background units are treated when computing
         causes. By default, the option ``config.formalism.iit.background_conditioning``
         decides when a result is computed.
     background_state : Sequence, optional
         The state of every unit of the substrate that the background is held in, if it
-        differs from ``state``. Only needed for actual causation.
+        differs from ``state``. Only needed for actual causation. In IIT 4.0, it is
+        limited in the same way as ``external_indices``.
 
     Attributes
     ----------
@@ -506,6 +510,8 @@ class System(Displayable, ToPandasMixin, Serializable):
                 cause = (Inline("undefined, since no state leads to the current one"),)
             except exceptions.IntractableCauseInversionError:
                 cause = (Inline("too large to compute"),)
+            except ValueError:
+                cause = (Inline("undefined for this background"),)
             effect = self.proper_effect_marginal.grid_section().body
             sections.append(Section(label="Cause TPM", body=cause, tone="cause"))
             sections.append(Section(label="Effect TPM", body=effect, tone="effect"))
@@ -551,8 +557,9 @@ class System(Displayable, ToPandasMixin, Serializable):
                     f"system units {self.unit_indices}"
                 )
 
-        # None of these depends on the partition. Compute them once for all partitions.
-        _ = self.cause_marginal, self.effect_marginal, self._averages
+        # None of these depends on the partition, so all partitioned systems share them.
+        # The probabilities for causes are added when they are first needed.
+        _ = self._cause_marginals, self.effect_marginal, self._averages
 
         cls = type(self)
         new: System = object.__new__(cls)
@@ -651,6 +658,18 @@ class System(Displayable, ToPandasMixin, Serializable):
         return {unit: reference[unit] for unit in self.external_indices}
 
     @property
+    def _has_default_background(self) -> bool:
+        """Whether the background is the one that IIT 4.0 defines.
+
+        That is every unit outside the system in its current state.
+        """
+        return self._background == {
+            i: self.state[i]
+            for i in self.substrate.unit_indices
+            if i not in self.unit_indices
+        }
+
+    @property
     def cause_marginal(self) -> CauseMarginals:
         """The transition probabilities used for causes.
 
@@ -660,6 +679,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         of the substrate (Albantakis et al. 2023, Eq. 4). If ``background_conditioning``
         is ``"CONDITION_CURRENT_STATE"``, these units are held in their current states
         instead.
+
+        Equation 4 is about a background of every unit outside the system in its current
+        state. For another one, given by ``external_indices`` or ``background_state``,
+        a :exc:`ValueError` is raised.
         """
         convention = self._resolved_background_conditioning()
         if convention not in self._cause_marginals:
@@ -667,9 +690,17 @@ class System(Displayable, ToPandasMixin, Serializable):
                 marginals = _condition_cause(
                     self._typed_tpm, self.unit_indices, self._background
                 )
-            else:
+            elif self._has_default_background:
                 marginals = _marginalize_cause(
                     self._typed_tpm, self.state, self.unit_indices
+                )
+            else:
+                raise ValueError(
+                    "in IIT 4.0, the background is every unit outside the system in its "
+                    "current state (Albantakis et al. 2023, Eq. 4), but this system has "
+                    "another external_indices or background_state. Leave them out, or "
+                    "set background_conditioning='CONDITION_CURRENT_STATE' to compute "
+                    "causes with the background that they describe"
                 )
             self._cause_marginals[convention] = marginals
         return self._cause_marginals[convention]
