@@ -20,6 +20,7 @@ from contextvars import ContextVar
 from contextvars import copy_context
 from functools import lru_cache
 from pathlib import Path
+from traceback import format_exception_only
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
@@ -149,7 +150,16 @@ def _run_with_warnings(
     os.chdir(folder)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("default")
-        result = _run_in_process(data, chunk)
+        try:
+            result = _run_in_process(data, chunk)
+        except Exception as error:
+            try:
+                pickle.loads(cloudpickle.dumps(error))
+            except Exception:
+                # The caller would only learn that a process ended or sent damaged data.
+                text = "".join(format_exception_only(error)).strip()
+                raise RuntimeError(text) from error
+            raise
     return result, [(w.message, w.category, w.filename, w.lineno) for w in caught]
 
 

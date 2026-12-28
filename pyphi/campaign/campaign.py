@@ -115,9 +115,9 @@ class Campaign(Displayable, ToPandasMixin):
         FileNotFoundError
             If ``directory`` has no ``manifest.json``.
         ValueError
-            If the directory uses another version of the campaign format. Finish
-            that campaign with the version of PyPhi that made it, or prepare a
-            new one.
+            If ``manifest.json`` is damaged, or the directory uses another version of
+            the campaign format. In that case, finish the campaign with the version of
+            PyPhi that made it, or prepare a new one.
         """
         return cls(directory)
 

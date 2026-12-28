@@ -100,21 +100,24 @@ def load_manifest(directory: Path) -> CampaignManifest:
     FileNotFoundError
         If the directory has no manifest.
     ValueError
-        If the manifest has another version of the campaign format.
+        If the manifest is damaged or has another version of the campaign format.
     """
     path = Path(directory) / "manifest.json"
     if not path.is_file():
         raise FileNotFoundError(f"no campaign manifest found at {path}")
     data = path.read_bytes()
-    version = msgspec.json.decode(data, type=_ManifestHeader).manifest_version
-    if version != MANIFEST_VERSION:
-        raise ValueError(
-            f"Unsupported campaign manifest version {version!r} "
-            f"(expected {MANIFEST_VERSION}). "
-            "Finish this campaign with the PyPhi revision that created it or "
-            "prepare a new campaign in a fresh directory."
-        )
-    return msgspec.json.decode(data, type=CampaignManifest)
+    try:
+        version = msgspec.json.decode(data, type=_ManifestHeader).manifest_version
+        if version == MANIFEST_VERSION:
+            return msgspec.json.decode(data, type=CampaignManifest)
+    except msgspec.DecodeError as error:
+        raise ValueError(f"{path} is damaged: {error}") from error
+    raise ValueError(
+        f"Unsupported campaign manifest version {version!r} "
+        f"(expected {MANIFEST_VERSION}). "
+        "Finish this campaign with the PyPhi revision that created it or "
+        "prepare a new campaign in a fresh directory."
+    )
 
 
 def write_output(output: CampaignTaskOutput, outputs_dir: Path) -> Path:

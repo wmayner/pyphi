@@ -28,11 +28,13 @@ from collections.abc import Iterator
 from collections.abc import Sequence
 from itertools import chain
 from itertools import islice
+from numbers import Integral
 from typing import Any
 
 from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
+from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.utils import try_len
 
@@ -215,8 +217,10 @@ def map_fold[T, R](
     ------
     ValueError
         If ``size_func`` is given with ``shortcircuit_func``, because it changes the
-        order in which the items are evaluated. Also if ``chunksize`` is less than 1
-        or ``backend`` does not exist.
+        order in which the items are evaluated. Also if ``chunksize`` is not a
+        positive integer or ``backend`` does not exist.
+    TypeError
+        If ``parallel`` or ``progress`` is not a bool or ``None``.
 
     Notes
     -----
@@ -236,8 +240,9 @@ def map_fold[T, R](
         )
     if chunksize is None:
         chunksize = _LARGEST_CHUNK
-    elif chunksize < 1:
-        raise ValueError(f"chunksize must be at least 1, not {chunksize}")
+    elif not isinstance(chunksize, Integral) or chunksize < 1:
+        raise ValueError(f"chunksize must be a positive integer, not {chunksize!r}")
+    parallel = fallback(check_parallel_flag(parallel), True)
     show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
     total = fallback(try_len(items, *more_items), total)
     stream = enumerate(zip(items, *more_items, strict=False))

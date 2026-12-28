@@ -326,22 +326,15 @@ def validate_callable_ref(fn: Any, *, role: str = "callable") -> str:
     if not callable(fn):
         raise TypeError(f"{role} must be callable; got {type(fn).__name__}")
     module_name = getattr(fn, "__module__", None)
-    qualname = getattr(fn, "__qualname__", None)
-    if not module_name or module_name in ("__main__", "__mp_main__") or not qualname:
-        raise ValueError(
-            f"{role} {fn!r} has no importable module/qualname; "
-            "campaign callables must be module-level functions"
-        )
-    ref = f"{module_name}:{qualname}"
+    ref = f"{module_name}:{getattr(fn, '__qualname__', None)}"
     try:
-        resolved = resolve_callable_ref(ref)
+        found = resolve_callable_ref(ref)
     except (ImportError, AttributeError):
-        resolved = None
-    if resolved is not fn:
+        found = None
+    if found is not fn or module_name in ("__main__", "__mp_main__"):
         raise ValueError(
-            f"{role} {fn!r} is not importable as {ref!r}; "
-            "campaign callables must be module-level functions "
-            "(lambdas and local functions cannot ship to workers)"
+            f"the tasks can't import the {role} {fn!r}. It must be defined at the top "
+            "level of a module, not in a notebook, a script or another function"
         )
     return ref
 
