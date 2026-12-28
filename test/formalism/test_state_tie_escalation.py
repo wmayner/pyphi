@@ -193,7 +193,8 @@ def test_eq23_flips_selected_cause_from_unequal_2023_scores():
     while effect (0, 0) is unique. Under 2023 they score log₂(4/3) vs
     (49/32)·log₂(4/3), so (1, 1) wins outright. Under 2026 the effect's
     intrinsic differentiation caps both to log₂(64/49), escalating to
-    Composition which selects (0, 0).
+    Composition which selects (0, 0). Only the second is a tie in φₛ, so only
+    there does the analysis record one.
     """
     from itertools import product
     from math import isclose
@@ -207,14 +208,17 @@ def test_eq23_flips_selected_cause_from_unequal_2023_scores():
         for i, p in enumerate(row):
             factors[i][state] = p, 1.0 - p
     substrate = Substrate.from_factors(factors, parents=[(0, 1)] * 2)
-    for version, expected_cause, expected_phi in [
-        ("IIT_4_0_2023", (1, 1), (49 / 32) * log2(4 / 3)),
-        ("IIT_4_0_2026", (0, 0), log2(64 / 49)),
+    for version, expected_cause, expected_phi, expected_status in [
+        ("IIT_4_0_2023", (1, 1), (49 / 32) * log2(4 / 3), None),
+        ("IIT_4_0_2026", (0, 0), log2(64 / 49), "resolved"),
     ]:
-        sia = pyphi.analyze(substrate, (0, 0), formalism=version, compute="sia")
+        analysis = pyphi.analyze(substrate, (0, 0), formalism=version)
+        sia = analysis.sia
         assert tuple(sia.system_state.cause.state) == expected_cause
         assert tuple(sia.system_state.effect.state) == (0, 0)
         assert isclose(float(sia.phi), expected_phi, rel_tol=0.0, abs_tol=1e-13)
+        assert (sia.state_tie and sia.state_tie.status) == expected_status
+        assert "tied at φ_s = 0" not in str(analysis.ces)
 
 
 def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
