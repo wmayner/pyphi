@@ -573,7 +573,7 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
 
 
 def _fits_in_table(value: Any) -> bool:
-    """Whether a table with this value can be saved."""
+    """Whether the value is a number, a string, ``None`` or a tuple of these."""
     is_scalar = pd.api.types.is_scalar
     return is_scalar(value) or (isinstance(value, tuple) and all(map(is_scalar, value)))
 
@@ -585,7 +585,7 @@ def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
     """Build the result columns shared by sweeps, campaigns and trajectories.
 
     The table of a built-in computation always has the same columns. A missing value
-    is NaN in a column of numbers and None in any other, as Parquet restores it.
+    is NaN in a column of numbers and None in any other.
     """
     columns = _columns(compute)
     if columns:
