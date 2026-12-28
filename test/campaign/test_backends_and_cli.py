@@ -366,6 +366,13 @@ def test_cli_full_lifecycle(tmp_path, capsys):
     assert out_file.exists()
 
 
+def test_cli_says_that_a_folder_has_no_campaign(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli_main(["status", str(tmp_path)])
+    assert stopped.value.code == 2
+    assert f"no campaign manifest found at {tmp_path}" in capsys.readouterr().err
+
+
 def test_mcp_campaign_errors_metrics_and_multicell_scope_reports(tmp_path):
     pytest.importorskip("mcp")
     from pyphi.mcp import server as srv

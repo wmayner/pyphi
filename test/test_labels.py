@@ -69,6 +69,12 @@ def test_duplicate_node_indices_rejected():
         UnitLabels(("A", "B"), (0, 0))
 
 
+def test_labels_that_differ_only_in_case_are_refused():
+    """``"a"`` would be the unit A in state 0, or the unit a."""
+    with pytest.raises(ValueError, match="differ in more than their case"):
+        UnitLabels(("a", "B", "A"), (0, 1, 2))
+
+
 def test_node_labels_hash_is_cached(nl):
     assert nl._hash is None
     h = hash(nl)

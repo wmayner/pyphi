@@ -274,6 +274,12 @@ def main(argv: list[str] | None = None) -> int:
     int
         The exit code. ``run`` and ``run-remaining`` return 1 if a task failed,
         and ``errors`` returns 1 if there are any errors.
+
+    Raises
+    ------
+    SystemExit
+        With code 2, after a message, if the arguments are wrong or the directory does
+        not have a campaign that this version of PyPhi can read.
     """
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -286,7 +292,10 @@ def main(argv: list[str] | None = None) -> int:
             workers=args.workers,
         )
 
-    camp = Campaign.open(args.directory)
+    try:
+        camp = Campaign.open(args.directory)
+    except (FileNotFoundError, ValueError) as error:
+        parser.error(str(error))
     handlers: dict[str, Callable[[Campaign, argparse.Namespace], int]] = {
         "run-remaining": _cmd_run_remaining,
         "status": _cmd_status,

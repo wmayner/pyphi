@@ -51,11 +51,12 @@ def test_colors_start_at_zero():
 
 
 def test_distinctions_with_the_same_name_have_their_own_cells():
-    # In upper case for ON and lower case for OFF, "v" and "V" look alike.
     xor = examples.xor_substrate()
-    substrate = pyphi.Substrate(xor.tpm, xor.cm, unit_labels=("v", "V", "C"))
+    substrate = pyphi.Substrate(xor.tpm, xor.cm, unit_labels=("AB", "A", "BA"))
     with IIT_4_CONFIG:
         ces = pyphi.System(substrate, (0, 0, 0)).ces()
-    fig = plot_ces(ces, view="matrix")
-    assert fig.data[0].x == ("vv", "vc", "vc (2)", "vvc")
+    # Without a separator, the units AB and A are written like the units A and BA.
+    with pyphi.config.override(label_separator=""):
+        fig = plot_ces(ces, view="matrix")
+    assert fig.data[0].x == ("aba", "abba", "aba (2)", "ababa")
     assert len(cells(fig)) == 16
