@@ -160,7 +160,7 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
     from pyphi.conf import config as _config
 
     unit = units[j]
-    factored = substrate.factored_tpm
+    factored = substrate.factored_tpm._essential()
 
     if unit.micro_grain == 1:
 
@@ -1125,7 +1125,7 @@ def macro_tpms(substrate, units, micro_history):
 
 def _macro_tpms(substrate, units, micro_history):
     """Construct macro TPMs from validated units and history."""
-    factored = substrate.factored_tpm
+    factored = substrate.factored_tpm._essential()
     n = factored.n_units
     system_indices = _system_micro_indices(units)
     system_set = set(system_indices)

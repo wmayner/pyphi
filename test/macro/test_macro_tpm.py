@@ -500,6 +500,22 @@ class TestSparseFactors:
             for i in range(got.n_units):
                 np.testing.assert_array_equal(got.factor(i), expected.factor(i))
 
+    def test_inputs_without_an_effect_leave_every_digit_as_it_is(self):
+        """A table over all units gives the same numbers as tables over the inputs."""
+        on = np.random.default_rng(0).random((4, 2, 2))
+        few = FactoredTPM.from_factors(
+            list(np.stack([1 - on, on], axis=-1)), [(0, 3), (0, 1), (1, 2), (2, 3)]
+        )
+        many = FactoredTPM([np.broadcast_to(few.factor(i), (2,) * 5) for i in range(4)])
+        units = MacroUnit((0, 1), 1, coarse_grain(2, (2,))), micro_unit(2)
+        for a, b in zip(
+            macro_tpms(Substrate(few), units, ((0,) * 4,)),
+            macro_tpms(Substrate(many), units, ((0,) * 4,)),
+            strict=True,
+        ):
+            for i in range(len(units)):
+                np.testing.assert_array_equal(a.factor(i), b.factor(i))
+
 
 class TestPreconditionValidation:
     def test_short_history_rejected(self):
