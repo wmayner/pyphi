@@ -12,6 +12,7 @@ from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.direction import Direction
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.models.actual_causation import Event
 from pyphi.models.complex import Complex
 from pyphi.models.complex import ExcludedCandidate
 from pyphi.models.explanation import NullResultReason
@@ -225,6 +226,17 @@ def test_account_round_trips(fmt):
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert type(restored) is type(obj)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_events_round_trip(fmt):
+    # Each unit copies the other one.
+    substrate = Substrate(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]))
+    events = actual.events(substrate, (1, 0), (0, 1), (1, 0))
+    assert events
+    restored = round_trip(events, fmt)
+    assert restored == events
+    assert [type(event) for event in restored] == [Event] * len(events)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
