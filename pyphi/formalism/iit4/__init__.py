@@ -91,6 +91,7 @@ from pyphi.models.explanation import reasons_section
 from pyphi.models.explanation import requirement_binding_finding
 from pyphi.models.explanation import sia_runner_up_strategy
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import plain_record
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import NullCut
@@ -277,11 +278,6 @@ def diagnostic_system_state(
 ##############################################################################
 # Integration
 ##############################################################################
-
-
-def _optional_float(x: Any) -> float | None:
-    """``float(x)``, passing ``None`` through."""
-    return float(x) if x is not None else None
 
 
 def _intrinsic_differentiation_eq(a: dict | None, b: dict | None) -> bool:
@@ -762,44 +758,36 @@ class SystemIrreducibilityAnalysis(
     def _pandas_record(self):
         from pyphi.models.quality import system_quality
 
-        record = {
-            "phi": float(self.phi),
-            "normalized_phi": float(self.normalized_phi),
-            "signed_phi": _optional_float(self.signed_phi),
-            "signed_normalized_phi": _optional_float(self.signed_normalized_phi),
-            "pre_specificity_phi": _optional_float(self.pre_specificity_phi),
-            "is_irreducible": bool(self),
-            "intrinsic_information": _optional_float(self.intrinsic_information),
-            "integrated_fraction": _optional_float(self.integrated_fraction),
-            "subset": None
-            if self.unit_indices is None
-            else tuple(int(i) for i in self.unit_indices),
-            "current_state": self.current_state,
-            "partition": concise_partition(self.partition)
-            if self.partition is not None
-            else None,
-            "partition_margin": _optional_float(self.partition_margin),
-            "effectively_tied": self.effectively_tied,
-        }
+        partition = self.partition
+        record = plain_record(
+            phi=self.phi,
+            normalized_phi=self.normalized_phi,
+            signed_phi=self.signed_phi,
+            signed_normalized_phi=self.signed_normalized_phi,
+            pre_specificity_phi=self.pre_specificity_phi,
+            is_irreducible=bool(self),
+            intrinsic_information=self.intrinsic_information,
+            integrated_fraction=self.integrated_fraction,
+            subset=self.unit_indices,
+            current_state=self.current_state,
+            partition=None if partition is None else concise_partition(partition),
+            partition_margin=self.partition_margin,
+            effectively_tied=self.effectively_tied,
+        )
+        differentiation = self.intrinsic_differentiation or {}
         for direction in Direction.both():
             side = self[direction]
+            phi = None if side is None else side.signed_phi
             state = None if self.system_state is None else self.system_state[direction]
+            values = plain_record(
+                phi=side.phi if side is not None and phi is None else phi,
+                state=None if state is None else state.state,
+                state_margin=self.state_margins[direction],
+                intrinsic_specification=self.intrinsic_specification[direction],
+                intrinsic_differentiation=differentiation.get(direction),
+            )
             name = direction.name.lower()
-            record |= {
-                f"{name}_phi": None
-                if side is None
-                else float(side.phi if side.signed_phi is None else side.signed_phi),
-                f"{name}_state": None
-                if state is None
-                else tuple(int(x) for x in state.state),
-                f"{name}_state_margin": _optional_float(self.state_margins[direction]),
-                f"{name}_intrinsic_specification": self.intrinsic_specification[
-                    direction
-                ],
-                f"{name}_intrinsic_differentiation": _optional_float(
-                    (self.intrinsic_differentiation or {}).get(direction)
-                ),
-            }
+            record |= {f"{name}_{column}": value for column, value in values.items()}
         record["binding"] = self._binding(record["cause_phi"], record["effect_phi"])
         return {**record, **system_quality(self)}
 

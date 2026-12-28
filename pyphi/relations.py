@@ -65,7 +65,9 @@ from .models import fmt
 from .models.distinctions import ResolvedDistinctions
 from .models.distinctions import _concept_sort_key
 from .models.pandas import ToPandasMixin
+from .models.pandas import plain_record
 from .models.pandas import records_to_frame
+from .models.pandas import unit_names
 from .parallel import map_reduce
 from .registry import Registry
 from .serializable import Serializable
@@ -179,11 +181,7 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return bool(self.congruent_overlap)
 
     def _pandas_record(self):
-        return {
-            "purview": tuple(sorted(self.purview)),
-            "phi": float(self.phi),
-            "degree": len(self),
-        }
+        return plain_record(purview=sorted(self.purview), phi=self.phi, degree=len(self))
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
@@ -265,22 +263,14 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         """
         return tuple(d.mechanism_label for d in self._ordered_relata)
 
-    def _relatum_labels(self, distinction):
-        unit_labels = getattr(distinction, "unit_labels", None)
-        mechanism = distinction.mechanism
-        if unit_labels is None:
-            return tuple(mechanism)
-        return tuple(unit_labels.coerce_to_labels(mechanism))
-
     def _pandas_record(self):
-        # Structured data for analysis: each relatum is a plain label tuple,
-        # not a display string. Cards show the relations with ``_listing``.
-        return {
-            "relata": tuple(self._relatum_labels(d) for d in self._ordered_relata),
-            "phi": float(self.phi),
-            "degree": len(self),
-            "purview": tuple(sorted(self.purview)),
-        }
+        relata = [unit_names(d.mechanism, d.unit_labels) for d in self._ordered_relata]
+        return plain_record(
+            relata=relata,
+            phi=self.phi,
+            degree=len(self),
+            purview=sorted(self.purview),
+        )
 
     def _faces(self):
         """Yield the faces of the relation.

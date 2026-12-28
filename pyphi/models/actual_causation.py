@@ -49,7 +49,9 @@ from .diff import _item_changes
 from .frozen import Frozen
 from .frozen import set_fields
 from .pandas import ToPandasMixin
+from .pandas import plain_record
 from .pandas import records_to_frame
+from .pandas import unit_names
 from .partitions import DirectedJointPartition
 from .partitions import JointPartition
 from .partitions import concise_partition
@@ -140,19 +142,13 @@ class AcRepertoireIrreducibilityAnalysis(
         self._partition_ties = None
 
     def _pandas_record(self):
-        labels = self.unit_labels
-
-        def labelled(nodes):
-            if labels is None:
-                return tuple(nodes)
-            return tuple(labels.coerce_to_labels(nodes))
-
-        return {
-            "alpha": float(self.alpha),
-            "direction": str(self.direction),
-            "mechanism": labelled(self.mechanism),
-            "purview": labelled(self.purview) if self.purview is not None else None,
-        }
+        labels, purview = self.unit_labels, self.purview
+        return plain_record(
+            alpha=self.alpha,
+            direction=self.direction,
+            mechanism=unit_names(self.mechanism, labels),
+            purview=None if purview is None else unit_names(purview, labels),
+        )
 
     @property
     def partition_ties(self) -> tuple[AcRepertoireIrreducibilityAnalysis, ...]:
@@ -482,22 +478,13 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         return self.purview
 
     def _pandas_record(self):
-        labels = self.unit_labels
-
-        def labelled(nodes):
-            if labels is None:
-                return tuple(nodes)
-            return tuple(labels.coerce_to_labels(nodes))
-
+        labels, purviews = self.unit_labels, self.extended_purview
         return {
-            "alpha": float(self.alpha),
-            "direction": str(self.direction),
-            "mechanism": labelled(self.mechanism),
-            "purview": labelled(self.purview) if self.purview is not None else None,
+            **self.ria._pandas_record(),
             "extended_purview": (
-                tuple(labelled(p) for p in self.extended_purview)
-                if self.extended_purview is not None
-                else None
+                None
+                if purviews is None
+                else tuple(unit_names(p, labels) for p in purviews)
             ),
         }
 
@@ -1163,14 +1150,14 @@ class AcSystemIrreducibilityAnalysis(
             member._nexus_ties = tied
 
     def _pandas_record(self):
-        return {
-            "alpha": float(self.alpha),
-            "direction": str(self.direction),
-            "cause_indices": self.cause_indices,
-            "effect_indices": self.effect_indices,
-            "before_state": self.before_state,
-            "after_state": self.after_state,
-        }
+        return plain_record(
+            alpha=self.alpha,
+            direction=self.direction,
+            cause_indices=self.cause_indices,
+            effect_indices=self.effect_indices,
+            before_state=self.before_state,
+            after_state=self.after_state,
+        )
 
     def _system_label(self) -> str | None:
         if self.unit_indices is None:

@@ -41,6 +41,7 @@ from .explanation import Finding
 from .explanation import phi_for_display
 from .explanation import reasons_section
 from .pandas import ToPandasMixin
+from .pandas import plain_record
 from .partitions import _cut_grid
 from .partitions import concise_partition
 
@@ -152,14 +153,14 @@ class IIT3SystemIrreducibilityAnalysis(
     def _pandas_record(self):
         from pyphi.models.quality import system_quality
 
-        return {
-            "phi": float(self.phi),
-            "is_irreducible": bool(self),
-            "subset": tuple(int(i) for i in self.unit_indices),
-            "current_state": self.current_state,
-            "partition": concise_partition(self.partition),
+        return plain_record(
+            phi=self.phi,
+            is_irreducible=bool(self),
+            subset=self.unit_indices,
+            current_state=self.current_state,
+            partition=concise_partition(self.partition),
             **system_quality(self),
-        }
+        )
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
