@@ -16,8 +16,13 @@ mutation-survey *args:
 
 # Measure branches in a separate Python 3.14 environment and write HTML and XML reports
 coverage-report *args:
-    UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --locked --python 3.14 --all-extras \
-        pytest --cov --cov-report=term --cov-report=xml --cov-report=html {{ args }}
+    UV_PROJECT_ENVIRONMENT=.venv-coverage uv sync --locked --python 3.14 --all-extras
+    .venv-coverage/bin/coverage erase
+    UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --no-sync coverage run -m pytest {{ args }}
+    .venv-coverage/bin/coverage combine
+    .venv-coverage/bin/coverage xml
+    .venv-coverage/bin/coverage html
+    .venv-coverage/bin/coverage report
 
 # Run the coverage suite and open the HTML report
 coverage: coverage-report
@@ -72,7 +77,7 @@ dist: clean-dist
 
 # Clean build artifacts
 clean:
-    rm -rf dist __pycache__ **/__pycache__ **/pyphi.log htmlcov .coverage
+    rm -rf dist __pycache__ **/__pycache__ **/pyphi.log htmlcov .coverage .coverage.*
 
 [private]
 clean-dist:
