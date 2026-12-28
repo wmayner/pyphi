@@ -9,7 +9,7 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.optimization import OptimizationResult
-from pyphi.optimization import _eval_one
+from pyphi.optimization import _eval_batch
 from pyphi.optimization import _objective_value
 from pyphi.optimization import optimize
 from pyphi.optimization import weight_axes
@@ -65,18 +65,19 @@ def test_objective_value_named_and_callable():
     )
 
 
-def test_eval_one_reachable_row_carries_margins_and_sia():
+def _evaluate(builder, theta, quantity, *, state=STATE, formalism=None):
+    """Evaluate one candidate as ``optimize`` does."""
+    (row,) = _eval_batch(
+        builder, [np.asarray(theta)], state, None, formalism, quantity, parallel=False
+    )
+    return row
+
+
+def test_a_reachable_candidate_has_margins_and_an_analysis():
     axis = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
-    row = _eval_one(
-        np.array([0.7]),
-        builder=axis,
-        state=STATE,
-        subset=None,
-        formalism=None,
-        quantity="signed_normalized_phi",
-    )
+    row = _evaluate(axis, [0.7], "signed_normalized_phi")
     assert row["reachable"] is True
     assert row["_sia"] is not None
     assert np.isfinite(row["objective"])
@@ -84,19 +85,10 @@ def test_eval_one_reachable_row_carries_margins_and_sia():
     assert np.isfinite(row["partition_margin"])
 
 
-def test_eval_one_unreachable_row_is_penalized_not_raised():
+def test_an_unreachable_candidate_has_no_values():
     substrate = examples.basic_substrate()  # deterministic; (0,1,1) never reached
-
-    def build(_theta):
-        return substrate
-
-    row = _eval_one(
-        np.array([0.0]),
-        builder=build,
-        state=(0, 1, 1),
-        subset=None,
-        formalism=None,
-        quantity="signed_normalized_phi",
+    row = _evaluate(
+        lambda _theta: substrate, [0.0], "signed_normalized_phi", state=(0, 1, 1)
     )
     assert row["reachable"] is False
     assert row["_sia"] is None
@@ -119,13 +111,8 @@ def test_optimize_concentrates_above_random_mean():
     n = result.n_evaluations
     baseline_mean = np.mean(
         [
-            _eval_one(
-                rng.uniform([0.1, 0.1], [1.3, 1.3]),
-                builder=axis,
-                state=STATE,
-                subset=None,
-                formalism=None,
-                quantity="signed_normalized_phi",
+            _evaluate(
+                axis, rng.uniform([0.1, 0.1], [1.3, 1.3]), "signed_normalized_phi"
             )["objective"]
             for _ in range(n)
         ]
@@ -292,18 +279,11 @@ def test_result_round_trip(completed_optimization, tmp_path):
 
 
 @skip_if_no_emd_backend
-def test_eval_one_iit3_returns_finite_phi_objective():
+def test_an_iit3_candidate_has_phi_but_no_specified_states_or_margins():
     axis = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
-    row = _eval_one(
-        np.array([0.7]),
-        builder=axis,
-        state=STATE,
-        subset=None,
-        formalism="IIT_3_0",
-        quantity="phi",
-    )
+    row = _evaluate(axis, [0.7], "phi", formalism="IIT_3_0")
     assert row["reachable"] is True
     assert np.isfinite(row["objective"])
     assert isinstance(row["partition"], str)
@@ -378,61 +358,6 @@ def test_optimize_takes_quantity_not_objective():
         optimize(axis, STATE, [(0.2, 1.2)], seed=1, objective="phi")  # pyright: ignore[reportCallIssue]
 
 
-@pytest.mark.parametrize("subset", [None, (0, 1)])
-@pytest.mark.usefixtures("parquet")
-def test_a_result_saved_by_a_release_candidate_loads_with_current_partitions(
-    tmp_path, subset
-):
-    """rc1-rc3 wrote '[[0, 1], [2]]|[(2, 0), (2, 1)]' in the trajectory's
-    partition column; loading gives the string the SIA frame writes."""
-    from dataclasses import replace
-
-    from pyphi.models.partitions import NullCut
-    from pyphi.models.partitions import concise_partition
-    from pyphi.partition import system_partitions
-    from test.test_landscape import _rc_part_id
-
-    axis = weight_axes(
-        [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
-    )
-    with pyphi.config.override(**pyphi.iit4_2026):
-        result = optimize(
-            axis,
-            STATE,
-            [(0.2, 1.2)],
-            seed=5,
-            popsize=4,
-            maxiter=3,
-            subset=subset,
-            parallel=False,
-        )
-        units = result.best_sia.unit_indices
-        labels = result.best_substrate.unit_labels
-        partitions = [
-            *system_partitions(units, unit_labels=labels),
-            NullCut(units, labels),
-        ]
-    rc = {concise_partition(p): _rc_part_id(p) for p in partitions}
-    trajectory = result.trajectory.copy()
-    trajectory["partition"] = [rc.get(p, p) for p in trajectory["partition"]]
-    assert (trajectory["partition"] != result.trajectory["partition"]).any()
-    path = tmp_path / "result.json"
-    replace(result, trajectory=trajectory).save(path)
-    back = OptimizationResult.load(path)
-    pd.testing.assert_frame_equal(back.trajectory, result.trajectory)
-    # The conversion does not depend on the configuration active at load time.
-    from pyphi.landscape import _set_partition_ids
-
-    for active in (
-        pyphi.conf.presets.by_name["IIT_3_0"],
-        {**pyphi.iit4_2026, "system_partition_include_total": True},
-    ):
-        _set_partition_ids.cache_clear()
-        with pyphi.config.override(**active):
-            back = OptimizationResult.load(path)
-        pd.testing.assert_frame_equal(back.trajectory, result.trajectory)
-
-
 @pytest.mark.parametrize(
     "formalism",
     [
@@ -477,7 +402,7 @@ def test_every_trajectory_row_matches_a_direct_analysis(formalism):
 # At A→B = 0.9 the Fig. 1A system is reducible, and the minimum over all 22
 # system partitions of the normalized integration before the clamp is
 # −0.100602930. The early stop reports −0.022078495.
-PLATEAU = np.array([0.9])
+PLATEAU = [0.9]
 PLATEAU_SIGNED_NORMALIZED_PHI = -0.100602930
 
 
@@ -487,22 +412,15 @@ def _fig1a_axis(indices=((0, 1),)):
     )
 
 
-def _evaluate(quantity, formalism=None):
-    return _eval_one(
-        PLATEAU,
-        builder=_fig1a_axis(),
-        state=STATE,
-        subset=None,
-        formalism=formalism,
-        quantity=quantity,
-    )
+def _evaluate_on_plateau(quantity, formalism=None):
+    return _evaluate(_fig1a_axis(), PLATEAU, quantity, formalism=formalism)
 
 
 @pytest.mark.parametrize("formalism", [None, "IIT_4_0_2026", "IIT_4_0_2023"])
 @pytest.mark.parametrize("shortcircuit_sia", [True, False])
 def test_a_signed_objective_ignores_the_ambient_early_stop(formalism, shortcircuit_sia):
     with pyphi.config.override(**pyphi.iit4_2026, shortcircuit_sia=shortcircuit_sia):
-        row = _evaluate("signed_normalized_phi", formalism)
+        row = _evaluate_on_plateau("signed_normalized_phi", formalism)
     assert row["objective"] == pytest.approx(PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9)
     assert row["partition_margin"] == 0.0
     assert not row["_sia"].config.formalism.iit.shortcircuit_sia
@@ -511,7 +429,7 @@ def test_a_signed_objective_ignores_the_ambient_early_stop(formalism, shortcircu
 def test_a_callable_objective_is_evaluated_over_every_partition():
     """A callable may read the signed values, so it gets the same analysis."""
     with pyphi.config.override(**pyphi.iit4_2026):
-        row = _evaluate(lambda sia: float(sia.signed_normalized_phi))
+        row = _evaluate_on_plateau(lambda sia: float(sia.signed_normalized_phi))
     assert row["objective"] == pytest.approx(PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9)
 
 
@@ -520,9 +438,9 @@ def test_a_clamped_objective_keeps_the_active_early_stop(quantity):
     """The clamped values are 0 at whichever partition the sweep stops at,
     so the early stop is kept; the logged partition then has no margin."""
     with pyphi.config.override(**pyphi.iit4_2026):
-        stopped = _evaluate(quantity)
+        stopped = _evaluate_on_plateau(quantity)
         with pyphi.config.override(shortcircuit_sia=False):
-            full = _evaluate(quantity)
+            full = _evaluate_on_plateau(quantity)
     assert stopped["objective"] == full["objective"] == 0.0
     assert np.isnan(stopped["partition_margin"])
     assert full["partition_margin"] == 0.0

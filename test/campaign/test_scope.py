@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 
 from pyphi import examples
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
-from pyphi.campaign.scope import resolve_scope
 from pyphi.direction import Direction
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
+from pyphi.scope import resolve_scope
 from pyphi.serialize import load
 from pyphi.serialize import save
 

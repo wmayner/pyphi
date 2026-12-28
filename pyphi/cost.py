@@ -35,6 +35,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.graph import _components
 from pyphi.models.pandas import ToPandasMixin
 
 if TYPE_CHECKING:
@@ -987,9 +988,6 @@ def _reachable_purview_units(
     return tuple(j for j in indices if rows[j] & mech_mask)
 
 
-_DEFAULT_BLOCK_REDUCIBLE = connectivity.block_reducible
-
-
 def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks=None):
     axis = scope.purview_axis(direction, mechanism) if scope else None
     rows, bits = (
@@ -1008,15 +1006,10 @@ def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks
         and not frozenset(axis.containing) <= frozenset(reachable)
     ):
         return
-    use_masks = connectivity.block_reducible is _DEFAULT_BLOCK_REDUCIBLE
     for purview in _axis_candidates(reachable, axis, counter):
-        src, dst = direction.order(mechanism, purview)
-        reducible = (
-            connectivity._block_reducible_masks(rows, bits, src, dst)
-            if use_masks
-            else connectivity.block_reducible(substrate.cm, src, dst)
-        )
-        if not reducible:
+        if not connectivity._block_reducible_masks(
+            rows, bits, *direction.order(mechanism, purview)
+        ):
             yield purview
 
 
@@ -1058,9 +1051,6 @@ def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
     return sum(math.comb(extra_pool, k - len(req)) for k in range(lo, hi + 1))
 
 
-_scoped_mechanism_count = scoped_mechanism_count
-
-
 def _classify_system_solver(
     substrate: Substrate,
     indices: tuple[int, ...],
@@ -1092,32 +1082,6 @@ def _classify_system_solver(
     if config_uses_tabulated(m):
         return "tabulated", None
     return "enumerated", None
-
-
-def _weakly_connected_components(cm: np.ndarray) -> list[tuple[int, ...]]:
-    """Partition ``range(len(cm))`` into weakly connected components."""
-    n = cm.shape[0]
-    cm_bool = np.asarray(cm, dtype=bool)
-    undirected = cm_bool | cm_bool.T
-    visited = [False] * n
-    components: list[tuple[int, ...]] = []
-    for start in range(n):
-        if visited[start]:
-            continue
-        stack = [start]
-        visited[start] = True
-        comp: list[int] = []
-        while stack:
-            u = stack.pop()
-            comp.append(u)
-            for v in np.flatnonzero(undirected[u]):
-                vi = int(v)
-                if not visited[vi]:
-                    visited[vi] = True
-                    stack.append(vi)
-        comp.sort()
-        components.append(tuple(comp))
-    return components
 
 
 def _dense_pair_totals(size: int, formula: Any, fast_mech: bool) -> tuple[int, int, int]:
@@ -1169,7 +1133,7 @@ def _count_scoped_distinctions(
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
     cm_masks = connectivity._cm_masks(substrate.cm)
-    mechanisms = _scoped_mechanism_count(indices, unit_scope.mechanisms)
+    mechanisms = scoped_mechanism_count(indices, unit_scope.mechanisms)
     purview_evaluations = 0
     sweeps = 0
     work_units = 0
@@ -1231,7 +1195,7 @@ def _count_unscoped_distinctions(
         # Irreducible (mechanism, purview) pairs lie within a single weakly
         # connected component of ``cm``. Modular or disconnected substrates can
         # therefore be counted exactly even when ``2^m`` exceeds ``limit``.
-        components = _weakly_connected_components(cm)
+        components = _components(cm, "weak")
         sparse_work = 0
         dense_flags: list[bool] = []
         for comp in components:

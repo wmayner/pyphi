@@ -486,9 +486,9 @@ paper in 2023. See
 **[rc]** The 2.0 release candidates (rc1 to rc4) were pre-releases, so the
 names they introduced were changed without aliases, and most of the old names
 fail with an ordinary `AttributeError` or `TypeError` that does not give the
-replacement. Files saved by rc1–rc4 still load; a sweep table saved by
-a release candidate loads in the long format described below. Everything else
-that changed between the release candidates and 2.0.0 is in the tables here.
+replacement. Files saved by rc1–rc4 still load, but their tables keep the
+columns that they were saved with. Everything else that changed between the
+release candidates and 2.0.0 is in the tables here.
 
 (audit-earlier-analyses)=
 ### Auditing earlier analyses
@@ -702,8 +702,7 @@ different numbers. Recompute results from any of these.
   sweep's rows) and `current_state` (the subset's state) columns. The
   `partition` column of `LandscapeSection.df` and `OptimizationResult.to_pandas()`
   uses the string of the analysis tables (`2 parts: {AB,C}; cut C→A, C→B`, and
-  `None` for no partition); tables saved by a release candidate get the new
-  strings when they load. The `Complex` card labels its row "Maximal
+  `None` for no partition). The `Complex` card labels its row "Maximal
   complex" (it read "Is maximal"). Its "Excluded candidates" row no longer
   counts the candidates that were excluded without computing their φₛ; a
   separate "Gated candidates (φₛ not computed)" row counts those, and appears

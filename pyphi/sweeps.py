@@ -47,7 +47,6 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.tables import capped_table
-from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality
@@ -494,7 +493,6 @@ _SIA_NUMERIC_COLUMNS = (
     "cause_state_margin",
     "effect_state_margin",
 )
-_SIA_OBJECT_COLUMNS = ("is_irreducible", "effectively_tied")
 _SIA_COLUMNS = (
     "phi",
     "normalized_phi",
@@ -579,41 +577,6 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
     if result is not None and pd.api.types.is_scalar(result):
         return {"value": result}
     return {}
-
-
-def _long_format(df: pd.DataFrame, results: list[Any]) -> pd.DataFrame:
-    """Convert a table loaded from a file to the layout of :class:`SweepResult`.
-
-    Files saved by 2.0.0rc1 to rc3 indexed the axes that varied and kept the
-    others as trailing columns, and their ``compute="ces"`` rows had only
-    ``phi``, ``n_distinctions`` and ``sum_phi_r``. Tables in the current layout
-    pass through unchanged.
-    """
-    if not isinstance(df.index, pd.RangeIndex):
-        df = df.reset_index()
-    if (
-        results
-        and "big_phi" not in df.columns
-        and {"n_distinctions", "sum_phi_r"} <= set(df.columns)
-        and all(isinstance(r, CauseEffectStructure) for r in results)
-    ):
-        rows = pd.DataFrame([_row_structure(r) for r in results])
-        df = pd.concat(
-            [df.drop(columns=list(rows.columns), errors="ignore"), rows], axis=1
-        )
-    if (
-        results
-        and {"phi", "is_irreducible", "partition_margin"} <= set(df.columns)
-        and "system_fingerprint" not in df.columns
-        and len(results) == len(df)
-    ):
-        # Historical rows retain their recorded numbers. Recover only the
-        # evidence available on the serialized SIA, never the live config.
-        for key, values in pd.DataFrame([system_quality(r) for r in results]).items():
-            if key not in df.columns:
-                df[key] = values
-    axes = [name for name in _AXIS_NAMES if name in df.columns]
-    return df.reindex(columns=axes + [c for c in df.columns if c not in _AXIS_NAMES])
 
 
 # ---- execution ----
