@@ -60,10 +60,10 @@ one part to the other, even if the network doesn't have it.
 :::{dropdown} Rows that appear only on some results
 - **Formalism**: the version of IIT that was used, if it is an earlier one
   ({doc}`earlier-versions`).
-- **Search: UPPER_BOUND** and **Pre-cap partition score**: the partition search
-  was heuristic, so the partition may not be the minimum one. The score is its
-  normalized $\varphi$ before the intrinsic-information requirement
-  ({doc}`large-systems`).
+- **Search: UPPER_BOUND** and **Normalized φ before the ii(s) requirement**: the
+  partition search was heuristic, so the partition may not be the minimum one. The
+  second row is what the search compares: the partition's normalized $\varphi$
+  before the intrinsic-information requirement ({doc}`large-systems`).
 - **Φ (scoped LB)** and **Φ (scoped)**: only some mechanisms were evaluated.
   The full Φ for the same specified state can't be smaller than the first. The
   second is the value for the evaluated mechanisms, with no such guarantee

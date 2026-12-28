@@ -325,7 +325,8 @@ def result_summary(
             add_float("partition_score", sia, "partition_score")
             if sia.partition_score is not None:
                 summary["bound_target"] = (
-                    "minimum pre-cap partition score for the reported s*"
+                    "smallest normalized φ of any partition for the reported s*, "
+                    "before the ii(s) requirement"
                 )
     summary.update(
         {key: value for key, value in system_quality(sia).items() if value is not None}

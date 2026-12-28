@@ -1207,7 +1207,7 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     assert res_ub["summary"]["system_phi"] >= 0.0
     summary = res_ub["summary"]
     assert summary["partition_score"] >= 0.0
-    assert "pre-cap" in summary["bound_target"]
+    assert "before the ii(s) requirement" in summary["bound_target"]
     assert summary["specified_state_certified"] is None  # dense search
 
     partial = srv.analyze(handle, [1, 0, 0], scope={"cause_purviews": {"max_order": 1}})
