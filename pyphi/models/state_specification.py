@@ -453,6 +453,8 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializ
             raise ValueError(f"no specified system state for {direction}")
         return spec
 
+    __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
+
     def __getitem__(self, direction: Direction) -> StateSpecification | None:
         if direction == Direction.CAUSE:
             return self.cause
