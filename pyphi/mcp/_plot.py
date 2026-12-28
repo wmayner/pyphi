@@ -7,6 +7,7 @@ import atexit
 import os
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import suppress
@@ -42,6 +43,9 @@ _KEPT_SECONDS = 24 * 60 * 60
 
 #: The plot folder of this process, once there is one.
 _folder: Path | None = None
+
+#: Held while a figure is drawn. Matplotlib can't draw in several threads at a time.
+_drawing = threading.Lock()
 
 
 def _remove_abandoned(root: Path) -> None:
@@ -160,19 +164,20 @@ def plot(
         kinds = ", ".join([*_SOURCES, "connectivity", "tpm"])
         raise ValueError(f"Unknown plot kind {kind!r}; use one of: {kinds}.")
 
-    if kind == "ces":
-        figure = visualize.plot_ces(subject, view=view, max_relations=max_relations)
-    elif kind == "sweep":
-        figure = visualize.plot_sweep(subject)
-    elif kind == "diff":
-        figure = visualize.plot_diff(subject)
-    else:
-        # This draws to files. The server has no display.
-        plt.switch_backend("Agg")
-        if kind == "repertoires":
-            figure, _ = subject.system.plot(sia=subject)
-        elif kind == "connectivity":
-            figure, _ = visualize.plot_system(subject)
+    with _drawing:
+        if kind == "ces":
+            figure = visualize.plot_ces(subject, view=view, max_relations=max_relations)
+        elif kind == "sweep":
+            figure = visualize.plot_sweep(subject)
+        elif kind == "diff":
+            figure = visualize.plot_diff(subject)
         else:
-            figure, _ = visualize.plot_tpm(subject)
-    return _save(figure, kind)
+            # This draws to files. The server has no display.
+            plt.switch_backend("Agg")
+            if kind == "repertoires":
+                figure, _ = subject.system.plot(sia=subject)
+            elif kind == "connectivity":
+                figure, _ = visualize.plot_system(subject)
+            else:
+                figure, _ = visualize.plot_tpm(subject)
+        return _save(figure, kind)

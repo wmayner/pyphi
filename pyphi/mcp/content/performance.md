@@ -92,6 +92,8 @@ one when it is finished.
 - **Your own loop:** save each result to a file of its own, and skip those that exist:
 
   ```python
+  import pathlib
+
   folder = pathlib.Path("results")
   folder.mkdir(exist_ok=True)
 
