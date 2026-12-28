@@ -108,10 +108,7 @@ def render_scatter(
         if size_by is None
         else rescale([getattr(n, size_by) for n in nodes], smin, smax)
     )
-    hover = [
-        distinction_hover_text(projection, n, role=role)
-        for n, role in zip(nodes, roles, strict=True)
-    ]
+    hover = [distinction_hover_text(projection, n) for n in nodes]
     trace = go.Scatter(
         x=[coords[n.id][0] for n in nodes],
         y=[coords[n.id][1] for n in nodes],

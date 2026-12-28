@@ -3,108 +3,72 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from statistics import fmean
 from typing import TYPE_CHECKING
 
 from pyphi.visualize._deps import require_plotly
+from pyphi.visualize._labels import quantity_label
+from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
-from pyphi.visualize.projection import InclusionOrder
 from pyphi.visualize.render.common import CHANNEL_TITLES
-from pyphi.visualize.render.common import check_choice
+from pyphi.visualize.render.common import color_scale
 from pyphi.visualize.render.common import distinction_hover_text
-from pyphi.visualize.render.common import rescale
+from pyphi.visualize.render.common import marker_sizes
+from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
 
-_N_BARYCENTRIC_SWEEPS = 4
-
-
-def _spread(order: dict[int, list[int]]) -> dict[int, tuple[float, float]]:
-    """Place the distinctions of each rank evenly on a horizontal line at that height."""
-    positions: dict[int, tuple[float, float]] = {}
-    for rank, members in order.items():
-        width = len(members) - 1
-        for k, i in enumerate(members):
-            positions[i] = (k - width / 2.0, float(rank))
-    return positions
-
-
-def _spread_level(
-    rank: int, members: list[int], positions: dict[int, tuple[float, float]]
-) -> None:
-    """Set the positions of the distinctions of one rank."""
-    width = len(members) - 1
-    y = float(rank)
-    for k, i in enumerate(members):
-        positions[i] = (k - width / 2.0, y)
+_SWEEPS = 4
 
 
 def _positions(
-    projection: CESProjection,
-    inclusion: InclusionOrder,
-    layout: str = "barycentric",
-    rank: str = "chain",
-) -> dict[int, tuple[float, float]]:
+    projection: CESProjection, order: str, rank: str, layout: str
+) -> list[tuple[float, int]]:
     """Return the position of each distinction.
 
     Height is the inclusion rank (``rank="chain"``) or the number of units
     (``rank="size"``). From left to right, distinctions at the same height are in the
-    order of their labels (``layout="sorted"``), or in one that puts them near those they
+    order of their units (``layout="sorted"``), or in one that puts them near those they
     are connected to, so that fewer lines cross (``layout="barycentric"``).
     """
-    check_choice("layout", layout, ("barycentric", "sorted"))
-    check_choice("rank", rank, ("chain", "size"))
-    levels = inclusion.rank if rank == "chain" else inclusion.size
-    by_rank: dict[int, list[int]] = defaultdict(list)
-    for node in projection.nodes:
-        by_rank[levels[node.id]].append(node.id)
-    order = {
-        lvl: sorted(members, key=lambda i: projection.nodes[i].label)
-        for lvl, members in by_rank.items()
-    }
-    xs = _spread(order)
-    if layout == "sorted":
-        return xs
-    neighbors: dict[int, list[int]] = defaultdict(list)
-    for a, cov in enumerate(inclusion.covers):
-        for b in cov:
-            neighbors[a].append(b)
-            neighbors[b].append(a)
-    ranks = sorted(order)
-    for sweep in range(_N_BARYCENTRIC_SWEEPS):
-        sweep_ranks = ranks if sweep % 2 == 0 else list(reversed(ranks))
-        # The first level in the sweep direction stays fixed as the anchor.
-        for level in sweep_ranks[1:]:
-            key = {
-                i: (
-                    (
-                        sum(xs[j][0] for j in neighbors[i]) / len(neighbors[i])
-                        if neighbors[i]
-                        else xs[i][0]
-                    ),
-                    projection.nodes[i].label,
-                )
-                for i in order[level]
-            }
-            order[level] = sorted(order[level], key=key.__getitem__)
-            _spread_level(level, order[level], xs)
-    return xs
+    inclusion = projection.inclusion(order)
+    heights = inclusion.rank if rank == "chain" else inclusion.size
+    mechanisms = [(len(n.mechanism), n.mechanism) for n in projection.nodes]
+    rows: dict[int, list[int]] = defaultdict(list)
+    for i in sorted(range(len(mechanisms)), key=mechanisms.__getitem__):
+        rows[heights[i]].append(i)
+    x: dict[int, float] = {}
 
+    def spread(row: list[int]) -> None:
+        x.update((i, k - (len(row) - 1) / 2) for k, i in enumerate(row))
 
-def _node_sizes(
-    projection: CESProjection, theme: Theme, size_by: str | None
-) -> list[float]:
-    smin, smax = theme.node_size_range
-    if size_by is None:
-        return [(smin + smax) / 2.0] * len(projection.nodes)
-    return rescale([getattr(n, size_by) for n in projection.nodes], smin, smax)
+    for row in rows.values():
+        spread(row)
+    if layout == "barycentric":
+        connected: dict[int, list[int]] = {i: [] for i in x}
+        for a, covered in enumerate(inclusion.covers):
+            for b in covered:
+                connected[a].append(b)
+                connected[b].append(a)
+
+        def center(i: int) -> float:
+            return fmean(x[j] for j in connected[i]) if connected[i] else x[i]
+
+        for sweep in range(_SWEEPS):
+            # Up and down in turn. The row where a sweep starts stays as it is.
+            for height in sorted(rows, reverse=sweep % 2 == 1)[1:]:
+                rows[height].sort(key=lambda i: (center(i), mechanisms[i]))
+                spread(rows[height])
+    return [(x[i], heights[i]) for i in range(len(heights))]
 
 
 def render_lattice(
     projection: CESProjection,
     theme: Theme,
     fig: go.Figure | None = None,
+    *,
     layout: str = "barycentric",
     order: str = "mechanism",
     rank: str = "chain",
@@ -132,58 +96,63 @@ def render_lattice(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
-    check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
-    check_choice("color_by", color_by, tuple(CHANNEL_TITLES))
-    inclusion = projection.inclusion(order)
-    pos = _positions(projection, inclusion, layout=layout, rank=rank)
-    edge_x: list[float | None] = []
-    edge_y: list[float | None] = []
-    for a, cov in enumerate(inclusion.covers):
-        for b in cov:
-            edge_x += [pos[a][0], pos[b][0], None]
-            edge_y += [pos[a][1], pos[b][1], None]
-
-    hover = [distinction_hover_text(projection, n) for n in projection.nodes]
-    edge_trace = go.Scatter(
-        x=edge_x,
-        y=edge_y,
+    figure = require_plotly().Figure() if fig is None else fig
+    positions = _positions(projection, order, rank, layout)
+    lines = [
+        point
+        for a, covered in enumerate(projection.inclusion(order).covers)
+        for b in covered
+        for point in (positions[a], positions[b], (None, None))
+    ]
+    nodes = projection.nodes
+    figure.add_scatter(
+        x=[x for x, _ in lines],
+        y=[y for _, y in lines],
         mode="lines",
         line={"color": theme.edge_color, "width": theme.edge_width},
         hoverinfo="skip",
         showlegend=False,
     )
-    node_trace = go.Scatter(
-        x=[pos[n.id][0] for n in projection.nodes],
-        y=[pos[n.id][1] for n in projection.nodes],
+    figure.add_scatter(
+        x=[x for x, _ in positions],
+        y=[y for _, y in positions],
         mode="markers+text",
-        text=[n.label for n in projection.nodes],
+        text=[n.label for n in nodes],
         textposition="top center",
-        hovertext=hover,
+        hovertext=[distinction_hover_text(projection, n) for n in nodes],
         hoverinfo="text",
+        cliponaxis=False,
         marker={
-            "size": _node_sizes(projection, theme, size_by),
-            "color": [getattr(n, color_by) for n in projection.nodes],
-            "colorscale": theme.colorscale,
-            "colorbar": {"title": CHANNEL_TITLES[color_by]},
-            "line": {"width": 1, "color": "rgba(0,0,0,0.5)"},
+            "opacity": 1,
+            "size": marker_sizes(projection, theme, size_by),
+            "line": {"width": 1, "color": "rgba(0, 0, 0, 0.5)"},
+            **color_scale(
+                [getattr(n, color_by) for n in nodes],
+                CHANNEL_TITLES[color_by],
+                theme.colorscale,
+            ),
         },
         showlegend=False,
     )
-    figure = go.Figure() if fig is None else fig
-    figure.add_traces([edge_trace, node_trace])
-    figure.update_layout(
-        plot_bgcolor=theme.background,
-        paper_bgcolor=theme.background,
-        font={"family": theme.font_family},
-        xaxis={"visible": False},
-        yaxis={
-            "title": (
-                "inclusion rank"
-                if rank == "chain"
-                else order.replace("_", "-") + " size"
-            ),
-            "dtick": 1,
-        },
-    )
+    details = []
+    if size_by:
+        details.append(f"Size: {quantity_label(CHANNEL_TITLES[size_by])}.")
+    of_mechanisms = order == "mechanism"
+    if lines and of_mechanisms:
+        details.append("Lines connect a mechanism to those contained in it.")
+    elif lines:
+        details.append("Lines connect purviews to those contained in them.")
+    finish(figure, theme, structure_title(projection), details=" ".join(details))
+    figure.update_xaxes(visible=False)
+    if rank == "chain":
+        height = "level of inclusion"
+    else:
+        height = f"units in the {'mechanism' if of_mechanisms else 'purviews'}"
+    levels = sorted({y for _, y in positions})
+    figure.update_yaxes(title=height, tickvals=levels, zeroline=False)
+    if fig is None:
+        # The rows are centered at 0. The labels of the outer markers need some room.
+        reach = max(abs(x) for x, _ in positions) or 1
+        reach *= 1.1 + 0.013 * max(len(n.label) for n in nodes)
+        figure.update_xaxes(range=[-reach, reach])
     return figure

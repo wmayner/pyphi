@@ -24,11 +24,10 @@ from pyphi.visualize.projection import _inclusion_order
 from test.conftest import IIT_3_CONFIG
 from test.conftest import skip_if_no_emd_backend
 from test.relations.oracle import Oracle
-from test.relations.oracle import random_specs
-from test.visualize.structures import chosen_structure
 from test.visualize.structures import example_structure
 from test.visualize.structures import faces_by_definition
 from test.visualize.structures import pair_sums_by_definition
+from test.visualize.structures import random_structure
 
 # --- Which distinctions include which others --------------------------------
 
@@ -116,23 +115,10 @@ def test_labels_can_be_replaced():
 SMALL_EXAMPLES = ("xor", "basic", "iit4_2023_fig1a", "grid3")
 
 
-def _random_structure(seed):
-    """A few random distinctions, with φ_d from 10⁻⁹ to 1 and some of them equal."""
-    rng = random.Random(seed)
-    phis = [10 ** rng.uniform(-9, 0) for _ in range(4)]
-    specs = random_specs(
-        rng,
-        n=rng.randint(1, 6),
-        n_units=rng.randint(2, 5),
-        phis=lambda r: r.choice(phis),
-    )
-    return chosen_structure(specs)
-
-
 @pytest.fixture(scope="module", params=[*SMALL_EXAMPLES, *range(12)])
 def structure(request):
     if isinstance(request.param, int):
-        return _random_structure(request.param)
+        return random_structure(request.param)
     return example_structure(request.param)
 
 

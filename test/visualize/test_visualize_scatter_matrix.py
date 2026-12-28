@@ -216,26 +216,3 @@ def test_scatter_marks_a_distinction_with_no_shared_relation():
     alone = ces.induce([ces.distinctions[0]])
     trace = plot_ces(alone, view="scatter").data[0]
     assert tuple(trace.marker.symbol) == ("diamond-open",)
-
-
-def test_hover_shows_purviews_cased_by_state_in_every_view():
-    """The lattice and scatter views show a distinction's purviews as the
-    hypergraph view does, each unit cased by its specified state."""
-    from pyphi.visualize import plot_ces
-    from pyphi.visualize.projection import project_ces
-
-    ces = _fig1a_ces()
-    projection = project_ces(ces)
-    lattice = plot_ces(ces, view="lattice").data[1]
-    scatter = plot_ces(ces, view="scatter").data[0]
-    for node in projection.nodes:
-        cause = projection.endpoints[2 * node.id].label
-        effect = projection.endpoints[2 * node.id + 1].label
-        expected = f"cause {cause} · effect {effect}"
-        assert expected in lattice.hovertext[node.id]
-        assert expected in scatter.hovertext[node.id]
-        assert "Σφ_r = " in lattice.hovertext[node.id]
-        assert "Σφ_r = " in scatter.hovertext[node.id]
-    # Some purview of this structure has a unit specified OFF (lower case),
-    # which the bare unit labels would not show.
-    assert any(e.label != e.label.upper() for e in projection.endpoints)

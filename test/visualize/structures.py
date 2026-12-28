@@ -3,6 +3,7 @@
 Tests of the plots read the data back from a figure and compare them with these.
 """
 
+import random
 from fractions import Fraction
 from itertools import combinations
 
@@ -16,6 +17,7 @@ from pyphi.relations import AnalyticalRelations
 from test.conftest import IIT_4_CONFIG
 from test.relations.oracle import Oracle
 from test.relations.oracle import make_distinctions
+from test.relations.oracle import random_specs
 
 
 def example_structure(name, relations="ANALYTICAL"):
@@ -39,6 +41,22 @@ def chosen_structure(specs):
         distinctions=distinctions,
         relations=AnalyticalRelations(distinctions),
     )
+
+
+def random_structure(seed):
+    """Return a structure of a few random distinctions.
+
+    Their φ_d are between 10⁻⁹ and 1, and some of them are equal.
+    """
+    rng = random.Random(seed)
+    phis = [10 ** rng.uniform(-9, 0) for _ in range(4)]
+    specs = random_specs(
+        rng,
+        n=rng.randint(1, 6),
+        n_units=rng.randint(2, 5),
+        phis=lambda r: r.choice(phis),
+    )
+    return chosen_structure(specs)
 
 
 def faces_by_definition(ces):

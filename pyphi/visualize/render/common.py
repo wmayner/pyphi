@@ -10,13 +10,15 @@ from typing import Any
 import numpy as np
 
 from pyphi.display.render.html import subscripts
-from pyphi.models.fmt import fmt_units
 from pyphi.visualize._labels import count
+from pyphi.visualize._labels import hover_text
 
 if TYPE_CHECKING:
     from pyphi.visualize.projection import CESProjection
+    from pyphi.visualize.projection import DistinctionNode
+    from pyphi.visualize.theme import Theme
 
-CHANNEL_TITLES = {"phi": "φ", "sum_phi_relations": "Σφ_r"}
+CHANNEL_TITLES = {"phi": "φ_d", "sum_phi_relations": "Σφ_r"}
 
 
 def check_choice(name: str, value: Any, choices: Any) -> None:
@@ -134,6 +136,29 @@ def structure_title(projection: CESProjection, shown: int | None = None) -> str:
     return title
 
 
+def distinction_hover_text(projection: CESProjection, node: DistinctionNode) -> str:
+    """Return the text shown when the pointer is over a distinction, as HTML.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure.
+    node : DistinctionNode
+        The distinction.
+    """
+    cause, effect = projection.endpoints[2 * node.id : 2 * node.id + 2]
+    return hover_text(
+        node.label,
+        {
+            "state of mechanism": str(node.mechanism_state),
+            "φ_d": node.phi,
+            "cause": f"{cause.label} (φ = {cause.phi:.4g})",
+            "effect": f"{effect.label} (φ = {effect.phi:.4g})",
+            "Σφ_r": node.sum_phi_relations,
+        },
+    )
+
+
 def color_scale(
     values: Sequence[float],
     title: str,
@@ -177,119 +202,56 @@ def color_scale(
     }
 
 
-def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
-    """Return the labels of the cause purview and the effect purview of a distinction.
-
-    Units are in upper case for ON and lower case for OFF in the state that the
-    distinction specifies.
-
-    Parameters
-    ----------
-    projection : CESProjection
-        The structure. If it has no ``endpoints``, the case of the labels does not show
-        the state.
-    node : DistinctionNode
-        The distinction.
-
-    Returns
-    -------
-    tuple of str
-        The two labels.
-    """
-    if len(projection.endpoints) > 2 * node.id + 1:
-        return (
-            projection.endpoints[2 * node.id].label,
-            projection.endpoints[2 * node.id + 1].label,
-        )
-    return (
-        fmt_units(node.cause_purview, projection.unit_labels),
-        fmt_units(node.effect_purview, projection.unit_labels),
-    )
-
-
-def distinction_hover_text(
-    projection: Any,
-    node: Any,
-    *,
-    role: str | None = None,
-) -> str:
-    """Return the text shown when the pointer is over a distinction, as HTML.
+def marker_sizes(
+    projection: CESProjection, theme: Theme, size_by: str | None
+) -> list[float]:
+    """Return the size of the marker of each distinction.
 
     Parameters
     ----------
     projection : CESProjection
         The structure.
-    node : DistinctionNode
-        The distinction.
-    role : str, optional
-        A word to add after the label, in parentheses.
+    theme : Theme
+        Its ``node_size_range`` is used.
+    size_by : {"sum_phi_relations", "phi"} or None
+        What the size shows. If None, all have the size in the middle of the range.
     """
-    cause, effect = purview_labels(projection, node)
-    header = (
-        f"<b>{node.label}</b> ({role})" if role is not None else f"<b>{node.label}</b>"
-    )
-    mech = fmt_units(node.mechanism, projection.unit_labels)
-    return (
-        f"{header}<br>mechanism {mech} = {node.mechanism_state}"
-        f"<br>cause {cause} · effect {effect}"
-        f"<br>φ = {node.phi:.4g} · Σφ_r = {node.sum_phi_relations:.4g}"
-    )
+    lo, hi = theme.node_size_range
+    if size_by is None:
+        return [(lo + hi) / 2] * len(projection.nodes)
+    return rescale([getattr(n, size_by) for n in projection.nodes], lo, hi)
 
 
-def rescale(values: list[float], lo: float, hi: float) -> list[float]:
-    """Map numbers linearly onto the range from ``lo`` to ``hi``.
+def rescale(
+    values: Sequence[float],
+    lo: float,
+    hi: float,
+    all_values: Sequence[float] | None = None,
+) -> list[float]:
+    """Map numbers linearly onto sizes, from ``lo`` for 0 to ``hi`` for the highest.
 
-    The smallest becomes ``lo`` and the largest ``hi``. If all are equal, or if a number
-    is ``NaN``, the result is the middle of the range. Infinite numbers become ``lo`` or
-    ``hi``, and the finite ones then keep a distance of 10% of the range from that end.
+    An infinite number becomes ``hi``. The highest of the others is then 10% of the range
+    below it.
 
     Parameters
     ----------
-    values : list of float
-        The numbers.
+    values : sequence of float
+        The numbers, none of them negative.
     lo, hi : float
         The ends of the range.
+    all_values : sequence of float, optional
+        The numbers among which the highest is, if these are only a part.
 
     Examples
     --------
-    >>> rescale([1.0, 2.0, 3.0], 10.0, 20.0)
+    >>> rescale([0.0, 1.0, 2.0], 10.0, 20.0)
     [10.0, 15.0, 20.0]
     """
-    if not values:
-        return []
-    mid = (lo + hi) / 2.0
-    finite = [v for v in values if math.isfinite(v)]
-    if not finite:
-        return [
-            hi if (math.isinf(v) and v > 0) else lo if (math.isinf(v) and v < 0) else mid
-            for v in values
-        ]
-    vmin, vmax = min(finite), max(finite)
-    has_pos_inf = any(math.isinf(v) and v > 0 for v in values)
-    has_neg_inf = any(math.isinf(v) and v < 0 for v in values)
-    if not has_pos_inf and not has_neg_inf:
-        if vmax == vmin:
-            return [mid] * len(values)
-        span = vmax - vmin
-        return [
-            mid if math.isnan(v) else lo + (v - vmin) / span * (hi - lo) for v in values
-        ]
-    # Reserve strict outer endpoints for ±inf so finite maxima stay below +inf.
-    band_lo = lo + 0.1 * (hi - lo) if has_neg_inf else lo
-    band_hi = hi - 0.1 * (hi - lo) if has_pos_inf else hi
-    band_mid = (band_lo + band_hi) / 2.0
-    span = vmax - vmin
-    out: list[float] = []
-    for v in values:
-        if math.isnan(v):
-            out.append(mid)
-        elif math.isinf(v):
-            out.append(hi if v > 0 else lo)
-        elif span == 0.0:
-            out.append(band_mid)
-        else:
-            out.append(band_lo + (v - vmin) / span * (band_hi - band_lo))
-    return out
+    all_values = values if all_values is None else all_values
+    finite = [v for v in all_values if math.isfinite(v)]
+    reach = (hi - lo) * (1 if len(finite) == len(all_values) else 0.9)
+    top = max(finite, default=0) or 1
+    return [lo + reach * v / top if math.isfinite(v) else hi for v in values]
 
 
 def spread_coincident(coords: np.ndarray, radius: float) -> np.ndarray:

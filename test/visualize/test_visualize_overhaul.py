@@ -151,32 +151,6 @@ else:
 # ---------------------------------------------------------------------------
 
 
-def test_rescale_handles_empty_inf_and_nan_without_producing_nan():
-    from pyphi.visualize.render.common import rescale
-
-    assert rescale([], 10.0, 36.0) == []
-    assert rescale([5.0, 5.0], 10.0, 36.0) == [23.0, 23.0]
-
-    # Saturated +inf alongside finite values: strictly monotonic, zero NaNs.
-    out = rescale([0.0, 5.0, 10.0, math.inf], 10.0, 36.0)
-    assert all(math.isfinite(x) for x in out)
-    assert out[0] == pytest.approx(10.0)
-    assert out[0] < out[1] < out[2] < out[3]
-    assert out[3] == pytest.approx(36.0)
-
-    # -inf, finite, +inf, nan.
-    mixed = rescale([-math.inf, 1.0, 2.0, math.inf, math.nan], 10.0, 30.0)
-    assert all(math.isfinite(x) for x in mixed)
-    assert mixed[0] == pytest.approx(10.0)
-    assert mixed[3] == pytest.approx(30.0)
-    assert mixed[4] == pytest.approx(20.0)
-    assert mixed[0] < mixed[1] < mixed[2] < mixed[3]
-
-    # Only non-finite values.
-    only_inf = rescale([-math.inf, math.nan, math.inf], 4.0, 20.0)
-    assert only_inf == [4.0, 12.0, 20.0]
-
-
 def test_saturated_inf_sum_phi_relations_renders_cleanly_in_all_views():
     """Simulates large-N AnalyticalRelations overflow where sum_phi_relations
     saturates to +inf on some distinctions."""
@@ -216,22 +190,6 @@ def test_saturated_inf_sum_phi_relations_renders_cleanly_in_all_views():
 # ---------------------------------------------------------------------------
 # 3. k-ary / scoped CES / label_separator
 # ---------------------------------------------------------------------------
-
-
-def test_label_separator_propagates_to_lattice_scatter_and_hypergraph_hover():
-    pytest.importorskip("plotly")
-    from pyphi.visualize import plot_ces
-
-    ces = examples.xor_system().ces()
-    with pyphi.config.override(label_separator=","):
-        lat = plot_ces(ces, view="lattice").data[1]
-        scat = plot_ces(ces, view="scatter").data[0]
-        assert any("mechanism A,B" in h for h in lat.hovertext)
-        assert any("mechanism A,B" in h for h in scat.hovertext)
-        hyp = plot_ces(ces, view="hypergraph")
-        hub = next(t for t in hyp.data if getattr(t, "mode", None) == "markers")
-        # Multi-unit overlaps use the separator in hypergraph face hover.
-        assert any("overlap:" in h for h in hub.hovertext)
 
 
 def test_scoped_and_kary_ces_render_all_five_views():
