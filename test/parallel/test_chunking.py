@@ -53,13 +53,3 @@ def test_cost_balanced_partition_property(weights, k):
     # k=1; a lost-balance regression (e.g. round-robin by index) fails it.
     bin_costs = [sum(weights[i] for i in b) for b in bins if b]
     assert max(bin_costs) <= sum(weights) / k + max(weights) + 1e-9
-
-
-def test_relation_size_func_is_overlap_times_degree():
-    from pyphi.relations import _relation_size_func
-
-    purview_unions = [{0, 1, 2}, {1, 2}, {2, 3}, {5}]
-    cost = _relation_size_func(purview_unions)
-    assert cost((0, 1)) == 2 * 2  # overlap {1,2} size 2, degree 2
-    assert cost((0, 1, 2)) == 1 * 3  # overlap {2} size 1, degree 3
-    assert cost((0, 3)) == 0 * 2  # disjoint purviews -> 0

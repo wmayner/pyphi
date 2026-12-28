@@ -51,10 +51,9 @@ A level is a part of the computation that can be divided. It has a name for the 
 | `partitions` | `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
 | `purviews` | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 256, or 64 under IIT 3.0 |
 | `mechanism_partitions` | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
-| `relations` | `parallel_relation_evaluation` | Relations, if they are listed | no | 8192 |
 
-"On by default" applies once parallel work is turned on. Leave the last two off: their items are
-so small that sending them to other processes takes longer than doing them.
+"On by default" applies once parallel work is turned on. Leave the last one off: its items are
+so small that sending them to other processes usually takes longer than doing them.
 
 Each setting is a dictionary with the keys `parallel`, `sequential_threshold` (with fewer items,
 one core does everything), `chunksize` (how many items a process gets at a time, at most) and

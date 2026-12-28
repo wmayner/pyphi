@@ -31,7 +31,6 @@ ALL_LEVELS = (
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
-    "parallel_relation_evaluation",
 )
 
 

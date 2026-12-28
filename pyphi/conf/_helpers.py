@@ -122,16 +122,14 @@ def parallel_kwargs(
 
 
 # Level names mapped to the per-level parallelization options. A single
-# analysis pays off at the analysis levels; relations and mechanism partitions
-# are excluded because parallelizing them was measured not to pay (see
-# docs/howto/parallel.md).
+# analysis pays off at the analysis levels; mechanism partitions are excluded
+# because parallelizing them was measured not to pay (see docs/howto/parallel.md).
 PARALLEL_LEVELS = {
     "partitions": "parallel_partition_evaluation",
     "purviews": "parallel_purview_evaluation",
     "distinctions": "parallel_distinction_evaluation",
     "complexes": "parallel_complex_evaluation",
     "mechanism_partitions": "parallel_mechanism_partition_evaluation",
-    "relations": "parallel_relation_evaluation",
     "macro_systems": "parallel_macro_system_evaluation",
 }
 ANALYSIS_PARALLEL_LEVELS = ("partitions", "purviews", "distinctions")

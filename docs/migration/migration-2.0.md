@@ -439,7 +439,8 @@ get the same values.
 | `STATE_TIE_RESOLUTION`, `MIP_TIE_RESOLUTION`, `PURVIEW_TIE_RESOLUTION` | `formalism.iit.state_tie_resolution`, `mip_tie_resolution`, `purview_tie_resolution` (plus the new `sia_tie_resolution`); see {doc}`/howto/tie-breaking` |
 | `SHORTCIRCUIT_SIA` | `formalism.iit.shortcircuit_sia` |
 | `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `infrastructure.parallel`, `parallel_workers`, `parallel_backend` |
-| `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION`, `PARALLEL_RELATION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
+| `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
+| `PARALLEL_RELATION_EVALUATION` | removed: listing relations in parallel took longer |
 | `RAY_CONFIG` | removed |
 | `LABEL_SEPARATOR` | `infrastructure.label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
 | `VALIDATE_JSON_VERSION` | removed |

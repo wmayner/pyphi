@@ -52,7 +52,6 @@ import numpy as np
 from pyphi import _work
 
 from . import combinatorics
-from . import conf
 from . import numerics
 from .conf import config
 from .conf import fallback
@@ -73,7 +72,6 @@ from .models.pandas import ToPandasMixin
 from .models.pandas import plain_record
 from .models.pandas import records_to_frame
 from .models.pandas import unit_names
-from .parallel import map_reduce
 from .registry import Registry
 from .serializable import Serializable
 
@@ -433,21 +431,6 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         )
 
 
-def _relation_size_func(purview_unions):
-    """Return a function that estimates the cost of computing a relation.
-
-    The estimate is used only to balance work between parallel processes, so just
-    its ordering matters: cost rises with the number of units that the
-    distinctions share and with the number of distinctions.
-    """
-
-    def cost(combination):
-        first, *others = (purview_unions[i] for i in combination)
-        return len(first.intersection(*others)) * len(combination)
-
-    return cost
-
-
 def _passes(relation, max_degree, min_phi):
     """Whether a relation has at most ``max_degree`` distinctions and at least
     ``min_phi``, at the configured precision.
@@ -465,11 +448,6 @@ def all_relations(
     distinctions: Sequence[Distinction],
     min_degree: int = 2,
     max_degree: int | None = None,
-    *,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-    chunksize: int | None = None,
-    sequential_threshold: int | None = None,
 ) -> Iterator[Relation]:
     """Yield every relation among a set of distinctions.
 
@@ -487,48 +465,18 @@ def all_relations(
     max_degree : int, optional
         Leave out relations among more distinctions than this. If None, there is
         no limit.
-    parallel, progress, chunksize, sequential_threshold : optional
-        How to divide the work among processes, in place of the values in
-        ``config.infrastructure.parallel_relation_evaluation``.
 
     Yields
     ------
     Relation
     """
-    # Self relations
     yield from _self_relations(distinctions)
-    # Non-self relations
-    combinations = _combinations_with_nonempty_congruent_overlap(
+    # Parallel processes would only slow this down, because it takes longer to send a
+    # relation from one to another than to make it.
+    for combination in _combinations_with_nonempty_congruent_overlap(
         distinctions, min_degree=min_degree, max_degree=max_degree
-    )
-
-    # ``Relation`` is lazy (phi/faces are cached properties), so each mapped
-    # item is nearly free (~µs) and parallel dispatch cost is dominated by
-    # pickling the relations back. With 11 workers, 1,024 to 4,096 relations
-    # took 2.4 to 4.9 times as long as in one process, which is why
-    # ``parallel_relation_evaluation`` is off by default.
-    # If relation evaluation gains real per-item cost (e.g. an eager or
-    # expensive phi), force that work inside this worker and remeasure;
-    # note eager phi also caches ~1 kB/relation (phi + purview) on objects
-    # whose count grows combinatorially with the number of distinctions.
-    def worker(combination):
-        return Relation(distinctions[i] for i in combination)
-
-    result = map_reduce(
-        worker,
-        combinations,
-        desc="Evaluating relations",
-        size_func=_relation_size_func([d.purview_union for d in distinctions]),
-        **conf.parallel_kwargs(
-            config.infrastructure.parallel_relation_evaluation,
-            parallel=parallel,
-            progress=progress,
-            chunksize=chunksize,
-            sequential_threshold=sequential_threshold,
-        ),
-    )
-    if result is not None:
-        yield from result
+    ):
+        yield Relation(distinctions[i] for i in combination)
 
 
 def _self_relations(distinctions):

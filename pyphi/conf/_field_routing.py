@@ -93,6 +93,7 @@ REMOVED_FIELDS: dict[str, str] = {
     "alpha_aggregation": "it had a single value and did not affect results",
     "background_scheme": "it had a single value and did not affect results",
     "cache_potential_purviews": "looking the purviews up took longer than finding them",
+    "parallel_relation_evaluation": "listing relations in parallel took longer",
 }
 """What to do in place of each option that was removed.
 

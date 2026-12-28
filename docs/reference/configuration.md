@@ -89,7 +89,6 @@ options(
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
-    "parallel_relation_evaluation",
     "parallel_macro_system_evaluation",
 )
 ```

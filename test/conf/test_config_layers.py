@@ -209,14 +209,15 @@ class TestInfrastructureConfig:
         ):
             assert getattr(cfg, name)["parallel"] is True, name
         assert cfg.parallel_mechanism_partition_evaluation["parallel"] is False
-        assert cfg.parallel_relation_evaluation["parallel"] is False
 
     def test_partial_parallel_dict_merges_over_defaults(self):
         """A partial per-level dict must keep the tuned defaults for the keys
         it omits, not collapse them to the call-site fallbacks (e.g. the
-        relation level's sequential_threshold of 8192 vs map_reduce's 1)."""
-        cfg = InfrastructureConfig(parallel_relation_evaluation={"parallel": True})
-        assert dict(cfg.parallel_relation_evaluation) == {
+        level's sequential_threshold of 8192 vs map_reduce's 1)."""
+        cfg = InfrastructureConfig(
+            parallel_mechanism_partition_evaluation={"parallel": True}
+        )
+        assert dict(cfg.parallel_mechanism_partition_evaluation) == {
             "parallel": True,
             "sequential_threshold": 8192,
             "chunksize": 4096,
@@ -224,8 +225,8 @@ class TestInfrastructureConfig:
         }
 
     def test_partial_parallel_dict_merges_via_override(self):
-        with config.override(parallel_relation_evaluation={"parallel": True}):
-            stored = config.infrastructure.parallel_relation_evaluation
+        with config.override(parallel_mechanism_partition_evaluation={"parallel": True}):
+            stored = config.infrastructure.parallel_mechanism_partition_evaluation
             assert stored["parallel"] is True
             assert stored["sequential_threshold"] == 8192
             assert stored["chunksize"] == 4096
@@ -233,7 +234,7 @@ class TestInfrastructureConfig:
     def test_unknown_parallel_dict_key_rejected(self):
         with pytest.raises(ConfigurationError) as exc:
             InfrastructureConfig(
-                parallel_relation_evaluation={
+                parallel_mechanism_partition_evaluation={
                     "parallel": True,
                     "sequential_thresold": 8192,  # typo'd on purpose
                 }
@@ -241,7 +242,7 @@ class TestInfrastructureConfig:
         message = str(exc.value)
         assert "sequential_thresold" in message
         assert "sequential_threshold" in message  # names the valid keys
-        assert "parallel_relation_evaluation" in message
+        assert "parallel_mechanism_partition_evaluation" in message
 
     def test_full_parallel_dict_passes_unchanged(self):
         full = {

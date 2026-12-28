@@ -552,9 +552,8 @@ def configure_parallel(
         turns this off at every level.
     levels : list of str, optional
         Where to divide work: ``"partitions"``, ``"purviews"``, ``"distinctions"``,
-        ``"complexes"``, ``"mechanism_partitions"``, ``"relations"`` and
-        ``"macro_systems"``. A list implies ``enable=true``. By default, all but
-        ``"mechanism_partitions"`` and ``"relations"``. Read
+        ``"complexes"``, ``"mechanism_partitions"`` and ``"macro_systems"``. A list
+        implies ``enable=true``. By default, all but ``"mechanism_partitions"``. Read
         ``get_iit_reference("parallelization")`` to choose.
     workers : int, optional
         The number of processes, or -1 for one per core. Given alone, it does not turn
