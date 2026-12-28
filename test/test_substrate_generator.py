@@ -193,11 +193,14 @@ def test_builders_take_nested_lists_of_finite_weights():
 
 
 @pytest.mark.parametrize("build", [build_tpm, build_substrate])
-def test_builders_refuse_iterators_as_parameters(build):
-    """All units share the parameters, and an iterator is empty for the second unit."""
-    patterns = iter([(1, 0)])
+@pytest.mark.parametrize("bound", [True, False])
+def test_builders_refuse_iterators_as_parameters(build, bound):
+    """An iterator is empty when it is read again, by the same unit or by another."""
+    function, params = "sor", {"pattern_selection": iter([(1, 0)])}
+    if bound:
+        function, params = partial(UNIT_FUNCTIONS["sor"], **params), {}
     with pytest.raises(TypeError, match="'pattern_selection' is an iterator"):
-        build("sor", np.ones((2, 2)), pattern_selection=patterns)
+        build(function, np.ones((2, 2)), **params)
 
 
 def test_build_tpm_rejects_mismatched_unit_function_count():

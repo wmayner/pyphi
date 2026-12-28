@@ -239,8 +239,12 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
     # Imported here: the package imports this module.
     from . import _check_spec
     from . import _named_options
+    from . import _reject_iterators
     from . import _reject_unknown
 
+    _reject_iterators(
+        {"combination": combination, **combination_kwargs}, "the combination's options"
+    )
     combine = look_up(combination, MECHANISM_COMBINATIONS, "combination rule")
     options = _named_options(combine, 1)
     if options is not None:

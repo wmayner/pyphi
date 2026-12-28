@@ -73,7 +73,8 @@ __all__ = [
 def _reject_iterators(parameters: Mapping[str, Any], where: str) -> None:
     """Raise ``TypeError`` for a generator or another iterator.
 
-    It is empty when it is read again, so a unit would silently lose its inputs.
+    It is empty when it is read again, so a unit would silently lose its inputs. Nested
+    mappings and the parameters bound by :func:`functools.partial` are checked too.
     """
     for name, value in parameters.items():
         if isinstance(value, Iterator):
@@ -81,6 +82,9 @@ def _reject_iterators(parameters: Mapping[str, Any], where: str) -> None:
                 f"{where}: {name!r} is an iterator, which can be read only once; pass "
                 "a tuple or a list"
             )
+        nested = value.keywords if isinstance(value, partial) else value
+        if isinstance(nested, Mapping):
+            _reject_iterators(nested, where)
 
 
 def _check_unit_function_kwargs(
@@ -106,12 +110,10 @@ def _check_unit_function_kwargs(
     Raises
     ------
     TypeError
-        If a keyword is not a named parameter of at least one unit function, or if its
-        value is an iterator.
+        If a keyword is not a named parameter of at least one unit function.
     """
     if not kwargs:
         return
-    _reject_iterators(kwargs, "the parameters of the unit functions")
     if isinstance(unit_functions, str) or callable(unit_functions):
         unit_functions = [unit_functions]
     builtin = list(UNIT_FUNCTIONS.values())
@@ -170,7 +172,10 @@ def _resolve_unit_functions(
             )
     functions = [look_up(choice, UNIT_FUNCTIONS, "unit function") for choice in choices]
     _check_unit_function_kwargs(functions, kwargs)
-    return [partial(function, **kwargs) for function in functions]
+    bound = [partial(function, **kwargs) for function in functions]
+    for function in bound:
+        _reject_iterators(function.keywords, "the parameters of the unit functions")
+    return bound
 
 
 def _unwrap(function: Callable) -> tuple[Callable, Mapping[str, Any]]:
@@ -467,8 +472,11 @@ def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) ->
         a unit of the substrate, or if a weighted mechanism's ``input_weights`` does
         not have one weight for each input it is paired with.
     """
-    if "composite" in spec:
-        _reject_unknown(spec, _COMPOSITE_SPEC_KEYS, where)
+    composite_unit = "composite" in spec
+    keys = _COMPOSITE_SPEC_KEYS if composite_unit else _SIMPLE_SPEC_KEYS
+    _reject_unknown(spec, keys, where)
+    _reject_iterators(spec, where)
+    if composite_unit:
         combine = look_up(
             spec.get("mechanism_combination", "selective"),
             MECHANISM_COMBINATIONS,
@@ -484,8 +492,6 @@ def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) ->
         for k, sub in enumerate(spec["composite"]):
             _check_spec(sub, f"{where}'s composite[{k}]", size)
         return
-    _reject_unknown(spec, _SIMPLE_SPEC_KEYS, where)
-    _reject_iterators({**spec, **spec.get("params", {})}, where)
     inputs = spec.get("inputs")
     if inputs is not None:
         for index in inputs:
@@ -576,8 +582,8 @@ def create_substrate(
     TypeError
         If a specification has an unknown key or no ``"inputs"``, if ``"params"`` or
         ``"combination_params"`` has a name that the mechanism or combination does
-        not take or lacks one that it requires, if ``"inputs"`` or a parameter is an
-        iterator, such as a generator, or if an input is not an integer.
+        not take or lacks one that it requires, if ``"inputs"``, ``"composite"`` or a
+        parameter is an iterator, such as a generator, or if an input is not an integer.
     ValueError
         If the name of a mechanism or combination is unknown, if the keys of a
         mapping or the inputs are not unit indices, or if ``input_weights`` does not
