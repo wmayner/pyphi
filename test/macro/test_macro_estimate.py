@@ -112,7 +112,6 @@ class TestCounts:
         assert est.worst_case_pool_by_level == (7,)  # 2 micro + 5 variants
         assert est.distinct_systems_upper_bound == 8
         assert est.systems_by_unit_count == {1: 7, 2: 1}
-        assert est.construction_keys_upper_bound == 3
         assert est.is_exact is False
 
     def test_min_exhaustive_worst_case(self):

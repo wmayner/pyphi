@@ -61,10 +61,6 @@ class SearchEstimate(Displayable, ToPandasMixin):
     partition_sweeps_upper_bound : int
         The total number of partitions of all those systems. This many have to be
         evaluated to compute φₛ of every one.
-    construction_keys_upper_bound : int
-        How many different combinations of micro constituents and micro grain the units
-        have. Units with the same combination share part of the computation of their
-        TPMs.
     is_exact : bool
         Whether the counts are exact rather than upper bounds. They are when
         ``bounds.max_depth`` is 0.
@@ -82,7 +78,6 @@ class SearchEstimate(Displayable, ToPandasMixin):
     systems_by_unit_count: dict[int, int]
     partitions_by_unit_count: dict[int, int]
     partition_sweeps_upper_bound: int
-    construction_keys_upper_bound: int
     is_exact: bool
     partitions_capped: bool
 
@@ -91,7 +86,6 @@ class SearchEstimate(Displayable, ToPandasMixin):
             "n": self.n,
             "distinct_systems_upper_bound": self.distinct_systems_upper_bound,
             "partition_sweeps_upper_bound": self.partition_sweeps_upper_bound,
-            "construction_keys_upper_bound": self.construction_keys_upper_bound,
             "is_exact": self.is_exact,
             "partitions_capped": self.partitions_capped,
         }
@@ -104,7 +98,6 @@ class SearchEstimate(Displayable, ToPandasMixin):
         rows = [
             Row("Candidate systems", systems),
             Row("Partition sweeps", sweeps),
-            Row("Construction keys", f"{q} {self.construction_keys_upper_bound}"),
             Row("Judgments by level", str(self.judgments_by_level)),
             Row("Pool by level", str(self.worst_case_pool_by_level)),
             Row("Exact", self.is_exact),
@@ -317,9 +310,6 @@ def estimate_search(
         systems_by_unit_count=dict(systems),
         partitions_by_unit_count=partitions,
         partition_sweeps_upper_bound=sum(systems[m] * partitions[m] for m in partitions),
-        construction_keys_upper_bound=sum(
-            comb(n, k) for k, _ in {(k, grain) for k, _, grain in pool}
-        ),
         is_exact=bounds.max_depth == 0,
         partitions_capped=partitions.keys() != systems.keys(),
     )
