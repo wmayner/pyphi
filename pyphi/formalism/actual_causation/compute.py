@@ -49,7 +49,7 @@ from . import _probability
 
 if TYPE_CHECKING:
     from pyphi.actual import Transition
-    from pyphi.protocols import RepertoireProvider
+    from pyphi.system import System
 
     from .formalism import _Algorithms
 
@@ -65,9 +65,10 @@ class PartitionedRepertoireSchemeRegistry(Registry):
     repertoires of the parts (Albantakis et al. 2019, Eq. 8 for effects and Eq. 10
     for causes).
 
-    To add a rule, register a function that takes three arguments: the transition in
-    one direction (a :class:`~pyphi.actual.TransitionSystem`), the direction, and the
-    partition (a :class:`~pyphi.models.partitions.JointPartition`). It returns the
+    To add a rule, register a function that takes three arguments: the
+    :class:`~pyphi.system.System` that causes or effects are computed from
+    (:attr:`Transition.system <pyphi.actual.Transition.system>`), the direction, and
+    the partition (a :class:`~pyphi.models.partitions.JointPartition`). It returns the
     distribution over the states of the purview, in the form that
     :meth:`Transition.repertoire() <pyphi.actual.Transition.repertoire>` returns.
     Then set the option to its name. Registration applies only to the current
@@ -117,14 +118,13 @@ def _resolve_repertoire_scheme(scheme=None):
 
 @partitioned_repertoire_schemes.register("PRODUCT")
 def _partitioned_repertoire_product(
-    transition_system: RepertoireProvider,
+    system: System,
     direction: Direction,
     partition: Any,
 ) -> Any:
     """Return the product of the repertoires of the parts."""
     repertoires = [
-        transition_system.repertoire(direction, part.mechanism, part.purview)
-        for part in partition
+        system.repertoire(direction, part.mechanism, part.purview) for part in partition
     ]
     return functools.reduce(np.multiply, repertoires)
 

@@ -86,7 +86,6 @@ def test_all_lists_only_public_names():
         "constants",
         "log",
         "cache",
-        "TransitionSystem",
     }
     assert not internal & set(pyphi.__all__)
     assert all(hasattr(pyphi, name) for name in pyphi.__all__)

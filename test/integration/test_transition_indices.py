@@ -34,11 +34,8 @@ def test_transition_and_directional_views_preserve_state_indices(fmt):
             assert copy.probability(Direction.EFFECT, units, units) == pytest.approx(
                 0.03
             )
-            assert copy.cause_system._underlying_system.state == copy.after_state
-            assert (
-                copy.cause_system._underlying_system.background_state
-                == copy.before_state
-            )
+            assert copy.cause_system.state == copy.after_state
+            assert copy.cause_system.background_state == copy.before_state
         restored = roundtrip(t.effect_system)
         assert restored.effect_repertoire(units, units)[1, 1] == pytest.approx(0.03)
 

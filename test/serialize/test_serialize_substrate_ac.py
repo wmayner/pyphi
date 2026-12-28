@@ -212,25 +212,11 @@ def test_transition_round_trips(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
-def test_transition_system_round_trips(fmt):
+def test_systems_of_a_transition_round_trip(fmt):
     for obj in (make_transition().cause_system, make_transition().effect_system):
         restored = round_trip(obj, fmt)
-        assert type(restored) is type(obj)
         assert restored == obj
-        assert restored.direction == obj.direction
-
-
-def test_transition_system_save_load_preserves_type(tmp_path):
-    # Regression: ``save`` used to delegate to the underlying ``System``, so
-    # ``load`` returned a System -- silent loss of the transition data.
-    from pyphi.actual import TransitionSystem
-
-    obj = make_transition().cause_system
-    path = tmp_path / "ts.json"
-    obj.save(path)
-    restored = TransitionSystem.load(path)
-    assert type(restored) is TransitionSystem
-    assert restored == obj
+        assert restored.background_state == obj.background_state
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

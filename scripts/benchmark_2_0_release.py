@@ -2182,7 +2182,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Partitioned effect and cause repertoires: the product of "
                 "the repertoires of the parts",
                 "Eq. 8; Eq. 10",
-                "pyphi.actual.TransitionSystem.partitioned_repertoire",
+                "pyphi.actual.Transition.partitioned_repertoire",
             ),
             (
                 "Partitions ψ of an occurrence and its candidate cause or effect",

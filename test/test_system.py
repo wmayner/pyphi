@@ -381,8 +381,8 @@ def _asymmetric_substrate() -> Substrate:
 
 
 def test_proper_marginals_condition_on_external_indices_overlap() -> None:
-    """When external_indices overlaps unit_indices (the TransitionSystem
-    pattern), the proper marginals condition on the external units — not the
+    """When external_indices overlaps unit_indices (as in the systems of a
+    transition), the proper marginals condition on the external units — not the
     complement of the system — and drop only non-system external input dims."""
     from pyphi.core.tpm.marginalization import _effect_marginal_factored
 

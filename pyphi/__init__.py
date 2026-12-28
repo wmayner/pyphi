@@ -104,7 +104,6 @@ from .conf import iit4_2026
 
 if TYPE_CHECKING:
     from .actual import Transition
-    from .actual import TransitionSystem as TransitionSystem
     from .analysis import Analysis as Analysis
     from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
     from .analysis import analyze as analyze
@@ -143,7 +142,6 @@ if TYPE_CHECKING:
 # Import each public object from its defining module on first use.
 _EXPORT_MODULES = {
     "Transition": ".actual",
-    "TransitionSystem": ".actual",
     "Analysis": ".analysis",
     "TrajectoryAnalysis": ".analysis",
     "analyze": ".analysis",
