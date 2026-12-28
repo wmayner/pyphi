@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import product
 
 import numpy as np
 import pytest
@@ -1519,6 +1520,33 @@ def test_preventive_link_of_a_mechanism_with_an_unconnected_unit(direction, purv
     assert link.purview == prevented
     assert link.alpha == alphas[prevented]
     assert transition.find_causal_link(direction, (0, 1), purviews).alpha == 0
+
+
+@pytest.mark.parametrize(
+    ("direction", "causes", "effects", "alpha"),
+    [
+        (Direction.EFFECT, "AB", "A", 2),
+        (Direction.EFFECT, "AB", "AN", 2),
+        (Direction.CAUSE, "AB", "AB", 1),
+        (Direction.CAUSE, "ABN", "AB", 1),
+        # N is one of the units whose effects or causes are partitioned.
+        (Direction.EFFECT, "ABN", "AB", 0),
+        (Direction.CAUSE, "AB", "AN", 0),
+        (Direction.BIDIRECTIONAL, "ABN", "AB", 0),
+        (Direction.BIDIRECTIONAL, "AB", "AN", 0),
+    ],
+)
+@pytest.mark.parametrize("cm", [None, [[1, 0, 0], [1, 1, 0], [0, 0, 0]]])
+def test_sia_with_an_unconnected_unit(direction, causes, effects, alpha, cm):
+    """The partitions of one direction don't separate the units of the purviews."""
+    # A' = A AND B, B' = B, and N is noise.
+    tpm = [(a and b, b, 0.5) for _, b, a in product((0, 1), repeat=3)]
+    substrate = Substrate(tpm, cm, unit_labels="ABN")
+    transition = actual.Transition(
+        substrate, (1, 1, 1), (1, 1, 1), tuple(causes), tuple(effects)
+    )
+    with IIT_4_CONFIG:
+        assert actual.sia(transition, direction).alpha == pytest.approx(alpha)
 
 
 def test_signed_account_excludes_zero_alpha():

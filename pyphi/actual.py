@@ -1056,8 +1056,11 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
     AcSystemIrreducibilityAnalysis
         Its ``alpha`` is 𝒜, ``partition`` the minimum information partition,
         and ``account`` and ``partitioned_account`` the two causal accounts
-        compared. 𝒜 is 0 when the transition has no causal links or its units are
-        not all connected.
+        compared. 𝒜 is 0 when the transition has no causal links. For both directions
+        together, it is also 0 when its units are not all connected, because a
+        partition then separates them without a loss. For one direction, a partition
+        separates only the units whose causes or effects are sought, so an
+        unconnected unit among the candidates for a cause or effect changes nothing.
 
     Notes
     -----
