@@ -1,0 +1,1 @@
+The earth mover's distance between distributions over the states of three or four binary units is now the largest entry of one matrix product. It needed a solver before, and the values are the same. An IIT 3.0 analysis of three to five densely connected units takes about a fifth less time.
