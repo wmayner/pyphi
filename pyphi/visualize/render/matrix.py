@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import TYPE_CHECKING
 
 import numpy as np
 
-from pyphi.visualize._deps import require_plotly
+from pyphi._optional import go
 from pyphi.visualize._plotly import NAMES
 from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.render.common import color_scale
 from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
-
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
 
 def _distinct(labels: list[str]) -> list[str]:
@@ -52,7 +48,7 @@ def render_matrix(
     plotly.graph_objects.Figure
         The figure.
     """
-    figure = require_plotly().Figure() if fig is None else fig
+    figure = go.Figure() if fig is None else fig
     nodes = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.mechanism))
     ids = [n.id for n in nodes]
     names = _distinct([n.label for n in nodes])

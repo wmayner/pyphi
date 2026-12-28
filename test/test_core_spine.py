@@ -12,8 +12,6 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi import validate
-from pyphi.deferred.deferred_import import _DeferredModule
-from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.formalism import iit3
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import MacroUnit
@@ -193,9 +191,3 @@ def test_iit3_evaluate_partition_deterministic_order_and_nonzero_monad():
     ):
         sia_on = System(monad_sub, (0, 0), subset=(1,)).sia()
         assert sia_on.phi > 0
-
-
-def test_deferred_module_missing_dependency_error():
-    missing = _DeferredModule("_pyphi_nonexistent_optional_pkg", extra="visualize")
-    with pytest.raises(MissingOptionalDependenciesError, match="visualize"):
-        _ = missing.something

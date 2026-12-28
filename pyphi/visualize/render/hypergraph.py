@@ -7,12 +7,11 @@ import math
 import re
 from collections.abc import Collection
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
 
-from pyphi.visualize._deps import require_plotly
+from pyphi._optional import go
 from pyphi.visualize._labels import hover_text
 from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
@@ -26,9 +25,6 @@ from pyphi.visualize.render.common import rescale
 from pyphi.visualize.render.common import spread_coincident
 from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
-
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
 ELEMENTS = (
     "purviews",
@@ -99,7 +95,7 @@ def _lines(paths: np.ndarray, color: str, width: float) -> Any:
     """
     rgba = re.fullmatch(r"rgba\((.*),([^,]*)\)", color)
     alpha = float(rgba[2]) if rgba else 1.0
-    return require_plotly().Scatter3d(
+    return go.Scatter3d(
         **_xyz(_joined(paths)),
         mode="lines",
         line={"color": f"rgb({rgba[1]})" if rgba else color, "width": width},
@@ -133,7 +129,7 @@ def _purviews(
             other.direction: other.label,
         }
         hovertext.append(hover_text(f"{e.label} ({e.direction})", values))
-    return require_plotly().Scatter3d(
+    return go.Scatter3d(
         **_xyz(positions[ids]),
         mode="markers+text",
         text=[e.label for e in endpoints],
@@ -204,7 +200,6 @@ def _faces(
     faces in the figure, with which these are compared, and ``centers`` the places of all
     diamonds.
     """
-    go = require_plotly()
 
     def colors(group: list[RelationFaceEdge], multiplied: bool = True) -> list[str]:
         """Return a color for each face.
@@ -352,7 +347,6 @@ def render_hypergraph(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     purview_at, mechanism_at = positions_3d(
         projection, geometry or HypergraphGeometry(), layout=layout
     )

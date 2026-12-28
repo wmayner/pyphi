@@ -11,11 +11,11 @@ import numpy as np
 
 from pyphi import config
 from pyphi import utils
+from pyphi._optional import sns
 from pyphi.direction import Direction
 from pyphi.formalism._reuse import check_sia
 from pyphi.labels import UnitLabels
 from pyphi.models.fmt import fmt_units
-from pyphi.visualize._deps import require_seaborn
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._matplotlib import css_color
 from pyphi.visualize._matplotlib import finish
@@ -146,7 +146,6 @@ def plot_distribution(
     if len(labels) != n_states:
         raise ValueError(f"states has {len(labels)} labels for {n_states} states")
 
-    sb = require_seaborn()
     ax = new_axes(ax, figsize or (min(10, 3 + 0.3 * n_states), 3))
     table = pd.concat(
         pd.DataFrame(
@@ -160,9 +159,9 @@ def plot_distribution(
     )
     options = {"x": "state", "y": "probability", "hue": "distribution", "ax": ax}
     if n_states <= lineplot_threshold:
-        sb.barplot(table, **(options | {"saturation": 1} | kwargs))
+        sns.barplot(table, **(options | {"saturation": 1} | kwargs))
     else:
-        sb.lineplot(table, **(options | kwargs))
+        sns.lineplot(table, **(options | kwargs))
     name_positions(ax.xaxis, labels)
     ax.set_xlabel(x_label)
     ax.set_ylabel(y_label)
@@ -172,7 +171,7 @@ def plot_distribution(
         if series_labels is None and len(arrays) == 1:
             ax.get_legend().remove()
         else:
-            sb.move_legend(ax, "upper left", bbox_to_anchor=(1.01, 1), title=None)
+            sns.move_legend(ax, "upper left", bbox_to_anchor=(1.01, 1), title=None)
     return finish(ax, theme)
 
 

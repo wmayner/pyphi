@@ -6,7 +6,6 @@ import math
 from collections.abc import Iterable
 from collections.abc import Sequence
 from numbers import Real
-from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -14,13 +13,12 @@ import pandas as pd
 
 from pyphi import numerics
 from pyphi import utils
+from pyphi._optional import go
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_count
 from pyphi.display.render.html import subscripts
 from pyphi.labels import UnitLabels
 from pyphi.models.fmt import fmt_units
-from pyphi.visualize._deps import require_plotly
-from pyphi.visualize._deps import require_plotly_colors
 from pyphi.visualize._labels import count
 from pyphi.visualize._labels import hover_text
 from pyphi.visualize._labels import number
@@ -36,13 +34,11 @@ from pyphi.visualize._plotly import marks
 from pyphi.visualize._plotly import name_rows
 from pyphi.visualize._plotly import named_positions
 from pyphi.visualize._plotly import panels
+from pyphi.visualize._plotly import sampled_colors
 from pyphi.visualize._plotly import series_colors
 from pyphi.visualize._plotly import show_zero
 from pyphi.visualize.theme import DEFAULT_THEME
 from pyphi.visualize.theme import Theme
-
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
 # Ordered preference when auto-selecting a numeric y column from sweep/trajectory tables.
 _PREFERRED_NUMERIC_COLS = (
@@ -260,7 +256,6 @@ def plot_optimization(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     name = (
@@ -387,7 +382,6 @@ def plot_phi_posterior(
         If ``threshold`` is negative or ``NaN``, or if ``fig`` is given although there
         are two panels.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     phi = quantity_label("phi", system_phi_label(posterior.config))
     if threshold is not None:
@@ -523,7 +517,6 @@ def plot_coverage(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     counts = np.asarray(coverage.counts, dtype=int)
@@ -587,7 +580,6 @@ def plot_edge_probability(
     ValueError
         If ``matrix`` is not square, or ``unit_labels`` has another length.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     values = np.asarray(matrix, dtype=float)
@@ -713,7 +705,6 @@ def plot_sweep(
         If ``y``, ``x`` or ``color`` is not a column, or if ``y`` is omitted and the
         table has no column of numbers.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     df = result.df
@@ -817,8 +808,7 @@ def plot_sweep(
 
 def _stepped_colorscale(theme: Theme, n: int) -> list[tuple[float, str]]:
     """Return a color scale with ``n`` equal steps instead of a gradient."""
-    positions = [k / (n - 1) for k in range(n)]
-    colors = require_plotly_colors().sample_colorscale(theme.colorscale, positions)
+    colors = sampled_colors(theme, [k / (n - 1) for k in range(n)])
     return [(end / n, color) for k, color in enumerate(colors) for end in (k, k + 1)]
 
 
@@ -868,7 +858,6 @@ def plot_trajectory(
         and the table has no column of numbers, or if ``fig`` is given although there are
         two panels.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     df = trajectory.df
     states = np.asarray(trajectory.states, dtype=int)
@@ -1017,7 +1006,6 @@ def plot_complexes(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     complexes = {frozenset(complex_.macro_units) for complex_ in result.complexes}
@@ -1136,7 +1124,6 @@ def plot_diff(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     symbol = "φ"
@@ -1256,7 +1243,6 @@ def plot_matching(
     ValueError
         If ``fig`` is given although there are two panels.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     by_length = result.gap_by_length or {}
     figure, places = panels(fig, cols=2 if by_length else 1, horizontal_spacing=0.15)
@@ -1379,7 +1365,6 @@ def plot_perception(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     (stimulus,) = state_labels([perception.stimulus])
@@ -1471,7 +1456,6 @@ def plot_differentiation(
     plotly.graph_objects.Figure
         The figure.
     """
-    go = require_plotly()
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
     perceptions = differentiation.perceptions

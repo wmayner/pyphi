@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from pyphi.visualize._deps import require_plotly
+from pyphi._optional import go
 from pyphi.visualize._labels import count
 from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
-
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
 
 def render_relation_spectrum(
@@ -37,7 +32,7 @@ def render_relation_spectrum(
     plotly.graph_objects.Figure
         The figure.
     """
-    figure = require_plotly().Figure() if fig is None else fig
+    figure = go.Figure() if fig is None else fig
     spectrum = dict(sorted(projection.degree_spectrum.items()))
     numbers = [count(n, "relation") for n, _ in spectrum.values()]
     figure.add_bar(
