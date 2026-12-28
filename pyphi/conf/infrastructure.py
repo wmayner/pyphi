@@ -84,7 +84,7 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
         2**4, 2**4, parallel=True, progress=True
     ),
     "parallel_purview_evaluation": _default_parallel_map(
-        2**9, 2**8, parallel=True, progress=True
+        2**9, 2**12, parallel=True, progress=True
     ),
     "parallel_mechanism_partition_evaluation": _default_parallel_map(
         2**13, 2**12, parallel=False, progress=True

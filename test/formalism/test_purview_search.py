@@ -22,6 +22,7 @@ from pyphi import analyze
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.formalism import _queries
 from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
@@ -57,7 +58,7 @@ def sides(system):
 
 def evaluate_every_purview(patch):
     """Turn off the search over purviews, but not that over partitions."""
-    patch.setattr(_purview_search, "find_mice", lambda *_args, **_kwargs: None)
+    patch.setattr(_purview_search, "supports", lambda *_: False)
 
 
 def assert_finds_the_best(monkeypatch, build_system, *side, purviews=None):
@@ -866,3 +867,23 @@ def test_impossible_state_with_a_partition_that_rounds_to_zero():
         system = System(substrate, (1, 1))
         with pytest.raises(FloatingPointError, match="smallest normal"):
             system.mie(pair, purviews=[pair])
+
+
+# ---- purviews in several parts ----
+
+
+@pytest.mark.parametrize("version", ["iit3", "iit4_2026"])
+@pytest.mark.parametrize("example", ["basic", "rule110"])
+def test_best_of_several_parts_of_the_purviews(example, version):
+    """It has the ties and the margin of one search over all the purviews."""
+    system = getattr(examples, f"{example}_system")()
+    with config.override(**getattr(presets, version), **QUIET):
+        for direction, mechanism in sides(system):
+            purviews = system.potential_purviews(direction, mechanism)
+            expected = system.find_mice(direction, mechanism)
+            for count in range(1, len(purviews) + 1):
+                parts = [
+                    system.find_mice(direction, mechanism, purviews=purviews[i::count])
+                    for i in reversed(range(count))
+                ]
+                assert_same_mice(_queries.combine_mice(parts, purviews), expected)

@@ -342,6 +342,7 @@ def test_the_order_of_the_results_does_not_change_which_purview_is_chosen(monkey
     from pyphi import examples
     from pyphi.direction import Direction
     from pyphi.formalism import _queries
+    from pyphi.formalism.iit4 import _purview_search
 
     def in_reverse(fn, items, *, folder, **_):
         accumulator = folder.create()
@@ -352,6 +353,7 @@ def test_the_order_of_the_results_does_not_change_which_purview_is_chosen(monkey
     system = examples.iit4_2023_fig6a_system()
     with config.override(**presets.iit4_2026):
         expected = system.find_mice(Direction.CAUSE, (0,), parallel=False)
+        monkeypatch.setattr(_purview_search, "supports", lambda *_: False)
         monkeypatch.setattr(_queries, "map_fold", in_reverse)
         actual = system.find_mice(
             Direction.CAUSE, (0,), parallel=True, sequential_threshold=1

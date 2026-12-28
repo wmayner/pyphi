@@ -71,6 +71,23 @@ def ranks_purviews() -> bool:
     return names[0] in resolve_ties.POSITIVE_BEATS_ZERO and _RULES.issuperset(names)
 
 
+def supports(system: Any, mechanism: Sequence[int]) -> bool:
+    """Whether :func:`find_mice` gives the results of the general search.
+
+    Otherwise, every purview has to be evaluated in full. This depends on the version of
+    IIT, the measure of φ, the rules for ties and the system.
+    """
+    iit = config.formalism.iit
+    return (
+        iit.version.startswith("IIT_4_0")
+        and ranks_purviews()
+        and _mechanism_mip.supports(
+            system, mechanism, resolve_mechanism_measure(iit.mechanism_phi_measure)
+        )
+        and set(rules(iit.state_tie_resolution)) <= _RULES
+    )
+
+
 # ---- the specified states of each purview ----
 
 
@@ -637,8 +654,8 @@ def find_mice(
     no_purviews: Any,
     show_progress: bool = False,
     skipped_zeros: bool = False,
-) -> tuple[tuple[Any, ...], float | None] | None:
-    """Find the candidate purviews with the largest φ.
+) -> tuple[tuple[Any, ...], float | None]:
+    """Find the candidate purviews with the largest φ, if :func:`supports` allows it.
 
     Parameters
     ----------
@@ -660,20 +677,12 @@ def find_mice(
 
     Returns
     -------
-    tuple or None
+    tuple
         The analyses of the purviews that tie, beginning with the one to use, and the
-        purview margin. ``None`` if the configuration or the system is not one that the
-        tables support. The caller then runs the general search.
+        purview margin.
     """
     iit = config.formalism.iit
-    if not (iit.version.startswith("IIT_4_0") and ranks_purviews()):
-        return None
     measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
-    if not _mechanism_mip.supports(system, mechanism, measure):
-        return None
-    if not set(rules(iit.state_tie_resolution)) <= _RULES:
-        return None
-
     search = _Search(system, direction, mechanism, measure)
     candidates = _candidates(
         system,

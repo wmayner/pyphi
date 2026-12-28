@@ -36,6 +36,7 @@ from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.models.explanation import NullResultReason
+from pyphi.parallel import _workers
 from pyphi.utils import powerset
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
@@ -452,11 +453,13 @@ def test_positive_macro_results_are_unchanged(monkeypatch):
 def test_positive_results_are_unchanged_in_parallel(backend, monkeypatch):
     search = _purview_search.find_mice
     direct = []
-    monkeypatch.setattr(
-        _purview_search,
-        "find_mice",
-        lambda *args, **kwargs: direct.append(args) or search(*args, **kwargs),
-    )
+
+    def recording(system, direction, mechanism, purviews, **kwargs):
+        if len(purviews) > 1 and not _workers.in_worker.get():
+            direct.append(purviews)
+        return search(system, direction, mechanism, purviews, **kwargs)
+
+    monkeypatch.setattr(_purview_search, "find_mice", recording)
     options = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     with (
         IIT_4_CONFIG,
