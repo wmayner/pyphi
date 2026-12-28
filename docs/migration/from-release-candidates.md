@@ -81,7 +81,9 @@ Compute a result again if one of these applies to it.
   network with `cm=`. It was 0 whenever the units of the transition weren't all connected. This
   is right only for causes and effects together. The partitions for one direction separate only
   the units whose causes or effects are sought (Albantakis et al. 2019, Eqs. A1 and A2).
-  `nexus` and `causal_nexus` left out such transitions, too.
+  `nexus` and `causal_nexus` left out such transitions, too. Without `cm=`, they no longer
+  consider units without outputs as causes, nor units without inputs as effects. In rc4, the
+  causal nexus for one direction could contain such units, which change nothing.
 - **Labels given to `Transition.state_probability`.** The result was the probability of another
   state.
 

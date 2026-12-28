@@ -1155,6 +1155,9 @@ def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONA
     effects are most entangled (Albantakis et al. 2019, Appendix A). For only the
     transition with the largest 𝒜, use :func:`causal_nexus`.
 
+    Units without outputs are not considered as causes, nor units without inputs as
+    effects, because they never make 𝒜 larger.
+
     Parameters
     ----------
     substrate : Substrate
@@ -1186,6 +1189,8 @@ def causal_nexus(
     substrate, before_state, after_state, direction=Direction.BIDIRECTIONAL
 ):
     """The transition with the largest 𝒜 within a substrate.
+
+    It is one of those that :func:`nexus` lists.
 
     Parameters
     ----------
