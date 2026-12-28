@@ -15,13 +15,11 @@ concurrency:
 permissions:
   contents: read
 
-# Use all processors. If a test takes more than five minutes, print the stack of
-# every thread and let the test fail. This limit is not for local runs or the
-# separate slow-test workflow.
+# Use all processors, and let a test fail if it takes more than five minutes
+# (`faulthandler_timeout` in pyproject.toml). A local run and the slow tests only print
+# what each thread is doing, and go on.
 env:
-  PYTEST_ADDOPTS: >-
-    -n logical
-    -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true
+  PYTEST_ADDOPTS: "-n logical -o faulthandler_exit_on_timeout=true"
 
 # Third-party actions are pinned to a full commit SHA; the trailing comment
 # names the release the SHA belongs to.
@@ -162,6 +160,8 @@ jobs:
       - name: Run tests
         run: .venv-lowest/bin/python -m pytest --tb=short
 
+  # `docs/platforms.md` calls Python without the global interpreter lock experimental, so
+  # `supported-tests` doesn't require this job.
   test-free-threaded:
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -198,6 +198,7 @@ jobs:
     if: always()
     needs: [test, test-lowest-direct, test-no-xarray]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every supported platform and dependency configuration
         env:

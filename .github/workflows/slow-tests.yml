@@ -22,6 +22,7 @@ jobs:
   # cancellation. A skipped run itself counts as a pass on that commit.
   changed:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
     outputs:

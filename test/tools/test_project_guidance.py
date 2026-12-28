@@ -114,11 +114,15 @@ def test_development_hooks_match_locked_versions():
     versions = {
         pkg["name"]: pkg["version"] for pkg in lock["package"] if "version" in pkg
     }
-    tools = {
-        "jupytext": "jupytext",
-        "ruff-pre-commit": "ruff",
-        "towncrier": "towncrier",
-    }
+    tools = {"jupytext": "jupytext", "ruff-pre-commit": "ruff"}
     revisions = {item["repo"].split("/")[-1]: item["rev"] for item in hooks}
     for repo, package in tools.items():
         assert revisions[repo].removeprefix("v") == versions[package], package
+
+
+def test_every_changelog_note_has_a_known_type():
+    """Towncrier leaves out a note of any other type without a warning."""
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    known = {t["directory"] for t in metadata["tool"]["towncrier"]["type"]}
+    notes = {path.name for path in (ROOT / "changelog.d").glob("*.md")} - {"README.md"}
+    assert not [name for name in notes if known.isdisjoint(name.split(".")[1:])]

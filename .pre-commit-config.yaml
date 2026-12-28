@@ -31,11 +31,6 @@ repos:
       # Run the formatter
       - id: ruff-format
 
-  - repo: https://github.com/twisted/towncrier
-    rev: 25.8.0
-    hooks:
-      - id: towncrier-check
-
   - repo: https://github.com/mwouts/jupytext
     # Must match uv.lock's jupytext version: paired .md front matter embeds
     # jupytext_version, so a mismatched hook rewrites pairs on every commit.
