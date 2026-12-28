@@ -368,6 +368,13 @@ def _versioned_path(base: Path) -> Path:
     return candidate
 
 
+def write_records(path: Path, header: dict, key: str, records: list[dict]) -> None:
+    """Write a JSON object with ``header`` and, under ``key``, one record per line."""
+    lines = ",\n".join(json.dumps(record) for record in records)
+    text = json.dumps(header, indent=1).removesuffix("\n}")
+    path.write_text(f'{text},\n "{key}": [\n{lines}\n]\n}}\n')
+
+
 def _cpu_model() -> str:
     """The processor's model name, or an empty string if it can't be read."""
     try:
@@ -416,9 +423,7 @@ def save(
         "python": platform.python_version(),
         "pyphi_version": getattr(pyphi, "__version__", "unknown"),
     }
-    raw_path.write_text(
-        json.dumps({"meta": meta, "trials": [asdict(t) for t in results]}, indent=2)
-    )
+    write_records(raw_path, {"meta": meta}, "trials", [asdict(t) for t in results])
 
     agg = (
         df.groupby(["family", "formalism", "stage", "n"])

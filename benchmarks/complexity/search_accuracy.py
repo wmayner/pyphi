@@ -38,6 +38,7 @@ from scaling import RESULTS_DIR
 from scaling import _versioned_path
 from scaling import random_substrate
 from scaling import sparse_substrate
+from scaling import write_records
 
 import pyphi
 
@@ -136,28 +137,19 @@ def main() -> None:
     if args.run_label:
         name += f"_{args.run_label}"
     path = _versioned_path(RESULTS_DIR / f"{name}.json")
-    path.write_text(
-        json.dumps(
-            {
-                "metadata": vars(args)
-                | {
-                    "pyphi": pyphi.__version__,
-                    "commit": subprocess.run(
-                        ["git", "rev-parse", "HEAD"],
-                        capture_output=True,
-                        check=False,
-                        text=True,
-                        cwd=Path(pyphi.__file__).parent,
-                    ).stdout.strip(),
-                    "python": platform.python_version(),
-                    "formalism": str(pyphi.config.formalism.iit.version),
-                },
-                "summary": summary,
-                "rows": rows,
-            },
-            indent=1,
-        )
-    )
+    metadata = vars(args) | {
+        "pyphi": pyphi.__version__,
+        "commit": subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            check=False,
+            text=True,
+            cwd=Path(pyphi.__file__).parent,
+        ).stdout.strip(),
+        "python": platform.python_version(),
+        "formalism": str(pyphi.config.formalism.iit.version),
+    }
+    write_records(path, {"metadata": metadata, "summary": summary}, "rows", rows)
     print(json.dumps(summary, indent=1))
     print(path)
 
