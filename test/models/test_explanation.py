@@ -1,5 +1,6 @@
 """Tests for pyphi.models.explanation (result.explain())."""
 
+import numpy as np
 import pytest
 
 import pyphi
@@ -7,6 +8,7 @@ from pyphi import examples
 from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import binding_direction_finding
+from pyphi.models.explanation import requirement_binding_finding
 from test.conftest import IIT_4_CONFIG
 
 
@@ -330,18 +332,46 @@ class TestRequirementBindingFinding:
         finding = next(
             f for f in sia.explain().findings if f.kind == "requirement_binding"
         )
-        assert finding.value in {"differentiation", "specification"}
+        assert finding.value == "differentiation (EFFECT)"
+        assert finding.tone == "effect"
         detail = dict(finding.detail)
-        assert detail["direction"] in {"CAUSE", "EFFECT"}
         assert detail["ii"] == pytest.approx(sia.intrinsic_information)
-        # The named term is the one whose value equals ii(s).
-        direction = Direction[detail["direction"]]
-        term = (
-            sia.intrinsic_differentiation[direction]
-            if finding.value == "differentiation"
-            else sia.intrinsic_specification[direction]
+        # The named term is the only one whose value equals ii(s).
+        assert {
+            (name, direction.name)
+            for name, values in (
+                ("differentiation", sia.intrinsic_differentiation),
+                ("specification", sia.intrinsic_specification),
+            )
+            for direction, value in values.items()
+            if float(value) == pytest.approx(sia.intrinsic_information)
+        } == {("differentiation", "EFFECT")}
+        assert detail["differentiation"] == ("EFFECT",)
+        assert "specification" not in detail
+        assert "Requirement binds           differentiation (EFFECT)" in str(sia)
+
+    def test_all_the_terms_that_are_equal_are_named(self):
+        """A unit that usually keeps its state has as few alternatives for its cause as
+        for its effect."""
+        unit = pyphi.Substrate(np.array([[0.1], [0.9]]))
+        with pyphi.config.override(**pyphi.iit4_2026):
+            sia = pyphi.System(unit, (1,)).sia()
+        (finding,) = (
+            f for f in sia.explain().findings if f.kind == "requirement_binding"
         )
-        assert max(0.0, float(term)) == pytest.approx(sia.intrinsic_information)
+        assert finding.value == "differentiation (CAUSE, EFFECT)"
+        assert dict(finding.detail)["differentiation"] == ("CAUSE", "EFFECT")
+        assert finding.tone is None
+        assert "Requirement binds           differentiation (CAUSE, EFFECT)" in str(sia)
+
+    def test_a_term_of_each_kind_can_limit_phi(self):
+        finding = requirement_binding_finding(
+            0.5,
+            0.5,
+            specification={Direction.CAUSE: 0.5, Direction.EFFECT: 0.7},
+            differentiation={Direction.CAUSE: 0.6, Direction.EFFECT: 0.5},
+        )
+        assert finding.value == "differentiation (EFFECT), specification (CAUSE)"
 
     def test_never_fires_under_2023(self):
         sia = self._sia("IIT_4_0_2023")

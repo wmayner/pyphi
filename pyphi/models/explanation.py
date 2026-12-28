@@ -316,38 +316,41 @@ def requirement_binding_finding(
     Returns
     -------
     Finding or None
-        If φₛ equals ii(s), a finding whose ``value`` is
-        ``"specification"`` or ``"differentiation"``, whichever equals ii(s),
-        with the direction in its ``detail``. ``None`` if φₛ is smaller.
+        If φₛ equals ii(s), a finding whose ``value`` names each term that
+        equals ii(s), with its directions, as in ``"differentiation (EFFECT)"``
+        or ``"differentiation (CAUSE, EFFECT)"``. Its ``detail`` has the
+        directions by the name of the term. ``None`` if φₛ is smaller.
     """
-    if intrinsic_information is None or not numerics.eq(
-        float(phi), float(intrinsic_information), precision=precision
-    ):
+    if intrinsic_information is None:
         return None
-    for direction in specification:
-        for term_name, values in (
+    ii = float(intrinsic_information)
+    if not numerics.eq(float(phi), ii, precision=precision):
+        return None
+    terms = {
+        name: tuple(
+            direction.name
+            for direction, value in values.items()
+            if value is not None
+            and numerics.eq(max(0.0, float(value)), ii, precision=precision)
+        )
+        for name, values in (
             ("differentiation", differentiation),
             ("specification", specification),
-        ):
-            value = values.get(direction)
-            if value is None:
-                continue
-            if numerics.eq(
-                max(0.0, float(value)), float(intrinsic_information), precision=precision
-            ):
-                tone = "cause" if direction.name == "CAUSE" else "effect"
-                return Finding(
-                    kind="requirement_binding",
-                    label="Intrinsic-information requirement binds",
-                    value=term_name,
-                    detail=(
-                        ("direction", direction.name),
-                        ("ii", float(intrinsic_information)),
-                        ("φ_s", float(phi)),
-                    ),
-                    tone=tone,
-                )
-    return None
+        )
+    }
+    terms = {name: directions for name, directions in terms.items() if directions}
+    if not terms:
+        return None
+    sides = set().union(*terms.values())
+    return Finding(
+        kind="requirement_binding",
+        label="Intrinsic-information requirement binds",
+        value=", ".join(
+            f"{name} ({', '.join(directions)})" for name, directions in terms.items()
+        ),
+        detail=(*terms.items(), ("ii", ii), ("φ_s", float(phi))),
+        tone=sides.pop().lower() if len(sides) == 1 else None,
+    )
 
 
 def _reason_value(value: Any) -> Any:

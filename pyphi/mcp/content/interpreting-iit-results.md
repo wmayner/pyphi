@@ -13,7 +13,7 @@ concepts. Which fields are present depends on what was computed.
 | `summary.system_phi` | φₛ: how much these units exist as one whole |
 | `summary.cause_phi`, `summary.effect_phi` | φ_c and φ_e: how much the minimum partition takes away from the specified cause and from the specified effect |
 | `summary.intrinsic_information` | ii(s), the third term of φₛ. Not in the version of 2023 |
-| `summary.requirement_binding` | Which term of ii(s) limits φₛ, and in which direction. Null if ii(s) isn't the limit |
+| `summary.requirement_binding` | Which term of ii(s) limits φₛ, and in which direction, as in `differentiation (EFFECT)`. Null if ii(s) isn't the limit |
 | `summary.mip` | The minimum partition: where the system is easiest to divide |
 | `summary.null_reason` | Why φₛ is 0, if no partition had to be compared or if a tie couldn't be resolved |
 | `summary.pre_specificity_phi` | The positive φₛ that two tied states have, if φₛ was set to 0 because their structures differ |
@@ -42,8 +42,8 @@ relations.
    ibits, so they are a candidate for existing as one whole. They specify a cause-effect
    structure with a structure integrated information (Φ) of 1.56 ibits."
 2. **Say what limits φₛ.** It is the smallest of three terms. Here `requirement_binding` is
-   `differentiation` on the effect side: the next state is almost certain, so the system
-   has little in the way of alternatives. If ii(s) isn't the limit, the minimum partition
+   `differentiation (EFFECT)`: the next state is almost certain, so the system has little
+   in the way of alternatives. If ii(s) isn't the limit, the minimum partition
    is. Then say which connections it cuts.
 3. **Describe the structure.** `inspect(result_ref, "ces.distinctions[0]")` shows one
    distinction: the mechanism, its cause and effect, and their φ. In Python,
