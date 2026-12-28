@@ -1256,7 +1256,7 @@ def frog_transition(species="F3"):
 
 
 def differentiation_micro_tpm(p, epsilon):
-    """The TPM of two imperfect AND gates (Mayner, Marshall & Tononi 2026, Fig 4A).
+    """The TPM of two imperfect AND gates.
 
     With :func:`differentiation_macro_tpm`, it shows how φₛ of two units compares with
     that of the one macro unit they form. A unit is ON next with probability ``p`` when
@@ -1267,12 +1267,10 @@ def differentiation_micro_tpm(p, epsilon):
     Parameters
     ----------
     p : float
-        The probability that a unit is ON next when both units are OFF. The paper uses
-        values between 0 and 0.5.
+        The probability that a unit is ON next when both units are OFF.
     epsilon : float
         The increase of that probability for a unit that is OFF while the other is ON.
-        The paper uses 0.01. At 0, the three states other than (1, 1) have identical
-        dynamics.
+        At 0, the three states other than (1, 1) have identical dynamics.
 
     Returns
     -------
@@ -1289,8 +1287,7 @@ def differentiation_micro_tpm(p, epsilon):
 def differentiation_macro_tpm(p, epsilon):
     r"""The TPM of the macro unit formed by the units of ``differentiation_micro_tpm``.
 
-    The macro unit is ON when both units are ON, and OFF in the three other states
-    (Mayner, Marshall & Tononi 2026, Fig 4B).
+    The macro unit is ON when both units are ON, and OFF in the three other states.
 
     Parameters
     ----------
