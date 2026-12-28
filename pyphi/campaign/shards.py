@@ -37,6 +37,11 @@ from pyphi.cost import round_memory_bytes
 from pyphi.cost import shard_memory_bytes
 from pyphi.direction import Direction
 from pyphi.display.numbers import format_duration
+from pyphi.formalism.iit4 import _has_no_cause_or_effect
+from pyphi.formalism.iit4 import _mechanism_mip
+from pyphi.formalism.iit4 import _spec_candidates
+from pyphi.formalism.iit4 import system_intrinsic_specification
+from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.parallel.chunking import cost_balanced_partition
 from pyphi.warnings import PyPhiWarning
 
@@ -118,8 +123,6 @@ def plan_ces_shards(
     list of CESShardSpec
         The tasks, with their estimated time and memory.
     """
-    from pyphi.formalism.iit4 import _mechanism_mip
-
     if workloads is None:
         workloads = mechanism_workloads(
             system.substrate, subset=system.unit_indices, scope=scope, limit=limit
@@ -234,11 +237,6 @@ def _state_reserve(
     for distinctions that it may otherwise need is counted once, unless the
     request already includes it.
     """
-    from pyphi.formalism.iit4 import _has_no_cause_or_effect
-    from pyphi.formalism.iit4 import _spec_candidates
-    from pyphi.formalism.iit4 import system_intrinsic_specification
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
     if not estimate.conditional_composition or not system.unit_indices:
         return _StateReserve()
     if estimate.state_space_size > 4096:

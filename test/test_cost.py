@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import cost
 from pyphi import examples
 from pyphi.conf import presets
 from pyphi.cost import _Counter
@@ -846,7 +847,7 @@ def test_the_specified_state_needs_as_many_multiplications_as_estimated(
     estimated = []
     count = _mean_product.multiplications
     monkeypatch.setattr(
-        _mean_product, "multiplications", lambda *a: estimated.append(count(*a)) or 0
+        cost, "multiplications", lambda *a: estimated.append(count(*a)) or 0
     )
     single_units = CESScope.up_to_order(1)
     estimate_analysis(substrate, compute="distinctions", scope=single_units)

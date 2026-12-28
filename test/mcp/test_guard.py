@@ -10,6 +10,7 @@ import pyphi
 
 pytest.importorskip("mcp")
 
+from pyphi import cost
 from pyphi import relations
 from pyphi.analysis import AnalysisRequest
 from pyphi.conf import presets
@@ -124,7 +125,7 @@ def test_a_system_is_refused_if_its_work_can_not_be_counted(monkeypatch):
 def test_the_average_over_all_states_stays_within_its_own_limit(monkeypatch):
     """Otherwise an analysis could be admitted and then fail partway through."""
     most = _mean_product.MAX_COST
-    monkeypatch.setattr(_mean_product, "multiplications", lambda *_: most)
+    monkeypatch.setattr(cost, "multiplications", lambda *_: most)
     with pytest.raises(ValueError, match="confirm_large=true"):
         analyze(pyphi.examples.basic_substrate(), compute="sia")
 

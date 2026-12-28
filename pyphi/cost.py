@@ -28,11 +28,14 @@ from typing import cast
 import numpy as np
 
 from pyphi import connectivity
+from pyphi import partition
 from pyphi import utils
 from pyphi.combinatorics import directed_set_partition_count
 from pyphi.combinatorics import joint_bipartition_count as _joint_bipartitions
 from pyphi.combinatorics import joint_partition_count as _joint_partitions
 from pyphi.combinatorics import wedge_tripartition_count as _wedges
+from pyphi.conf import config
+from pyphi.core._mean_product import multiplications
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -184,9 +187,6 @@ def _enumerated_count(partitions: Any, counter: _Counter) -> int:
 
 def _system_scheme_is_closed_form() -> bool:
     """Whether the active system partition scheme has an O(n²) closed form."""
-    from pyphi import partition
-    from pyphi.conf import config
-
     scheme = partition.system_partition_types[
         config.formalism.iit.system_partition_scheme
     ]
@@ -218,9 +218,6 @@ def _system_partition_count(
     n: int, counter: _Counter, indices: tuple[int, ...] | None = None
 ) -> int:
     """Count the active generator, including its singleton and total cuts."""
-    from pyphi import partition
-    from pyphi.conf import config
-
     iit = config.formalism.iit
     scheme = partition.system_partition_types[iit.system_partition_scheme]
     if scheme is partition.directed_set_partitions:
@@ -245,16 +242,11 @@ def _system_partition_count(
 
 
 def _mechanism_scheme():
-    from pyphi import partition
-    from pyphi.conf import config
-
     return partition.partition_types[config.formalism.iit.mechanism_partition_scheme]
 
 
 def _mechanism_formula(scheme):
     """Size-only count for a built-in generator, if applicable."""
-    from pyphi import partition
-
     if scheme is partition.all_joint_partitions:
         return _joint_partitions
     if scheme is partition.joint_bipartitions:
@@ -312,7 +304,6 @@ def _specified_state_work(
     the time. If there are too many states to list, the number is that of the table
     entries to compute instead, if the connections allow this.
     """
-    from pyphi.core._mean_product import multiplications
     from pyphi.formalism.iit4 import _large_systems
 
     sizes = [int(substrate.factored_tpm.alphabet_sizes[u]) for u in units]
@@ -712,7 +703,6 @@ def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
 
 def _system_solver(n_units: int) -> str:
     """Name the method that finds the minimum partition, given the configuration."""
-    from pyphi.conf import config
     from pyphi.formalism.iit4 import _system_mip
     from pyphi.formalism.iit4 import _upper_bound_mip
 
@@ -876,7 +866,6 @@ def _count_distinctions(
 
 def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate:
     """Count the work of one analysis under the active configuration."""
-    from pyphi.conf import config
     from pyphi.formalism._zero_phi import reason_for_zero_phi
     from pyphi.formalism.iit4 import _mechanism_mip
 

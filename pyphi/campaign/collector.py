@@ -43,14 +43,32 @@ from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
+from pyphi.direction import Direction
+from pyphi.formalism import _queries
+from pyphi.formalism._partition_search import combine_ranges
+from pyphi.formalism.iit3 import ces as iit3_ces
+from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.formalism.iit4 import bounds
+from pyphi.formalism.iit4 import diagnostic_system_state
+from pyphi.formalism.iit4 import resolve_intrinsic_congruence
+from pyphi.formalism.iit4 import system_intrinsic_specification
+from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.models import Distinction
+from pyphi.models import _null_sia
+from pyphi.models.ces import CauseEffectStructure
+from pyphi.models.distinctions import ResolvedDistinctions
+from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.explanation import NullResultReason
 from pyphi.provenance import _pyphi_version
+from pyphi.relations import NullRelations
+from pyphi.relations import relations as compute_relations
 from pyphi.scope import AxisScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import _build_df
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _extract_row
+from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
 __all__ = [
@@ -111,14 +129,10 @@ def _warn_missing_resolution_state(system: Any) -> None:
 
 
 def _specification_measure() -> Any:
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
     return resolve_mechanism_measure(config.formalism.iit.specification_measure)
 
 
 def _intrinsic_specification(system: Any) -> Any:
-    from pyphi.formalism.iit4 import system_intrinsic_specification
-
     _warn_missing_resolution_state(system)
     return system_intrinsic_specification(
         system,
@@ -128,8 +142,6 @@ def _intrinsic_specification(system: Any) -> Any:
 
 def _diagnostic_resolution_state(system: Any) -> Any:
     """Find the specified state when neither the caller nor an SIA supplies it."""
-    from pyphi.formalism.iit4 import diagnostic_system_state
-
     _warn_missing_resolution_state(system)
     return diagnostic_system_state(
         system,
@@ -144,16 +156,9 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
         "reasons": [NullResultReason.NOT_COMPUTED],
     }
     if config.formalism.iit.version == "IIT_3_0":
-        from pyphi.formalism.iit3 import ces as iit3_ces
-        from pyphi.models import _null_sia
-
         return iit3_ces(
             system, sia=_null_sia(system, **not_computed), distinctions=distinctions
         )
-
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.relations import relations as compute_relations
 
     if resolution_state is None:
         resolution_state = _diagnostic_resolution_state(system)
@@ -179,10 +184,6 @@ def _build_scope_report(
     sia_mode: str,
     connected_computed: int,
 ) -> ScopeReport:
-    from pyphi.formalism.iit4 import bounds
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.relations import NullRelations
-
     n = len(system.unit_indices)
     is_ces = isinstance(result, CauseEffectStructure)
     resolved = result.distinctions if is_ces else result
@@ -259,11 +260,6 @@ def _merge_distinctions(
         The distinctions by mechanism, with None for a reducible mechanism, and
         the mechanisms that were not completely evaluated.
     """
-    from pyphi.direction import Direction
-    from pyphi.formalism import _queries
-    from pyphi.formalism._partition_search import combine_ranges
-    from pyphi.models import Distinction
-
     computed: dict[tuple[int, ...], Any] = {}
     found: dict[tuple[tuple[int, ...], str], list[Any]] = {}
     ranges: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
@@ -338,10 +334,6 @@ def _merge_cell(
     resolution_state_override: Any,
 ) -> tuple[Any, ScopeReport, float]:
     """Combine one cell's outputs into its structure or distinctions, with a report."""
-    from pyphi.formalism import _queries
-    from pyphi.formalism._partition_search import combine_ranges
-    from pyphi.models.distinctions import UnresolvedDistinctions
-
     if sia_override is not None or resolution_state_override is not None:
         records = [record for record in records if record.kind not in _SIA_KINDS]
     outputs = [outputs_by_id.get(record.task_id) for record in records]
@@ -405,9 +397,6 @@ def _merge_cell(
     if manifest.compute == "all_distinctions":
         result: Any = distinctions
     elif manifest.compute == "distinctions":
-        from pyphi.formalism.iit4 import resolve_intrinsic_congruence
-        from pyphi.models.distinctions import ResolvedDistinctions
-
         if config.formalism.iit.version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
@@ -520,8 +509,6 @@ def _collect_ces(
     sia_override: Any,
     resolution_state_override: Any,
 ) -> SweepResult:
-    from pyphi.system import System
-
     cells = manifest.cells
     if len(cells) > 1 and sia_override is not None:
         raise ValueError("sia applies only to single-cell campaigns")

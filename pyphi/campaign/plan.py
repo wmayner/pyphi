@@ -29,6 +29,7 @@ import msgspec
 from pyphi import serialize
 from pyphi._workflow import formalism_preset
 from pyphi.analysis import _check_options
+from pyphi.campaign.backends import resolve_backend
 from pyphi.campaign.integrity import check_packing
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
@@ -62,6 +63,7 @@ from pyphi.conf import config
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
 from pyphi.cost import scoped_mechanism_count
+from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -80,6 +82,7 @@ from pyphi.sweeps import _enumerate_cells
 from pyphi.sweeps import _normalize_formalisms
 from pyphi.sweeps import _normalize_substrates
 from pyphi.sweeps import _skips_unreachable
+from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
@@ -144,8 +147,6 @@ def _cell_times(
     searches, and of an unrestricted distinction search, when its intrinsic
     specification is tied.
     """
-    from pyphi.system import System
-
     if compute_name is None:
         none = [False] * len(cells)
         return None, none, none
@@ -198,8 +199,6 @@ def _split_computable_cells(
     skip_uncomputable: bool,
 ) -> tuple[list[Any], list[Any]]:
     """Split cells into reachable cells and dynamically unreachable cells."""
-    from pyphi.system import System
-
     computable: list[Any] = []
     skipped: list[Any] = []
     for cell in cells:
@@ -217,8 +216,6 @@ def _split_computable_cells(
 
 
 def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
-    from pyphi.direction import Direction
-
     try:
         cause = spec[Direction.CAUSE]
         effect = spec[Direction.EFFECT]
@@ -443,7 +440,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
         FileExistsError
             If ``directory`` exists.
         """
-        from pyphi.campaign.backends import resolve_backend
         from pyphi.campaign.campaign import Campaign
 
         directory = Path(directory)
@@ -699,8 +695,6 @@ def _cell_sia_specs(
     strict: bool,
 ) -> list:
     """Add the work caused by tied states to one cell's system-search tasks."""
-    from pyphi.system import System
-
     if not specs or not estimate.conditional_composition:
         return specs
     label, formalism, subset, state = cell
@@ -837,8 +831,6 @@ def plan_ces(
     state itself, which takes time of the order of 4ⁿ for *n* units. If that state is
     tied, all distinctions are returned.
     """
-    from pyphi.system import System
-
     if compute not in ("ces", "distinctions", "all_distinctions"):
         raise ValueError(
             "compute must be 'ces', 'distinctions' or 'all_distinctions'; "

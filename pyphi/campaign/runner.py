@@ -41,11 +41,15 @@ from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import write_output
 from pyphi.conf import config
+from pyphi.direction import Direction
+from pyphi.formalism import _queries
+from pyphi.formalism._partition_search import evaluate_range
 from pyphi.parallel import map_reduce
 from pyphi.provenance import _pyphi_version
 from pyphi.sweeps import _requests
 from pyphi.sweeps import _run_request
 from pyphi.sweeps import _Skipped
+from pyphi.system import System
 
 __all__ = [
     "execute_task_in_memory",
@@ -122,11 +126,6 @@ def _run_map_task(task: MapTask, inputs: Mapping[Any, Any]) -> list[CellOutput]:
 def _run_ces_shard(
     task: CESShardTask, substrates: Mapping[Any, Any]
 ) -> list[CellOutput]:
-    from pyphi.direction import Direction
-    from pyphi.formalism import _queries
-    from pyphi.formalism._partition_search import evaluate_range
-    from pyphi.system import System
-
     spec = task.spec
     with config.override(**execution_overrides(task.config_overrides, task.formalism)):
         system = System(substrates[task.substrate_label], task.state, subset=task.subset)

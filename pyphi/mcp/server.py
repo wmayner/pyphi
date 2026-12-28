@@ -43,6 +43,7 @@ from pyphi.display.numbers import format_count
 from . import _guard
 from . import _worker
 from . import content
+from . import install as install_module
 from . import prompts
 from ._campaign import campaign_errors
 from ._campaign import campaign_metrics
@@ -808,8 +809,6 @@ def main(argv: list[str] | None = None) -> int:
     int
         The exit status: 0 for success and 1 for failure.
     """
-    from . import install as install_module
-
     args = install_module.build_parser().parse_args(argv)
     if args.command is None:
         mcp.run()
