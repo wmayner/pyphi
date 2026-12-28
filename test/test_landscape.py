@@ -2,7 +2,6 @@
 
 import itertools
 import math
-import pickle
 
 import numpy as np
 import pandas as pd
@@ -16,8 +15,8 @@ from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.landscape import Perturbation
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
-from pyphi.landscape import weight_axis
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.optimization import weight_axes
 from pyphi.partition import system_partitions
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
@@ -45,14 +44,7 @@ def _quiet():
 
 @pytest.fixture(scope="module")
 def axis():
-    return weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, (0, 1), temperature=0.25)
-
-
-def test_weight_axis_does_not_mutate_weights(axis):
-    original = FIG1A_WEIGHTS.copy()
-    axis(0.9)
-    axis(0.1)
-    np.testing.assert_array_equal(FIG1A_WEIGHTS, original)
+    return weight_axes("ising", FIG1A_WEIGHTS, [(0, 1)], temperature=0.25)
 
 
 def test_section_matches_direct_analyze(axis):
@@ -251,8 +243,6 @@ def test_single_results_are_one_row_frames(axis):
 
 
 def test_optimization_result_card_is_compact():
-    from pyphi.optimization import weight_axes
-
     builder = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
@@ -511,43 +501,6 @@ def test_an_all_skipped_section_round_trips(tmp_path, suffix):
     assert "LandscapeSection" in repr(loaded)
 
 
-# --- weight_axis indices -----------------------------------------------------
-
-
-@pytest.mark.parametrize("index", [[0, 1], np.array([0, 1]), (np.int64(0), 1)])
-def test_weight_axis_reads_any_pair_as_one_entry(index):
-    """A list or array index varies entry (0, 1), not rows 0 and 1."""
-    expected = weight_axis(
-        [ising.probability] * 3, FIG1A_WEIGHTS, (0, 1), temperature=0.25
-    )
-    built = weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, index, temperature=0.25)
-    np.testing.assert_array_equal(
-        np.asarray(built(0.9).joint_tpm()), np.asarray(expected(0.9).joint_tpm())
-    )
-    weights = FIG1A_WEIGHTS.copy()
-    weights[0, 1] = 0.9
-    direct = build_substrate([ising.probability] * 3, weights, temperature=0.25)
-    np.testing.assert_array_equal(
-        np.asarray(built(0.9).joint_tpm()), np.asarray(direct.joint_tpm())
-    )
-
-
-@pytest.mark.parametrize(
-    ("index", "error", "message"),
-    [
-        ((0, 5), IndexError, "out of bounds"),
-        ((3, 0), IndexError, "out of bounds"),
-        ((0.0, 1), TypeError, "pair \\(i, j\\) of integers"),
-        ([[0, 1], [1, 2]], TypeError, "pair \\(i, j\\) of integers"),
-        ((0, 1, 2), ValueError, "pair \\(i, j\\) of integers"),
-        (1, ValueError, "pair \\(i, j\\) of integers"),
-    ],
-)
-def test_weight_axis_rejects_a_bad_index_at_construction(index, error, message):
-    with pytest.raises(error, match=message):
-        weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, index, temperature=0.25)
-
-
 # --- perturb: argument checks and step size ---------------------------------
 
 
@@ -604,7 +557,7 @@ def test_perturb_under_iit3_of_a_reducible_system_is_zero():
     """Unit C has no output to A or B, so the system is reducible at every
     θ: Φ is exactly 0, and so is its derivative."""
     weights = np.array([[0.2, 0.7, 0.3], [0.7, 0.2, 0.3], [0.0, 0.0, 0.2]])
-    builder = weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0.25)
+    builder = weight_axes("ising", weights, [(0, 1)], temperature=0.25)
     result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
     assert result.value == 0.0
     assert result.derivative == 0.0
@@ -681,10 +634,3 @@ def test_a_partition_tied_by_symmetry_is_at_distance_zero(theta):
     assert result.sias[1].effectively_tied
     assert abs(result.margins["partition"]) < 1e-15
     assert result.switch_distances["partition"] == 0.0
-
-
-def test_weight_axis_is_picklable():
-    w = np.array([[0.0, 1.0], [1.0, 0.0]])
-    axis = weight_axis("ising", w, (0, 1), temperature=1.0)
-    restored = pickle.loads(pickle.dumps(axis))
-    assert restored(0.75) == axis(0.75)

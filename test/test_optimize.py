@@ -1,5 +1,6 @@
 """Tests for pyphi.optimize: black-box optimization over substrate weights."""
 
+import pickle
 from typing import ClassVar
 
 import numpy as np
@@ -11,6 +12,7 @@ from pyphi import examples
 from pyphi.optimization import OptimizationResult
 from pyphi.optimization import optimize
 from pyphi.optimization import weight_axes
+from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
 from pyphi.warnings import PyPhiWarning
 from test.conftest import skip_if_no_emd_backend
@@ -30,24 +32,6 @@ STATE = (1, 0, 0)
 def _quiet():
     with pyphi.config.override(progress_bars=False):
         yield
-
-
-def test_weight_axes_sets_indexed_entries_without_mutating():
-    original = FIG1A_WEIGHTS.copy()
-    axis = weight_axes(
-        [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1), (1, 0)], temperature=0.25
-    )
-    substrate = axis(np.array([0.55, 0.35]))
-    # Base matrix untouched.
-    np.testing.assert_array_equal(FIG1A_WEIGHTS, original)
-    # The built substrate is a real Substrate carrying the varied weights.
-    assert substrate.unit_labels is not None
-    # A different vector yields a different substrate (weights actually applied).
-    other = axis(np.array([0.10, 0.90]))
-    one = np.asarray(substrate.joint_tpm())
-    two = np.asarray(other.joint_tpm())
-    assert one.shape == two.shape
-    assert not np.array_equal(one, two)
 
 
 def _fig1a_axis(indices=((0, 1),), n=3):
@@ -549,23 +533,36 @@ def test_a_result_from_numpy_typed_arguments_saves(
     assert OptimizationResult.load(path) == typed
 
 
-def test_weight_axes_reads_each_index_as_one_entry():
-    expected = _fig1a_axis([(0, 1), (1, 0)])
-    built = _fig1a_axis([[0, 1], np.array([1, 0])])
-    theta = np.array([0.55, 0.35])
-    np.testing.assert_array_equal(
-        np.asarray(built(theta).joint_tpm()), np.asarray(expected(theta).joint_tpm())
-    )
+@pytest.mark.parametrize("index", [(0, 1), [0, 1], np.array([0, 1])])
+def test_weight_axes_sets_the_given_weights(index):
+    original = FIG1A_WEIGHTS.copy()
+    axis = pickle.loads(pickle.dumps(_fig1a_axis([index, (1, 0)])))
+    weights = FIG1A_WEIGHTS.copy()
+    weights[0, 1], weights[1, 0] = 0.55, 0.35
+    assert axis([0.55, 0.35]) == build_substrate("ising", weights, temperature=0.25)
+    np.testing.assert_array_equal(FIG1A_WEIGHTS, original)
+
+
+def test_a_single_weight_can_be_a_number():
+    axis = _fig1a_axis([(0, 1)])
+    assert axis(0.9) == axis([0.9]) != axis(0.8)
+    with pytest.raises(ValueError, match="length 2"):
+        _fig1a_axis([(0, 1), (1, 0)])(0.9)
 
 
 @pytest.mark.parametrize(
     ("index", "error"),
-    [((0, 5), IndexError), ((0.7, 1), TypeError), ((0, 1, 2), ValueError)],
+    [
+        ((0, 5), IndexError),
+        ((3, 0), IndexError),
+        ((0.7, 1), TypeError),
+        ([[0, 1], [1, 2]], TypeError),
+        ((0, 1, 2), ValueError),
+        (1, ValueError),
+    ],
 )
 def test_weight_axes_rejects_a_bad_index_at_construction(index, error):
-    """A float index was truncated to an integer; an index outside the
-    matrix failed only at the first call."""
-    with pytest.raises(error):
+    with pytest.raises(error, match=r"a weight index|out of bounds"):
         _fig1a_axis([(0, 1), index])
 
 

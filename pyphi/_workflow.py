@@ -9,16 +9,13 @@ parallel processes, progress bars and versions of IIT work alike.
 from __future__ import annotations
 
 import math
-import operator
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
 
 from pyphi import exceptions
 from pyphi.conf import config
@@ -168,125 +165,3 @@ def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None
     if snapshot is None:
         return None
     return (snapshot.formalism, snapshot.numerics)
-
-
-def validate_weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
-    """Return the row and the column of an entry of a weight matrix, as integers.
-
-    Parameters
-    ----------
-    index : tuple[int, int]
-        The entry ``(i, j)``, for the connection from unit i to unit j. Negative values
-        count from the end, and are returned unchanged.
-    shape : tuple[int, ...]
-        The shape of the matrix.
-
-    Raises
-    ------
-    ValueError
-        If ``index`` is not a pair, or ``shape`` is not that of a matrix.
-    TypeError
-        If ``index`` does not contain integers.
-    IndexError
-        If the entry is outside the matrix.
-    """
-    if len(shape) != 2:
-        raise ValueError(
-            "weights must be a matrix (weights[i, j] is the connection from "
-            f"unit i to unit j); got an array of shape {shape}"
-        )
-    try:
-        i, j = index
-    except (TypeError, ValueError):
-        raise ValueError(
-            f"a weight index must be a pair (i, j) of integers; got {index!r}"
-        ) from None
-    if isinstance(i, (bool, np.bool_)) or isinstance(j, (bool, np.bool_)):
-        raise TypeError(
-            f"a weight index must be a pair (i, j) of integers; got {index!r}"
-        )
-    try:
-        entry = (operator.index(i), operator.index(j))
-    except TypeError:
-        raise TypeError(
-            f"a weight index must be a pair (i, j) of integers; got {index!r}"
-        ) from None
-    for position, size in zip(entry, shape, strict=True):
-        if not -size <= position < size:
-            raise IndexError(
-                f"weight index {entry} is out of bounds for a weight matrix of "
-                f"shape {shape}"
-            )
-    return entry
-
-
-@dataclass(frozen=True)
-class WeightAxis:
-    """Makes the substrate that has given values for some of its connection weights.
-
-    :func:`pyphi.landscape.weight_axis` and :func:`pyphi.optimization.weight_axes` return
-    one. Call it with the weights to get a :class:`~pyphi.substrate.Substrate`. It is
-    picklable, so it can be used with ``parallel=True``.
-
-    Attributes
-    ----------
-    unit_functions : str, callable, or iterable of either
-        How each unit's input determines its probability of being ON, as in
-        :func:`pyphi.substrate_generator.build_substrate`.
-    base : numpy.ndarray
-        The matrix of weights. ``base[i, j]`` is the weight of the connection from unit
-        i to unit j.
-    entries : tuple[tuple[int, int], ...]
-        The entries of ``base`` that are replaced.
-    kwargs : dict[str, Any]
-        The parameters of the unit functions, such as ``temperature``.
-    scalar : bool
-        Whether it takes a single weight rather than an array of them.
-    """
-
-    unit_functions: Any
-    base: NDArray[Any]
-    entries: tuple[tuple[int, int], ...]
-    kwargs: dict[str, Any]
-    scalar: bool = False
-
-    def __call__(self, theta: Any) -> Any:
-        """Return the substrate with the given weights.
-
-        Parameters
-        ----------
-        theta : float or array_like
-            The weights, in the order of ``entries``.
-
-        Raises
-        ------
-        ValueError
-            If the number of weights is not the number of entries.
-        """
-        from pyphi.substrate_generator import build_substrate
-
-        varied = self.base.copy()
-        if self.scalar:
-            arr = np.asarray(theta, dtype=float)
-            if arr.ndim == 0:
-                value = float(arr)
-            elif arr.ndim == 1 and len(arr) == 1:
-                value = float(arr[0])
-            else:
-                raise ValueError(
-                    "expected a scalar or length-1 parameter vector; "
-                    f"got shape {arr.shape}"
-                )
-            varied[self.entries[0]] = value
-        else:
-            values = np.asarray(theta, dtype=float)
-            if values.ndim == 0 and len(self.entries) == 1:
-                values = values.reshape(1)
-            if values.ndim != 1 or len(values) != len(self.entries):
-                raise ValueError(
-                    f"expected a 1-D parameter vector of length {len(self.entries)}; "
-                    f"got shape {values.shape}"
-                )
-            for (i, j), value in zip(self.entries, values, strict=True):
-                varied[i, j] = value
-        return build_substrate(self.unit_functions, varied, **self.kwargs)

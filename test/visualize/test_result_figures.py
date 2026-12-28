@@ -279,7 +279,7 @@ UNITS = [ising.probability] * 3
 
 @pytest.fixture(scope="module")
 def section():
-    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    axis = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
     with IIT_4_CONFIG:
         return pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.2, 1.0, 7))
 
@@ -321,14 +321,14 @@ def test_landscape_shows_the_table(section):
 
 
 def test_landscape_without_margins_has_one_panel():
-    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    axis = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
     with IIT_3_CONFIG:  # which has no such margins
         section = pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.2, 1.0, 3))
     assert section.plot(show_margins=True).to_json() == section.plot().to_json()
 
 
 def test_landscape_of_iit_3_shows_big_phi():
-    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    axis = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
     with IIT_3_CONFIG:
         fig = pyphi.landscape_section(axis, (1, 0, 0), [0.2, 0.6]).plot()
     assert fig.layout.yaxis.title.text == fig.data[0].name == "Φ"

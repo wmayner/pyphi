@@ -153,8 +153,8 @@ class StaticMatrixAndWorkflowRenderers:
             state_space=(0, 1, 2),
         )
         sub = examples.iit4_2023_fig1a_substrate()
-        axis = pyphi.weight_axis(
-            [ising.probability] * 3, _FIG1A_WEIGHTS, (0, 1), temperature=0.25
+        axis = pyphi.weight_axes(
+            [ising.probability] * 3, _FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
         )
         self.section = pyphi.landscape_section(
             axis, _FIG1A_STATE, np.linspace(0.2, 1.0, 9)
