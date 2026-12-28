@@ -281,7 +281,8 @@ works and gives a warning. For the others, the error gives the new name.
 | `PARALLEL_CUT_EVALUATION` | `infrastructure.parallel_partition_evaluation` |
 | `PARALLEL_CONCEPT_EVALUATION` | `infrastructure.parallel_distinction_evaluation`; see {doc}`/howto/parallel` |
 | `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` (and `memory_ceiling_bytes`) |
-| `CACHE_REPERTOIRES`, `CACHE_POTENTIAL_PURVIEWS` | the same names under `infrastructure`; see {doc}`/howto/cache` |
+| `CACHE_REPERTOIRES` | `infrastructure.cache_repertoires`; see {doc}`/howto/cache` |
+| `CACHE_POTENTIAL_PURVIEWS` | removed, because finding the purviews takes less time than looking them up |
 | `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` | `infrastructure.clear_system_caches_after_computing_sia` |
 | `REDIS_CACHE`, `REDIS_CONFIG` | removed. `infrastructure.disk_cache_results` stores results on disk |
 | `LOG_FILE`, `LOG_FILE_LEVEL`, `LOG_STDOUT_LEVEL` | `pyphi.enable_logging(level, file)` |

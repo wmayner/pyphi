@@ -127,8 +127,9 @@ paper's networks are new: `iit4_2023_fig1a_substrate()` and the other
 | `CACHE_SIAS` | `infrastructure.disk_cache_results` persists both system analyses and cause-effect structures. |
 | `CACHING_BACKEND`, `MONGODB_CONFIG`, `FS_CACHE_DIRECTORY`, `FS_CACHE_VERBOSITY` | removed. The disk result cache uses `__pyphi_cache__` in the working directory. Recompute old cache entries. |
 | `PRECISION` | `numerics.precision` |
-| `PARALLEL*`, `CACHE_*`, `PROGRESS_BARS`, `WELCOME_OFF`, `REPR_VERBOSITY`, `PRINT_FRACTIONS`, `LABEL_SEPARATOR`, `VALIDATE_*` | the same names, lowercase, under `infrastructure` (`PARALLEL_CUT_EVALUATION` → `parallel_partition_evaluation`, `PARALLEL_CONCEPT_EVALUATION` → `parallel_distinction_evaluation`, `VALIDATE_SUBSYSTEM_STATES` → `validate_system_states`, `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` → `clear_system_caches_after_computing_sia`) |
+| `PARALLEL*`, `CACHE_REPERTOIRES`, `PROGRESS_BARS`, `WELCOME_OFF`, `REPR_VERBOSITY`, `PRINT_FRACTIONS`, `LABEL_SEPARATOR`, `VALIDATE_*` | the same names, lowercase, under `infrastructure` (`PARALLEL_CUT_EVALUATION` → `parallel_partition_evaluation`, `PARALLEL_CONCEPT_EVALUATION` → `parallel_distinction_evaluation`, `VALIDATE_SUBSYSTEM_STATES` → `validate_system_states`, `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` → `clear_system_caches_after_computing_sia`) |
 | `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` |
+| `CACHE_POTENTIAL_PURVIEWS` | removed |
 | `REDIS_*`, `RAY_CONFIG`, `VALIDATE_JSON_VERSION` | removed; results persist through `infrastructure.disk_cache_results` |
 | `LOG_*` | `pyphi.enable_logging(level, file)` |
 
@@ -570,6 +571,7 @@ written against an rc, read this section before anything else.
 | `System.from_indices`, `Substrate.state_from_indices` | not needed: an integer in a state is always a position |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
 | `seed=` on `sweep` | removed; use `pyphi.provenance.save_data(..., seed=)` |
+| `pyphi.provenance.save_json`, `save_npz` and `save_dataframe` | `pyphi.provenance.save_data`, which writes JSON; `format="npz"` for arrays, `format="parquet"` for a table |
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`; `container_image=` and `request_disk=` belong to `HTCondorBackend`; no `seed=` or `ordering=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods of `Campaign.open(d)` |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |

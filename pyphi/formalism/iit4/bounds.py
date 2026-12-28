@@ -1928,7 +1928,7 @@ def _bounds_apply_to(system: Any) -> bool:
       Zaeemzadeh & Tononi (2024) are stated for micro units.
     """
     try:
-        from pyphi.macro.system import MacroSystem
+        from pyphi.macro import MacroSystem
 
         if isinstance(system, MacroSystem):
             return False

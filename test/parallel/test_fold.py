@@ -58,9 +58,6 @@ class _SumAcc:
 
 
 class _SumFold(Fold[int, tuple[int, list[int]], dict[str, Any]]):
-    def __init__(self, *, combine: bool = True) -> None:
-        self.combine_in_worker = combine
-
     def create(self) -> _SumAcc:
         return _SumAcc()
 
@@ -113,8 +110,7 @@ def _item_weight(x: int) -> int:
     return (x % 5) + 1
 
 
-@pytest.mark.parametrize("combine", [True, False])
-def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None:
+def test_map_fold_backends_and_completeness(backend: str) -> None:
     """``map_fold`` matches across backends, tracking ``complete`` even on last item."""
     is_par = backend != "sequential"
     kwargs: dict[str, Any] = {
@@ -127,7 +123,7 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
         kwargs["backend"] = backend
 
     # No short-circuit: all 8 items evaluated, complete=True.
-    res = map_fold(_double, range(8), folder=_SumFold(combine=combine), **kwargs)
+    res = map_fold(_double, range(8), folder=_SumFold(), **kwargs)
     assert res == {
         "total": sum(2 * i for i in range(8)),
         "indices": list(range(8)),
@@ -139,7 +135,7 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
     res_mid = map_fold(
         _double,
         iter(range(12)),
-        folder=_SumFold(combine=combine),
+        folder=_SumFold(),
         shortcircuit_func=_is_stop_10,
         **kwargs,
     )
@@ -155,7 +151,7 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
         res_last = map_fold(
             _double,
             items_factory(),
-            folder=_SumFold(combine=combine),
+            folder=_SumFold(),
             shortcircuit_func=_is_stop_10,
             **kwargs,
         )
@@ -172,16 +168,15 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
     values=st.lists(st.integers(-5, 5), min_size=2, max_size=40),
     chunksize=st.integers(1, 9),
     workers=st.integers(1, 4),
-    combine=st.booleans(),
 )
-def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers, combine):
+def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers):
     """Worker completion order cannot move the first stop or reorder inputs."""
     stop = values.index(5) + 1 if 5 in values else len(values)
     with config.override(parallel_workers=workers):
         result = map_fold(
             _double,
             iter(values),
-            folder=_SumFold(combine=combine),
+            folder=_SumFold(),
             backend="thread",
             chunksize=chunksize,
             shortcircuit_func=_is_stop_10,
@@ -218,7 +213,7 @@ def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
     res = map_fold(
         _double,
         counting_stream(),
-        folder=_SumFold(combine=True),
+        folder=_SumFold(),
         shortcircuit_func=_is_stop_10,
         **kwargs,
     )
@@ -246,7 +241,7 @@ def test_map_fold_multi_iterable_and_size_func(backend: str) -> None:
         _add_pair,
         xs,
         ys,
-        folder=_SumFold(combine=True),
+        folder=_SumFold(),
         size_func=_item_weight,
         **kwargs,
     )
@@ -282,7 +277,7 @@ def test_map_fold_propagates_worker_exception(backend: str) -> None:
         map_fold(
             _boom_on_five,
             range(20),
-            folder=_SumFold(combine=True),
+            folder=_SumFold(),
             parallel=True,
             backend=backend,
             sequential_threshold=1,

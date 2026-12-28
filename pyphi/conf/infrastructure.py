@@ -253,8 +253,10 @@ class InfrastructureConfig:
     ``True``). ``False`` saves memory in a grain search, but takes longer."""
     clear_system_caches_after_computing_sia: bool = False
     """Whether to empty the caches of a system once its φₛ is computed (default
-    ``False``). ``True`` saves memory when many systems are analyzed, but
-    anything else that is computed for the same system then takes longer."""
+    ``False``). ``True`` saves memory if you keep many :class:`~pyphi.system.System`
+    objects, but anything else that is computed for one of them then takes longer.
+    It is not needed for :func:`pyphi.analyze`, which empties the caches of its
+    system when it is finished."""
     disk_cache_results: bool = False
     """Whether to save each system irreducibility analysis and cause-effect
     structure in the folder ``__pyphi_cache__`` of the working directory, and to

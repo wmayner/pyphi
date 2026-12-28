@@ -72,9 +72,10 @@ result.
 
 PyPhi's caches stop growing when the process uses half of the available memory. In a container
 or a cluster job, that is the memory of the job. If memory runs out anyway, use fewer worker
-processes, lower `memory_ceiling_percentage`, set `memory_ceiling_bytes`, or, for many systems
-in a row, set `clear_system_caches_after_computing_sia = True`. `pyphi.cache.info()` shows what
-the caches contain, and `pyphi.cache.clear_all()` empties them.
+processes, lower `memory_ceiling_percentage` or set `memory_ceiling_bytes`. If your code keeps
+many `System` objects, call `system.clear_caches()` on each when it is done. `analyze` and `sweep`
+do this themselves. `pyphi.cache.info()` shows what the caches contain, and
+`pyphi.cache.clear_all()` empties them.
 
 ## Keep what is finished
 
@@ -83,7 +84,9 @@ one when it is finished.
 
 - **Many analyses:** `pyphi.config.disk_cache_results = True` saves the results of `analyze`,
   `sweep`, `system.sia()` and `system.ces()` in the folder `__pyphi_cache__`. If the script is
-  started again, the finished ones are loaded from there. This has no effect on
+  started again, the finished ones are loaded from there. A result that depends on the user's own
+  function, such as a measure, is saved only if the function has a `__pyphi_cache_id__`, a text
+  that has to change whenever the function does. The option has no effect on
   `substrate.complexes` and `compute="distinctions"`. Ask the user first, because it writes
   files.
 - **Your own loop:** save each result to a file of its own, and skip those that exist:

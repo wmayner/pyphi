@@ -81,8 +81,8 @@ are only a few items to divide.
 :::{dropdown} Change when PyPhi divides the work
 Each part of the computation has its own setting, with the keys `parallel`,
 `sequential_threshold` (with fewer items than this, one core does everything), `chunksize` (how
-many items a worker gets at a time) and `progress`. The keys that you leave out keep their
-defaults:
+many items a worker gets at a time, at most) and `progress`. The keys that you leave out keep
+their defaults:
 
 ```python
 pyphi.config.parallel_distinction_evaluation = {"sequential_threshold": 32}

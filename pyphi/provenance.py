@@ -388,9 +388,9 @@ def _npz_writer(
 def _parquet_writer(
     df: pd.DataFrame, record: dict[str, Any]
 ) -> Callable[[BinaryIO], Any]:
-    from pyphi.serialize.frames import require_pyarrow
+    from pyphi.serialize import frames
 
-    pa = require_pyarrow()
+    pa = frames.require_pyarrow()
     import pyarrow.parquet as pq
 
     table = pa.Table.from_pandas(df, preserve_index=True)
@@ -526,9 +526,9 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
             with np.load(path) as arrays:
                 return {key: json.loads(arrays[f"_{key}"].item()) for key in keys}
         if path.suffix == ".parquet":
-            from pyphi.serialize.frames import require_pyarrow
+            from pyphi.serialize import frames
 
-            require_pyarrow()
+            frames.require_pyarrow()
             import pyarrow.parquet as pq
 
             stored = pq.read_schema(path).metadata or {}

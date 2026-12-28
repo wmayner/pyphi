@@ -51,6 +51,15 @@ Compute a result again if one of these applies to it.
   inputs were ON. The old rules for `"and"` and `"or"` are called `"logical_and"` and
   `"logical_or"`. The rule `"sor"` ignored its `floor`. In `create_substrate`, units that you
   numbered from 1 instead of 0 got the wrong inputs. This is an error now.
+- **A measure given to a call under IIT 3.0**, as in
+  `system.find_mip(..., mechanism_measure="L1")`. It was ignored, and φ was computed with the
+  configured measure.
+- **Your own measures, partition schemes and tie rules.** With `disk_cache_results`, a result
+  could come from an earlier version of your function. With `parallel=True`, PyPhi used its own
+  function if yours had the same name.
+- **`config.override` around a `yield`.** If two such blocks overlapped, the settings of one of
+  them could stay active for the rest of the session. `analysis.config` shows which settings a
+  result was computed with. Blocks that end in the wrong order are an error now.
 - **Perception and matching.** Whether a stimulus triggers a distinction now depends on the
   *relative* increase in probability, so rare events can count. Stimuli are checked for
   their length, their unit order and the state of each unit.
@@ -269,6 +278,11 @@ different structures have the same Φ, and the one you get is only a representat
 | The tie rule `"NONE"`, for example in `purview_tie_resolution` | removed, because it compared nothing. Leave it out of a list of rules. If it was the only rule, PyPhi took the first candidate instead of the best, so compute the result again with the default |
 | Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 | `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on |
+| `pyphi.provenance.save_json`, `save_npz` and `save_dataframe` | `pyphi.provenance.save_data`, which writes JSON unless you give `format="npz"` for arrays or `format="parquet"` for a table. `read_metadata` can still read the old files |
+| `pyphi.parallel.map_reduce(..., ordered=, shortcircuit_callback=)`; `pyphi.parallel.get`, `shortcircuit`, `false` | removed. The results always have the order of the items, and the last one shows whether the computation stopped early |
+| `chunksize`, the number of items that a worker gets at a time | the largest number; PyPhi usually sends fewer, so that the workers finish together |
+| The option `cache_potential_purviews` | removed; a configuration file that contains it still loads |
+| `System.cache_info()`; `pyphi.cache.register`, `unregister`, `ContentCache` | `pyphi.cache.info()["repertoires"]`; the others are removed. `pyphi.cache.info()` gives `hits`, `misses`, `maxsize` and `currsize` for each cache |
 | `from pyphi import *` bound the internal modules `cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) |
 
 (files-of-release-candidates)=

@@ -107,7 +107,9 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
   suggests the call to use. See {doc}`../howto/configure`.
 
 `MeasureNotCompatibleError`
-: The chosen measure doesn't belong to the active version of the theory.
+: The chosen measure doesn't belong to the active version of the theory. With
+  `validate_config=False`, PyPhi doesn't check this, but some combinations can't be
+  computed.
 
 ## Installation
 

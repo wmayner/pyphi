@@ -56,8 +56,8 @@ A level is a part of the computation that can be divided. It has a name for the 
 so small that sending them to other processes takes longer than doing them.
 
 Each setting is a dictionary with the keys `parallel`, `sequential_threshold` (with fewer items,
-one core does everything), `chunksize` (how many items a process gets at a time) and `progress`.
-Keys that you leave out keep their values.
+one core does everything), `chunksize` (how many items a process gets at a time, at most) and
+`progress`. Keys that you leave out keep their values.
 
 ## Your own functions
 

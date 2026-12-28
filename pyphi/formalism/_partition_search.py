@@ -76,8 +76,6 @@ class _NeededAnalyses:
 class _PartitionFold(Fold[Any, list[Any], Evaluated]):
     """Ranks partitions as their analyses arrive, and forgets those it doesn't need."""
 
-    combine_in_worker = True
-
     def __init__(self, criterion: Criterion) -> None:
         self._criterion = criterion
 

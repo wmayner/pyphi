@@ -96,67 +96,56 @@ import sys
 from typing import TYPE_CHECKING
 from typing import Any
 
+# The modules of an analysis are imported here, and not when they are first used. Many of
+# them need each other, and if two threads import such modules at the same time, one of
+# the threads can get an error.
 from . import conf
+from .actual import Transition
+from .analysis import Analysis
+from .analysis import TrajectoryAnalysis
+from .analysis import analyze
+from .analysis import analyze_trajectory
 from .conf import config
 from .conf import iit3
 from .conf import iit4_2023
 from .conf import iit4_2026
+from .core.tpm import FactoredTPM
+from .core.tpm import JointTPM
+from .core.unit import Unit
+from .cost import AnalysisEstimate
+from .cost import estimate_analysis
+from .direction import Direction
+from .labels import UnitLabels
+from .log import enable_logging
+from .models.state_specification import UnitState
+from .scope import AxisScope
+from .scope import CESScope
+from .substrate import Substrate
+from .system import System
 
 if TYPE_CHECKING:
-    from .actual import Transition as Transition
-    from .analysis import Analysis as Analysis
-    from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
-    from .analysis import analyze as analyze
-    from .analysis import analyze_trajectory as analyze_trajectory
-    from .core.tpm import FactoredTPM as FactoredTPM
-    from .core.tpm import JointTPM as JointTPM
-    from .core.unit import Unit as Unit
-    from .cost import AnalysisEstimate as AnalysisEstimate
-    from .cost import estimate_analysis as estimate_analysis
-    from .direction import Direction as Direction
     from .inference import CoverageReport as CoverageReport
     from .inference import PhiPosterior as PhiPosterior
     from .inference import SubstratePosterior as SubstratePosterior
     from .inference import estimate_substrate as estimate_substrate
     from .inference import phi_posterior as phi_posterior
-    from .labels import UnitLabels as UnitLabels
     from .landscape import LandscapeSection as LandscapeSection
     from .landscape import Perturbation as Perturbation
     from .landscape import landscape_section as landscape_section
     from .landscape import perturb as perturb
     from .landscape import weight_axis as weight_axis
-    from .log import enable_logging as enable_logging
-    from .models.state_specification import UnitState as UnitState
     from .optimization import OptimizationResult as OptimizationResult
     from .optimization import optimize as optimize
     from .optimization import weight_axes as weight_axes
-    from .scope import AxisScope as AxisScope
-    from .scope import CESScope as CESScope
     from .serialize import load as load
     from .serialize import save as save
-    from .substrate import Substrate as Substrate
     from .sweeps import SweepResult as SweepResult
     from .sweeps import sweep as sweep
-    from .system import System as System
 
-# Import each public object from its defining module on first use. Type checkers see
-# the imports above instead.
+# These modules need pandas, SciPy or msgspec, which take longer to import than PyPhi
+# itself. Each is imported when one of its objects is first used. Type checkers see the
+# imports above instead.
 _EXPORT_MODULES = {
-    "Transition": ".actual",
-    "Analysis": ".analysis",
-    "TrajectoryAnalysis": ".analysis",
-    "analyze": ".analysis",
-    "analyze_trajectory": ".analysis",
-    "AxisScope": ".scope",
-    "CESScope": ".scope",
-    "FactoredTPM": ".core.tpm",
-    "JointTPM": ".core.tpm",
-    "Unit": ".core.unit",
-    "UnitLabels": ".labels",
-    "UnitState": ".models.state_specification",
-    "AnalysisEstimate": ".cost",
-    "estimate_analysis": ".cost",
-    "Direction": ".direction",
     "CoverageReport": ".inference",
     "PhiPosterior": ".inference",
     "SubstratePosterior": ".inference",
@@ -167,16 +156,13 @@ _EXPORT_MODULES = {
     "landscape_section": ".landscape",
     "perturb": ".landscape",
     "weight_axis": ".landscape",
-    "enable_logging": ".log",
     "OptimizationResult": ".optimization",
     "optimize": ".optimization",
     "weight_axes": ".optimization",
     "load": ".serialize",
     "save": ".serialize",
-    "Substrate": ".substrate",
     "SweepResult": ".sweeps",
     "sweep": ".sweeps",
-    "System": ".system",
 }
 
 # Apply the configuration file in the working directory. `pyphi.conf` does not do it,
@@ -200,12 +186,10 @@ _SUBMODULE_NAMES = frozenset(name for _, name, _ in pkgutil.iter_modules(__path_
 
 
 def __getattr__(name: str) -> Any:
-    """Load public objects and submodules on first attribute access (PEP 562).
+    """Import an object or a submodule when it is first used (PEP 562).
 
-    Keeps ``pyphi.examples``, ``pyphi.macro``, and the like working after a
-    bare ``import pyphi`` without importing the whole package eagerly, so
-    ``import pyphi`` is fast and is not broken by an unrelated submodule that
-    fails to import.
+    ``pyphi.examples``, ``pyphi.macro`` and the like then work after ``import pyphi``,
+    which stays fast and does not fail because of a submodule that nobody uses.
     """
     if name in _EXPORT_MODULES:
         value = getattr(importlib.import_module(_EXPORT_MODULES[name], __name__), name)
@@ -262,10 +246,33 @@ _RENAMED = {
 # not rebind common names in the caller's namespace. Submodules that need
 # optional dependencies at import time (``visualize``, ``mcp``) are left out
 # so the star import works on a base install. Pyright can't evaluate the list, nor
-# see the submodules, which are imported on first use.
+# see the submodules that are imported on first use.
 # pyright: reportUnsupportedDunderAll=false
 __all__ = list(_EXPORT_MODULES)
-__all__ += ["config", "iit3", "iit4_2023", "iit4_2026"]
+__all__ += [
+    "Analysis",
+    "AnalysisEstimate",
+    "AxisScope",
+    "CESScope",
+    "Direction",
+    "FactoredTPM",
+    "JointTPM",
+    "Substrate",
+    "System",
+    "TrajectoryAnalysis",
+    "Transition",
+    "Unit",
+    "UnitLabels",
+    "UnitState",
+    "analyze",
+    "analyze_trajectory",
+    "config",
+    "enable_logging",
+    "estimate_analysis",
+    "iit3",
+    "iit4_2023",
+    "iit4_2026",
+]
 __all__ += [
     "actual",
     "analysis",

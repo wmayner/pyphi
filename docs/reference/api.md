@@ -179,17 +179,6 @@ These are part of {mod}`pyphi.conf` too:
    pyphi.mcp
 ```
 
-These functions of {mod}`pyphi.cache` show what is in the caches and empty them:
-
-```{eval-rst}
-.. autosummary::
-   :toctree: _autosummary
-
-   pyphi.cache.info
-   pyphi.cache.clear
-   pyphi.cache.clear_all
-```
-
 ## Building blocks
 
 These modules contain what the classes above are built from. You need them only to extend
