@@ -219,6 +219,26 @@ def test_search_finds_a_cut_in_one_direction(monkeypatch):
     assert sia.partition.num_connections_cut() == 9
 
 
+def test_search_finds_the_lowest_value_if_zero_is_rounded_up(monkeypatch):
+    """φ is negative over some partitions of this ring, and exactly zero over others.
+
+    The search comes to partitions with φ = 0 first. Summed in floats, their φ is
+    about 1e-17.
+    """
+    rows = np.array([[0.7, 0.2, 0.1], [0.1, 0.2, 0.7], [0.2, 0.7, 0.1]])
+    # The next state of a unit depends on the unit before it and on its own state.
+    table = rows[[[0, 1, 2], [2, 1, 2], [2, 1, 0]]]
+    ring = Substrate.from_factors([table] * 5, [((i - 1) % 5, i) for i in range(5)])
+    monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
+    with config.override(**settings("iit4_2023", False)):
+        found = System(ring, (0, 0, 2, 0, 1)).sia()
+        with _tables.disabled():
+            expected = System(ring, (0, 0, 2, 0, 1)).sia()
+    assert found.phi == expected.phi == 0
+    assert expected.signed_normalized_phi < -0.01
+    assert_same_value(found.signed_normalized_phi, expected.signed_normalized_phi)
+
+
 # ---- systems too large for the table ----
 
 
