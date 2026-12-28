@@ -43,8 +43,9 @@ read-only, so `pyphi.config.numerics.precision = 6` is an error.
 | `mip_search` | `"UPPER_BOUND"` searches large systems faster, but can miss the minimum partition. |
 | `shortcircuit_sia` | If `False`, PyPhi compares all partitions, also when φ is already known to be 0. Use it to get margins in that case too. |
 
-The list at the end of this topic has every setting with its default. To see what one does,
-read <https://pyphi.readthedocs.io/en/latest/reference/configuration.html>.
+The end of this topic lists every setting with its default, in the form of a settings file. To
+see what one does, read
+<https://pyphi.readthedocs.io/en/latest/reference/configuration.html>.
 
 ## Earlier versions of IIT
 

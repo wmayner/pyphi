@@ -8,10 +8,12 @@ They are the Markdown files in ``pyphi/mcp/content``. An assistant receives the 
 
 from __future__ import annotations
 
-import dataclasses
-import inspect
-from dataclasses import MISSING
 from importlib import resources
+
+from pyphi.conf.formalism import FormalismConfig
+from pyphi.conf.infrastructure import InfrastructureConfig
+from pyphi.conf.numerics import NumericsConfig
+from pyphi.conf.snapshot import ConfigSnapshot
 
 #: Reference topics mapped to their Markdown file and a one-line description.
 TOPICS: dict[str, tuple[str, str]] = {
@@ -109,8 +111,8 @@ def load(topic: str) -> str:
     Returns
     -------
     str
-        The document. ``"configuration"`` ends with a list of all options, from
-        :func:`config_reference`.
+        The document. ``"configuration"`` ends with the settings of the installed
+        version of PyPhi and their defaults.
 
     Raises
     ------
@@ -133,50 +135,8 @@ def load(topic: str) -> str:
         encoding="utf-8"
     )
     if topic == "configuration":
-        text += "\n" + config_reference()
+        defaults = ConfigSnapshot(
+            FormalismConfig(), InfrastructureConfig(), NumericsConfig()
+        )
+        text += f"\n## All settings with their defaults\n\n```yaml\n{defaults}\n```\n"
     return text
-
-
-def config_reference() -> str:
-    """Return a list of all options of ``pyphi.config`` as Markdown text.
-
-    The list is made from the options of the installed version of PyPhi.
-
-    Returns
-    -------
-    str
-        A section for each group of options (``numerics``, ``infrastructure``,
-        ``formalism.iit`` and ``formalism.actual_causation``), with a description of the
-        group and the name and default value of each option.
-    """
-    # Imported here to avoid a circular import at module load and to keep the
-    # config the single source of truth for the option set.
-    from pyphi.conf.formalism import ActualCausationConfig
-    from pyphi.conf.formalism import IITConfig
-    from pyphi.conf.infrastructure import InfrastructureConfig
-    from pyphi.conf.numerics import NumericsConfig
-
-    namespaces = [
-        ("numerics", NumericsConfig),
-        ("infrastructure", InfrastructureConfig),
-        ("formalism.iit", IITConfig),
-        ("formalism.actual_causation", ActualCausationConfig),
-    ]
-    lines = ["## Complete option reference", ""]
-    for path, cls in namespaces:
-        lines.append(f"### `pyphi.config.{path}`")
-        lines.append("")
-        doc = inspect.getdoc(cls)
-        if doc:
-            lines.append(doc)
-            lines.append("")
-        for field in dataclasses.fields(cls):
-            if field.default is not MISSING:
-                default = field.default
-            elif field.default_factory is not MISSING:
-                default = field.default_factory()
-            else:
-                default = None
-            lines.append(f"- `{field.name}` (default `{default!r}`)")
-        lines.append("")
-    return "\n".join(lines)

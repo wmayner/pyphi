@@ -94,13 +94,11 @@ class TestDelivery:
 
         mod.deliver(mod.Target("x", "X", tmp_path))
         references = tmp_path / "pyphi" / "references"
-        written = {path.stem for path in references.glob("*.md")}
-        assert written == set(content.topics())
-
-    def test_the_configuration_reference_keeps_its_generated_half(self, tmp_path):
-        mod.deliver(mod.Target("x", "X", tmp_path))
-        text = (tmp_path / "pyphi" / "references" / "configuration.md").read_text()
-        assert "Complete option reference" in text
+        written = {
+            path.stem: path.read_text(encoding="utf-8")
+            for path in references.glob("*.md")
+        }
+        assert written == {topic: content.load(topic) for topic in content.topics()}
 
     def test_a_dropped_reference_does_not_survive_a_reinstall(self, tmp_path):
         target = mod.Target("x", "X", tmp_path)
