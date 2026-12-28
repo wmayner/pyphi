@@ -13,9 +13,9 @@ from typing import Any
 
 import yaml
 
+from pyphi.conf._field_routing import IGNORED_OPTIONS
 from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import former_option_location
-from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 from pyphi.constants import MIGRATION_GUIDE_URL
 
 KNOWN_LAYERS = frozenset({"formalism", "infrastructure", "numerics"})
@@ -48,26 +48,18 @@ def _require_option_names(path: str | Path, section: str, options: Any) -> None:
         )
 
 
-def _drop_removed_options(data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` without the options of actual causation that PyPhi no longer has.
+def _without_ignored_options(data: Mapping[str, Any], path: str = "") -> dict[str, Any]:
+    """Return a group of options without those in ``IGNORED_OPTIONS``.
 
-    They are listed in ``REMOVED_ACTUAL_CAUSATION_FIELDS`` and did not affect
-    results.
+    ``path`` is the path of the group, with a period at the end.
     """
-    formalism = data.get("formalism")
-    if not isinstance(formalism, Mapping):
-        return data
-    actual_causation = formalism.get("actual_causation")
-    if not isinstance(actual_causation, Mapping):
-        return data
-    if not REMOVED_ACTUAL_CAUSATION_FIELDS.intersection(actual_causation):
-        return data
-    kept = {
-        name: value
-        for name, value in actual_causation.items()
-        if name not in REMOVED_ACTUAL_CAUSATION_FIELDS
+    return {
+        name: _without_ignored_options(value, f"{path}{name}.")
+        if isinstance(value, Mapping)
+        else value
+        for name, value in data.items()
+        if f"{path}{name}" not in IGNORED_OPTIONS
     }
-    return {**data, "formalism": {**formalism, "actual_causation": kept}}
 
 
 def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
@@ -137,4 +129,4 @@ def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
         if section == "formalism" and isinstance(options, Mapping):
             for sub_section, sub_options in options.items():
                 _require_option_names(path, f"formalism.{sub_section}", sub_options)
-    return _drop_removed_options(data)
+    return _without_ignored_options(data)

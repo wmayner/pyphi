@@ -190,27 +190,6 @@ def test_potential_purviews_max_order_matches_filtered_unbounded():
                         assert bounded == expected
 
 
-@config.override(cache_potential_purviews=True)
-def test_potential_purviews_max_order_never_aliases_cache():
-    """A bounded call must never poison the cache for an unbounded caller,
-    in either call order."""
-    W, _ = _dense_and_sparse_weights(5, seed=42)
-    system = System(_sigmoid_substrate(W), (0,) * 5)
-
-    # Bounded first, then unbounded: the unbounded caller sees every purview.
-    bounded = system.potential_purviews(Direction.CAUSE, (0,), max_order=1)
-    unbounded = system.potential_purviews(Direction.CAUSE, (0,))
-    assert all(len(p) <= 1 for p in bounded)
-    assert any(len(p) > 1 for p in unbounded)
-    assert bounded == tuple(p for p in unbounded if len(p) <= 1)
-
-    # Unbounded first, then bounded: the bounded caller sees the smaller ones.
-    full = system.potential_purviews(Direction.EFFECT, (0, 1))
-    capped = system.potential_purviews(Direction.EFFECT, (0, 1), max_order=1)
-    assert any(len(p) > 1 for p in full)
-    assert capped == tuple(p for p in full if len(p) <= 1)
-
-
 def test_conditional_independence_gate_uses_configured_precision():
     """The state-by-state conditional-independence check runs at
     config.numerics.precision (absolute), not numpy's loose defaults: a

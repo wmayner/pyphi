@@ -252,7 +252,7 @@ def test_transition_construction_never_builds_a_joint_repertoire(monkeypatch):
 
 
 @pytest.mark.parametrize("direction", Direction.both())
-def test_enumeration_and_cache_are_scoped_before_building_the_powerset(
+def test_purviews_are_limited_to_the_transition_before_building_the_powerset(
     monkeypatch, direction
 ):
     n = 10
@@ -269,15 +269,11 @@ def test_enumeration_and_cache_are_scoped_before_building_the_powerset(
         return powerset(units, **kwargs)
 
     monkeypatch.setattr(utils, "powerset", counted)
-    with config.override(cache_potential_purviews=True):
-        live = []
-        for unit in (1, 2, 1):
-            cause, effect = direction.order(tuple(range(n)), (unit,))
-            t = actual.Transition(substrate, state, state, cause, effect)
-            live.append(t)
-            expected = [(unit,)]
-            assert t.potential_purviews(direction, (0,)) == expected
-            assert t.potential_purviews(direction, (0,), [1, 2]) == expected
+    for unit in (1, 2):
+        cause, effect = direction.order(tuple(range(n)), (unit,))
+        t = actual.Transition(substrate, state, state, cause, effect)
+        assert t.potential_purviews(direction, (0,)) == [(unit,)]
+        assert t.potential_purviews(direction, (0,), [1, 2]) == [(unit,)]
     assert domains == [(1,), (2,)]
 
 

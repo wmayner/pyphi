@@ -444,17 +444,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         """The connections of :attr:`cm` on which the probabilities depend."""
         return utils.np_immutable(self.partition.apply_cut(self.substrate._effective_cm))
 
-    @cached_property
-    def _purview_fingerprint(self) -> bytes:
-        """A hash of the connections and the units, for the cache of purviews.
-
-        Connections that the transition probabilities don't need are left out.
-        """
-        h = hashlib.blake2b(digest_size=24)
-        h.update(repr((self.substrate.size, self.unit_indices)).encode())
-        h.update(self._effective_cm.tobytes())
-        return h.digest()
-
     def __len__(self) -> int:
         return len(self.unit_indices)
 

@@ -1697,13 +1697,6 @@ def _build_state_specification(
 # ---- purview enumeration (kernel) ----
 
 
-_PURVIEW_CACHE = ContentCache("kernel.potential_purviews")
-"""Potential purviews, cached for all systems with the same connectivity and units.
-
-They do not depend on the system's state or transition probabilities.
-"""
-
-
 def potential_purviews(
     cs: Any,
     direction: Direction,
@@ -1749,10 +1742,6 @@ def potential_purviews(
     The order matters when several purviews are tied for the largest φ, because the first
     one is reported: the smallest and, among those of equal size, the first by unit
     indices.
-
-    If the option ``config.infrastructure.cache_potential_purviews`` is set, the result
-    is cached for all systems with the same connectivity and units, unless ``purviews``
-    is given.
     """
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason
@@ -1773,22 +1762,12 @@ def potential_purviews(
         candidates = _utils.explicit_subsets(within, purviews, max_size=max_order)
         return tuple(filter(irreducible, candidates))
 
-    def compute() -> tuple[tuple[int, ...], ...]:
-        units = _connectivity.reachable_units(cm, direction, mechanism, within)
-        # If φ is zero over all the units, it is zero over every set of them.
-        if not irreducible(units):
-            return ()
-        candidates = _utils.powerset(units, nonempty=True, max_size=max_order)
-        return tuple(filter(irreducible, candidates))
-
-    fingerprint = cs._purview_fingerprint
-    _PURVIEW_CACHE.observe(cs, fingerprint)
-    return _PURVIEW_CACHE.get_or_compute(
-        fingerprint,
-        (direction, mechanism, max_order, within),
-        compute,
-        store=config.infrastructure.cache_potential_purviews,
-    )
+    units = _connectivity.reachable_units(cm, direction, mechanism, within)
+    # If φ is zero over all the units, it is zero over every set of them.
+    if not irreducible(units):
+        return ()
+    candidates = _utils.powerset(units, nonempty=True, max_size=max_order)
+    return tuple(filter(irreducible, candidates))
 
 
 def null_distinction(cs: Any) -> Any:

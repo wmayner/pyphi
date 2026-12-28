@@ -39,7 +39,6 @@ _NUMPY_SCALAR = (np.bool_, np.integer)
 _BOOL_FIELDS = (
     "parallel",
     "cache_repertoires",
-    "cache_potential_purviews",
     "cache_macro_construction",
     "clear_system_caches_after_computing_sia",
     "disk_cache_results",
@@ -248,9 +247,6 @@ class InfrastructureConfig:
     """Whether to keep the repertoires that are computed for a system, so that they
     can be used again (default ``True``). ``False`` saves memory, but each
     repertoire is then computed every time it is needed."""
-    cache_potential_purviews: bool = True
-    """Whether to keep the list of purviews that each mechanism of a substrate can
-    have, given the connections (default ``True``)."""
     cache_macro_construction: bool = True
     """Whether to keep intermediate results when macro units are constructed, so
     that candidates with the same micro units and grain can share them (default
