@@ -107,7 +107,7 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
   server for AI assistants.
 - **Faster exact partition searches & large-system scaling**: exact system
   φ_s reaches 10 units in under a second and 18 units (8.05 quadrillion
-  cuts) in 4.5 min to about an hour on one core, depending on the substrate,
+  cuts) in 4.5 to 33 min on one core, depending on the substrate,
   via O(4ⁿ) Dinkelbach–DP, and full cause–effect structures
   reach 7–9 units in seconds; opt-in `mip_search="UPPER_BOUND"` and scoped
   partial Φ-structures (`CESScope.up_to_order(...)`) scale to 18 dense

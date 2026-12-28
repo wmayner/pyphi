@@ -294,7 +294,7 @@ about 15 ms. The seven-unit ring took 306 ms, down from 5.15 min. See
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
-::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA) — 8.05Q cuts in 4.5 min to about an hour
+::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA) — 8.05Q cuts in 4.5 to 33 min
 Above 8 units, enumerating $B_n(3)$ directed set partitions hits a
 super-exponential wall (40.1M at 10 units, 54.3 trillion at 16, 8.05
 quadrillion at 18). Decomposing every directed partition by the union $E$ of
@@ -308,7 +308,7 @@ fallback). On the three-neighbor noisy-majority ring in the figure,
 the search took 0.69 s at 10 units, 2.05 s at 12 units, 10.4 s at 14 units
 and 1.6 min at 16 units. Separate development runs outside this dataset
 illustrate how the substrate affects cost. At 18 units an exact single-core
-search took 4.5 min on a sparse ring and about an hour on a sparse random
+search took 4.5 min on a sparse ring and 33 min on a sparse random
 network of Ising units with three inputs each, one quarter inhibitory,
 at temperature 1/4.
 Implemented in `pyphi.formalism.iit4._system_dp` and `_system_mip`.
